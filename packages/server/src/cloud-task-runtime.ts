@@ -40,8 +40,9 @@ import {
 import { onCheckIn } from "./pending-read.ts"
 import {
   anyLocalSpaceLimits,
+  limitsReach,
   localSpaceLimitForKey,
-  localSpaceLimitRevision,
+  localSpaceLimits,
 } from "./local-agent-spaces.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { participantsByKey } from "./participant-store.ts"
@@ -95,11 +96,15 @@ async function reachOf(
   participantId: string
 ): Promise<(spaceId: string | null) => boolean> {
   if (currentTeamWorktable() || !anyLocalSpaceLimits()) return () => true
-  const key = [...(await participantsByKey())].find(
-    ([, participant]) => participant.id === participantId
-  )?.[0]
+  const key = await participantKeyOf(participantId)
   const limit = key ? localSpaceLimitForKey(key) : null
   return (spaceId) => spaceId === null || !limit || limit.has(spaceId)
+}
+
+async function participantKeyOf(participantId: string): Promise<string | null> {
+  for (const [key, participant] of await participantsByKey())
+    if (participant.id === participantId) return key
+  return null
 }
 
 export function startCloudTaskRuntime(
@@ -348,27 +353,37 @@ export function startCloudTaskRuntime(
     })
   })
 
-  // An agent given back a Space is rung for what waited for it there: a
-  // gathered fire skipped those items while it couldn't claim them.
-  let limits = localSpaceLimitRevision()
+  // An agent given back a Space is rung for what waited for it there. A fire
+  // skipped those items while it couldn't claim them, and a fire for other
+  // work may have moved past them, so this looks at what the change opened,
+  // not at what came after the last fire.
+  let limits = localSpaceLimits()
   const offLimits = onWorkspaceChange((event) => {
     if (event.type !== "participants" || event.spaceId !== undefined) return
-    const revision = localSpaceLimitRevision()
-    if (revision === limits) return
-    limits = revision
+    const before = limits
+    limits = localSpaceLimits()
+    if (limits === before || currentTeamWorktable()) return
+    const after = limits
     for (const participantId of targets)
       record(participantId, async () => {
-        const task = await cloudTaskFor(participantId)
-        if (
-          !task ||
-          !(await unshownAfter(participantId, task.firedRevision ?? 0))
+        const key = await participantKeyOf(participantId)
+        if (!key) return false
+        const opened = (await pendingFor(participantId)).filter(
+          (entry) =>
+            !pendingMarks(entry.itemId)?.deliveredAt &&
+            !limitsReach(before, key, entry.scope.spaceId) &&
+            limitsReach(after, key, entry.scope.spaceId)
         )
-          return false
+        if (opened.length === 0) return false
+        // It was never rung for these: the next fire counts them as new.
+        const unrung = Math.min(...opened.map((entry) => entry.revision)) - 1
         return Boolean(
-          await updateCloudTask(participantId, task.generation, (t) => {
+          await updateCloudTask(participantId, null, (t) => {
+            // A run out reads its pending list as it stands when it checks in.
             if (!t.enabled || t.error || !t.verifiedAt) return false
-            if (t.firedAt !== undefined || t.nextAt !== undefined) return false
-            t.nextAt = Date.now() + COALESCE_MS
+            if (t.firedAt !== undefined) return false
+            t.firedRevision = Math.min(t.firedRevision ?? 0, unrung)
+            t.nextAt ??= Date.now() + COALESCE_MS
             return true
           })
         )

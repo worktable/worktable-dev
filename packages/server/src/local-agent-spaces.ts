@@ -194,6 +194,25 @@ export function localSpaceLimitForKey(key: string): SpaceLimit | null {
   return index.closed ? NO_SPACES : (index.byKey.get(key) ?? null)
 }
 
+/** The limits as read now; a new value whenever they change. Never changed in place. */
+export type LocalSpaceLimits = Readonly<LimitIndex>
+
+export function localSpaceLimits(): LocalSpaceLimits {
+  return currentIndex()
+}
+
+/** Whether, under these limits, the agent with this key may work in a Space (null: outside Spaces). */
+export function limitsReach(
+  limits: LocalSpaceLimits,
+  key: string,
+  spaceId: string | null
+): boolean {
+  if (spaceId === null) return true
+  if (limits.closed) return false
+  const limit = limits.byKey.get(key)
+  return !limit || limit.has(spaceId)
+}
+
 /** Whether the agent with this participant key may work in a thread's location. */
 export function localKeyReaches(
   key: string,

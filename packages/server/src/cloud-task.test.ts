@@ -335,25 +335,52 @@ describe("Claude's cloud task", () => {
     expect(calls).toHaveLength(4)
   })
 
-  it("waits while its owner keeps it out of the Space, and fires once given it back", async () => {
+  it("waits while its owner keeps it out of a Space, and is rung once given it back", async () => {
     await api("PUT", `/${connectionId}/cloud-task`, { url: URL_OK, token: TOKEN })
     await until(async () => Boolean((await task()).sessionUrl))
     await readPending(claude, { mode: "notices" })
     await until(async () => Boolean((await task()).verifiedAt))
     expect(calls).toHaveLength(1)
 
+    await writeSpace({
+      type: "worktable.space",
+      version: 1,
+      id: "ops",
+      name: "Ops",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      createdBy: "test",
+      settings: {},
+    })
+    await writeDoc("ops", "runbook", "# Runbook\n")
     await comment("Team at 49 feels high.")
     await until(async () => (await task()).nextAt !== undefined)
-    // Kept out of Pricing before the gathered fire: nothing it could claim.
-    await api("PATCH", `/${connectionId}`, { spaceIds: [] })
+    // Kept to Ops before the gathered fire: nothing it could claim.
+    await api("PATCH", `/${connectionId}`, { spaceIds: ["ops"] })
     await later(11_000)
     expect(calls).toHaveLength(1)
     expect((await task()).nextAt).toBeUndefined()
 
-    await api("PATCH", `/${connectionId}`, { spaceIds: null })
+    // Work in Ops fires, and the run it starts checks in.
+    await createAnnotation("ops", {
+      target: { type: "doc", docPath: "runbook" },
+      category: "comment",
+      body: "Check the runbook.",
+      author: { type: "user", id: "user", name: "Owner" },
+      byPerson: true,
+      to: [{ id: participantId, kind: "agent", name: "Claude" }],
+    })
     await until(async () => (await task()).nextAt !== undefined)
     await later(11_000)
     expect(calls).toHaveLength(2)
+    await readPending(claude)
+    await until(async () => (await task()).firedAt === undefined)
+
+    // Given Pricing back, it is rung for what waited there.
+    await api("PATCH", `/${connectionId}`, { spaceIds: null })
+    await until(async () => (await task()).nextAt !== undefined)
+    await later(11_000)
+    expect(calls).toHaveLength(3)
   })
 
   it("never fires twice for one batch, waits when told to, and stops when refused", async () => {

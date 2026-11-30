@@ -489,6 +489,18 @@ describe("thread REST routes", () => {
     expect(denied.json.code).toBe("FORBIDDEN")
   })
 
+  it("says which member each credential posts as", async () => {
+    const asFinn = await request("GET", "/api/threads/participants/self")
+    app = buildApp(atlas)
+    const asAtlas = await request("GET", "/api/threads/participants/self")
+    expect(asFinn.json).toMatchObject({ kind: "agent", name: "Finn" })
+    expect(asAtlas.json).toMatchObject({ kind: "agent", name: "Atlas" })
+    expect(asAtlas.json.id).not.toBe(asFinn.json.id)
+
+    app = buildApp({ ...finn, scopes: ["documents:read"] })
+    expect((await request("GET", "/api/threads/participants/self")).status).toBe(403)
+  })
+
   it("rejects an empty reply target before creating a thread", async () => {
     const invalid = await request(
       "POST",

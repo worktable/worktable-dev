@@ -338,11 +338,25 @@ export const worktableChannel = createChatChannelPlugin({
           { OpenClawAgentDispatcher },
           { WorktableConnector },
           { createOpenClawReplyOutbox },
+          { keepToolsOnConnection },
         ] = await Promise.all([
           import("./openclaw-dispatcher.js"),
           import("./connector.js"),
           import("./reply-outbox.js"),
+          import("./own-connection.js"),
         ])
+        // The agent's Worktable tools act as this connection's member; a
+        // check that fails waits for the next start.
+        void keepToolsOnConnection({
+          cfg: ctx.cfg,
+          connection: { server: ctx.account.server, token: ctx.account.token },
+          participantName: ctx.account.participantName,
+          log: ctx.log,
+        }).catch((error: unknown) => {
+          ctx.log?.warn?.(
+            `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
+          )
+        })
         const completePairing = pairingCompletionOnce(
           ctx.account.pendingPairingCode,
           async (pairingCode) => {

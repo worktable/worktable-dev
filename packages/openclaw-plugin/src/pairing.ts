@@ -243,7 +243,10 @@ function addAgentConfig(
   }
 }
 
-function isSameEntry(current: unknown, own: Record<string, unknown>): boolean {
+export function isSameEntry(
+  current: unknown,
+  own: Record<string, unknown>
+): boolean {
   if (!current || typeof current !== "object") return false
   const entry = current as { url?: unknown; headers?: { Authorization?: unknown } }
   const ownHeaders = own.headers as { Authorization: string }

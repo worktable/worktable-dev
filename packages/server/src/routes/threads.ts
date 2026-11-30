@@ -29,7 +29,7 @@ import {
   waitForThreadReply,
 } from "../thread-service.ts"
 import { ThreadError } from "../thread-store.ts"
-import { ThreadParticipantError } from "../participant-store.ts"
+import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 
 const PostThreadSchema = z.object({
@@ -190,6 +190,17 @@ threadsRouter.get("/participants", async (c) => {
   const location = routeLocation(c)
   if (location.kind === "space") assertSpaceAccess(location.spaceId, "read", c.get("identity"))
   return c.json(await listThreadParticipantsForDisplay(c.get("identity"), location))
+})
+
+/**
+ * Who this credential posts as. A connected agent asks with each credential
+ * it holds, so its tools can be checked to act under its own name.
+ */
+threadsRouter.get("/participants/self", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  const { participant } = await resolveParticipant(c.get("identity"))
+  return c.json({ id: participant.id, kind: participant.kind, name: participant.name })
 })
 
 threadsRouter.get("/", async (c) => {

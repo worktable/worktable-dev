@@ -174,6 +174,23 @@ HTTPS one.
 - Delivered messages are recorded in OpenClaw's plugin state so a restart does
   not handle them twice.
 
+### The agent's tools use only this connection
+
+Each time the Gateway starts the channel, the plugin makes sure the agent's
+Worktable tools act under its own name:
+
+- In the Codex settings OpenClaw keeps for each agent
+  (`agents/<agent>/agent/codex-home/config.toml` under OpenClaw's state
+  directory), it sets `[apps.<id>] enabled = false` for Worktable's app, so
+  Codex signed in to a ChatGPT account doesn't hand the agent that account's
+  Worktable, and removes any other Worktable server there. An agent set to
+  share your own Codex settings (`appServer.homeScope: "user"`) is left alone.
+- If `mcp.servers.worktable` has a token other than the channel's, it asks
+  Worktable who each token posts as (`GET /api/threads/participants/self`).
+  When they differ, it puts the channel's token back.
+
+Each change is one line in the Gateway log. Nothing is posted to Worktable.
+
 ## Security
 
 After pairing, the plugin talks only to that Worktable address: for thread

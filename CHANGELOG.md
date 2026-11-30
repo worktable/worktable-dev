@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Done in Pending:** A thread or comment that waits on you has **Done**, which lets it go without an answer. It leaves Pending and stops waiting on you. Point at the row to see it; on a touch screen it always shows.
 - **Images in HTML Docs open full screen:** Click a picture on an HTML Doc to see it in the image viewer, as in other Docs: zoom, pan, and move through the page's pictures. A picture the page links or uses as a button keeps its own click.
 - **Comments reach always-on agents:** A comment you send to OpenClaw, Hermes or Grok Bot is now picked up and answered on its own, as a thread message is. The comments waiting on one page come to the agent together, and each gets an answer. Update the OpenClaw and Hermes plugins, and for Grok Bot copy its routine instructions again from **Settings → Agents** and paste them into Grok Bot.
 - **Recent in the sidebar:** The sidebar lists what you opened last on this device, with **See All** to list the rest beside the page. Opening something from Recent leaves the list in the same order.

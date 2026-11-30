@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { parse as parseToml } from "smol-toml"
 
 /**
  * Worktable's app in OpenAI's catalog, in production and in staging. Codex
@@ -27,6 +28,15 @@ export interface CodexConfigChange {
   turnedOffApp: boolean
 }
 
+/**
+ * A Codex config the plugin can't read, or can't change in place without
+ * also changing something else. Nothing is written; the message says what
+ * to change by hand.
+ */
+export class CodexConfigError extends Error {}
+
+type Table = Record<string, unknown>
+
 interface Block {
   /** The table's key path; the file's top level has none. */
   header: string[]
@@ -39,6 +49,8 @@ interface Block {
 
 interface KeyLine {
   line: number
+  /** First line after the key's value, which may span several lines. */
+  end: number
   /** Full key path, with the enclosing table's. */
   path: string[]
   /** The key as written on the line. */
@@ -82,29 +94,28 @@ function startsWith(path: readonly string[], prefix: readonly string[]): boolean
   return prefix.every((part, index) => path[index] === part)
 }
 
-/** Lines that open a multi-line string carry on past the line itself. */
-function multilineState(line: string, open: string | null): string | null {
-  let state = open
-  for (let index = 0; index < line.length; index += 1) {
-    if (state) {
-      if (line.startsWith(state, index)) {
-        index += 2
-        state = null
-      }
-      continue
-    }
-    const char = line[index]
-    if (char === "#") break
-    if (line.startsWith('"""', index) || line.startsWith("'''", index)) {
-      state = line.slice(index, index + 3)
-      index += 2
-    } else if (char === '"' || char === "'") {
-      const close = line.indexOf(char, index + 1)
-      if (close < 0) break
-      index = close
-    }
+function isTable(value: unknown): value is Table {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date)
+}
+
+function parsesAlone(text: string): boolean {
+  try {
+    parseToml(text)
+    return true
+  } catch {
+    return false
   }
-  return state
+}
+
+/**
+ * The first line after the value assigned on `start`. A multi-line string,
+ * array or inline table carries on until the assignment parses on its own.
+ */
+function valueEnd(lines: string[], start: number): number {
+  for (let end = start + 1; end <= lines.length; end += 1) {
+    if (parsesAlone(lines.slice(start, end).join("\n"))) return end
+  }
+  return start + 1
 }
 
 function readStructure(lines: string[]): { blocks: Block[]; keys: KeyLine[] } {
@@ -112,12 +123,8 @@ function readStructure(lines: string[]): { blocks: Block[]; keys: KeyLine[] } {
     { header: [], arrayOfTables: false, start: -1, end: lines.length },
   ]
   const keys: KeyLine[] = []
-  let open: string | null = null
-  lines.forEach((line, index) => {
-    if (open) {
-      open = multilineState(line, open)
-      return
-    }
+  for (let index = 0; index < lines.length; ) {
+    const line = lines[index]!
     const header = /^\s*(\[\[?)\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line)
     const path = header ? parseKey(header[2]!) : null
     if (header && path) {
@@ -128,16 +135,19 @@ function readStructure(lines: string[]): { blocks: Block[]; keys: KeyLine[] } {
         start: index,
         end: lines.length,
       })
-      return
+      index += 1
+      continue
     }
     const assignment = /^\s*([^=#]+?)\s*=/.exec(line)
-    const key = assignment ? parseKey(assignment[1]!) : null
-    if (key) {
-      const block = blocks.at(-1)!
-      keys.push({ line: index, key, path: [...block.header, ...key] })
+    if (!assignment) {
+      index += 1
+      continue
     }
-    open = multilineState(line, null)
-  })
+    const end = valueEnd(lines, index)
+    const key = parseKey(assignment[1]!)
+    if (key) keys.push({ line: index, end, key, path: [...blocks.at(-1)!.header, ...key] })
+    index = end
+  }
   return { blocks, keys }
 }
 
@@ -149,103 +159,184 @@ function sameOrigin(url: string, server: string): boolean {
   }
 }
 
+function readConfig(text: string): Table {
+  try {
+    return parseToml(text) as Table
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.split("\n")[0]! : String(error)
+    throw new CodexConfigError(`it isn't valid TOML (${reason.replace(/^Invalid TOML document: /, "")})`)
+  }
+}
+
+/**
+ * Servers in the config that reach this Worktable: any pointing at its
+ * address, whatever credential they carry, and any named `worktable`, which
+ * Codex merges with OpenClaw's own entry of that name.
+ */
+function worktableServers(config: Table, server: string): string[] {
+  const servers = config.mcp_servers
+  if (!isTable(servers)) return []
+  return Object.entries(servers)
+    .filter(
+      ([name, entry]) =>
+        name === "worktable" ||
+        (isTable(entry) && typeof entry.url === "string" && sameOrigin(entry.url, server))
+    )
+    .map(([name]) => name)
+}
+
+function appSettings(config: Table, appId: string): unknown {
+  return isTable(config.apps) ? config.apps[appId] : undefined
+}
+
+function appIsOff(config: Table, appId: string): boolean {
+  const app = appSettings(config, appId)
+  return isTable(app) && app.enabled === false
+}
+
+/** The parsed config as text that ignores key order. */
+function canonical(config: unknown): string {
+  return JSON.stringify(config, (_key, value: unknown) => {
+    if (!isTable(value)) return value
+    const settled = Object.entries(value)
+      // An `[mcp_servers]` left with no servers is the same as none.
+      .filter(([key, entry]) => !(key === "mcp_servers" && isTable(entry) && Object.keys(entry).length === 0))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return Object.fromEntries(settled)
+  })
+}
+
+function dropServers(lines: string[], names: readonly string[]): string[] {
+  const { blocks, keys } = readStructure(lines)
+  const owned = (path: readonly string[]) =>
+    path.length >= 2 && path[0] === "mcp_servers" && names.includes(path[1]!)
+  const drop = new Set<number>()
+  for (const block of blocks) {
+    if (!owned(block.header)) continue
+    for (let line = block.start; line < block.end; line += 1) drop.add(line)
+  }
+  for (const key of keys) {
+    if (!owned(key.path)) continue
+    for (let line = key.line; line < key.end; line += 1) drop.add(line)
+  }
+  return lines.filter((_, index) => !drop.has(index))
+}
+
+function replaceLines(lines: string[], start: number, end: number, text: string): string[] {
+  return [...lines.slice(0, start), ...text.split("\n"), ...lines.slice(end)]
+}
+
+/** Set `enabled = false` on the app itself, keeping the rest as written. */
+function turnOffApp(lines: string[], appId: string, wanted: unknown): string[] {
+  const { blocks, keys } = readStructure(lines)
+  const app = ["apps", appId]
+  const setting = keys.find(
+    (key) => key.path.length === 3 && startsWith(key.path, app) && key.path[2] === "enabled"
+  )
+  if (setting) {
+    const line = lines[setting.line]!
+    return replaceLines(lines, setting.line, setting.end, `${line.slice(0, line.indexOf("="))}= false`)
+  }
+  const inline = keys.find((key) => key.path.length === 2 && startsWith(key.path, app))
+  if (inline) {
+    const written = lines.slice(inline.line, inline.end).join("\n")
+    const assign = written.indexOf("=") + 1
+    const [name, value] = [written.slice(0, assign), written.slice(assign)]
+    // The app's own `enabled`, not one under its tools: the edit whose
+    // result parses to the app turned off.
+    const candidates = [...value.matchAll(/\benabled(\s*)=(\s*)true\b/g)].map(
+      (match) =>
+        `${value.slice(0, match.index)}enabled${match[1]}=${match[2]}false${value.slice(match.index + match[0].length)}`
+    )
+    candidates.push(
+      /^\s*\{\s*\}/.test(value)
+        ? value.replace(/\{\s*\}/, "{ enabled = false }")
+        : value.replace(/\{\s*/, "{ enabled = false, ")
+    )
+    for (const candidate of candidates) {
+      const next = replaceLines(lines, inline.line, inline.end, `${name}${candidate}`)
+      try {
+        const parsed = parseToml(next.join("\n")) as Table
+        if (canonical(appSettings(parsed, appId)) === canonical(wanted)) return next
+      } catch {
+        // Not this one.
+      }
+    }
+    return lines
+  }
+  const table = blocks.find(
+    (block) => !block.arrayOfTables && block.header.length === 2 && startsWith(block.header, app)
+  )
+  if (table) return replaceLines(lines, table.start + 1, table.start + 1, "enabled = false")
+  // A key under the app written in its parent's table: add beside it, as
+  // a header of its own would define the app's table twice.
+  const sibling = keys.find(
+    (key) =>
+      key.path.length > 2 && startsWith(key.path, app) && key.path.length - key.key.length < 2
+  )
+  if (sibling) {
+    const prefix = sibling.key.slice(0, sibling.key.length - (sibling.path.length - 2))
+    return replaceLines(lines, sibling.end, sibling.end, `${formatKey([...prefix, "enabled"])} = false`)
+  }
+  const next = [...lines]
+  while (next.length > 0 && next.at(-1) === "") next.pop()
+  next.push(...(next.length > 0 ? [""] : []), `[${formatKey(app)}]`, "enabled = false", "")
+  return next
+}
+
 /**
  * Keep Codex's own config from giving the agent Worktable tools other than
  * the plugin's. OpenClaw passes its `worktable` server to Codex on each
- * thread, and Codex lays it over the config file's one field by field: an
- * entry here named `worktable` keeps any field OpenClaw's lacks, such as
- * `bearer_token_env_var`, which then sends another credential to this
- * Worktable. An entry under another name runs beside it. So a Worktable
- * server here goes, unless it carries this connection's own token. And
- * Worktable's app from the account Codex signs in with is turned off.
+ * thread, so the config file needs none: an entry here named `worktable` is
+ * merged with OpenClaw's one field at a time and keeps any field OpenClaw's
+ * lacks, such as `bearer_token_env_var`, which then sends another
+ * credential to this Worktable; an entry under another name runs beside it.
+ * So every server here that reaches this Worktable goes. And Worktable's app
+ * from the account Codex signs in with is turned off.
+ *
+ * The edit keeps the file's comments and layout. Its result must parse to
+ * the same config with only those changes, or it throws
+ * {@link CodexConfigError} and nothing should be written.
  */
-export function keepCodexConfig(
-  text: string,
-  connection: OwnConnection
-): CodexConfigChange {
-  const lines = text.split("\n")
-  let { blocks, keys } = readStructure(lines)
+export function keepCodexConfig(text: string, connection: OwnConnection): CodexConfigChange {
+  const config = readConfig(text)
+  const removedServers = worktableServers(config, connection.server)
+  const appsOn = WORKTABLE_CODEX_APP_IDS.filter((appId) => !appIsOff(config, appId))
+  if (removedServers.length === 0 && appsOn.length === 0) {
+    return { text, removedServers, turnedOffApp: false }
+  }
 
-  // Which servers are Worktable's: by name, or by address.
-  const servers = new Map<string, { url?: string; lines: Set<number> }>()
-  const server = (name: string) => {
-    let entry = servers.get(name)
-    if (!entry) servers.set(name, (entry = { lines: new Set() }))
-    return entry
+  // What the file should parse to afterwards.
+  const wanted = readConfig(text)
+  const servers = wanted.mcp_servers as Table | undefined
+  for (const name of removedServers) delete servers![name]
+  if (wanted.apps === undefined) wanted.apps = {}
+  for (const appId of appsOn) {
+    const apps = wanted.apps
+    const app = isTable(apps) ? (apps[appId] ?? (apps[appId] = {})) : undefined
+    if (isTable(app)) app.enabled = false
   }
-  for (const block of blocks) {
-    if (block.header[0] !== "mcp_servers" || block.header.length < 2) continue
-    const entry = server(block.header[1]!)
-    for (let line = block.start; line < block.end; line += 1) entry.lines.add(line)
-  }
-  for (const key of keys) {
-    if (key.path[0] !== "mcp_servers" || key.path.length < 2) continue
-    const entry = server(key.path[1]!)
-    entry.lines.add(key.line)
-    const inline = key.path.length === 2 ? /\burl\s*=\s*"([^"]*)"/.exec(lines[key.line]!) : null
-    if (inline) entry.url = inline[1]
-    if (key.path.length === 3 && key.path[2] === "url") {
-      entry.url = /=\s*"([^"]*)"/.exec(lines[key.line]!)?.[1]
-    }
-  }
-  const removedServers: string[] = []
-  const drop = new Set<number>()
-  for (const [name, entry] of servers) {
-    const worktable = name === "worktable" || (entry.url !== undefined && sameOrigin(entry.url, connection.server))
-    const own = [...entry.lines].some((line) => lines[line]!.includes(connection.token))
-    if (!worktable || own) continue
-    removedServers.push(name)
-    for (const line of entry.lines) drop.add(line)
-  }
-  let next = lines.filter((_, index) => !drop.has(index))
-  if (drop.size > 0) ({ blocks, keys } = readStructure(next))
 
-  let turnedOffApp = false
-  for (const appId of WORKTABLE_CODEX_APP_IDS) {
-    const app = ["apps", appId]
-    const setting = keys.find(
-      (key) => key.path.length === 3 && startsWith(key.path, app) && key.path[2] === "enabled"
-    )
-    if (setting) {
-      const line = next[setting.line]!
-      if (/=\s*false\s*(#.*)?$/.test(line)) continue
-      next[setting.line] = line.replace(/=.*$/, "= false")
-      turnedOffApp = true
-      continue
-    }
-    const inline = keys.find((key) => key.path.length === 2 && startsWith(key.path, app))
-    if (inline) {
-      const line = next[inline.line]!
-      next[inline.line] = /\benabled\s*=/.test(line)
-        ? line.replace(/\benabled\s*=\s*\w+/, "enabled = false")
-        : line.replace(/\{\s*/, (open) => (/\{\s*\}/.test(line) ? "{ enabled = false " : `${open}enabled = false, `))
-      turnedOffApp = true
-      continue
-    }
-    const table = blocks.find(
-      (block) => !block.arrayOfTables && block.header.length === 2 && startsWith(block.header, app)
-    )
-    // A key under the app written in its parent's table: add beside it, as
-    // a header of its own would define the app's table twice.
-    const sibling = keys.find(
-      (key) =>
-        key.path.length > 2 &&
-        startsWith(key.path, app) &&
-        key.path.length - key.key.length < 2
-    )
-    if (table) {
-      next.splice(table.start + 1, 0, "enabled = false")
-    } else if (sibling) {
-      const prefix = sibling.key.slice(0, sibling.key.length - (sibling.path.length - 2))
-      next.splice(sibling.line + 1, 0, `${formatKey([...prefix, "enabled"])} = false`)
-    } else {
-      while (next.length > 0 && next.at(-1) === "") next.pop()
-      next.push(...(next.length > 0 ? [""] : []), `[${formatKey(app)}]`, "enabled = false", "")
-    }
-    turnedOffApp = true
-    ;({ blocks, keys } = readStructure(next))
+  let lines = text.split("\n")
+  if (removedServers.length > 0) lines = dropServers(lines, removedServers)
+  for (const appId of appsOn) lines = turnOffApp(lines, appId, appSettings(wanted, appId))
+  const next = lines.join("\n")
+
+  let result: Table | null = null
+  try {
+    result = parseToml(next) as Table
+  } catch {
+    result = null
   }
-  return { text: next.join("\n"), removedServers, turnedOffApp }
+  if (!result || canonical(result) !== canonical(wanted)) {
+    const changes = [
+      ...removedServers.map((name) => `remove [${formatKey(["mcp_servers", name])}]`),
+      ...appsOn.map((appId) => `set enabled = false under [${formatKey(["apps", appId])}]`),
+    ]
+    const list = changes.length > 1 ? `${changes.slice(0, -1).join(", ")} and ${changes.at(-1)}` : changes[0]
+    throw new CodexConfigError(`by hand, ${list}`)
+  }
+  return { text: next, removedServers, turnedOffApp: appsOn.length > 0 }
 }
 
 export interface CodexHome {
@@ -278,7 +369,15 @@ export async function keepCodexHome(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     if (!create && !(await exists(home.dir))) return null
   }
-  const change = keepCodexConfig(text, connection)
+  let change: CodexConfigChange
+  try {
+    change = keepCodexConfig(text, connection)
+  } catch (error) {
+    if (!(error instanceof CodexConfigError)) throw error
+    throw new CodexConfigError(
+      `couldn't update agent "${home.agentId}"'s Codex config ${file}: ${error.message}`
+    )
+  }
   if (change.text === text) return null
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const temporary = `${file}.worktable-${process.pid}`

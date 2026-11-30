@@ -183,8 +183,11 @@ Worktable tools act under its own name:
   (`agents/<agent>/agent/codex-home/config.toml` under OpenClaw's state
   directory), it sets `[apps.<id>] enabled = false` for Worktable's app, so
   Codex signed in to a ChatGPT account doesn't hand the agent that account's
-  Worktable, and removes any other Worktable server there. An agent set to
-  share your own Codex settings (`appServer.homeScope: "user"`) is left alone.
+  Worktable, and removes every server there that reaches this Worktable.
+  OpenClaw already gives Codex this connection's server. A file it can't
+  change without touching anything else stays as it is, and the Gateway log
+  says what to change by hand. An agent set to share your own Codex settings
+  (`appServer.homeScope: "user"`) is left alone.
 - If `mcp.servers.worktable` has a token other than the channel's, it asks
   Worktable who each token posts as (`GET /api/threads/participants/self`).
   When they differ, it puts the channel's token back.

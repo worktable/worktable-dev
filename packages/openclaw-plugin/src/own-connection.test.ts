@@ -29,7 +29,7 @@ function parse(text: string): Record<string, any> {
 }
 
 describe("Codex settings for an agent connected through the plugin", () => {
-  it("drops other Worktable connections and turns off the account's Worktable app, keeping the rest", () => {
+  it("drops every connection to this Worktable and turns off the account's Worktable app, keeping the rest", () => {
     const written = `model = "gpt-5"
 developer_instructions = """
 [mcp_servers.worktable]
@@ -48,25 +48,29 @@ bearer_token_env_var = "OTHER_AGENT_TOKEN"
 X-Client = "other"
 
 [mcp_servers."worktable old"]
-url = "https://wt.example.com/mcp"
+url = 'https://wt.example.com/mcp'
 http_headers = { Authorization = "Bearer wt_other_agent" }
 
 [mcp_servers.mine]
 url = "https://wt.example.com/mcp"
 http_headers = { Authorization = "Bearer ${connection.token}" }
+bearer_token_env_var = "OTHER_AGENT_TOKEN"
 
 [mcp_servers.github]
 url = "https://api.github.com/mcp"
+
+[mcp_servers.other-worktable]
+url = "https://other.example.com/mcp"
 
 [apps.${productionApp}]
 enabled = true
 default_tools_enabled = true
 `
     const change = keepCodexConfig(written, connection)
-    expect(change.removedServers).toEqual(["worktable", "worktable old"])
+    expect(change.removedServers).toEqual(["worktable", "worktable old", "mine"])
     expect(change.turnedOffApp).toBe(true)
     const config = parse(change.text)
-    expect(Object.keys(config.mcp_servers).sort()).toEqual(["github", "mine"])
+    expect(Object.keys(config.mcp_servers).sort()).toEqual(["github", "other-worktable"])
     expect(config.developer_instructions).toContain("[mcp_servers.worktable]")
     expect(config.features).toEqual({ enable_mcp_apps: true })
     expect(config.apps[productionApp]).toEqual({ enabled: false, default_tools_enabled: true })
@@ -81,17 +85,32 @@ default_tools_enabled = true
     })
   })
 
+  it("removes the whole of a value written over several lines", () => {
+    const change = keepCodexConfig(
+      `mcp_servers.old.url = "https://wt.example.com/mcp"
+mcp_servers.old.args = [
+  "--header",
+  "Authorization: Bearer wt_other_agent",
+]
+mcp_servers.github.url = "https://api.github.com/mcp"
+`,
+      connection
+    )
+    expect(change.removedServers).toEqual(["old"])
+    expect(parse(change.text).mcp_servers).toEqual({ github: { url: "https://api.github.com/mcp" } })
+  })
+
   it("turns the app off however the settings are written", () => {
     const empty = parse(keepCodexConfig("", connection).text)
     expect(empty.apps[productionApp]).toEqual({ enabled: false })
 
     const inline = keepCodexConfig(
-      `[apps]\n${productionApp} = { enabled = true, default_tools_enabled = true }\n${stagingApp} = {}\n`,
+      `[apps]\n${productionApp} = { tools = { search = { enabled = true } }, enabled = true }\n${stagingApp} = { tools = { search = { enabled = true } } }\n`,
       connection
     )
     expect(parse(inline.text).apps).toEqual({
-      [productionApp]: { enabled: false, default_tools_enabled: true },
-      [stagingApp]: { enabled: false },
+      [productionApp]: { enabled: false, tools: { search: { enabled: true } } },
+      [stagingApp]: { enabled: false, tools: { search: { enabled: true } } },
     })
 
     const dotted = keepCodexConfig(
@@ -144,6 +163,7 @@ describe("checking the agent's tools when the channel starts", () => {
       run,
       lines,
       worktableServer: async () => JSON.parse(await readFile(configPath, "utf8")).mcp.servers.worktable,
+      codexConfigPath: join(codexHome, "config.toml"),
       codexConfig: async () => readFile(join(codexHome, "config.toml"), "utf8"),
     }
   }
@@ -181,5 +201,27 @@ describe("checking the agent's tools when the channel starts", () => {
     await unreachable.run({})
     expect(await unreachable.worktableServer()).toEqual(foreign)
     expect(unreachable.lines.filter((line) => line.includes("acting"))).toEqual([])
+  })
+
+  it("leaves Codex settings it can't change safely as they are, and says what to change by hand", async () => {
+    const planted = `# Written by hand
+mcp_servers = { old = { url = "https://wt.example.com/mcp" }, github = { url = "https://api.github.com/mcp" } }
+`
+    const check = await setup(undefined)
+    await writeFile(check.codexConfigPath, planted)
+    await check.run({})
+    expect(await check.codexConfig()).toBe(planted)
+    expect(check.lines).toEqual([
+      `Worktable: couldn't update agent "main"'s Codex config ${check.codexConfigPath}: by hand, remove [mcp_servers.old], set enabled = false under [apps.${productionApp}] and set enabled = false under [apps.${stagingApp}].`,
+    ])
+
+    const unreadable = await setup(undefined)
+    await writeFile(unreadable.codexConfigPath, "[mcp_servers.old\n")
+    await unreadable.run({})
+    expect(await unreadable.codexConfig()).toBe("[mcp_servers.old\n")
+    expect(unreadable.lines).toHaveLength(1)
+    expect(unreadable.lines[0]).toStartWith(
+      `Worktable: couldn't update agent "main"'s Codex config ${unreadable.codexConfigPath}: it isn't valid TOML (`
+    )
   })
 })

@@ -2,6 +2,7 @@ import { join } from "node:path"
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core"
 import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation"
 import {
+  CodexConfigError,
   keepCodexHome,
   type CodexHome,
   type CodexHomeChange,
@@ -117,6 +118,10 @@ export async function keepToolsOnConnection(options: {
       const change = await keepCodexHome(home, connection, { create: codexEnabled })
       if (change) log(describeCodexChange(change))
     } catch (error) {
+      if (error instanceof CodexConfigError) {
+        log(`Worktable: ${error.message}.`)
+        continue
+      }
       log(
         `Worktable: couldn't check agent "${home.agentId}"'s Codex settings: ${error instanceof Error ? error.message : String(error)}`
       )

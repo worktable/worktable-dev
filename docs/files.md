@@ -42,7 +42,8 @@ Worktable records of a change on disk depends on the file:
 
 Opening, viewing, downloading, indexing, previewing, sharing and archiving never
 change a file's bytes. A file changes only when someone writes or restores it,
-or when a move rewrites links that pointed at what moved; each change through
+or when a move within a Space rewrites links that pointed at what moved (a move
+to another Space rewrites none); each change through
 Worktable is a version. Nothing becomes a Worktable format unless a person chooses it, and the
 original is kept.
 
@@ -232,11 +233,24 @@ A file keeps its identity, and with it its history, comments, links and Used in,
 across rename, move, replace, archive, restore and a change of kind. Only Delete
 ends it. A new file at a deleted file's path doesn't inherit it.
 
+Moving one Doc or file to another Space keeps its identity, history, comments,
+state and share links. Its history and data are written to the new Space
+before anything there names them, every kept file hard-linked rather than
+copied, so the move costs as many versions as it has, not their size. The old
+Space keeps a forward at its old path (`doc-departures.json`), read only when
+a lookup there misses: the old address leads to the Doc for someone who can
+read the new Space, and is plain not found for anyone else. The path stays
+reserved for the Doc for 30 days. Folders, archived Docs, Docs with sub-Docs
+or files under them, and HTML Docs that use Records don't move between Spaces
+yet. Share links that open Records end, as do links whose maker can't open the
+new Space.
+
 **Why:** comments, links and history belong to the thing, not to its current
 name.
 
 **Enforced in:** `document-inventory.ts`, `document-lifecycle-journal.ts`,
-`document-write-service.ts`, `deleted-items.ts`.
+`document-write-service.ts`, `deleted-items.ts`, `document-space-move.ts` and
+`document-space-move-records.ts` (between Spaces), `doc-departures.ts`.
 
 **Proved by:**
 
@@ -250,9 +264,24 @@ name.
 - `document-identity-admission.test.ts` "keeps imported HTML identity and
   history through archive, move, and external deletion".
 - `deleted-items.test.ts` "take their live editing state with them".
+- `routes-documents.test.ts` "takes its history, comments and share links
+  along, and forwards its old address": a Doc moved to another Space keeps its
+  id, versions, comment and view link, its old address names where it went,
+  and it moves back.
+- `document-lifecycle-journal.test.ts` "moves a document to another Space all
+  or nothing, whichever step a crash interrupts".
 
-**Gaps:** archiving a Doc ends its share links for good, so restoring it doesn't
-bring them back.
+**Gaps:**
+
+- Archiving a Doc ends its share links for good, so restoring it doesn't
+  bring them back.
+- A move between Spaces doesn't rewrite links, since no link can point into
+  another Space. Links and Record fields in the old Space that pointed at the
+  Doc, and the Doc's own links and images into the old Space, stop resolving;
+  the move reports them, up to ten of each. Older versions that showed files
+  from the old Space don't show them.
+- A new Doc made at a departed path takes it, and the forward no longer
+  applies there; only another Doc moved from a Space is held off for 30 days.
 
 ## Knowing what a file is
 

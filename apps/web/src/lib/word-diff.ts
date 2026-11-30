@@ -78,7 +78,52 @@ export function diffWords(before: string, after: string): WordPart[] {
   const merged: WordPart[] = []
   for (const part of parts)
     push(merged, part.kind !== "same" && !isWord(part.text) ? "same" : part.kind, part.text)
-  return merged
+  // Texts that share too little read as one replaced by the other: marking
+  // the few words they happen to share would interleave the two.
+  const words = (kind: WordPart["kind"]) =>
+    merged.filter((part) => part.kind === kind).reduce((n, part) => n + tokensOf(part.text).filter(isWord).length, 0)
+  const shared = words("same")
+  if (shared * 2 < Math.max(shared + words("removed"), shared + words("added")))
+    return [
+      ...(before ? [{ kind: "removed" as const, text: before }] : []),
+      ...(after ? [{ kind: "added" as const, text: after }] : []),
+    ]
+  return readable(merged)
+}
+
+/** A stretch this short between two changes reads as part of them. */
+const BRIDGE_WORDS = 2
+
+/**
+ * The parts with each run of changes shown as what it removed, then what it
+ * added, so a rewritten phrase reads whole instead of word by word.
+ */
+function readable(parts: WordPart[]): WordPart[] {
+  const out: WordPart[] = []
+  let removed = ""
+  let added = ""
+  const flush = () => {
+    push(out, "removed", removed)
+    push(out, "added", added)
+    removed = ""
+    added = ""
+  }
+  parts.forEach((part, index) => {
+    if (part.kind === "removed") removed += part.text
+    else if (part.kind === "added") added += part.text
+    else {
+      const between = index > 0 && index < parts.length - 1 && (removed || added)
+      if (between && tokensOf(part.text).filter(isWord).length <= BRIDGE_WORDS) {
+        removed += part.text
+        added += part.text
+      } else {
+        flush()
+        push(out, "same", part.text)
+      }
+    }
+  })
+  flush()
+  return out
 }
 
 /** What stands for the words an excerpt leaves out. */
@@ -88,7 +133,9 @@ export const ELIDED = "…"
  * The parts with only `context` words of shared text kept beside each change;
  * longer stretches of it become ELIDED.
  */
-export function aroundChanges(parts: WordPart[], context = 6): WordPart[] {
+export function aroundChanges(parts: WordPart[], context = 3): WordPart[] {
+  // A text with no change in it is shown as it is.
+  if (parts.every((part) => part.kind === "same")) return parts
   const out: WordPart[] = []
   parts.forEach((part, index) => {
     if (part.kind !== "same") return push(out, part.kind, part.text)

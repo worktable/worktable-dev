@@ -127,8 +127,9 @@ function TextChange({ before, after }: { before?: string; after?: string }) {
       aria-expanded={open}
       onClick={() => setOpen(!open)}
       className={cn(
-        "block w-full min-w-0 cursor-pointer text-left break-words whitespace-pre-wrap text-foreground/90 outline-none focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50",
-        !open && "line-clamp-3"
+        "block w-full min-w-0 cursor-pointer text-left break-words text-foreground/90 outline-none focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50",
+        // Closed, line breaks fold into spaces so the three lines hold words.
+        open ? "whitespace-pre-wrap" : "line-clamp-3"
       )}
     >
       {shown.map((part, index) =>

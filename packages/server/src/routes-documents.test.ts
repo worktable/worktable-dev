@@ -95,6 +95,7 @@ import {
   writeSpace,
 } from "./store.ts"
 import { readWidget, setWidgetArchived} from "./widget-store.ts"
+import { readWidgetState, writeWidgetState } from "./record-store.ts"
 import { yjsManager } from "./yjs-manager.ts"
 import { WsManager } from "./ws.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
@@ -3294,9 +3295,19 @@ describe("moving a Doc to another Space", () => {
       (await readRegisteredDocumentSource({ spaceId, path: "plans/launch" })).documentId
     ).toBe(created.documentId)
 
-    const moved = await move(spaceId, { path: "plans/launch", toSpaceId: otherId })
+    // A connection without records:read hears nothing of Records.
+    const moved = await instance.request(`/api/spaces/${spaceId}/documents/move`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-test-scopes": "documents:read,documents:write",
+      },
+      body: JSON.stringify({ path: "plans/launch", toSpaceId: otherId }),
+    })
     expect(moved.status).toBe(200)
-    expect(await moved.json()).toMatchObject({
+    const report = (await moved.json()) as { leftBehind: Record<string, unknown> }
+    expect(report.leftBehind["records"]).toBeUndefined()
+    expect(report).toMatchObject({
       documentId: created.documentId,
       fromSpaceId: spaceId,
       spaceId: otherId,
@@ -3305,7 +3316,6 @@ describe("moving a Doc to another Space", () => {
       // Links don't cross Spaces, so the move says what stays behind.
       leftBehind: {
         links: { count: 1, items: ["notes/index"] },
-        records: { count: 0, items: [] },
         ownLinks: { count: 1, items: ["notes/readme"] },
       },
       shareLinks: { kept: 1, ended: 1 },
@@ -3358,6 +3368,22 @@ describe("moving a Doc to another Space", () => {
     expect(await gone.json()).toMatchObject({
       movedTo: { spaceId: otherId, path: "plans/launch" },
     })
+
+    // An HTML Doc takes its saved state along.
+    const board = await createHtmlDocument({
+      spaceId,
+      explicitId: "boards/plan",
+      name: "Plan",
+      html: "<h1>Plan</h1>",
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    expect(board.error).toBeUndefined()
+    await writeWidgetState(spaceId, "boards/plan", { step: 3 })
+    expect(
+      (await move(spaceId, { path: "boards/plan", toSpaceId: otherId })).status
+    ).toBe(200)
+    expect(await readWidgetState(otherId, "boards/plan")).toEqual({ step: 3 })
 
     // It moves back to its old path, which its forward kept for it.
     expect(

@@ -46,8 +46,13 @@ import { getDocLinks } from "./link-graph.ts"
 import { listDocumentShareLinks } from "./share-links-store.ts"
 import { shareLinkEndsOnMove } from "./document-space-move-records.ts"
 import { assertSpaceAccess } from "./team-policy.ts"
+import { hasScope } from "./token-store.ts"
 import { inferWidgetRecordPermissions } from "./widget-authoring.ts"
-import { readWidgetDocument } from "./widget-store.ts"
+import {
+  readWidgetDocument,
+  withWidgetTopologyLock,
+  withWidgetWriteLock,
+} from "./widget-store.ts"
 import { getSpacesDir } from "./workspace.ts"
 import { yjsManager } from "./yjs-manager.ts"
 import { logError } from "./debug-log.ts"
@@ -66,8 +71,11 @@ export interface LeftBehind {
 export interface SpaceMoveLeftBehind {
   /** Docs and HTML Docs in the old Space that link to it or open it. */
   links: LeftBehind
-  /** Records in the old Space whose Doc fields point at it. */
-  records: LeftBehind
+  /**
+   * Records in the old Space whose Doc fields point at it. Only for a caller
+   * that may read Records.
+   */
+  records?: LeftBehind
   /** What it links to or shows from the old Space: Docs, images, files. */
   ownLinks: LeftBehind
 }
@@ -98,7 +106,8 @@ function sameKey(left: string, right: string): boolean {
 
 async function whatStaysBehind(
   spaceId: string,
-  path: string
+  path: string,
+  recordsReadable: boolean
 ): Promise<SpaceMoveLeftBehind> {
   const { links, backlinks } = await getDocLinks(spaceId, path)
   let referrers = peekDocReferrers(spaceId, path)
@@ -113,13 +122,17 @@ async function whatStaysBehind(
         referrer.kind === "html" ? [referrer.path] : []
       ),
     ]),
-    records: leftBehind(
-      referrers.flatMap((referrer) =>
-        referrer.kind === "record"
-          ? [`${referrer.collectionId}/${referrer.recordId}`]
-          : []
-      )
-    ),
+    ...(recordsReadable
+      ? {
+          records: leftBehind(
+            referrers.flatMap((referrer) =>
+              referrer.kind === "record"
+                ? [`${referrer.collectionId}/${referrer.recordId}`]
+                : []
+            )
+          ),
+        }
+      : {}),
     ownLinks: leftBehind(
       links.flatMap((link) =>
         link.resolved && !sameKey(link.resolvedPath, path)
@@ -255,23 +268,41 @@ export async function moveRegisteredDocumentToSpace(options: {
   const documentId = entry.handle.documentId
 
   // Read before the move: afterwards nothing in the old Space points here.
-  const staying = await whatStaysBehind(spaceId, path)
+  // Which Records point at it is Records data, as a Doc's page treats it.
+  const staying = await whatStaysBehind(
+    spaceId,
+    path,
+    !options.scopes || hasScope([...options.scopes], "records:read")
+  )
   const links = listDocumentShareLinks(spaceId, documentId)
   const ending = links.filter((link) => shareLinkEndsOnMove(link, toSpaceId))
   const shareLinks = { kept: links.length - ending.length, ended: ending.length }
 
   const [first, second] = [spaceId, toSpaceId].sort() as [string, string]
+  const journaled = () =>
+    moveDurableDocumentToSpaceLocked({
+      fromSpaceId: spaceId,
+      toSpaceId,
+      from: path,
+      to,
+    })
+  // An HTML Doc saves its state under its own lock, not the path lock: hold
+  // it at both ends, so a save lands wholly before the move or after it.
+  const html = format.id === BUILTIN_DOCUMENT_FORMATS.html
+  const withHtmlLocks = (operation: typeof journaled) =>
+    html
+      ? withWidgetTopologyLock(first, () =>
+          withWidgetTopologyLock(second, () =>
+            withWidgetWriteLock(spaceId, path, () =>
+              withWidgetWriteLock(toSpaceId, to, operation)
+            )
+          )
+        )
+      : operation()
   const locked = async () => {
     try {
       const moved = await withDocPathLock(first, () =>
-        withDocPathLock(second, () =>
-          moveDurableDocumentToSpaceLocked({
-            fromSpaceId: spaceId,
-            toSpaceId,
-            from: path,
-            to,
-          })
-        )
+        withDocPathLock(second, () => withHtmlLocks(journaled))
       )
       if (moved.error) {
         return { ok: false as const, error: new DocumentWriteError("conflict", moved.error) }

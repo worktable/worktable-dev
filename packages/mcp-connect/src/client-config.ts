@@ -681,8 +681,25 @@ function codexEntries(path: string): ClientEntry[] {
     return Object.entries(codexServers(text)).map(([name, entry]) => ({ name, url: entryUrl(entry) }));
   } catch {
     const names = [...text.matchAll(CODEX_TABLE_HEADER_REGEX)].flatMap((header) => codexServerTableName(header[0]) ?? []);
-    return [...new Set(names)].map((name) => ({ name }));
+    return [...new Set(names)].map((name) => {
+      const url = recoveredCodexUrl(text, name);
+      return url ? { name, url } : { name };
+    });
   }
+}
+
+/**
+ * The `url` line of a server's tables in a config Codex's parser rejects, so
+ * reconnecting still finds the entry for its address and repairs it.
+ */
+function recoveredCodexUrl(text: string, name: string): string | undefined {
+  for (const section of codexEntrySections(text, name)) {
+    const match = /^[ \t]*url[ \t]*=[ \t]*(?:"([^"\\]*)"|'([^']*)')[ \t]*(?:#.*)?$/m.exec(
+      text.slice(section.start, section.end)
+    );
+    if (match) return match[1] ?? match[2];
+  }
+  return undefined;
 }
 
 function redactBearer(value: string): string {

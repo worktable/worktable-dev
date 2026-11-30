@@ -498,6 +498,15 @@ describe("connector config transaction", () => {
     expect(error).not.toContain("new_secret");
     expect(error).not.toContain("old_secret");
 
+    // Reconnecting the same address finds that entry even though Codex can't
+    // parse the file, rather than adding a second one beside it.
+    const reconnect = preflightClient("codex", {
+      replace: false,
+      target: { endpoint: "https://old.test/mcp", tokenPending: true },
+    });
+    expect(reconnect.ok).toBe(true);
+    expect(reconnect.entry).toBe("worktable");
+
     const installed = installClient("codex", TARGET, { entry: "worktable" });
     expect(installed.ok).toBe(true);
     expect(readCodexConfigError(path)).toBeUndefined();

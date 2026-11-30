@@ -61,7 +61,8 @@ export function withAccountSection(section: Section, accountId: string, next: Se
   }
 }
 
-const ENTRY_NAME = /^worktable(?:-[a-z0-9]+)*$/
+// Every account id the manifest allows: `^[a-z0-9][a-z0-9_-]{0,63}$`.
+const ENTRY_NAME = /^worktable(?:-[a-z0-9][a-z0-9_-]{0,63})?$/
 
 /** Names Worktable gives its tools entries: `worktable` and `worktable-…`. */
 export function isWorktableEntry(name: string): boolean {

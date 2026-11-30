@@ -75,6 +75,10 @@ http_headers = { Authorization = "Bearer wt_other_agent" }
 [mcp_servers.worktable-acme]
 url = "https://api.github.com/mcp"
 
+# An account id with an underscore, carrying only another agent's key
+[mcp_servers.worktable-acme_team]
+bearer_token_env_var = "OTHER_AGENT_TOKEN"
+
 [apps.${productionApp}]
 enabled = true
 default_tools_enabled = true
@@ -86,6 +90,7 @@ default_tools_enabled = true
       "mine",
       "acme-as-someone-else",
       "worktable-acme",
+      "worktable-acme_team",
     ])
     expect(change.turnedOffApp).toBe(true)
     const config = parse(change.text)

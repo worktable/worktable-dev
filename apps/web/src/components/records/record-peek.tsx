@@ -330,7 +330,7 @@ export function RecordDetailBody({
         <ProvenanceRow label="Updated" by={recordActorName(record.updatedBy ?? record.createdBy, actors)} at={record.updatedAt} />
         {/* What changed, and what it replaced: read when it is opened. */}
         <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
-          <CollapsibleTrigger className="-mx-1.5 flex h-7 w-[calc(100%+0.75rem)] items-center justify-between gap-3 rounded-md px-1.5 text-left text-foreground/80 outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
+          <CollapsibleTrigger className="-mx-2 flex h-7 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 text-left text-foreground/80 outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
             History
             <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
           </CollapsibleTrigger>

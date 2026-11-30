@@ -193,7 +193,7 @@ function ValueChange({
     (had || has)
   ) {
     return (
-      <div className="grid grid-cols-[minmax(5.5rem,0.34fr)_minmax(0,1fr)] items-start gap-3">
+      <div className="grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3">
         <dt className="truncate text-muted-foreground">{name}</dt>
         <dd className="min-w-0">
           <TextChange
@@ -224,11 +224,11 @@ function ValueChange({
       />
     )
   return (
-    <div className="grid grid-cols-[minmax(5.5rem,0.34fr)_minmax(0,1fr)] items-start gap-3">
+    <div className="grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3">
       <dt className="truncate text-muted-foreground">{name}</dt>
-      <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground/90">
+      <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-foreground/90">
         {had && (
-          <span className="min-w-0 text-muted-foreground line-through decoration-muted-foreground/60">
+          <span className="min-w-0 text-muted-foreground line-through decoration-muted-foreground">
             {change.beforeTooLarge ? tooLarge : value(before)}
           </span>
         )}

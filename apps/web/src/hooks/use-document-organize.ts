@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Clock3,
+  FolderInput,
   House,
   Infinity as InfinityIcon,
   Pin,
@@ -16,6 +17,7 @@ import type { PageOverflowAction } from "@/hooks/use-page-meta"
 import { activityQueryKeys } from "@/lib/activity"
 import { useHomePins } from "@/lib/home"
 import { mutateDocument } from "@/lib/documents-api"
+import { openMove } from "@/lib/move-item"
 import {
   formatArchiveDate,
   setDocumentLifetime,
@@ -134,6 +136,12 @@ export function useDocumentOrganizeActions(
   }))
 
   return [
+    {
+      id: "move",
+      label: "Move",
+      icon: FolderInput,
+      onSelect: () => openMove({ spaceId, path }),
+    },
     summary.lifetime === "temporary"
       ? {
           id: "keep",

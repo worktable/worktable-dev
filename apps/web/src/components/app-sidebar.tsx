@@ -27,6 +27,7 @@ import {
   File,
   History,
   Folder,
+  FolderInput,
   FolderOpen,
   AlertTriangle,
   LayoutDashboard,
@@ -111,6 +112,7 @@ import {
   queryKeys,
   recordCollectionsQueryOptions,
   spaceQueryOptions,
+  workspaceQueryOptions,
 } from "@/lib/queries"
 import { spaceDocsQueryOptions, useSpaceDocs } from "@/lib/docs-queries"
 import { useLiveSpaceCatalog } from "@/hooks/use-live-space-catalog"
@@ -182,6 +184,16 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { RenameDialog } from "@/components/docs/rename-dialog"
+import {
+  hiddenNameError,
+  moveRefusal,
+  openMove,
+  pathInFolder,
+  takenNameError,
+  type MoveKind,
+} from "@/lib/move-item"
+import { useMoveItem } from "@/hooks/use-move-item"
+import { moveRecentOpens } from "@/lib/recent-opens"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useSkillLibrariesEnabled } from "@/hooks/use-deployment-info"
 import {
@@ -226,6 +238,7 @@ import {
 } from "@/lib/documents-queries"
 import {
   documentPathIsAtOrBelow,
+  documentPathKey,
   specializedDocumentView,
 } from "@/lib/document-views"
 import { canonicalConflictPath, HttpError } from "@/lib/http"
@@ -248,30 +261,6 @@ function folderLifecycleError(error: unknown, fallback: string): string {
   return error instanceof HttpError && [404, 409].includes(error.status)
     ? error.message
     : fallback
-}
-
-/** Why a rename refused a hidden name, as the server says it, for the dialog. */
-function hiddenNameError(error: unknown): string | null {
-  return error instanceof HttpError &&
-    (error.body as { code?: unknown } | null)?.code === "HIDDEN_NAME"
-    ? error.message
-    : null
-}
-
-/** Why a rename failed when the name is already taken, for the dialog. */
-function takenNameError(
-  error: unknown,
-  newPath: string,
-  kind: "doc" | "folder"
-): string | null {
-  if (
-    !(error instanceof HttpError) ||
-    error.status !== 409 ||
-    !error.message.startsWith("Target path already exists")
-  ) {
-    return null
-  }
-  return `A ${kind} named ${newPath.split("/").at(-1)} already exists here.`
 }
 
 // ── Active route ─────────────────────────────────────────────
@@ -1213,6 +1202,7 @@ function WidgetTreeActions({
   archived,
   onRefresh,
   onRenameFolder,
+  onMoveFolder,
   folderArchived,
   onArchiveFolder,
   onRestoreFolder,
@@ -1225,6 +1215,7 @@ function WidgetTreeActions({
   archived: boolean
   onRefresh: (widgetId?: string) => Promise<void>
   onRenameFolder?: () => void
+  onMoveFolder?: () => void
   folderArchived?: boolean
   onArchiveFolder?: () => void
   onRestoreFolder?: () => void
@@ -1232,6 +1223,7 @@ function WidgetTreeActions({
   newItems?: ReactNode
 }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const router = useRouter()
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -1254,6 +1246,12 @@ function WidgetTreeActions({
     try {
       const wasOpen = isOpen()
       const result = await moveWidget(spaceId, widgetId, newPath)
+      const worktableId = queryClient.getQueryData(
+        workspaceQueryOptions().queryKey
+      )?.id
+      if (worktableId) {
+        moveRecentOpens(worktableId, spaceId, widgetId, result.to)
+      }
       await onRefresh()
       if (wasOpen) {
         void navigate({
@@ -1321,12 +1319,14 @@ function WidgetTreeActions({
         archived={archived}
         newItems={newItems}
         onRenameFolder={onRenameFolder}
+        onMoveFolder={onMoveFolder}
         folderArchived={folderArchived}
         onArchiveFolder={onArchiveFolder}
         onRestoreFolder={onRestoreFolder}
         onDeleteFolder={onDeleteFolder}
         onCopyHtml={handleCopyHtml}
         onRename={() => setRenameOpen(true)}
+        onMove={() => openMove({ spaceId, path: widgetId })}
         onArchive={handleArchive}
         onRestore={handleRestore}
         onDelete={() => setDeleteOpen(true)}
@@ -1337,7 +1337,6 @@ function WidgetTreeActions({
           onClose={() => setRenameOpen(false)}
           onRename={handleRename}
           currentPath={widgetId}
-          pathInput
         />
       </DeferredMount>
       <DeferredMount active={deleteOpen}>
@@ -1428,12 +1427,14 @@ function WidgetContextMenuButton({
   documentName,
   archived,
   onRenameFolder,
+  onMoveFolder,
   folderArchived,
   onArchiveFolder,
   onRestoreFolder,
   onDeleteFolder,
   onCopyHtml,
   onRename,
+  onMove,
   onArchive,
   onRestore,
   onDelete,
@@ -1442,19 +1443,25 @@ function WidgetContextMenuButton({
   documentName: string
   archived?: boolean
   onRenameFolder?: () => void
+  onMoveFolder?: () => void
   folderArchived?: boolean
   onArchiveFolder?: () => void
   onRestoreFolder?: () => void
   onDeleteFolder?: () => void
   onCopyHtml: () => void
   onRename: () => void
+  onMove: () => void
   onArchive: () => void
   onRestore: () => void
   onDelete: () => void
   newItems?: ReactNode
 }) {
   const hasFolderActions = Boolean(
-    onRenameFolder || onArchiveFolder || onRestoreFolder || onDeleteFolder
+    onRenameFolder ||
+      onMoveFolder ||
+      onArchiveFolder ||
+      onRestoreFolder ||
+      onDeleteFolder
   )
 
   return (
@@ -1481,6 +1488,13 @@ function WidgetContextMenuButton({
             <Pencil className="mr-2 h-4 w-4" />
             Rename
           </DropdownMenuItem>
+          {/* With things under it, the HTML Doc moves with its folder. */}
+          {!hasFolderActions && !archived && (
+            <DropdownMenuItem onClick={onMove}>
+              <FolderInput className="mr-2 h-4 w-4" />
+              Move
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={archived ? onRestore : onArchive}>
             {archived ? (
               <RotateCcw className="mr-2 h-4 w-4" />
@@ -1504,6 +1518,12 @@ function WidgetContextMenuButton({
                 <DropdownMenuItem onClick={onRenameFolder}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Rename
+                </DropdownMenuItem>
+              )}
+              {onMoveFolder && (
+                <DropdownMenuItem onClick={onMoveFolder}>
+                  <FolderInput className="mr-2 h-4 w-4" />
+                  Move
                 </DropdownMenuItem>
               )}
               {(folderArchived ? onRestoreFolder : onArchiveFolder) && (
@@ -1534,15 +1554,27 @@ function WidgetContextMenuButton({
 
 // ── Space Docs Sub-Section ───────────────────────────────────
 
-/** Drag-reorder state and callbacks shared by every row of one doc tree. */
+/**
+ * Where a drag would land on a row: beside it, to reorder, or into it, to
+ * move there when the row is a folder.
+ */
+interface DropHint {
+  path: string
+  after: boolean
+  into: boolean
+}
+
+/** Drag state and callbacks shared by every row of one doc tree. */
 interface DocReorder {
   dragPath: string | null
-  dropHint: { path: string; after: boolean } | null
+  dropHint: DropHint | null
   canDrop: (target: TreeNode) => boolean
+  canDropInto: (target: TreeNode) => boolean
   onDragStart: (node: TreeNode) => void
-  onDragOver: (node: TreeNode, after: boolean) => void
+  onDragOver: (node: TreeNode, after: boolean, into: boolean) => void
   onClearHint: () => void
   onDrop: () => void
+  onDropInto: (target: TreeNode) => void
   onEnd: () => void
 }
 
@@ -1559,32 +1591,41 @@ function treeDragPresentation(node: TreeNode, reorder?: DocReorder) {
           reorder.onDragStart(node)
         },
         onDragOver: (event: React.DragEvent) => {
-          if (!reorder.canDrop(node)) {
+          const rect = event.currentTarget.getBoundingClientRect()
+          const offset = (event.clientY - rect.top) / rect.height
+          // The middle of a folder's row moves into it; its edges reorder.
+          const into =
+            reorder.canDropInto(node) &&
+            (!reorder.canDrop(node) || (offset > 0.25 && offset < 0.75))
+          if (!into && !reorder.canDrop(node)) {
             reorder.onClearHint()
             return
           }
           event.preventDefault()
           event.dataTransfer.dropEffect = "move"
-          const rect = event.currentTarget.getBoundingClientRect()
-          reorder.onDragOver(node, event.clientY > rect.top + rect.height / 2)
+          reorder.onDragOver(node, offset > 0.5, into)
         },
         onDrop: (event: React.DragEvent) => {
           event.preventDefault()
-          if (reorder.canDrop(node) && reorder.dropHint?.path === node.path) {
-            reorder.onDrop()
-          }
+          const hint = reorder.dropHint?.path === node.path ? reorder.dropHint : null
+          if (hint?.into && reorder.canDropInto(node)) reorder.onDropInto(node)
+          else if (hint && reorder.canDrop(node)) reorder.onDrop()
           reorder.onEnd()
         },
         onDragEnd: () => reorder.onEnd(),
       }
     : {}
-  const dropIndicator = dropHere && (
-    <span
-      className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-sidebar-primary ${
-        dropHere.after ? "-bottom-px" : "-top-px"
-      }`}
-    />
-  )
+  const dropIndicator =
+    dropHere &&
+    (dropHere.into ? (
+      <span className="pointer-events-none absolute inset-0 z-10 rounded-md ring-2 ring-inset ring-sidebar-primary" />
+    ) : (
+      <span
+        className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-sidebar-primary ${
+          dropHere.after ? "-bottom-px" : "-top-px"
+        }`}
+      />
+    ))
   return { dragProps, dropIndicator, isDragging }
 }
 
@@ -1684,10 +1725,8 @@ function SpaceTreeSection({
   const [drag, setDrag] = useState<{ path: string; isFolder: boolean } | null>(
     null
   )
-  const [dropHint, setDropHint] = useState<{
-    path: string
-    after: boolean
-  } | null>(null)
+  const [dropHint, setDropHint] = useState<DropHint | null>(null)
+  const move = useMoveItem(spaceId)
   const dragPath = drag?.path ?? null
   const pendingSaveRef = useRef<string[] | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
@@ -1731,6 +1770,40 @@ function SpaceTreeSection({
       // visible effect. Every common document format otherwise shares ordering.
       target.isFolder === drag.isFolder
   )
+
+  // A drop in the middle of a folder's row moves the item into that folder.
+  const canDropInto = useStableCallback(
+    (target: TreeNode) =>
+      drag !== null &&
+      target.isFolder &&
+      !target.archived &&
+      !pathIsAtOrBelow(target.path, drag.path) &&
+      documentPathKey(parentOf(drag.path)) !== documentPathKey(target.path) &&
+      (!drag.isFolder || index.folderSupports(drag.path, "move"))
+  )
+
+  const handleDropInto = useStableCallback((target: TreeNode) => {
+    if (!drag) return
+    const kind: MoveKind = drag.isFolder
+      ? "folder"
+      : index.isHtmlDocument(drag.path)
+        ? "html"
+        : "document"
+    void move({
+      kind,
+      path: drag.path,
+      folder: target.path,
+      folderLabel: target.label,
+    }).catch((error: unknown) => {
+      toast.error(
+        moveRefusal(
+          error,
+          pathInFolder(drag.path, target.path),
+          drag.isFolder ? "folder" : "doc"
+        ) ?? "Couldn’t move it. Try again."
+      )
+    })
+  })
 
   const handleDrop = useStableCallback(() => {
     if (!dragPath || !dropHint) return
@@ -1801,23 +1874,25 @@ function SpaceTreeSection({
       dragPath,
       dropHint,
       canDrop,
+      canDropInto,
       onDragStart: (node) =>
         setDrag({ path: node.path, isFolder: node.isFolder }),
-      onDragOver: (node, after) => {
+      onDragOver: (node, after, into) => {
         setDropHint((prev) =>
-          prev?.path === node.path && prev.after === after
+          prev?.path === node.path && prev.after === after && prev.into === into
             ? prev
-            : { path: node.path, after }
+            : { path: node.path, after, into }
         )
       },
       onClearHint: () => setDropHint(null),
       onDrop: handleDrop,
+      onDropInto: handleDropInto,
       onEnd: () => {
         setDrag(null)
         setDropHint(null)
       },
     }),
-    [dragPath, dropHint, canDrop, handleDrop]
+    [dragPath, dropHint, canDrop, canDropInto, handleDrop, handleDropInto]
   )
   // Use the common catalog so every archived format keeps its current row visible.
   const hasArchivedCurrent = useRouterState({
@@ -2225,12 +2300,6 @@ function DocTreeItem({
   canEdit,
   rowActions,
 }: TreeRowProps) {
-  const navigate = useNavigate()
-  const router = useRouter()
-
-  const view = specializedDocumentView(node)
-  const docEntry =
-    view === "doc" ? index.doc(node.path, node.archived) : undefined
   const documentFullPath = `${documentRoutePrefix(spaceId)}${node.path}`
   // A folder auto-expands when the current route lives under it — the active
   // item may be a doc OR a widget nested inside this folder.
@@ -2239,24 +2308,7 @@ function DocTreeItem({
   // With a list beside the page, that list marks the open document.
   const isActive = relation === "self" && listBeside === null
   const containsCurrent = relation === "inside"
-  // An HTML doc open below this folder, read when a folder action needs it.
-  const openWidgetUnderNode = () => {
-    const openPath = routeDocumentPath(router.state.location.pathname, spaceId)
-    return openPath !== null &&
-      index.isHtmlDocument(openPath) &&
-      documentPathIsAtOrBelow(openPath, node.path)
-      ? openPath
-      : undefined
-  }
   const hasDocumentAtFolder = node.isFolder && node.kind !== "folder"
-  const folderMoveUnavailable =
-    node.isFolder && !index.folderSupports(node.path, "move")
-  const folderArchiveUnavailable =
-    node.isFolder && !index.folderSupports(node.path, "archive")
-  const folderDeleteUnavailable =
-    node.isFolder && !index.folderSupports(node.path, "delete")
-  const exactDocumentArchived = (docEntry?.archived ?? node.archived) === true
-  const archived = node.isFolder ? folderArchived : exactDocumentArchived
   const folderKey = `${spaceId}:${node.path}`
   const revealCurrent = useContext(RevealCurrent)
   const layout = useSidebarLayout()
@@ -2282,16 +2334,8 @@ function DocTreeItem({
     if (node.isFolder) rememberOpen("folder", folderKey, next)
     setOpenStored(next)
   }
-  const [renameOpen, setRenameOpen] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
   const userCollapsedNodeRef = useRef(false)
-  const filesOn = useDeploymentInfo().data?.capabilities.files ?? false
   const isFile = node.format?.id === "worktable.file"
-  // Files and drawings use the common document operations; with files on,
-  // Docs do too, so a Doc's folder goes with it.
-  const commonOperations =
-    isFile || node.format?.id === "worktable.quickdraw" || filesOn
-  const noun = isFile ? "File" : "Doc"
 
   // A document opened from outside the tree opens the folders down to it,
   // even ones the person folded.
@@ -2337,175 +2381,6 @@ function DocTreeItem({
       () => setOpenState(nextOpen),
       () => collapsiblePanel(root)
     )
-  }
-
-  // A Doc's name is its title; other documents are named by their path.
-  const namedByTitle =
-    !node.isFolder &&
-    (node.format?.id === "worktable.rich-text" ||
-      node.format?.id === "worktable.markdown")
-  const handleRename = async (newPath: string) => {
-    const openPath = router.state.location.pathname
-    // Keep an open document on screen where it now lives.
-    const follow = async (renamed: Array<{ from: string; to: string }>) => {
-      await Promise.all([
-        onRefresh(),
-        ...(node.isFolder ? [onWidgetRefresh()] : []),
-      ])
-      if (!routeRelation(openPath, documentFullPath)) return
-      const oldOpenPath = `${node.path}${openPath.slice(documentFullPath.length)}`
-      const target = renamed.find((r) => r.from === oldOpenPath)?.to
-      if (target && target !== oldOpenPath) {
-        void navigate({
-          to: "/spaces/$spaceId/documents/$",
-          params: { spaceId, _splat: target },
-        })
-      }
-    }
-    try {
-      // The server slugifies the target, so follow its from→to mapping rather
-      // than the human-typed newPath when re-navigating an open document.
-      const result = node.isFolder
-        ? await moveDocumentFolder(spaceId, node.path, newPath)
-        : node.format?.id === "worktable.quickdraw" || isFile
-          ? await mutateDocument(spaceId, "move", node.path, newPath).then(
-              (result) => ({
-                renamed: [{ from: node.path, to: result.to ?? newPath }],
-              })
-            )
-          : namedByTitle
-            ? await retitleDoc(spaceId, node.path, newPath)
-            : await renameDoc(spaceId, node.path, newPath, "document")
-      await follow(result.renamed ?? [])
-      toast.success(node.isFolder ? "Folder renamed" : `${noun} renamed`)
-      return true
-    } catch (error) {
-      // A doc can move before setting its title fails.
-      const moved =
-        error instanceof HttpError &&
-        Array.isArray((error.body as { renamed?: unknown } | null)?.renamed)
-          ? ((error.body as { renamed: Array<{ from: string; to: string }> })
-              .renamed)
-          : []
-      if (moved.length > 0) await follow(moved)
-      const refused =
-        hiddenNameError(error) ??
-        takenNameError(error, newPath, node.isFolder ? "folder" : "doc")
-      if (refused) return refused
-      toast.error(
-        error instanceof DrawingUnsavedError
-          ? error.message
-          : node.isFolder
-            ? "Failed to rename folder"
-            : "Failed to rename doc"
-      )
-      return false
-    }
-  }
-
-  /** `keep`: what in a Doc's folder stays; the server decides when omitted. */
-  const handleDelete = async (keep?: string[]): Promise<boolean> => {
-    try {
-      const openRelation = routeRelation(
-        router.state.location.pathname,
-        documentFullPath
-      )
-      const navigateAfterDelete = node.isFolder
-        ? openRelation !== null
-        : openRelation === "self"
-      if (node.isFolder && !(filesOn && hasDocumentAtFolder)) {
-        await deleteDocumentFolder(spaceId, node.path)
-      } else if (commonOperations) {
-        await deleteDocument(spaceId, node.path, keep)
-      } else {
-        await deleteDoc(spaceId, node.path)
-      }
-      if (navigateAfterDelete) {
-        await navigate({ to: "/spaces/$spaceId", params: { spaceId } })
-      }
-      if (node.isFolder) {
-        await Promise.all([onRefresh(), onWidgetRefresh()])
-      } else {
-        await onRefresh()
-      }
-      toast.success(
-        node.isFolder && !(filesOn && hasDocumentAtFolder)
-          ? "Folder deleted"
-          : `${noun} deleted`
-      )
-      return true
-    } catch (error) {
-      toast.error(
-        node.isFolder
-          ? folderLifecycleError(error, "Couldn’t delete folder. Try again.")
-          : `Couldn’t delete this ${noun.toLowerCase()}. Try again.`
-      )
-      return false
-    }
-  }
-
-  const handleArchive = async () => {
-    try {
-      if (commonOperations) await mutateDocument(spaceId, "archive", node.path)
-      else await archiveDoc(spaceId, node.path)
-      await onRefresh()
-      toast.success(`${noun} archived`)
-    } catch {
-      toast.error(`Failed to archive ${noun.toLowerCase()}`)
-    }
-  }
-
-  const handleRestore = async () => {
-    try {
-      if (commonOperations) await mutateDocument(spaceId, "restore", node.path)
-      else await restoreDoc(spaceId, node.path)
-      await onRefresh()
-      toast.success(`${noun} restored`)
-    } catch {
-      toast.error(`Failed to restore ${noun.toLowerCase()}`)
-    }
-  }
-
-  const handleArchiveFolder = async () => {
-    const openWidget = openWidgetUnderNode()
-    try {
-      await archiveDocumentFolder(spaceId, node.path)
-      await Promise.all([onRefresh(), onWidgetRefresh(openWidget)])
-      toast.success("Folder archived")
-    } catch (error) {
-      toast.error(folderLifecycleError(error, "Failed to archive folder"))
-    }
-  }
-
-  const handleRestoreFolder = async () => {
-    const openWidget = openWidgetUnderNode()
-    try {
-      await restoreDocumentFolder(spaceId, node.path)
-      await Promise.all([onRefresh(), onWidgetRefresh(openWidget)])
-      toast.success("Folder restored")
-    } catch (error) {
-      toast.error(folderLifecycleError(error, "Failed to restore folder"))
-    }
-  }
-
-  const handleCopyMarkdown = async () => {
-    try {
-      const markdown = await exportDocMarkdown(spaceId, node.path)
-      await copyText(markdown)
-      toast.success("Copied as Markdown")
-    } catch (err) {
-      toast.error("Couldn’t copy this doc. Try again.")
-      console.error("Failed to copy doc:", err)
-    }
-  }
-
-  const handleDownload = async () => {
-    try {
-      await downloadDocMarkdown(spaceId, node.path)
-    } catch (err) {
-      toast.error("Couldn’t download this doc. Try again.")
-      console.error("Failed to download doc:", err)
-    }
   }
 
   const { dragProps, dropIndicator, isDragging } = treeDragPresentation(
@@ -2640,60 +2515,17 @@ function DocTreeItem({
                 canCreate={canEdit}
                 onCreated={onNavigate}
               >
-                {(newItems) =>
-                  view === "html" ? (
-                    <WidgetTreeActions
-                      key={`${node.path}:${exactDocumentArchived ? "archived" : "active"}`}
-                      spaceId={spaceId}
-                      widgetId={node.path}
-                      documentName={node.label}
-                      archived={exactDocumentArchived}
-                      onRefresh={onWidgetRefresh}
-                      onRenameFolder={
-                        folderMoveUnavailable
-                          ? undefined
-                          : () => setRenameOpen(true)
-                      }
-                      folderArchived={folderArchived}
-                      onArchiveFolder={
-                        folderArchiveUnavailable ? undefined : handleArchiveFolder
-                      }
-                      onRestoreFolder={
-                        folderArchiveUnavailable ? undefined : handleRestoreFolder
-                      }
-                      onDeleteFolder={
-                        folderDeleteUnavailable
-                          ? undefined
-                          : () => setDeleteOpen(true)
-                      }
-                      newItems={newItems}
-                    />
-                  ) : (
-                    <DocContextMenuButton
-                      documentName={node.label}
-                      newItems={newItems}
-                      archived={archived}
-                      onRename={
-                        folderMoveUnavailable
-                          ? undefined
-                          : () => setRenameOpen(true)
-                      }
-                      onDelete={
-                        folderDeleteUnavailable
-                          ? undefined
-                          : () => setDeleteOpen(true)
-                      }
-                      onArchive={
-                        folderArchiveUnavailable ? undefined : handleArchiveFolder
-                      }
-                      onRestore={
-                        folderArchiveUnavailable ? undefined : handleRestoreFolder
-                      }
-                      onCopyMarkdown={docEntry ? handleCopyMarkdown : undefined}
-                      onDownload={docEntry ? handleDownload : undefined}
-                    />
-                  )
-                }
+                {(newItems) => (
+                  <DocRowMenu
+                    node={node}
+                    spaceId={spaceId}
+                    index={index}
+                    folderArchived={folderArchived}
+                    onRefresh={onRefresh}
+                    onWidgetRefresh={onWidgetRefresh}
+                    newItems={newItems}
+                  />
+                )}
               </RowNewActions>
             </div>
           </div>
@@ -2727,27 +2559,6 @@ function DocTreeItem({
             </div>
           </CollapsibleContent>
         </Collapsible>
-        <DeferredMount active={renameOpen}>
-          <RenameDialog
-            open={renameOpen}
-            onClose={() => setRenameOpen(false)}
-            onRename={handleRename}
-            currentPath={node.path}
-            isFolder
-          />
-        </DeferredMount>
-        <DeferredMount active={deleteOpen}>
-          {/* A Doc with things under it is deleted as a Doc with its folder. */}
-          <DeleteDialog
-            open={deleteOpen}
-            onClose={() => setDeleteOpen(false)}
-            onConfirm={handleDelete}
-            itemName={node.name}
-            {...(filesOn && hasDocumentAtFolder
-              ? { noun, uses: { spaceId, path: node.path } }
-              : { isFolder: true })}
-          />
-        </DeferredMount>
       </>
     )
   }
@@ -2786,26 +2597,368 @@ function DocTreeItem({
         <RowMeta node={node} />
         <div className="flex shrink-0 items-center pr-1 opacity-100 transition-opacity focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 sm:opacity-0 sm:group-hover/doc:opacity-100">
           {rowActions}
-          <DocContextMenuButton
-            documentName={node.label}
-            archived={archived}
-            onRename={() => setRenameOpen(true)}
-            onDelete={() => setDeleteOpen(true)}
-            onArchive={handleArchive}
-            onRestore={handleRestore}
-            onCopyMarkdown={
-              node.format?.id === "worktable.quickdraw" || isFile
-                ? undefined
-                : handleCopyMarkdown
-            }
-            onDownload={
-              node.format?.id === "worktable.quickdraw" || isFile
-                ? undefined
-                : handleDownload
-            }
+          <DocRowMenu
+            node={node}
+            spaceId={spaceId}
+            index={index}
+            folderArchived={folderArchived}
+            onRefresh={onRefresh}
+            onWidgetRefresh={onWidgetRefresh}
           />
         </div>
       </div>
+    </>
+  )
+}
+
+// ── Row menu ─────────────────────────────────────────────────
+
+/**
+ * A Doc, file or folder row's menu and the dialogs it opens, as the sidebar
+ * shows it. Folder lists show the same menu on their rows.
+ */
+export function DocRowMenu({
+  node,
+  spaceId,
+  index,
+  folderArchived,
+  onRefresh,
+  onWidgetRefresh,
+  newItems,
+}: {
+  node: TreeNode
+  spaceId: string
+  index: SpaceDocumentIndex
+  folderArchived?: boolean
+  onRefresh: () => Promise<void>
+  onWidgetRefresh: (widgetId?: string) => Promise<void>
+  /** Creation choices a folder's menu lists first, where it has no + of its own. */
+  newItems?: ReactNode
+}) {
+  const navigate = useNavigate()
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const view = specializedDocumentView(node)
+  const docEntry =
+    view === "doc" ? index.doc(node.path, node.archived) : undefined
+  const documentFullPath = `${documentRoutePrefix(spaceId)}${node.path}`
+  // An HTML doc open below this folder, read when a folder action needs it.
+  const openWidgetUnderNode = () => {
+    const openPath = routeDocumentPath(router.state.location.pathname, spaceId)
+    return openPath !== null &&
+      index.isHtmlDocument(openPath) &&
+      documentPathIsAtOrBelow(openPath, node.path)
+      ? openPath
+      : undefined
+  }
+  const hasDocumentAtFolder = node.isFolder && node.kind !== "folder"
+  const folderMoveUnavailable =
+    node.isFolder && !index.folderSupports(node.path, "move")
+  const folderArchiveUnavailable =
+    node.isFolder && !index.folderSupports(node.path, "archive")
+  const folderDeleteUnavailable =
+    node.isFolder && !index.folderSupports(node.path, "delete")
+  const exactDocumentArchived = (docEntry?.archived ?? node.archived) === true
+  const archived = node.isFolder ? folderArchived : exactDocumentArchived
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const moveThis = () => openMove({ spaceId, path: node.path })
+  const filesOn = useDeploymentInfo().data?.capabilities.files ?? false
+  const isFile = node.format?.id === "worktable.file"
+  // Files and drawings use the common document operations; with files on,
+  // Docs do too, so a Doc's folder goes with it.
+  const commonOperations =
+    isFile || node.format?.id === "worktable.quickdraw" || filesOn
+  const noun = isFile ? "File" : "Doc"
+
+  // A Doc's name is its title; other documents are named by their path.
+  const namedByTitle =
+    !node.isFolder &&
+    (node.format?.id === "worktable.rich-text" ||
+      node.format?.id === "worktable.markdown")
+  const handleRename = async (newPath: string) => {
+    const openPath = router.state.location.pathname
+    // Keep an open document on screen where it now lives.
+    const follow = async (renamed: Array<{ from: string; to: string }>) => {
+      const worktableId = queryClient.getQueryData(
+        workspaceQueryOptions().queryKey
+      )?.id
+      if (worktableId) {
+        for (const { from, to } of renamed) {
+          moveRecentOpens(worktableId, spaceId, from, to)
+        }
+      }
+      await Promise.all([
+        onRefresh(),
+        ...(node.isFolder ? [onWidgetRefresh()] : []),
+      ])
+      if (!routeRelation(openPath, documentFullPath)) return
+      const oldOpenPath = `${node.path}${openPath.slice(documentFullPath.length)}`
+      const target = renamed.find((r) => r.from === oldOpenPath)?.to
+      if (target && target !== oldOpenPath) {
+        void navigate({
+          to: "/spaces/$spaceId/documents/$",
+          params: { spaceId, _splat: target },
+        })
+      }
+    }
+    try {
+      // The server slugifies the target, so follow its from→to mapping rather
+      // than the human-typed newPath when re-navigating an open document.
+      const result = node.isFolder
+        ? await moveDocumentFolder(spaceId, node.path, newPath)
+        : node.format?.id === "worktable.quickdraw" || isFile
+          ? await mutateDocument(spaceId, "move", node.path, newPath).then(
+              (result) => ({
+                renamed: [{ from: node.path, to: result.to ?? newPath }],
+              })
+            )
+          : namedByTitle
+            ? await retitleDoc(spaceId, node.path, newPath)
+            : await renameDoc(spaceId, node.path, newPath, "document")
+      await follow(result.renamed ?? [])
+      toast.success(node.isFolder ? "Folder renamed" : `${noun} renamed`)
+      return true
+    } catch (error) {
+      // A doc can move before setting its title fails.
+      const moved =
+        error instanceof HttpError &&
+        Array.isArray((error.body as { renamed?: unknown } | null)?.renamed)
+          ? (error.body as { renamed: Array<{ from: string; to: string }> })
+              .renamed
+          : []
+      if (moved.length > 0) await follow(moved)
+      const refused =
+        hiddenNameError(error) ??
+        takenNameError(error, newPath, node.isFolder ? "folder" : "doc")
+      if (refused) return refused
+      toast.error(
+        error instanceof DrawingUnsavedError
+          ? error.message
+          : node.isFolder
+            ? "Failed to rename folder"
+            : "Failed to rename doc"
+      )
+      return false
+    }
+  }
+
+  /** `keep`: what in a Doc's folder stays; the server decides when omitted. */
+  const handleDelete = async (keep?: string[]): Promise<boolean> => {
+    try {
+      const openRelation = routeRelation(
+        router.state.location.pathname,
+        documentFullPath
+      )
+      const navigateAfterDelete = node.isFolder
+        ? openRelation !== null
+        : openRelation === "self"
+      if (node.isFolder && !(filesOn && hasDocumentAtFolder)) {
+        await deleteDocumentFolder(spaceId, node.path)
+      } else if (commonOperations) {
+        await deleteDocument(spaceId, node.path, keep)
+      } else {
+        await deleteDoc(spaceId, node.path)
+      }
+      if (navigateAfterDelete) {
+        await navigate({ to: "/spaces/$spaceId", params: { spaceId } })
+      }
+      if (node.isFolder) {
+        await Promise.all([onRefresh(), onWidgetRefresh()])
+      } else {
+        await onRefresh()
+      }
+      toast.success(
+        node.isFolder && !(filesOn && hasDocumentAtFolder)
+          ? "Folder deleted"
+          : `${noun} deleted`
+      )
+      return true
+    } catch (error) {
+      toast.error(
+        node.isFolder
+          ? folderLifecycleError(error, "Couldn’t delete folder. Try again.")
+          : `Couldn’t delete this ${noun.toLowerCase()}. Try again.`
+      )
+      return false
+    }
+  }
+
+  const handleArchive = async () => {
+    try {
+      if (commonOperations) await mutateDocument(spaceId, "archive", node.path)
+      else await archiveDoc(spaceId, node.path)
+      await onRefresh()
+      toast.success(`${noun} archived`)
+    } catch {
+      toast.error(`Failed to archive ${noun.toLowerCase()}`)
+    }
+  }
+
+  const handleRestore = async () => {
+    try {
+      if (commonOperations) await mutateDocument(spaceId, "restore", node.path)
+      else await restoreDoc(spaceId, node.path)
+      await onRefresh()
+      toast.success(`${noun} restored`)
+    } catch {
+      toast.error(`Failed to restore ${noun.toLowerCase()}`)
+    }
+  }
+
+  const handleArchiveFolder = async () => {
+    const openWidget = openWidgetUnderNode()
+    try {
+      await archiveDocumentFolder(spaceId, node.path)
+      await Promise.all([onRefresh(), onWidgetRefresh(openWidget)])
+      toast.success("Folder archived")
+    } catch (error) {
+      toast.error(folderLifecycleError(error, "Failed to archive folder"))
+    }
+  }
+
+  const handleRestoreFolder = async () => {
+    const openWidget = openWidgetUnderNode()
+    try {
+      await restoreDocumentFolder(spaceId, node.path)
+      await Promise.all([onRefresh(), onWidgetRefresh(openWidget)])
+      toast.success("Folder restored")
+    } catch (error) {
+      toast.error(folderLifecycleError(error, "Failed to restore folder"))
+    }
+  }
+
+  const handleCopyMarkdown = async () => {
+    try {
+      const markdown = await exportDocMarkdown(spaceId, node.path)
+      await copyText(markdown)
+      toast.success("Copied as Markdown")
+    } catch (err) {
+      toast.error("Couldn’t copy this doc. Try again.")
+      console.error("Failed to copy doc:", err)
+    }
+  }
+
+  const handleDownload = async () => {
+    try {
+      await downloadDocMarkdown(spaceId, node.path)
+    } catch (err) {
+      toast.error("Couldn’t download this doc. Try again.")
+      console.error("Failed to download doc:", err)
+    }
+  }
+
+  if (node.isFolder) {
+    return (
+      <>
+        {view === "html" ? (
+          <WidgetTreeActions
+            key={`${node.path}:${exactDocumentArchived ? "archived" : "active"}`}
+            spaceId={spaceId}
+            widgetId={node.path}
+            documentName={node.label}
+            archived={exactDocumentArchived}
+            onRefresh={onWidgetRefresh}
+            onRenameFolder={
+              folderMoveUnavailable ? undefined : () => setRenameOpen(true)
+            }
+            onMoveFolder={
+              folderMoveUnavailable || archived ? undefined : moveThis
+            }
+            folderArchived={folderArchived}
+            onArchiveFolder={
+              folderArchiveUnavailable ? undefined : handleArchiveFolder
+            }
+            onRestoreFolder={
+              folderArchiveUnavailable ? undefined : handleRestoreFolder
+            }
+            onDeleteFolder={
+              folderDeleteUnavailable ? undefined : () => setDeleteOpen(true)
+            }
+            newItems={newItems}
+          />
+        ) : (
+          <DocContextMenuButton
+            documentName={node.label}
+            newItems={newItems}
+            archived={archived}
+            onRename={
+              folderMoveUnavailable ? undefined : () => setRenameOpen(true)
+            }
+            onMove={folderMoveUnavailable || archived ? undefined : moveThis}
+            onDelete={
+              folderDeleteUnavailable ? undefined : () => setDeleteOpen(true)
+            }
+            onArchive={
+              folderArchiveUnavailable ? undefined : handleArchiveFolder
+            }
+            onRestore={
+              folderArchiveUnavailable ? undefined : handleRestoreFolder
+            }
+            onCopyMarkdown={docEntry ? handleCopyMarkdown : undefined}
+            onDownload={docEntry ? handleDownload : undefined}
+          />
+        )}
+        <DeferredMount active={renameOpen}>
+          <RenameDialog
+            open={renameOpen}
+            onClose={() => setRenameOpen(false)}
+            onRename={handleRename}
+            currentPath={node.path}
+            isFolder
+          />
+        </DeferredMount>
+        <DeferredMount active={deleteOpen}>
+          {/* A Doc with things under it is deleted as a Doc with its folder. */}
+          <DeleteDialog
+            open={deleteOpen}
+            onClose={() => setDeleteOpen(false)}
+            onConfirm={handleDelete}
+            itemName={node.name}
+            {...(filesOn && hasDocumentAtFolder
+              ? { noun, uses: { spaceId, path: node.path } }
+              : { isFolder: true })}
+          />
+        </DeferredMount>
+      </>
+    )
+  }
+
+  // An HTML Doc's own menu; the sidebar shows it on its row directly.
+  if (view === "html") {
+    return (
+      <WidgetTreeActions
+        key={`${node.path}:${exactDocumentArchived ? "archived" : "active"}`}
+        spaceId={spaceId}
+        widgetId={node.path}
+        documentName={node.label}
+        archived={exactDocumentArchived}
+        onRefresh={onWidgetRefresh}
+      />
+    )
+  }
+
+  return (
+    <>
+      <DocContextMenuButton
+        documentName={node.label}
+        archived={archived}
+        onRename={() => setRenameOpen(true)}
+        onMove={archived ? undefined : moveThis}
+        onDelete={() => setDeleteOpen(true)}
+        onArchive={handleArchive}
+        onRestore={handleRestore}
+        onCopyMarkdown={
+          node.format?.id === "worktable.quickdraw" || isFile
+            ? undefined
+            : handleCopyMarkdown
+        }
+        onDownload={
+          node.format?.id === "worktable.quickdraw" || isFile
+            ? undefined
+            : handleDownload
+        }
+      />
       <DeferredMount active={renameOpen}>
         <RenameDialog
           open={renameOpen}

@@ -1,6 +1,15 @@
 import { Link, Navigate, useParams, useRouterState } from "@tanstack/react-router"
 import { ChevronLeft, ChevronRight, Folder, FolderOpen, X } from "lucide-react"
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentNodeIcon } from "@/components/document-node-icon"
@@ -14,9 +23,12 @@ import {
 import { ScrollFadeArea } from "@/components/scroll-fade-area"
 import { rememberedOpen, rememberOpen } from "@/lib/sidebar-open-state"
 import { collapsiblePanel, transitionSidebar } from "@/lib/sidebar-transition"
-import { useSpaceDocs } from "@/lib/docs-queries"
-import { useDocuments } from "@/lib/documents-queries"
-import { useSpaces } from "@/lib/queries"
+import { DocRowMenu } from "@/components/app-sidebar"
+import { useStableCallback } from "@/hooks/use-stable-callback"
+import { docQueryKeys, useSpaceDocs } from "@/lib/docs-queries"
+import { documentQueryKeys, useDocuments } from "@/lib/documents-queries"
+import { useRefreshDocumentLists } from "@/lib/lifetime"
+import { queryKeys, useSpaces } from "@/lib/queries"
 import {
   browseFolder,
   markTreeNavigation,
@@ -29,7 +41,9 @@ import {
   findTreeNode,
   getDocOrder,
   getDocSort,
+  spaceDocumentIndex,
   spaceDocumentTrees,
+  type SpaceDocumentIndex,
 } from "@/lib/space-document-tree"
 import type { TreeNode } from "@/lib/tree"
 import type { DocListEntry, DocumentListItem } from "@worktable/types"
@@ -60,6 +74,10 @@ function useFolder(spaceId: string, folder: string) {
     // See All lists the whole folder, the files its Docs show included.
     withEmbedded: true,
   })
+  const index = spaceDocumentIndex({
+    documents: documents ?? NO_DOCUMENTS,
+    docs: docs ?? NO_DOCS,
+  })
   return useMemo(() => {
     const childrenOf = (path: string) =>
       path ? (findTreeNode(trees.active, path)?.children ?? []) : trees.active
@@ -71,8 +89,73 @@ function useFolder(spaceId: string, folder: string) {
       items: childrenOf(folder),
       parentItems: folder ? childrenOf(parentFolder(folder)) : [],
       loading: isLoading,
+      index,
+      canEdit: space?.permissions?.edit !== false,
     }
-  }, [trees.active, folder, space, isLoading])
+  }, [trees.active, folder, space, isLoading, index])
+}
+
+/** What a list row's menu needs: the Space's lookups and how to refresh. */
+interface RowMenuFrame {
+  index: SpaceDocumentIndex
+  onRefresh: () => Promise<void>
+  onWidgetRefresh: (widgetId?: string) => Promise<void>
+}
+
+const RowMenus = createContext<RowMenuFrame | null>(null)
+
+/** The lists a row's change shows in, refreshed by exact key. */
+function useRowMenuFrame(spaceId: string, index: SpaceDocumentIndex): RowMenuFrame {
+  const queryClient = useQueryClient()
+  const refreshLists = useRefreshDocumentLists(spaceId)
+  const onRefresh = useStableCallback(async () => {
+    await Promise.all([
+      refreshLists(),
+      queryClient.invalidateQueries({
+        queryKey: docQueryKeys.docs(spaceId),
+        exact: true,
+      }),
+    ])
+  })
+  // An open HTML Doc shows its name and archive state from its page check.
+  const onWidgetRefresh = useStableCallback(async (widgetId?: string) => {
+    await Promise.all([
+      onRefresh(),
+      ...(widgetId
+        ? [
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.widget(spaceId, widgetId),
+              exact: true,
+            }),
+            queryClient.invalidateQueries({
+              queryKey: documentQueryKeys.page(spaceId, widgetId),
+              exact: true,
+            }),
+          ]
+        : []),
+    ])
+  })
+  return useMemo(
+    () => ({ index, onRefresh, onWidgetRefresh }),
+    [index, onRefresh, onWidgetRefresh]
+  )
+}
+
+/** A row's menu, shown on hover as in the sidebar, and always on touch. */
+function RowMenu({ spaceId, node }: { spaceId: string; node: TreeNode }) {
+  const frame = useContext(RowMenus)
+  if (!frame) return null
+  return (
+    <div className="flex shrink-0 items-center pr-1 opacity-100 transition-opacity focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 sm:opacity-0 sm:group-hover/row:opacity-100">
+      <DocRowMenu
+        node={node}
+        spaceId={spaceId}
+        index={frame.index}
+        onRefresh={frame.onRefresh}
+        onWidgetRefresh={frame.onWidgetRefresh}
+      />
+    </div>
+  )
 }
 
 /**
@@ -128,7 +211,32 @@ function FolderLink({
 const rowClass =
   "flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors duration-180 sm:min-h-0"
 
+/** A row with its menu: the row's highlight takes the menu in, as in the sidebar. */
+function rowFrame(active = false): string {
+  return cn(
+    "group/row flex min-w-0 flex-1 items-center rounded-md transition-colors duration-180",
+    active ? "bg-sidebar-accent" : "hover:bg-accent"
+  )
+}
+
 function DocumentRow({
+  spaceId,
+  node,
+  active,
+}: {
+  spaceId: string
+  node: TreeNode
+  active: boolean
+}) {
+  return (
+    <div className={rowFrame(active)}>
+      <DocumentLink spaceId={spaceId} node={node} active={active} />
+      <RowMenu spaceId={spaceId} node={node} />
+    </div>
+  )
+}
+
+function DocumentLink({
   spaceId,
   node,
   active,
@@ -145,8 +253,8 @@ function DocumentRow({
       className={cn(
         rowClass,
         active
-          ? "bg-sidebar-accent font-medium text-primary"
-          : "text-foreground/80 hover:bg-accent hover:text-foreground"
+          ? "font-medium text-primary"
+          : "text-foreground/80 group-hover/row:text-foreground"
       )}
       aria-current={active ? "page" : undefined}
       data-active={active ? "" : undefined}
@@ -214,17 +322,20 @@ function FolderBranch({
   const [open, onOpenChange] = useBranchOpen(spaceId, node, openPath)
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger
-        className={cn(rowClass, "text-foreground/80 hover:bg-accent hover:text-foreground")}
-        render={<button type="button" aria-expanded={open} data-tree-path={node.path} />}
-      >
-        {open ? (
-          <FolderOpen className="size-4 shrink-0 text-primary/60" />
-        ) : (
-          <Folder className="size-4 shrink-0 text-primary/60" />
-        )}
-        <TruncatedText text={node.label} className="min-w-0 flex-1" />
-      </CollapsibleTrigger>
+      <div className={rowFrame()}>
+        <CollapsibleTrigger
+          className={cn(rowClass, "text-foreground/80 group-hover/row:text-foreground")}
+          render={<button type="button" aria-expanded={open} data-tree-path={node.path} />}
+        >
+          {open ? (
+            <FolderOpen className="size-4 shrink-0 text-primary/60" />
+          ) : (
+            <Folder className="size-4 shrink-0 text-primary/60" />
+          )}
+          <TruncatedText text={node.label} className="min-w-0 flex-1" />
+        </CollapsibleTrigger>
+        <RowMenu spaceId={spaceId} node={node} />
+      </div>
       <CollapsibleContent className="collapsible-instant">
         <div className="ml-4 pl-2">
           <FolderItems spaceId={spaceId} items={node.children} openPath={openPath} />
@@ -327,7 +438,11 @@ export function FolderList({
   folder: string
   variant: "column" | "page"
 }) {
-  const { label, items, parentItems, loading } = useFolder(spaceId, folder)
+  const { label, items, parentItems, loading, index, canEdit } = useFolder(
+    spaceId,
+    folder
+  )
+  const rowMenus = useRowMenuFrame(spaceId, index)
   // Outside Folders Only the list opened from See All, so it can close.
   const layout = useSidebarLayout()
   const closable = variant === "column" && layout !== "folders"
@@ -390,7 +505,9 @@ export function FolderList({
     <p className="px-3 py-2 text-sm text-muted-foreground">Nothing here yet.</p>
   ) : (
     <nav aria-label={label}>
-      <FolderItems spaceId={spaceId} items={items} openPath={openPath} />
+      <RowMenus.Provider value={canEdit ? rowMenus : null}>
+        <FolderItems spaceId={spaceId} items={items} openPath={openPath} />
+      </RowMenus.Provider>
     </nav>
   )
   if (variant === "page") {

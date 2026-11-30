@@ -4,6 +4,7 @@
 // clears it.
 
 import { useSyncExternalStore } from "react"
+import { documentPathKey } from "./document-views"
 import { browserTeamCacheKey } from "./team-context"
 
 export type RecentOpenRole =
@@ -114,6 +115,62 @@ export function recordRecentOpen(worktableId: string, open: RecentOpen): void {
   const next = keepingPlace
     ? withOpenInPlace(opens, open)
     : withRecentOpen(opens, open)
+  try {
+    localStorage.setItem(storageKey(worktableId), JSON.stringify(next))
+  } catch {
+    // Storage that is full or switched off only costs the list.
+  }
+  for (const listener of listeners) listener()
+}
+
+/**
+ * Something moved in a Space: its pages, and the pages inside it, are listed
+ * where they are now, once each, in the places they had.
+ */
+export function withMovedOpens(
+  opens: readonly RecentOpen[],
+  spaceId: string,
+  from: string,
+  to: string
+): RecentOpen[] {
+  const fromKey = documentPathKey(from)
+  const moved = opens.map((open) => {
+    const match = /^\/spaces\/([^/]+)\/(documents|folders)\/(.+)$/.exec(open.path)
+    if (!match || match[1] !== spaceId) return open
+    let path: string
+    try {
+      path = decodeURIComponent(match[3]!)
+    } catch {
+      return open
+    }
+    const key = documentPathKey(path)
+    if (key !== fromKey && !key.startsWith(`${fromKey}/`)) return open
+    // Below the moved part, segments stay as the entry spells them.
+    const below = path.split("/").slice(from.split("/").length)
+    const next = [to, ...below].join("/")
+    const encoded = next.split("/").map(encodeURIComponent).join("/")
+    return { ...open, path: `/spaces/${spaceId}/${match[2]}/${encoded}` }
+  })
+  const seen = new Set<string>()
+  return moved.filter((open) => {
+    if (seen.has(open.path)) return false
+    seen.add(open.path)
+    return true
+  })
+}
+
+/** Keep this device's Recent pointing at what moved. */
+export function moveRecentOpens(
+  worktableId: string,
+  spaceId: string,
+  from: string,
+  to: string
+): void {
+  const opens = readRecentOpens(worktableId)
+  const next = withMovedOpens(opens, spaceId, from, to)
+  if (next.length === opens.length && next.every((open, i) => open === opens[i])) {
+    return
+  }
   try {
     localStorage.setItem(storageKey(worktableId), JSON.stringify(next))
   } catch {

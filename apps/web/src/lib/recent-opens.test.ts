@@ -5,6 +5,7 @@ import {
   readRecentOpens,
   recordRecentOpen,
   RECENT_OPENS_LIMIT,
+  withMovedOpens,
   type RecentOpen,
 } from "./recent-opens"
 
@@ -95,5 +96,44 @@ describe("recent opens", () => {
       ])
     )
     expect(readRecentOpens("wt").map((open) => open.title)).toEqual(["ok"])
+  })
+})
+
+describe("recent opens after a move", () => {
+  it("lists what moved, and what was inside it, where it is now, once", () => {
+    const opens: RecentOpen[] = [
+      doc("plans/q4/budget", 4),
+      doc("notes/q4", 3),
+      { ...doc("x", 2), path: "/spaces/other/documents/plans/q4" },
+      doc("plans/q40", 1),
+      { ...doc("q4", 0), path: "/spaces/hub/folders/Plans/Q4" },
+    ]
+    expect(
+      withMovedOpens(opens, "hub", "plans/q4", "notes/q4").map((open) => open.path)
+    ).toEqual([
+      "/spaces/hub/documents/notes/q4/budget",
+      "/spaces/hub/documents/notes/q4",
+      "/spaces/other/documents/plans/q4",
+      "/spaces/hub/documents/plans/q40",
+      "/spaces/hub/folders/notes/q4",
+    ])
+    // The moved part in another Unicode form: what's below keeps its own.
+    expect(
+      withMovedOpens(
+        [doc("cafe\u0301/menu", 1)],
+        "hub",
+        "caf\u00e9",
+        "notes/caf\u00e9"
+      ).map((open) => open.path)
+    ).toEqual([`/spaces/hub/documents/notes/${encodeURIComponent("caf\u00e9")}/menu`])
+    // Moving it back where an older entry already is keeps one, in its place.
+    expect(
+      withMovedOpens(
+        [doc("notes/vision", 2), doc("vision", 1)],
+        "hub",
+        "notes/vision",
+        "vision"
+      ).map((open) => open.path)
+    ).toEqual(["/spaces/hub/documents/vision"])
   })
 })

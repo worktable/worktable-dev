@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Copy,
   Download,
+  FolderInput,
 } from "lucide-react"
 import { NewSubmenu } from "@/components/spaces/space-new-menu"
 
@@ -23,6 +24,7 @@ interface DocContextMenuProps {
   // Optional so callers can hide folder actions that every member does not
   // support.
   onRename?: () => void
+  onMove?: () => void
   onDelete?: () => void
   onArchive?: () => void
   onRestore?: () => void
@@ -36,6 +38,7 @@ export function DocContextMenuButton({
   documentName,
   archived,
   onRename,
+  onMove,
   onDelete,
   onArchive,
   onRestore,
@@ -71,6 +74,12 @@ export function DocContextMenuButton({
           <DropdownMenuItem onClick={onRename}>
             <Pencil className="mr-2 h-4 w-4" />
             Rename
+          </DropdownMenuItem>
+        )}
+        {onMove && (
+          <DropdownMenuItem onClick={onMove}>
+            <FolderInput className="mr-2 h-4 w-4" />
+            Move
           </DropdownMenuItem>
         )}
         {(archived ? onRestore : onArchive) && (

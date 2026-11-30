@@ -36,6 +36,10 @@ import { withSyntheticPreview } from "./test-support/synthetic-preview.ts"
 import { avifDeclaredSizes } from "./agent-image-conversion.ts"
 import { derivedStore } from "./derived-store.ts"
 import { smallPdf } from "./test-support/small-pdf.ts"
+import {
+  GETTING_STARTED_SETTING,
+  GETTING_STARTED_SPACE_ID,
+} from "@worktable/types"
 
 let root = ""
 let client: Client | null = null
@@ -2346,4 +2350,67 @@ describe("format-neutral document access", () => {
       /"(?:documentId|identity|source|diagnostics)"/
     )
   }, 15_000)
+})
+
+describe("moving a file to another Space, on the preview surface", () => {
+  it("moves a Doc with toSpaceId, says what stays behind, and points an old-path read at it", async () => {
+    const manifestPath = join(root, "worktable.workspace.json")
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>
+    await writeFile(manifestPath, `${JSON.stringify({ ...manifest, version: 2 }, null, 2)}\n`)
+    await writeSpace({ ...space(), id: "elsewhere", name: "Elsewhere" })
+    await writeDoc(spaceId, "plans/launch", "# Launch\n\nSee [the brief](/brief)", {
+      managedIdentity: true,
+    })
+    await writeDoc(spaceId, "brief", "# Brief", { managedIdentity: true })
+    const scopes = ["documents:read", "documents:write", "docs:read"]
+    const update = async (surface: "released" | "preview") => {
+      const connected = await connect(scopes, surface)
+      const result = await connected.callTool({
+        name: "worktable_files_update",
+        arguments: { spaceId, path: "plans/launch", toSpaceId: "elsewhere" },
+      })
+      await connected.close()
+      return result
+    }
+
+    // The released surface doesn't know toSpaceId yet.
+    expect((await update("released")).isError).toBe(true)
+    const moved = await update("preview")
+    expect(moved.isError).not.toBe(true)
+    expect(moved.structuredContent).toMatchObject({
+      ok: true,
+      fromSpaceId: spaceId,
+      spaceId: "elsewhere",
+      path: "plans/launch",
+      leftBehind: { ownLinks: { count: 1, items: ["brief"] } },
+      shareLinks: { kept: 0, ended: 0 },
+    })
+
+    const reader = await connect(scopes, "preview")
+    const there = await reader.callTool({
+      name: "worktable_docs_read",
+      arguments: { spaceId: "elsewhere", docPath: "plans/launch" },
+    })
+    expect(there.isError).not.toBe(true)
+    const old = await reader.callTool({
+      name: "worktable_docs_read",
+      arguments: { spaceId, docPath: "plans/launch" },
+    })
+    expect(old.isError).toBe(true)
+    expect(JSON.stringify(old.content)).toContain('spaceId \\"elsewhere\\"')
+
+    // Nothing moves into Getting Started, as nothing is added there.
+    await writeSpace({
+      ...space(),
+      id: GETTING_STARTED_SPACE_ID,
+      name: "Getting Started",
+      settings: { [GETTING_STARTED_SETTING]: true },
+    })
+    const intoGuides = await reader.callTool({
+      name: "worktable_files_update",
+      arguments: { spaceId: "elsewhere", path: "plans/launch", toSpaceId: "welcome" },
+    })
+    expect(intoGuides.isError).toBe(true)
+    expect(JSON.stringify(intoGuides.content)).toContain("worktable_spaces_write")
+  })
 })

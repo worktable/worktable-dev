@@ -1,4 +1,5 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
+import { moveRegisteredDocumentToSpace } from "../document-space-move.ts"
 import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
 import { commentReplier, commentRecipients } from "../comment-recipients.ts"
@@ -269,7 +270,7 @@ import { setDocumentFolderArchived } from "../document-folder-archive.ts"
 import { deleteDocumentFolder } from "../document-folder-delete.ts"
 import { wsManager } from "../ws.ts"
 import { docSnapshotRevision, htmlSourceRevision } from "../document-content-revision.ts"
-import { FILES_SPEC, FORMAT_SPEC } from "./format-spec.ts"
+import { FILES_SPACE_MOVE_SPEC, FILES_SPEC, FORMAT_SPEC } from "./format-spec.ts"
 import {
   isMarkdownSafe,
   extractMarkdownHeadings,
@@ -1168,6 +1169,16 @@ export async function dispatchOperation(
   ) {
     throw new Error(GETTING_STARTED_ADD_REFUSAL)
   }
+  // A file moved from another Space adds to the one it enters.
+  if (
+    principal.type === "agent" &&
+    operationId === "documents.move" &&
+    typeof args["toSpaceId"] === "string" &&
+    args["toSpaceId"] !== args["spaceId"] &&
+    isGettingStartedSpaceId(args["toSpaceId"])
+  ) {
+    throw new Error(GETTING_STARTED_ADD_REFUSAL)
+  }
   if (principal.type === "agent") {
     noteAgentCallForSetup(caller)
     await ensureParticipant(
@@ -2044,6 +2055,21 @@ async function _dispatchOperationInner(
       }
     }
     case "documents.move": {
+      const toSpaceId = args["toSpaceId"] as string | undefined
+      if (toSpaceId !== undefined && toSpaceId !== args["spaceId"]) {
+        // Held on the preview surface until agent directories review it.
+        if (context.surface !== "preview") {
+          throw new Error("Moving a file to another Space isn't available here")
+        }
+        const moved = await moveRegisteredDocumentToSpace({
+          spaceId: args["spaceId"] as string,
+          path: args["path"] as string,
+          toSpaceId,
+          to: args["to"] as string,
+          scopes: identity.scopes,
+        })
+        return { ok: true, ...moved }
+      }
       const moved = await moveRegisteredDocument({
         spaceId: args["spaceId"] as string,
         path: args["path"] as string,
@@ -3860,7 +3886,10 @@ async function _dispatchOperationInner(
       return { guide: WORKFLOW_GUIDES[name] }
     }
     case "guidance.format_spec": {
-      const spec = `${FORMAT_SPEC.trim()}\n\n${FILES_SPEC}`
+      const spec = `${FORMAT_SPEC.trim()}\n\n${FILES_SPEC}${
+        // Held with toSpaceId on the preview surface.
+        context.surface === "preview" ? `\n\n${FILES_SPACE_MOVE_SPEC}` : ""
+      }`
       return {
         spec,
       }

@@ -1172,6 +1172,8 @@ export const DocumentsWriteInput = z.strictObject({
       spaceId: ReadDocInput.shape.spaceId,
       path: z.string().min(1).max(4096),
       to: z.string().min(1).max(4096),
+      // Preview surface only: the Space it moves to.
+      toSpaceId: z.string().min(1).max(128).optional(),
     }),
     actionSchema("archive", {
       spaceId: ReadDocInput.shape.spaceId,

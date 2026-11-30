@@ -97,7 +97,7 @@ test("a Record's history shows each change with what it replaced", () => {
   expect(html).toContain("No longer needed")
 })
 
-test("two values that differ never read the same in a Record's history", () => {
+test("two values that differ never read the same, and a text shows as its change", () => {
   const opening =
     "The first two sentences of this draft are the same in both versions. So is this one."
   const html = renderHistory([
@@ -127,8 +127,36 @@ test("two values that differ never read the same in a Record's history", () => {
   expect(html).toContain("0.00002")
   expect(html).toContain("2026-11-27T12:58:04Z")
   expect(html).toContain("2026-11-27T12:58:31Z")
-  // The text starts near the edit, not at the opening both versions share.
+  // The text shows once, as its change: the words around the edit, and the
+  // edit marked, not the opening both versions share.
   expect(html).not.toContain("The first two sentences")
-  expect(html).toContain("one way.")
-  expect(html).toContain("another way.")
+  expect(html).toContain("It ends ")
+  expect(html).toContain("Removed: </span>one</span>")
+  expect(html).toContain("Added: </span>another</span>")
+  expect(html.match(/ way\./g)?.length).toBe(1)
 })
+
+test("a Record's history can show one field's changes", () => {
+  const changes: RecordChange[] = [
+    {
+      id: "rch_2",
+      at: "2026-11-27T10:00:00.000Z",
+      by: { kind: "agent", id: "local-token:a", name: "Claude Code" },
+      kind: "changed",
+      fields: { status: { before: "pending", after: "approved" }, score: { before: 1, after: 2 } },
+    },
+    {
+      id: "rch_1",
+      at: "2026-11-27T09:00:00.000Z",
+      by: { kind: "person", id: "local:owner" },
+      kind: "changed",
+      fields: { status: { before: "new", after: "pending" } },
+    },
+  ]
+  const html = renderHistory(changes)
+  // Each field a change touched can be picked, and the menu starts on all of them.
+  expect(html).toContain('aria-label="Field"')
+  expect(html).toContain("All Fields")
+  expect(html.match(/hover:underline/g)?.length).toBe(3)
+})
+

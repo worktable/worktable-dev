@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import type {
   DocumentListItem,
@@ -9,6 +9,14 @@ import type {
 } from "@worktable/types"
 import { normalizeRecordFieldType } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@worktable/ui/components/select"
+import { cn } from "@worktable/ui/lib/utils"
 import { ArrowRight } from "lucide-react"
 import { queryKeys, useActorName } from "@/lib/queries"
 import {
@@ -20,6 +28,7 @@ import {
 import { readRecordHistory } from "@/lib/records-api"
 import { RelativeTime } from "@/lib/time"
 import { humanizeSegment } from "@/lib/tree"
+import { aroundChanges, diffWords, type WordPart } from "@/lib/word-diff"
 import {
   DocumentReferenceScope,
   FieldValue,
@@ -88,24 +97,52 @@ function readTheSame(type: string, before: unknown, after: unknown): boolean {
   return false
 }
 
-/** Text that opens the same for longer than this starts near where it differs. */
-const SHARED_OPENING = 40
-/** How much of the shared opening stays in front of the first difference. */
-const KEPT_OPENING = 24
+const MARK: Record<WordPart["kind"], string> = {
+  same: "",
+  added: "rounded-sm bg-success/15 text-foreground",
+  removed:
+    "rounded-sm bg-destructive/10 text-foreground line-through decoration-destructive/60",
+}
 
 /**
- * Two texts from where they first differ, so an edit far into a long text
- * shows within the lines a row has. Each starts at a whole word.
+ * A text's change shown as the change: the words removed and added, marked in
+ * place with a few words around each, at most three lines until it is opened.
+ * A text that was empty shows as itself, and one cleared shows struck.
  */
-function fromFirstDifference(before: string, after: string): [string, string] {
-  const limit = Math.min(before.length, after.length)
-  let shared = 0
-  while (shared < limit && before[shared] === after[shared]) shared++
-  if (shared <= SHARED_OPENING) return [before, after]
-  let start = shared - KEPT_OPENING
-  while (start > 0 && !/\s/.test(before[start - 1])) start--
-  if (start === 0) return [before, after]
-  return [`…${before.slice(start)}`, `…${after.slice(start)}`]
+function TextChange({ before, after }: { before?: string; after?: string }) {
+  const [open, setOpen] = useState(false)
+  const parts = useMemo<WordPart[]>(
+    () =>
+      before === undefined
+        ? [{ kind: "same", text: after ?? "" }]
+        : after === undefined
+          ? [{ kind: "removed", text: before }]
+          : diffWords(before, after),
+    [before, after]
+  )
+  const shown = open ? parts : aroundChanges(parts)
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+      className={cn(
+        "block w-full min-w-0 cursor-pointer text-left break-words whitespace-pre-wrap text-foreground/90 outline-none focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50",
+        !open && "line-clamp-3"
+      )}
+    >
+      {shown.map((part, index) =>
+        part.kind === "same" ? (
+          <span key={index}>{part.text}</span>
+        ) : (
+          <span key={index} className={MARK[part.kind]}>
+            <span className="sr-only">{part.kind === "added" ? "Added: " : "Removed: "}</span>
+            {part.text}
+          </span>
+        )
+      )}
+    </button>
+  )
 }
 
 /** One value as it was and as it became; a side with no value shows nothing. */
@@ -115,12 +152,15 @@ function ValueChange({
   change,
   spaceId,
   expanded,
+  onPick,
 }: {
   label: ReactNode
   column: RecordFieldColumn
   change: RecordValueChange
   spaceId: string
   expanded?: ExpandedRecords
+  /** Shows only this field's changes. */
+  onPick?: () => void
 }) {
   const filled = (side: unknown) => side !== undefined && side !== null && side !== ""
   const had = change.beforeTooLarge === true || filled(change.before)
@@ -130,12 +170,40 @@ function ValueChange({
   // A kept change is two values that differ, so a row never shows them
   // reading the same: where a cell's short form would, each shows as written.
   const exact = had && has && readTheSame(column.type, change.before, change.after)
-  const [before, after] =
+  const name = onPick ? (
+    <button
+      type="button"
+      onClick={onPick}
+      className="max-w-full truncate text-left hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:outline-none"
+    >
+      {label}
+    </button>
+  ) : (
+    label
+  )
+  // Text, kept whole on both sides it has, shows as its change.
+  const text = (side: unknown) => side === undefined || side === null || side === "" || typeof side === "string"
+  if (
     (column.type === "string" || column.type === "text") &&
-    typeof change.before === "string" &&
-    typeof change.after === "string"
-      ? fromFirstDifference(change.before, change.after)
-      : [change.before, change.after]
+    !change.beforeTooLarge &&
+    !change.afterTooLarge &&
+    text(change.before) &&
+    text(change.after) &&
+    (had || has)
+  ) {
+    return (
+      <div className="grid grid-cols-[minmax(5.5rem,0.34fr)_minmax(0,1fr)] items-start gap-3">
+        <dt className="truncate text-muted-foreground">{name}</dt>
+        <dd className="min-w-0">
+          <TextChange
+            before={had ? (change.before as string) : undefined}
+            after={has ? (change.after as string) : undefined}
+          />
+        </dd>
+      </div>
+    )
+  }
+  const [before, after] = [change.before, change.after]
   const value = (side: unknown) =>
     exact ? (
       <span className="font-mono text-[13px] tabular-nums">
@@ -156,7 +224,7 @@ function ValueChange({
     )
   return (
     <div className="grid grid-cols-[minmax(5.5rem,0.34fr)_minmax(0,1fr)] items-start gap-3">
-      <dt className="truncate text-muted-foreground">{label}</dt>
+      <dt className="truncate text-muted-foreground">{name}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-foreground/90">
         {had && (
           <span className="min-w-0 text-muted-foreground line-through decoration-muted-foreground/60">
@@ -203,6 +271,8 @@ export function RecordHistory({
   documents?: readonly DocumentListItem[]
 }) {
   const nameOf = useActorName()
+  // One field's changes only, picked from the menu or a field's name.
+  const [only, setOnly] = useState<string | null>(null)
   const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useInfiniteQuery({
       queryKey: [
@@ -239,6 +309,31 @@ export function RecordHistory({
   // asks for them again.
   if (!data) return <p>Couldn’t load the history.</p>
   if (changes.length === 0) return <p>No changes kept yet.</p>
+  const rowsOf = (change: RecordChange) => [
+    ...Object.entries(change.fields ?? {}).map(([key, value]) => {
+      const column = columnFor(key, schema)
+      return { id: `field:${key}`, label: columnLabel(column) as ReactNode, name: columnLabel(column), column, value }
+    }),
+    // A field and one of the record's other values can share a name, so each
+    // keeps its own row: a field under its name, the other as written.
+    ...Object.entries(change.metadata ?? {}).map(([key, value]) => ({
+      id: `metadata:${key}`,
+      label: <span className="font-mono">{key}</span> as ReactNode,
+      name: key,
+      column: { key, field: null, type: "unknown" } as RecordFieldColumn,
+      value,
+    })),
+  ]
+  // The fields these changes touched, each with how many changed it.
+  const touched = new Map<string, { name: string; count: number }>()
+  for (const change of changes) {
+    for (const row of rowsOf(change)) {
+      const seen = touched.get(row.id)
+      touched.set(row.id, { name: row.name, count: (seen?.count ?? 0) + 1 })
+    }
+  }
+  const picking = touched.size > 1
+  const field = only !== null && touched.has(only) ? only : null
   const pageTitle = (path: string) => {
     const page = documents?.find(
       (item) => item.kind === "document" && item.path === path
@@ -250,20 +345,9 @@ export function RecordHistory({
   const list = (
     <ol className="divide-y divide-border/60">
       {changes.map((change) => {
-        // A field and one of the record's other values can share a name, so
-        // each keeps its own row: a field under its name, the other as written.
-        const rows = [
-          ...Object.entries(change.fields ?? {}).map(([key, value]) => {
-            const column = columnFor(key, schema)
-            return { id: `field:${key}`, label: columnLabel(column), column, value }
-          }),
-          ...Object.entries(change.metadata ?? {}).map(([key, value]) => ({
-            id: `metadata:${key}`,
-            label: <span className="font-mono">{key}</span>,
-            column: { key, field: null, type: "unknown" } as RecordFieldColumn,
-            value,
-          })),
-        ]
+        const all = rowsOf(change)
+        const rows = field === null ? all : all.filter((row) => row.id === field)
+        if (field !== null && rows.length === 0) return null
         return (
           <li key={change.id} className="space-y-2 py-3 first:pt-1 last:pb-0">
             <div className="flex items-baseline justify-between gap-3">
@@ -272,13 +356,13 @@ export function RecordHistory({
                   {nameOf(change.by)}
                 </span>
                 {change.page && <> on {pageTitle(change.page)}</>}
-                {change.kind !== "changed" && (
+                {change.kind !== "changed" && field === null && (
                   <> · {KIND_WORDS[change.kind]}</>
                 )}
               </span>
               <RelativeTime iso={change.at} />
             </div>
-            {change.reason && <p>{change.reason}</p>}
+            {change.reason && field === null && <p>{change.reason}</p>}
             {rows.length > 0 && (
               <dl className="space-y-1.5">
                 {rows.map((row) => (
@@ -289,6 +373,7 @@ export function RecordHistory({
                     change={row.value}
                     spaceId={spaceId}
                     expanded={expanded}
+                    onPick={picking && field === null ? () => setOnly(row.id) : undefined}
                   />
                 ))}
               </dl>
@@ -310,11 +395,37 @@ export function RecordHistory({
       )}
     </ol>
   )
+  const shown = (
+    <>
+      {picking && (
+        <Select
+          value={field ?? "all"}
+          onValueChange={(next) => setOnly(next === "all" || next === null ? null : String(next))}
+        >
+          <SelectTrigger aria-label="Field" className="mt-1 mb-1 h-7 w-auto max-w-full text-xs">
+            <SelectValue>{field === null ? "All Fields" : touched.get(field)?.name}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Fields</SelectItem>
+            {[...touched].map(([id, { name, count }]) => (
+              <SelectItem key={id} value={id}>
+                <span className="flex w-full items-baseline justify-between gap-4">
+                  <span className="truncate">{name}</span>
+                  <span className="text-muted-foreground tabular-nums">{count}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+      {list}
+    </>
+  )
   return paths.length > 0 ? (
     <DocumentReferenceScope spaceId={spaceId} paths={paths}>
-      {list}
+      {shown}
     </DocumentReferenceScope>
   ) : (
-    list
+    shown
   )
 }

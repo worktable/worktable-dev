@@ -497,7 +497,9 @@ describe("workspace activity", () => {
       (await request<ActivityPage>("/api/activity?spaceId=company")).entries.map(
         (entry) => [entry.action, entry.actor.kind, entry.actor.name ?? null]
       )
-    // A new name only goes another way than a change to the page.
+    // A new name only goes another way than a change to the page. The
+    // fake clock stands still, so it moves on for the rename to come after.
+    setSystemTime(new Date(morning.getTime() + 1000))
     await agentTool("worktable_html_write", { action: "rename", spaceId: "company", htmlId: "board", name: "Hiring board" })
     expect(await lines()).toEqual([
       ["doc.edited", "agent", "Codex"],

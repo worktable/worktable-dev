@@ -38,6 +38,7 @@ export function cliTestEnvironment(
   return {
     ...inherited,
     HOME: home,
+    XDG_STATE_HOME: join(home, ".local", "state"),
     WORKTABLE_LAUNCHER: join(import.meta.dir, "..", "bin", "worktable.ts"),
     WORKTABLE_SKIP_STARTER_SEED: "1",
     WORKTABLE_SKIP_LINT_RETIREMENT: "1",

@@ -1055,7 +1055,21 @@ export function codexCliAdd(endpoint: string, name = DEFAULT_ENTRY): boolean {
 // ---- Claude Code (CLI-managed) -------------------------------------------------
 
 export function claudeCodeCommand(): string {
-  return process.env["WORKTABLE_CLAUDE_COMMAND"]?.trim() || "claude";
+  const explicit = process.env["WORKTABLE_CLAUDE_COMMAND"]?.trim();
+  if (explicit) return explicit;
+  if (commandExists("claude")) return "claude";
+  // A background service starts with a short PATH that leaves out the
+  // folders Claude Code's own installer uses.
+  const home = process.env["HOME"]?.trim() || homedir();
+  for (const installed of [join(home, ".local", "bin", "claude"), join(home, ".claude", "local", "claude")]) {
+    try {
+      accessSync(installed, constants.X_OK);
+      if (statSync(installed).isFile()) return installed;
+    } catch {
+      // Not installed there.
+    }
+  }
+  return "claude";
 }
 
 function claudeCodeAvailable(): boolean {
@@ -1466,6 +1480,24 @@ function storedEntry(surface: ConfigSurface, name: string): unknown {
     }
   }
   return jsonEntry(readJsonObject(surface.path), surface.places!, name);
+}
+
+/**
+ * How a client's entry stands against a Worktable: `keyless` is exactly the
+ * entry a tokenless setup writes for it, `other` calls it some other way, such
+ * as with a key, and `elsewhere` calls another address.
+ */
+export function entryStanding(
+  id: ConnectorInstallableMcpClientId,
+  name: string,
+  endpoint: string
+): "missing" | "elsewhere" | "keyless" | "other" {
+  const surface = configSurface(id);
+  if (!surface || !existsSync(surface.path)) return "missing";
+  const stored = storedEntry(surface, name);
+  if (!isObject(stored)) return "missing";
+  if (!sameEndpoint(entryUrl(stored), endpoint)) return "elsewhere";
+  return sameValue(stored, tokenlessEntry(id, endpoint)) ? "keyless" : "other";
 }
 
 function sameValue(left: unknown, right: unknown): boolean {

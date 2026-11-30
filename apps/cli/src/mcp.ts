@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import {
   antigravityEntry,
   antigravityPath,
@@ -14,6 +15,7 @@ import {
   cursorEntry,
   DEFAULT_ENTRY,
   entryFor,
+  entryStanding,
   cursorPath,
   defaultVscodePath,
   detectClient,
@@ -53,7 +55,6 @@ import {
   type McpClientId,
   type McpClientState,
   noteEntry,
-  noteTurnedOff,
   PLANNED_MCP_CLIENT_IDS,
   readConfig,
   setClientState,
@@ -62,8 +63,10 @@ import {
   updateConfig,
 } from "./config.ts"
 import { UsageError } from "./style.ts"
+import { adoptTurnedOff, forgetTurnedOff, noteTurnedOff, turnedOffIn } from "./turned-off.ts"
 import {
   createToken,
+  getAppDir,
   teamsEnabled,
   currentAgentScopes,
   finalizeAgentTokenRotations,
@@ -71,6 +74,7 @@ import {
   getWorkspaceRoot,
   listTokens,
   revokeToken,
+  VERSION,
 } from "@worktable/server/runtime"
 import {
   DEFAULT_AGENT_TOKEN_SCOPES,
@@ -235,11 +239,7 @@ function turnOffAccount(
   config: WorktableConfig,
   clientId: ConnectorInstallableMcpClientId
 ): void {
-  noteTurnedOff(
-    config,
-    clientId,
-    turnOffAccountWorktable(clientId, config.mcp.endpoint)
-  )
+  noteTurnedOff(clientId, turnOffAccountWorktable(clientId, config.mcp.endpoint))
 }
 
 /**
@@ -661,7 +661,30 @@ export async function setupManagedClients(
   if (clientIds.length === 0) {
     return []
   }
-  const entries = clientIds.map((clientId) => ownEntry(config, clientId))
+  await giveClientsOwnKeys(
+    config,
+    clientIds,
+    clientIds.map((clientId) => ownEntry(config, clientId)),
+    [MANAGED_AGENT_LABEL]
+  )
+  const committed = readConfig()
+  const results = clientIds.map((clientId) => adapters[clientId].status(committed))
+  if (!quiet) printMcpStatuses(results)
+  return results
+}
+
+/**
+ * Write each client's entry with a new key of its own and turn the account's
+ * Worktable off in it, as one transaction: when any client fails, every one
+ * is put back as it was and the new keys are revoked. `retireAgentLabels`
+ * names older shared keys the new ones replace.
+ */
+async function giveClientsOwnKeys(
+  config: WorktableConfig,
+  clientIds: ConnectorInstallableMcpClientId[],
+  entries: string[],
+  retireAgentLabels: string[]
+): Promise<void> {
   const preflights = clientIds.map((clientId, index) =>
     preflightClient(clientId, { replace: true, entry: entries[index]! })
   )
@@ -694,7 +717,6 @@ export async function setupManagedClients(
   }
   const candidateTokenIds = candidates.map((candidate) => candidate.metadata.id)
 
-  let results: McpClientStatus[]
   try {
     for (let index = 0; index < clientIds.length; index++) {
       const clientId = clientIds[index]!
@@ -731,7 +753,7 @@ export async function setupManagedClients(
   try {
     if (
       !(await finalizeAgentTokenRotations(candidateTokenIds, {
-        retireAgentLabels: [MANAGED_AGENT_LABEL],
+        retireAgentLabels,
       }))
     ) {
       throw new Error("could not finalize the replacement managed credentials")
@@ -745,19 +767,14 @@ export async function setupManagedClients(
       clientIds.forEach((clientId, index) => {
         setClientState(current, clientId, true, "configured")
         noteEntry(current, clientId, entries[index])
-        noteTurnedOff(current, clientId, turnedOff.get(clientId))
       })
     })
-    const committed = readConfig()
-    results = clientIds.map((clientId) => adapters[clientId].status(committed))
+    for (const [clientId, names] of turnedOff) noteTurnedOff(clientId, names)
   } catch (err) {
     throw new UsageError(
       `Your agents were updated, but Worktable could not save their status: ${(err as Error).message}. The new tokens are active; do not restore the old ones.`
     )
   }
-
-  if (!quiet) printMcpStatuses(results)
-  return results
 }
 
 export async function repairClients(): Promise<McpClientStatus[]> {
@@ -803,24 +820,115 @@ export function removeClient(
 ): McpClientStatus {
   let result: McpClientStatus | undefined
   updateConfig((config) => {
-    const turnedOff = config.mcp.clients[clientId]?.turnedOff ?? []
+    adoptTurnedOff(config)
+    // What an earlier version kept in this config, if it couldn't move.
+    const kept = config.mcp.clients[clientId]?.turnedOff ?? []
     result = adapters[clientId].remove(config, ownEntry(config, clientId))
     // The account's Worktable stays off while the agent has another
-    // Worktable, and remembers to come back on with the last one.
+    // Worktable, from this install or another, and comes back on with the
+    // last one, whichever install turned it off.
     let restored = false
     try {
       if (worktableEntries(clientId).length === 0) {
-        turnOnAccountWorktable(clientId, turnedOff)
+        turnOnAccountWorktable(clientId, [...new Set([...turnedOffIn(clientId), ...kept])])
         restored = true
+        forgetTurnedOff(clientId)
       }
     } catch {
       // A settings file that no longer reads is the person's to fix; the
       // connection itself is gone either way.
     }
     setClientState(config, clientId, false, "removed")
-    if (!restored && turnedOff.length > 0) config.mcp.clients[clientId]!.turnedOff = turnedOff
+    if (!restored && kept.length > 0) config.mcp.clients[clientId]!.turnedOff = kept
   })
   return result!
+}
+
+/**
+ * The entry Worktable's own setup wrote for this Worktable in a client, as an
+ * older version left it: the one this config records, or, in a client it has
+ * no record of, a `worktable` or `worktable-…` entry exactly as a tokenless
+ * setup writes it for this Worktable. Anything else in the client is the
+ * person's.
+ */
+function olderSetupEntry(
+  config: WorktableConfig,
+  clientId: ConnectorInstallableMcpClientId
+): { entry: string; keyless: boolean } | undefined {
+  const endpoint = config.mcp.endpoint
+  const record = config.mcp.clients[clientId]
+  if (record) {
+    if (!record.desired || (record.state !== "configured" && record.state !== "drift")) return undefined
+    const entry = record.entry ?? DEFAULT_ENTRY
+    const standing = entryStanding(clientId, entry, endpoint)
+    if (standing === "missing" || standing === "elsewhere") return undefined
+    return { entry, keyless: standing === "keyless" }
+  }
+  const found = worktableEntries(clientId).find(
+    ({ name }) => entryStanding(clientId, name, endpoint) === "keyless"
+  )
+  return found ? { entry: found.name, keyless: true } : undefined
+}
+
+/** Where `migrateOlderSetups` notes the version that last ran it. */
+function migratedVersionPath(): string {
+  return join(getAppDir(), "agents-migrated")
+}
+
+/** Whether this version has already brought older agent setups up to date. */
+export function olderSetupsMigrated(): boolean {
+  try {
+    return readFileSync(migratedVersionPath(), "utf8").trim() === VERSION
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Bring agents that an older version of Worktable set up for this Worktable
+ * to what setup does now, without asking: each gets its own key if it has
+ * none, and the account's Worktable is turned off in Codex and Claude Code
+ * and remembered, so removing the agent turns it back on. An entry keeps its
+ * name and everything the person set. A client that can't be brought over is
+ * left exactly as it was, with one line saying why. Running it again changes
+ * nothing.
+ */
+export async function migrateOlderSetups(): Promise<void> {
+  const config = updateConfig(adoptTurnedOff)
+  applyRuntimeConfig(config)
+  // A team Worktable connects agents from Settings, so they keep their
+  // entries; the account's Worktable still goes off.
+  const mintKeys = !teamsEnabled()
+  for (const clientId of CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS) {
+    const label = MCP_CLIENTS[clientId].label
+    try {
+      const older = olderSetupEntry(config, clientId)
+      if (!older) continue
+      if (older.keyless && mintKeys) {
+        await giveClientsOwnKeys(config, [clientId], [older.entry], [])
+        console.log(`${label}: gave its Worktable connection its own key.`)
+        continue
+      }
+      const turnedOff = turnOffAccountWorktable(clientId, config.mcp.endpoint)
+      try {
+        if (!config.mcp.clients[clientId]) {
+          updateConfig((current) => {
+            setClientState(current, clientId, true, "configured")
+            noteEntry(current, clientId, older.entry)
+          })
+        }
+        noteTurnedOff(clientId, turnedOff)
+      } catch (err) {
+        // Off but not remembered, removing the agent couldn't turn it back on.
+        turnOnAccountWorktable(clientId, turnedOff)
+        throw err
+      }
+      if (turnedOff.length > 0) console.log(`${label}: turned off the account's Worktable.`)
+    } catch (err) {
+      console.log(`${label}: left as it was: ${(err as Error).message}`)
+    }
+  }
+  writeFileSync(migratedVersionPath(), `${VERSION}\n`, { mode: 0o600 })
 }
 
 export function getMcpStatuses(config: WorktableConfig): McpClientStatus[] {

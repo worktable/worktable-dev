@@ -171,18 +171,20 @@ describe("a requested Desktop check", () => {
     // The cache still holds an older status, and a poll from before the
     // request is still in flight.
     queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, afterCheck(6))
+    let finishStalePoll: (status: DesktopUpdateStatus) => void = () => {}
     const stalePoll = queryClient
       .fetchQuery({
         queryKey: DESKTOP_UPDATE_QUERY_KEY,
         queryFn: () =>
-          new Promise<DesktopUpdateStatus>((resolve) =>
-            setTimeout(() => resolve(afterCheck(6)), 20)
-          ),
+          new Promise<DesktopUpdateStatus>((resolve) => {
+            finishStalePoll = resolve
+          }),
       })
       .catch(() => null)
     await requestDesktopUpdateCheck(queryClient, { answering: true })
+    // The old poll answers last; its status must not replace the fresh one.
+    finishStalePoll(afterCheck(6))
     await stalePoll
-    await new Promise((resolve) => setTimeout(resolve, 30))
     expect(calls).toEqual([
       ["desktop_workspace_check_for_updates", undefined],
       ["desktop_workspace_update_status", { answering: true }],

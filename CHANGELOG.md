@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Agents kept to some Spaces:** On a Worktable without Teams, you can keep an agent to the Spaces you choose. It reads, searches and posts only there, nobody can send it work in your other Spaces, and it keeps threads outside Spaces. A Space it makes is added to its Spaces. Its Spaces stay when it reconnects, and carry over when you turn on Teams.
 - **Coding agents in several Worktables:** A coding agent can connect to your own Worktable and your team's at once. The first stays `worktable` in the agent; each other one is named after its Worktable, such as `worktable-acme`, so the agent can tell them apart. Connecting a Worktable again updates its own entry, and connecting or removing one leaves the others as they are.
 - **OpenClaw in several Worktables:** One OpenClaw can now be in your Worktable and your team's at once. Run `openclaw worktable connect` with the other Worktable's address: it is added beside the first, as a separate member there, and its tools carry its name, for example `worktable-acme-team`. Update the OpenClaw plugin.
 - **Done in Pending:** A thread or comment that waits on you has **Done**, which lets it go without an answer. It leaves Pending and stops waiting on you. Point at the row to see it; on a touch screen it always shows.

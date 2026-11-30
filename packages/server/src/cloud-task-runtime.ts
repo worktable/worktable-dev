@@ -38,6 +38,12 @@ import {
   pendingRevision,
 } from "./pending-list.ts"
 import { onCheckIn } from "./pending-read.ts"
+import {
+  anyLocalSpaceLimits,
+  localSpaceLimitForKey,
+} from "./local-agent-spaces.ts"
+import { participantsByKey } from "./participant-store.ts"
+import { currentTeamWorktable } from "./team-database.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 
 /** How long a burst gathers before one fire. */
@@ -66,15 +72,32 @@ function rejected(status: number): string {
     : CLOUD_TASK_ERRORS.other
 }
 
-/** Whether an item the agent hasn't been shown arrived after `revision`. */
+/**
+ * Whether an item the agent hasn't been shown arrived after `revision`, in a
+ * place it can work: a Space its owner kept it out of never rings it.
+ */
 async function unshownAfter(
   participantId: string,
   revision: number
 ): Promise<boolean> {
+  const reaches = await reachOf(participantId)
   return (await pendingFor(participantId)).some(
     (entry) =>
-      entry.revision > revision && !pendingMarks(entry.itemId)?.deliveredAt
+      entry.revision > revision &&
+      !pendingMarks(entry.itemId)?.deliveredAt &&
+      reaches(entry.scope.spaceId)
   )
+}
+
+async function reachOf(
+  participantId: string
+): Promise<(spaceId: string | null) => boolean> {
+  if (currentTeamWorktable() || !anyLocalSpaceLimits()) return () => true
+  const key = [...(await participantsByKey())].find(
+    ([, participant]) => participant.id === participantId
+  )?.[0]
+  const limit = key ? localSpaceLimitForKey(key) : null
+  return (spaceId) => spaceId === null || !limit || limit.has(spaceId)
 }
 
 export function startCloudTaskRuntime(

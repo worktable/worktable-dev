@@ -24,9 +24,12 @@ import {
   REMOVED_SKILL_NOTE,
   SKILLS_NEVER_AUTHORIZE,
   readSkillForAgent,
+  skillReaderFor,
   skillsForAgent,
   type SkillReader,
 } from "./skill-libraries.ts"
+import { listAgentConnections, updateAgentConnection } from "./agent-connection-store.ts"
+import { createToken, verifyToken } from "./token-store.ts"
 import { LIBRARY_FOR_AGENTS, SESSION_GAP_MS, skillChangeNotice } from "./skill-notices.ts"
 import { markdownToBlocks } from "./markdown.ts"
 import { readPersonSetup } from "./personal-navigation-store.ts"
@@ -653,21 +656,24 @@ describe("skill libraries", () => {
 
   it("tells an agent when a skill it saw stops applying to it", async () => {
     await addRelease({ kind: "space" })
-    let canRead = true
-    const reader: SkillReader = {
-      participantId: "ptc_lapse_test",
-      displayName: "Helper",
-      actorId: "agent:lapse",
-      scopes: ["*"],
-      canAccess: () => canRead,
-    }
-    expect(await skillChangeNotice(reader, "documents.read")).toContain("Skills in it that apply to you: release-checklist")
-    // It loses access to the skill's Space.
-    canRead = false
-    expect(await skillChangeNotice(reader, "documents.read")).toBe(
+    // An agent connected with its own credential, as setup makes one.
+    const { token } = await createToken({ agent: "managed:codex", scopes: ["*"] })
+    const identity = (await verifyToken(token))!
+    await resolveParticipant(identity)
+    const reader = skillReaderFor(identity)
+    const notice = () => runWithTeamIdentity(identity, () => skillChangeNotice(reader, "documents.read"))
+    expect(await notice()).toContain("Skills in it that apply to you: release-checklist")
+    // Its owner keeps it out of the skill's Space.
+    const codex = (await listAgentConnections()).find((connection) => connection.target.kind === "mcp-client" && connection.target.clientId === "codex")!
+    await updateAgentConnection(codex.id, { spaceIds: ["private"] })
+    expect(await notice()).toBe(
       "Your team's Library changed: release-checklist no longer applies to you. worktable_skills_read returns the current ones."
     )
-    expect(await skillChangeNotice(reader, "documents.read")).toBeNull()
+    expect(await notice()).toBeNull()
+    // The owner sees who a Worktable skill from Ops reaches without Ops.
+    expect((await rest("GET", "/api/library/outside?spaceId=ops&kind=worktable")).body).toEqual({
+      agents: [codex.displayName],
+    })
   })
 
   it("gives a connecting agent its skills first in the connection's instructions", async () => {

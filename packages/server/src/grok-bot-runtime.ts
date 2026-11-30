@@ -28,6 +28,7 @@ import {
 } from "./team-policy.ts"
 import { currentTeamWorktable, onTeamPolicyChange } from "./team-database.ts"
 import { hasScope } from "./token-store.ts"
+import { localKeyReaches } from "./local-agent-spaces.ts"
 import { sendGrokEmailWake } from "./grok-bot-email.ts"
 import { scanAllThreadDigests } from "./thread-store.ts"
 
@@ -119,11 +120,13 @@ export function startGrokBotRuntime(
           (!d.comment || comments) &&
           (connection.verifiedAt ||
             connection.probe?.messageId === d.messageId) &&
-          (!team ||
-            (hasThreads &&
+          (!team
+            ? // Only what it can claim: never work in a Space its owner kept it out of.
+              localKeyReaches(connection.participantKey, d.location)
+            : hasThreads &&
               (d.location.kind === "space"
                 ? teamAgentHasSpaceAccess(agent!, d.location.spaceId, "edit")
-                : agentWorktableThreadAccess(agent!) === "edit")))
+                : agentWorktableThreadAccess(agent!) === "edit"))
       )
       if (!queued.length) {
         if (connection.wake)

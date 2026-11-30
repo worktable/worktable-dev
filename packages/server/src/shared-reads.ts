@@ -12,6 +12,7 @@ import type { MiddlewareHandler } from "hono"
 import type { TokenIdentity } from "./token-store.ts"
 import { currentTeamWorktable } from "./team-database.ts"
 import { memberAccess } from "./team-access.ts"
+import { localSpaceLimitRevision } from "./local-agent-spaces.ts"
 import { visitorCommentGeneration } from "./visitor-comment-store.ts"
 import {
   noteWorkspaceActivity,
@@ -41,7 +42,8 @@ function compare(a: string, b: string): number {
 function sharedReadKey(url: URL, identity: TokenIdentity | undefined): string {
   // Reads are shared only within one principal: some responses are per
   // person. A member's access fingerprint, not the team-wide revision, fences
-  // a read that started before their access changed.
+  // a read that started before their access changed. Without Teams, the
+  // agents' Space limits do.
   const memberId = identity?.team?.memberId
   const team = currentTeamWorktable()
   return JSON.stringify([
@@ -58,7 +60,9 @@ function sharedReadKey(url: URL, identity: TokenIdentity | undefined): string {
       ? memberId && identity?.principal.type === "human"
         ? (memberAccess(memberId)?.fingerprint ?? team.policyRevision)
         : team.policyRevision
-      : null,
+      : identity?.principal.type === "agent"
+        ? localSpaceLimitRevision()
+        : null,
     url.pathname,
     // Handlers read the first of repeated parameters, so keep their order.
     [...url.searchParams.entries()].sort(([a], [b]) => compare(a, b)),

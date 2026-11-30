@@ -24,6 +24,7 @@ import { formatsWritableWith } from "./document-folder-move.ts"
 import {
   didDocumentLifecyclePreserveGeneration,
   moveDurableDocumentToSpaceLocked,
+  type DurableSpaceMoveOutcome,
 } from "./document-lifecycle-journal.ts"
 import {
   analyzeDocumentPath,
@@ -250,14 +251,13 @@ export async function moveRegisteredDocumentToSpace(options: {
       "Move what is in this document's folder first: a document moves to another Space on its own"
     )
   }
+  const usesRecordsRefusal =
+    "This HTML Doc uses Records, which stay in their Space, so it can't move to another Space"
   if (
     format.id === BUILTIN_DOCUMENT_FORMATS.html &&
     (await usesRecords(spaceId, path))
   ) {
-    throw new DocumentWriteError(
-      "conflict",
-      "This HTML Doc uses Records, which stay in their Space, so it can't move to another Space"
-    )
+    throw new DocumentWriteError("conflict", usesRecordsRefusal)
   }
   const to = options.to ?? path
   // Nothing moves to a hidden path; the refusal says why.
@@ -289,12 +289,19 @@ export async function moveRegisteredDocumentToSpace(options: {
   // An HTML Doc saves its state under its own lock, not the path lock: hold
   // it at both ends, so a save lands wholly before the move or after it.
   const html = format.id === BUILTIN_DOCUMENT_FORMATS.html
-  const withHtmlLocks = (operation: typeof journaled) =>
+  const withHtmlLocks = (
+    operation: typeof journaled
+  ): Promise<DurableSpaceMoveOutcome> =>
     html
       ? withWidgetTopologyLock(first, () =>
           withWidgetTopologyLock(second, () =>
             withWidgetWriteLock(spaceId, path, () =>
-              withWidgetWriteLock(toSpaceId, to, operation)
+              withWidgetWriteLock(toSpaceId, to, async () =>
+                // Asked again under its lock: a save may have added Records.
+                (await usesRecords(spaceId, path))
+                  ? { handled: true, error: usesRecordsRefusal }
+                  : operation()
+              )
             )
           )
         )

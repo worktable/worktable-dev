@@ -83,16 +83,22 @@ export function closeDesktopUpdatePopover(
 /**
  * Reads Desktop's status now, so whatever shows next reflects it rather
  * than the cache. `answering` tells Desktop the page took its request.
+ *
+ * This always makes its own read. Joining a poll already in flight would
+ * return a status from before the request and never send `answering`, so
+ * Desktop would also show its own dialog. The poll is cancelled so its older
+ * result can't land on top of this one.
  */
 export async function refreshDesktopUpdate(
   queryClient: QueryClient,
   { answering = false }: { answering?: boolean } = {}
 ): Promise<void> {
-  await queryClient.fetchQuery({
+  await queryClient.cancelQueries({
     queryKey: DESKTOP_UPDATE_QUERY_KEY,
-    queryFn: () => getDesktopUpdateStatus({ answering }),
-    staleTime: 0,
+    exact: true,
   })
+  const status = await getDesktopUpdateStatus({ answering })
+  queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, status)
 }
 
 /**

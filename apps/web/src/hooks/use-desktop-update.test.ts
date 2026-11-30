@@ -154,7 +154,7 @@ describe("a requested Desktop check", () => {
     setDesktopUpdatePopoverOpen(false)
   })
 
-  it("reads fresh status, answering Desktop, before it counts", async () => {
+  it("reads fresh status, answering Desktop, even while a poll is running", async () => {
     const calls: [string, unknown][] = []
     const checking = { ...afterCheck(6), state: "checking" }
     desktop.__TAURI__ = {
@@ -168,9 +168,21 @@ describe("a requested Desktop check", () => {
       },
     }
     const queryClient = new QueryClient()
-    // The cache still holds an older status.
+    // The cache still holds an older status, and a poll from before the
+    // request is still in flight.
     queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, afterCheck(6))
+    const stalePoll = queryClient
+      .fetchQuery({
+        queryKey: DESKTOP_UPDATE_QUERY_KEY,
+        queryFn: () =>
+          new Promise<DesktopUpdateStatus>((resolve) =>
+            setTimeout(() => resolve(afterCheck(6)), 20)
+          ),
+      })
+      .catch(() => null)
     await requestDesktopUpdateCheck(queryClient, { answering: true })
+    await stalePoll
+    await new Promise((resolve) => setTimeout(resolve, 30))
     expect(calls).toEqual([
       ["desktop_workspace_check_for_updates", undefined],
       ["desktop_workspace_update_status", { answering: true }],

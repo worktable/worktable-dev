@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -25,6 +25,7 @@ import { setWorkspaceRootOverride } from "./workspace.ts"
 import {
   isStrongClientMismatch,
   mcpClientsForCredential,
+  resetMcpClientSightingsForTests,
 } from "./mcp-client-sightings.ts"
 
 // The local MCP bridge (stdio forwarding, Claude Desktop) reaches this
@@ -684,6 +685,23 @@ describe("Programs that use an agent's credential", () => {
     await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
     expect((await mcpClientsForCredential(cursor.metadata.principal.id))?.clients).toHaveLength(2)
     expect((await mcpClientsForCredential(late.metadata.principal.id))?.first.name).toBe("codex-mcp-client")
+  })
+
+  it("drops a malformed entry it finds on disk and keeps recording", async () => {
+    const cursor = await createToken({ scopes: ["*"], agent: "cursor" })
+    const credential = cursor.metadata.principal.id
+    await writeFile(
+      join(appDir, "mcp-clients.json"),
+      JSON.stringify({
+        type: "worktable.mcp-clients",
+        version: 1,
+        credentials: { [credential]: "not a list", other: [{ name: 1 }] },
+      })
+    )
+    resetMcpClientSightingsForTests()
+    await initializeAs(cursor.token, { name: "cursor-vscode", version: "1.2" })
+    expect((await mcpClientsForCredential(credential))?.first.name).toBe("cursor-vscode")
+    expect(await mcpClientsForCredential("other")).toBeNull()
   })
 
   it("calls only two known, unrelated programs a strong mismatch", () => {

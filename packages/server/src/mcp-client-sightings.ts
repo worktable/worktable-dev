@@ -122,17 +122,43 @@ async function loadFile(path: string): Promise<SightingsFile> {
 }
 
 function parseFile(text: string): SightingsFile | null {
+  let parsed: Partial<SightingsFile> | null
   try {
-    const parsed = JSON.parse(text) as Partial<SightingsFile> | null
-    return parsed?.type === "worktable.mcp-clients" &&
-      parsed.version === 1 &&
-      parsed.credentials &&
-      typeof parsed.credentials === "object"
-      ? (parsed as SightingsFile)
-      : null
+    parsed = JSON.parse(text) as Partial<SightingsFile> | null
   } catch {
     return null
   }
+  if (
+    parsed?.type !== "worktable.mcp-clients" ||
+    parsed.version !== 1 ||
+    !parsed.credentials ||
+    typeof parsed.credentials !== "object"
+  ) {
+    return null
+  }
+  // Keep only well-formed sightings, so one bad entry can't make every later
+  // write for its credential fail.
+  const credentials: Record<string, StoredSighting[]> = {}
+  for (const [credential, clients] of Object.entries(parsed.credentials)) {
+    if (!Array.isArray(clients)) continue
+    const valid = clients.filter(isStoredSighting)
+    if (valid.length > 0) credentials[credential] = valid
+  }
+  return { type: "worktable.mcp-clients", version: 1, credentials }
+}
+
+function isStoredSighting(value: unknown): value is StoredSighting {
+  if (!value || typeof value !== "object") return false
+  const { name, version, firstSeenAt, lastSeenAt } = value as Record<string, unknown>
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    (version === null || typeof version === "string") &&
+    typeof firstSeenAt === "string" &&
+    !Number.isNaN(Date.parse(firstSeenAt)) &&
+    typeof lastSeenAt === "string" &&
+    !Number.isNaN(Date.parse(lastSeenAt))
+  )
 }
 
 async function saveFile(path: string, file: SightingsFile): Promise<void> {
@@ -238,6 +264,9 @@ function forgetOldestCredentials(file: SightingsFile) {
   entries.sort(([, a], [, b]) => lastSeen(a) - lastSeen(b))
   for (const [credential] of entries.slice(0, entries.length - MAX_CREDENTIALS)) {
     delete file.credentials[credential]
+    // Its stamps go too, so the credential is recorded again when it returns.
+    const prefix = `${credential}\u0000`
+    for (const key of stamped.keys()) if (key.startsWith(prefix)) stamped.delete(key)
   }
 }
 

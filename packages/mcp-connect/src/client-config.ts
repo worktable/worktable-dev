@@ -1128,7 +1128,8 @@ function writeClaudeCodeHeader(name: string, token: string): void {
     text,
     modify(text, ["mcpServers", name, "headers"], bearerHeaders(token), JSON_FORMAT)
   );
-  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, existingMode(path));
+  // It now holds a key, so only its owner may read it, whatever it was before.
+  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, 0o600);
 }
 
 export function claudeCodeRemove(name = DEFAULT_ENTRY): void {

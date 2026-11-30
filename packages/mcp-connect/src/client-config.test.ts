@@ -337,6 +337,7 @@ describe("the account's Worktable in a coding agent", () => {
       Authorization: `Bearer ${TARGET.token}`,
     });
     expect(readFileSync(join(root, "argv.log"), "utf8")).not.toContain(TARGET.token);
+    expect(statSync(join(root, ".claude.json")).mode & 0o777).toBe(0o600);
 
     expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
     expect(restoreClientConfig(checked.snapshot!).ok).toBe(true);

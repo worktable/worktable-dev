@@ -161,6 +161,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  setSystemTime()
   await client?.close()
   client = null
   setWorkspaceRootOverride(null)
@@ -475,6 +476,10 @@ describe("workspace activity", () => {
   })
 
   it("says when an agent changes an HTML Doc someone else made", async () => {
+    // Morning, so the later change an hour on falls on the same day.
+    const morning = new Date()
+    morning.setHours(9, 0, 0, 0)
+    setSystemTime(morning)
     const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Board</h1></body></html>`
     await runAsActivityActor(ownerIdentity().principal, () =>
       createHtmlDocument({
@@ -498,7 +503,7 @@ describe("workspace activity", () => {
       ["doc.created", "person", "Owner"],
     ])
     // Later, the agent changes the page itself.
-    setSystemTime(new Date(Date.now() + 60 * 60_000))
+    setSystemTime(new Date(morning.getTime() + 60 * 60_000))
     const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
     await agentTool("worktable_html_write", {
       action: "update",

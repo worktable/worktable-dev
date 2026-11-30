@@ -1076,7 +1076,9 @@ last writer wins while a write through Worktable's tools with
 `expectedRevision` is checked (`FILES_SPEC` in `mcp/format-spec.ts`). Any change to what agents receive is
 an MCP change: hold it on the preview surface (`PREVIEW_CHANGES` in
 `mcp/catalog.ts`, recorded in `mcp-tools.preview.json`) until agent directories
-review it. See [Develop Worktable](development.md#generated-files).
+review it. See [Develop Worktable](development.md#generated-files). Moving a
+file to another Space (`toSpaceId` on `worktable_files_update`) is held there,
+with what it keeps and leaves behind (`FILES_SPACE_MOVE_SPEC`).
 
 ## Adding a file type
 

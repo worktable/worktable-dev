@@ -1041,6 +1041,12 @@ const RecordChangeOutput = z.looseObject({
   reason: z.string().optional(),
 })
 
+/** Some of what stays behind when a file moves to another Space. */
+const LEFT_BEHIND = z.object({
+  count: z.number().int().nonnegative(),
+  items: z.array(z.string()).describe("Up to ten of them."),
+})
+
 const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   // Storage: orientation says when the Worktable is close to its limit,
   // and a file's history says when older versions were removed there.
@@ -1286,6 +1292,69 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
     ...tool,
     description:
       "Permanently delete a file (Docs, HTML Docs and drawings included), a folder of files, or one Record. Pass path for a file, path with folder for a folder, or collectionId and recordId for a Record. Archive instead when the content may be needed again: worktable_files_update for a file, worktable_records_update with archived for a Record.",
+  }),
+  // Moving one file to another Space, with what stays behind.
+  worktable_files_update: (tool) => ({
+    ...tool,
+    description:
+      "Move or rename, archive or restore, checkpoint, or change the lifetime of a file or folder: Docs, HTML Docs and drawings included. One change per call. Moving a Doc takes its folder with it and updates links to it. With toSpaceId, one Doc or file moves to another Space with its history, comments and share links; links don't follow it there, and the result lists those left behind. Archived files stay searchable with includeArchived and can be restored.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      newPath: z
+        .string()
+        .min(1)
+        .max(4096)
+        .optional()
+        .describe("Move or rename to this path. With toSpaceId, the path in that Space; it stays the same when left out."),
+      toSpaceId: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe("Move it to this Space. One Doc or file at a time, not a folder or an archived Doc."),
+    }),
+    route: (args) => {
+      if (args.toSpaceId === undefined) return tool.route(args)
+      if (
+        args.archived !== undefined ||
+        args.lifetime !== undefined ||
+        args.checkpoint === true
+      ) {
+        throw new ToolArgumentError(
+          "Set one change per call: toSpaceId (with newPath if it changes), archived, lifetime or checkpoint."
+        )
+      }
+      if (args.folder === true) {
+        throw new ToolArgumentError(
+          "A folder moves only within its Space. Move its files to another Space one at a time."
+        )
+      }
+      const rest = without(args, "folder", "newPath", "archived", "checkpoint")
+      return step("worktable_documents_write", "move", {
+        ...rest,
+        to: args.newPath ?? args.path,
+      })
+    },
+    outputFields: {
+      ...tool.outputFields,
+      spaceId: z.string().optional().describe("With toSpaceId: the Space it is in now."),
+      fromSpaceId: z.string().optional().describe("With toSpaceId: the Space it left."),
+      leftBehind: z
+        .object({
+          links: LEFT_BEHIND.describe("Docs and HTML Docs in the old Space that link to it."),
+          records: LEFT_BEHIND.describe("Records in the old Space whose Doc fields point at it, as collection/record."),
+          ownLinks: LEFT_BEHIND.describe("What it links to or shows from the old Space."),
+        })
+        .optional()
+        .describe("With toSpaceId: links that don't follow it to the other Space."),
+      shareLinks: z
+        .object({
+          kept: z.number().int().nonnegative(),
+          ended: z.number().int().nonnegative(),
+        })
+        .optional()
+        .describe("With toSpaceId: share links that work at the new place, and those that ended (they opened Records, or their maker can't open the new Space)."),
+    },
   }),
   worktable_threads_read: (tool) => ({
     ...tool,

@@ -3308,7 +3308,7 @@
   {
     "name": "worktable_files_update",
     "title": "Update a Worktable file",
-    "description": "Move or rename, archive or restore, checkpoint, or change the lifetime of a file or folder: Docs, HTML Docs and drawings included. One change per call. Moving a Doc takes its folder with it and updates links to it. Archived files stay searchable with includeArchived and can be restored.",
+    "description": "Move or rename, archive or restore, checkpoint, or change the lifetime of a file or folder: Docs, HTML Docs and drawings included. One change per call. Moving a Doc takes its folder with it and updates links to it. With toSpaceId, one Doc or file moves to another Space with its history, comments and share links; links don't follow it there, and the result lists those left behind. Archived files stay searchable with includeArchived and can be restored.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3355,7 +3355,7 @@
           "type": "boolean"
         },
         "newPath": {
-          "description": "Move or rename to this path.",
+          "description": "Move or rename to this path. With toSpaceId, the path in that Space; it stays the same when left out.",
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
@@ -3367,6 +3367,12 @@
         "checkpoint": {
           "description": "When true, save a checkpoint of the current revision, which needs expectedRevision.",
           "type": "boolean"
+        },
+        "toSpaceId": {
+          "description": "Move it to this Space. One Doc or file at a time, not a folder or an archived Doc.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       },
       "required": [
@@ -3563,6 +3569,116 @@
           "items": {
             "type": "string"
           }
+        },
+        "spaceId": {
+          "description": "With toSpaceId: the Space it is in now.",
+          "type": "string"
+        },
+        "fromSpaceId": {
+          "description": "With toSpaceId: the Space it left.",
+          "type": "string"
+        },
+        "leftBehind": {
+          "description": "With toSpaceId: links that don't follow it to the other Space.",
+          "type": "object",
+          "properties": {
+            "links": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Up to ten of them."
+                }
+              },
+              "required": [
+                "count",
+                "items"
+              ],
+              "additionalProperties": false,
+              "description": "Docs and HTML Docs in the old Space that link to it."
+            },
+            "records": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Up to ten of them."
+                }
+              },
+              "required": [
+                "count",
+                "items"
+              ],
+              "additionalProperties": false,
+              "description": "Records in the old Space whose Doc fields point at it, as collection/record."
+            },
+            "ownLinks": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Up to ten of them."
+                }
+              },
+              "required": [
+                "count",
+                "items"
+              ],
+              "additionalProperties": false,
+              "description": "What it links to or shows from the old Space."
+            }
+          },
+          "required": [
+            "links",
+            "records",
+            "ownLinks"
+          ],
+          "additionalProperties": false
+        },
+        "shareLinks": {
+          "description": "With toSpaceId: share links that work at the new place, and those that ended (they opened Records, or their maker can't open the new Space).",
+          "type": "object",
+          "properties": {
+            "kept": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ended": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "kept",
+            "ended"
+          ],
+          "additionalProperties": false
         },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",

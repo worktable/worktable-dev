@@ -88,5 +88,24 @@ describe("a taken name", () => {
       )
     ).toBe("An archived doc named desk is already here.")
     expect(taken("Document not found")).toBeNull()
+    // A folder's move can clash on a Doc inside it: that Doc is named.
+    expect(
+      takenNameError(
+        new HttpError(
+          409,
+          null,
+          "Target path already exists: plans/desk. An archived document has it; restore or delete that one first."
+        ),
+        "plans",
+        "folder"
+      )
+    ).toBe("An archived doc named desk is already here.")
+    expect(
+      takenNameError(
+        new HttpError(409, null, "Target path already exists: plans/desk"),
+        "plans",
+        "folder"
+      )
+    ).toBe("A doc named desk already exists here.")
   })
 })

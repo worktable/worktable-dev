@@ -46,6 +46,7 @@ import {
 } from "./document-folder-move.ts"
 import { readDocumentCatalogSnapshot } from "./document-query.ts"
 import { rewriteLinksAfterMove } from "./link-rewrite.ts"
+import { targetTakenMessage } from "./document-path.ts"
 import {
   FOLDER_OPERATION_MAX_ENTRIES,
   folderTooLargeMessage,
@@ -138,7 +139,7 @@ async function renameOneDocUnnoted(
   // Answer a taken name before fencing live rooms. The fence refuses a
   // destination someone has open, which would hide the reason.
   if ((await docExists(spaceId, from)) && (await docExists(spaceId, to))) {
-    return { renamed: [], error: targetExistsError(to) }
+    return { renamed: [], error: await targetExistsError(spaceId, to) }
   }
   const outcome = await refuseBusyMove(() =>
     yjsManager.withDocPathMoveTransition(spaceId, from, to, () =>
@@ -162,8 +163,12 @@ async function renameOneDocUnnoted(
   return outcome
 }
 
-function targetExistsError(path: string): string {
-  return `Target path already exists: ${path}`
+/** Why a rename can't take a path a Doc holds; an archived one is named so. */
+async function targetExistsError(spaceId: string, path: string): Promise<string> {
+  return targetTakenMessage(
+    path,
+    (await getDocArchiveInfo(spaceId, path)) !== undefined
+  )
 }
 
 /** A move the live-room fence refused moved nothing; answer it as a conflict. */
@@ -283,7 +288,7 @@ export async function renameDocsByPrefixAndSync(
   const sources = new Set(sourcePaths)
   for (const move of planned) {
     if (!sources.has(move.to) && (await docExists(spaceId, move.to))) {
-      return { renamed: [], error: targetExistsError(move.to) }
+      return { renamed: [], error: await targetExistsError(spaceId, move.to) }
     }
   }
   const outcome = await refuseBusyMove(() =>

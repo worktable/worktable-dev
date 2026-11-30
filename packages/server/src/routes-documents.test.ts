@@ -3317,6 +3317,33 @@ describe("moving a Doc to another Space", () => {
     ] as const) {
       expect((await move(spaceId, body)).status).toBe(status)
     }
+    // An archived Doc stays in its Space: its archive is kept there.
+    await writeDoc(spaceId, "plans/shelved", "# Shelved", { updatedBy: "test", source: "rest-api" })
+    expect(
+      (
+        await instance.request(`/api/spaces/${spaceId}/documents/archive`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: "plans/shelved" }),
+        })
+      ).status
+    ).toBe(200)
+    const shelvedMove = await move(spaceId, { path: "plans/shelved", toSpaceId: otherId })
+    expect(shelvedMove.status).toBe(409)
+    expect(((await shelvedMove.json()) as { error: string }).error).toContain("Restore")
+    // An archived Doc holding the path is out of sight, so the refusal says so.
+    await writeDoc(otherId, "held", "# Held", { updatedBy: "test", source: "rest-api" })
+    const archived = await instance.request(`/api/spaces/${otherId}/documents/archive`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "held" }),
+    })
+    expect(archived.status).toBe(200)
+    const heldMove = await move(spaceId, { path: "plans/launch", toSpaceId: otherId, to: "held" })
+    expect(heldMove.status).toBe(409)
+    expect(((await heldMove.json()) as { error: string }).error).toContain(
+      "An archived document has it"
+    )
     expect(
       (await readRegisteredDocumentSource({ spaceId, path: "plans/launch" })).documentId
     ).toBe(created.documentId)

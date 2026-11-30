@@ -182,7 +182,11 @@ export function takenNameError(
   ) {
     return null
   }
-  return `A ${kind} named ${newPath.split("/").at(-1)} already exists here.`
+  const name = newPath.split("/").at(-1)
+  // An archived Doc is out of sight, so say that's what holds the name.
+  return error.message.includes("An archived document has it")
+    ? `An archived doc named ${name} is already here.`
+    : `A ${kind} named ${name} already exists here.`
 }
 
 /** Why a move was refused, in words the person can act on, if there are any. */

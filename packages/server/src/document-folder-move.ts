@@ -13,6 +13,7 @@ import {
   newPathRefusal,
   remapDocumentPathPrefix,
 } from "./document-path.ts"
+import { occupiedPathMessage } from "./document-occupant.ts"
 import {
   BUILTIN_DOCUMENT_FORMATS,
   createBuiltinDocumentFormatRegistry,
@@ -160,12 +161,14 @@ async function planDocumentFolderMove(
       (document) => analyzeDocumentPath(document.descriptor.path).comparisonKey
     )
   )
-  const occupiedKeys = new Set(
-    catalog.entries.map((entry) =>
+  // Each path another document holds, with what holds it.
+  const occupiedKeys = new Map(
+    catalog.entries.map((entry) => [
       entry.kind === "conflict"
         ? entry.pathKey
-        : analyzeDocumentPath(entry.descriptor.path).comparisonKey
-    )
+        : analyzeDocumentPath(entry.descriptor.path).comparisonKey,
+      entry,
+    ])
   )
   const moves: PlannedFolderMove[] = []
   for (const document of documents) {
@@ -193,11 +196,12 @@ async function planDocumentFolderMove(
       }
     }
     const toKey = analyzeDocumentPath(toPath).comparisonKey
-    if (toKey && !sourceKeys.has(toKey) && occupiedKeys.has(toKey)) {
+    const occupant = toKey && !sourceKeys.has(toKey) ? occupiedKeys.get(toKey) : undefined
+    if (occupant) {
       return {
         ok: false,
         kind: "conflict",
-        error: `Target path already exists: ${toPath}`,
+        error: await occupiedPathMessage(spaceId, toPath, occupant),
       }
     }
     moves.push({

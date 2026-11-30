@@ -50,6 +50,11 @@ export interface ConnectTarget {
   token?: string;
   /** The Worktable's name, which names its entry when it isn't the first. */
   name?: string;
+  /**
+   * A key comes later, as when pairing redeems one after preflight. The entry
+   * is then never "already done": the key still has to be written.
+   */
+  tokenPending?: boolean;
 }
 
 // ---- Entry names -------------------------------------------------------------
@@ -1544,6 +1549,7 @@ export function preflightClient(
       !options.replace &&
       options.target &&
       !options.target.token &&
+      !options.target.tokenPending &&
       sameValue(storedEntry(surface, entry), tokenlessEntry(id, options.target.endpoint))
     ) {
       if (accountWorktablesOn(id, options.target.endpoint).length === 0) {

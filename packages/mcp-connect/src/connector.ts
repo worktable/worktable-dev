@@ -332,7 +332,7 @@ function runPreflight(
   replace: boolean,
   io: ConnectorIo,
   dependencies: ConnectorDependencies,
-  target?: { endpoint: string; name?: string }
+  target?: { endpoint: string; name?: string; tokenPending?: boolean }
 ): Map<ConnectorInstallableMcpClientId, PreflightOutcome> | null {
   const outcomes = clients.map((id) =>
     dependencies.preflightClient(id, { replace, ...(target ? { target } : {}) })
@@ -629,7 +629,9 @@ export async function runConnector(
   let selectedClient = args.client
   // Where the code connects, and the Worktable's name, so preflight settles
   // each client's entry before the code is used. Older Worktables say neither.
-  let pairingTarget: { endpoint: string; name?: string } | undefined
+  let pairingTarget:
+    | { endpoint: string; name?: string; tokenPending: true }
+    | undefined
   {
     const target = await dependencies
       .postJson(`${origin}/api/pairing/target`, {
@@ -654,6 +656,9 @@ export async function runConnector(
       pairingTarget = {
         endpoint: mcpUrl,
         ...(typeof name === "string" && name ? { name } : {}),
+        // The code redeems a key after preflight, so a tokenless entry at
+        // this address still has to be rewritten with it.
+        tokenPending: true,
       }
     }
     if (!selectedClient && !args.all) {

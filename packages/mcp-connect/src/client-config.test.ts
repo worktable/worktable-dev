@@ -264,6 +264,22 @@ describe("installClient", () => {
     expect(outcome.message).toContain("not valid JSON");
     expect(readFileSync(path)).toEqual(corrupt);
   });
+
+  it("treats the same tokenless entry as done, but not when a key is still to come", () => {
+    useTempRuntime();
+    const endpoint = "http://127.0.0.1:7999/mcp";
+    expect(installClient("cursor", { endpoint }).ok).toBe(true);
+
+    expect(preflightClient("cursor", { replace: false, target: { endpoint } }).unchanged).toBe(true);
+    // Pairing redeems its key after preflight: the entry still needs it.
+    const pairing = preflightClient("cursor", {
+      replace: false,
+      target: { endpoint, tokenPending: true },
+    });
+    expect(pairing.ok).toBe(true);
+    expect(pairing.unchanged).toBeUndefined();
+    expect(pairing.keepEntry).toBeUndefined();
+  });
 });
 
 const PRODUCTION_APP = "asdk_app_6ac4b8759d30819186ae134d52d04610";

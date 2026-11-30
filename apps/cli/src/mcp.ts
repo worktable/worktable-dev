@@ -37,6 +37,8 @@ import {
   removeJsonUrl,
   restoreClientConfig,
   setupJsonUrl,
+  turnOffAccountWorktable,
+  turnOnAccountWorktable,
   vscodeEntry,
   vscodePath,
   validateClientConfigSnapshot,
@@ -47,6 +49,7 @@ import {
   isLoopbackHost,
   type McpClientId,
   type McpClientState,
+  noteTurnedOff,
   PLANNED_MCP_CLIENT_IDS,
   readConfig,
   setClientState,
@@ -185,6 +188,42 @@ const CLIENTS = Object.fromEntries(
   })
 ) as { [K in McpClientId]: McpClientInfo<K> }
 
+/**
+ * Turn the account's Worktable off in a Codex or Claude Code this setup
+ * wrote, and remember what it turned off so removing the client undoes it.
+ */
+function turnOffAccount(
+  config: WorktableConfig,
+  clientId: ConnectorInstallableMcpClientId
+): void {
+  noteTurnedOff(
+    config,
+    clientId,
+    turnOffAccountWorktable(clientId, config.mcp.endpoint)
+  )
+}
+
+/**
+ * Whether setup gives each agent on this machine its own key, so each is its
+ * own member. A team Worktable connects agents from Settings instead, so a
+ * local one keeps its keyless entries.
+ */
+export function agentsGetOwnKeys(config: WorktableConfig): boolean {
+  return !isLoopbackHost(config.service.host) || !teamsEnabled()
+}
+
+/** Whether agents connected on this machine hold keys, which a workspace switch leaves behind. */
+export function connectedAgentsHoldKeys(config: WorktableConfig): boolean {
+  return (
+    agentsGetOwnKeys(config) &&
+    Object.values(config.mcp.clients).some(
+      (client) =>
+        client?.desired &&
+        (client.state === "configured" || client.state === "drift")
+    )
+  )
+}
+
 // Config-file manipulation (JSON/TOML read/write, claude/codex CLI shells)
 // lives in @worktable/mcp-connect — the SAME code the remote-agent connector
 // bundle runs on agent machines, so the two paths can never drift. This file
@@ -291,14 +330,15 @@ const codexAdapter: Adapter = {
   setup: (config, token) => {
     // The `codex mcp add` CLI path can't inject an Authorization header, so a
     // tokened setup must write the file directly (the header lands in TOML).
-    if (!token && codexCliAdd(config.mcp.endpoint)) {
-      return baseStatus(CLIENTS.codex, config, config.mcp.endpoint, codexPath())
+    if (token || !codexCliAdd(config.mcp.endpoint)) {
+      writeCodexUrl(config.mcp.endpoint, token)
     }
-    writeCodexUrl(config.mcp.endpoint, token)
+    turnOffAccount(config, "codex")
     return baseStatus(CLIENTS.codex, config, config.mcp.endpoint, codexPath())
   },
   repair: (config, token) => {
     writeCodexUrl(config.mcp.endpoint, token)
+    turnOffAccount(config, "codex")
     return baseStatus(CLIENTS.codex, config, config.mcp.endpoint, codexPath())
   },
   remove: (config) => {
@@ -336,6 +376,7 @@ const claudeCodeAdapter: Adapter = {
   setup: (config, token) => {
     // Command shape (URL before --header) lives in the shared claudeCodeAdd.
     const result = claudeCodeAdd(config.mcp.endpoint, token)
+    if (result.ok) turnOffAccount(config, "claude-code")
     return baseStatus(
       CLIENTS["claude-code"],
       config,
@@ -583,6 +624,7 @@ export async function setupManagedClients(
   }
 
   const snapshots = preflights.map((outcome) => outcome.snapshot!)
+  const turnedOff = new Map<ConnectorInstallableMcpClientId, string[]>()
   const candidates: Array<Awaited<ReturnType<typeof createToken>>> = []
   try {
     for (const clientId of clientIds) {
@@ -631,6 +673,7 @@ export async function setupManagedClients(
           `${MCP_CLIENTS[clientId].label}: ${installed.message ?? "configuration failed"}`
         )
       }
+      if (installed.turnedOff) turnedOff.set(clientId, installed.turnedOff)
     }
   } catch (err) {
     return abortManagedClientTransaction(err, snapshots, candidateTokenIds)
@@ -652,6 +695,7 @@ export async function setupManagedClients(
     updateConfig((current) => {
       for (const clientId of clientIds) {
         setClientState(current, clientId, true, "configured")
+        noteTurnedOff(current, clientId, turnedOff.get(clientId))
       }
     })
     const committed = readConfig()
@@ -678,7 +722,7 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   const desired = CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.filter(
     (clientId) => config.mcp.clients[clientId]?.desired
   )
-  if (!isLoopbackHost(config.service.host)) {
+  if (agentsGetOwnKeys(config)) {
     const repairable = desired.filter((clientId) => {
       const stored = config.mcp.clients[clientId]
       return (
@@ -707,7 +751,14 @@ export function removeClient(
 ): McpClientStatus {
   let result: McpClientStatus | undefined
   updateConfig((config) => {
+    const turnedOff = config.mcp.clients[clientId]?.turnedOff ?? []
     result = adapters[clientId].remove(config)
+    try {
+      turnOnAccountWorktable(clientId, turnedOff)
+    } catch {
+      // A settings file that no longer reads is the person's to fix; the
+      // connection itself is gone either way.
+    }
     setClientState(config, clientId, false, "removed")
   })
   return result!

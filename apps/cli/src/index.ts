@@ -44,6 +44,8 @@ import {
   parseClientSelection,
   printClientConfig,
   printMcpStatuses,
+  agentsGetOwnKeys,
+  connectedAgentsHoldKeys,
   removeClient,
   repairClients,
   setupClients,
@@ -260,7 +262,7 @@ const OWNER_PASSWORD_TOO_SHORT_FAILURE =
 const OWNER_PASSWORD_MIN_LENGTH = 8
 
 const WORKSPACE_SWITCH_AGENTS_WARNING =
-  "Workspace changed on a reachable install: the managed MCP token is workspace-bound, so connected agents must be re-pointed. Run `worktable mcp setup` (or `worktable mcp repair`) to update them, or they will get 401s."
+  "Workspace changed: connected agents still have keys for the old one. Run `worktable mcp repair` to update them, or they will get 401s."
 
 /**
  * Resolve the owner password supplied non-interactively: an explicit
@@ -3088,12 +3090,15 @@ async function commandLaunchUnderAuthority(
     // survive the follow-up foreground launch setup performs, so we only mint
     // when no active managed token exists.
     await ensureManagedToken()
-    if (workspaceChanged) {
-      // The token is workspace-bound and launch does not re-inject agent configs,
-      // so a workspace switch leaves their old-workspace bearers 401ing. Surface it
-      // instead of silently breaking MCP.
-      console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
-    }
+  }
+  // Keys are workspace-bound and launch does not re-inject agent configs, so a
+  // workspace switch leaves their old-workspace keys 401ing. Surface it
+  // instead of silently breaking MCP.
+  if (
+    workspaceChanged &&
+    (launchExposed || connectedAgentsHoldKeys(temporary))
+  ) {
+    console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
   }
 
   // `--no-open` is a back-compat alias for `--no-browser`.
@@ -4092,8 +4097,8 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       console.log("Background service is not supported on this platform yet.")
     }
 
-    // Configure MCP clients before starting the service. Reachable installs use a
-    // two-phase token transaction; loopback installs remain tokenless.
+    // Configure MCP clients before starting the service, each with its own key
+    // in a two-phase token transaction. A local team Worktable stays keyless.
     if (!skipMcp) {
       // An explicit selection (interactive multiselect or --mcp) is authoritative:
       // drop agents the user toggled off so config matches the chosen set. A
@@ -4105,7 +4110,7 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
         }
       }
       if (selectedClients.length > 0) {
-        const results = exposed
+        const results = agentsGetOwnKeys(config)
           ? await setupManagedClients(selectedClients, true)
           : setupClients(selectedClients, true)
         const configured = results.filter(
@@ -4144,6 +4149,13 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       ) {
         console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
       }
+    } else if (
+      !willConfigureClients &&
+      resolve(workspace) !== defaultConfig.workspace &&
+      connectedAgentsHoldKeys(config)
+    ) {
+      console.log()
+      console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
     }
 
     if (!noLaunch) {
@@ -4472,7 +4484,12 @@ async function mcpSetup(selection: string[]): Promise<void> {
   // The existing token remains active until all config writes have succeeded.
   const config = ensureConfig()
   applyRuntimeConfig(config)
-  if (!isLoopbackHost(config.service.host)) {
+  if (!agentsGetOwnKeys(config)) {
+    setupClients(clients, false)
+  } else if (isLoopbackHost(config.service.host)) {
+    // Only this machine reaches a local Worktable, so there is nothing more to say.
+    await setupManagedClients(clients, false)
+  } else {
     const results = await setupManagedClients(clients, false)
     const one = results.length === 1
     // Every connected agent gets a new token, since any of them may still hold
@@ -4487,8 +4504,6 @@ async function mcpSetup(selection: string[]): Promise<void> {
         `Updated ${results.length} agent${one ? "" : "s"} on this machine. ${one ? "It has" : "Each has"} a new token, and the old ${one ? "one" : "ones"} no longer work${one ? "s" : ""}.${others} Agents on other machines keep working unless they used the old shared token; reconnect those with \`worktable agent invite\`.`
       )
     )
-  } else {
-    setupClients(clients, false)
   }
 }
 

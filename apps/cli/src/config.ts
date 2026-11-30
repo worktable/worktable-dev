@@ -79,8 +79,18 @@ export interface WorktableConfig {
   };
   mcp: {
     endpoint: string;
-    clients: Partial<Record<McpClientId, { desired: boolean; state: McpClientState }>>;
+    clients: Partial<Record<McpClientId, McpClientRecord>>;
   };
+}
+
+export interface McpClientRecord {
+  desired: boolean;
+  state: McpClientState;
+  /**
+   * The account's Worktable connections setup turned off in this client, so
+   * it uses only its own; removing the client turns these back on.
+   */
+  turnedOff?: string[];
 }
 
 /**
@@ -533,5 +543,13 @@ export function setClientState(
   desired: boolean,
   state: McpClientState
 ): void {
-  config.mcp.clients[clientId] = { desired, state };
+  const turnedOff = desired ? config.mcp.clients[clientId]?.turnedOff : undefined;
+  config.mcp.clients[clientId] = { desired, state, ...(turnedOff?.length ? { turnedOff } : {}) };
+}
+
+/** Remember what setup turned off in a client, besides what it turned off before. */
+export function noteTurnedOff(config: WorktableConfig, clientId: McpClientId, turnedOff: readonly string[] = []): void {
+  const record = config.mcp.clients[clientId];
+  if (!record || turnedOff.length === 0) return;
+  record.turnedOff = [...new Set([...(record.turnedOff ?? []), ...turnedOff])];
 }

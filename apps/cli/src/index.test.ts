@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   createLocalRuntimeRecord,
   LOCAL_PROOF_HEADER,
@@ -1949,7 +1949,7 @@ describe("workspace and service handoff command integration", () => {
         { WORKTABLE_WORKSPACE: ws, WORKTABLE_APP_DIR: app }
       )
       expect(exitCode).toBe(0)
-      expect(stdout).toContain("Workspace changed on a reachable install")
+      expect(stdout).toContain("Workspace changed: connected agents still have keys")
     } finally {
       rmSync(ws2, { recursive: true, force: true })
       cleanup()
@@ -2111,27 +2111,47 @@ describe("MCP exposure and rotation command integration", () => {
     }
   })
 
-  it("loopback config: mcp setup writes NO bearer header (byte-for-byte today)", () => {
+  it("loopback config: each agent gets its own key, and Codex only its own Worktable", () => {
     const { ws, app, cleanup } = tempWsAppPair()
     const home = mkdtempSync(join(tmpdir(), "wt-home-"))
+    const env = {
+      WORKTABLE_WORKSPACE: ws,
+      WORKTABLE_APP_DIR: app,
+      HOME: home,
+      CODEX_HOME: join(home, ".codex"),
+    }
     try {
       const setup = runCli(["setup", "--yes", "--skip-mcp", "--no-launch"], {
         WORKTABLE_WORKSPACE: ws,
         WORKTABLE_APP_DIR: app,
       })
       expect(setup.exitCode).toBe(0)
-      const { exitCode } = runCli(["mcp", "setup", "cursor"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        HOME: home,
-      })
-      expect(exitCode).toBe(0)
-      const cursorPath = join(home, ".cursor", "mcp.json")
-      expect(existsSync(cursorPath)).toBe(true)
-      const raw = readFileSync(cursorPath, "utf8")
-      expect(raw).not.toContain("Authorization")
-      // No token minted on a loopback bind.
-      expect(existsSync(join(app, "tokens.json"))).toBe(false)
+      const codexPath = join(home, ".codex", "config.toml")
+      mkdirSync(dirname(codexPath), { recursive: true })
+      writeFileSync(codexPath, '[apps.someone_elses_app]\nenabled = true\n')
+      expectCliSuccess(runCli(["mcp", "setup", "cursor", "codex"], env), "mcp setup")
+
+      const cursor = readFileSync(join(home, ".cursor", "mcp.json"), "utf8")
+      const codex = readFileSync(codexPath, "utf8")
+      const cursorKey = cursor.match(/Bearer (wt_[^"]+)/)?.[1]
+      const codexKey = codex.match(/Bearer (wt_[^"]+)/)?.[1]
+      expect(cursorKey).toBeDefined()
+      expect(codexKey).toBeDefined()
+      expect(cursorKey).not.toBe(codexKey)
+      const tokens = JSON.parse(readFileSync(join(app, "tokens.json"), "utf8"))
+      expect(
+        (Array.isArray(tokens) ? tokens : (tokens.tokens ?? []))
+          .filter((t: { revokedAt?: unknown }) => !t.revokedAt)
+          .map((t: { agent?: string }) => t.agent)
+          .sort()
+      ).toEqual(["managed:codex", "managed:cursor"])
+      // The ChatGPT account's Worktable app is off in Codex; the person's other app isn't.
+      expect(codex).toContain("[apps.asdk_app_6ac4b8759d30819186ae134d52d04610]\nenabled = false")
+      expect(codex).toContain("[apps.someone_elses_app]\nenabled = true")
+
+      // Removing Codex turns back on only what setup turned off.
+      expectCliSuccess(runCli(["mcp", "remove", "codex"], env), "mcp remove")
+      expect(readFileSync(codexPath, "utf8")).toBe("[apps.someone_elses_app]\nenabled = true\n")
     } finally {
       rmSync(home, { recursive: true, force: true })
       cleanup()

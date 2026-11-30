@@ -19,7 +19,8 @@ To set up one client, run `worktable mcp setup <client>` with `claude-code`,
 `codex`, `cursor`, `vscode`, `copilot`, `antigravity`, `devin`, `junie`,
 `opencode`, `kilo`, `pi`, `droid`, `cline`, `amp`, `zed`, `warp`, or `kiro`.
 For Goose, use the
-configuration from `worktable mcp print-config goose`.
+configuration from `worktable mcp print-config goose`. Each agent gets its own
+key, so it shows in Worktable under its own name.
 
 For an agent on another computer, choose it under **Connect App** and copy its
 command, or run `worktable agent invite` on the Worktable host. The command
@@ -44,6 +45,14 @@ app, and the command ends with the step that does it. If the command can't
 sign in, for example when an agent runs it, it prints that step too. The
 command needs Node.js 18 or later, or Bun; without either, it connects Claude
 Code and Codex only.
+
+Whichever way you connect Claude Code or Codex, Worktable turns off the
+Worktable connection it gets from your claude.ai or ChatGPT account, so the
+agent works only as itself. In Codex that is `enabled = false` for Worktable's
+app under `[apps]` in `config.toml`; in Claude Code, a `deniedMcpServers` entry
+for `claude.ai Worktable` in its user `settings.json`. Your other apps and
+connectors stay on, and `worktable mcp remove` turns back on what setup turned
+off.
 
 For any other MCP agent, choose **Other**. On Cloud, add the address to your
 agent and sign in. On local or self-hosted Worktable, run the command shown,

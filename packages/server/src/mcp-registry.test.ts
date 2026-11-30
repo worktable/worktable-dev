@@ -277,7 +277,11 @@ describe("consolidated MCP registry", () => {
       return String((result.structuredContent as { spec?: unknown }).spec)
     }
     const released = await spec()
-    expect(await spec("preview")).toBe(released)
+    // Preview adds what a move to another Space keeps and leaves behind.
+    const preview = await spec("preview")
+    expect(preview.startsWith(released)).toBe(true)
+    expect(preview.slice(released.length)).toContain("toSpaceId")
+    expect(released).not.toContain("toSpaceId")
     expect(released).toContain("starts with a dot")
     expect(released).toContain("the last write wins")
     expect(released).toContain("expectedRevision")
@@ -447,10 +451,12 @@ describe("released tool surface", () => {
     // Space at one size, with no index, and says when storage is nearly
     // full; a file's versions say when older ones were removed at the limit.
     // A Record read gives its history, an update archives and says what it
-    // changed, and delete says where a Record is archived instead.
+    // changed, and delete says where a Record is archived instead. A file
+    // update can move one file to another Space.
     // Every other tool is listed the same on both.
     const waiting = [
       "worktable_state",
+      "worktable_files_update",
       "worktable_threads_read",
       "worktable_files_render",
       "worktable_files_read",

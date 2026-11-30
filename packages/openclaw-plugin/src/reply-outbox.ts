@@ -3,6 +3,7 @@ import { writeJsonFileAtomically } from "openclaw/plugin-sdk/json-store"
 import { readJsonFileWithFallback } from "./json-store.js"
 import { resolveStateDir } from "openclaw/plugin-sdk/state-paths"
 import { join } from "node:path"
+import { DEFAULT_ACCOUNT_ID } from "./accounts.js"
 import type { WorktableThreadLocation } from "./types.js"
 
 const MAX_RETAINED_REPLIES = 2_000
@@ -138,14 +139,21 @@ function sameReply(
   )
 }
 
+/**
+ * Replies kept until Worktable has them. Each Worktable after the first keeps
+ * its own, so a reply can only ever go to the Worktable it answers.
+ */
 export function createOpenClawReplyOutbox(
-  env?: NodeJS.ProcessEnv
+  env?: NodeJS.ProcessEnv,
+  accountId: string = DEFAULT_ACCOUNT_ID
 ): ReplyOutbox {
   const filePath = join(
     resolveStateDir(env),
     "plugins",
     "worktable",
-    "reply-outbox.json"
+    accountId === DEFAULT_ACCOUNT_ID
+      ? "reply-outbox.json"
+      : `reply-outbox-${accountId}.json`
   )
 
   const locked = <T>(run: (file: ReplyOutboxFile) => Promise<T>) =>

@@ -234,4 +234,6 @@ export interface WorktableChannelAccount {
   trustOwnAgents: boolean
   trustAllMembers: boolean
   trustAllAgents: boolean
+  /** The `mcp.servers` entry with this Worktable's tools. */
+  mcpServer: string
 }

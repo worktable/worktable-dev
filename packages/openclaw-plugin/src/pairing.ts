@@ -9,6 +9,15 @@ import { resolveStateDir } from "openclaw/plugin-sdk/state-paths"
 import { libraryFolder } from "./library.js"
 import { worktableMcpEndpoint } from "./worktable-client.js"
 import { accessSettingsToKeep, type WorktableAccess } from "./access.js"
+import {
+  accountForServer,
+  accountSection,
+  channelSection,
+  DEFAULT_ACCOUNT_ID,
+  mcpServerName,
+  newAccountId,
+  withAccountSection,
+} from "./accounts.js"
 
 interface RedeemResult {
   mcpUrl: string
@@ -24,6 +33,10 @@ interface RedeemResult {
 /** What a finished pairing saved, for the command to report. */
 export interface PairedWorktable {
   workspaceName: string
+  /** The channel account this Worktable is; `default` for the first. */
+  accountId: string
+  /** The `mcp.servers` entry with this Worktable's tools. */
+  mcpServer: string
   participantName?: string
   /**
    * Who the connection takes direction from. No owner means Worktable did not
@@ -206,39 +219,46 @@ type ConfigDraft = Parameters<
 /**
  * What a connection gives the agent beyond the channel: Worktable's tools
  * (OpenClaw lists an MCP server's tools only from its own config, so this
- * Worktable goes there with the channel's token and access) and the team's
+ * Worktable goes there with the account's token and access) and the team's
  * Library skills (OpenClaw lists skills from the folders it loads, and the
- * plugin keeps pointers to them in this one). Marked on the channel, so a
- * server the person later removes stays removed.
+ * plugin keeps pointers to them in the account's own). Marked on the
+ * account, so a server the person later removes stays removed.
  *
- * The `worktable` entry is always the channel's own. An entry with another
- * token, often copied from another agent's setup, would make the agent's
- * tools act as that agent while its replies come from this one, so it is
- * replaced rather than kept.
+ * The account's entry (`worktable` for the first Worktable) is always its
+ * own. An entry with another token, often copied from another agent's setup,
+ * would make the agent's tools act as that agent while its replies come from
+ * this one, so it is replaced rather than kept.
  */
 function addAgentConfig(
   draft: ConfigDraft,
+  accountId: string,
   mcpUrl: string,
   token: string,
   { addMissing }: { addMissing: boolean }
 ): void {
+  const name = mcpServerName(accountId)
   const mcp = (draft.mcp ?? {}) as { servers?: Record<string, unknown> }
-  const current = mcp.servers?.worktable
+  const current = mcp.servers?.[name]
   const own = worktableMcpServer(mcpUrl, token)
   if (current ? !isSameEntry(current, own) : addMissing) {
-    mcp.servers = { ...(mcp.servers ?? {}), worktable: own }
+    mcp.servers = { ...(mcp.servers ?? {}), [name]: own }
     draft.mcp = mcp as typeof draft.mcp
   }
+  const folder = libraryFolder(undefined, accountId)
   const skills = (draft.skills ?? {}) as { load?: { extraDirs?: string[] } }
   const extraDirs = skills.load?.extraDirs ?? []
-  if (!extraDirs.includes(libraryFolder())) {
-    skills.load = { ...skills.load, extraDirs: [...extraDirs, libraryFolder()] }
+  if (!extraDirs.includes(folder)) {
+    skills.load = { ...skills.load, extraDirs: [...extraDirs, folder] }
     draft.skills = skills as typeof draft.skills
   }
   const channels = (draft.channels ?? {}) as Record<string, unknown>
-  const section = channels.worktable as Record<string, unknown> | undefined
-  if (section) {
-    channels.worktable = { ...section, agentConfig: AGENT_CONFIG_VERSION }
+  const section = channelSection(draft)
+  const account = accountSection(section, accountId)
+  if (Object.keys(account).length > 0) {
+    channels.worktable = withAccountSection(section, accountId, {
+      ...account,
+      agentConfig: AGENT_CONFIG_VERSION,
+    })
     draft.channels = channels as typeof draft.channels
   }
 }
@@ -263,22 +283,23 @@ export const AGENT_CONFIG_VERSION = 2
 /**
  * A connection made before 0.0.22 has the channel but not the agent's tools
  * or the Library skills folder. Add them from the address and token the
- * channel already uses, once, so nobody has to connect again. A connection
+ * account already uses, once, so nobody has to connect again. A connection
  * made before 0.0.26 may have kept a `worktable` entry with another agent's
- * token; replace it, once, without adding back one the person removed. True
- * when it changed the config.
+ * token; replace it, once, without adding back one the person removed. An
+ * account added by hand, with `openclaw channels add`, gets its tools the
+ * same way. True when it changed the config.
  */
 export async function upgradeAgentConfig(account: {
+  accountId?: string
   server: string
   token: string
 }): Promise<boolean> {
+  const accountId = account.accountId ?? DEFAULT_ACCOUNT_ID
   let changed = false
   await mutateConfigFile({
     mutate: (draft) => {
-      const channels = (draft.channels ?? {}) as Record<string, unknown>
-      const section = channels.worktable as Record<string, unknown> | undefined
+      const section = accountSection(channelSection(draft), accountId)
       if (
-        !section ||
         section.server !== account.server ||
         section.token !== account.token ||
         (typeof section.agentConfig === "number" &&
@@ -287,7 +308,7 @@ export async function upgradeAgentConfig(account: {
         return
       }
       const before = typeof section.agentConfig === "number" ? section.agentConfig : 0
-      addAgentConfig(draft, worktableMcpEndpoint(account.server).href, account.token, {
+      addAgentConfig(draft, accountId, worktableMcpEndpoint(account.server).href, account.token, {
         addMissing: before < 1,
       })
       changed = true
@@ -297,24 +318,27 @@ export async function upgradeAgentConfig(account: {
 }
 
 async function clearPendingPairing(input: {
+  accountId?: string
   origin: string
   token: string
   pairingCode: string
 }): Promise<void> {
+  const accountId = input.accountId ?? DEFAULT_ACCOUNT_ID
   await mutateConfigFile({
     mutate: (draft) => {
       const channels = (draft.channels ?? {}) as Record<string, unknown>
-      const section = channels.worktable as Record<string, unknown> | undefined
+      const section = channelSection(draft)
+      const account = accountSection(section, accountId)
       if (
-        section?.server !== input.origin ||
-        section.token !== input.token ||
-        section.pendingPairingCode !== input.pairingCode
+        account.server !== input.origin ||
+        account.token !== input.token ||
+        account.pendingPairingCode !== input.pairingCode
       ) {
         return
       }
-      const completed = { ...section }
+      const completed = { ...account }
       delete completed.pendingPairingCode
-      channels.worktable = completed
+      channels.worktable = withAccountSection(section, accountId, completed)
       draft.channels = channels as typeof draft.channels
     },
   })
@@ -322,6 +346,7 @@ async function clearPendingPairing(input: {
 
 export async function resumePendingPairingCompletion(
   input: {
+    accountId?: string
     origin: string
     pairingCode: string
     token: string
@@ -496,18 +521,34 @@ export async function pairWorktableChannel(options: {
   // (or Worktable Cloud), and never plain HTTP when they asked for HTTPS.
   const mcpUrl = knownWorktableAddress(origin, redeemed.mcpUrl)
   let access: Partial<WorktableAccess> = {}
+  let accountId = DEFAULT_ACCOUNT_ID
   try {
     await mutateConfigFile({
       mutate: (draft) => {
         const channels = (draft.channels ?? {}) as Record<string, unknown>
-        // The person who approved is the one this OpenClaw takes direction
+        const section = channelSection(draft)
+        // Connecting again to a Worktable this OpenClaw already has updates
+        // that connection. Another Worktable is added beside the first, as
+        // its own account, and never takes its place.
+        const first = accountSection(section, DEFAULT_ACCOUNT_ID)
+        accountId =
+          accountForServer(section, origin) ??
+          (typeof first.token === "string" && first.token
+            ? newAccountId(
+                redeemed.workspaceName,
+                section,
+                (draft.mcp as { servers?: Record<string, unknown> } | undefined)
+                  ?.servers
+              )
+            : DEFAULT_ACCOUNT_ID)
+        // The person who approved is the one this connection takes direction
         // from. What that person chose to trust stays only while both the
         // Worktable and the approver are the same.
-        access = accessSettingsToKeep(
-          channels.worktable as Record<string, unknown> | undefined,
-          { server: origin, ownerMemberId: redeemed.ownerMemberId }
-        )
-        channels.worktable = {
+        access = accessSettingsToKeep(accountSection(section, accountId), {
+          server: origin,
+          ownerMemberId: redeemed.ownerMemberId,
+        })
+        channels.worktable = withAccountSection(section, accountId, {
           enabled: true,
           server: origin,
           token: redeemed.token,
@@ -517,9 +558,11 @@ export async function pairWorktableChannel(options: {
             : {}),
           ...access,
           pendingPairingCode: options.pairingCode,
-        }
+        })
         draft.channels = channels as typeof draft.channels
-        addAgentConfig(draft, mcpUrl, redeemed.token, { addMissing: true })
+        addAgentConfig(draft, accountId, mcpUrl, redeemed.token, {
+          addMissing: true,
+        })
       },
     })
   } catch (error) {
@@ -547,6 +590,8 @@ export async function pairWorktableChannel(options: {
 
   return {
     workspaceName: redeemed.workspaceName,
+    accountId,
+    mcpServer: mcpServerName(accountId),
     participantName: redeemed.participantName,
     access,
   }

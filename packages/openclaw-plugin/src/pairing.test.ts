@@ -13,7 +13,11 @@ import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
 } from "openclaw/plugin-sdk/runtime-config-snapshot"
-import { savedWorktableAccess } from "./channel.js"
+import {
+  connectedWorktableAccounts,
+  resolveWorktableAccount,
+  savedWorktableAccess,
+} from "./channel.js"
 import {
   completePairingWithRetry,
   ensureOpenClawInstallationId,
@@ -285,6 +289,8 @@ describe("OpenClaw Worktable pairing completion", () => {
 
     expect(result).toEqual({
       workspaceName: "Worktable",
+      accountId: "default",
+      mcpServer: "worktable",
       participantName: "Atlas",
       access: {},
     })
@@ -303,6 +309,115 @@ describe("OpenClaw Worktable pairing completion", () => {
         },
       },
     })
+  }, OPENCLAW_RUNTIME_TIMEOUT_MS)
+
+  it("connects another Worktable beside the first, never in its place", async () => {
+    const configDir = await mkdtemp(join(tmpdir(), "worktable-second-"))
+    tempDirs.push(configDir)
+    const configPath = join(configDir, "openclaw.json")
+    const pluginDir = await createDiscoveredPluginFixture(configDir)
+    // A server of the person's own already has the name the second would take.
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        plugins: { allow: ["worktable"], load: { paths: [pluginDir] } },
+        mcp: { servers: { "worktable-acme-team": { url: "https://x.example/mcp" } } },
+      })
+    )
+    process.env.OPENCLAW_CONFIG_PATH = configPath
+    process.env.OPENCLAW_STATE_DIR = configDir
+    const worktable = (workspaceName: string, owner: string) => {
+      let issued = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch(request) {
+          if (!request.url.endsWith("/api/pairing/redeem")) {
+            return Response.json({ ok: true })
+          }
+          issued += 1
+          return Response.json({
+            mcpUrl: `${new URL(request.url).origin}/mcp`,
+            token: `wtb_${owner}_${issued}`,
+            scopes: ["threads:read"],
+            workspaceName,
+            participantName: "Atlas",
+            ownerMemberId: `ptc_${owner}_member_id`,
+          })
+        },
+      })
+      servers.push(server)
+      return `http://127.0.0.1:${server.port}`
+    }
+    const personal = worktable("Personal", "personal")
+    const team = worktable("Acme Team", "acmeteam")
+    const read = async () => JSON.parse(await readFile(configPath, "utf8"))
+    const pair = (server: string, pairingCode: string) =>
+      pairWorktableChannel({ server, pairingCode })
+
+    expect(await pair(personal, "PAIR1-CODE1")).toMatchObject({
+      accountId: "default",
+      mcpServer: "worktable",
+    })
+    expect(await pair(team, "PAIR2-CODE2")).toMatchObject({
+      accountId: "acme-team-2",
+      mcpServer: "worktable-acme-team-2",
+      access: { ownerMemberId: "ptc_acmeteam_member_id" },
+    })
+    // Connecting the second Worktable again updates its own connection.
+    await pair(team, "PAIR3-CODE3")
+
+    const config = await read()
+    expect(config.channels.worktable).toMatchObject({
+      server: personal,
+      token: "wtb_personal_1",
+      ownerMemberId: "ptc_personal_member_id",
+      pendingPairingCode: "PAIR1-CODE1",
+    })
+    expect(Object.keys(config.channels.worktable.accounts)).toEqual(["acme-team-2"])
+    expect(config.channels.worktable.accounts["acme-team-2"]).toMatchObject({
+      server: team,
+      token: "wtb_acmeteam_2",
+      ownerMemberId: "ptc_acmeteam_member_id",
+      pendingPairingCode: "PAIR3-CODE3",
+    })
+    expect(config.mcp.servers).toEqual({
+      "worktable-acme-team": { url: "https://x.example/mcp" },
+      worktable: {
+        url: `${personal}/mcp`,
+        transport: "streamable-http",
+        headers: { Authorization: "Bearer wtb_personal_1" },
+      },
+      "worktable-acme-team-2": {
+        url: `${team}/mcp`,
+        transport: "streamable-http",
+        headers: { Authorization: "Bearer wtb_acmeteam_2" },
+      },
+    })
+    expect(config.skills.load.extraDirs).toEqual([
+      join(configDir, "plugins", "worktable", "library"),
+      join(configDir, "plugins", "worktable", "library-acme-team-2"),
+    ])
+    expect(
+      connectedWorktableAccounts(config).map(({ accountId, server, mcpServer }) => ({
+        accountId,
+        server,
+        mcpServer,
+      }))
+    ).toEqual([
+      { accountId: "default", server: personal, mcpServer: "worktable" },
+      { accountId: "acme-team-2", server: team, mcpServer: "worktable-acme-team-2" },
+    ])
+
+    // Each account's start confirms its own pairing, and only its own.
+    await resumePendingPairingCompletion({
+      accountId: "acme-team-2",
+      origin: team,
+      pairingCode: "PAIR3-CODE3",
+      token: "wtb_acmeteam_2",
+    })
+    const completed = await read()
+    expect(resolveWorktableAccount(completed, "acme-team-2").pendingPairingCode).toBeUndefined()
+    expect(resolveWorktableAccount(completed).pendingPairingCode).toBe("PAIR1-CODE1")
   }, OPENCLAW_RUNTIME_TIMEOUT_MS)
 
   it("sends the token to the MCP address only on the Worktable it paired with", async () => {

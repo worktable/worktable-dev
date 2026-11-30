@@ -181,8 +181,21 @@ describe("worktableSessionRoute", () => {
       "thr_one"
     )
 
+    // The same thread in another Worktable connected to this OpenClaw.
+    const otherWorktable = worktableSessionRoute(
+      cfg,
+      "acme-team",
+      "connected-agents",
+      "thr_one"
+    )
+
     expect(repeated).toEqual(first)
     expect(second.sessionKey).not.toBe(first.sessionKey)
     expect(copied.sessionKey).not.toBe(first.sessionKey)
+    expect(otherWorktable.sessionKey).not.toBe(first.sessionKey)
+    // The first Worktable's sessions keep the keys they always had.
+    expect(first.sessionKey).toBe(
+      "agent:main:worktable:direct:connected-agents/thr_one"
+    )
   })
 })

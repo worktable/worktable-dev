@@ -366,3 +366,35 @@ export function platformForName(
   }
   return found ?? "other"
 }
+
+/**
+ * Names MCP clients give themselves in `clientInfo` that don't say their
+ * platform the way `platformForName` reads it. Keys are lowercase.
+ */
+const MCP_CLIENT_INFO_NAMES: Record<string, AgentPlatformId> = {
+  // Claude's connectors, Claude Desktop's included.
+  "claude-ai": "claude",
+  "openai-mcp": "chatgpt",
+  "codex-mcp-client": "codex",
+  "cursor-vscode": "cursor",
+  "visual studio code": "vscode",
+  "visual studio code - insiders": "vscode",
+  // Worktable's own clients: the Claude Desktop extension's bridge and the
+  // OpenClaw plugin.
+  "worktable-claude-desktop": "claude-desktop",
+  "@worktable/openclaw": "openclaw",
+}
+
+/**
+ * The platform an MCP client's self-reported `clientInfo.name` points to, or
+ * `other`. Self-reported, so it is a hint, never proof.
+ */
+export function platformForMcpClientName(
+  name: string | null | undefined
+): AgentPlatformId {
+  const key = name?.trim().toLowerCase()
+  if (!key) return "other"
+  return Object.hasOwn(MCP_CLIENT_INFO_NAMES, key)
+    ? MCP_CLIENT_INFO_NAMES[key]!
+    : platformForName(key)
+}

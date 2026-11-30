@@ -22,7 +22,7 @@ import {
   DESKTOP_UPDATE_QUERY_KEY,
   closeDesktopUpdatePopover,
   describeDesktopUpdate,
-  noteDesktopCheckRequested,
+  requestDesktopUpdateCheck,
   setDesktopUpdatePopoverOpen,
   useDesktopUpdate,
   useDesktopUpdateRequest,
@@ -30,7 +30,6 @@ import {
 } from "@/hooks/use-desktop-update"
 import { shortReleaseNotes } from "@/lib/desktop-release-notes"
 import {
-  checkDesktopUpdates,
   desktopReleaseUrl,
   restartDesktopToUpdate,
 } from "@/lib/desktop-updates"
@@ -54,8 +53,7 @@ export function DesktopUpdateControl() {
       exact: true,
     })
   const retry = useMutation({
-    mutationFn: async () =>
-      noteDesktopCheckRequested(await checkDesktopUpdates()),
+    mutationFn: () => requestDesktopUpdateCheck(queryClient),
     onSettled: refresh,
   })
   const restart = useMutation({

@@ -142,8 +142,10 @@ pub struct DesktopUpdaterState {
     prepared: Mutex<Option<PreparedUpdate>>,
     automatic_failures: Mutex<AutomaticFailures>,
     last_check: Mutex<Option<LastUpdateCheck>>,
-    operation_in_progress: AtomicBool,
-    /// Follows `operation_in_progress`, so callers can wait for it to end.
+    /// Whether a check, download, install or channel change holds the
+    /// updater. The one source of truth: taken and released under the
+    /// channel's lock, so a waiter never sees an operation end that is
+    /// still running.
     operation_running: watch::Sender<bool>,
     /// The number of the last check started, and of the one running now.
     last_check_id: AtomicU64,
@@ -164,7 +166,6 @@ impl Default for DesktopUpdaterState {
             prepared: Mutex::new(None),
             automatic_failures: Mutex::new(AutomaticFailures::default()),
             last_check: Mutex::new(None),
-            operation_in_progress: AtomicBool::new(false),
             operation_running: watch::channel(false).0,
             last_check_id: AtomicU64::new(0),
             running_check_id: AtomicU64::new(0),
@@ -261,11 +262,21 @@ impl DesktopUpdaterState {
             .map_err(|_| "desktop updater status lock is poisoned".to_string())
     }
 
+    /// Takes the updater if it is free; false when an operation holds it.
+    fn try_take_operation(&self) -> bool {
+        self.operation_running.send_if_modified(|running| {
+            if *running {
+                return false;
+            }
+            *running = true;
+            true
+        })
+    }
+
     pub fn begin_operation(&self) -> Result<UpdaterOperationGuard<'_>, String> {
-        self.operation_in_progress
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map_err(|_| "another Desktop update operation is already running".to_string())?;
-        self.operation_running.send_replace(true);
+        if !self.try_take_operation() {
+            return Err("another Desktop update operation is already running".to_string());
+        }
         Ok(UpdaterOperationGuard { state: self })
     }
 
@@ -281,30 +292,24 @@ impl DesktopUpdaterState {
         if status.state == "ready" {
             return Ok(CheckStart::Ready);
         }
-        match self.operation_in_progress.compare_exchange(
-            false,
-            true,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => {
-                let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
-                self.running_check_id.store(id, Ordering::SeqCst);
-                self.operation_running.send_replace(true);
-                Self::set_checking_status(&mut status);
-                Ok(CheckStart::Started {
-                    id,
-                    operation: UpdaterOperationGuard { state: self },
-                })
-            }
-            // A check someone asked for joins one already under way, or the
-            // download it started, and gets that check's result.
-            Err(_) if manual && matches!(status.state, "checking" | "downloading") => Ok(
-                CheckStart::Joined(self.running_check_id.load(Ordering::SeqCst)),
-            ),
-            // An install or a channel change holds the updater.
-            Err(_) => Ok(CheckStart::Busy),
+        if self.try_take_operation() {
+            let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
+            self.running_check_id.store(id, Ordering::SeqCst);
+            Self::set_checking_status(&mut status);
+            return Ok(CheckStart::Started {
+                id,
+                operation: UpdaterOperationGuard { state: self },
+            });
         }
+        // A check someone asked for joins one already under way, or the
+        // download it started, and gets that check's result.
+        if manual && matches!(status.state, "checking" | "downloading") {
+            return Ok(CheckStart::Joined(
+                self.running_check_id.load(Ordering::SeqCst),
+            ));
+        }
+        // An install or a channel change holds the updater.
+        Ok(CheckStart::Busy)
     }
 
     /// Resolves once no check, download or install is running.
@@ -888,9 +893,6 @@ pub struct UpdaterOperationGuard<'a> {
 
 impl Drop for UpdaterOperationGuard<'_> {
     fn drop(&mut self) {
-        self.state
-            .operation_in_progress
-            .store(false, Ordering::SeqCst);
         self.state.operation_running.send_replace(false);
     }
 }
@@ -1488,7 +1490,7 @@ mod tests {
             .unwrap();
         assert_eq!(state.last_check().unwrap().unwrap().id, id);
         drop(automatic);
-        assert!(!state.operation_in_progress.load(Ordering::SeqCst));
+        assert!(!*state.operation_running.borrow());
         tauri::async_runtime::block_on(state.operation_finished());
 
         // The next check is a different one: its result answers no earlier
@@ -1536,6 +1538,30 @@ mod tests {
         assert!(!state.should_automatically_check(102_000).unwrap());
         assert!(!state.should_automatically_check(104_699).unwrap());
         assert!(state.should_automatically_check(104_700).unwrap());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn waiting_for_the_updater_follows_back_to_back_operations() {
+        let root = temporary_root("back-to-back");
+        let state = DesktopUpdaterState::default();
+        state.initialize(&root, "0.0.45").unwrap();
+        let first = state.begin_check_operation(true).unwrap();
+        drop(first);
+        // The next operation starts the moment the first ends: a waiter
+        // still sees it running.
+        let second = state.begin_operation().unwrap();
+        assert!(state.begin_operation().is_err());
+        tauri::async_runtime::block_on(async {
+            let early = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                state.operation_finished(),
+            )
+            .await;
+            assert!(early.is_err(), "the second operation is still running");
+            drop(second);
+            state.operation_finished().await;
+        });
         let _ = fs::remove_dir_all(root);
     }
 

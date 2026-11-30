@@ -1231,8 +1231,16 @@ fn desktop_workspace_update_status(
     webview: Webview,
     app: AppHandle,
     state: State<'_, DesktopHostState>,
+    answering: Option<bool>,
 ) -> Result<WorkspaceUpdateStatus, String> {
     require_update_controls_surface(&webview, &state)?;
+    // The page read this to show Desktop's request (Check for Updates…, a
+    // failed restart), so Desktop shows no dialog for it.
+    if answering == Some(true) {
+        if let Ok(mut requests) = app.state::<PageUpdateRequests>().0.lock() {
+            requests.answer_all();
+        }
+    }
     let updater_state = app.state::<DesktopUpdaterState>();
     let status = updater_state.snapshot()?;
     Ok(WorkspaceUpdateStatus {
@@ -1314,8 +1322,6 @@ async fn desktop_workspace_check_for_updates(
     if ticket == CheckTicket::Busy {
         return Err(UPDATE_BUSY_MESSAGE.into());
     }
-    // The page took Check for Updates…, so the menu shows no dialog.
-    answer_page_check_request(&app);
     Ok(WorkspaceCheckTicket {
         check_id: ticket.check_id(),
     })
@@ -1357,30 +1363,94 @@ async fn start_check(app: AppHandle, manual: bool) -> CheckTicket {
 
 const DESKTOP_UPDATE_CHECK_EVENT: &str = "worktable:desktop-update-check";
 const DESKTOP_UPDATE_SHOW_EVENT: &str = "worktable:desktop-update-show";
-/// How long Check for Updates… waits for the page to take the request
-/// before answering in a native dialog instead.
-const PAGE_CHECK_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long Desktop waits for the page to take a request (Check for
+/// Updates…, a failed restart) before answering in a native dialog.
+const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Check for Updates… waiting for the page to take it.
+/// Requests Desktop sent the page's update control, waiting to hear the page
+/// took them: it does by reading the status to show them.
 #[derive(Default)]
-struct PageCheckRequest(Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+struct PageRequests {
+    next_token: u64,
+    pending: Vec<PendingPageRequest>,
+}
 
-fn answer_page_check_request(app: &AppHandle) {
-    let pending = app
-        .state::<PageCheckRequest>()
-        .0
-        .lock()
-        .ok()
-        .and_then(|mut pending| pending.take());
-    if let Some(pending) = pending {
-        let _ = pending.send(());
+struct PendingPageRequest {
+    token: u64,
+    event: &'static str,
+    answer: tokio::sync::oneshot::Sender<()>,
+}
+
+enum PageRequestStart {
+    /// Sent: wait on `answered`, then `forget(token)` if it never comes.
+    Sent {
+        token: u64,
+        answered: tokio::sync::oneshot::Receiver<()>,
+    },
+    /// The same request is already waiting; its waiter answers for both.
+    Joined,
+}
+
+impl PageRequests {
+    fn begin(&mut self, event: &'static str) -> PageRequestStart {
+        if self.pending.iter().any(|request| request.event == event) {
+            return PageRequestStart::Joined;
+        }
+        self.next_token += 1;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        self.pending.push(PendingPageRequest {
+            token: self.next_token,
+            event,
+            answer,
+        });
+        PageRequestStart::Sent {
+            token: self.next_token,
+            answered,
+        }
+    }
+
+    /// Drops a waiter's own request; any other request stays.
+    fn forget(&mut self, token: u64) {
+        self.pending.retain(|request| request.token != token);
+    }
+
+    fn answer_all(&mut self) {
+        for request in self.pending.drain(..) {
+            let _ = request.answer.send(());
+        }
     }
 }
+
+#[derive(Default)]
+struct PageUpdateRequests(Mutex<PageRequests>);
 
 /// Whether the page took the request in time. A page without a listener (an
 /// older Cloud web app, sign-in, onboarding) never answers.
 async fn page_took_request(answer: tokio::sync::oneshot::Receiver<()>, timeout: Duration) -> bool {
     matches!(tokio::time::timeout(timeout, answer).await, Ok(Ok(())))
+}
+
+/// Sends `event` to the page's update control and waits for the page to
+/// take it. False when no page can show it or it never answered; then the
+/// caller answers in a native dialog. A second request for the same event
+/// joins the first, whose waiter answers for both.
+async fn ask_update_control(app: &AppHandle, event: &'static str) -> bool {
+    let requests = app.state::<PageUpdateRequests>();
+    let start = match requests.0.lock() {
+        Ok(mut requests) => requests.begin(event),
+        Err(_) => return false,
+    };
+    let PageRequestStart::Sent { token, answered } = start else {
+        return true;
+    };
+    let took = dispatch_to_update_control(app, event)
+        && page_took_request(answered, PAGE_ANSWER_TIMEOUT).await;
+    if !took {
+        if let Ok(mut requests) = requests.0.lock() {
+            requests.forget(token);
+        }
+    }
+    took
 }
 
 /// The page whose own update control can report Desktop updates: the active
@@ -1414,25 +1484,6 @@ fn dispatch_to_update_control<R: Runtime>(app: &AppHandle<R>, event: &str) -> bo
     true
 }
 
-/// Asks the page's update control to check and show it. The page starts
-/// the check itself, which answers the request; false when it did not.
-async fn request_page_update_check(app: &AppHandle) -> bool {
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    let request = app.state::<PageCheckRequest>();
-    match request.0.lock() {
-        Ok(mut pending) => *pending = Some(answer),
-        Err(_) => return false,
-    }
-    let took = dispatch_to_update_control(app, DESKTOP_UPDATE_CHECK_EVENT)
-        && page_took_request(answered, PAGE_CHECK_ANSWER_TIMEOUT).await;
-    if !took {
-        if let Ok(mut pending) = request.0.lock() {
-            pending.take();
-        }
-    }
-    took
-}
-
 /// Check for Updates… answers where the person is: the page's update
 /// control on a local or Cloud page, the recovery screen while it is up,
 /// and native dialogs otherwise (a self-hosted page, or nothing open yet).
@@ -1443,13 +1494,15 @@ async fn check_for_updates_from_menu(app: AppHandle) {
         }
         return;
     }
-    if request_page_update_check(&app).await {
+    // The page starts the check itself, then reads the status to show it.
+    if ask_update_control(&app, DESKTOP_UPDATE_CHECK_EVENT).await {
         return;
     }
     check_for_updates_with_dialogs(app).await;
 }
 
-/// One native-dialog check at a time: repeated requests share its dialog.
+/// One native-dialog check at a time, until its last dialog is dismissed:
+/// repeated requests share its dialog.
 static DIALOG_CHECK_RUNNING: AtomicBool = AtomicBool::new(false);
 
 struct DialogCheckGuard;
@@ -1483,16 +1536,15 @@ async fn check_for_updates_with_dialogs(app: AppHandle) {
             let check = updater_state.last_check().ok().flatten();
             let (title, message) =
                 check_dialog_message(id, check.as_ref(), &app.package_info().version);
-            let _ = show_main_window(&app);
-            update_dialog(&app, title, &message).show(|_| {});
+            show_update_dialog(&app, update_dialog(&app, title, &message)).await;
             return;
         }
     } else if ticket == CheckTicket::Busy {
-        let _ = show_main_window(&app);
-        update_dialog(&app, UPDATE_FAILED_TITLE, UPDATE_BUSY_MESSAGE).show(|_| {});
+        let dialog = update_dialog(&app, UPDATE_FAILED_TITLE, UPDATE_BUSY_MESSAGE);
+        show_update_dialog(&app, dialog).await;
         return;
     }
-    offer_restart_to_update(&app);
+    offer_restart_to_update(&app).await;
 }
 
 const UPDATE_FAILED_TITLE: &str = "Could not update Worktable";
@@ -1523,6 +1575,19 @@ fn check_dialog_message(
 const UPDATE_CHECK_FAILED_MESSAGE: &str =
     "Could not check for updates. Check your connection and try again.";
 
+/// Shows `dialog` and waits until it is dismissed: true for its OK button.
+async fn show_update_dialog<R: Runtime>(
+    app: &AppHandle<R>,
+    dialog: tauri_plugin_dialog::MessageDialogBuilder<R>,
+) -> bool {
+    let _ = show_main_window(app);
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    dialog.show(move |ok| {
+        let _ = answer.send(ok);
+    });
+    answered.await.unwrap_or(false)
+}
+
 fn update_dialog<R: Runtime>(
     app: &AppHandle<R>,
     title: &str,
@@ -1536,7 +1601,7 @@ fn update_dialog<R: Runtime>(
 }
 
 /// Asks to restart for the ready update. Later leaves it for the next quit.
-fn offer_restart_to_update(app: &AppHandle) {
+async fn offer_restart_to_update(app: &AppHandle) {
     let updater_state = app.state::<DesktopUpdaterState>();
     let Ok(status) = updater_state.snapshot() else {
         return;
@@ -1549,18 +1614,12 @@ fn offer_restart_to_update(app: &AppHandle) {
     } else {
         "Restart to finish updating."
     };
-    let _ = show_main_window(app);
-    let restart_app = app.clone();
-    update_dialog(app, &format!("Worktable {version} is ready"), message)
-        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
-            "Restart".into(),
-            "Later".into(),
-        ))
-        .show(move |restart| {
-            if restart {
-                tauri::async_runtime::spawn(restart_to_update(restart_app));
-            }
-        });
+    let dialog = update_dialog(app, &format!("Worktable {version} is ready"), message).buttons(
+        tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom("Restart".into(), "Later".into()),
+    );
+    if show_update_dialog(app, dialog).await {
+        restart_to_update(app.clone()).await;
+    }
 }
 
 /// Installs the ready update and restarts. Only a failure returns, and it is
@@ -1576,12 +1635,15 @@ async fn restart_to_update(app: AppHandle) {
     // The recovery screen, or the page's update control, shows the failure.
     if status.state != "error"
         || updater_surface_active(&app)
-        || dispatch_to_update_control(&app, DESKTOP_UPDATE_SHOW_EVENT)
+        || ask_update_control(&app, DESKTOP_UPDATE_SHOW_EVENT).await
     {
         return;
     }
-    let _ = show_main_window(&app);
-    update_dialog(&app, UPDATE_FAILED_TITLE, &status.message).show(|_| {});
+    show_update_dialog(
+        &app,
+        update_dialog(&app, UPDATE_FAILED_TITLE, &status.message),
+    )
+    .await;
 }
 
 #[tauri::command]
@@ -7065,14 +7127,20 @@ async fn run_check(
 }
 
 /// Development builds can rehearse update states without the release feed:
-/// `WORKTABLE_DESKTOP_DEBUG_UPDATE` set to `current`, `failed`, or
+/// `WORKTABLE_DESKTOP_DEBUG_UPDATE` set to `current`, `failed`,
 /// `available` (a fake next version that downloads for a few seconds and
-/// is then ready, but has nothing to install, so Restart fails).
+/// is then ready, but has nothing to install, so Restart fails), or
+/// `download-failed` (the same download, which then fails).
 #[cfg(all(debug_assertions, target_os = "macos", not(feature = "staging")))]
 fn debug_simulated_update() -> Option<String> {
     env::var("WORKTABLE_DESKTOP_DEBUG_UPDATE")
         .ok()
-        .filter(|value| matches!(value.as_str(), "current" | "failed" | "available"))
+        .filter(|value| {
+            matches!(
+                value.as_str(),
+                "current" | "failed" | "available" | "download-failed"
+            )
+        })
 }
 
 #[cfg(all(debug_assertions, target_os = "macos", not(feature = "staging")))]
@@ -7106,6 +7174,13 @@ async fn simulate_update_check(
             for _ in 0..24 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 updater_state.record_download_progress(total / 24, Some(total as u64))?;
+            }
+            if simulated == "download-failed" {
+                return updater_state.record_download_failure(
+                    now_epoch_seconds()?,
+                    "Could not download and verify the update. Check your connection and try again."
+                        .into(),
+                );
             }
             updater_state
                 .record_prepared(&version, b"simulated update", true)
@@ -8863,7 +8938,7 @@ fn main() {
         )
         .manage(DesktopHostState::default())
         .manage(DesktopUpdaterState::default())
-        .manage(PageCheckRequest::default())
+        .manage(PageUpdateRequests::default())
         .menu(build_desktop_menu)
         .on_menu_event(handle_desktop_menu_event)
         .invoke_handler(tauri::generate_handler![
@@ -9183,6 +9258,42 @@ mod tests {
             drop(answer);
             assert!(!page_took_request(answered, Duration::from_millis(50)).await);
         });
+    }
+
+    #[test]
+    fn a_second_request_joins_the_one_waiting_for_the_page() {
+        let mut requests = PageRequests::default();
+        let PageRequestStart::Sent {
+            token: first,
+            answered: check_answered,
+        } = requests.begin(DESKTOP_UPDATE_CHECK_EVENT)
+        else {
+            panic!("the first request is sent");
+        };
+        // A second click joins rather than replacing the first.
+        assert!(matches!(
+            requests.begin(DESKTOP_UPDATE_CHECK_EVENT),
+            PageRequestStart::Joined
+        ));
+        let PageRequestStart::Sent {
+            answered: show_answered,
+            ..
+        } = requests.begin(DESKTOP_UPDATE_SHOW_EVENT)
+        else {
+            panic!("a different request is sent on its own");
+        };
+        // A waiter that gives up forgets only its own request.
+        requests.forget(first);
+        requests.answer_all();
+        tauri::async_runtime::block_on(async {
+            assert!(!page_took_request(check_answered, Duration::from_millis(20)).await);
+            assert!(page_took_request(show_answered, Duration::from_millis(20)).await);
+        });
+        // With nothing waiting, the next click sends again.
+        assert!(matches!(
+            requests.begin(DESKTOP_UPDATE_CHECK_EVENT),
+            PageRequestStart::Sent { .. }
+        ));
     }
 
     #[test]

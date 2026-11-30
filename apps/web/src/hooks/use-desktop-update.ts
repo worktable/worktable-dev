@@ -1,5 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query"
 import {
   DESKTOP_UPDATE_CHECK_EVENT,
   DESKTOP_UPDATE_SHOW_EVENT,
@@ -43,6 +47,10 @@ export function noteDesktopCheckRequested(
   updateRequest({ checkId, requestedAt: now })
 }
 
+export function desktopUpdateRequest(): DesktopUpdateRequest {
+  return request
+}
+
 export function useDesktopUpdateRequest(): DesktopUpdateRequest {
   return useSyncExternalStore(
     (listener) => {
@@ -58,14 +66,46 @@ export function setDesktopUpdatePopoverOpen(open: boolean): void {
   if (request.open !== open) updateRequest({ open })
 }
 
-/** Closes the popover; a requested check whose result it showed is done. */
+/**
+ * Closes the popover. A requested check is done once it showed how it ended:
+ * up to date, failed or ready. One still downloading keeps its request, so a
+ * failed download still shows.
+ */
 export function closeDesktopUpdatePopover(
   status: DesktopUpdateStatus | null | undefined
 ): void {
-  updateRequest({
-    open: false,
-    ...(requestedCheckRecorded(status, request) ? { checkId: null } : {}),
+  const ended =
+    requestedCheckRecorded(status, request) &&
+    (status?.lastCheck?.outcome !== "available" || status.state === "ready")
+  updateRequest({ open: false, ...(ended ? { checkId: null } : {}) })
+}
+
+/**
+ * Reads Desktop's status now, so whatever shows next reflects it rather
+ * than the cache. `answering` tells Desktop the page took its request.
+ */
+export async function refreshDesktopUpdate(
+  queryClient: QueryClient,
+  { answering = false }: { answering?: boolean } = {}
+): Promise<void> {
+  await queryClient.fetchQuery({
+    queryKey: DESKTOP_UPDATE_QUERY_KEY,
+    queryFn: () => getDesktopUpdateStatus({ answering }),
+    staleTime: 0,
   })
+}
+
+/**
+ * Asks Desktop to check, and records the check it started or joined once
+ * the status shows it, so nothing shows the request against a stale status.
+ */
+export async function requestDesktopUpdateCheck(
+  queryClient: QueryClient,
+  { answering = false }: { answering?: boolean } = {}
+): Promise<void> {
+  const checkId = await checkDesktopUpdates()
+  await refreshDesktopUpdate(queryClient, { answering })
+  noteDesktopCheckRequested(checkId)
 }
 
 function requestedCheckRecorded(
@@ -104,7 +144,7 @@ export function useDesktopUpdate() {
   const available = mayHaveDesktopUpdates()
   return useQuery({
     queryKey: DESKTOP_UPDATE_QUERY_KEY,
-    queryFn: getDesktopUpdateStatus,
+    queryFn: () => getDesktopUpdateStatus(),
     enabled: available,
     retry: false,
     refetchInterval: (query) =>
@@ -123,38 +163,27 @@ export function useDesktopUpdate() {
 /**
  * Desktop's Check for Updates… asks the page to check and show it; Desktop's
  * failed restart asks it to show the update. `show` opens wherever the page
- * reports updates. Mounted once in the shell.
+ * reports updates, only once the status it shows is fresh. If anything
+ * fails, the page never answers and Desktop shows a dialog instead.
+ * Mounted once in the shell.
  */
 export function useDesktopUpdateCheckRequests(show: () => void): void {
   const queryClient = useQueryClient()
   const available = mayHaveDesktopUpdates()
   useEffect(() => {
     if (!available) return
-    const refresh = () =>
-      queryClient.invalidateQueries({
-        queryKey: DESKTOP_UPDATE_QUERY_KEY,
-        exact: true,
+    const answer = (work: Promise<void>) =>
+      work.then(show, () => {
+        // Unanswered: Desktop reports it in a native dialog.
       })
-    const onCheck = async () => {
-      try {
-        // Starting the check tells Desktop the page took the request.
-        noteDesktopCheckRequested(await checkDesktopUpdates())
-      } catch {
-        // Desktop reports it in a native dialog instead.
-        return
-      }
-      void refresh()
-      show()
-    }
-    const onShow = () => {
-      void refresh()
-      show()
-    }
-    const onCheckEvent = () => void onCheck()
-    window.addEventListener(DESKTOP_UPDATE_CHECK_EVENT, onCheckEvent)
+    const onCheck = () =>
+      void answer(requestDesktopUpdateCheck(queryClient, { answering: true }))
+    const onShow = () =>
+      void answer(refreshDesktopUpdate(queryClient, { answering: true }))
+    window.addEventListener(DESKTOP_UPDATE_CHECK_EVENT, onCheck)
     window.addEventListener(DESKTOP_UPDATE_SHOW_EVENT, onShow)
     return () => {
-      window.removeEventListener(DESKTOP_UPDATE_CHECK_EVENT, onCheckEvent)
+      window.removeEventListener(DESKTOP_UPDATE_CHECK_EVENT, onCheck)
       window.removeEventListener(DESKTOP_UPDATE_SHOW_EVENT, onShow)
     }
   }, [available, queryClient, show])

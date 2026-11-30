@@ -31,10 +31,11 @@ import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
   noteDesktopCheckRequested,
+  refreshDesktopUpdate,
+  requestDesktopUpdateCheck,
   useDesktopUpdate,
 } from "@/hooks/use-desktop-update"
 import {
-  checkDesktopUpdates,
   mayHaveDesktopUpdates,
   restartDesktopToUpdate,
   setDesktopUpdateChannel,
@@ -334,8 +335,7 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: DESKTOP_UPDATE_QUERY_KEY })
   const check = useMutation({
-    mutationFn: async () =>
-      noteDesktopCheckRequested(await checkDesktopUpdates()),
+    mutationFn: () => requestDesktopUpdateCheck(queryClient),
     onSettled: refresh,
   })
   const restart = useMutation({
@@ -488,8 +488,11 @@ function DesktopChannelGroup({ channel }: { channel: DesktopUpdateChannel }) {
   const queryClient = useQueryClient()
   const change = useMutation({
     // Desktop checks the new channel straight away.
-    mutationFn: async (next: DesktopUpdateChannel) =>
-      noteDesktopCheckRequested(await setDesktopUpdateChannel(next)),
+    mutationFn: async (next: DesktopUpdateChannel) => {
+      const checkId = await setDesktopUpdateChannel(next)
+      await refreshDesktopUpdate(queryClient)
+      noteDesktopCheckRequested(checkId)
+    },
     onError: (error) =>
       toast.error(
         error instanceof Error && error.message

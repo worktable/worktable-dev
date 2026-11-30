@@ -151,13 +151,22 @@ export function parseDesktopUpdateStatus(value: unknown): DesktopUpdateStatus {
   }
 }
 
-/** Desktop's update status, or null when this page is not a Desktop workspace. */
-export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatus | null> {
+/**
+ * Desktop's update status, or null when this page is not a Desktop workspace.
+ * `answering` tells Desktop the page is reading it to show Desktop's request
+ * (Check for Updates…, a failed restart), so Desktop shows no dialog.
+ */
+export async function getDesktopUpdateStatus({
+  answering = false,
+}: { answering?: boolean } = {}): Promise<DesktopUpdateStatus | null> {
   const nativeInvoke = invoke()
   if (!nativeInvoke) return null
   try {
     return parseDesktopUpdateStatus(
-      await nativeInvoke("desktop_workspace_update_status")
+      await nativeInvoke(
+        "desktop_workspace_update_status",
+        answering ? { answering } : undefined
+      )
     )
   } catch (error) {
     if (unavailableError(error)) return null
@@ -201,8 +210,8 @@ export async function restartDesktopToUpdate(): Promise<void> {
 
 /**
  * Desktop dispatches this when someone chooses Check for Updates… in its
- * menu. The page starts the check itself, which tells Desktop it took the
- * request; otherwise Desktop answers in a native dialog.
+ * menu. The page starts the check, then reads the status `answering`, which
+ * tells Desktop it took the request; otherwise Desktop shows a dialog.
  */
 export const DESKTOP_UPDATE_CHECK_EVENT = "worktable:desktop-update-check"
 /** Desktop dispatches this to show its update, such as a failed restart. */

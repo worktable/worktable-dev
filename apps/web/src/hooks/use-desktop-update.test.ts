@@ -1,7 +1,14 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
+import { QueryClient } from "@tanstack/react-query"
 import {
+  DESKTOP_UPDATE_QUERY_KEY,
   awaitingRequestedCheck,
+  closeDesktopUpdatePopover,
   describeDesktopUpdate,
+  desktopUpdateRequest,
+  noteDesktopCheckRequested,
+  requestDesktopUpdateCheck,
+  setDesktopUpdatePopoverOpen,
   type DesktopUpdateRequest,
 } from "./use-desktop-update"
 import type { DesktopUpdateStatus } from "@/lib/desktop-updates"
@@ -131,5 +138,75 @@ describe("the sidebar's Desktop update control", () => {
       message: "Could not finish updating from 0.1.21 to 0.1.22.",
       canRetry: false,
     })
+  })
+})
+
+describe("a requested Desktop check", () => {
+  interface TestGlobal {
+    __TAURI__?: {
+      core: { invoke: (command: string, args?: unknown) => Promise<unknown> }
+    }
+  }
+  const desktop = globalThis as typeof globalThis & TestGlobal
+  afterEach(() => {
+    delete desktop.__TAURI__
+    noteDesktopCheckRequested(null)
+    setDesktopUpdatePopoverOpen(false)
+  })
+
+  it("reads fresh status, answering Desktop, before it counts", async () => {
+    const calls: [string, unknown][] = []
+    const checking = { ...afterCheck(6), state: "checking" }
+    desktop.__TAURI__ = {
+      core: {
+        invoke: async (command, args) => {
+          calls.push([command, args])
+          return command === "desktop_workspace_check_for_updates"
+            ? { checkId: 7 }
+            : { schemaVersion: 1, ...checking }
+        },
+      },
+    }
+    const queryClient = new QueryClient()
+    // The cache still holds an older status.
+    queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, afterCheck(6))
+    await requestDesktopUpdateCheck(queryClient, { answering: true })
+    expect(calls).toEqual([
+      ["desktop_workspace_check_for_updates", undefined],
+      ["desktop_workspace_update_status", { answering: true }],
+    ])
+    const fresh = queryClient.getQueryData<DesktopUpdateStatus>(
+      DESKTOP_UPDATE_QUERY_KEY
+    )
+    expect(fresh?.state).toBe("checking")
+    setDesktopUpdatePopoverOpen(true)
+    expect(describeDesktopUpdate(fresh, desktopUpdateRequest())).toEqual({
+      kind: "checking",
+    })
+  })
+
+  it("stays requested until it shows how it ended", () => {
+    noteDesktopCheckRequested(7)
+    const downloading = {
+      ...afterCheck(7),
+      state: "downloading" as const,
+      availableVersion: "0.1.22",
+      lastCheck: {
+        id: 7,
+        checkedAt: 1_791_605_530,
+        outcome: "available" as const,
+        message: null,
+      },
+    }
+    // Closed mid-download: a failed download still shows afterwards.
+    closeDesktopUpdatePopover(downloading)
+    expect(
+      describeDesktopUpdate(afterCheck(7, "failed"), desktopUpdateRequest())
+    ).toEqual({ kind: "failed", message: "Offline", canRetry: true })
+    // Closed after showing the failure: done.
+    closeDesktopUpdatePopover(afterCheck(7, "failed"))
+    expect(
+      describeDesktopUpdate(afterCheck(7, "failed"), desktopUpdateRequest())
+    ).toEqual({ kind: "hidden" })
   })
 })

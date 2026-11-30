@@ -132,6 +132,8 @@ test("two values that differ never read the same, and a text shows as its change
   expect(html).not.toContain("The first two sentences")
   expect(html).toContain("It ends ")
   expect(html).toContain("Removed: </span>one</span>")
+  // A replaced word and its replacement stay apart.
+  expect(html).toContain("one</span></span><span> <span")
   expect(html).toContain("Added: </span>another</span>")
   expect(html.match(/ way\./g)?.length).toBe(1)
 })

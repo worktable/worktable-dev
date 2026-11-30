@@ -136,9 +136,13 @@ function TextChange({ before, after }: { before?: string; after?: string }) {
         part.kind === "same" ? (
           <span key={index}>{part.text}</span>
         ) : (
-          <span key={index} className={MARK[part.kind]}>
-            <span className="sr-only">{part.kind === "added" ? "Added: " : "Removed: "}</span>
-            {part.text}
+          <span key={index}>
+            {/* Old and new words that replace each other stay apart. */}
+            {part.kind === "added" && shown[index - 1]?.kind === "removed" && " "}
+            <span className={MARK[part.kind]}>
+              <span className="sr-only">{part.kind === "added" ? "Added: " : "Removed: "}</span>
+              {part.text}
+            </span>
           </span>
         )
       )}

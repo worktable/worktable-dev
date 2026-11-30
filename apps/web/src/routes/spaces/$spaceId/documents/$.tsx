@@ -88,6 +88,9 @@ function DocumentPageRoute() {
         <Navigate
           to="/spaces/$spaceId/documents/$"
           params={{ spaceId: movedTo.spaceId, _splat: movedTo.path }}
+          // A link to one of its comments still opens that comment.
+          search={(previous) => previous}
+          hash={(previous) => previous ?? ""}
           replace
         />
       )

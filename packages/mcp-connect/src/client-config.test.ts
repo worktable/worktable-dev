@@ -24,6 +24,7 @@ import {
   readCodexUrl,
   removeCodex,
   restoreClientConfig,
+  turnOnAccountWorktable,
   validateClientConfigSnapshot,
 } from "./client-config.ts";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -67,7 +68,9 @@ function installFakeClaude(root: string, scope: "Local" | "Project" | "User" | n
     : `printf '%s\\n' 'No MCP server named "worktable".' >&2\nexit 1`;
   writeFileSync(
     executable,
-    `#!/bin/sh\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\nexit 2\n`
+    `#!/bin/sh\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\n` +
+      // Adding writes the user's servers, as Claude Code does.
+      `if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then\n  printf '{"mcpServers":{"worktable":{}}}\\n' > "$CLAUDE_CONFIG_DIR/.claude.json"\n  exit 0\nfi\nexit 2\n`
   );
   chmodSync(executable, 0o755);
   process.env["WORKTABLE_CLAUDE_COMMAND"] = executable;
@@ -260,6 +263,82 @@ describe("installClient", () => {
     expect(outcome.ok).toBe(false);
     expect(outcome.message).toContain("not valid JSON");
     expect(readFileSync(path)).toEqual(corrupt);
+  });
+});
+
+const PRODUCTION_APP = "asdk_app_6ac4b8759d30819186ae134d52d04610";
+const STAGING_APP = "asdk_app_6adc980e36f881919f2c957e7780cdfd";
+
+describe("the account's Worktable in a coding agent", () => {
+  it("turns the ChatGPT account's Worktable off in Codex, and back on only what it turned off", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "[apps.someone_elses_app]\nenabled = false\n");
+
+    const outcome = installClient("codex", TARGET);
+    expect(outcome.turnedOff).toEqual([PRODUCTION_APP]);
+    const text = readFileSync(path, "utf8");
+    expect(text).toContain(`[apps.${PRODUCTION_APP}]\nenabled = false`);
+    expect(text).not.toContain(STAGING_APP);
+    expect(readCodexConfigError(path)).toBeUndefined();
+
+    turnOnAccountWorktable("codex", outcome.turnedOff!);
+    const restored = readFileSync(path, "utf8");
+    expect(restored).not.toContain(PRODUCTION_APP);
+    expect(restored).toContain("[apps.someone_elses_app]\nenabled = false");
+    expect(readCodexUrl(path)).toBe(TARGET.endpoint);
+
+    // A staging Worktable turns off staging's app too, even one the person turned on.
+    writeFileSync(path, `[apps.${STAGING_APP}]\nenabled = true\n`);
+    const staging = installClient("codex", { endpoint: "https://staging.app.worktable.cloud/api/mcp/w/abc" });
+    expect(staging.turnedOff).toEqual([PRODUCTION_APP, STAGING_APP]);
+    expect(readFileSync(path, "utf8")).toContain(`[apps.${STAGING_APP}]\nenabled = false`);
+    // Running again finds nothing more to turn off.
+    expect(installClient("codex", { endpoint: "https://staging.app.worktable.cloud/api/mcp/w/abc" }).turnedOff).toBeUndefined();
+  });
+
+  it("denies only the claude.ai Worktable connector, and a failed setup restores both of Claude Code's files", () => {
+    const root = useTempRuntime();
+    installFakeClaude(root, null);
+    const settings = join(root, "settings.json");
+    const original = Buffer.from(
+      JSON.stringify({ permissions: { allow: ["Bash(ls)"] }, deniedMcpServers: [{ serverName: "mine" }] }, null, 2) +
+        "\n"
+    );
+    writeFileSync(settings, original);
+
+    const checked = preflightClient("claude-code", { replace: false });
+    expect(checked.ok).toBe(true);
+    const outcome = installClient("claude-code", TARGET);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.turnedOff).toEqual(["claude.ai Worktable"]);
+    const written = JSON.parse(readFileSync(settings, "utf8"));
+    expect(written.permissions).toEqual({ allow: ["Bash(ls)"] });
+    expect(written.deniedMcpServers).toEqual([{ serverName: "mine" }, { serverName: "claude.ai Worktable" }]);
+    expect(existsSync(join(root, ".claude.json"))).toBe(true);
+
+    expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
+    expect(restoreClientConfig(checked.snapshot!).ok).toBe(true);
+    expect(readFileSync(settings)).toEqual(original);
+    expect(existsSync(join(root, ".claude.json"))).toBe(false);
+
+    // Disconnecting takes away Worktable's entry and leaves the person's.
+    installClient("claude-code", TARGET);
+    turnOnAccountWorktable("claude-code", ["claude.ai Worktable"]);
+    expect(JSON.parse(readFileSync(settings, "utf8")).deniedMcpServers).toEqual([{ serverName: "mine" }]);
+  });
+
+  it("blocks Claude Code when its settings aren't JSON, leaving them as they are", () => {
+    const root = useTempRuntime();
+    installFakeClaude(root, null);
+    const settings = join(root, "settings.json");
+    writeFileSync(settings, "{nope");
+
+    const checked = preflightClient("claude-code", { replace: false });
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("is not valid JSON");
+    expect(readFileSync(settings, "utf8")).toBe("{nope");
   });
 });
 

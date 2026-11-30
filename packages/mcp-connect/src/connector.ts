@@ -396,6 +396,7 @@ function configureClients(
     let outcome = dependencies.installClient(id, target, {
       replace,
       existing: checked.existing,
+      ...(checked.keepEntry ? { keepEntry: true } : {}),
     })
     const captured = dependencies.captureClientConfigMutation(checked.snapshot!)
     if (!captured.ok) {

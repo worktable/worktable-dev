@@ -176,6 +176,19 @@ describe("connector transaction model", () => {
       "  Note: Start a new Codex session to load Worktable.",
     ])
 
+    // The entry an earlier version wrote, with the ChatGPT account's
+    // Worktable app still on: running again turns it off without --replace.
+    expect(config).toContain("enabled = false")
+    writeFileSync(configPath, config.slice(0, config.indexOf("\n[apps.")))
+    expect(
+      await runConnector(cloud, captureIo().io, {
+        ...host.dependencies,
+        setUpSkills,
+        signInClient: async () => "no-terminal",
+      })
+    ).toBe(0)
+    expect(readFileSync(configPath, "utf8")).toBe(config)
+
     // Run again, as someone does when they aren't sure it worked. Without a
     // terminal to sign in on, it says how to finish.
     const again = captureIo()
@@ -193,7 +206,7 @@ describe("connector transaction model", () => {
       "    Note: Start a new Codex session to load Worktable."
     )
     expect(again.stderr).toEqual([])
-    expect(skillCalls).toHaveLength(2)
+    expect(skillCalls).toHaveLength(3)
 
     // With several agents, sign-ins run one at a time. Ctrl+C in one stops
     // the rest, and each still gets the step that finishes it.
@@ -217,7 +230,7 @@ describe("connector transaction model", () => {
     }
     expect(attempted).toEqual(["codex"])
     // Several agents at once get the connection only, as with a pairing code.
-    expect(skillCalls).toHaveLength(2)
+    expect(skillCalls).toHaveLength(3)
     const steps = stopped.stdout.join("\n")
     expect(steps).toContain("Signing in didn't finish.")
     expect(steps).toContain("Codex CLI: ")
@@ -269,7 +282,11 @@ describe("connector transaction model", () => {
     expect(
       await runConnector([...cloud, "--replace"], captureIo().io, dependencies)
     ).toBe(0)
-    expect(readFileSync(configPath, "utf8")).not.toContain("enabled")
+    // The entry it makes, and the ChatGPT account's Worktable app turned off.
+    expect(readFileSync(configPath, "utf8")).toBe(
+      '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp"\n\n' +
+        "[apps.asdk_app_6ac4b8759d30819186ae134d52d04610]\nenabled = false\n"
+    )
   })
 
   it("preserves a selected Cloud Worktable and rejects a resource on another server before touching configs", async () => {

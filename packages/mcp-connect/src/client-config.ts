@@ -683,6 +683,248 @@ export function removeCodex(path = codexPath()): void {
   writeFilePrivate(path, `${next.trimEnd()}\n`);
 }
 
+// ---- The account's Worktable in a coding agent --------------------------------
+//
+// Someone who connects Worktable in ChatGPT or on claude.ai gives the vendor's
+// coding agent that account connection too: Codex gets the ChatGPT app's
+// tools, Claude Code a "claude.ai Worktable" connector. An agent Worktable sets
+// up then has two sets of Worktable tools and may act as the chat app instead
+// of as itself, so setup turns the account's Worktable off in that agent and
+// nothing else: never the person's other apps or connectors.
+
+/** Worktable's listing in OpenAI's app catalog; the ids are the same for everyone. */
+const CODEX_ACCOUNT_APPS = {
+  production: "asdk_app_6ac4b8759d30819186ae134d52d04610",
+  staging: "asdk_app_6adc980e36f881919f2c957e7780cdfd",
+} as const;
+
+/**
+ * The names Claude Code gives claude.ai's Worktable connectors. Denied by
+ * name: a denial by address would also hide an entry the person added for
+ * their own Worktable at the same address.
+ */
+const CLAUDE_ACCOUNT_CONNECTORS = {
+  production: "claude.ai Worktable",
+  staging: "claude.ai Worktable staging",
+} as const;
+
+const STAGING_CLOUD_HOST = "staging.app.worktable.cloud";
+
+/**
+ * Production's connection is turned off always, since a Worktable of any kind
+ * can sit beside it. Staging's only for a staging Worktable: on Cloud staging,
+ * or linked to it, so nobody else's config names it.
+ */
+function accountEnvironments(endpoint?: string): ("production" | "staging")[] {
+  const hosts = [endpoint, process.env["WORKTABLE_LINKED_CLOUD_ORIGIN"]].map((value) => {
+    try {
+      return value ? new URL(value).hostname : "";
+    } catch {
+      return "";
+    }
+  });
+  return hosts.includes(STAGING_CLOUD_HOST) ? ["production", "staging"] : ["production"];
+}
+
+/** What setup turns off in this client: Codex app ids or Claude Code connector names. */
+function accountWorktables(id: ConnectorInstallableMcpClientId, endpoint?: string): string[] {
+  const environments = accountEnvironments(endpoint);
+  if (id === "codex") return environments.map((environment) => CODEX_ACCOUNT_APPS[environment]);
+  if (id === "claude-code") return environments.map((environment) => CLAUDE_ACCOUNT_CONNECTORS[environment]);
+  return [];
+}
+
+const CODEX_APP_ID = /^[A-Za-z0-9_-]+$/;
+
+/** The `[apps.<id>]` table, without its sub-tables. */
+function codexAppSection(text: string, appId: string): CodexTableSection | undefined {
+  if (!CODEX_APP_ID.test(appId)) return undefined;
+  const header = new RegExp(
+    String.raw`^[ \t]*\[[ \t]*apps[ \t]*\.[ \t]*(?:${appId}|"${appId}"|'${appId}')[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)`
+  );
+  const headers = [...text.matchAll(CODEX_TABLE_HEADER_REGEX)];
+  const index = headers.findIndex((match) => header.test(match[0]));
+  if (index < 0) return undefined;
+  return { start: headers[index]!.index, end: headers[index + 1]?.index ?? text.length };
+}
+
+const CODEX_ENABLED_LINE = /^[ \t]*enabled[ \t]*=[^\r\n]*(?:\r?\n|$)/m;
+
+function codexAppOff(parsed: Record<string, unknown>, appId: string): boolean {
+  const apps = parsed["apps"];
+  const app = isObject(apps) ? apps[appId] : undefined;
+  return isObject(app) && app["enabled"] === false;
+}
+
+/** Codex config text with these apps off, and the ids it turned off. */
+function withCodexAppsOff(text: string, appIds: readonly string[]): { text: string; added: string[] } {
+  const added: string[] = [];
+  let next = text;
+  for (const appId of appIds) {
+    const parsed = parseCodexConfig(next);
+    if (codexAppOff(parsed, appId)) continue;
+    const section = codexAppSection(next, appId);
+    let edited: string;
+    if (section) {
+      const body = next.slice(section.start, section.end);
+      const newline = body.indexOf("\n") + 1 || body.length;
+      const enabled = body.slice(newline).match(CODEX_ENABLED_LINE);
+      const updated = enabled
+        ? `${body.slice(0, newline)}${body.slice(newline).replace(CODEX_ENABLED_LINE, `enabled = false${enabled[0].endsWith("\n") ? "\n" : ""}`)}`
+        : `${body.slice(0, newline)}${newline === body.length && !body.endsWith("\n") ? "\n" : ""}enabled = false\n${body.slice(newline)}`;
+      edited = next.slice(0, section.start) + updated + next.slice(section.end);
+    } else {
+      const apps = parsed["apps"];
+      // Set some other way, such as inline: the person's own, left as it is.
+      if (isObject(apps) && hasOwn(apps, appId)) continue;
+      edited = `${next.trimEnd()}${next.trim().length > 0 ? "\n\n" : ""}[apps.${appId}]\nenabled = false\n`;
+    }
+    try {
+      if (!codexAppOff(parseCodexConfig(edited), appId)) continue;
+    } catch {
+      continue;
+    }
+    next = edited;
+    added.push(appId);
+  }
+  return { text: next, added };
+}
+
+/** Codex config text with `enabled = false` gone from these apps, and their table where nothing else is left. */
+function withCodexAppsOn(text: string, appIds: readonly string[]): string {
+  let next = text;
+  for (const appId of appIds) {
+    const section = codexAppSection(next, appId);
+    if (!section) continue;
+    const body = next.slice(section.start, section.end);
+    const newline = body.indexOf("\n") + 1 || body.length;
+    const rest = body.slice(newline);
+    const enabled = rest.match(/^[ \t]*enabled[ \t]*=[ \t]*false[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/m);
+    if (!enabled) continue;
+    const remaining = rest.replace(enabled[0], "");
+    const edited =
+      remaining.trim() === ""
+        ? next.slice(0, section.start) + next.slice(section.end)
+        : next.slice(0, section.start) + body.slice(0, newline) + remaining + next.slice(section.end);
+    parseCodexConfig(edited);
+    next = edited;
+  }
+  return next;
+}
+
+/** Claude Code's user settings, where its denied servers live. */
+export function claudeCodeSettingsPath(): string {
+  const configDir = process.env["CLAUDE_CONFIG_DIR"]?.trim();
+  return configDir ? join(configDir, "settings.json") : join(homedir(), ".claude", "settings.json");
+}
+
+/** Claude Code's settings for an edit, refusing ones Worktable can't edit safely. */
+function claudeSettingsForMutation(path: string): { text: string | null; root: Record<string, unknown> } {
+  const blank = existsSync(path) && readFileSync(path, "utf8").trim() === "";
+  const root = blank ? {} : readJsonObjectForMutation(path);
+  const denied = root["deniedMcpServers"];
+  if (denied !== undefined && !Array.isArray(denied)) {
+    throw new Error(`${path} has a deniedMcpServers value that isn't a list; it was left unchanged.`);
+  }
+  return { text: existsSync(path) ? readFileSync(path, "utf8") : null, root };
+}
+
+function deniedNames(root: Record<string, unknown>): string[] {
+  const denied = root["deniedMcpServers"];
+  if (!Array.isArray(denied)) return [];
+  return denied.flatMap((entry) =>
+    isObject(entry) && typeof entry["serverName"] === "string" ? [entry["serverName"]] : []
+  );
+}
+
+function existingMode(path: string): number {
+  try {
+    return statSync(path).mode & 0o777;
+  } catch {
+    return 0o600;
+  }
+}
+
+/** The account Worktables this client still has on, which setup would turn off. */
+function accountWorktablesOn(id: ConnectorInstallableMcpClientId, endpoint?: string): string[] {
+  const wanted = accountWorktables(id, endpoint);
+  if (wanted.length === 0) return [];
+  if (id === "codex") {
+    const path = codexPath();
+    const parsed = existsSync(path) ? parseCodexConfig(readFileSync(path, "utf8")) : {};
+    return wanted.filter((appId) => !codexAppOff(parsed, appId));
+  }
+  const denied = deniedNames(claudeSettingsForMutation(claudeCodeSettingsPath()).root);
+  return wanted.filter((name) => !denied.includes(name));
+}
+
+/**
+ * Turn the account's Worktable off in a Codex or Claude Code that Worktable
+ * set up, keeping everything else in its config. Returns what it turned off,
+ * which is what `turnOnAccountWorktable` may later undo.
+ */
+export function turnOffAccountWorktable(id: ConnectorInstallableMcpClientId, endpoint?: string): string[] {
+  const wanted = accountWorktables(id, endpoint);
+  if (wanted.length === 0) return [];
+  if (id === "codex") {
+    const path = codexPath();
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const next = withCodexAppsOff(text, wanted);
+    if (next.added.length > 0) writeFilePrivate(path, `${next.text.trimEnd()}\n`, existingMode(path));
+    return next.added;
+  }
+  const path = claudeCodeSettingsPath();
+  const { text, root } = claudeSettingsForMutation(path);
+  const denied = deniedNames(root);
+  const added = wanted.filter((name) => !denied.includes(name));
+  if (added.length === 0) return [];
+  let edited = text !== null && text.trim() !== "" ? text : "{}\n";
+  for (const name of added) {
+    edited = Array.isArray(parseJsonc(edited)?.["deniedMcpServers"])
+      ? applyEdits(edited, modify(edited, ["deniedMcpServers", -1], { serverName: name }, { ...JSON_FORMAT, isArrayInsertion: true }))
+      : applyEdits(edited, modify(edited, ["deniedMcpServers"], [{ serverName: name }], JSON_FORMAT));
+  }
+  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, existingMode(path));
+  return added;
+}
+
+/** Undo `turnOffAccountWorktable`: turn back on exactly what it turned off. */
+export function turnOnAccountWorktable(id: ConnectorInstallableMcpClientId, turnedOff: readonly string[]): void {
+  if (turnedOff.length === 0) return;
+  if (id === "codex") {
+    const path = codexPath();
+    if (!existsSync(path)) return;
+    const text = readFileSync(path, "utf8");
+    const next = withCodexAppsOn(text, turnedOff);
+    if (next !== text) writeFilePrivate(path, `${next.trimEnd()}\n`, existingMode(path));
+    return;
+  }
+  if (id !== "claude-code") return;
+  const path = claudeCodeSettingsPath();
+  if (!existsSync(path)) return;
+  const { text, root } = claudeSettingsForMutation(path);
+  const denied = root["deniedMcpServers"];
+  if (text === null || !Array.isArray(denied)) return;
+  let edited = text;
+  for (let index = denied.length - 1; index >= 0; index--) {
+    const entry = denied[index];
+    // Only an entry of Worktable's own shape: one with more is the person's.
+    if (
+      isObject(entry) &&
+      Object.keys(entry).length === 1 &&
+      typeof entry["serverName"] === "string" &&
+      turnedOff.includes(entry["serverName"])
+    ) {
+      edited = applyEdits(edited, modify(edited, ["deniedMcpServers", index], undefined, JSON_FORMAT));
+    }
+  }
+  if (edited === text) return;
+  const left = parseJsonc(edited)?.["deniedMcpServers"];
+  if (Array.isArray(left) && left.length === 0)
+    edited = applyEdits(edited, modify(edited, ["deniedMcpServers"], undefined, JSON_FORMAT));
+  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, existingMode(path));
+}
+
 /**
  * Tokenless codex setup via the codex CLI (same-machine path). The
  * `codex mcp add` CLI cannot inject an Authorization header, so tokened
@@ -810,8 +1052,8 @@ function claudeCodeScopePreflight(): {
 
 // ---- Connector transaction surface -------------------------------------------
 
-export interface ClientConfigSnapshot {
-  id: ConnectorInstallableMcpClientId;
+/** One file's state before a transaction, and what the transaction wrote. */
+export interface FileSnapshot {
   configPath: string;
   existed: boolean;
   contents?: Buffer;
@@ -826,6 +1068,12 @@ export interface ClientConfigSnapshot {
   };
 }
 
+export interface ClientConfigSnapshot extends FileSnapshot {
+  id: ConnectorInstallableMcpClientId;
+  /** Other files this client's setup writes, such as Claude Code's settings. */
+  others?: FileSnapshot[];
+}
+
 export interface PreflightOutcome {
   id: ConnectorInstallableMcpClientId;
   ok: boolean;
@@ -835,6 +1083,8 @@ export interface PreflightOutcome {
   message?: string;
   /** The client already has exactly this tokenless entry; nothing to write. */
   unchanged?: boolean;
+  /** The entry is already exactly this; only the account's Worktable needs turning off. */
+  keepEntry?: boolean;
 }
 
 export interface RestoreOutcome {
@@ -885,12 +1135,11 @@ function ensureWritableTarget(path: string): void {
   accessSync(parent, constants.W_OK | constants.X_OK);
 }
 
-function snapshotClientConfig(id: ConnectorInstallableMcpClientId, configPath: string): ClientConfigSnapshot {
-  if (!pathEntryExists(configPath)) return { id, configPath, existed: false };
+function snapshotFile(configPath: string): FileSnapshot {
+  if (!pathEntryExists(configPath)) return { configPath, existed: false };
   const link = lstatSync(configPath);
   const stat = statSync(configPath);
   return {
-    id,
     configPath,
     existed: true,
     contents: readFileSync(configPath),
@@ -899,7 +1148,24 @@ function snapshotClientConfig(id: ConnectorInstallableMcpClientId, configPath: s
   };
 }
 
-function currentConfigState(configPath: string): NonNullable<ClientConfigSnapshot["postMutation"]> {
+function snapshotClientConfig(
+  id: ConnectorInstallableMcpClientId,
+  configPath: string,
+  otherPaths: string[] = []
+): ClientConfigSnapshot {
+  return {
+    id,
+    ...snapshotFile(configPath),
+    ...(otherPaths.length > 0 ? { others: otherPaths.map(snapshotFile) } : {}),
+  };
+}
+
+/** Every file a snapshot covers, the client's own config first. */
+function snapshotFiles(snapshot: ClientConfigSnapshot): FileSnapshot[] {
+  return [snapshot, ...(snapshot.others ?? [])];
+}
+
+function currentConfigState(configPath: string): NonNullable<FileSnapshot["postMutation"]> {
   if (!pathEntryExists(configPath)) return { existed: false };
   const link = lstatSync(configPath);
   const stat = statSync(configPath);
@@ -913,8 +1179,8 @@ function currentConfigState(configPath: string): NonNullable<ClientConfigSnapsho
 }
 
 function configStatesEqual(
-  left: NonNullable<ClientConfigSnapshot["postMutation"]>,
-  right: NonNullable<ClientConfigSnapshot["postMutation"]>
+  left: NonNullable<FileSnapshot["postMutation"]>,
+  right: NonNullable<FileSnapshot["postMutation"]>
 ): boolean {
   return (
     left.existed === right.existed &&
@@ -926,7 +1192,7 @@ function configStatesEqual(
   );
 }
 
-function snapshotInitialState(snapshot: ClientConfigSnapshot): NonNullable<ClientConfigSnapshot["postMutation"]> {
+function snapshotInitialState(snapshot: FileSnapshot): NonNullable<FileSnapshot["postMutation"]> {
   return {
     existed: snapshot.existed,
     ...(snapshot.contents ? { contents: snapshot.contents } : {}),
@@ -938,8 +1204,10 @@ function snapshotInitialState(snapshot: ClientConfigSnapshot): NonNullable<Clien
 /** Recheck the preflight snapshot immediately before mutation (TOCTOU guard). */
 export function validateClientConfigSnapshot(snapshot: ClientConfigSnapshot): RestoreOutcome {
   try {
-    if (!configStatesEqual(currentConfigState(snapshot.configPath), snapshotInitialState(snapshot))) {
-      throw new Error(`${snapshot.configPath} changed after preflight; rerun the command against the current config`);
+    for (const file of snapshotFiles(snapshot)) {
+      if (!configStatesEqual(currentConfigState(file.configPath), snapshotInitialState(file))) {
+        throw new Error(`${file.configPath} changed after preflight; rerun the command against the current config`);
+      }
     }
     return { id: snapshot.id, ok: true };
   } catch (err) {
@@ -950,11 +1218,14 @@ export function validateClientConfigSnapshot(snapshot: ClientConfigSnapshot): Re
 /** Capture exactly what this transaction wrote so rollback cannot clobber a later edit. */
 export function captureClientConfigMutation(snapshot: ClientConfigSnapshot): RestoreOutcome {
   try {
-    snapshot.postMutation = currentConfigState(snapshot.configPath);
-    snapshot.mutationCaptured = true;
+    for (const file of snapshotFiles(snapshot)) {
+      file.postMutation = currentConfigState(file.configPath);
+      file.mutationCaptured = true;
+    }
     return { id: snapshot.id, ok: true };
   } catch (err) {
-    snapshot.mutationCaptured = false;
+    // Rolling back one file without the other would leave half a setup.
+    for (const file of snapshotFiles(snapshot)) file.mutationCaptured = false;
     return { id: snapshot.id, ok: false, message: (err as Error).message };
   }
 }
@@ -1115,6 +1386,13 @@ export function preflightClient(
       }
     }
 
+    // Fails, leaving everything as it was, when Claude Code's settings can't be
+    // edited. Codex's config is checked when its entry is written.
+    if (id === "claude-code") {
+      ensureWritableTarget(claudeCodeSettingsPath());
+      claudeSettingsForMutation(claudeCodeSettingsPath());
+    }
+
     if (id === "claude-code") {
       const scoped = claudeCodeScopePreflight();
       if (!scoped.ok) throw new Error(scoped.message);
@@ -1138,7 +1416,17 @@ export function preflightClient(
       !options.target.token &&
       sameValue(storedEntry(surface), tokenlessEntry(id, options.target.endpoint))
     ) {
-      return { id, ok: true, configPath: surface.path, existing: true, unchanged: true };
+      if (accountWorktablesOn(id, options.target.endpoint).length === 0) {
+        return { id, ok: true, configPath: surface.path, existing: true, unchanged: true };
+      }
+      return {
+        id,
+        ok: true,
+        configPath: surface.path,
+        existing: true,
+        keepEntry: true,
+        snapshot: snapshotClientConfig(id, surface.path, otherPaths(id)),
+      };
     }
     const currentUrl = existing ? configuredUrl(surface) : undefined;
     if (existing && !options.replace) {
@@ -1157,7 +1445,7 @@ export function preflightClient(
       ok: true,
       configPath: surface.path,
       existing,
-      snapshot: snapshotClientConfig(id, surface.path),
+      snapshot: snapshotClientConfig(id, surface.path, otherPaths(id)),
     };
   } catch (err) {
     return {
@@ -1170,12 +1458,27 @@ export function preflightClient(
   }
 }
 
-/** Restore the exact pre-connector bytes (or remove a newly created config). */
+/** Files besides its own config that setting up this client writes. */
+function otherPaths(id: ConnectorInstallableMcpClientId): string[] {
+  return id === "claude-code" ? [claudeCodeSettingsPath()] : [];
+}
+
+/** Restore the exact pre-connector bytes of every file (or remove one the transaction created). */
 export function restoreClientConfig(snapshot: ClientConfigSnapshot): RestoreOutcome {
+  const failed = snapshotFiles(snapshot)
+    .reverse()
+    .flatMap((file) => restoreFile(file) ?? []);
+  return failed.length === 0 ? { id: snapshot.id, ok: true } : { id: snapshot.id, ok: false, message: failed.join("; ") };
+}
+
+/** Restores one file; the reason when it can't. */
+function restoreFile(snapshot: FileSnapshot): string | undefined {
   try {
     if (!snapshot.mutationCaptured || !snapshot.postMutation) {
       throw new Error("the connector could not capture a safe rollback point");
     }
+    // A file the transaction left as it was has nothing to undo.
+    if (configStatesEqual(snapshot.postMutation, snapshotInitialState(snapshot))) return undefined;
     const current = currentConfigState(snapshot.configPath);
     if (!configStatesEqual(current, snapshot.postMutation)) {
       throw new Error(
@@ -1185,7 +1488,7 @@ export function restoreClientConfig(snapshot: ClientConfigSnapshot): RestoreOutc
 
     if (!snapshot.existed) {
       rmSync(snapshot.configPath, { force: true });
-      return { id: snapshot.id, ok: true };
+      return undefined;
     }
 
     if (snapshot.symlinkTarget) {
@@ -1207,9 +1510,9 @@ export function restoreClientConfig(snapshot: ClientConfigSnapshot): RestoreOutc
       }
     }
     writeFilePrivate(snapshot.configPath, snapshot.contents!, snapshot.mode ?? 0o600);
-    return { id: snapshot.id, ok: true };
+    return undefined;
   } catch (err) {
-    return { id: snapshot.id, ok: false, message: (err as Error).message };
+    return (err as Error).message;
   }
 }
 
@@ -1223,6 +1526,8 @@ export interface InstallOutcome {
   message?: string;
   /** Shown to the user after install (e.g. "restart Cursor"). */
   restartHint?: string;
+  /** The account's Worktable connections this install turned off in the client. */
+  turnedOff?: string[];
 }
 
 /** Is this client present on THIS machine (weak signal: CLI or config file). */
@@ -1281,10 +1586,15 @@ export function detectClient(id: ConnectorInstallableMcpClientId): boolean {
 export function installClient(
   id: ConnectorInstallableMcpClientId,
   target: ConnectTarget,
-  options: { replace?: boolean; existing?: boolean } = {}
+  options: { replace?: boolean; existing?: boolean; keepEntry?: boolean } = {}
 ): InstallOutcome {
   try {
-    return installClientUnsafe(id, target, options);
+    const outcome = options.keepEntry
+      ? { id, ok: true, configPath: configSurface(id)?.path ?? null }
+      : installClientUnsafe(id, target, options);
+    if (!outcome.ok) return outcome;
+    const turnedOff = turnOffAccountWorktable(id, target.endpoint);
+    return turnedOff.length > 0 ? { ...outcome, turnedOff } : outcome;
   } catch (err) {
     return {
       id,

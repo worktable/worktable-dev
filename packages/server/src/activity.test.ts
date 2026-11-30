@@ -476,9 +476,10 @@ describe("workspace activity", () => {
   })
 
   it("says when an agent changes an HTML Doc someone else made", async () => {
-    // Morning, so the later change an hour on falls on the same day.
+    // A UTC morning, the day activity groups by when no offset is given,
+    // so the later change an hour on falls on the same day.
     const morning = new Date()
-    morning.setHours(9, 0, 0, 0)
+    morning.setUTCHours(9, 0, 0, 0)
     setSystemTime(morning)
     const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Board</h1></body></html>`
     await runAsActivityActor(ownerIdentity().principal, () =>

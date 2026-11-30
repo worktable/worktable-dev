@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse as parseToml } from "smol-toml"
+import { isWorktableEntry } from "./accounts.js"
+import { worktableMcpEndpoint } from "./worktable-client.js"
 
 /**
  * Worktable's app in OpenAI's catalog, in production and in staging. Codex
@@ -13,9 +15,9 @@ export const WORKTABLE_CODEX_APP_IDS = [
   "asdk_app_6adc980e36f881919f2c957e7780cdfd",
 ] as const
 
-/** The connection the plugin paired, as the agent's tools should use it. */
+/** A connection the plugin paired, as the agent's tools should use it. */
 export interface OwnConnection {
-  /** The Worktable address the channel uses. */
+  /** The Worktable address the channel account uses. */
   server: string
   token: string
 }
@@ -168,19 +170,53 @@ function readConfig(text: string): Table {
   }
 }
 
+function sameEndpoint(url: string, server: string): boolean {
+  const normal = (value: string) => new URL(value).href.replace(/\/+$/, "")
+  try {
+    return normal(url) === normal(worktableMcpEndpoint(server).href)
+  } catch {
+    return false
+  }
+}
+
 /**
- * Servers in the config that reach this Worktable: any pointing at its
- * address, whatever credential they carry, and any named `worktable`, which
- * Codex merges with OpenClaw's own entry of that name.
+ * Whether a server is one of the connections exactly as the plugin gives it:
+ * that Worktable's address with that account's own token and no other
+ * credential Codex would send instead.
  */
-function worktableServers(config: Table, server: string): string[] {
+function isOwnServer(entry: Table, connections: readonly OwnConnection[]): boolean {
+  const headers = isTable(entry.http_headers) ? entry.http_headers : {}
+  return (
+    typeof entry.url === "string" &&
+    entry.bearer_token === undefined &&
+    entry.bearer_token_env_var === undefined &&
+    entry.env_http_headers === undefined &&
+    connections.some(
+      (connection) =>
+        sameEndpoint(entry.url as string, connection.server) &&
+        headers.Authorization === `Bearer ${connection.token}`
+    )
+  )
+}
+
+/**
+ * Servers in the config that could give the agent Worktable tools other than
+ * its own: any pointing at one of its Worktables with a credential that isn't
+ * that Worktable's own connection, and any with a name Worktable's entries
+ * use (`worktable`, `worktable-…`), which Codex merges with OpenClaw's own
+ * entry of that name.
+ */
+function worktableServers(config: Table, connections: readonly OwnConnection[]): string[] {
   const servers = config.mcp_servers
   if (!isTable(servers)) return []
   return Object.entries(servers)
     .filter(
       ([name, entry]) =>
-        name === "worktable" ||
-        (isTable(entry) && typeof entry.url === "string" && sameOrigin(entry.url, server))
+        isWorktableEntry(name) ||
+        (isTable(entry) &&
+          typeof entry.url === "string" &&
+          connections.some((connection) => sameOrigin(entry.url as string, connection.server)) &&
+          !isOwnServer(entry, connections))
     )
     .map(([name]) => name)
 }
@@ -286,21 +322,25 @@ function turnOffApp(lines: string[], appId: string, wanted: unknown): string[] {
 
 /**
  * Keep Codex's own config from giving the agent Worktable tools other than
- * the plugin's. OpenClaw passes its `worktable` server to Codex on each
- * thread, so the config file needs none: an entry here named `worktable` is
- * merged with OpenClaw's one field at a time and keeps any field OpenClaw's
- * lacks, such as `bearer_token_env_var`, which then sends another
- * credential to this Worktable; an entry under another name runs beside it.
- * So every server here that reaches this Worktable goes. And Worktable's app
- * from the account Codex signs in with is turned off.
+ * the plugin's. OpenClaw passes each Worktable's server to Codex on each
+ * thread, so the config file needs none: an entry here named like one of
+ * them is merged with OpenClaw's one field at a time and keeps any field
+ * OpenClaw's lacks, such as `bearer_token_env_var`, which then sends another
+ * credential to that Worktable; an entry under another name runs beside it.
+ * So every server here that reaches one of the agent's Worktables as someone
+ * else goes. And Worktable's app from the account Codex signs in with is
+ * turned off.
  *
  * The edit keeps the file's comments and layout. Its result must parse to
  * the same config with only those changes, or it throws
  * {@link CodexConfigError} and nothing should be written.
  */
-export function keepCodexConfig(text: string, connection: OwnConnection): CodexConfigChange {
+export function keepCodexConfig(
+  text: string,
+  connections: readonly OwnConnection[]
+): CodexConfigChange {
   const config = readConfig(text)
-  const removedServers = worktableServers(config, connection.server)
+  const removedServers = worktableServers(config, connections)
   const appsOn = WORKTABLE_CODEX_APP_IDS.filter((appId) => !appIsOff(config, appId))
   if (removedServers.length === 0 && appsOn.length === 0) {
     return { text, removedServers, turnedOffApp: false }
@@ -356,7 +396,7 @@ export interface CodexHomeChange extends Omit<CodexConfigChange, "text"> {
  */
 export async function keepCodexHome(
   home: CodexHome,
-  connection: OwnConnection,
+  connections: readonly OwnConnection[],
   { create }: { create: boolean }
 ): Promise<CodexHomeChange | null> {
   const file = join(home.dir, "config.toml")
@@ -371,7 +411,7 @@ export async function keepCodexHome(
   }
   let change: CodexConfigChange
   try {
-    change = keepCodexConfig(text, connection)
+    change = keepCodexConfig(text, connections)
   } catch (error) {
     if (!(error instanceof CodexConfigError)) throw error
     throw new CodexConfigError(
@@ -380,7 +420,7 @@ export async function keepCodexHome(
   }
   if (change.text === text) return null
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  const temporary = `${file}.worktable-${process.pid}`
+  const temporary = `${file}.worktable-${process.pid}-${Math.random().toString(36).slice(2)}`
   await writeFile(temporary, change.text, { mode })
   await rename(temporary, file)
   return {

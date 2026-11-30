@@ -6,56 +6,30 @@ import {
   type PairedWorktable,
   upgradeAgentConfig,
 } from "./src/pairing.js"
-import { worktableChannel } from "./src/channel.js"
+import { connectedWorktableAccounts, worktableChannel } from "./src/channel.js"
 import { setWorktableRuntime } from "./src/runtime.js"
-import { resolveWorktableAccount } from "./src/channel.js"
-import {
-  LibrarySkillFolder,
-  libraryFolder,
-  librarySkillsFrom,
-} from "./src/library.js"
+import { DEFAULT_ACCOUNT_ID } from "./src/accounts.js"
 
 /**
- * The team's Library skills among OpenClaw's skills, once this OpenClaw is
- * connected to Worktable: pointers in the folder connecting adds to
- * skills.load.extraDirs, kept current in the background.
+ * A connection made before 0.0.22, or an account added by hand, gets the
+ * agent's tools and the Library skills folder without connecting again.
  */
-function registerLibrary(api: {
-  config: Parameters<typeof resolveWorktableAccount>[0]
+function upgradeConnections(api: {
+  config: Parameters<typeof connectedWorktableAccounts>[0]
 }): void {
-  const account = resolveWorktableAccount(api.config)
-  if (!account.enabled || !account.server || !account.token) return
-  new LibrarySkillFolder(libraryFolder(), async () => {
-    const { McpWorktableClient } = await import("./src/worktable-client.js")
-    const client = new McpWorktableClient(account.server, account.token)
-    try {
-      return librarySkillsFrom(await client.librarySkills())
-    } finally {
-      await client.close()
-    }
-  }).start()
-}
-
-/**
- * A connection made before 0.0.22 gets the agent's tools and the Library
- * skills folder without connecting again.
- */
-function upgradeConnection(api: {
-  config: Parameters<typeof resolveWorktableAccount>[0]
-}): void {
-  const account = resolveWorktableAccount(api.config)
-  if (!account.enabled || !account.server || !account.token) return
-  void upgradeAgentConfig(account)
-    .then((changed) => {
-      if (changed) {
-        console.log(
-          "Worktable: added Worktable's tools and your team's Library skills to this agent. Restart the Gateway if the tools don't show."
-        )
-      }
-    })
-    .catch((error: unknown) => {
-      console.error("Worktable: couldn't add Worktable's tools to this agent:", error)
-    })
+  for (const account of connectedWorktableAccounts(api.config)) {
+    void upgradeAgentConfig(account)
+      .then((changed) => {
+        if (changed) {
+          console.log(
+            `Worktable: added ${account.server}'s tools and your team's Library skills to this agent. Restart the Gateway if the tools don't show.`
+          )
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("Worktable: couldn't add Worktable's tools to this agent:", error)
+      })
+  }
 }
 
 /** Say what was connected and who it now takes direction from. */
@@ -64,6 +38,11 @@ function reportPaired(result: PairedWorktable): void {
     ? ` as ${result.participantName}`
     : ""
   console.log(`Configured Worktable ${result.workspaceName}${participant}.`)
+  if (result.accountId !== DEFAULT_ACCOUNT_ID) {
+    console.log(
+      `It is added beside your other Worktables, with its tools under ${result.mcpServer}.`
+    )
+  }
   if (!result.access.ownerMemberId) {
     console.error(
       `This Worktable did not say who approved the connection. Unless it has one person, OpenClaw will refuse thread messages until it is updated to ${OWNER_TELLING_WORKTABLE_VERSION} or later.`
@@ -168,7 +147,6 @@ export default defineChannelPluginEntry({
     )
   },
   registerFull(api) {
-    registerLibrary(api)
-    upgradeConnection(api)
+    upgradeConnections(api)
   },
 })

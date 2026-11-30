@@ -30,6 +30,7 @@ export const OPENCLAW_PUBLIC_FILES = [
   "setup-entry.ts",
   "src/access.test.ts",
   "src/access.ts",
+  "src/accounts.ts",
   "src/channel.test.ts",
   "src/channel.ts",
   "src/codex-home.ts",

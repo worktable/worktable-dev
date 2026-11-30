@@ -9,6 +9,7 @@ import {
   worktableConversationId,
   worktableThreadTarget,
 } from "./delivery-identity.js"
+import { DEFAULT_ACCOUNT_ID } from "./accounts.js"
 import { getWorktableRuntime } from "./runtime.js"
 import type {
   AgentDispatcher,
@@ -25,14 +26,14 @@ export const WORKTABLE_COLLABORATION_PROMPT =
 const MAX_UNFINISHED_DISPATCHES = 1_000
 const unfinishedDispatches = new Map<string, number>()
 
-function dispatchMessageId(eventId: string): string {
+function dispatchMessageId(eventId: string, messageId: string): string {
   const previous = unfinishedDispatches.get(eventId) ?? 0
   unfinishedDispatches.delete(eventId)
   unfinishedDispatches.set(eventId, previous + 1)
   if (unfinishedDispatches.size > MAX_UNFINISHED_DISPATCHES) {
     unfinishedDispatches.delete(unfinishedDispatches.keys().next().value!)
   }
-  return previous === 0 ? eventId : `${eventId}/retry-${previous}`
+  return previous === 0 ? messageId : `${messageId}/retry-${previous}`
 }
 
 function visibleText(payload: ReplyPayload): string {
@@ -78,8 +79,11 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
       input.accountId,
       conversationId
     )
-    const eventId = `${conversationId}/${input.messageId}`
-    const messageId = dispatchMessageId(eventId)
+    const eventId = `${input.accountId}/${conversationId}/${input.messageId}`
+    const messageId = dispatchMessageId(
+      eventId,
+      `${conversationId}/${input.messageId}`
+    )
     const storePath = core.channel.session.resolveStorePath(
       this.#cfg.session?.store,
       { agentId }
@@ -196,7 +200,13 @@ export function worktableSessionRoute(
       channel: "worktable",
       accountId,
       peer: { kind: "direct", id: conversationId },
-      dmScope: "per-channel-peer",
+      // A session per Worktable thread. The first Worktable keeps the keys
+      // its sessions always had; each other one's carry its account, so
+      // threads in two Worktables never share a session.
+      dmScope:
+        accountId === DEFAULT_ACCOUNT_ID
+          ? "per-channel-peer"
+          : "per-account-channel-peer",
     }),
   }
 }

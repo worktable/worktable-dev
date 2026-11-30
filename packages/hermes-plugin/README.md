@@ -55,6 +55,10 @@ Then restart the gateway:
 hermes gateway restart
 ```
 
+A Hermes profile connects to one Worktable, and connecting another replaces
+it. To have Hermes in a second Worktable, connect it from another profile:
+`hermes -p <profile> worktable connect <address>`.
+
 `hermes worktable status` shows the connection and who Hermes takes direction
 from. `hermes worktable disconnect` removes it from the Hermes profile;
 disconnect the agent in Worktable's **Settings → Agents** to revoke its access.

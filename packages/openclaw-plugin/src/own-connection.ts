@@ -94,46 +94,66 @@ function describeCodexChange(change: CodexHomeChange): string {
 }
 
 /**
- * At channel start, make sure the agent's Worktable tools act as the member
- * this connection belongs to, and fix what the plugin owns when they don't:
- * the Codex settings OpenClaw keeps for each agent, and the `worktable`
- * server in OpenClaw's own config, checked with Worktable using the token
- * the tools use. Each fix is one line in the Gateway log; nothing is posted
+ * Codex homes are shared by every Worktable account, which start together;
+ * their passes run one at a time.
+ */
+let codexHomesPass: Promise<unknown> = Promise.resolve()
+
+/**
+ * At an account's start, make sure the agent's Worktable tools act as the
+ * member this connection belongs to, and fix what the plugin owns when they
+ * don't: the Codex settings OpenClaw keeps for each agent, checked against
+ * every Worktable this OpenClaw is connected to, and this account's server
+ * in OpenClaw's own config (`worktable` for the first Worktable), checked
+ * with Worktable using the token the tools use. Another account's server is
+ * never touched. Each fix is one line in the Gateway log; nothing is posted
  * to Worktable.
  */
 export async function keepToolsOnConnection(options: {
   cfg: OpenClawConfig
-  connection: OwnConnection
-  participantName?: string
+  account: OwnConnection & { mcpServer: string; participantName?: string }
+  /** Every Worktable this OpenClaw is connected to, this one included. */
+  connections: readonly OwnConnection[]
   log?: ConnectorLogger
   ask?: typeof whoAmI
   codexHomes?: (cfg: OpenClawConfig) => ReturnType<typeof openClawCodexHomes>
 }): Promise<void> {
-  const { cfg, connection } = options
+  const { cfg, account } = options
+  const connection = { server: account.server, token: account.token }
+  const connections = options.connections.some(
+    (other) => other.server === connection.server && other.token === connection.token
+  )
+    ? options.connections
+    : [...options.connections, connection]
   const log = (line: string) => (options.log?.warn ?? options.log?.info)?.(line)
 
-  const { homes, codexEnabled } = await (options.codexHomes ?? openClawCodexHomes)(cfg)
-  for (const home of homes) {
-    try {
-      const change = await keepCodexHome(home, connection, { create: codexEnabled })
-      if (change) log(describeCodexChange(change))
-    } catch (error) {
-      if (error instanceof CodexConfigError) {
-        log(`Worktable: ${error.message}.`)
-        continue
+  const pass = codexHomesPass.then(async () => {
+    const { homes, codexEnabled } = await (options.codexHomes ?? openClawCodexHomes)(cfg)
+    for (const home of homes) {
+      try {
+        const change = await keepCodexHome(home, connections, { create: codexEnabled })
+        if (change) log(describeCodexChange(change))
+      } catch (error) {
+        if (error instanceof CodexConfigError) {
+          log(`Worktable: ${error.message}.`)
+          continue
+        }
+        log(
+          `Worktable: couldn't check agent "${home.agentId}"'s Codex settings: ${error instanceof Error ? error.message : String(error)}`
+        )
       }
-      log(
-        `Worktable: couldn't check agent "${home.agentId}"'s Codex settings: ${error instanceof Error ? error.message : String(error)}`
-      )
     }
-  }
+  })
+  codexHomesPass = pass.catch(() => undefined)
+  await pass
 
+  const name = account.mcpServer
   const ownEntry = worktableMcpServer(
     worktableMcpEndpoint(connection.server).href,
     connection.token
   )
   const current = (cfg.mcp as { servers?: Record<string, unknown> } | undefined)
-    ?.servers?.worktable
+    ?.servers?.[name]
   // A server the person turned off gives the agent no tools.
   if (
     !current ||
@@ -162,16 +182,16 @@ export async function keepToolsOnConnection(options: {
   await mutateConfigFile({
     mutate: (draft) => {
       const mcp = (draft.mcp ?? {}) as { servers?: Record<string, unknown> }
-      if (!sameServer(mcp.servers?.worktable, current)) return
-      mcp.servers = { ...mcp.servers, worktable: ownEntry }
+      if (!sameServer(mcp.servers?.[name], current)) return
+      mcp.servers = { ...mcp.servers, [name]: ownEntry }
       draft.mcp = mcp as typeof draft.mcp
       replaced = true
     },
   })
   if (!replaced) return
-  const ownName = "name" in self ? self.name : options.participantName
+  const ownName = "name" in self ? self.name : account.participantName
   const actedAs = tools && "name" in tools ? `as "${tools.name}"` : "through another connection"
   log(
-    `Worktable: this agent's Worktable tools were acting ${actedAs}${ownName ? `, not as "${ownName}"` : ""}. OpenClaw's worktable server now uses this connection; restart the Gateway if the tools don't update.`
+    `Worktable: this agent's Worktable tools were acting ${actedAs}${ownName ? `, not as "${ownName}"` : ""}. OpenClaw's ${name} server now uses this connection; restart the Gateway if the tools don't update.`
   )
 }

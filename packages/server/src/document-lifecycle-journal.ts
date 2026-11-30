@@ -52,6 +52,28 @@ import { withAnnotationStoreLock } from "./annotation-store.ts"
 import { notifyDocContentChanged } from "./content-events.ts"
 import { buildDocumentCatalog } from "./document-catalog.ts"
 import {
+  readDocumentAnnotationsV2,
+  readDocumentPortableStateV2,
+  writeDocumentAnnotationsV2,
+  writeDocumentPortableStateV2,
+} from "./document-data-v2.ts"
+import {
+  DOC_DEPARTURES_FILE,
+  DOC_DEPARTURES_MAX_BYTES,
+  departureAtIn,
+  departureReserves,
+  parseDocDepartures,
+  serializeDocDepartures,
+  withDeparture,
+  withoutDepartureAt,
+  type DocDepartures,
+} from "./doc-departures.ts"
+import {
+  documentDataV2Directory,
+  documentVersionsV2Directory,
+  readWorkspaceStorageLayoutAt,
+} from "./workspace-storage-v2.ts"
+import {
   withDocumentDataV2ExactDelete,
   withDocumentDataV2ExactMove,
   withDocumentDataV2PrefixDelete,
@@ -155,6 +177,11 @@ import {
 const JOURNAL_SCHEMA_VERSION = 1 as const
 const LEGACY_JOURNAL_PLAN_VERSION = 1 as const
 const JOURNAL_PLAN_VERSION = 2 as const
+/**
+ * A move to another Space. Builds before it refuse its journal rather than
+ * roll back half of it: they know neither the plan version nor the operation.
+ */
+const SPACE_MOVE_PLAN_VERSION = 3 as const
 // A folder journal holds about 1 KB per document, more with long paths.
 const JOURNAL_MAX_BYTES = 4 * 1024 * 1024
 const ARTIFACT_MAX_BYTES = 16 * 1024 * 1024
@@ -235,6 +262,11 @@ type LifecycleFaultStep =
   | "reconciliation-target-captured"
   | "delete-source-cleaned"
   | "cleanup-renamed"
+  | "space-move-history"
+  | "space-move-data"
+  | "space-move-source"
+  | "space-move-edit"
+  | "space-move-committed"
 
 const BlobRefSchema = z
   .object({
@@ -300,6 +332,7 @@ const JournalBaseSchema = z.object({
   planVersion: z.union([
     z.literal(LEGACY_JOURNAL_PLAN_VERSION),
     z.literal(JOURNAL_PLAN_VERSION),
+    z.literal(SPACE_MOVE_PLAN_VERSION),
   ]),
   operationId: z.string().regex(OPERATION_ID_PATTERN),
   createdAt: IsoTimestampSchema,
@@ -619,6 +652,75 @@ const JournalSchema = z.discriminatedUnion("operationType", [
   ExactDeleteJournalSchema,
   PrefixDeleteJournalSchema,
 ])
+
+const SPACE_MOVE_ROLES = [
+  "doc-meta",
+  "space-order",
+  "inventory",
+  "departures",
+] as const
+type SpaceMoveRole = (typeof SPACE_MOVE_ROLES)[number]
+
+const SpaceMoveEditSchema = z
+  .object({
+    role: z.enum(SPACE_MOVE_ROLES),
+    /** The Space whose file it is: the one the document leaves or enters. */
+    side: z.enum(["from", "to"]),
+    before: BlobRefSchema.nullable(),
+    after: BlobRefSchema.nullable(),
+  })
+  .strict()
+
+const SPACE_MOVE_STEPS = [
+  "history",
+  "data",
+  "source",
+  "edits",
+  "committed",
+] as const
+
+/**
+ * One document, with its history and data, moved to another Space. The
+ * history and per-document data are written to the new Space first, beside
+ * nothing that reads them; then the source moves and both Spaces' metadata
+ * change. Before the commit a crash rolls all of it back; after it, recovery
+ * finishes it and the old Space's copies go.
+ */
+const SpaceMoveJournalSchema = JournalBaseSchema.extend({
+  planVersion: z.literal(SPACE_MOVE_PLAN_VERSION),
+  operationType: z.literal("space-move"),
+  document: z
+    .object({
+      id: DocumentIdSchema,
+      format: DocumentFormatClaimSchema,
+      sourceSha256: z.string().regex(/^[0-9a-f]{64}$/),
+      sourceSize: z.number().int().min(0).max(SOURCE_MAX_BYTES),
+      history: z.enum(["present", "absent"]),
+      data: z.enum(["present", "absent"]),
+    })
+    .strict(),
+  from: EndpointSchema,
+  to: EndpointSchema,
+  edits: z
+    .array(SpaceMoveEditSchema)
+    .max(SPACE_MOVE_ROLES.length * 2),
+  completed: z.array(z.enum(SPACE_MOVE_STEPS)).max(SPACE_MOVE_STEPS.length),
+}).strict()
+
+/** Every journal this build reads, a move to another Space included. */
+const StoredJournalSchema = z.discriminatedUnion("operationType", [
+  ExactRenameJournalSchema,
+  PrefixRenameJournalSchema,
+  PrefixArchiveJournalSchema,
+  FormatTransitionJournalSchema,
+  ExactDeleteJournalSchema,
+  PrefixDeleteJournalSchema,
+  SpaceMoveJournalSchema,
+])
+
+type SpaceMoveJournal = z.infer<typeof SpaceMoveJournalSchema>
+type SpaceMoveEdit = z.infer<typeof SpaceMoveEditSchema>
+type StoredJournal = z.infer<typeof StoredJournalSchema>
 
 type BlobRef = z.infer<typeof BlobRefSchema>
 type DirectHistoryFile = z.infer<typeof DirectHistoryFileSchema>
@@ -5290,6 +5392,20 @@ function assertPreparedJournalPublishable(
 }
 
 function createJournal(prepared: PreparedJournal): void {
+  publishJournal(prepared.journal, prepared.blobs, () =>
+    verifyCapturedBefore(prepared)
+  )
+}
+
+/**
+ * Make a journal and its recovery artifacts active, once they are durable
+ * and `verifyBefore` finds everything still as it was planned.
+ */
+function publishJournal(
+  journal: StoredJournal,
+  blobs: Map<string, Buffer>,
+  verifyBefore: () => void
+): void {
   const parent = lifecycleWorkspaceDirectory()
   ensureDurableDirectory(parent, getAppDir())
   removeLifecycleCleanupTombstones()
@@ -5305,20 +5421,20 @@ function createJournal(prepared: PreparedJournal): void {
   }
   const temporary = join(
     parent,
-    `.preparing-${prepared.journal.operationId}-${randomBytes(5).toString("hex")}`
+    `.preparing-${journal.operationId}-${randomBytes(5).toString("hex")}`
   )
   try {
     mkdirSync(join(temporary, "artifacts"), {
       recursive: true,
       mode: 0o700,
     })
-    for (const [key, bytes] of prepared.blobs) {
+    for (const [key, bytes] of blobs) {
       const [role, side] = key.split(":") as [string, ArtifactSide]
       const path = join(temporary, "artifacts", `${role}.${side}.bin`)
       writeDurableFile(path, bytes, 0o600)
     }
     const journalBytes = Buffer.from(
-      `${JSON.stringify(prepared.journal, null, 2)}\n`,
+      `${JSON.stringify(journal, null, 2)}\n`,
       "utf8"
     )
     if (journalBytes.byteLength > JOURNAL_MAX_BYTES) {
@@ -5340,7 +5456,7 @@ function createJournal(prepared: PreparedJournal): void {
     // and immediately before making that payload active. If an external writer
     // changed any endpoint or metadata in the meantime, there is still no
     // published journal and no lifecycle mutation to recover.
-    verifyCapturedBefore(prepared)
+    verifyBefore()
     renameSync(temporary, activeDirectory())
     const hookResult = stepHookForTests?.("journal-published")
     if (hookResult instanceof Promise) {
@@ -5353,7 +5469,7 @@ function createJournal(prepared: PreparedJournal): void {
   }
 }
 
-function parseJournal(path: string): DocumentLifecycleJournal {
+function parseJournal(path: string): StoredJournal {
   const bytes = readOptionalRegularFile(path, JOURNAL_MAX_BYTES)
   if (!bytes) throw new Error("document lifecycle recovery state is incomplete")
   let parsed: unknown
@@ -5362,23 +5478,31 @@ function parseJournal(path: string): DocumentLifecycleJournal {
   } catch {
     throw new Error("document lifecycle journal is invalid")
   }
-  const result = JournalSchema.safeParse(parsed)
+  const result = StoredJournalSchema.safeParse(parsed)
   if (!result.success) {
     throw new Error("document lifecycle journal has an unsupported shape")
   }
   validateJournalBinding(result.data)
-  validateJournalPaths(result.data)
+  if (result.data.operationType === "space-move") {
+    validateSpaceMoveJournal(result.data)
+  } else {
+    validateJournalPaths(result.data)
+  }
   return result.data
 }
 
-function readJournal(): DocumentLifecycleJournal | null {
+function readJournal(): StoredJournal | null {
   if (!existsSync(activeDirectory())) return null
   const journal = parseJournal(journalPath())
-  validateArtifacts(journal)
+  if (journal.operationType === "space-move") {
+    validateSpaceMoveArtifacts(journal)
+  } else {
+    validateArtifacts(journal)
+  }
   return journal
 }
 
-function validateJournalBinding(journal: DocumentLifecycleJournal): void {
+function validateJournalBinding(journal: StoredJournal): void {
   const current = workspaceBinding()
   if (
     current.canonicalRoot !== journal.workspace.canonicalRoot ||
@@ -5897,6 +6021,9 @@ function validatePrefixDeleteJournalPaths(journal: PrefixDeleteJournal): void {
 }
 
 function validateJournalPaths(journal: DocumentLifecycleJournal): void {
+  if (journal.planVersion === SPACE_MOVE_PLAN_VERSION) {
+    throw new Error("document lifecycle journal has an unsupported plan")
+  }
   if (journal.operationType === "prefix-rename") {
     validatePrefixRenameJournalPaths(journal)
     return
@@ -9041,12 +9168,16 @@ function reconciliationDirectory(operationId: string): string {
 }
 
 function markerFromJournal(
-  journal: DocumentLifecycleJournal,
+  journal: StoredJournal,
   directory: string
 ): ReconciliationMarker {
   return {
     operationId: journal.operationId,
-    spaceId: journal.from.spaceId,
+    // A committed move to another Space is reconciled where it went.
+    spaceId:
+      journal.operationType === "space-move" && journal.phase === "committed"
+        ? journal.to.spaceId
+        : journal.from.spaceId,
     docPath:
       journal.phase === "committed"
         ? journal.to.logicalPath
@@ -9085,7 +9216,7 @@ function readReconciliationMarkers(): ReconciliationMarker[] {
 }
 
 function settleJournalForReconciliation(
-  journal: DocumentLifecycleJournal
+  journal: StoredJournal
 ): ReconciliationMarker {
   const active = activeDirectory()
   if (!existsSync(active)) {
@@ -9150,6 +9281,11 @@ export async function reconcileRecoveredDocumentLifecycles(
     const journalBeforeReconciliation = parseJournal(
       join(marker.directory, "journal.json")
     )
+    if (journalBeforeReconciliation.operationType === "space-move") {
+      await reconcileSpaceMove(journalBeforeReconciliation)
+      removeReconciliationMarker(marker)
+      continue
+    }
     if (journalBeforeReconciliation.operationType === "prefix-archive") {
       const changedIndexes = new Set(
         journalBeforeReconciliation.mutations.flatMap(
@@ -9602,8 +9738,11 @@ export async function reconcileRecoveredDocumentLifecycles(
         undefined,
         marker.directory
       )
-    } else if (journal.operationType === "prefix-delete") {
-      throw new Error("document deletion reconciliation was not isolated")
+    } else if (
+      journal.operationType === "prefix-delete" ||
+      journal.operationType === "space-move"
+    ) {
+      throw new Error("document reconciliation was not isolated")
     } else if (!sourceAtCheckpoint(journal, expected)) {
       throw new Error(
         "document lifecycle endpoints changed during reconciliation"
@@ -9730,7 +9869,7 @@ async function executePrepared(
     settleJournalForReconciliation(journal)
   } catch (error) {
     if (error instanceof SimulatedDocumentLifecycleCrash) throw error
-    let current: DocumentLifecycleJournal | null
+    let current: StoredJournal | null
     try {
       current = readJournal()
     } catch (recoveryError) {
@@ -9757,7 +9896,10 @@ async function executePrepared(
       }
       throw error
     }
-    if (current.operationId !== journal.operationId) {
+    if (
+      current.operationId !== journal.operationId ||
+      current.operationType === "space-move"
+    ) {
       requireWorkspaceRecovery(
         "another document lifecycle operation requires recovery"
       )
@@ -11374,6 +11516,1091 @@ export function transitionDurableDocumentFormatLocked(
  * Recover the current workspace before adoption, services, watchers, or the
  * listener can observe a partial document locator transition.
  */
+// ── A move to another Space ────────────────────────────────────
+//
+// One Doc or file leaves one Space for another with its identity, history,
+// comments and per-document state. Its history and data are written to the
+// new Space before anything there names it, hard-linking every kept file
+// rather than copying it, so the old Space's copies stay readable until the
+// commit. Only the V2 layout keeps history by identity, so only it moves.
+
+export interface DurableSpaceMoveOutcome {
+  handled: boolean
+  documentId?: DocumentId
+  error?: string
+}
+
+interface SpaceMovePaths {
+  fromRoot: string
+  toRoot: string
+  from: string
+  to: string
+  fromHistory: string
+  toHistory: string
+  fromData: string
+  toData: string
+}
+
+function spaceMovePaths(journal: SpaceMoveJournal): SpaceMovePaths {
+  const workspaceRoot = getWorkspaceRoot()
+  const fromRoot = resolve(getSpacesBaseDir(), journal.from.spaceId)
+  const toRoot = resolve(getSpacesBaseDir(), journal.to.spaceId)
+  for (const root of [fromRoot, toRoot]) {
+    assertSafeWorkspacePath(root)
+    requireRealDirectory(root, "Space")
+  }
+  const from = resolve(fromRoot, journal.from.source.relativePath)
+  const to = resolve(toRoot, journal.to.source.relativePath)
+  assertSafeContainedPath(fromRoot, from)
+  assertSafeContainedPath(toRoot, to)
+  const paths = {
+    fromHistory: documentVersionsV2Directory(
+      workspaceRoot,
+      journal.from.spaceId,
+      journal.document.id
+    ),
+    toHistory: documentVersionsV2Directory(
+      workspaceRoot,
+      journal.to.spaceId,
+      journal.document.id
+    ),
+    fromData: documentDataV2Directory(
+      workspaceRoot,
+      journal.from.spaceId,
+      journal.document.id
+    ),
+    toData: documentDataV2Directory(
+      workspaceRoot,
+      journal.to.spaceId,
+      journal.document.id
+    ),
+  }
+  for (const path of Object.values(paths)) assertSafeWorkspacePath(path)
+  return { fromRoot, toRoot, from, to, ...paths }
+}
+
+const SPACE_MOVE_FILES: Record<SpaceMoveRole, string> = {
+  "doc-meta": "docs.meta.json",
+  "space-order": "space.json",
+  inventory: "documents.meta.json",
+  departures: DOC_DEPARTURES_FILE,
+}
+
+function spaceMoveEditPath(
+  journal: SpaceMoveJournal,
+  edit: Pick<SpaceMoveEdit, "role" | "side">
+): string {
+  const spaceId = journal[edit.side].spaceId
+  const root = resolve(getSpacesBaseDir(), spaceId)
+  assertSafeWorkspacePath(root)
+  requireRealDirectory(root, `Space ${spaceId}`)
+  const path = resolve(root, SPACE_MOVE_FILES[edit.role])
+  assertSafeContainedPath(root, path)
+  return path
+}
+
+function spaceMoveArtifactRole(edit: Pick<SpaceMoveEdit, "role" | "side">): string {
+  return `${edit.role}-${edit.side}`
+}
+
+function addSpaceMoveEdit(
+  blobs: Map<string, Buffer>,
+  edits: SpaceMoveEdit[],
+  role: SpaceMoveRole,
+  side: "from" | "to",
+  before: Buffer | null,
+  after: Buffer | null
+): void {
+  if (optionalBytesEqual(before, after)) return
+  const name = spaceMoveArtifactRole({ role, side })
+  edits.push({
+    role,
+    side,
+    before: addBlob(blobs, name, "before", before),
+    after: addBlob(blobs, name, "after", after),
+  })
+}
+
+function readSpaceFileForMove(spaceRoot: string, spaceId: string): {
+  bytes: Buffer
+  raw: Record<string, unknown>
+} {
+  const bytes = readOptionalRegularFile(
+    join(spaceRoot, "space.json"),
+    ARTIFACT_MAX_BYTES
+  )
+  if (!bytes) {
+    throw new DocumentLifecyclePreconditionError(`Space not found: ${spaceId}`)
+  }
+  const raw = parseJson(bytes, "space.json")
+  const parsed = SpaceFileSchema.safeParse(raw)
+  if (!parsed.success || parsed.data.id !== spaceId) {
+    throw new DocumentLifecyclePreconditionError(
+      "space.json is invalid or disagrees with its directory"
+    )
+  }
+  return { bytes, raw }
+}
+
+function readDocMetaForMove(spaceRoot: string): {
+  bytes: Buffer | null
+  raw: Record<string, unknown>
+  docs: Record<string, unknown>
+} {
+  const bytes = readOptionalRegularFile(
+    join(spaceRoot, "docs.meta.json"),
+    ARTIFACT_MAX_BYTES
+  )
+  if (!bytes) return { bytes: null, raw: { version: 1 }, docs: {} }
+  const raw = parseJson(bytes, "docs.meta.json")
+  if (raw["version"] !== 1 || !isObject(raw["docs"])) {
+    throw new DocumentLifecyclePreconditionError(
+      "docs.meta.json has an unsupported or corrupt shape"
+    )
+  }
+  return { bytes, raw, docs: { ...(raw["docs"] as Record<string, unknown>) } }
+}
+
+function readDeparturesForMove(spaceRoot: string): {
+  bytes: Buffer | null
+  departures: DocDepartures
+} {
+  const bytes = readOptionalRegularFile(
+    join(spaceRoot, DOC_DEPARTURES_FILE),
+    DOC_DEPARTURES_MAX_BYTES
+  )
+  try {
+    return {
+      bytes,
+      departures: parseDocDepartures(bytes ? bytes.toString("utf8") : null),
+    }
+  } catch {
+    throw new DocumentLifecyclePreconditionError(
+      "This Space's moved-Doc record must be repaired before moving Docs"
+    )
+  }
+}
+
+function directoryPresent(path: string): boolean {
+  try {
+    const info = lstatSync(path)
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new DocumentLifecyclePreconditionError(
+        "Document storage must be a real directory"
+      )
+    }
+    return true
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
+  }
+}
+
+async function prepareSpaceMove(input: {
+  fromSpaceId: string
+  toSpaceId: string
+  from: string
+  to: string
+}): Promise<{ journal: SpaceMoveJournal; blobs: Map<string, Buffer> } | null> {
+  const { fromSpaceId, toSpaceId, from, to } = input
+  if (fromSpaceId === toSpaceId) {
+    throw new DocumentLifecyclePreconditionError(
+      "A move between Spaces needs another Space"
+    )
+  }
+  const workspaceRoot = getWorkspaceRoot()
+  if ((await readWorkspaceStorageLayoutAt(workspaceRoot)).kind !== "v2") {
+    throw new DocumentLifecyclePreconditionError(
+      "This Worktable's storage must be upgraded before Docs move between Spaces"
+    )
+  }
+  // The caller holds both Spaces' path locks, so the files decide.
+  const { readCurrentDocumentCatalogLocked } = await import("./document-query.ts")
+  const fromCatalog = await readCurrentDocumentCatalogLocked(fromSpaceId)
+  const toCatalog = await readCurrentDocumentCatalogLocked(toSpaceId)
+  const source = fromCatalog.entries.find(
+    (entry) => entry.kind === "document" && entry.descriptor.path === from
+  )
+  if (!source || source.kind !== "document") return null
+  if (
+    source.handle.identity !== "durable" ||
+    source.handle.storageProfile !== DOCUMENT_STORAGE_PROFILE_IDS.legacyDocFile ||
+    source.handle.source.kind !== "file" ||
+    source.handle.diagnostics.some((diagnostic) => diagnostic.severity === "error")
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      "This document can't move to another Space yet"
+    )
+  }
+  if (source.handle.archived) {
+    throw new DocumentLifecyclePreconditionError(
+      "Restore this document before moving it to another Space"
+    )
+  }
+  const fromKey = analyzeDocumentPath(from).comparisonKey
+  if (
+    fromKey &&
+    fromCatalog.entries.some((entry) => {
+      const key =
+        entry.kind === "conflict"
+          ? entry.pathKey
+          : analyzeDocumentPath(entry.descriptor.path).comparisonKey
+      return key !== null && documentPathKeyIsBelow(key, fromKey)
+    })
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      "Move what is in this document's folder first: a document moves to another Space on its own"
+    )
+  }
+  const documentId = source.handle.documentId
+  const format = source.descriptor.format
+  const fileName = format.id === BUILTIN_DOCUMENT_FORMATS.file
+  const refusal = newPathRefusal(to, { fileName })
+  if (refusal) throw new DocumentLifecyclePreconditionError(refusal.message)
+  const toKey = analyzeDocumentPath(to, {
+    enforceNewPathGrammar: true,
+    fileName,
+  }).comparisonKey
+  if (!toKey) {
+    throw new DocumentLifecyclePreconditionError(
+      "Target document path is not portable"
+    )
+  }
+  const taken = toCatalog.entries.some((entry) => {
+    const key =
+      entry.kind === "conflict"
+        ? entry.pathKey
+        : analyzeDocumentPath(entry.descriptor.path).comparisonKey
+    return key === toKey
+  })
+  if (taken) {
+    throw new DocumentLifecyclePreconditionError(`Target path already exists: ${to}`)
+  }
+  const aliased = reservedByAliasIn(toCatalog.aliases, to)
+  if (aliased) {
+    throw new DocumentLifecyclePreconditionError(
+      `Path is reserved by a document ${aliased.kind} alias: ${aliased.path}`
+    )
+  }
+
+  const binding = workspaceBinding()
+  const fromRoot = resolve(getSpacesBaseDir(), fromSpaceId)
+  const toRoot = resolve(getSpacesBaseDir(), toSpaceId)
+  for (const root of [fromRoot, toRoot]) {
+    requireRealDirectory(root, "Space")
+    assertSafeContainedPath(resolve(workspaceRoot), root)
+  }
+  const profile = documentStorageProfiles.get(
+    DOCUMENT_STORAGE_PROFILE_IDS.legacyDocFile
+  )
+  const expectedSource = profile.sourceForLogicalPath?.(format, from)
+  const targetSource = profile.sourceForLogicalPath?.(format, to)
+  if (
+    !expectedSource ||
+    !sameDocumentSource(source.handle.source, expectedSource) ||
+    !targetSource ||
+    targetSource.kind !== "file"
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      "Durable document source does not match its logical path"
+    )
+  }
+  const sourcePath = resolve(fromRoot, source.handle.source.relativePath)
+  const targetPath = resolve(toRoot, targetSource.relativePath)
+  assertSafeContainedPath(fromRoot, sourcePath)
+  assertSafeContainedPath(toRoot, targetPath)
+  if (hasFilesystemEntry(targetPath)) {
+    throw new DocumentLifecyclePreconditionError(`Target path already exists: ${to}`)
+  }
+  const fingerprint = fingerprintOptionalRegularFile(sourcePath)
+  if (!fingerprint) {
+    throw new DocumentLifecyclePreconditionError(`Doc not found: ${from}`)
+  }
+
+  const histories = [fromSpaceId, toSpaceId].map((spaceId) =>
+    documentVersionsV2Directory(workspaceRoot, spaceId, documentId)
+  )
+  const data = [fromSpaceId, toSpaceId].map((spaceId) =>
+    documentDataV2Directory(workspaceRoot, spaceId, documentId)
+  )
+  for (const path of [...histories, ...data]) assertSafeWorkspacePath(path)
+  if (directoryPresent(histories[1]!) || directoryPresent(data[1]!)) {
+    throw new DocumentLifecyclePreconditionError(
+      "The other Space already keeps data for this document"
+    )
+  }
+
+  const now = new Date().toISOString()
+  const blobs = new Map<string, Buffer>()
+  const edits: SpaceMoveEdit[] = []
+
+  // What is kept under the document's path goes with it.
+  const fromMeta = readDocMetaForMove(fromRoot)
+  const toMeta = readDocMetaForMove(toRoot)
+  if (Object.hasOwn(toMeta.docs, to)) {
+    throw new DocumentLifecyclePreconditionError(
+      `Target document metadata already exists: ${to}`
+    )
+  }
+  if (Object.hasOwn(fromMeta.docs, from)) {
+    const kept = fromMeta.docs[from]
+    delete fromMeta.docs[from]
+    addSpaceMoveEdit(
+      blobs,
+      edits,
+      "doc-meta",
+      "from",
+      fromMeta.bytes,
+      serializeJson({ ...fromMeta.raw, docs: fromMeta.docs })
+    )
+    toMeta.docs[to] = kept
+    addSpaceMoveEdit(
+      blobs,
+      edits,
+      "doc-meta",
+      "to",
+      toMeta.bytes,
+      serializeJson({ ...toMeta.raw, version: 1, docs: toMeta.docs })
+    )
+  }
+
+  // The old Space no longer orders or pins it.
+  const fromSpace = readSpaceFileForMove(fromRoot, fromSpaceId)
+  readSpaceFileForMove(toRoot, toSpaceId)
+  const settings = isObject(fromSpace.raw["settings"])
+    ? { ...fromSpace.raw["settings"] }
+    : {}
+  let reordered = false
+  const order = settings["docOrder"]
+  if (Array.isArray(order) && order.includes(from)) {
+    settings["docOrder"] = order.filter((entry) => entry !== from)
+    reordered = true
+  }
+  const pins = settings["startHere"]
+  if (
+    Array.isArray(pins) &&
+    pins.some((pin) => isObject(pin) && pin["path"] === from)
+  ) {
+    settings["startHere"] = pins.filter(
+      (pin) => !(isObject(pin) && pin["path"] === from)
+    )
+    reordered = true
+  }
+  if (reordered) {
+    addSpaceMoveEdit(
+      blobs,
+      edits,
+      "space-order",
+      "from",
+      fromSpace.bytes,
+      serializeJson({ ...fromSpace.raw, settings, updatedAt: now })
+    )
+  }
+
+  // Its identity leaves one inventory for the other.
+  const [fromInventory, toInventory] = await Promise.all(
+    [fromSpaceId, toSpaceId].map((spaceId) => readDocumentInventory(spaceId))
+  )
+  for (const inventory of [fromInventory!, toInventory!]) {
+    if (
+      inventory.diagnostics.some((diagnostic) => diagnostic.severity === "error")
+    ) {
+      throw new DocumentLifecyclePreconditionError(
+        "Document inventory must be repaired before moving documents"
+      )
+    }
+  }
+  const current = fromInventory!.entries.get(documentId)
+  if (
+    !current ||
+    current.path !== from ||
+    !sameDocumentSource(current.source, source.handle.source)
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      "Durable document identity changed before the move"
+    )
+  }
+  if (toInventory!.entries.has(documentId)) {
+    throw new DocumentLifecyclePreconditionError(
+      "The other Space already has this document"
+    )
+  }
+  addSpaceMoveEdit(
+    blobs,
+    edits,
+    "inventory",
+    "from",
+    readOptionalRegularFile(join(fromRoot, "documents.meta.json"), ARTIFACT_MAX_BYTES),
+    Buffer.from(
+      await prepareDocumentInventoryMutationAt(fromRoot, { remove: [documentId] }),
+      "utf8"
+    )
+  )
+  addSpaceMoveEdit(
+    blobs,
+    edits,
+    "inventory",
+    "to",
+    readOptionalRegularFile(join(toRoot, "documents.meta.json"), ARTIFACT_MAX_BYTES),
+    Buffer.from(
+      await prepareDocumentInventoryMutationAt(toRoot, {
+        upsert: [{ ...current, path: to, format, source: targetSource }],
+      }),
+      "utf8"
+    )
+  )
+
+  // The old Space says where it went; the new one forgets an older forward
+  // at its path, which is this document's own when it moves back.
+  const fromDepartures = readDeparturesForMove(fromRoot)
+  const toDepartures = readDeparturesForMove(toRoot)
+  const reserved = departureAtIn(toDepartures.departures, to)
+  if (
+    reserved &&
+    reserved.departure.documentId !== documentId &&
+    departureReserves(reserved.departure)
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      `Path is reserved for a document that moved to another Space: ${to}`
+    )
+  }
+  addSpaceMoveEdit(
+    blobs,
+    edits,
+    "departures",
+    "from",
+    fromDepartures.bytes,
+    Buffer.from(
+      serializeDocDepartures(
+        withDeparture(fromDepartures.departures, from, {
+          documentId,
+          spaceId: toSpaceId,
+          at: now,
+        })
+      ),
+      "utf8"
+    )
+  )
+  if (reserved) {
+    addSpaceMoveEdit(
+      blobs,
+      edits,
+      "departures",
+      "to",
+      toDepartures.bytes,
+      Buffer.from(
+        serializeDocDepartures(withoutDepartureAt(toDepartures.departures, to)),
+        "utf8"
+      )
+    )
+  }
+
+  const totalBytes = [...blobs.values()].reduce(
+    (total, bytes) => total + bytes.byteLength,
+    0
+  )
+  if (totalBytes > ARTIFACT_TOTAL_MAX_BYTES) {
+    throw new DocumentLifecyclePreconditionError(
+      "Document metadata is too large to move safely"
+    )
+  }
+  const journal: SpaceMoveJournal = {
+    schemaVersion: JOURNAL_SCHEMA_VERSION,
+    planVersion: SPACE_MOVE_PLAN_VERSION,
+    operationType: "space-move",
+    operationId: `dlc_${randomBytes(16).toString("base64url")}`,
+    createdAt: now,
+    phase: "applying",
+    workspace: binding,
+    document: {
+      id: documentId,
+      format,
+      sourceSha256: fingerprint.sha256,
+      sourceSize: fingerprint.size,
+      history: directoryPresent(histories[0]!) ? "present" : "absent",
+      data: directoryPresent(data[0]!) ? "present" : "absent",
+    },
+    from: { spaceId: fromSpaceId, logicalPath: from, source: source.handle.source },
+    to: { spaceId: toSpaceId, logicalPath: to, source: targetSource },
+    edits,
+    completed: [],
+  }
+  const bytes = Buffer.byteLength(`${JSON.stringify(journal, null, 2)}\n`)
+  if (bytes > JOURNAL_MAX_BYTES) {
+    throw new DocumentLifecyclePreconditionError(
+      "Document lifecycle recovery state exceeds its supported size limit"
+    )
+  }
+  try {
+    validateSpaceMoveJournal(SpaceMoveJournalSchema.parse(journal))
+  } catch {
+    throw new DocumentLifecyclePreconditionError(
+      "This change can't be recorded safely, so nothing changed"
+    )
+  }
+  return { journal, blobs }
+}
+
+function validateSpaceMoveJournal(journal: SpaceMoveJournal): void {
+  if (journal.from.spaceId === journal.to.spaceId) {
+    throw new Error("document move to another Space stays in its Space")
+  }
+  const profile = documentStorageProfiles.get(
+    DOCUMENT_STORAGE_PROFILE_IDS.legacyDocFile
+  )
+  for (const endpoint of [journal.from, journal.to]) {
+    const analysis = analyzeDocumentPath(endpoint.logicalPath)
+    const expected = profile.sourceForLogicalPath?.(
+      journal.document.format,
+      endpoint.logicalPath
+    )
+    if (
+      !analysis.safe ||
+      !analysis.portable ||
+      analysis.canonicalPath !== endpoint.logicalPath ||
+      pathIsHidden(endpoint.logicalPath) ||
+      endpoint.source.kind !== "file" ||
+      !expected ||
+      !sameDocumentSource(endpoint.source, expected)
+    ) {
+      throw new Error("document lifecycle journal paths are invalid")
+    }
+  }
+  const seen = new Set<string>()
+  for (const edit of journal.edits) {
+    const name = spaceMoveArtifactRole(edit)
+    if (seen.has(name)) {
+      throw new Error("document lifecycle journal repeats an edit")
+    }
+    seen.add(name)
+  }
+  spaceMovePaths(journal)
+}
+
+function validateSpaceMoveArtifacts(journal: SpaceMoveJournal): void {
+  let total = 0
+  for (const edit of journal.edits) {
+    const name = spaceMoveArtifactRole(edit)
+    if (edit.before) total += artifactBytes(name, "before", edit.before).byteLength
+    if (edit.after) total += artifactBytes(name, "after", edit.after).byteLength
+  }
+  if (total > ARTIFACT_TOTAL_MAX_BYTES) {
+    throw new Error("document lifecycle recovery artifacts exceed their limit")
+  }
+}
+
+function writeSpaceMoveJournal(journal: SpaceMoveJournal): void {
+  const parsed = SpaceMoveJournalSchema.parse(journal)
+  const bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`, "utf8")
+  if (bytes.byteLength > JOURNAL_MAX_BYTES) {
+    throw new Error("document lifecycle journal exceeds its size limit")
+  }
+  writeDurableFile(journalPath(), bytes, 0o600)
+}
+
+function markSpaceMoveStep(
+  journal: SpaceMoveJournal,
+  step: (typeof SPACE_MOVE_STEPS)[number]
+): void {
+  if (!journal.completed.includes(step)) journal.completed.push(step)
+  writeSpaceMoveJournal(journal)
+}
+
+function applySpaceMoveEdit(
+  journal: SpaceMoveJournal,
+  edit: SpaceMoveEdit,
+  direction: "forward" | "compensate"
+): void {
+  const path = spaceMoveEditPath(journal, edit)
+  const state = classifyFile(path, edit.before, edit.after)
+  const desired = direction === "forward" ? "after" : "before"
+  if (state === desired) return
+  if (state !== (direction === "forward" ? "before" : "after")) {
+    throw new Error(`document lifecycle ${edit.role} state is ambiguous`)
+  }
+  const ref = direction === "forward" ? edit.after : edit.before
+  if (!ref) removeDurably(path)
+  else {
+    writeDurableFile(
+      path,
+      artifactBytes(spaceMoveArtifactRole(edit), desired, ref)
+    )
+  }
+}
+
+/** Remove a directory tree that only this move made or left behind. */
+function removeDirectoryDurably(path: string): void {
+  if (!hasFilesystemEntry(path)) return
+  const info = lstatSync(path)
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error("document lifecycle storage is not a real directory")
+  }
+  rmSync(path, { recursive: true, force: true })
+  fsyncDirectory(dirname(path))
+}
+
+/** Remove empty folders a move made, up to (not including) `stop`. */
+function pruneEmptyDirectoriesBelow(start: string, stop: string): void {
+  for (
+    let current = start;
+    current !== stop && inside(stop, current);
+    current = dirname(current)
+  ) {
+    try {
+      if (readdirSync(current).length > 0) return
+      rmdirSync(current)
+      fsyncDirectory(dirname(current))
+    } catch (error) {
+      if (isMissing(error)) continue
+      return
+    }
+  }
+}
+
+/**
+ * Write the document's history into the new Space: every generation with
+ * its manifest naming that Space, and every kept file hard-linked, so no
+ * bytes are copied and the old history stays readable.
+ */
+function copySpaceMoveHistory(journal: SpaceMoveJournal): void {
+  const paths = spaceMovePaths(journal)
+  if (hasFilesystemEntry(paths.toHistory)) {
+    throw new Error("document history already exists in the other Space")
+  }
+  ensureDurableDirectory(dirname(paths.toHistory), getWorkspaceRoot())
+  const staging = `${paths.toHistory}.moving`
+  removeDirectoryDurably(staging)
+  mkdirSync(staging, { mode: 0o700 })
+  const linkTree = (from: string, to: string): void => {
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      const source = join(from, entry.name)
+      const target = join(to, entry.name)
+      if (entry.isSymbolicLink()) {
+        throw new Error("document history contains a symbolic link")
+      }
+      if (entry.isDirectory()) {
+        mkdirSync(target, { mode: 0o700 })
+        linkTree(source, target)
+        fsyncDirectory(target)
+      } else if (entry.isFile()) {
+        linkSync(source, target)
+      } else {
+        throw new Error("document history contains an unsupported entry")
+      }
+    }
+  }
+  for (const generation of readdirSync(paths.fromHistory, { withFileTypes: true })) {
+    // Locks and unfinished writes stay with the old Space.
+    if (generation.name.startsWith(".")) continue
+    if (!generation.isDirectory() || generation.isSymbolicLink()) {
+      throw new Error("document history contains an unsupported entry")
+    }
+    const from = join(paths.fromHistory, generation.name)
+    const to = join(staging, generation.name)
+    mkdirSync(to, { mode: 0o700 })
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      if (entry.name === "manifest.json") continue
+      const source = join(from, entry.name)
+      const target = join(to, entry.name)
+      if (!entry.isDirectory() || entry.isSymbolicLink()) {
+        throw new Error("document history contains an unsupported entry")
+      }
+      mkdirSync(target, { mode: 0o700 })
+      linkTree(source, target)
+      fsyncDirectory(target)
+    }
+    // Every read checks that a version's manifest names its Space. Its
+    // content hash leaves the Space out, so it still holds.
+    const manifestBytes = readOptionalRegularFile(
+      join(from, "manifest.json"),
+      ARTIFACT_MAX_BYTES
+    )
+    if (!manifestBytes) throw new Error("document version has no manifest")
+    const manifest = parseJson(manifestBytes, "document version manifest")
+    if (
+      manifest["spaceId"] !== journal.from.spaceId ||
+      manifest["documentId"] !== journal.document.id
+    ) {
+      throw new Error("document version belongs to another document")
+    }
+    writeDurableFile(
+      join(to, "manifest.json"),
+      Buffer.from(
+        `${JSON.stringify({ ...manifest, spaceId: journal.to.spaceId }, null, 2)}\n`,
+        "utf8"
+      ),
+      0o600
+    )
+    fsyncDirectory(to)
+  }
+  fsyncDirectory(staging)
+  renameSync(staging, paths.toHistory)
+  fsyncRenameParents(staging, paths.toHistory)
+}
+
+/**
+ * Write the document's comments and state into the new Space. Both name
+ * their Space and path, and their revisions hash both, so they are written
+ * again rather than moved.
+ */
+async function copySpaceMoveData(journal: SpaceMoveJournal): Promise<void> {
+  const workspaceRoot = getWorkspaceRoot()
+  const documentId = journal.document.id
+  const to = journal.to.logicalPath
+  const annotations = await readDocumentAnnotationsV2({
+    workspaceRoot,
+    spaceId: journal.from.spaceId,
+    documentId,
+  })
+  if (annotations) {
+    await writeDocumentAnnotationsV2({
+      workspaceRoot,
+      spaceId: journal.to.spaceId,
+      documentId,
+      logicalPath: to,
+      annotations: annotations.annotations.map((annotation) => ({
+        ...annotation,
+        spaceId: journal.to.spaceId,
+        target: { ...annotation.target, path: to },
+      })),
+      expectedRevision: null,
+      updatedAt: annotations.updatedAt,
+    })
+  }
+  const state = await readDocumentPortableStateV2({
+    workspaceRoot,
+    spaceId: journal.from.spaceId,
+    documentId,
+  })
+  if (state) {
+    await writeDocumentPortableStateV2({
+      workspaceRoot,
+      spaceId: journal.to.spaceId,
+      documentId,
+      logicalPath: to,
+      format: state.manifest.format,
+      stateVersion: state.manifest.stateVersion,
+      entries: state.entries,
+      expectedRevision: null,
+      updatedAt: state.manifest.updatedAt,
+    })
+  }
+}
+
+function classifySpaceMoveSource(
+  journal: SpaceMoveJournal
+): "before" | "after" | "conflict" {
+  const paths = spaceMovePaths(journal)
+  const expected = {
+    size: journal.document.sourceSize,
+    sha256: journal.document.sourceSha256,
+  }
+  const atFrom = matchesFingerprint(paths.from, expected)
+  const atTo = matchesFingerprint(paths.to, expected)
+  const fromPresent = hasFilesystemEntry(paths.from)
+  const toPresent = hasFilesystemEntry(paths.to)
+  if (atFrom && !toPresent) return "before"
+  if (atTo && !fromPresent) return "after"
+  return "conflict"
+}
+
+function moveSpaceMoveSource(
+  journal: SpaceMoveJournal,
+  direction: "forward" | "compensate"
+): void {
+  const paths = spaceMovePaths(journal)
+  const state = classifySpaceMoveSource(journal)
+  const desired = direction === "forward" ? "after" : "before"
+  if (state === desired) {
+    if (direction === "compensate") {
+      pruneEmptyDirectoriesBelow(dirname(paths.to), join(paths.toRoot, "docs"))
+    }
+    return
+  }
+  if (state === "conflict") {
+    throw new Error("document source changed during its move to another Space")
+  }
+  const [source, target, root] =
+    direction === "forward"
+      ? [paths.from, paths.to, paths.toRoot]
+      : [paths.to, paths.from, paths.fromRoot]
+  ensureDurableDirectory(dirname(target), root)
+  renameSync(source, target)
+  fsyncRenameParents(source, target)
+  if (direction === "compensate") {
+    pruneEmptyDirectoriesBelow(dirname(paths.to), join(paths.toRoot, "docs"))
+  }
+}
+
+function verifySpaceMoveState(
+  journal: SpaceMoveJournal,
+  expected: "before" | "after"
+): void {
+  if (classifySpaceMoveSource(journal) !== expected) {
+    throw new Error("document source is not where its move left it")
+  }
+  for (const edit of journal.edits) {
+    if (classifyFile(spaceMoveEditPath(journal, edit), edit.before, edit.after) !== expected) {
+      throw new Error(`document lifecycle ${edit.role} did not reach its checkpoint`)
+    }
+  }
+  const paths = spaceMovePaths(journal)
+  if (expected === "before") {
+    if (
+      directoryPresent(paths.toHistory) ||
+      directoryPresent(paths.toData) ||
+      directoryPresent(paths.fromHistory) !== (journal.document.history === "present") ||
+      directoryPresent(paths.fromData) !== (journal.document.data === "present")
+    ) {
+      throw new Error("document storage is not where its move left it")
+    }
+  } else if (
+    directoryPresent(paths.toHistory) !== (journal.document.history === "present")
+  ) {
+    throw new Error("document history did not reach the other Space")
+  }
+}
+
+/** Undo whatever of a move had happened, in reverse. Never after commit. */
+function compensateSpaceMove(journal: SpaceMoveJournal): void {
+  if (journal.phase !== "applying") {
+    throw new Error("a committed move can't be undone")
+  }
+  for (const edit of [...journal.edits].reverse()) {
+    applySpaceMoveEdit(journal, edit, "compensate")
+  }
+  moveSpaceMoveSource(journal, "compensate")
+  const paths = spaceMovePaths(journal)
+  removeDirectoryDurably(paths.toData)
+  removeDirectoryDurably(`${paths.toHistory}.moving`)
+  removeDirectoryDurably(paths.toHistory)
+}
+
+/** What a committed move leaves for the old Space: its copies, then caches. */
+function finishSpaceMoveOnDisk(journal: SpaceMoveJournal): void {
+  const paths = spaceMovePaths(journal)
+  removeDirectoryDurably(`${paths.toHistory}.moving`)
+  removeDirectoryDurably(paths.fromHistory)
+  removeDirectoryDurably(paths.fromData)
+  const collaboration = join(getAppDir(), "yjs", workspaceCacheKey())
+  for (const endpoint of [journal.from, journal.to]) {
+    const path = resolve(
+      collaboration,
+      endpoint.spaceId,
+      `${endpoint.logicalPath}.bin`
+    )
+    assertSafeAppPath(path)
+    rmSync(path, { force: true })
+  }
+}
+
+function recoverSpaceMove(journal: SpaceMoveJournal): void {
+  if (journal.phase === "committed") {
+    for (const edit of journal.edits) applySpaceMoveEdit(journal, edit, "forward")
+    verifySpaceMoveState(journal, "after")
+    finishSpaceMoveOnDisk(journal)
+  } else {
+    compensateSpaceMove(journal)
+    verifySpaceMoveState(journal, "before")
+  }
+}
+
+async function executeSpaceMove(prepared: {
+  journal: SpaceMoveJournal
+  blobs: Map<string, Buffer>
+}): Promise<void> {
+  const journal = prepared.journal
+  try {
+    publishJournal(journal, prepared.blobs, () =>
+      verifySpaceMoveState(journal, "before")
+    )
+    if (journal.document.history === "present") copySpaceMoveHistory(journal)
+    markSpaceMoveStep(journal, "history")
+    await stepHookForTests?.("space-move-history")
+    if (journal.document.data === "present") await copySpaceMoveData(journal)
+    markSpaceMoveStep(journal, "data")
+    await stepHookForTests?.("space-move-data")
+    moveSpaceMoveSource(journal, "forward")
+    markSpaceMoveStep(journal, "source")
+    await stepHookForTests?.("space-move-source")
+    for (const edit of journal.edits) {
+      applySpaceMoveEdit(journal, edit, "forward")
+      await stepHookForTests?.("space-move-edit")
+    }
+    markSpaceMoveStep(journal, "edits")
+    verifySpaceMoveState(journal, "after")
+    journal.phase = "committed"
+    markSpaceMoveStep(journal, "committed")
+    await stepHookForTests?.("space-move-committed")
+    finishSpaceMoveOnDisk(journal)
+    settleJournalForReconciliation(journal)
+  } catch (error) {
+    if (error instanceof SimulatedDocumentLifecycleCrash) throw error
+    let current: StoredJournal | null
+    try {
+      current = readJournal()
+    } catch (recoveryError) {
+      requireWorkspaceRecovery("document lifecycle journal is unreadable")
+      throw new AggregateError(
+        [error, recoveryError],
+        "document move requires startup recovery"
+      )
+    }
+    if (!current) {
+      const settled = readReconciliationMarkers().some(
+        (marker) => marker.operationId === journal.operationId
+      )
+      if (settled && journal.phase === "committed") return
+      throw error
+    }
+    if (
+      current.operationId !== journal.operationId ||
+      current.operationType !== "space-move"
+    ) {
+      requireWorkspaceRecovery(
+        "another document lifecycle operation requires recovery"
+      )
+      throw new AggregateError(
+        [error],
+        "document move encountered another active recovery operation"
+      )
+    }
+    try {
+      recoverSpaceMove(current)
+      settleJournalForReconciliation(current)
+    } catch (recoveryError) {
+      requireWorkspaceRecovery("document move is unsettled")
+      throw new AggregateError(
+        [error, recoveryError],
+        "document move requires startup recovery"
+      )
+    }
+    if (current.phase === "committed") return
+    throw new CompensatedDocumentLifecycleError(error)
+  }
+}
+
+/**
+ * After a move to another Space settles: what names the document by its
+ * Space follows it, and both Spaces hear of the change. Runs again after a
+ * crash, so each step is safe to repeat.
+ */
+async function reconcileSpaceMove(journal: SpaceMoveJournal): Promise<void> {
+  if (journal.phase === "committed") {
+    const { followSpaceMove } = await import("./document-space-move-records.ts")
+    await followSpaceMove({
+      documentId: journal.document.id,
+      from: { spaceId: journal.from.spaceId, path: journal.from.logicalPath },
+      to: { spaceId: journal.to.spaceId, path: journal.to.logicalPath },
+    })
+    for (const endpoint of [journal.from, journal.to]) {
+      await notifyWorkspaceChangeAndWait({
+        type: "doc",
+        spaceId: endpoint.spaceId,
+        docPath: endpoint.logicalPath,
+      })
+      await notifyWorkspaceChangeAndWait({
+        type: "documentCorpus",
+        spaceId: endpoint.spaceId,
+      })
+    }
+    return
+  }
+  await notifyWorkspaceChangeAndWait({
+    type: "doc",
+    spaceId: journal.from.spaceId,
+    docPath: journal.from.logicalPath,
+  })
+}
+
+async function moveDurableDocumentToSpaceSerialized(input: {
+  fromSpaceId: string
+  toSpaceId: string
+  from: string
+  to: string
+}): Promise<DurableSpaceMoveOutcome> {
+  const spaceIds = [input.fromSpaceId, input.toSpaceId].sort()
+  const storePaths = spaceIds.flatMap((spaceId) => {
+    const root = resolve(getSpacesBaseDir(), spaceId)
+    return [
+      join(root, "space.json"),
+      join(root, "docs.meta.json"),
+      join(root, "documents.meta.json"),
+      join(root, DOC_DEPARTURES_FILE),
+    ]
+  })
+  // Both Spaces' locks, always in the same order, so two moves the other
+  // way round can't wait on each other.
+  const inBoth = <T>(
+    lock: (spaceId: string, operation: () => Promise<T>) => Promise<T>,
+    operation: () => Promise<T>
+  ) => lock(spaceIds[0]!, () => lock(spaceIds[1]!, operation))
+  return withStoreWriteLocks(storePaths, () =>
+    inBoth(withDocAliasLock, () =>
+      inBoth(withAnnotationStoreLock, () =>
+        withHostedDocumentShareLifecycle(async (invalidateShares) => {
+          let prepared: Awaited<ReturnType<typeof prepareSpaceMove>>
+          try {
+            prepared = await prepareSpaceMove(input)
+          } catch (error) {
+            if (error instanceof DocumentLifecyclePreconditionError) {
+              return { handled: true, error: error.message }
+            }
+            throw error
+          }
+          if (!prepared) return { handled: false }
+          const journal = prepared.journal
+          const paths = spaceMovePaths(journal)
+          const suppressed = [
+            paths.from,
+            paths.to,
+            ...journal.edits.map((edit) => spaceMoveEditPath(journal, edit)),
+          ]
+          for (let path = dirname(paths.to); path !== paths.toRoot; path = dirname(path)) {
+            suppressed.push(path)
+          }
+          for (const path of suppressed) suppressPath(path)
+          try {
+            // Older Cloud shares name the document by its path.
+            await invalidateShares(
+              [journal.from, journal.to].map((endpoint) => ({
+                kind:
+                  legacyVersionKindFor(journal.document.format, "docs") ===
+                  "widgets"
+                    ? ("html" as const)
+                    : ("doc" as const),
+                spaceId: endpoint.spaceId,
+                artifactKey: endpoint.logicalPath,
+              })),
+              "renamed"
+            )
+            await executeSpaceMove(prepared)
+            return { handled: true, documentId: journal.document.id }
+          } finally {
+            for (const path of suppressed) unsuppressPath(path)
+          }
+        })
+      )
+    )
+  )
+}
+
+/**
+ * Move one Doc or file to another Space with its identity, history,
+ * comments and state, leaving a forward at its old path. The caller checks
+ * who may move it and holds both Spaces' path locks.
+ */
+export function moveDurableDocumentToSpaceLocked(input: {
+  fromSpaceId: string
+  toSpaceId: string
+  from: string
+  to: string
+}): Promise<DurableSpaceMoveOutcome> {
+  return withWorkspaceLifecycleLock(() =>
+    reconcileDocumentMove(() => moveDurableDocumentToSpaceSerialized(input))
+  )
+}
+
 export function recoverInterruptedDocumentLifecycles(): RecoveredDocumentLifecycle[] {
   removeAbandonedPreparationDirectories()
   removeLifecycleCleanupTombstones()
@@ -11391,7 +12618,9 @@ export function recoverInterruptedDocumentLifecycles(): RecoveredDocumentLifecyc
       "active document recovery conflicts with pending reconciliation"
     )
   }
-  if (journal.phase === "committed") {
+  if (journal.operationType === "space-move") {
+    recoverSpaceMove(journal)
+  } else if (journal.phase === "committed") {
     applyPortableRecovery(journal, "forward")
     verifyPortableState(journal, "after")
     verifyRecoveryCatalogCheckpoint(journal, "after")

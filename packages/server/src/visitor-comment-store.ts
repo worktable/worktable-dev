@@ -822,6 +822,27 @@ export function eraseVisitorCommentsForDocuments(
   return true
 }
 
+/**
+ * A document's visitor comments follow it to another Space, so Pending
+ * still finds them. False while a replacement holds comment writes, so the
+ * caller retries; true otherwise. Safe to repeat.
+ */
+export function moveVisitorComments(
+  fromSpaceId: string,
+  toSpaceId: string,
+  documentId: string
+): boolean {
+  if (writesHeld) return false
+  if (!database()) return true
+  const changes = database(true)!
+    .query(
+      "UPDATE visitor_comments SET space_at_receipt = ? WHERE document_id = ? AND space_at_receipt = ?"
+    )
+    .run(toSpaceId, documentId, fromSpaceId).changes
+  if (changes) notifyStoreChange()
+  return true
+}
+
 export function closeVisitorCommentStores(): void {
   for (const entry of stores.values()) {
     entry.reader?.close()

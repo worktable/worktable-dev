@@ -476,6 +476,19 @@ export class DerivedStore {
     }
   }
 
+  /** What was made from an item follows it to another Space. Safe to repeat. */
+  moveItem(fromSpaceId: string, toSpaceId: string, documentId: string): void {
+    const moved = this.#open()
+      .query(
+        "UPDATE OR REPLACE outputs SET space_id = ? WHERE space_id = ? AND document_id = ?"
+      )
+      .run(toSpaceId, fromSpaceId, documentId).changes
+    if (moved > 0) {
+      this.#noteWrite()
+      announce({ spaceId: fromSpaceId, documentId, change: "removed" })
+    }
+  }
+
   /**
    * Removes everything kept for a Space's items that aren't in `live`: those
    * deleted, through Worktable or on disk. With no `live`, the whole Space's.

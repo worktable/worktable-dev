@@ -22,6 +22,7 @@ import {
   reconcileDocumentDataV2LifecycleRecovery,
 } from "./document-data-lifecycle-v2.ts"
 import {
+  moveDurableDocumentToSpaceLocked,
   reconcileRecoveredDocumentLifecycles,
   recoverInterruptedDocumentLifecycles,
   setDocumentLifecycleStepHookForTests,
@@ -725,6 +726,101 @@ describe("recoverable document lifecycle", () => {
         })
       ).total
     ).toBe(0)
+  })
+
+  it("moves a document to another Space all or nothing, whichever step a crash interrupts", async () => {
+    const setUp = async (name: string) => {
+      const workspace = join(root, "space-move", name, "workspace")
+      mkdirSync(workspace, { recursive: true })
+      setWorkspaceRootOverride(workspace)
+      setAppDirOverride(join(root, "space-move", name, "app"))
+      ensureWorkspaceManifest()
+      const manifestPath = join(workspace, "worktable.workspace.json")
+      writeFileSync(
+        manifestPath,
+        `${JSON.stringify(
+          { ...JSON.parse(readFileSync(manifestPath, "utf8")), version: 2 },
+          null,
+          2
+        )}\n`
+      )
+      await writeSpace(makeSpace("source"))
+      await writeSpace(makeSpace("target"))
+      for (const text of ["# First\n", "# Second\n"]) {
+        expect(
+          (await writeDoc("source", "old", text, { managedIdentity: true })).ok
+        ).toBe(true)
+      }
+      await createAnnotation("source", {
+        target: { type: "doc", docPath: "old" },
+        category: "comment",
+        body: "Keep this comment.",
+      })
+      return workspace
+    }
+    // Where the document is, as everything that names it says.
+    const whereIs = async (workspace: string) => {
+      const sides = await Promise.all(
+        ["source", "target"].map(async (spaceId) => {
+          const catalog = await buildDocumentCatalog({ workspaceRoot: workspace, spaceId })
+          const entry = catalog.entries.find(
+            (candidate) =>
+              candidate.kind === "document" && candidate.descriptor.path === "old"
+          )
+          if (!entry || entry.kind !== "document") return null
+          const id = entry.handle.documentId
+          return {
+            content: (await readDoc(spaceId, "old")).data,
+            comments: (await listAnnotations(spaceId, { target: { docPath: "old" } }))
+              .annotations.map((annotation) => annotation.body),
+            history: readdirSync(join(workspace, "versions", spaceId, "documents", id))
+              .filter((name) => !name.startsWith(".")).length,
+          }
+        })
+      )
+      expect(sides.filter(Boolean)).toHaveLength(1)
+      const [at] = sides.flatMap((side, index) => (side ? [{ index, ...side }] : []))
+      expect(at).toMatchObject({ comments: ["Keep this comment."], history: 2 })
+      expect(String(at!.content)).toContain("Second")
+      return at!.index === 0 ? "source" : "target"
+    }
+
+    const outcomes: string[] = []
+    for (let crashAt = 1; ; crashAt += 1) {
+      const workspace = await setUp(`crash-${crashAt}`)
+      let calls = 0
+      setDocumentLifecycleStepHookForTests((step) => {
+        calls += 1
+        if (calls === crashAt) throw new SimulatedDocumentLifecycleCrash(step)
+      })
+      let crashed = false
+      try {
+        await moveDurableDocumentToSpaceLocked({
+          fromSpaceId: "source",
+          toSpaceId: "target",
+          from: "old",
+          to: "old",
+        })
+      } catch (error) {
+        expect(error).toBeInstanceOf(SimulatedDocumentLifecycleCrash)
+        crashed = true
+      } finally {
+        setDocumentLifecycleStepHookForTests(null)
+      }
+      if (!crashed) {
+        expect(await whereIs(workspace)).toBe("target")
+        break
+      }
+      resetWorkspaceSafetyForTests()
+      const recovered = recoverInterruptedDocumentLifecycles()
+      await reconcileRecoveredDocumentLifecycles(recovered)
+      expect(recoverInterruptedDocumentLifecycles()).toEqual([])
+      outcomes.push(await whereIs(workspace))
+    }
+    // Crashes before the commit roll it back; those after it finish it.
+    expect(outcomes).toContain("source")
+    expect(outcomes).toContain("target")
+    expect(outcomes.lastIndexOf("source")).toBeLessThan(outcomes.indexOf("target"))
   })
 
   it("settles one mixed document folder atomically across compensation and committed recovery", async () => {

@@ -167,6 +167,17 @@ export function creatorMayShare(
   return Boolean(member && memberMayShare(snapshot, member, spaceId, policy))
 }
 
+/**
+ * Whether a link's creator can read a Space, as a link that names no member
+ * is treated: such a link belongs to its Space. Reads only the snapshot.
+ */
+export function creatorMayRead(createdById: string, spaceId: string): boolean {
+  const snapshot = accessSnapshot()
+  if (!snapshot || createdById === "" || createdById.includes(":")) return true
+  const member = snapshot.members.get(createdById)
+  return Boolean(member && memberLevel(snapshot, member, spaceId) !== null)
+}
+
 /** The sharer as a link records it: the member in Teams, else the person. */
 export function sharerOf(identity: TokenIdentity): {
   id: string

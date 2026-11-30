@@ -63,7 +63,7 @@ import {
   updateConfig,
 } from "./config.ts"
 import { UsageError } from "./style.ts"
-import { adoptTurnedOff, forgetTurnedOff, noteTurnedOff, turnedOffIn } from "./turned-off.ts"
+import { adoptTurnedOff, forgetTurnedOff, rememberTurnedOff, turnedOffIn } from "./turned-off.ts"
 import {
   createToken,
   getAppDir,
@@ -239,7 +239,7 @@ function turnOffAccount(
   config: WorktableConfig,
   clientId: ConnectorInstallableMcpClientId
 ): void {
-  noteTurnedOff(clientId, turnOffAccountWorktable(clientId, config.mcp.endpoint))
+  rememberTurnedOff(config, clientId, turnOffAccountWorktable(clientId, config.mcp.endpoint))
 }
 
 /**
@@ -767,9 +767,9 @@ async function giveClientsOwnKeys(
       clientIds.forEach((clientId, index) => {
         setClientState(current, clientId, true, "configured")
         noteEntry(current, clientId, entries[index])
+        rememberTurnedOff(current, clientId, turnedOff.get(clientId))
       })
     })
-    for (const [clientId, names] of turnedOff) noteTurnedOff(clientId, names)
   } catch (err) {
     throw new UsageError(
       `Your agents were updated, but Worktable could not save their status: ${(err as Error).message}. The new tokens are active; do not restore the old ones.`
@@ -911,13 +911,13 @@ export async function migrateOlderSetups(): Promise<void> {
       }
       const turnedOff = turnOffAccountWorktable(clientId, config.mcp.endpoint)
       try {
-        if (!config.mcp.clients[clientId]) {
-          updateConfig((current) => {
+        updateConfig((current) => {
+          if (!current.mcp.clients[clientId]) {
             setClientState(current, clientId, true, "configured")
             noteEntry(current, clientId, older.entry)
-          })
-        }
-        noteTurnedOff(clientId, turnedOff)
+          }
+          rememberTurnedOff(current, clientId, turnedOff)
+        })
       } catch (err) {
         // Off but not remembered, removing the agent couldn't turn it back on.
         turnOnAccountWorktable(clientId, turnedOff)

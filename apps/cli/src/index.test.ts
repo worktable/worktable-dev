@@ -2213,7 +2213,7 @@ describe("MCP exposure and rotation command integration", () => {
       // turned off remembered in its own config.
       expectCliSuccess(runCli(["mcp", "setup", "codex"], envB), "mcp setup B")
       const configB = configOf(second.app)
-      configB.mcp.clients.codex.turnedOff = JSON.parse(readFileSync(recordPath, "utf8")).codex
+      configB.mcp.clients.codex.turnedOff = Object.values(JSON.parse(readFileSync(recordPath, "utf8")).codex).flat()
       writeFileSync(join(second.app, "config.json"), JSON.stringify(configB))
       rmSync(recordPath)
 

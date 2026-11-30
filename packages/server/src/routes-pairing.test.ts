@@ -828,7 +828,12 @@ describe("redeem (code surface)", () => {
       jsonReq("POST", "/api/pairing/target", { body: { code: created.code } })
     );
     expect(target.status).toBe(200);
-    expect(await target.json()).toEqual({ client: "codex" });
+    const resolved = (await target.json()) as Record<string, unknown>;
+    expect(resolved).toMatchObject({ client: "codex" });
+    // Where the code connects and the Worktable's name, which the connector
+    // uses to give this Worktable its own entry in each agent.
+    expect(resolved["mcpUrl"]).toBe(created.mcpUrl);
+    expect(typeof resolved["name"]).toBe("string");
 
     const redeemed = await app.fetch(
       jsonReq("POST", "/api/pairing/redeem", {

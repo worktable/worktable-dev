@@ -14,6 +14,7 @@ import {
   signInClient,
   signInInstruction,
   validateClientConfigSnapshot,
+  DEFAULT_ENTRY,
   type ClientConfigSnapshot,
   type InstallOutcome,
   type PreflightOutcome,
@@ -44,9 +45,14 @@ import { verifyMcpEndpoint } from "./verify.ts"
 // depends on that step.
 // Must run under plain Node 18+ or Bun.
 //
+// Each Worktable gets its own entry in a client: the first one `worktable`,
+// others `worktable-<name>`, and connecting a Worktable again updates its
+// own (client-config.ts `entryFor`). --replace rewrites that entry even when
+// it is already set up.
+//
 // Usage:
 //   connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace]
-//   connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--client <id>] [--all] [--replace]
+//   connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace]
 
 interface ConnectorArgs {
   code: string | null
@@ -56,6 +62,8 @@ interface ConnectorArgs {
   replace: boolean
   oauth: boolean
   mcpUrl?: string
+  /** The Worktable's name, which names its entry when it isn't an agent's first. */
+  name?: string
 }
 
 export interface ConnectorIo {
@@ -67,7 +75,7 @@ function usage(): string {
   return [
     "Usage:",
     "  connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace] [--server <origin>]",
-    "  connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--client <id>] [--all] [--replace]",
+    "  connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace]",
     `Clients: ${CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.join(", ")}`,
   ].join("\n")
 }
@@ -80,6 +88,7 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
   let replace = false
   let oauth = false
   let mcpUrl: string | undefined
+  let name: string | undefined
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -89,6 +98,9 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
       mcpUrl = argv[++i]
       if (!mcpUrl)
         throw new Error("Pass the Worktable’s MCP URL after --mcp-url")
+    } else if (arg === "--name") {
+      name = argv[++i]?.trim()
+      if (!name) throw new Error("Pass the Worktable’s name after --name")
     } else if (arg === "--client") {
       const value = argv[++i] ?? ""
       if (
@@ -165,6 +177,7 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
   return {
     code,
     ...(mcpUrl ? { mcpUrl } : {}),
+    ...(name ? { name } : {}),
     origin: server.origin,
     client,
     all,
@@ -319,7 +332,7 @@ function runPreflight(
   replace: boolean,
   io: ConnectorIo,
   dependencies: ConnectorDependencies,
-  target?: { endpoint: string }
+  target?: { endpoint: string; name?: string }
 ): Map<ConnectorInstallableMcpClientId, PreflightOutcome> | null {
   const outcomes = clients.map((id) =>
     dependencies.preflightClient(id, { replace, ...(target ? { target } : {}) })
@@ -358,7 +371,7 @@ function rollbackConfigs(
 function configureClients(
   clients: ConnectorInstallableMcpClientId[],
   preflight: Map<ConnectorInstallableMcpClientId, PreflightOutcome>,
-  target: { endpoint: string; token?: string },
+  target: { endpoint: string; token?: string; name?: string },
   replace: boolean,
   io: ConnectorIo,
   dependencies: ConnectorDependencies
@@ -371,9 +384,14 @@ function configureClients(
   for (const id of clients) {
     const checked = preflight.get(id)!
     if (checked.unchanged) {
-      outcomes.push({ id, ok: true, configPath: checked.configPath })
+      outcomes.push({
+        id,
+        ok: true,
+        configPath: checked.configPath,
+        ...(checked.entry ? { entry: checked.entry } : {}),
+      })
       io.log(
-        `  ${MCP_CLIENTS[id].label}: already set up${checked.configPath ? ` (${checked.configPath})` : ""}`
+        `  ${MCP_CLIENTS[id].label}: already set up${asEntry(checked.entry)}${checked.configPath ? ` (${checked.configPath})` : ""}`
       )
       continue
     }
@@ -394,8 +412,7 @@ function configureClients(
     }
     attemptedSnapshots.push(checked.snapshot!)
     let outcome = dependencies.installClient(id, target, {
-      replace,
-      existing: checked.existing,
+      ...(checked.entry ? { entry: checked.entry } : {}),
       ...(checked.keepEntry ? { keepEntry: true } : {}),
     })
     const captured = dependencies.captureClientConfigMutation(checked.snapshot!)
@@ -413,7 +430,7 @@ function configureClients(
     const label = MCP_CLIENTS[outcome.id].label
     if (outcome.ok) {
       io.log(
-        `  ${label}: configured${outcome.configPath ? ` (${outcome.configPath})` : ""}`
+        `  ${label}: configured${asEntry(outcome.entry)}${outcome.configPath ? ` (${outcome.configPath})` : ""}`
       )
     } else {
       io.error(`  ${label}: FAILED: ${outcome.message ?? "unknown error"}`)
@@ -421,6 +438,11 @@ function configureClients(
     }
   }
   return { outcomes, attemptedSnapshots }
+}
+
+/** Names the entry when it isn't the first Worktable's, so the person knows which it is. */
+function asEntry(entry: string | undefined): string {
+  return entry && entry !== DEFAULT_ENTRY ? ` as ${entry}` : ""
 }
 
 /**
@@ -467,7 +489,10 @@ async function runOAuthConnector(
     return 1
   }
   const selected = args.all ? detected : clients
-  const target = { endpoint: args.mcpUrl ?? `${args.origin}/api/mcp` }
+  const target = {
+    endpoint: args.mcpUrl ?? `${args.origin}/api/mcp`,
+    ...(args.name ? { name: args.name } : {}),
+  }
   const preflight = runPreflight(
     selected,
     args.replace,
@@ -530,7 +555,9 @@ async function runOAuthConnector(
     const label = MCP_CLIENTS[outcome.id].label
     const result = cancelled
       ? "cancelled"
-      : await dependencies.signInClient(outcome.id, () => {
+      : await dependencies.signInClient(
+          outcome.id,
+          () => {
           io.log("")
           io.log(
             `Signing ${label} in to Worktable. In your browser, choose Allow access.`
@@ -538,10 +565,12 @@ async function runOAuthConnector(
           io.log(
             `The page warns about an app on this computer: that is ${label}, waiting here for you.`
           )
-        })
+          },
+          outcome.entry
+        )
     if (result === "cancelled") cancelled = true
     if (result === "signed-in") {
-      if (await dependencies.connectClientOnce(outcome.id)) {
+      if (await dependencies.connectClientOnce(outcome.id, outcome.entry)) {
         io.log(`${label} is connected to Worktable.`)
       } else {
         io.log(`${label} is signed in. Open it to finish connecting.`)
@@ -551,7 +580,7 @@ async function runOAuthConnector(
       continue
     }
     if (result === "failed" || result === "cancelled") status = 1
-    pending.push(`  ${label}: ${signInInstruction(outcome.id)}`)
+    pending.push(`  ${label}: ${signInInstruction(outcome.id, outcome.entry)}`)
     const hint = restartHint(outcome)
     if (hint) pending.push(`    Note: ${hint}`)
   }
@@ -598,6 +627,9 @@ export async function runConnector(
   // Resolve the server-selected target without consuming the single-use code
   // so preflight remains both precise and non-mutating.
   let selectedClient = args.client
+  // Where the code connects, and the Worktable's name, so preflight settles
+  // each client's entry before the code is used. Older Worktables say neither.
+  let pairingTarget: { endpoint: string; name?: string } | undefined
   {
     const target = await dependencies
       .postJson(`${origin}/api/pairing/target`, {
@@ -615,6 +647,14 @@ export async function runConnector(
           : `pairing target lookup failed (HTTP ${target.status})`
       io.error(message)
       return 1
+    }
+    const mcpUrl = target.json["mcpUrl"]
+    const name = target.json["name"]
+    if (typeof mcpUrl === "string" && mcpUrl) {
+      pairingTarget = {
+        endpoint: mcpUrl,
+        ...(typeof name === "string" && name ? { name } : {}),
+      }
     }
     if (!selectedClient && !args.all) {
       const value = target.json["client"]
@@ -640,7 +680,13 @@ export async function runConnector(
     io.error("No configs were changed and the pairing code was not used.")
     return 1
   }
-  let preflight = runPreflight(initialClients, args.replace, io, dependencies)
+  let preflight = runPreflight(
+    initialClients,
+    args.replace,
+    io,
+    dependencies,
+    pairingTarget
+  )
   if (!preflight) {
     io.error("No configs were changed and the pairing code was not used.")
     return 1
@@ -701,7 +747,8 @@ export async function runConnector(
       missingPreflight,
       args.replace,
       io,
-      dependencies
+      dependencies,
+      pairingTarget
     )
     if (!additionalPreflight) {
       const revoked = await commitFailureProgress(
@@ -727,7 +774,11 @@ export async function runConnector(
   const configured = configureClients(
     clients,
     preflight,
-    { endpoint: session.mcpUrl, token: session.token },
+    {
+      endpoint: session.mcpUrl,
+      token: session.token,
+      ...(pairingTarget?.name ? { name: pairingTarget.name } : {}),
+    },
     args.replace,
     io,
     dependencies
@@ -856,7 +907,7 @@ export async function runConnector(
 
   io.log("")
   io.log(
-    `Connected to workspace "${session.workspaceName}". MCP verified (${verify.toolCount} tools).`
+    `Connected to ${pairingTarget?.name ? `the Worktable "${pairingTarget.name}"` : `workspace "${session.workspaceName}"`}. MCP verified (${verify.toolCount} tools).`
   )
   // The command for one coding agent brings its skills too. That step comes
   // last, so nothing about it can undo the connection.

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import {
   antigravityEntry,
   antigravityPath,
@@ -12,6 +12,8 @@ import {
   copilotEntry,
   copilotPath,
   cursorEntry,
+  DEFAULT_ENTRY,
+  entryFor,
   cursorPath,
   defaultVscodePath,
   detectClient,
@@ -42,6 +44,7 @@ import {
   vscodeEntry,
   vscodePath,
   validateClientConfigSnapshot,
+  worktableEntries,
   writeCodexUrl,
 } from "@worktable/mcp-connect"
 import {
@@ -49,6 +52,7 @@ import {
   isLoopbackHost,
   type McpClientId,
   type McpClientState,
+  noteEntry,
   noteTurnedOff,
   PLANNED_MCP_CLIENT_IDS,
   readConfig,
@@ -63,6 +67,7 @@ import {
   teamsEnabled,
   currentAgentScopes,
   finalizeAgentTokenRotations,
+  getWorkspaceManifestPath,
   getWorkspaceRoot,
   listTokens,
   revokeToken,
@@ -160,6 +165,8 @@ export interface McpClientInfo<T extends McpClientId = McpClientId> {
 export interface McpClientStatus {
   id: ConnectorInstallableMcpClientId
   label: string
+  /** This Worktable's server entry in the client. */
+  entry: string
   desired: boolean
   state: McpClientState
   configuredUrl?: string
@@ -168,14 +175,15 @@ export interface McpClientStatus {
   message?: string
 }
 
+/** Each takes the entry this Worktable has in the client (`ownEntry`). */
 interface Adapter extends McpClientInfo<ConnectorInstallableMcpClientId> {
   configPath(): string | null
   detect(): boolean
-  status(config: WorktableConfig): McpClientStatus
-  setup(config: WorktableConfig, token?: string): McpClientStatus
-  repair(config: WorktableConfig, token?: string): McpClientStatus
-  remove(config: WorktableConfig): McpClientStatus
-  printConfig(config: WorktableConfig, token?: string): string
+  status(config: WorktableConfig, entry?: string): McpClientStatus
+  setup(config: WorktableConfig, entry: string, token?: string): McpClientStatus
+  repair(config: WorktableConfig, entry: string, token?: string): McpClientStatus
+  remove(config: WorktableConfig, entry: string): McpClientStatus
+  printConfig(config: WorktableConfig, token?: string, entry?: string): string
 }
 
 // Label + maturity come from the shared MCP_CLIENTS registry in @worktable/types
@@ -187,6 +195,37 @@ const CLIENTS = Object.fromEntries(
     return [id, { id: meta.id, label: meta.label, maturity: meta.maturity }]
   })
 ) as { [K in McpClientId]: McpClientInfo<K> }
+
+/** This Worktable's name, which names its entry in an agent that has another Worktable first. */
+function worktableName(): string | undefined {
+  try {
+    const { name } = JSON.parse(readFileSync(getWorkspaceManifestPath(), "utf8")) as { name?: unknown }
+    return typeof name === "string" ? name : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The entry this Worktable has in a client: the one setup recorded, or
+ * `worktable` for a client an earlier version set up. Otherwise the one that
+ * already calls this Worktable, or a free one named after it, so it never
+ * takes another Worktable's.
+ */
+export function ownEntry(
+  config: WorktableConfig,
+  clientId: ConnectorInstallableMcpClientId
+): string {
+  const record = config.mcp.clients[clientId]
+  if (record?.entry) return record.entry
+  if (record?.desired && (record.state === "configured" || record.state === "drift")) return DEFAULT_ENTRY
+  try {
+    return entryFor(clientId, { endpoint: config.mcp.endpoint, name: worktableName() })
+  } catch {
+    // A config that doesn't read is reported by status and fails setup's own checks.
+    return DEFAULT_ENTRY
+  }
+}
 
 /**
  * Turn the account's Worktable off in a Codex or Claude Code this setup
@@ -233,6 +272,7 @@ export function connectedAgentsHoldKeys(config: WorktableConfig): boolean {
 function baseStatus(
   adapter: McpClientInfo<ConnectorInstallableMcpClientId>,
   config: WorktableConfig,
+  entry: string,
   configuredUrl?: string,
   configPath?: string,
   message?: string,
@@ -261,6 +301,7 @@ function baseStatus(
   return {
     id: adapter.id,
     label: adapter.label,
+    entry,
     desired,
     state,
     configuredUrl,
@@ -274,40 +315,40 @@ function makeJsonAdapter(
   info: McpClientInfo<ConnectorInstallableMcpClientId>,
   path: () => string,
   places: JsonEntryPlaces,
-  entry: (endpoint: string, token?: string) => Record<string, unknown>
+  entryShape: (endpoint: string, token?: string) => Record<string, unknown>
 ): Adapter {
+  const write = (config: WorktableConfig, entry: string, token?: string) => {
+    setupJsonUrl(path(), places, entryShape(config.mcp.endpoint, token), entry)
+    return baseStatus(info, config, entry, config.mcp.endpoint, path())
+  }
   return {
     ...info,
     configPath: path,
     // The connector's own check: the client's command or its folder, so a
     // client installed before it has a config file is found too.
     detect: () => detectClient(info.id) || existsSync(path()),
-    status: (config) =>
+    status: (config, entry = ownEntry(config, info.id)) =>
       baseStatus(
         info,
         config,
-        readJsonUrl(path(), places),
+        entry,
+        readJsonUrl(path(), places, entry),
         path(),
         undefined,
-        readJsonAuth(path(), places)
+        readJsonAuth(path(), places, entry)
       ),
-    setup: (config, token) => {
-      setupJsonUrl(path(), places, entry(config.mcp.endpoint, token))
-      return baseStatus(info, config, config.mcp.endpoint, path())
+    setup: write,
+    repair: write,
+    remove: (config, entry) => {
+      removeJsonUrl(path(), places, entry)
+      return baseStatus(info, config, entry, undefined, path())
     },
-    repair: (config, token) => {
-      setupJsonUrl(path(), places, entry(config.mcp.endpoint, token))
-      return baseStatus(info, config, config.mcp.endpoint, path())
-    },
-    remove: (config) => {
-      removeJsonUrl(path(), places)
-      return baseStatus(info, config, undefined, path())
-    },
-    printConfig: (config, token) =>
+    printConfig: (config, token, entry) =>
       mcpClientSnippet(info.id, {
         endpoint: config.mcp.endpoint,
         token,
         reachable: config.service.reachable,
+        entry,
       }).body,
   }
 }
@@ -316,40 +357,42 @@ const codexAdapter: Adapter = {
   ...CLIENTS.codex,
   configPath: codexPath,
   detect: () => commandExists("codex") || existsSync(codexPath()),
-  status: (config) => {
+  status: (config, entry = ownEntry(config, "codex")) => {
     const configError = readCodexConfigError()
     return baseStatus(
       CLIENTS.codex,
       config,
-      readCodexUrl(),
+      entry,
+      readCodexUrl(codexPath(), entry),
       codexPath(),
       configError ? `Invalid Codex config: ${configError}` : undefined,
-      readCodexAuth()
+      readCodexAuth(codexPath(), entry)
     )
   },
-  setup: (config, token) => {
+  setup: (config, entry, token) => {
     // The `codex mcp add` CLI path can't inject an Authorization header, so a
     // tokened setup must write the file directly (the header lands in TOML).
-    if (token || !codexCliAdd(config.mcp.endpoint)) {
-      writeCodexUrl(config.mcp.endpoint, token)
+    if (token || !codexCliAdd(config.mcp.endpoint, entry)) {
+      writeCodexUrl(config.mcp.endpoint, token, codexPath(), entry)
     }
     turnOffAccount(config, "codex")
-    return baseStatus(CLIENTS.codex, config, config.mcp.endpoint, codexPath())
+    return baseStatus(CLIENTS.codex, config, entry, config.mcp.endpoint, codexPath())
   },
-  repair: (config, token) => {
-    writeCodexUrl(config.mcp.endpoint, token)
+  repair: (config, entry, token) => {
+    writeCodexUrl(config.mcp.endpoint, token, codexPath(), entry)
     turnOffAccount(config, "codex")
-    return baseStatus(CLIENTS.codex, config, config.mcp.endpoint, codexPath())
+    return baseStatus(CLIENTS.codex, config, entry, config.mcp.endpoint, codexPath())
   },
-  remove: (config) => {
-    removeCodex()
-    return baseStatus(CLIENTS.codex, config, undefined, codexPath())
+  remove: (config, entry) => {
+    removeCodex(codexPath(), entry)
+    return baseStatus(CLIENTS.codex, config, entry, undefined, codexPath())
   },
-  printConfig: (config, token) =>
+  printConfig: (config, token, entry) =>
     mcpClientSnippet("codex", {
       endpoint: config.mcp.endpoint,
       token,
       reachable: config.service.reachable,
+      entry,
     }).body,
 }
 
@@ -357,7 +400,7 @@ const claudeCodeAdapter: Adapter = {
   ...CLIENTS["claude-code"],
   configPath: () => null,
   detect: () => commandExists("claude"),
-  status: (config) => {
+  status: (config, entry = ownEntry(config, "claude-code")) => {
     const stored = config.mcp.clients["claude-code"]
     const configuredUrl =
       stored?.desired && stored.state === "configured"
@@ -366,6 +409,7 @@ const claudeCodeAdapter: Adapter = {
     return baseStatus(
       CLIENTS["claude-code"],
       config,
+      entry,
       configuredUrl,
       undefined,
       commandExists("claude")
@@ -373,28 +417,30 @@ const claudeCodeAdapter: Adapter = {
         : "Claude Code CLI not found."
     )
   },
-  setup: (config, token) => {
+  setup: (config, entry, token) => {
     // Command shape (URL before --header) lives in the shared claudeCodeAdd.
-    const result = claudeCodeAdd(config.mcp.endpoint, token)
+    const result = claudeCodeAdd(config.mcp.endpoint, token, entry)
     if (result.ok) turnOffAccount(config, "claude-code")
     return baseStatus(
       CLIENTS["claude-code"],
       config,
+      entry,
       result.ok ? config.mcp.endpoint : undefined,
       undefined,
       result.ok ? undefined : result.message
     )
   },
-  repair: (config, token) => claudeCodeAdapter.setup(config, token),
-  remove: (config) => {
-    claudeCodeRemove()
-    return baseStatus(CLIENTS["claude-code"], config)
+  repair: (config, entry, token) => claudeCodeAdapter.setup(config, entry, token),
+  remove: (config, entry) => {
+    claudeCodeRemove(entry)
+    return baseStatus(CLIENTS["claude-code"], config, entry)
   },
-  printConfig: (config, token) =>
+  printConfig: (config, token, entry) =>
     mcpClientSnippet("claude-code", {
       endpoint: config.mcp.endpoint,
       token,
       reachable: config.service.reachable,
+      entry,
     }).body,
 }
 
@@ -516,8 +562,10 @@ export function setupClients(
   let results: McpClientStatus[] = []
   updateConfig((config) => {
     results = clientIds.map((clientId) => {
+      const entry = ownEntry(config, clientId)
       setClientState(config, clientId, true, "pending")
-      const result = adapters[clientId].setup(config, token)
+      noteEntry(config, clientId, entry)
+      const result = adapters[clientId].setup(config, entry, token)
       setClientState(config, clientId, true, result.state)
       return result
     })
@@ -613,8 +661,9 @@ export async function setupManagedClients(
   if (clientIds.length === 0) {
     return []
   }
-  const preflights = clientIds.map((clientId) =>
-    preflightClient(clientId, { replace: true })
+  const entries = clientIds.map((clientId) => ownEntry(config, clientId))
+  const preflights = clientIds.map((clientId, index) =>
+    preflightClient(clientId, { replace: true, entry: entries[index]! })
   )
   const blocked = preflights.find((outcome) => !outcome.ok || !outcome.snapshot)
   if (blocked) {
@@ -660,7 +709,7 @@ export async function setupManagedClients(
       const installed = installClient(
         clientId,
         { endpoint: config.mcp.endpoint, token: candidates[index]!.token },
-        { replace: true, existing: preflights[index]!.existing }
+        { entry: entries[index]! }
       )
       const captured = captureClientConfigMutation(snapshot)
       if (!captured.ok) {
@@ -693,10 +742,11 @@ export async function setupManagedClients(
 
   try {
     updateConfig((current) => {
-      for (const clientId of clientIds) {
+      clientIds.forEach((clientId, index) => {
         setClientState(current, clientId, true, "configured")
+        noteEntry(current, clientId, entries[index])
         noteTurnedOff(current, clientId, turnedOff.get(clientId))
-      }
+      })
     })
     const committed = readConfig()
     results = clientIds.map((clientId) => adapters[clientId].status(committed))
@@ -737,8 +787,10 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   let results: McpClientStatus[] = []
   updateConfig((current) => {
     results = desired.map((clientId) => {
-      const result = adapters[clientId].repair(current)
+      const entry = ownEntry(current, clientId)
+      const result = adapters[clientId].repair(current, entry)
       setClientState(current, clientId, true, result.state)
+      noteEntry(current, clientId, entry)
       return result
     })
   })
@@ -752,14 +804,21 @@ export function removeClient(
   let result: McpClientStatus | undefined
   updateConfig((config) => {
     const turnedOff = config.mcp.clients[clientId]?.turnedOff ?? []
-    result = adapters[clientId].remove(config)
+    result = adapters[clientId].remove(config, ownEntry(config, clientId))
+    // The account's Worktable stays off while the agent has another
+    // Worktable, and remembers to come back on with the last one.
+    let restored = false
     try {
-      turnOnAccountWorktable(clientId, turnedOff)
+      if (worktableEntries(clientId).length === 0) {
+        turnOnAccountWorktable(clientId, turnedOff)
+        restored = true
+      }
     } catch {
       // A settings file that no longer reads is the person's to fix; the
       // connection itself is gone either way.
     }
     setClientState(config, clientId, false, "removed")
+    if (!restored && turnedOff.length > 0) config.mcp.clients[clientId]!.turnedOff = turnedOff
   })
   return result!
 }
@@ -786,20 +845,35 @@ export function printMcpStatuses(statuses: McpClientStatus[]): void {
           ? `${label} — ${status.message}`
           : label
     }
-    console.log(`  ${status.label.padEnd(12)} ${detail}`)
+    // Named only when connected beside another Worktable.
+    const entry = status.desired && status.entry !== DEFAULT_ENTRY ? ` (${status.entry})` : ""
+    console.log(`  ${status.label.padEnd(12)} ${detail}${entry}`)
   }
 }
 
+/**
+ * Print a client's config. On this machine it names the entry this Worktable
+ * has, or would get, in that client; elsewhere it is `worktable`.
+ */
 export function printClientConfig(
   clientId: McpSnippetClientId,
   config: WorktableConfig,
-  token?: string
+  token?: string,
+  options: { thisMachine?: boolean } = {}
 ): void {
+  const installable = CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.includes(
+    clientId as ConnectorInstallableMcpClientId
+  )
+  const entry =
+    options.thisMachine && installable
+      ? ownEntry(config, clientId as ConnectorInstallableMcpClientId)
+      : undefined
   console.log(
     mcpClientSnippet(clientId, {
       endpoint: config.mcp.endpoint,
       token,
       reachable: config.service.reachable,
+      ...(entry ? { entry } : {}),
     }).body
   )
 }

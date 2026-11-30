@@ -18,6 +18,7 @@ import {
   codexPath,
   detectClient,
   installClient,
+  namedEntry,
   preflightClient,
   readCodexAuth,
   readCodexConfigError,
@@ -226,7 +227,7 @@ describe("installClient", () => {
       "{",
       '  "theme": "One Dark", // keep me',
       '  "context_servers": {',
-      '    "worktable": { "url": "https://old.test/mcp" },',
+      '    "worktable": { "url": "https://wt.example.com/mcp" },',
       '    "other": { "url": "http://other" },',
       "  },",
       "}",
@@ -234,15 +235,14 @@ describe("installClient", () => {
     ].join("\n");
     writeFileSync(path, settings);
 
-    // The connector reads it as the client does, and finds the old entry.
-    const blocked = preflightClient("zed", { replace: false });
-    expect(blocked.message).toContain("Worktable at https://old.test/mcp");
+    // The connector reads it as the client does, and finds this Worktable's entry.
+    expect(preflightClient("zed", { replace: false, target: TARGET }).entry).toBe("worktable");
     expect(installClient("zed", TARGET).ok).toBe(true);
 
     const text = readFileSync(path, "utf8");
     expect(text).toStartWith("// Zed settings\n{\n  \"theme\": \"One Dark\", // keep me\n");
     expect(text).toContain('"other": { "url": "http://other" }');
-    expect(text).not.toContain("old.test");
+    expect(text.match(/"worktable"/g)).toHaveLength(1);
     expect(text).toContain('"Authorization": "Bearer wt_x_y"');
 
     // Amp keeps its servers under one dotted key in a new file.
@@ -343,26 +343,37 @@ describe("the account's Worktable in a coding agent", () => {
 });
 
 describe("connector config transaction", () => {
-  it("blocks an existing Worktable entry unless replacement is explicit", () => {
+  it("gives another Worktable its own entry, and finds a Worktable's own entry again by its address", () => {
     useTempRuntime();
     const path = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      JSON.stringify({
-        mcpServers: { worktable: { url: "https://old.test/mcp" } },
-      })
-    );
+    const first = { url: "https://old.test/mcp" };
+    // Someone's own server already has the name this Worktable would take.
+    const theirs = { url: "https://theirs.test/mcp" };
+    writeFileSync(path, JSON.stringify({ mcpServers: { worktable: first, "worktable-acme": theirs } }));
+    const acme = { ...TARGET, name: "Acme" };
 
-    const blocked = preflightClient("cursor", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-    expect(blocked.message).toContain("--replace");
+    const added = preflightClient("cursor", { replace: false, target: acme });
+    expect(added).toMatchObject({ ok: true, existing: false, entry: "worktable-acme-2" });
+    expect(installClient("cursor", acme, { entry: added.entry! })).toMatchObject({ ok: true, entry: "worktable-acme-2" });
+    expect(JSON.parse(readFileSync(path, "utf8")).mcpServers).toEqual({
+      worktable: first,
+      "worktable-acme": theirs,
+      "worktable-acme-2": { url: TARGET.endpoint, headers: { Authorization: "Bearer wt_x_y" } },
+    });
 
-    const allowed = preflightClient("cursor", { replace: true });
-    expect(allowed.ok).toBe(true);
-    expect(allowed.existing).toBe(true);
-    expect(allowed.snapshot?.contents).toEqual(readFileSync(path));
+    // Renamed since, it is still the same Worktable.
+    expect(preflightClient("cursor", { replace: false, target: { ...TARGET, name: "Renamed" } })).toMatchObject({
+      existing: true,
+      entry: "worktable-acme-2",
+    });
+  });
+
+  it("names an entry after its Worktable in a short, plain form", () => {
+    expect(namedEntry("Café Équipe")).toBe("worktable-cafe-equipe");
+    expect(namedEntry("Worktable Team")).toBe("worktable-team");
+    expect(namedEntry("A very long Worktable name that keeps going")).toBe("worktable-a-very-long-worktable-na");
+    expect(namedEntry("!!!")).toBeUndefined();
   });
 
   it("counts an OpenCode entry an earlier version wrote directly under mcp", () => {
@@ -374,9 +385,9 @@ describe("connector config transaction", () => {
       JSON.stringify({ mcp: { worktable: { type: "remote", url: "https://old.test/mcp", enabled: true } } })
     );
 
-    const blocked = preflightClient("opencode", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.message).toContain("Worktable at https://old.test/mcp");
+    expect(preflightClient("opencode", { replace: false, target: { ...TARGET, name: "Acme" } }).entry).toBe(
+      "worktable-acme"
+    );
   });
 
   it("blocks a higher-priority Claude scope even when replacing the user entry", () => {
@@ -414,13 +425,9 @@ describe("connector config transaction", () => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '[profile]\r\nmodel = "o4"\r\n\r\n[mcp_servers.worktable]\r\nurl = "https://old.test/mcp"\r\n');
 
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
-    expect(allowed.ok).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(allowed).toMatchObject({ ok: true, existing: true });
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
     const written = readFileSync(path, "utf8");
     expect(written.match(/\[mcp_servers\.worktable\]/g)).toHaveLength(1);
     expect(written).toContain(`url = "${TARGET.endpoint}"`);
@@ -437,14 +444,10 @@ describe("connector config transaction", () => {
 
     expect(readCodexUrl(path)).toBe("https://old.test/mcp");
     expect(readCodexAuth(path)).toBe(true);
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
     expect(allowed.ok).toBe(true);
     expect(allowed.existing).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
     const written = readFileSync(path, "utf8");
     expect(written).not.toContain('[mcp_servers."worktable"]');
     expect(written.match(/\[mcp_servers\.worktable\]/g)).toHaveLength(1);
@@ -479,10 +482,7 @@ describe("connector config transaction", () => {
     expect(error).not.toContain("new_secret");
     expect(error).not.toContain("old_secret");
 
-    const installed = installClient("codex", TARGET, {
-      replace: true,
-      existing: true,
-    });
+    const installed = installClient("codex", TARGET, { entry: "worktable" });
     expect(installed.ok).toBe(true);
     expect(readCodexConfigError(path)).toBeUndefined();
     expect(readCodexUrl(path)).toBe(TARGET.endpoint);
@@ -506,14 +506,10 @@ describe("connector config transaction", () => {
 
     expect(readCodexUrl(path)).toBe("https://old.test/mcp");
     expect(readCodexAuth(path)).toBe(true);
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
     expect(allowed.ok).toBe(true);
     expect(allowed.existing).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(false);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(false);
     expect(() => removeCodex(path)).toThrow(/outside a removable TOML table/);
     expect(readFileSync(path, "utf8")).toBe(original);
   });
@@ -563,7 +559,7 @@ describe("connector config transaction", () => {
 
     expect(readCodexConfigError(path)).toBeUndefined();
     expect(readCodexAuth(path)).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
 
     const written = readFileSync(path, "utf8");
     expect(readCodexConfigError(path)).toBeUndefined();

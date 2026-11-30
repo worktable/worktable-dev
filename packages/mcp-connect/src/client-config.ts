@@ -20,7 +20,6 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  MCP_CLIENTS,
   IN_APP_SIGN_IN,
   SERVER_LISTS,
   signsInInApp,
@@ -42,13 +41,63 @@ import { parse as parseToml } from "smol-toml";
 // runnable under plain Node 18+: node: imports only, no Bun globals.
 //
 // Hard rule carried over from the CLI adapters: preserve existing config,
-// mutate ONLY the `worktable` server entry.
+// mutate ONLY this Worktable's own server entry.
 
 export interface ConnectTarget {
   /** MCP endpoint URL the client should call. */
   endpoint: string;
   /** Bearer token to embed. Omit on tokenless loopback installs. */
   token?: string;
+  /** The Worktable's name, which names its entry when it isn't the first. */
+  name?: string;
+}
+
+// ---- Entry names -------------------------------------------------------------
+//
+// An agent keeps one entry per Worktable. The first Worktable it connects is
+// `worktable`; each other one gets `worktable-<its name>`, such as
+// `worktable-acme`, so its tools carry that name. A Worktable is recognised by
+// its MCP address: that is what the entry calls, it is in every client's
+// config already, and on Cloud each Worktable has its own.
+
+/** The entry the first Worktable an agent connects takes. */
+export const DEFAULT_ENTRY = "worktable";
+
+/** Names Worktable gives its entries: `worktable` and `worktable-…`. */
+export function isWorktableEntry(name: string): boolean {
+  return /^worktable(?:-[a-z0-9]+)*$/.test(name);
+}
+
+/** `worktable-acme` for a Worktable called "Acme"; undefined when the name has nothing to use. */
+export function namedEntry(name?: string): string | undefined {
+  const slug = (name ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    // "Worktable Team" is worktable-team, not worktable-worktable-team.
+    .replace(/^worktable(?:-|$)/, "")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return slug ? `${DEFAULT_ENTRY}-${slug}` : undefined;
+}
+
+function sameEndpoint(left: string | undefined, right: string): boolean {
+  const normal = (value: string) => {
+    try {
+      return new URL(value).href.replace(/\/+$/, "");
+    } catch {
+      return value.replace(/\/+$/, "");
+    }
+  };
+  return left !== undefined && normal(left) === normal(right);
+}
+
+/** One server entry in a client's config. */
+export interface ClientEntry {
+  name: string;
+  url?: string;
 }
 
 // Every spawn passes an explicit env SNAPSHOT: under Bun, node:child_process
@@ -186,36 +235,55 @@ function objectAt(root: Record<string, unknown>, keys: readonly string[]): Recor
   return node && typeof node === "object" && !Array.isArray(node) ? (node as Record<string, unknown>) : undefined;
 }
 
-/** The worktable entry, from the first place that has one. */
-function jsonEntry(root: Record<string, unknown>, places: JsonEntryPlaces): Record<string, unknown> | undefined {
+/** The entry, from the first place that has one. */
+function jsonEntry(
+  root: Record<string, unknown>,
+  places: JsonEntryPlaces,
+  name = DEFAULT_ENTRY
+): Record<string, unknown> | undefined {
   for (const keys of places) {
-    const entry = objectAt(root, keys)?.["worktable"];
+    const entry = objectAt(root, keys)?.[name];
     if (entry && typeof entry === "object" && !Array.isArray(entry)) return entry as Record<string, unknown>;
   }
   return undefined;
 }
 
-export function readJsonUrl(path: string, places: JsonEntryPlaces): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const entry = jsonEntry(readJsonObject(path), places);
+function entryUrl(entry: unknown): string | undefined {
+  if (!isObject(entry)) return undefined;
   // Antigravity's own key is serverUrl.
-  const url = entry?.["url"] ?? entry?.["serverUrl"];
+  const url = entry["url"] ?? entry["serverUrl"];
   return typeof url === "string" ? url : undefined;
 }
 
-/** True if the worktable entry carries a non-empty Authorization header. */
-export function readJsonAuth(path: string, places: JsonEntryPlaces): boolean {
+/** Every server a JSON client lists, from all its places. */
+function jsonEntries(root: Record<string, unknown>, places: JsonEntryPlaces): ClientEntry[] {
+  const entries = new Map<string, ClientEntry>();
+  for (const keys of places) {
+    for (const [name, entry] of Object.entries(objectAt(root, keys) ?? {})) {
+      if (!entries.has(name) && isObject(entry)) entries.set(name, { name, url: entryUrl(entry) });
+    }
+  }
+  return [...entries.values()];
+}
+
+export function readJsonUrl(path: string, places: JsonEntryPlaces, name = DEFAULT_ENTRY): string | undefined {
+  if (!existsSync(path)) return undefined;
+  return entryUrl(jsonEntry(readJsonObject(path), places, name));
+}
+
+/** True if the entry carries a non-empty Authorization header. */
+export function readJsonAuth(path: string, places: JsonEntryPlaces, name = DEFAULT_ENTRY): boolean {
   if (!existsSync(path)) return false;
-  const headers = jsonEntry(readJsonObject(path), places)?.["headers"];
+  const headers = jsonEntry(readJsonObject(path), places, name)?.["headers"];
   if (!headers || typeof headers !== "object") return false;
   const auth = (headers as Record<string, unknown>)["Authorization"];
   return typeof auth === "string" && auth.trim().length > 0;
 }
 
-function removeEntries(root: Record<string, unknown>, places: JsonEntryPlaces): void {
+function removeEntries(root: Record<string, unknown>, places: JsonEntryPlaces, name: string): void {
   for (const keys of places) {
     const parent = objectAt(root, keys);
-    if (parent) delete parent["worktable"];
+    if (parent) delete parent[name];
   }
 }
 
@@ -228,18 +296,23 @@ function editableJsonText(path: string): string | null {
   return isObject(parseJsonText(text)) ? text : null;
 }
 
-/** Removes the worktable entries from the text, keeping everything else. */
-function withoutEntries(text: string, places: JsonEntryPlaces): string {
+/** Removes the named entries from the text, keeping everything else. */
+function withoutEntries(text: string, places: JsonEntryPlaces, name: string): string {
   let edited = text;
   for (const keys of places) {
     const parent = objectAt(parseJsonText(edited) as Record<string, unknown>, keys);
-    if (parent && hasOwn(parent, "worktable"))
-      edited = applyEdits(edited, modify(edited, [...keys, "worktable"], undefined, JSON_FORMAT));
+    if (parent && hasOwn(parent, name))
+      edited = applyEdits(edited, modify(edited, [...keys, name], undefined, JSON_FORMAT));
   }
   return edited;
 }
 
-export function setupJsonUrl(path: string, places: JsonEntryPlaces, entry: Record<string, unknown>): void {
+export function setupJsonUrl(
+  path: string,
+  places: JsonEntryPlaces,
+  entry: Record<string, unknown>,
+  name = DEFAULT_ENTRY
+): void {
   // The same-machine CLI intentionally repairs malformed client JSON. The
   // remote connector is fail-closed because strict preflight and its TOCTOU
   // recheck run before this shared writer is called.
@@ -248,12 +321,12 @@ export function setupJsonUrl(path: string, places: JsonEntryPlaces, entry: Recor
     const root: Record<string, unknown> = {};
     let parent = root;
     for (const key of places[0]!) parent = (parent[key] = {}) as Record<string, unknown>;
-    parent["worktable"] = entry;
+    parent[name] = entry;
     writeJsonObject(path, root);
     return;
   }
   // The entry in the first place is replaced where it stands; older places lose theirs.
-  let edited = withoutEntries(text, places.slice(1));
+  let edited = withoutEntries(text, places.slice(1), name);
   // A list that holds something other than an object becomes an empty one.
   const keys = places[0]!;
   for (let depth = 1; depth <= keys.length; depth++) {
@@ -262,20 +335,20 @@ export function setupJsonUrl(path: string, places: JsonEntryPlaces, entry: Recor
     if (node !== undefined && !isObject(node))
       edited = applyEdits(edited, modify(edited, keys.slice(0, depth), {}, JSON_FORMAT));
   }
-  edited = applyEdits(edited, modify(edited, [...keys, "worktable"], entry, JSON_FORMAT));
+  edited = applyEdits(edited, modify(edited, [...keys, name], entry, JSON_FORMAT));
   writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`);
 }
 
-export function removeJsonUrl(path: string, places: JsonEntryPlaces): void {
+export function removeJsonUrl(path: string, places: JsonEntryPlaces, name = DEFAULT_ENTRY): void {
   if (!existsSync(path)) return;
   const text = editableJsonText(path);
   if (text === null) {
     const root = readJsonObject(path);
-    removeEntries(root, places);
+    removeEntries(root, places, name);
     writeJsonObject(path, root);
     return;
   }
-  writeFilePrivate(path, withoutEntries(text, places));
+  writeFilePrivate(path, withoutEntries(text, places, name));
 }
 
 // ---- Per-client config locations and entry shapes ---------------------------
@@ -532,23 +605,27 @@ const LISTED_RESTART_HINTS: Record<ListedClient, string> = {
 
 // ---- Codex (TOML) ------------------------------------------------------------
 
-const CODEX_WORKTABLE_KEY_SOURCE = String.raw`mcp_servers[ \t]*\.[ \t]*(?:worktable|"worktable"|'worktable')`;
 const CODEX_TABLE_HEADER_REGEX = /^[ \t]*\[[^\]\r\n]+\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/gm;
-const CODEX_WORKTABLE_TABLE_HEADER_REGEX = new RegExp(
-  String.raw`^[ \t]*\[[ \t]*${CODEX_WORKTABLE_KEY_SOURCE}(?:[ \t]*\.[^\]\r\n]+)?[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)`
-);
+/** A `[mcp_servers.<name>…]` header, bare or quoted; its name is the first group found. */
+const CODEX_SERVER_TABLE_HEADER_REGEX =
+  /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:([A-Za-z0-9_-]+)|"([^"\r\n]*)"|'([^'\r\n]*)')(?:[ \t]*\.[^\]\r\n]+)?[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/;
 
 interface CodexTableSection {
   start: number;
   end: number;
 }
 
-function codexWorktableSections(text: string): CodexTableSection[] {
+function codexServerTableName(header: string): string | undefined {
+  const match = header.match(CODEX_SERVER_TABLE_HEADER_REGEX);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+}
+
+function codexEntrySections(text: string, name: string): CodexTableSection[] {
   const headers = [...text.matchAll(CODEX_TABLE_HEADER_REGEX)];
   const sections: CodexTableSection[] = [];
   for (let index = 0; index < headers.length; index++) {
     const header = headers[index]!;
-    if (!CODEX_WORKTABLE_TABLE_HEADER_REGEX.test(header[0])) continue;
+    if (codexServerTableName(header[0]) !== name) continue;
     sections.push({
       start: header.index,
       end: headers[index + 1]?.index ?? text.length,
@@ -557,8 +634,8 @@ function codexWorktableSections(text: string): CodexTableSection[] {
   return sections;
 }
 
-function replaceCodexWorktableSections(text: string, replacement: string): string {
-  const sections = codexWorktableSections(text);
+function replaceCodexEntrySections(text: string, name: string, replacement: string): string {
+  const sections = codexEntrySections(text, name);
   if (sections.length === 0) {
     return `${text.trimEnd()}${text.trim().length > 0 ? "\n\n" : ""}${replacement}`;
   }
@@ -578,30 +655,44 @@ function parseCodexConfig(text: string): Record<string, unknown> {
   return parseToml(text) as Record<string, unknown>;
 }
 
-function codexWorktableConfig(text: string): Record<string, unknown> | undefined {
-  const parsed = parseCodexConfig(text);
-  const servers = parsed["mcp_servers"];
-  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return undefined;
-  const worktable = (servers as Record<string, unknown>)["worktable"];
-  if (!worktable || typeof worktable !== "object" || Array.isArray(worktable)) {
-    return undefined;
+function codexServers(text: string): Record<string, unknown> {
+  const servers = parseCodexConfig(text)["mcp_servers"];
+  return isObject(servers) ? servers : {};
+}
+
+function codexEntryConfig(text: string, name = DEFAULT_ENTRY): Record<string, unknown> | undefined {
+  const entry = codexServers(text)[name];
+  return isObject(entry) ? entry : undefined;
+}
+
+/**
+ * Codex's servers. A config its parser rejects still lists the tables it
+ * has, so the duplicate-header incident below stays repairable.
+ */
+function codexEntries(path: string): ClientEntry[] {
+  if (!existsSync(path)) return [];
+  const text = readFileSync(path, "utf8");
+  try {
+    return Object.entries(codexServers(text)).map(([name, entry]) => ({ name, url: entryUrl(entry) }));
+  } catch {
+    const names = [...text.matchAll(CODEX_TABLE_HEADER_REGEX)].flatMap((header) => codexServerTableName(header[0]) ?? []);
+    return [...new Set(names)].map((name) => ({ name }));
   }
-  return worktable as Record<string, unknown>;
 }
 
 function redactBearer(value: string): string {
   return value.replace(/Bearer[ \t]+[^\s"'\\,}\]]+/g, "Bearer <redacted>");
 }
 
-function hasCodexWorktable(path = codexPath()): boolean {
+function hasCodexEntry(path: string, name: string): boolean {
   if (!existsSync(path)) return false;
   const text = readFileSync(path, "utf8");
   // A recognized table family is replaceable even when its duplicate child
   // table makes the original document invalid. This is the recovery path for
   // the inline-plus-nested http_headers incident. Other TOML shapes still use
   // the parser so inline/dotted Worktable entries cannot be mistaken as absent.
-  if (codexWorktableSections(text).length > 0) return true;
-  return codexWorktableConfig(text) !== undefined;
+  if (codexEntrySections(text, name).length > 0) return true;
+  return codexEntryConfig(text, name) !== undefined;
 }
 
 export function codexPath(): string {
@@ -612,21 +703,20 @@ export function codexPath(): string {
   return join(homedir(), ".codex", "config.toml");
 }
 
-export function readCodexUrl(path = codexPath()): string | undefined {
+export function readCodexUrl(path = codexPath(), name = DEFAULT_ENTRY): string | undefined {
   if (!existsSync(path)) return undefined;
   try {
-    const url = codexWorktableConfig(readFileSync(path, "utf8"))?.["url"];
-    return typeof url === "string" ? url : undefined;
+    return entryUrl(codexEntryConfig(readFileSync(path, "utf8"), name));
   } catch {
     return undefined;
   }
 }
 
-/** True if the codex worktable block carries an Authorization http_header. */
-export function readCodexAuth(path = codexPath()): boolean {
+/** True if the Codex entry carries an Authorization http_header. */
+export function readCodexAuth(path = codexPath(), name = DEFAULT_ENTRY): boolean {
   if (!existsSync(path)) return false;
   try {
-    const headers = codexWorktableConfig(readFileSync(path, "utf8"))?.["http_headers"];
+    const headers = codexEntryConfig(readFileSync(path, "utf8"), name)?.["http_headers"];
     if (!headers || typeof headers !== "object" || Array.isArray(headers)) return false;
     const authorization = (headers as Record<string, unknown>)["Authorization"];
     return typeof authorization === "string" && authorization.trim().length > 0;
@@ -646,39 +736,40 @@ export function readCodexConfigError(path = codexPath()): string | undefined {
   }
 }
 
-function codexBlock(endpoint: string, token?: string): string {
+function codexBlock(endpoint: string, token: string | undefined, name: string): string {
+  if (!isWorktableEntry(name)) throw new Error(`"${name}" is not a Worktable entry name.`);
   const header = token ? `http_headers = { Authorization = "Bearer ${token}" }\n` : "";
-  return `[mcp_servers.worktable]\nurl = "${endpoint}"\n${header}`;
+  return `[mcp_servers.${name}]\nurl = "${endpoint}"\n${header}`;
 }
 
-export function writeCodexUrl(endpoint: string, token?: string, path = codexPath()): void {
-  const block = codexBlock(endpoint, token);
+export function writeCodexUrl(endpoint: string, token?: string, path = codexPath(), name = DEFAULT_ENTRY): void {
+  const block = codexBlock(endpoint, token, name);
   if (!existsSync(path)) {
     parseCodexConfig(block);
     writeFilePrivate(path, `${block}`);
     return;
   }
   const text = readFileSync(path, "utf8");
-  const sections = codexWorktableSections(text);
-  if (sections.length === 0 && codexWorktableConfig(text)) {
-    throw new Error(`${path} defines mcp_servers.worktable outside a replaceable TOML table; it was left unchanged.`);
+  const sections = codexEntrySections(text, name);
+  if (sections.length === 0 && codexEntryConfig(text, name)) {
+    throw new Error(`${path} defines mcp_servers.${name} outside a replaceable TOML table; it was left unchanged.`);
   }
-  const next = replaceCodexWorktableSections(text, block);
+  const next = replaceCodexEntrySections(text, name, block);
   parseCodexConfig(next);
   writeFilePrivate(path, `${next.trimEnd()}\n`);
 }
 
-export function removeCodex(path = codexPath()): void {
+export function removeCodex(path = codexPath(), name = DEFAULT_ENTRY): void {
   if (!existsSync(path)) return;
   const text = readFileSync(path, "utf8");
-  const sections = codexWorktableSections(text);
+  const sections = codexEntrySections(text, name);
   if (sections.length === 0) {
-    if (codexWorktableConfig(text)) {
-      throw new Error(`${path} defines mcp_servers.worktable outside a removable TOML table; it was left unchanged.`);
+    if (codexEntryConfig(text, name)) {
+      throw new Error(`${path} defines mcp_servers.${name} outside a removable TOML table; it was left unchanged.`);
     }
     return;
   }
-  const next = replaceCodexWorktableSections(text, "");
+  const next = replaceCodexEntrySections(text, name, "");
   parseCodexConfig(next);
   writeFilePrivate(path, `${next.trimEnd()}\n`);
 }
@@ -930,9 +1021,9 @@ export function turnOnAccountWorktable(id: ConnectorInstallableMcpClientId, turn
  * `codex mcp add` CLI cannot inject an Authorization header, so tokened
  * setups must write the TOML directly instead.
  */
-export function codexCliAdd(endpoint: string): boolean {
+export function codexCliAdd(endpoint: string, name = DEFAULT_ENTRY): boolean {
   if (!commandExists("codex")) return false;
-  const result = spawnSync("codex", ["mcp", "add", "worktable", "--url", endpoint], {
+  const result = spawnSync("codex", ["mcp", "add", name, "--url", endpoint], {
     stdio: ["ignore", "pipe", "pipe"],
     env: spawnEnv(),
   });
@@ -962,7 +1053,11 @@ export function claudeCodePath(): string {
   return configDir ? join(configDir, ".claude.json") : join(homedir(), ".claude.json");
 }
 
-export function claudeCodeAdd(endpoint: string, token?: string): { ok: boolean; message?: string } {
+export function claudeCodeAdd(
+  endpoint: string,
+  token?: string,
+  name = DEFAULT_ENTRY
+): { ok: boolean; message?: string } {
   if (!claudeCodeAvailable()) {
     return { ok: false, message: "Claude Code CLI not found." };
   }
@@ -973,7 +1068,7 @@ export function claudeCodeAdd(endpoint: string, token?: string): { ok: boolean; 
       "add",
       "--transport",
       "http",
-      "worktable",
+      name,
       // The URL must come right after the name and BEFORE --header: claude's
       // `-H, --header <header...>` is variadic and greedily swallows a trailing
       // URL, yielding "missing required argument 'commandOrUrl'". Keep --header
@@ -989,19 +1084,19 @@ export function claudeCodeAdd(endpoint: string, token?: string): { ok: boolean; 
   return { ok: false, message: (result.stderr ?? "").toString().trim() };
 }
 
-export function claudeCodeRemove(): void {
+export function claudeCodeRemove(name = DEFAULT_ENTRY): void {
   if (!claudeCodeAvailable()) return;
-  spawnSync(claudeCodeCommand(), ["mcp", "remove", "worktable", "--scope", "user"], {
+  spawnSync(claudeCodeCommand(), ["mcp", "remove", name, "--scope", "user"], {
     stdio: ["ignore", "pipe", "pipe"],
     env: spawnEnv(),
   });
 }
 
-function claudeCodeRemoveForReplace(): { ok: boolean; message?: string } {
+function claudeCodeRemoveForReplace(name: string): { ok: boolean; message?: string } {
   if (!claudeCodeAvailable()) {
     return { ok: false, message: "Claude Code CLI not found." };
   }
-  const result = spawnSync(claudeCodeCommand(), ["mcp", "remove", "worktable", "--scope", "user"], {
+  const result = spawnSync(claudeCodeCommand(), ["mcp", "remove", name, "--scope", "user"], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     env: spawnEnv(),
@@ -1010,12 +1105,12 @@ function claudeCodeRemoveForReplace(): { ok: boolean; message?: string } {
   return { ok: false, message: (result.stderr ?? "").toString().trim() };
 }
 
-function claudeCodeScopePreflight(): {
+function claudeCodeScopePreflight(name: string): {
   ok: boolean;
   shadowed: boolean;
   message?: string;
 } {
-  const result = spawnSync(claudeCodeCommand(), ["mcp", "get", "worktable"], {
+  const result = spawnSync(claudeCodeCommand(), ["mcp", "get", name], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     env: spawnEnv(),
@@ -1030,7 +1125,7 @@ function claudeCodeScopePreflight(): {
         ok: true,
         shadowed: true,
         message:
-          "Claude Code has a higher-priority local or project Worktable server. " +
+          `Claude Code has a higher-priority local or project ${name} server. ` +
           "Remove that scoped entry before configuring the user connection.",
       };
     }
@@ -1040,7 +1135,7 @@ function claudeCodeScopePreflight(): {
       message: "Could not determine the scope of Claude Code's existing Worktable server.",
     };
   }
-  if (/No MCP server named ["']?worktable/i.test(output)) {
+  if (new RegExp(`No MCP server named ["']?${name}(?![\\w-])`, "i").test(output)) {
     return { ok: true, shadowed: false };
   }
   return {
@@ -1085,6 +1180,8 @@ export interface PreflightOutcome {
   unchanged?: boolean;
   /** The entry is already exactly this; only the account's Worktable needs turning off. */
   keepEntry?: boolean;
+  /** The entry this Worktable takes in the client, settled when preflight had a target. */
+  entry?: string;
 }
 
 export interface RestoreOutcome {
@@ -1273,8 +1370,36 @@ function configSurface(id: ConnectorInstallableMcpClientId): ConfigSurface | nul
   }
 }
 
-function configuredUrl(surface: ConfigSurface): string | undefined {
-  return surface.kind === "codex" ? readCodexUrl(surface.path) : readJsonUrl(surface.path, surface.places!);
+/** Every server this client lists at the level Worktable writes: Worktable's and the person's own. */
+export function clientEntries(id: ConnectorInstallableMcpClientId): ClientEntry[] {
+  const surface = configSurface(id);
+  if (!surface) return [];
+  if (surface.kind === "codex") return codexEntries(surface.path);
+  return existsSync(surface.path) ? jsonEntries(readJsonObject(surface.path), surface.places!) : [];
+}
+
+/** The Worktable entries this client has. */
+export function worktableEntries(id: ConnectorInstallableMcpClientId): ClientEntry[] {
+  return clientEntries(id).filter((entry) => isWorktableEntry(entry.name));
+}
+
+/**
+ * The entry a Worktable takes in this client: the one already calling its
+ * address, else `worktable` while that is free, else one named after it that
+ * nothing else uses. It never takes another Worktable's.
+ */
+export function entryFor(id: ConnectorInstallableMcpClientId, target: ConnectTarget): string {
+  const entries = clientEntries(id);
+  const own = entries
+    .filter((entry) => isWorktableEntry(entry.name) && sameEndpoint(entry.url, target.endpoint))
+    .sort((left, right) => Number(right.name === DEFAULT_ENTRY) - Number(left.name === DEFAULT_ENTRY))[0];
+  if (own) return own.name;
+  const taken = new Set(entries.map((entry) => entry.name));
+  if (!taken.has(DEFAULT_ENTRY)) return DEFAULT_ENTRY;
+  const named = namedEntry(target.name);
+  if (named && !taken.has(named)) return named;
+  const base = named ?? DEFAULT_ENTRY;
+  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
 /** The entry the connector writes for a tokenless target. */
@@ -1310,15 +1435,15 @@ function tokenlessEntry(id: ConnectorInstallableMcpClientId, endpoint: string): 
   }
 }
 
-function storedEntry(surface: ConfigSurface): unknown {
+function storedEntry(surface: ConfigSurface, name: string): unknown {
   if (surface.kind === "codex") {
     try {
-      return codexWorktableConfig(readFileSync(surface.path, "utf8"));
+      return codexEntryConfig(readFileSync(surface.path, "utf8"), name);
     } catch {
       return undefined;
     }
   }
-  return jsonEntry(readJsonObject(surface.path), surface.places!);
+  return jsonEntry(readJsonObject(surface.path), surface.places!, name);
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -1337,12 +1462,13 @@ function sameValue(left: unknown, right: unknown): boolean {
 
 /**
  * Prove a connector mutation is viable and snapshot its rollback point before
- * the one-use pairing code is redeemed. Existing Worktable entries require an
- * explicit --replace so an automatic multi-client run cannot overwrite them.
+ * the one-use pairing code is redeemed. It also settles which entry this
+ * Worktable takes: `entry` when the caller knows it, else the one `entryFor`
+ * finds for the target, so a run never writes over another Worktable's.
  */
 export function preflightClient(
   id: ConnectorInstallableMcpClientId,
-  options: { replace: boolean; target?: ConnectTarget }
+  options: { replace: boolean; target?: ConnectTarget; entry?: string }
 ): PreflightOutcome {
   const surface = configSurface(id);
   if (!surface) {
@@ -1366,10 +1492,7 @@ export function preflightClient(
 
   try {
     ensureWritableTarget(surface.path);
-    let existing = false;
-    if (surface.kind === "codex" && existsSync(surface.path)) {
-      existing = hasCodexWorktable(surface.path);
-    } else if (surface.kind === "json" && existsSync(surface.path)) {
+    if (surface.kind === "json" && existsSync(surface.path)) {
       const root = readJsonObjectForMutation(surface.path);
       for (const keys of surface.places!) {
         let node: unknown = root;
@@ -1382,9 +1505,14 @@ export function preflightClient(
             );
           }
         }
-        if (node && hasOwn(node as Record<string, unknown>, "worktable")) existing = true;
       }
     }
+    const entry = options.entry ?? (options.target ? entryFor(id, options.target) : undefined);
+    const name = entry ?? DEFAULT_ENTRY;
+    const existing =
+      surface.kind === "codex"
+        ? hasCodexEntry(surface.path, name)
+        : clientEntries(id).some((listed) => listed.name === name);
 
     // Fails, leaving everything as it was, when Claude Code's settings can't be
     // edited. Codex's config is checked when its entry is written.
@@ -1394,7 +1522,7 @@ export function preflightClient(
     }
 
     if (id === "claude-code") {
-      const scoped = claudeCodeScopePreflight();
+      const scoped = claudeCodeScopePreflight(name);
       if (!scoped.ok) throw new Error(scoped.message);
       if (scoped.shadowed) {
         return {
@@ -1407,17 +1535,19 @@ export function preflightClient(
       }
     }
 
+    const settled = entry ? { entry } : {};
     // Running the same tokenless command again finds exactly the entry it
-    // writes: that is already done, not a conflict. --replace still rewrites.
+    // writes: that is already done. --replace still rewrites it.
     if (
       existing &&
+      entry &&
       !options.replace &&
       options.target &&
       !options.target.token &&
-      sameValue(storedEntry(surface), tokenlessEntry(id, options.target.endpoint))
+      sameValue(storedEntry(surface, entry), tokenlessEntry(id, options.target.endpoint))
     ) {
       if (accountWorktablesOn(id, options.target.endpoint).length === 0) {
-        return { id, ok: true, configPath: surface.path, existing: true, unchanged: true };
+        return { id, ok: true, configPath: surface.path, existing: true, unchanged: true, ...settled };
       }
       return {
         id,
@@ -1425,19 +1555,8 @@ export function preflightClient(
         configPath: surface.path,
         existing: true,
         keepEntry: true,
+        ...settled,
         snapshot: snapshotClientConfig(id, surface.path, otherPaths(id)),
-      };
-    }
-    const currentUrl = existing ? configuredUrl(surface) : undefined;
-    if (existing && !options.replace) {
-      return {
-        id,
-        ok: false,
-        configPath: surface.path,
-        existing: true,
-        message:
-          `${MCP_CLIENTS[id].label} already connects to ${currentUrl ? `Worktable at ${currentUrl}` : "a Worktable"}. ` +
-          "To connect it here instead, rerun this same command with --replace.",
       };
     }
     return {
@@ -1445,6 +1564,7 @@ export function preflightClient(
       ok: true,
       configPath: surface.path,
       existing,
+      ...settled,
       snapshot: snapshotClientConfig(id, surface.path, otherPaths(id)),
     };
   } catch (err) {
@@ -1528,6 +1648,8 @@ export interface InstallOutcome {
   restartHint?: string;
   /** The account's Worktable connections this install turned off in the client. */
   turnedOff?: string[];
+  /** The entry this Worktable has in the client. */
+  entry?: string;
 }
 
 /** Is this client present on THIS machine (weak signal: CLI or config file). */
@@ -1579,22 +1701,24 @@ export function detectClient(id: ConnectorInstallableMcpClientId): boolean {
 }
 
 /**
- * Write the worktable MCP entry for one connector-installable client.
+ * Write this Worktable's MCP entry for one connector-installable client: the
+ * `entry` preflight settled, or the one `entryFor` finds now.
  * Never throws: a failed write (unwritable path, parent-is-a-file, ...) is a
  * failed outcome, so the connector can report it and continue with the rest.
  */
 export function installClient(
   id: ConnectorInstallableMcpClientId,
   target: ConnectTarget,
-  options: { replace?: boolean; existing?: boolean; keepEntry?: boolean } = {}
+  options: { entry?: string; keepEntry?: boolean } = {}
 ): InstallOutcome {
   try {
+    const entry = options.entry ?? entryFor(id, target);
     const outcome = options.keepEntry
       ? { id, ok: true, configPath: configSurface(id)?.path ?? null }
-      : installClientUnsafe(id, target, options);
+      : installClientUnsafe(id, target, entry);
     if (!outcome.ok) return outcome;
     const turnedOff = turnOffAccountWorktable(id, target.endpoint);
-    return turnedOff.length > 0 ? { ...outcome, turnedOff } : outcome;
+    return { ...outcome, entry, ...(turnedOff.length > 0 ? { turnedOff } : {}) };
   } catch (err) {
     return {
       id,
@@ -1608,12 +1732,13 @@ export function installClient(
 function installClientUnsafe(
   id: ConnectorInstallableMcpClientId,
   target: ConnectTarget,
-  options: { replace?: boolean; existing?: boolean }
+  entry: string
 ): InstallOutcome {
   switch (id) {
     case "claude-code": {
-      if (options.replace && options.existing) {
-        const removed = claudeCodeRemoveForReplace();
+      // `claude mcp add` refuses a name it has, so this Worktable's own goes first.
+      if (clientEntries(id).some((listed) => listed.name === entry)) {
+        const removed = claudeCodeRemoveForReplace(entry);
         if (!removed.ok) {
           return {
             id,
@@ -1623,7 +1748,7 @@ function installClientUnsafe(
           };
         }
       }
-      const result = claudeCodeAdd(target.endpoint, target.token);
+      const result = claudeCodeAdd(target.endpoint, target.token, entry);
       return {
         id,
         ok: result.ok,
@@ -1632,7 +1757,7 @@ function installClientUnsafe(
       };
     }
     case "codex": {
-      writeCodexUrl(target.endpoint, target.token);
+      writeCodexUrl(target.endpoint, target.token, codexPath(), entry);
       return {
         id,
         ok: true,
@@ -1641,7 +1766,7 @@ function installClientUnsafe(
       };
     }
     case "cursor": {
-      setupJsonUrl(cursorPath(), JSON_CLIENT_ENTRY_PLACES.cursor, cursorEntry(target.endpoint, target.token));
+      setupJsonUrl(cursorPath(), JSON_CLIENT_ENTRY_PLACES.cursor, cursorEntry(target.endpoint, target.token), entry);
       return {
         id,
         ok: true,
@@ -1650,17 +1775,17 @@ function installClientUnsafe(
       };
     }
     case "opencode": {
-      setupJsonUrl(opencodePath(), JSON_CLIENT_ENTRY_PLACES.opencode, opencodeEntry(target.endpoint, target.token));
+      setupJsonUrl(opencodePath(), JSON_CLIENT_ENTRY_PLACES.opencode, opencodeEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: opencodePath(), restartHint: "Restart OpenCode to load Worktable." };
     }
     case "kilo": {
       const path = kiloPath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.kilo, opencodeEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.kilo, opencodeEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: "Run /reload in Kilo, or start a new session, to load Worktable." };
     }
     case "vscode": {
       const path = vscodePath() ?? defaultVscodePath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.vscode, vscodeEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.vscode, vscodeEntry(target.endpoint, target.token), entry);
       return {
         id,
         ok: true,
@@ -1670,22 +1795,22 @@ function installClientUnsafe(
     }
     case "copilot": {
       const path = copilotPath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.copilot, copilotEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.copilot, copilotEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: "Start a new Copilot CLI session to load Worktable." };
     }
     case "antigravity": {
       const path = antigravityPath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.antigravity, antigravityEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.antigravity, antigravityEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: "Start a new Antigravity conversation to load Worktable." };
     }
     case "devin": {
       const path = devinPath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.devin, devinEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.devin, devinEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: "Start a new Devin session to load Worktable." };
     }
     case "junie": {
       const path = juniePath();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.junie, junieEntry(target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES.junie, junieEntry(target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: "Start a new Junie session to load Worktable." };
     }
     case "zed":
@@ -1696,7 +1821,7 @@ function installClientUnsafe(
     case "amp":
     case "kiro": {
       const path = LISTED_PATHS[id]();
-      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES[id], listedEntry(id, target.endpoint, target.token));
+      setupJsonUrl(path, JSON_CLIENT_ENTRY_PLACES[id], listedEntry(id, target.endpoint, target.token), entry);
       return { id, ok: true, configPath: path, restartHint: LISTED_RESTART_HINTS[id] };
     }
   }
@@ -1704,21 +1829,21 @@ function installClientUnsafe(
 
 // ---- OAuth sign-in -------------------------------------------------------------
 
-/** The client's own command that signs it in to the `worktable` server. */
-function signInCommand(id: ConnectorInstallableMcpClientId): string[] | null {
+/** The client's own command that signs it in to this Worktable's entry. */
+function signInCommand(id: ConnectorInstallableMcpClientId, entry: string): string[] | null {
   switch (id) {
     case "claude-code":
-      return claudeCodeAvailable() ? [claudeCodeCommand(), "mcp", "login", "worktable"] : null;
+      return claudeCodeAvailable() ? [claudeCodeCommand(), "mcp", "login", entry] : null;
     case "codex":
-      return commandExists("codex") ? ["codex", "mcp", "login", "worktable"] : null;
+      return commandExists("codex") ? ["codex", "mcp", "login", entry] : null;
     case "opencode":
-      return commandExists("opencode") ? ["opencode", "mcp", "auth", "worktable"] : null;
+      return commandExists("opencode") ? ["opencode", "mcp", "auth", entry] : null;
     case "kilo":
-      return commandExists("kilo") ? ["kilo", "mcp", "auth", "worktable"] : null;
+      return commandExists("kilo") ? ["kilo", "mcp", "auth", entry] : null;
     case "devin":
-      return commandExists("devin") ? ["devin", "mcp", "login", "worktable"] : null;
+      return commandExists("devin") ? ["devin", "mcp", "login", entry] : null;
     case "pi":
-      return commandExists("pi") ? ["pi", "mcp", "login", "worktable"] : null;
+      return commandExists("pi") ? ["pi", "mcp", "login", entry] : null;
     case "droid":
       return commandExists("droid") ? ["droid", "mcp", "auth"] : null;
     case "zed":
@@ -1736,25 +1861,25 @@ function signInCommand(id: ConnectorInstallableMcpClientId): string[] | null {
 }
 
 /** How a person signs the client in themselves, when it can't happen here. */
-export function signInInstruction(id: ConnectorInstallableMcpClientId): string {
-  if (signsInInApp(id)) return IN_APP_SIGN_IN[id];
+export function signInInstruction(id: ConnectorInstallableMcpClientId, entry = DEFAULT_ENTRY): string {
+  if (signsInInApp(id)) return IN_APP_SIGN_IN[id].replace(/\bworktable\b/g, entry);
   switch (id) {
     case "claude-code":
-      return "Open Claude Code, type /mcp, choose worktable and sign in.";
+      return `Open Claude Code, type /mcp, choose ${entry} and sign in.`;
     case "codex":
       return commandExists("codex")
-        ? "Run: codex mcp login worktable"
-        : "Open Codex, then sign in to worktable from its MCP settings.";
+        ? `Run: codex mcp login ${entry}`
+        : `Open Codex, then sign in to ${entry} from its MCP settings.`;
     case "opencode":
-      return "Run: opencode mcp auth worktable";
+      return `Run: opencode mcp auth ${entry}`;
     case "kilo":
-      return "Run: kilo mcp auth worktable";
+      return `Run: kilo mcp auth ${entry}`;
     case "devin":
       return commandExists("devin")
-        ? "Run: devin mcp login worktable"
-        : "Open Devin, then sign in to worktable from its MCP settings.";
+        ? `Run: devin mcp login ${entry}`
+        : `Open Devin, then sign in to ${entry} from its MCP settings.`;
     case "pi":
-      return "Run: pi mcp login worktable";
+      return `Run: pi mcp login ${entry}`;
     case "droid":
       return "Run: droid mcp auth";
   }
@@ -1771,9 +1896,10 @@ export type SignInResult = "signed-in" | "failed" | "cancelled" | "no-terminal" 
  */
 export async function signInClient(
   id: ConnectorInstallableMcpClientId,
-  onStart: () => void = () => {}
+  onStart: () => void = () => {},
+  entry = DEFAULT_ENTRY
 ): Promise<SignInResult> {
-  const command = signInCommand(id);
+  const command = signInCommand(id, entry);
   if (!command) return "no-command";
   let tty: number;
   try {
@@ -1807,11 +1933,14 @@ export async function signInClient(
  * from its first MCP request, so this is what lets Worktable notice it
  * without the person opening the client first. False when it couldn't.
  */
-export async function connectClientOnce(id: ConnectorInstallableMcpClientId): Promise<boolean> {
+export async function connectClientOnce(
+  id: ConnectorInstallableMcpClientId,
+  entry = DEFAULT_ENTRY
+): Promise<boolean> {
   switch (id) {
     case "claude-code": {
       // `mcp get` health-checks the server, which connects with the new sign-in.
-      const result = spawnSync(claudeCodeCommand(), ["mcp", "get", "worktable"], {
+      const result = spawnSync(claudeCodeCommand(), ["mcp", "get", entry], {
         stdio: ["ignore", "pipe", "pipe"],
         encoding: "utf8",
         env: spawnEnv(),
@@ -1820,7 +1949,7 @@ export async function connectClientOnce(id: ConnectorInstallableMcpClientId): Pr
       return result.status === 0 && /Status:.*Connected/i.test(result.stdout ?? "");
     }
     case "codex":
-      return codexConnectOnce();
+      return codexConnectOnce(entry);
     case "cursor":
     case "opencode":
     case "kilo":
@@ -1841,7 +1970,7 @@ export async function connectClientOnce(id: ConnectorInstallableMcpClientId): Pr
 }
 
 /** Codex's app server starts its MCP servers to report their status. */
-function codexConnectOnce(): Promise<boolean> {
+function codexConnectOnce(entry: string): Promise<boolean> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -1877,7 +2006,7 @@ function codexConnectOnce(): Promise<boolean> {
         }
         if (message.id !== 1) continue;
         const servers = Array.isArray(message.result?.data) ? (message.result.data as Array<Record<string, unknown>>) : [];
-        const worktable = servers.find((server) => server["name"] === "worktable");
+        const worktable = servers.find((server) => server["name"] === entry);
         const tools = worktable?.["tools"];
         finish(Boolean(tools && typeof tools === "object" && Object.keys(tools).length > 0));
       }

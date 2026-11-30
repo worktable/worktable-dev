@@ -66,7 +66,10 @@ use tauri_plugin_shell::{
 use tauri_plugin_updater::UpdaterExt;
 #[cfg(all(target_os = "macos", not(feature = "staging")))]
 use updater::now_rfc3339;
-use updater::{now_epoch_seconds, versioned_dmg_url, DesktopUpdaterState, DesktopUpdaterStatus};
+use updater::{
+    now_epoch_seconds, versioned_dmg_url, CheckStart, CheckTicket, DesktopUpdaterState,
+    DesktopUpdaterStatus,
+};
 
 const TRUSTED_WEBVIEW_LABEL: &str = "trusted-shell";
 const WORKSPACE_WEBVIEW_LABEL: &str = "workspace";
@@ -1216,7 +1219,7 @@ struct WorkspaceUpdateStatus {
     can_restart: bool,
     /// Whether quitting also installs the ready update.
     installs_on_quit: bool,
-    /// What went wrong, while the state is `error`.
+    /// What went wrong, while the state is `error` or `recovery`.
     error: Option<String>,
     last_check: Option<updater::LastUpdateCheck>,
     /// The release channel Desktop follows: `stable` or `beta`.
@@ -1236,7 +1239,7 @@ fn desktop_workspace_update_status(
         schema_version: 1,
         can_restart: status.state == "ready",
         installs_on_quit: status.state == "ready" && updater_state.prepared_installs_on_quit()?,
-        error: (status.state == "error").then(|| status.message.clone()),
+        error: matches!(status.state, "error" | "recovery").then(|| status.message.clone()),
         current_version: status.current_version,
         state: status.state,
         available_version: status.available_version,
@@ -1248,31 +1251,46 @@ fn desktop_workspace_update_status(
     })
 }
 
+/// The check a page's request started or joined, so the page can tell its
+/// result from a later check's. None while an update is ready.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceCheckTicket {
+    check_id: Option<u64>,
+}
+
+const UPDATE_BUSY_MESSAGE: &str = "Wait for the current update to finish, then try again.";
+
 /// Follows the stable or beta channel from now on, then checks it.
 #[tauri::command]
-fn desktop_workspace_set_update_channel(
+async fn desktop_workspace_set_update_channel(
     webview: Webview,
     app: AppHandle,
     state: State<'_, DesktopHostState>,
     channel: String,
-) -> Result<(), String> {
+) -> Result<WorkspaceCheckTicket, String> {
     require_update_controls_surface(&webview, &state)?;
     let channel = release_channel::UpdateChannel::parse(&channel)
         .ok_or_else(|| format!("unknown release channel {channel:?}"))?;
-    change_update_channel(&app, channel)
+    let check_id = if change_update_channel(&app, channel)? {
+        start_check(app, true).await.check_id()
+    } else {
+        None
+    };
+    Ok(WorkspaceCheckTicket { check_id })
 }
 
 /// Switches the followed channel from Settings or the app menu. An update
-/// prepared for the previous channel is dropped, and the new one is checked
-/// right away in the background.
+/// prepared for the previous channel is dropped. Returns whether it changed,
+/// so the caller checks the new channel.
 fn change_update_channel(
     app: &AppHandle,
     channel: release_channel::UpdateChannel,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let changed = app.state::<DesktopUpdaterState>().set_channel(channel);
     sync_update_menu(app);
     if !changed? {
-        return Ok(());
+        return Ok(false);
     }
     #[cfg(all(target_os = "macos", not(feature = "staging")))]
     let _ = set_pending_native_update(&app.state::<PendingNativeUpdate>(), None);
@@ -1280,21 +1298,27 @@ fn change_update_channel(
         "[Worktable Desktop] following the {} channel",
         channel.as_str()
     );
-    start_in_app_update_check(app.clone());
-    Ok(())
+    Ok(true)
 }
 
-/// Starts a background check for the app's own update controls. It reports
-/// through the status above and never takes over the window.
+/// Starts or joins a check for the app's own update controls and says which.
+/// It reports through the status above and never takes over the window.
 #[tauri::command]
-fn desktop_workspace_check_for_updates(
+async fn desktop_workspace_check_for_updates(
     webview: Webview,
     app: AppHandle,
     state: State<'_, DesktopHostState>,
-) -> Result<(), String> {
+) -> Result<WorkspaceCheckTicket, String> {
     require_update_controls_surface(&webview, &state)?;
-    start_in_app_update_check(app);
-    Ok(())
+    let ticket = start_check(app.clone(), true).await;
+    if ticket == CheckTicket::Busy {
+        return Err(UPDATE_BUSY_MESSAGE.into());
+    }
+    // The page took Check for Updates…, so the menu shows no dialog.
+    answer_page_check_request(&app);
+    Ok(WorkspaceCheckTicket {
+        check_id: ticket.check_id(),
+    })
 }
 
 #[tauri::command]
@@ -1305,18 +1329,11 @@ async fn desktop_workspace_restart_to_update(
 ) -> Result<(), String> {
     require_update_controls_surface(&webview, &state)?;
     // A failed install records an error, which the page's update control
-    // shows with a retry. After a partial install, the next launch recovers.
+    // shows with a retry. A partial one shows the recovery screen.
     install_available_update(app).await
 }
 
 fn start_in_app_update_check(app: AppHandle) {
-    let ready = app
-        .state::<DesktopUpdaterState>()
-        .snapshot()
-        .is_ok_and(|status| status.state == "ready");
-    if ready {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
         // Someone asked for it, so it joins a check or download under way.
         if let Err(error) = run_updater_check(app, true).await {
@@ -1325,34 +1342,69 @@ fn start_in_app_update_check(app: AppHandle) {
     });
 }
 
+/// Starts a check, or joins the one running, and returns as soon as it is
+/// known which. The check itself carries on in the background.
+async fn start_check(app: AppHandle, manual: bool) -> CheckTicket {
+    let (report, ticket) = tokio::sync::oneshot::channel();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = run_check(app, manual, Some(report)).await {
+            eprintln!("[Worktable Desktop] update check failed: {error}");
+        }
+    });
+    // A check that failed before deciding started nothing.
+    ticket.await.unwrap_or(CheckTicket::Busy)
+}
+
+const DESKTOP_UPDATE_CHECK_EVENT: &str = "worktable:desktop-update-check";
+const DESKTOP_UPDATE_SHOW_EVENT: &str = "worktable:desktop-update-show";
+/// How long Check for Updates… waits for the page to take the request
+/// before answering in a native dialog instead.
+const PAGE_CHECK_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Check for Updates… waiting for the page to take it.
+#[derive(Default)]
+struct PageCheckRequest(Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+
+fn answer_page_check_request(app: &AppHandle) {
+    let pending = app
+        .state::<PageCheckRequest>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take());
+    if let Some(pending) = pending {
+        let _ = pending.send(());
+    }
+}
+
+/// Whether the page took the request in time. A page without a listener (an
+/// older Cloud web app, sign-in, onboarding) never answers.
+async fn page_took_request(answer: tokio::sync::oneshot::Receiver<()>, timeout: Duration) -> bool {
+    matches!(tokio::time::timeout(timeout, answer).await, Ok(Ok(())))
+}
+
 /// The page whose own update control can report Desktop updates: the active
 /// local or Worktable Cloud page, at its connection's origin.
 fn update_controls_page<R: Runtime>(app: &AppHandle<R>) -> Option<Webview<R>> {
     let workspace = app.get_webview(WORKSPACE_WEBVIEW_LABEL)?;
-    let (ready, provider, origin) = {
-        let status = app.state::<DesktopHostState>().status.lock().ok()?.clone();
-        (status.state == "ready", status.provider, status.origin)
-    };
-    if !ready || !update_controls_provider(provider) {
-        return None;
-    }
-    let expected_origin = origin?.parse::<tauri::Url>().ok()?;
-    let current_url = workspace.url().ok()?;
-    same_workspace_origin(&current_url, &expected_origin).then_some(workspace)
+    let url = workspace.url().ok();
+    let host = app.state::<DesktopHostState>();
+    let access = workspace_page_access(url.as_ref(), &*host.status.lock().ok()?);
+    (access == WorkspacePageAccess::Allowed).then_some(workspace)
 }
 
-/// Opens the page's update control. Returns false when no page can show it
-/// or the recovery screen covers the window.
-fn open_update_control<R: Runtime>(app: &AppHandle<R>) -> bool {
+/// Sends `event` to the page's update control and brings the window
+/// forward. Returns false when no page can show it or the recovery screen
+/// covers the window.
+fn dispatch_to_update_control<R: Runtime>(app: &AppHandle<R>, event: &str) -> bool {
     if updater_surface_active(app) {
         return false;
     }
     let Some(workspace) = update_controls_page(app) else {
         return false;
     };
-    // The web app listens for this event to open its update control.
     if workspace
-        .eval("window.dispatchEvent(new CustomEvent(\"worktable:desktop-update-check\"))")
+        .eval(format!("window.dispatchEvent(new CustomEvent({event:?}))"))
         .is_err()
     {
         return false;
@@ -1360,6 +1412,25 @@ fn open_update_control<R: Runtime>(app: &AppHandle<R>) -> bool {
     let _ = show_main_window(app);
     let _ = workspace.set_focus();
     true
+}
+
+/// Asks the page's update control to check and show it. The page starts
+/// the check itself, which answers the request; false when it did not.
+async fn request_page_update_check(app: &AppHandle) -> bool {
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let request = app.state::<PageCheckRequest>();
+    match request.0.lock() {
+        Ok(mut pending) => *pending = Some(answer),
+        Err(_) => return false,
+    }
+    let took = dispatch_to_update_control(app, DESKTOP_UPDATE_CHECK_EVENT)
+        && page_took_request(answered, PAGE_CHECK_ANSWER_TIMEOUT).await;
+    if !took {
+        if let Ok(mut pending) = request.0.lock() {
+            pending.take();
+        }
+    }
+    took
 }
 
 /// Check for Updates… answers where the person is: the page's update
@@ -1372,55 +1443,81 @@ async fn check_for_updates_from_menu(app: AppHandle) {
         }
         return;
     }
-    if open_update_control(&app) {
-        start_in_app_update_check(app);
+    if request_page_update_check(&app).await {
         return;
     }
     check_for_updates_with_dialogs(app).await;
 }
 
+/// One native-dialog check at a time: repeated requests share its dialog.
+static DIALOG_CHECK_RUNNING: AtomicBool = AtomicBool::new(false);
+
+struct DialogCheckGuard;
+
+impl Drop for DialogCheckGuard {
+    fn drop(&mut self) {
+        DIALOG_CHECK_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// A check reported in small native dialogs: up to date, what failed, or
 /// the update ready to restart.
 async fn check_for_updates_with_dialogs(app: AppHandle) {
+    if DIALOG_CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _running = DialogCheckGuard;
     let updater_state = app.state::<DesktopUpdaterState>();
-    let ready =
-        |state: &DesktopUpdaterState| state.snapshot().is_ok_and(|status| status.state == "ready");
-    if !ready(&updater_state) {
-        let before = updater_state.last_check().ok().flatten();
-        if let Err(error) = run_updater_check(app.clone(), true).await {
-            eprintln!("[Worktable Desktop] manual update check failed: {error}");
-        }
-        // A check or download this one joined reports when it finishes.
-        while updater_state.operation_running() {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        if !ready(&updater_state) {
-            let after = updater_state.last_check().ok().flatten();
-            let (title, message) = match after.filter(|check| Some(check) != before.as_ref()) {
-                Some(check) if check.outcome == "current" => (
-                    "You’re up to date".to_string(),
-                    format!(
-                        "Worktable {} is the latest version.",
-                        app.package_info().version
-                    ),
-                ),
-                Some(check) => (
-                    "Couldn’t update Worktable".to_string(),
-                    check
-                        .message
-                        .unwrap_or_else(|| UPDATE_CHECK_FAILED_MESSAGE.to_string()),
-                ),
-                None => (
-                    "Couldn’t update Worktable".to_string(),
-                    UPDATE_CHECK_FAILED_MESSAGE.to_string(),
-                ),
-            };
+    let mut ticket = start_check(app.clone(), true).await;
+    if ticket == CheckTicket::Busy {
+        // An install or a channel change holds the updater; check after it.
+        updater_state.operation_finished().await;
+        ticket = start_check(app.clone(), true).await;
+    }
+    if let Some(id) = ticket.check_id() {
+        updater_state.operation_finished().await;
+        let Ok(status) = updater_state.snapshot() else {
+            return;
+        };
+        if status.state != "ready" {
+            let check = updater_state.last_check().ok().flatten();
+            let (title, message) =
+                check_dialog_message(id, check.as_ref(), &app.package_info().version);
             let _ = show_main_window(&app);
-            update_dialog(&app, &title, &message).show(|_| {});
+            update_dialog(&app, title, &message).show(|_| {});
             return;
         }
+    } else if ticket == CheckTicket::Busy {
+        let _ = show_main_window(&app);
+        update_dialog(&app, UPDATE_FAILED_TITLE, UPDATE_BUSY_MESSAGE).show(|_| {});
+        return;
     }
     offer_restart_to_update(&app);
+}
+
+const UPDATE_FAILED_TITLE: &str = "Could not update Worktable";
+
+/// What a finished check `id` says in a dialog. Only that check's own
+/// result counts; anything else gets a neutral retry.
+fn check_dialog_message(
+    id: u64,
+    check: Option<&updater::LastUpdateCheck>,
+    version: &semver::Version,
+) -> (&'static str, String) {
+    match check.filter(|check| check.id == id) {
+        Some(check) if check.outcome == "current" => (
+            "You’re up to date",
+            format!("Worktable {version} is the latest version."),
+        ),
+        Some(check) if check.outcome == "failed" => (
+            UPDATE_FAILED_TITLE,
+            check
+                .message
+                .clone()
+                .unwrap_or_else(|| UPDATE_CHECK_FAILED_MESSAGE.to_string()),
+        ),
+        _ => (UPDATE_FAILED_TITLE, "Try again in a moment.".to_string()),
+    }
 }
 
 const UPDATE_CHECK_FAILED_MESSAGE: &str =
@@ -1476,11 +1573,15 @@ async fn restart_to_update(app: AppHandle) {
     let Ok(status) = app.state::<DesktopUpdaterState>().snapshot() else {
         return;
     };
-    if status.state != "error" || updater_surface_active(&app) || open_update_control(&app) {
+    // The recovery screen, or the page's update control, shows the failure.
+    if status.state != "error"
+        || updater_surface_active(&app)
+        || dispatch_to_update_control(&app, DESKTOP_UPDATE_SHOW_EVENT)
+    {
         return;
     }
     let _ = show_main_window(&app);
-    update_dialog(&app, "Couldn’t update Worktable", &status.message).show(|_| {});
+    update_dialog(&app, UPDATE_FAILED_TITLE, &status.message).show(|_| {});
 }
 
 #[tauri::command]
@@ -3470,31 +3571,78 @@ fn desktop_workspace_open_external(
     Ok(())
 }
 
-/// Pages whose own update control may run Desktop updates.
-fn update_controls_provider(provider: Option<&str>) -> bool {
-    matches!(provider, Some("local") | Some("cloud"))
+/// What the workspace page at a URL may do with this Mac's own controls
+/// (Desktop updates, the Worktable menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkspacePageAccess {
+    /// The active local or Worktable Cloud page, at its connection's origin.
+    Allowed,
+    /// The connection isn't ready yet; a page that asked early may ask again.
+    NotReady,
+    /// Not the active connection's origin.
+    OtherOrigin,
+    /// A self-hosted page: someone else's server.
+    OtherProvider,
+}
+
+/// Decides from one reading of the connection status, so its state, origin
+/// and provider always describe the same connection.
+fn workspace_page_access(
+    page_url: Option<&tauri::Url>,
+    status: &DesktopBootstrapStatus,
+) -> WorkspacePageAccess {
+    let expected_origin = status
+        .origin
+        .as_deref()
+        .and_then(|origin| origin.parse::<tauri::Url>().ok());
+    let Some(expected_origin) = expected_origin.filter(|_| status.state == "ready") else {
+        return WorkspacePageAccess::NotReady;
+    };
+    if !page_url.is_some_and(|url| same_workspace_origin(url, &expected_origin)) {
+        return WorkspacePageAccess::OtherOrigin;
+    }
+    if matches!(status.provider, Some("local") | Some("cloud")) {
+        WorkspacePageAccess::Allowed
+    } else {
+        WorkspacePageAccess::OtherProvider
+    }
+}
+
+fn workspace_page_access_for(
+    webview: &Webview,
+    state: &DesktopHostState,
+) -> Result<WorkspacePageAccess, String> {
+    if webview.label() != WORKSPACE_WEBVIEW_LABEL {
+        return Ok(WorkspacePageAccess::OtherOrigin);
+    }
+    let url = webview.url().ok();
+    let status = state
+        .status
+        .lock()
+        .map_err(|_| "desktop status lock is poisoned".to_string())?;
+    Ok(workspace_page_access(url.as_ref(), &status))
 }
 
 /// Desktop updates run from the active local page or a Worktable Cloud page.
 /// A self-hosted page is someone else's code, so it can't change the release
 /// channel or restart the app; native dialogs report its updates instead.
-/// Errors name the update commands, which the web app reads as unavailable.
+/// Refusals name the update commands, which the web app reads as
+/// unavailable; a page that asked before its connection was ready may retry.
 fn require_update_controls_surface(
     webview: &Webview,
     state: &DesktopHostState,
 ) -> Result<(), String> {
-    require_active_workspace_surface(webview, state).map_err(|_| {
-        "native update command requires the active Desktop workspace and origin".to_string()
-    })?;
-    let provider = state
-        .status
-        .lock()
-        .map_err(|_| "desktop status lock is poisoned".to_string())?
-        .provider;
-    if update_controls_provider(provider) {
-        Ok(())
-    } else {
-        Err("native update command needs a local or Worktable Cloud page".into())
+    match workspace_page_access_for(webview, state)? {
+        WorkspacePageAccess::Allowed => Ok(()),
+        WorkspacePageAccess::NotReady => {
+            Err("Desktop updates are not available on this page yet".into())
+        }
+        WorkspacePageAccess::OtherOrigin => {
+            Err("native update command requires the active Desktop workspace and origin".into())
+        }
+        WorkspacePageAccess::OtherProvider => {
+            Err("native update command needs a local or Worktable Cloud page".into())
+        }
     }
 }
 
@@ -3505,16 +3653,14 @@ fn require_worktable_menu_surface(
     webview: &Webview,
     state: &DesktopHostState,
 ) -> Result<(), String> {
-    require_active_workspace_surface(webview, state)?;
-    let provider = state
-        .status
-        .lock()
-        .map_err(|_| "desktop status lock is poisoned".to_string())?
-        .provider;
-    if matches!(provider, Some("local") | Some("cloud")) {
-        Ok(())
-    } else {
-        Err("the Worktable menu needs a local or Worktable Cloud page".into())
+    match workspace_page_access_for(webview, state)? {
+        WorkspacePageAccess::Allowed => Ok(()),
+        WorkspacePageAccess::OtherProvider => {
+            Err("the Worktable menu needs a local or Worktable Cloud page".into())
+        }
+        WorkspacePageAccess::NotReady | WorkspacePageAccess::OtherOrigin => {
+            Err("native workspace command requires the active Desktop workspace and origin".into())
+        }
     }
 }
 
@@ -6795,16 +6941,30 @@ fn restore_workspace_surface<R: Runtime>(app: &AppHandle<R>) -> Result<(), Strin
 }
 
 async fn run_updater_check(app: AppHandle, manual: bool) -> Result<(), String> {
+    run_check(app, manual, None).await
+}
+
+/// Runs a check, after telling `report` whether it started one, joined the
+/// one running, found an update ready, or found the updater busy.
+async fn run_check(
+    app: AppHandle,
+    manual: bool,
+    report: Option<tokio::sync::oneshot::Sender<CheckTicket>>,
+) -> Result<(), String> {
     let updater_state = app.state::<DesktopUpdaterState>();
-    // An update waiting for restart needs no check.
-    if updater_state.snapshot()?.state == "ready" {
-        return Ok(());
-    }
     // Resolve the only fallible bookkeeping input before entering the
     // operation state. Every later early return records a terminal status.
     let checked_at = now_epoch_seconds()?;
+    let start = updater_state.begin_check_operation(manual)?;
+    if let Some(report) = report {
+        let _ = report.send(start.ticket());
+    }
     // A check someone asked for joins one under way, which reports for both.
-    let Some(_operation) = updater_state.begin_check_operation(manual)? else {
+    let CheckStart::Started {
+        operation: _operation,
+        ..
+    } = start
+    else {
         return Ok(());
     };
 
@@ -6894,6 +7054,8 @@ async fn run_updater_check(app: AppHandle, manual: bool) -> Result<(), String> {
                 Ok(None)
             }
         }?;
+        // Check for Updates… reads Downloading Update… while it downloads.
+        sync_update_menu(&app);
         if let Some(update) = to_download {
             prepare_update(&app, update).await;
         }
@@ -6939,6 +7101,7 @@ async fn simulate_update_check(
                 None,
                 checked_at,
             )?;
+            sync_update_menu(app);
             let total = 96_000_000;
             for _ in 0..24 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
@@ -7134,14 +7297,18 @@ fn install_prepared_update_on_exit<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(any(not(target_os = "macos"), feature = "staging"))]
 fn install_prepared_update_on_exit<R: Runtime>(_app: &AppHandle<R>) {}
 
-/// Enables Restart to Update while an update is ready, and ticks Beta Updates
-/// for the followed channel.
+/// Enables Restart to Update while an update is ready, shows a download
+/// in place of Check for Updates…, and ticks Beta Updates for the followed
+/// channel.
 #[cfg_attr(any(not(target_os = "macos"), feature = "staging"), allow(dead_code))]
 fn sync_update_menu<R: Runtime>(app: &AppHandle<R>) {
-    let ready = app
+    let state = app
         .state::<DesktopUpdaterState>()
         .snapshot()
-        .is_ok_and(|status| status.state == "ready");
+        .map(|status| status.state)
+        .unwrap_or("idle");
+    let ready = state == "ready";
+    let downloading = state == "downloading";
     let submenus = app
         .menu()
         .and_then(|menu| menu.items().ok())
@@ -7155,6 +7322,18 @@ fn sync_update_menu<R: Runtime>(app: &AppHandle<R>) {
         .and_then(|item| item.as_menuitem().cloned());
     if let Some(restart) = restart {
         let _ = restart.set_enabled(ready);
+    }
+    let check = submenus
+        .iter()
+        .find_map(|submenu| submenu.get(CHECK_UPDATES_MENU_ID))
+        .and_then(|item| item.as_menuitem().cloned());
+    if let Some(check) = check {
+        let _ = check.set_text(if downloading {
+            "Downloading Update…"
+        } else {
+            "Check for Updates…"
+        });
+        let _ = check.set_enabled(!downloading);
     }
     let beta = submenus
         .iter()
@@ -7204,7 +7383,7 @@ async fn install_available_update(app: AppHandle) -> Result<(), String> {
                 prepared.version
             );
             updater_state.record_install_failure(
-                "Couldn’t confirm this update is still available. Check for updates again.".into(),
+                "Could not confirm this update is still available. Check for updates again.".into(),
             )?;
             sync_update_menu(&app);
             return Ok(());
@@ -7243,9 +7422,15 @@ async fn install_available_update(app: AppHandle) -> Result<(), String> {
         }
         if let Err(error) = update.install(bytes) {
             eprintln!("[Worktable Desktop] update installation failed: {error}");
-            updater_state
-                .record_install_failure("Could not install the update. Try again.".into())?;
+            // The recovery marker is written, so part of the app may already
+            // be replaced: the recovery screen offers the signed disk image.
+            let partial = updater_state.record_partial_install_failure(
+                "Could not install the update. Try again.".into(),
+            )?;
             sync_update_menu(&app);
+            if partial {
+                show_updater_surface(&app)?;
+            }
             return Ok(());
         }
 
@@ -8633,8 +8818,12 @@ fn handle_desktop_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
                     return;
                 }
             };
-            if let Err(error) = change_update_channel(app, channel) {
-                eprintln!("[Worktable Desktop] could not change the update channel: {error}");
+            match change_update_channel(app, channel) {
+                Ok(true) => start_in_app_update_check(app.clone()),
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("[Worktable Desktop] could not change the update channel: {error}");
+                }
             }
         }
         CHECK_UPDATES_MENU_ID => {
@@ -8674,6 +8863,7 @@ fn main() {
         )
         .manage(DesktopHostState::default())
         .manage(DesktopUpdaterState::default())
+        .manage(PageCheckRequest::default())
         .menu(build_desktop_menu)
         .on_menu_event(handle_desktop_menu_event)
         .invoke_handler(tauri::generate_handler![
@@ -8927,6 +9117,95 @@ mod tests {
             &"http://127.0.0.1:17481".parse().unwrap(),
             &expected
         ));
+    }
+
+    #[test]
+    fn update_controls_belong_to_the_active_local_or_cloud_page() {
+        let connection = |state, provider, origin: &str| {
+            let mut status = DesktopBootstrapStatus::base(state, "");
+            status.provider = Some(provider);
+            status.origin = Some(origin.to_string());
+            status
+        };
+        let page = |url: &str| url.parse::<tauri::Url>().ok();
+        let local = connection("ready", "local", "http://127.0.0.1:17480");
+        let cloud = connection("ready", "cloud", "https://app.worktable.cloud");
+        let self_hosted = connection("ready", "selfHosted", "https://worktable.example.com");
+
+        assert_eq!(
+            workspace_page_access(page("http://127.0.0.1:17480/home").as_ref(), &local),
+            WorkspacePageAccess::Allowed
+        );
+        assert_eq!(
+            workspace_page_access(page("https://app.worktable.cloud/w/1").as_ref(), &cloud),
+            WorkspacePageAccess::Allowed
+        );
+        // Someone else's server, even as the active connection.
+        assert_eq!(
+            workspace_page_access(
+                page("https://worktable.example.com/").as_ref(),
+                &self_hosted
+            ),
+            WorkspacePageAccess::OtherProvider
+        );
+        // A page that isn't the active connection's origin.
+        assert_eq!(
+            workspace_page_access(page("https://worktable.example.com/").as_ref(), &cloud),
+            WorkspacePageAccess::OtherOrigin
+        );
+        assert_eq!(
+            workspace_page_access(None, &local),
+            WorkspacePageAccess::OtherOrigin
+        );
+        // Before the connection is ready the page may ask again later.
+        assert_eq!(
+            workspace_page_access(
+                page("https://app.worktable.cloud/").as_ref(),
+                &connection("connecting", "cloud", "https://app.worktable.cloud")
+            ),
+            WorkspacePageAccess::NotReady
+        );
+    }
+
+    #[test]
+    fn check_for_updates_falls_back_when_the_page_does_not_answer() {
+        tauri::async_runtime::block_on(async {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            answer.send(()).unwrap();
+            assert!(page_took_request(answered, Duration::from_millis(50)).await);
+
+            // No listener: nothing answers before the timeout.
+            let (_answer, answered) = tokio::sync::oneshot::channel::<()>();
+            assert!(!page_took_request(answered, Duration::from_millis(20)).await);
+
+            // A newer request replaced this one.
+            let (answer, answered) = tokio::sync::oneshot::channel::<()>();
+            drop(answer);
+            assert!(!page_took_request(answered, Duration::from_millis(50)).await);
+        });
+    }
+
+    #[test]
+    fn a_dialog_reports_only_its_own_check() {
+        let version = semver::Version::new(0, 1, 52);
+        let check = |id, outcome, message: Option<&str>| updater::LastUpdateCheck {
+            id,
+            checked_at: 1_791_605_530,
+            outcome,
+            message: message.map(str::to_string),
+        };
+        assert_eq!(
+            check_dialog_message(7, Some(&check(7, "current", None)), &version).0,
+            "You’re up to date"
+        );
+        assert_eq!(
+            check_dialog_message(7, Some(&check(7, "failed", Some("Offline"))), &version),
+            (UPDATE_FAILED_TITLE, "Offline".to_string())
+        );
+        // Another check's result, even from the same second, never answers it.
+        let (title, message) = check_dialog_message(7, Some(&check(8, "current", None)), &version);
+        assert_eq!(title, UPDATE_FAILED_TITLE);
+        assert!(!message.contains("connection"));
     }
 
     #[test]

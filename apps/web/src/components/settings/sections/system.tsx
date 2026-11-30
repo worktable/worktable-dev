@@ -106,7 +106,7 @@ export function SystemSection() {
             alert
           >
             <span className="text-destructive">
-              Couldn’t get the update status.
+              Could not get the update status.
             </span>
           </StatusRow>
           <div className="flex flex-wrap gap-2">
@@ -334,16 +334,22 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: DESKTOP_UPDATE_QUERY_KEY })
   const check = useMutation({
-    mutationFn: () => {
-      noteDesktopCheckRequested()
-      return checkDesktopUpdates()
-    },
+    mutationFn: async () =>
+      noteDesktopCheckRequested(await checkDesktopUpdates()),
     onSettled: refresh,
   })
   const restart = useMutation({
     mutationFn: restartDesktopToUpdate,
     onSettled: refresh,
   })
+  // An action's error describes the state it failed in, not a later one.
+  const statusKey = `${status.state}:${status.lastCheck?.id ?? ""}`
+  const { reset: resetCheck } = check
+  const { reset: resetRestart } = restart
+  useEffect(() => {
+    resetCheck()
+    resetRestart()
+  }, [statusKey, resetCheck, resetRestart])
   const version = status.availableVersion
   const working =
     status.state === "checking" ||
@@ -392,14 +398,14 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
         Checking for updates…
       </StatusRow>
     )
-  } else if (status.state === "error") {
+  } else if (status.state === "error" || status.state === "recovery") {
     body = (
       <StatusRow
         icon={<TriangleAlert className="size-4 text-destructive" />}
         alert
       >
         <span className="text-destructive">
-          {status.error ?? "Couldn’t install the update."}
+          {status.error ?? "Could not install the update."}
         </span>
       </StatusRow>
     )
@@ -410,7 +416,7 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
         alert
       >
         <span className="text-destructive">
-          {lastCheck.message ?? "Couldn’t check for updates."}
+          {lastCheck.message ?? "Could not check for updates."}
         </span>
       </StatusRow>
     )
@@ -481,16 +487,14 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
 function DesktopChannelGroup({ channel }: { channel: DesktopUpdateChannel }) {
   const queryClient = useQueryClient()
   const change = useMutation({
-    mutationFn: (next: DesktopUpdateChannel) => {
-      // Desktop checks the new channel straight away.
-      noteDesktopCheckRequested()
-      return setDesktopUpdateChannel(next)
-    },
+    // Desktop checks the new channel straight away.
+    mutationFn: async (next: DesktopUpdateChannel) =>
+      noteDesktopCheckRequested(await setDesktopUpdateChannel(next)),
     onError: (error) =>
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "Couldn’t change the update channel."
+          : "Could not change the update channel."
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: DESKTOP_UPDATE_QUERY_KEY }),

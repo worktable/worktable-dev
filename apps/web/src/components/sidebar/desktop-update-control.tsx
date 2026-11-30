@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type RefObject } from "react"
+import { useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUpRight,
@@ -20,11 +20,12 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
+  closeDesktopUpdatePopover,
   describeDesktopUpdate,
   noteDesktopCheckRequested,
   setDesktopUpdatePopoverOpen,
   useDesktopUpdate,
-  useDesktopUpdatePopoverOpen,
+  useDesktopUpdateRequest,
   type DesktopUpdateView,
 } from "@/hooks/use-desktop-update"
 import { shortReleaseNotes } from "@/lib/desktop-release-notes"
@@ -41,8 +42,9 @@ import {
  */
 export function DesktopUpdateControl() {
   const status = useDesktopUpdate().data
-  const open = useDesktopUpdatePopoverOpen()
-  const view = describeDesktopUpdate(status, open)
+  const request = useDesktopUpdateRequest()
+  const open = request.open
+  const view = describeDesktopUpdate(status, request)
   // Opening lands on the popover's one action, not the link before it.
   const actionRef = useRef<HTMLButtonElement>(null)
   const queryClient = useQueryClient()
@@ -52,10 +54,8 @@ export function DesktopUpdateControl() {
       exact: true,
     })
   const retry = useMutation({
-    mutationFn: () => {
-      noteDesktopCheckRequested()
-      return checkDesktopUpdates()
-    },
+    mutationFn: async () =>
+      noteDesktopCheckRequested(await checkDesktopUpdates()),
     onSettled: refresh,
   })
   const restart = useMutation({
@@ -63,7 +63,21 @@ export function DesktopUpdateControl() {
     onSettled: refresh,
   })
 
-  if (view.kind === "hidden") return null
+  // Nothing left to show: close, so a later download doesn't open it unasked.
+  const hidden = view.kind === "hidden"
+  useEffect(() => {
+    if (hidden && open) closeDesktopUpdatePopover(status)
+  }, [hidden, open, status])
+  // An action's error describes the state it failed in, not a later one.
+  const statusKey = `${status?.state}:${status?.lastCheck?.id ?? ""}`
+  const { reset: resetRetry } = retry
+  const { reset: resetRestart } = restart
+  useEffect(() => {
+    resetRetry()
+    resetRestart()
+  }, [statusKey, resetRetry, resetRestart])
+
+  if (hidden) return null
   const shown: DesktopUpdateView =
     restart.isPending && view.kind === "ready"
       ? { kind: "installing", version: view.version }
@@ -74,7 +88,12 @@ export function DesktopUpdateControl() {
     null
 
   return (
-    <Popover open={open} onOpenChange={setDesktopUpdatePopoverOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) =>
+        next ? setDesktopUpdatePopoverOpen(true) : closeDesktopUpdatePopover(status)
+      }
+    >
       <PopoverTrigger
         render={
           <button
@@ -126,7 +145,7 @@ function controlLabel(view: DesktopUpdateView): string {
     case "installing":
       return "Installing update…"
     case "failed":
-      return "Couldn’t update"
+      return "Could not update"
     case "hidden":
       return ""
   }
@@ -265,21 +284,23 @@ function PopoverBody({
       return (
         <>
           <Header
-            title="Couldn’t update Worktable"
+            title="Could not update Worktable"
             detail={actionError ?? view.message ?? "Try again in a moment."}
           />
-          <Button
-            ref={actionRef}
-            type="button"
-            variant="outline"
-            size="sm"
-            className="self-start"
-            onClick={onRetry}
-            disabled={retrying}
-          >
-            <RefreshCw className={cn("size-4", retrying && "animate-spin")} />
-            Retry
-          </Button>
+          {view.canRetry ? (
+            <Button
+              ref={actionRef}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={onRetry}
+              disabled={retrying}
+            >
+              <RefreshCw className={cn("size-4", retrying && "animate-spin")} />
+              Retry
+            </Button>
+          ) : null}
         </>
       )
     case "hidden":

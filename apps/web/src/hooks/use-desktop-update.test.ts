@@ -2,12 +2,17 @@ import { describe, expect, it } from "bun:test"
 import {
   awaitingRequestedCheck,
   describeDesktopUpdate,
+  type DesktopUpdateRequest,
 } from "./use-desktop-update"
 import type { DesktopUpdateStatus } from "@/lib/desktop-updates"
 
 const requestedAt = 1_791_605_530_400
+const now = requestedAt + 5_000
 
-function checkedAt(seconds: number): DesktopUpdateStatus {
+function afterCheck(
+  id: number,
+  outcome: "current" | "failed" = "current"
+): DesktopUpdateStatus {
   return {
     currentVersion: "0.1.21",
     state: "idle",
@@ -18,106 +23,113 @@ function checkedAt(seconds: number): DesktopUpdateStatus {
     canRestart: false,
     installsOnQuit: false,
     error: null,
-    lastCheck: { checkedAt: seconds, outcome: "current", message: null },
+    lastCheck: {
+      id,
+      // Every check here lands in the same second: ids, not times, tell
+      // them apart.
+      checkedAt: 1_791_605_530,
+      outcome,
+      message: outcome === "failed" ? "Offline" : null,
+    },
     channel: "stable",
   }
 }
 
-describe("requested Desktop update checks", () => {
-  it("keeps polling quickly until the requested check is recorded", () => {
-    const now = requestedAt + 2_000
-    expect(awaitingRequestedCheck(null, now, requestedAt)).toBe(true)
-    expect(
-      awaitingRequestedCheck(checkedAt(1_791_605_400), now, requestedAt)
-    ).toBe(true)
-    // Desktop's whole-second timestamp for a check started in the same second.
-    expect(
-      awaitingRequestedCheck(checkedAt(1_791_605_530), now, requestedAt)
-    ).toBe(false)
-  })
-
-  it("stops waiting when nothing was requested or the window passed", () => {
-    expect(awaitingRequestedCheck(null, requestedAt, 0)).toBe(false)
-    expect(
-      awaitingRequestedCheck(null, requestedAt + 30_001, requestedAt)
-    ).toBe(false)
-  })
-})
+function asked(checkId: number | null, open = true): DesktopUpdateRequest {
+  return { open, checkId, requestedAt }
+}
 
 describe("the sidebar's Desktop update control", () => {
-  const now = requestedAt + 5_000
-  const failed = (seconds: number): DesktopUpdateStatus => ({
-    ...checkedAt(seconds),
-    lastCheck: { checkedAt: seconds, outcome: "failed", message: "Offline" },
+  it("waits for the check it asked for, which a joined check answers", () => {
+    // Requested check 7 (started or joined) while check 6's result shows.
+    expect(awaitingRequestedCheck(afterCheck(6), asked(7), now)).toBe(true)
+    expect(describeDesktopUpdate(afterCheck(6), asked(7), now)).toEqual({
+      kind: "checking",
+    })
+    expect(awaitingRequestedCheck(afterCheck(7), asked(7), now)).toBe(false)
+    expect(describeDesktopUpdate(afterCheck(7), asked(7), now)).toEqual({
+      kind: "current",
+      version: "0.1.21",
+    })
+    // A lost result stops counting after a while.
+    expect(
+      awaitingRequestedCheck(afterCheck(6), asked(7), requestedAt + 30_001)
+    ).toBe(false)
   })
 
-  it("stays hidden for checks nobody asked for", () => {
-    expect(describeDesktopUpdate(failed(1_791_605_400), false, 0, now)).toEqual(
-      { kind: "hidden" }
-    )
+  it("keeps automatic checks silent, even right after a requested one", () => {
+    expect(
+      describeDesktopUpdate(afterCheck(8, "failed"), asked(null, false), now)
+    ).toEqual({ kind: "hidden" })
+    // Check 8 ran on its own after requested check 7.
+    expect(
+      describeDesktopUpdate(afterCheck(8, "failed"), asked(7, false), now)
+    ).toEqual({ kind: "hidden" })
+    expect(
+      describeDesktopUpdate(afterCheck(7, "failed"), asked(7, false), now)
+    ).toEqual({ kind: "failed", message: "Offline", canRetry: true })
     expect(
       describeDesktopUpdate(
-        { ...checkedAt(1_791_605_400), state: "checking" },
-        false,
-        0,
+        { ...afterCheck(6), state: "checking" },
+        asked(null, false),
         now
       )
     ).toEqual({ kind: "hidden" })
   })
 
-  it("reports a requested check: progress and up to date while open, failure until the next check", () => {
-    expect(
-      describeDesktopUpdate(checkedAt(1_791_605_400), true, requestedAt, now)
-    ).toEqual({ kind: "checking" })
-    expect(
-      describeDesktopUpdate(checkedAt(1_791_605_531), true, requestedAt, now)
-    ).toEqual({ kind: "current", version: "0.1.21" })
-    expect(
-      describeDesktopUpdate(checkedAt(1_791_605_531), false, requestedAt, now)
-    ).toEqual({ kind: "hidden" })
-    expect(
-      describeDesktopUpdate(failed(1_791_605_531), false, requestedAt, now)
-    ).toEqual({ kind: "failed", message: "Offline" })
-  })
-
-  it("shows downloads, a ready update and a failed install whenever they happen", () => {
-    const update = { ...checkedAt(1_791_605_400), availableVersion: "0.1.22" }
+  it("shows downloads, a ready update and failed installs whenever they happen", () => {
+    const update = { ...afterCheck(6), availableVersion: "0.1.22" }
+    const quiet = asked(null, false)
     expect(
       describeDesktopUpdate(
-        {
-          ...update,
-          state: "downloading",
-          downloadedBytes: 40,
-          totalBytes: 160,
-        },
-        false,
-        0,
+        { ...update, state: "downloading", downloadedBytes: 40, totalBytes: 160 },
+        quiet,
         now
       )
     ).toEqual({ kind: "downloading", version: "0.1.22", percent: 25 })
     expect(
       describeDesktopUpdate(
         { ...update, state: "downloading", downloadedBytes: 40 },
-        false,
-        0,
+        quiet,
         now
       )
     ).toEqual({ kind: "downloading", version: "0.1.22", percent: null })
     expect(
       describeDesktopUpdate(
         { ...update, state: "ready", canRestart: true, installsOnQuit: true },
-        false,
-        0,
+        quiet,
         now
       )
     ).toEqual({ kind: "ready", version: "0.1.22", installsOnQuit: true })
     expect(
       describeDesktopUpdate(
         { ...update, state: "error", error: "Could not install the update." },
-        false,
-        0,
+        quiet,
         now
       )
-    ).toEqual({ kind: "failed", message: "Could not install the update." })
+    ).toEqual({
+      kind: "failed",
+      message: "Could not install the update.",
+      canRetry: true,
+    })
+  })
+
+  it("never calls a pending recovery up to date", () => {
+    // A check during recovery finishes as "current" but recovery remains.
+    expect(
+      describeDesktopUpdate(
+        {
+          ...afterCheck(7),
+          state: "recovery",
+          error: "Could not finish updating from 0.1.21 to 0.1.22.",
+        },
+        asked(7),
+        now
+      )
+    ).toEqual({
+      kind: "failed",
+      message: "Could not finish updating from 0.1.21 to 0.1.22.",
+      canRetry: false,
+    })
   })
 })

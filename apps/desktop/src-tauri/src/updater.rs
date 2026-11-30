@@ -10,11 +10,12 @@ use std::{
     path::{Path, PathBuf},
     process,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::watch;
 
 const UPDATE_STATE_SCHEMA_VERSION: u8 = 1;
 /// How long a successful check stays current, matching the server's checker.
@@ -82,6 +83,9 @@ pub struct PreparedUpdate {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LastUpdateCheck {
+    /// The check this came from, as `begin_check_operation` numbered it, so a
+    /// caller can tell its own check's result from a later one's.
+    pub id: u64,
     pub checked_at: u64,
     /// `current`, `available` or `failed`.
     pub outcome: &'static str,
@@ -139,6 +143,11 @@ pub struct DesktopUpdaterState {
     automatic_failures: Mutex<AutomaticFailures>,
     last_check: Mutex<Option<LastUpdateCheck>>,
     operation_in_progress: AtomicBool,
+    /// Follows `operation_in_progress`, so callers can wait for it to end.
+    operation_running: watch::Sender<bool>,
+    /// The number of the last check started, and of the one running now.
+    last_check_id: AtomicU64,
+    running_check_id: AtomicU64,
     automatic_checks_scheduled: AtomicBool,
     workspace_hidden_by_update: AtomicBool,
     workspace_visibility_transition: Mutex<()>,
@@ -156,6 +165,9 @@ impl Default for DesktopUpdaterState {
             automatic_failures: Mutex::new(AutomaticFailures::default()),
             last_check: Mutex::new(None),
             operation_in_progress: AtomicBool::new(false),
+            operation_running: watch::channel(false).0,
+            last_check_id: AtomicU64::new(0),
+            running_check_id: AtomicU64::new(0),
             automatic_checks_scheduled: AtomicBool::new(false),
             workspace_hidden_by_update: AtomicBool::new(false),
             workspace_visibility_transition: Mutex::new(()),
@@ -253,17 +265,22 @@ impl DesktopUpdaterState {
         self.operation_in_progress
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .map_err(|_| "another Desktop update operation is already running".to_string())?;
+        self.operation_running.send_replace(true);
         Ok(UpdaterOperationGuard { state: self })
     }
 
-    pub fn begin_check_operation(
-        &self,
-        manual: bool,
-    ) -> Result<Option<UpdaterOperationGuard<'_>>, String> {
+    /// Starts a check, or says why none starts. Decided under the status
+    /// lock, so a download finishing at the same moment can't have its ready
+    /// update replaced by a new check.
+    pub fn begin_check_operation(&self, manual: bool) -> Result<CheckStart<'_>, String> {
         let mut status = self
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
+        // An update waiting for restart needs no check.
+        if status.state == "ready" {
+            return Ok(CheckStart::Ready);
+        }
         match self.operation_in_progress.compare_exchange(
             false,
             true,
@@ -271,19 +288,30 @@ impl DesktopUpdaterState {
             Ordering::SeqCst,
         ) {
             Ok(_) => {
+                let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
+                self.running_check_id.store(id, Ordering::SeqCst);
+                self.operation_running.send_replace(true);
                 Self::set_checking_status(&mut status);
-                Ok(Some(UpdaterOperationGuard { state: self }))
+                Ok(CheckStart::Started {
+                    id,
+                    operation: UpdaterOperationGuard { state: self },
+                })
             }
             // A check someone asked for joins one already under way, or the
-            // download it started, and reports through the same status.
-            Err(_) if manual && matches!(status.state, "checking" | "downloading") => Ok(None),
-            Err(_) => Err("another Desktop update operation is already running".to_string()),
+            // download it started, and gets that check's result.
+            Err(_) if manual && matches!(status.state, "checking" | "downloading") => Ok(
+                CheckStart::Joined(self.running_check_id.load(Ordering::SeqCst)),
+            ),
+            // An install or a channel change holds the updater.
+            Err(_) => Ok(CheckStart::Busy),
         }
     }
 
-    /// Whether a check, download or install is running.
-    pub fn operation_running(&self) -> bool {
-        self.operation_in_progress.load(Ordering::SeqCst)
+    /// Resolves once no check, download or install is running.
+    pub async fn operation_finished(&self) {
+        let mut running = self.operation_running.subscribe();
+        // The sender lives as long as this state, so this only ends when idle.
+        let _ = running.wait_for(|running| !*running).await;
     }
 
     pub fn schedule_automatic_checks_once(&self) -> bool {
@@ -352,6 +380,8 @@ impl DesktopUpdaterState {
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
+        let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
+        self.running_check_id.store(id, Ordering::SeqCst);
         Self::set_checking_status(&mut status);
         Ok(())
     }
@@ -608,6 +638,25 @@ impl DesktopUpdaterState {
         self.record_recoverable_error(message, recovery)
     }
 
+    /// An install that failed after its recovery marker was written may have
+    /// replaced part of the app, so the recovery screen, with the signed disk
+    /// image, reports it. Returns whether that screen should show.
+    pub fn record_partial_install_failure(&self, message: String) -> Result<bool, String> {
+        let recovery = read_update_attempt(&self.recovery_path()?).unwrap_or_else(|error| {
+            eprintln!("[Worktable Desktop] could not read the update recovery marker: {error}");
+            None
+        });
+        let partial = recovery.is_some();
+        self.record_recoverable_error(message, recovery)?;
+        if partial {
+            self.status
+                .lock()
+                .map_err(|_| "desktop updater status lock is poisoned".to_string())?
+                .surface_visible = true;
+        }
+        Ok(partial)
+    }
+
     /// A failed download is reported as the last check; automatic attempts
     /// retry on the backoff schedule. On the recovery screen it stays there.
     pub fn record_download_failure(&self, failed_at: u64, message: String) -> Result<(), String> {
@@ -780,6 +829,7 @@ impl DesktopUpdaterState {
             .lock()
             .map_err(|_| "desktop updater last-check lock is poisoned".to_string())? =
             Some(LastUpdateCheck {
+                id: self.running_check_id.load(Ordering::SeqCst),
                 checked_at,
                 outcome,
                 message,
@@ -841,6 +891,52 @@ impl Drop for UpdaterOperationGuard<'_> {
         self.state
             .operation_in_progress
             .store(false, Ordering::SeqCst);
+        self.state.operation_running.send_replace(false);
+    }
+}
+
+/// What asking for a check did.
+pub enum CheckStart<'a> {
+    /// A new check, numbered `id`; it runs while `operation` is held.
+    Started {
+        id: u64,
+        operation: UpdaterOperationGuard<'a>,
+    },
+    /// The check `id` was already running, or downloading what it found.
+    Joined(u64),
+    /// An update is ready to install; no check is needed.
+    Ready,
+    /// An install or a channel change is running.
+    Busy,
+}
+
+/// `CheckStart` without the operation, for whoever asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckTicket {
+    Started(u64),
+    Joined(u64),
+    Ready,
+    Busy,
+}
+
+impl CheckTicket {
+    /// The check whose result answers this request.
+    pub fn check_id(self) -> Option<u64> {
+        match self {
+            Self::Started(id) | Self::Joined(id) => Some(id),
+            Self::Ready | Self::Busy => None,
+        }
+    }
+}
+
+impl CheckStart<'_> {
+    pub fn ticket(&self) -> CheckTicket {
+        match self {
+            Self::Started { id, .. } => CheckTicket::Started(*id),
+            Self::Joined(id) => CheckTicket::Joined(*id),
+            Self::Ready => CheckTicket::Ready,
+            Self::Busy => CheckTicket::Busy,
+        }
     }
 }
 
@@ -1151,7 +1247,12 @@ mod tests {
 
         // A check someone asked for reports through the app's own update
         // control or a native dialog, never the full update screen.
-        let manual = state.begin_check_operation(true).unwrap().unwrap();
+        let CheckStart::Started {
+            operation: manual, ..
+        } = state.begin_check_operation(true).unwrap()
+        else {
+            panic!("a check should start");
+        };
         assert!(!state.snapshot().unwrap().surface_visible);
         state.record_no_update(140_000).unwrap();
         let current = state.snapshot().unwrap();
@@ -1173,6 +1274,7 @@ mod tests {
         assert_eq!(
             state.last_check().unwrap(),
             Some(LastUpdateCheck {
+                id: 2,
                 checked_at: 150_000,
                 outcome: "failed",
                 message: Some("Network unavailable".into()),
@@ -1327,9 +1429,12 @@ mod tests {
         assert_eq!(ready.state, "ready");
         assert!(!ready.surface_visible);
 
-        let manual = state.begin_check_operation(true).unwrap();
-        assert!(manual.is_some());
-        drop(manual);
+        // A ready update needs no check, and a check never resets it.
+        assert_eq!(
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Ready
+        );
+        assert_eq!(state.snapshot().unwrap().state, "ready");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1353,20 +1458,45 @@ mod tests {
         let root = temporary_root("manual-joins-download");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-        let automatic = state.begin_check_operation(false).unwrap().unwrap();
+        let CheckStart::Started {
+            id,
+            operation: automatic,
+        } = state.begin_check_operation(false).unwrap()
+        else {
+            panic!("a check should start");
+        };
         state
             .record_update_found("0.0.46".into(), None, None, 100_000)
             .unwrap();
-        assert!(state.operation_running());
 
-        assert!(state.begin_check_operation(true).unwrap().is_none());
+        // The request gets the running check's number, so the download's
+        // outcome answers it.
+        assert_eq!(
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Joined(id)
+        );
         let joined = state.snapshot().unwrap();
         assert_eq!(joined.state, "downloading");
         assert!(!joined.surface_visible);
         // Only a check someone asked for joins; another automatic one waits.
-        assert!(state.begin_check_operation(false).is_err());
+        assert_eq!(
+            state.begin_check_operation(false).unwrap().ticket(),
+            CheckTicket::Busy
+        );
+        state
+            .record_download_failure(100_100, "Could not download".into())
+            .unwrap();
+        assert_eq!(state.last_check().unwrap().unwrap().id, id);
         drop(automatic);
-        assert!(!state.operation_running());
+        assert!(!state.operation_in_progress.load(Ordering::SeqCst));
+        tauri::async_runtime::block_on(state.operation_finished());
+
+        // The next check is a different one: its result answers no earlier
+        // request.
+        assert_eq!(
+            state.begin_check_operation(false).unwrap().ticket(),
+            CheckTicket::Started(id + 1)
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1415,8 +1545,14 @@ mod tests {
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
 
-        let automatic_operation = state.begin_check_operation(false).unwrap().unwrap();
-        assert!(state.begin_check_operation(true).unwrap().is_none());
+        let automatic = state.begin_check_operation(false).unwrap();
+        let CheckTicket::Started(id) = automatic.ticket() else {
+            panic!("a check should start");
+        };
+        assert_eq!(
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Joined(id)
+        );
         let joined = state.snapshot().unwrap();
         assert_eq!(joined.state, "checking");
         assert!(!joined.surface_visible);
@@ -1426,8 +1562,9 @@ mod tests {
         let completed = state.snapshot().unwrap();
         assert_eq!(completed.state, "idle");
         assert!(!completed.surface_visible);
-        assert_eq!(state.last_check().unwrap().unwrap().outcome, "current");
-        drop(automatic_operation);
+        let result = state.last_check().unwrap().unwrap();
+        assert_eq!((result.id, result.outcome), (id, "current"));
+        drop(automatic);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1493,6 +1630,7 @@ mod tests {
         assert_eq!(
             state.last_check().unwrap(),
             Some(LastUpdateCheck {
+                id: 1,
                 checked_at: 100_000,
                 outcome: "failed",
                 message: Some("Network unavailable".into()),
@@ -1581,6 +1719,35 @@ mod tests {
         assert!(read_update_attempt(&root.join(UPDATE_RECOVERY_FILE))
             .unwrap()
             .is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn install_failure_after_the_marker_shows_recovery() {
+        let root = temporary_root("partial-install");
+        let state = DesktopUpdaterState::default();
+        state.initialize(&root, "0.0.46").unwrap();
+
+        // Before the marker is written, the app's own update control reports it.
+        assert!(!state
+            .record_partial_install_failure("Could not install the update. Try again.".into())
+            .unwrap());
+        let ordinary = state.snapshot().unwrap();
+        assert_eq!(ordinary.state, "error");
+        assert!(!ordinary.surface_visible);
+
+        // After it, part of the app may be replaced: recover with the disk image.
+        prepare(&state, "0.0.47", 100_000);
+        state
+            .begin_install("0.0.47", "2026-07-29T12:34:56Z".into())
+            .unwrap();
+        assert!(state
+            .record_partial_install_failure("Could not install the update. Try again.".into())
+            .unwrap());
+        let partial = state.snapshot().unwrap();
+        assert_eq!(partial.state, "error");
+        assert!(partial.surface_visible);
+        assert_eq!(partial.manual_download_url, versioned_dmg_url("0.0.46"));
         let _ = fs::remove_dir_all(root);
     }
 

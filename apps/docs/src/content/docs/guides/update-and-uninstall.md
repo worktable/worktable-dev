@@ -16,7 +16,8 @@ when you quit, or right away when you restart to update.
   shows a download's progress, then **Restart to update** with what's new.
   **Settings → System → Software update** shows the same.
 - **Worktable → Check for Updates…** checks now and shows the result there, or
-  in a short message with a self-hosted workspace or none open.
+  in a short message with a self-hosted workspace or none open. While an
+  update downloads, it reads **Downloading Update…**.
 - **Worktable → Restart to Update** installs an update that is ready.
 
 If updating needs an administrator password, quitting won't install it; restart

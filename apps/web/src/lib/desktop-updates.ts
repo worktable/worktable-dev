@@ -1,7 +1,8 @@
 // Worktable Desktop's own updates, as seen from a workspace page. The commands
 // exist only in Desktop and only for its active local or Worktable Cloud page,
 // so every call resolves to null anywhere else (a browser, a self-hosted
-// server, which Desktop reports in its own dialogs).
+// server, which Desktop reports in its own dialogs). A page that asks before
+// its connection is ready gets an error instead, and may ask again.
 
 export type DesktopUpdateState =
   | "idle"
@@ -17,6 +18,8 @@ export type DesktopUpdateState =
 export type DesktopUpdateChannel = "stable" | "beta"
 
 export interface DesktopUpdateCheck {
+  /** The check this came from, matching the id a request was given. */
+  id: number | null
   checkedAt: number
   outcome: "current" | "available" | "failed"
   message: string | null
@@ -32,7 +35,7 @@ export interface DesktopUpdateStatus {
   canRestart: boolean
   /** Whether quitting Desktop also installs the ready update. */
   installsOnQuit: boolean
-  /** What went wrong, while `state` is `error`. */
+  /** What went wrong, while `state` is `error` or `recovery`. */
   error: string | null
   lastCheck: DesktopUpdateCheck | null
   /** Null when this Desktop predates release channels. */
@@ -93,6 +96,7 @@ function parseCheck(value: unknown): DesktopUpdateCheck | null {
   }
   const check = value as Record<string, unknown>
   if (
+    (check.id !== undefined && typeof check.id !== "number") ||
     typeof check.checkedAt !== "number" ||
     typeof check.outcome !== "string" ||
     !OUTCOMES.has(check.outcome) ||
@@ -101,6 +105,7 @@ function parseCheck(value: unknown): DesktopUpdateCheck | null {
     throw new Error("Desktop returned an invalid update check.")
   }
   return {
+    id: (check.id as number | undefined) ?? null,
     checkedAt: check.checkedAt,
     outcome: check.outcome as DesktopUpdateCheck["outcome"],
     message: check.message,
@@ -160,20 +165,31 @@ export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatus | nu
   }
 }
 
-/** Starts a background check; progress arrives through the status. */
-export async function checkDesktopUpdates(): Promise<void> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_check_for_updates")
+/** The id of the check a request started or joined; null when none runs. */
+function parseCheckId(value: unknown): number | null {
+  const checkId = (value as { checkId?: unknown } | null)?.checkId
+  return typeof checkId === "number" ? checkId : null
 }
 
-/** Follows `channel` from now on; Desktop checks it right away. */
-export async function setDesktopUpdateChannel(
-  channel: DesktopUpdateChannel
-): Promise<void> {
+/**
+ * Starts a background check, or joins the one running, and returns its id;
+ * its progress and result arrive through the status.
+ */
+export async function checkDesktopUpdates(): Promise<number | null> {
   const nativeInvoke = invoke()
   if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_set_update_channel", { channel })
+  return parseCheckId(await nativeInvoke("desktop_workspace_check_for_updates"))
+}
+
+/** Follows `channel` from now on; returns the id of the check that follows. */
+export async function setDesktopUpdateChannel(
+  channel: DesktopUpdateChannel
+): Promise<number | null> {
+  const nativeInvoke = invoke()
+  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
+  return parseCheckId(
+    await nativeInvoke("desktop_workspace_set_update_channel", { channel })
+  )
 }
 
 /** Installs the downloaded update and restarts Desktop. */
@@ -183,8 +199,14 @@ export async function restartDesktopToUpdate(): Promise<void> {
   await nativeInvoke("desktop_workspace_restart_to_update")
 }
 
-/** Desktop dispatches this when someone chooses Check for Updates… in its menu. */
+/**
+ * Desktop dispatches this when someone chooses Check for Updates… in its
+ * menu. The page starts the check itself, which tells Desktop it took the
+ * request; otherwise Desktop answers in a native dialog.
+ */
 export const DESKTOP_UPDATE_CHECK_EVENT = "worktable:desktop-update-check"
+/** Desktop dispatches this to show its update, such as a failed restart. */
+export const DESKTOP_UPDATE_SHOW_EVENT = "worktable:desktop-update-show"
 
 /** The release's page on GitHub, with its full notes. */
 export function desktopReleaseUrl(version: string): string {

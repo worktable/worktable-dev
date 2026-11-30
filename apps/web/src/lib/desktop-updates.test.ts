@@ -24,7 +24,12 @@ const readyStatus = {
   canRestart: true,
   installsOnQuit: true,
   error: null,
-  lastCheck: { checkedAt: 1_791_605_530, outcome: "available", message: null },
+  lastCheck: {
+    id: 3,
+    checkedAt: 1_791_605_530,
+    outcome: "available",
+    message: null,
+  },
   channel: "beta",
 }
 
@@ -49,6 +54,16 @@ describe("Desktop update bridge", () => {
       }
       expect(await getDesktopUpdateStatus()).toBeNull()
     }
+    // Asked before the connection was ready: not "no Desktop", so the page
+    // asks again later.
+    desktopGlobal.__TAURI__ = {
+      core: {
+        invoke: async () => {
+          throw new Error("Desktop updates are not available on this page yet")
+        },
+      },
+    }
+    await expect(getDesktopUpdateStatus()).rejects.toThrow("not available")
   })
 
   it("reads a ready update and the last check", async () => {
@@ -64,6 +79,7 @@ describe("Desktop update bridge", () => {
       installsOnQuit: true,
       error: null,
       lastCheck: {
+        id: 3,
         checkedAt: 1_791_605_530,
         outcome: "available",
         message: null,

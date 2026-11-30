@@ -1342,7 +1342,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       leftBehind: z
         .object({
           links: LEFT_BEHIND.describe("Docs and HTML Docs in the old Space that link to it."),
-          records: LEFT_BEHIND.describe("Records in the old Space whose Doc fields point at it, as collection/record."),
+          records: LEFT_BEHIND.optional().describe("With records:read: Records in the old Space whose Doc fields point at it, as collection/record."),
           ownLinks: LEFT_BEHIND.describe("What it links to or shows from the old Space."),
         })
         .optional()

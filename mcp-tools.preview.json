@@ -3606,6 +3606,7 @@
               "description": "Docs and HTML Docs in the old Space that link to it."
             },
             "records": {
+              "description": "With records:read: Records in the old Space whose Doc fields point at it, as collection/record.",
               "type": "object",
               "properties": {
                 "count": {
@@ -3625,8 +3626,7 @@
                 "count",
                 "items"
               ],
-              "additionalProperties": false,
-              "description": "Records in the old Space whose Doc fields point at it, as collection/record."
+              "additionalProperties": false
             },
             "ownLinks": {
               "type": "object",
@@ -3654,7 +3654,6 @@
           },
           "required": [
             "links",
-            "records",
             "ownLinks"
           ],
           "additionalProperties": false

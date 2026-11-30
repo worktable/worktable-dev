@@ -730,6 +730,7 @@ function resolvedIntent(
     (identityId) => identityId !== responseIdentityId
   )
   if (requireActive) {
+    assertNotAskingItsAuthor(thread.identities, responseIdentityId, input.author.id)
     const memberIds = new Set(thread.members.map((member) => member.id))
     for (const identityId of [
       ...requestedNotifyIdentityIds,
@@ -767,6 +768,26 @@ function resolvedIntent(
     authorIdentityId: authorIdentity.id,
     notifyIdentityIds,
     ...(responseIdentityId ? { responseIdentityId } : {}),
+  }
+}
+
+/**
+ * A member never asks itself for a reply. Every surface of a shared sign-in
+ * is one member, so a request "to ChatGPT" from ChatGPT would wake whichever
+ * surface answers first, not the agent the author meant.
+ */
+function assertNotAskingItsAuthor(
+  identities: Thread["identities"],
+  responseIdentityId: string | undefined,
+  authorMemberId: string
+): void {
+  if (!responseIdentityId) return
+  const target = identities.find((identity) => identity.id === responseIdentityId)
+  if (target?.memberId === authorMemberId) {
+    throw new ThreadError(
+      "FORBIDDEN",
+      "A message cannot ask its own author for a reply. Address the member who should answer."
+    )
   }
 }
 
@@ -1083,6 +1104,7 @@ export async function createThread(
         ? undefined
         : (input.responseIdentityId ??
           ((input.expectsReply ?? true) ? recipientIdentity?.id : undefined))
+    assertNotAskingItsAuthor(identities, responseIdentityId, input.author.id)
     const notifyIdentityIds = [
       ...new Set(input.notifyIdentityIds ?? []),
     ].filter((identityId) => identityId !== responseIdentityId)

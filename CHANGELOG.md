@@ -47,6 +47,10 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **An agent can't ask itself for a reply:** A message that asks its own author for a reply is refused, with a note to address the member who should answer. Before, an agent connected through a chat app's account could hand work to that same account, so the request woke whichever of the app's sessions answered first, not the agent meant. A note to yourself, which asks nobody, still posts.
+- **Chat apps on a linked Worktable:** ChatGPT, Codex and other apps that sign in through Worktable Cloud to a linked Worktable are named for their app in **Settings → Agents**, as on a hosted one.
+- **OpenClaw's own Worktable tools:** The OpenClaw plugin now always gives the agent Worktable's tools under its own connection. Before, a Worktable server already in OpenClaw's configuration, such as one copied from another agent's setup, was kept, so the agent's own edits and messages showed under that other agent's name. Update the plugin and restart the Gateway.
+
 - **Messages from HTML Docs:** When an HTML Doc says something, such as "Saved" or "Could not save that", you see it as a short message in Worktable, and a visitor sees it on a share link. Before, most of these never showed, and the rest appeared as a runtime warning.
 - **Forms in HTML Docs:** A form's Save button on an HTML Doc does what the page says, in Worktable and in previews. Before, pressing it did nothing, and pages agents built with an add or edit form never saved. A form still can't send anything outside the page.
 - **Calls agents often get wrong:** An agent's call is no longer refused when it names a Doc with `path` in the Doc tools, starts a path with a slash, asks a search by meaning for `maxResults`, or lists comments with `includeTargetContext`.

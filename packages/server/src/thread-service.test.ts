@@ -2886,7 +2886,7 @@ describe("thread service", () => {
     ])
   })
 
-  it("supports a one-member self-handoff and later workspace participation", async () => {
+  it("keeps notes to oneself, refuses asking oneself, and lets others join later", async () => {
     const finnParticipant = await resolveParticipant(finn)
     const available = await listThreadParticipants(finn)
     expect(
@@ -2895,35 +2895,43 @@ describe("thread service", () => {
       )
     ).toBe(false)
 
-    const selfHandoff = await postThreadMessage(finn, {
+    // A member may keep a thread to itself, but never asks itself for a reply.
+    await expect(
+      postThreadMessage(finn, {
+        to: finnParticipant.participant.id,
+        body: "Talk to myself",
+        idempotencyKey: "self-request",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
+    const selfNote = await postThreadMessage(finn, {
       to: finnParticipant.participant.id,
-      body: "Talk to myself",
-      idempotencyKey: "self-thread",
+      body: "A note to myself",
+      idempotencyKey: "self-note-thread",
+      expectsReply: false,
     })
-    const selfThread = await readThreadMessages(finn, selfHandoff.threadId, {
-      location: selfHandoff.location,
+    const selfThread = await readThreadMessages(finn, selfNote.threadId, {
+      location: selfNote.location,
     })
     expect(selfThread.thread.members).toHaveLength(1)
     expect(selfThread.thread.messages[0]).toMatchObject({
       authorMemberId: finnParticipant.participant.id,
       notifyIdentityIds: [],
-      responseRequest: {
-        identityId: selfThread.viewerIdentityId,
-        status: "open",
-      },
     })
+    expect(selfThread.thread.messages[0]!.responseRequest).toBeUndefined()
 
     const thread = await postThreadMessage(finn, {
       to: "Atlas",
       body: "Private two-person thread",
       idempotencyKey: "two-person",
     })
-    await postThreadMessage(finn, {
-      threadId: thread.threadId,
-      to: finnParticipant.participant.id,
-      body: "Follow up to myself",
-      idempotencyKey: "self-follow-up",
-    })
+    await expect(
+      postThreadMessage(finn, {
+        threadId: thread.threadId,
+        to: finnParticipant.participant.id,
+        body: "Follow up to myself",
+        idempotencyKey: "self-follow-up",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" })
     const maraBinding = await resolveParticipant(
       {
         ...atlas,

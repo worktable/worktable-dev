@@ -48,6 +48,11 @@ describe("agent platforms", () => {
     const principal = `oauth:${codex}:user_01`
     expect(clientIdForSignInPrincipal(principal)).toBe(codex)
     expect(signInAgentName(principal, "Codex")).toBe("ChatGPT Desktop")
+    // Cloud marks a sign-in to a linked Worktable after the account.
+    for (const linked of [`${principal}:w:wl_01`, `${principal}:d:dst_01`]) {
+      expect(clientIdForSignInPrincipal(linked)).toBe(codex)
+      expect(signInAgentName(linked, "Codex")).toBe("ChatGPT Desktop")
+    }
     // A self-registered client keeps the name it gave itself.
     expect(signInAgentName("oauth:client_01:user_01", "Cursor")).toBe("Cursor")
     // The signed id outweighs a platform recorded from the name before.

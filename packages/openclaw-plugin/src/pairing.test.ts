@@ -591,4 +591,39 @@ describe("OpenClaw Worktable pairing completion", () => {
     expect(await upgradeAgentConfig(channel)).toBe(false)
     expect((await read()).mcp.servers.worktable).toBeUndefined()
   })
+
+  it("replaces a Worktable entry that carries another agent's token, without adding back a removed one", async () => {
+    const configDir = await mkdtemp(join(tmpdir(), "worktable-upgrade-"))
+    tempDirs.push(configDir)
+    const configPath = join(configDir, "openclaw.json")
+    const pluginDir = await createDiscoveredPluginFixture(configDir)
+    const channel = { enabled: true, server: "https://wt.example.com", token: "wt_abc123def456_secret" }
+    const copied = {
+      url: "https://wt.example.com/mcp",
+      transport: "streamable-http",
+      headers: { Authorization: "Bearer wt_cursor_token_copied" },
+    }
+    const write = (config: unknown) => writeFile(configPath, JSON.stringify(config))
+    const read = async () => JSON.parse(await readFile(configPath, "utf8"))
+    process.env.OPENCLAW_CONFIG_PATH = configPath
+    process.env.OPENCLAW_STATE_DIR = configDir
+    const plugins = { allow: ["worktable"], load: { paths: [pluginDir] } }
+
+    // Upgraded by 0.0.22 while an entry made by hand for another agent was there.
+    await write({
+      plugins,
+      channels: { worktable: { ...channel, agentConfig: 1 } },
+      mcp: { servers: { worktable: copied } },
+    })
+    expect(await upgradeAgentConfig(channel)).toBe(true)
+    expect((await read()).mcp.servers.worktable.headers).toEqual({
+      Authorization: `Bearer ${channel.token}`,
+    })
+
+    // Upgraded by 0.0.22, then removed by the person: stays removed.
+    await write({ plugins, channels: { worktable: { ...channel, agentConfig: 1 } }, mcp: { servers: {} } })
+    expect(await upgradeAgentConfig(channel)).toBe(true)
+    expect((await read()).mcp.servers.worktable).toBeUndefined()
+    expect(await upgradeAgentConfig(channel)).toBe(false)
+  })
 })

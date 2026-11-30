@@ -210,16 +210,23 @@ type ConfigDraft = Parameters<
  * Library skills (OpenClaw lists skills from the folders it loads, and the
  * plugin keeps pointers to them in this one). Marked on the channel, so a
  * server the person later removes stays removed.
+ *
+ * The `worktable` entry is always the channel's own. An entry with another
+ * token, often copied from another agent's setup, would make the agent's
+ * tools act as that agent while its replies come from this one, so it is
+ * replaced rather than kept.
  */
 function addAgentConfig(
   draft: ConfigDraft,
   mcpUrl: string,
   token: string,
-  { replace }: { replace: boolean }
+  { addMissing }: { addMissing: boolean }
 ): void {
   const mcp = (draft.mcp ?? {}) as { servers?: Record<string, unknown> }
-  if (replace || !mcp.servers?.worktable) {
-    mcp.servers = { ...(mcp.servers ?? {}), worktable: worktableMcpServer(mcpUrl, token) }
+  const current = mcp.servers?.worktable
+  const own = worktableMcpServer(mcpUrl, token)
+  if (current ? !isSameEntry(current, own) : addMissing) {
+    mcp.servers = { ...(mcp.servers ?? {}), worktable: own }
     draft.mcp = mcp as typeof draft.mcp
   }
   const skills = (draft.skills ?? {}) as { load?: { extraDirs?: string[] } }
@@ -236,14 +243,27 @@ function addAgentConfig(
   }
 }
 
-/** Raised when a connection gains more than the channel. 1: tools and Library skills (0.0.22). */
-export const AGENT_CONFIG_VERSION = 1
+function isSameEntry(current: unknown, own: Record<string, unknown>): boolean {
+  if (!current || typeof current !== "object") return false
+  const entry = current as { url?: unknown; headers?: { Authorization?: unknown } }
+  const ownHeaders = own.headers as { Authorization: string }
+  return entry.url === own.url && entry.headers?.Authorization === ownHeaders.Authorization
+}
+
+/**
+ * Raised when a connection gains more than the channel.
+ * 1: tools and Library skills (0.0.22).
+ * 2: the `worktable` entry is the channel's own (0.0.26).
+ */
+export const AGENT_CONFIG_VERSION = 2
 
 /**
  * A connection made before 0.0.22 has the channel but not the agent's tools
  * or the Library skills folder. Add them from the address and token the
- * channel already uses, once, so nobody has to connect again. True when it
- * changed the config.
+ * channel already uses, once, so nobody has to connect again. A connection
+ * made before 0.0.26 may have kept a `worktable` entry with another agent's
+ * token; replace it, once, without adding back one the person removed. True
+ * when it changed the config.
  */
 export async function upgradeAgentConfig(account: {
   server: string
@@ -263,8 +283,9 @@ export async function upgradeAgentConfig(account: {
       ) {
         return
       }
+      const before = typeof section.agentConfig === "number" ? section.agentConfig : 0
       addAgentConfig(draft, worktableMcpEndpoint(account.server).href, account.token, {
-        replace: false,
+        addMissing: before < 1,
       })
       changed = true
     },
@@ -495,7 +516,7 @@ export async function pairWorktableChannel(options: {
           pendingPairingCode: options.pairingCode,
         }
         draft.channels = channels as typeof draft.channels
-        addAgentConfig(draft, mcpUrl, redeemed.token, { replace: true })
+        addAgentConfig(draft, mcpUrl, redeemed.token, { addMissing: true })
       },
     })
   } catch (error) {

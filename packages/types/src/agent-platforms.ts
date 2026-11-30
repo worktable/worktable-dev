@@ -271,11 +271,15 @@ export function signInAgentName(principalId: string, clientName: string) {
 
 /**
  * The client id inside a Cloud or Worktable Link sign-in's principal,
- * `oauth:<client id>:<account>`. Null for any other principal.
+ * `oauth:<client id>:<account>`, which Cloud ends with `:w:<Worktable>` or
+ * `:d:<destination>` when it reaches a linked Worktable. Null for any other
+ * principal.
  */
 export function clientIdForSignInPrincipal(principalId: string): string | null {
   if (!principalId.startsWith("oauth:")) return null
-  const rest = principalId.slice("oauth:".length)
+  const rest = principalId
+    .slice("oauth:".length)
+    .replace(/:[wd]:[^:]+$/, "")
   const end = rest.lastIndexOf(":")
   return end > 0 ? rest.slice(0, end) : null
 }

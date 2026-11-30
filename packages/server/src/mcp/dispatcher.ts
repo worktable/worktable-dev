@@ -1169,6 +1169,16 @@ export async function dispatchOperation(
   ) {
     throw new Error(GETTING_STARTED_ADD_REFUSAL)
   }
+  // A file moved from another Space adds to the one it enters.
+  if (
+    principal.type === "agent" &&
+    operationId === "documents.move" &&
+    typeof args["toSpaceId"] === "string" &&
+    args["toSpaceId"] !== args["spaceId"] &&
+    isGettingStartedSpaceId(args["toSpaceId"])
+  ) {
+    throw new Error(GETTING_STARTED_ADD_REFUSAL)
+  }
   if (principal.type === "agent") {
     noteAgentCallForSetup(caller)
     await ensureParticipant(

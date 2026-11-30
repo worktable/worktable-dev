@@ -36,6 +36,10 @@ import { withSyntheticPreview } from "./test-support/synthetic-preview.ts"
 import { avifDeclaredSizes } from "./agent-image-conversion.ts"
 import { derivedStore } from "./derived-store.ts"
 import { smallPdf } from "./test-support/small-pdf.ts"
+import {
+  GETTING_STARTED_SETTING,
+  GETTING_STARTED_SPACE_ID,
+} from "@worktable/types"
 
 let root = ""
 let client: Client | null = null
@@ -2394,5 +2398,19 @@ describe("moving a file to another Space, on the preview surface", () => {
     })
     expect(old.isError).toBe(true)
     expect(JSON.stringify(old.content)).toContain('spaceId \\"elsewhere\\"')
+
+    // Nothing moves into Getting Started, as nothing is added there.
+    await writeSpace({
+      ...space(),
+      id: GETTING_STARTED_SPACE_ID,
+      name: "Getting Started",
+      settings: { [GETTING_STARTED_SETTING]: true },
+    })
+    const intoGuides = await reader.callTool({
+      name: "worktable_files_update",
+      arguments: { spaceId: "elsewhere", path: "plans/launch", toSpaceId: "welcome" },
+    })
+    expect(intoGuides.isError).toBe(true)
+    expect(JSON.stringify(intoGuides.content)).toContain("worktable_spaces_write")
   })
 })

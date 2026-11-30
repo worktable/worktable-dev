@@ -274,6 +274,13 @@ export async function moveLibraryDoc(
 
 // ---- Names, libraries and versions ----
 
+/** A library as one string, as the app's Library addresses name it. */
+function libraryKeyOf(library: LibraryRef): string {
+  if (library.kind === "space") return `space:${library.spaceId}`
+  if (library.kind === "agent") return `agent:${library.participantId}`
+  return "worktable"
+}
+
 function sameLibrary(a: LibraryRef, b: LibraryRef): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === "space") return a.spaceId === (b as typeof a).spaceId
@@ -746,12 +753,7 @@ export interface LibraryEntryView extends LibraryEntry {
 function changeRights(identity: TokenIdentity): (library: LibraryRef) => Promise<boolean> {
   const rights = new Map<string, Promise<boolean>>()
   return (library) => {
-    const key =
-      library.kind === "space"
-        ? `space:${library.spaceId}`
-        : library.kind === "agent"
-          ? `agent:${library.participantId}`
-          : "worktable"
+    const key = libraryKeyOf(library)
     if (!rights.has(key)) rights.set(key, personMayChange(library, identity))
     return rights.get(key)!
   }
@@ -1402,11 +1404,17 @@ export function applicableVersions(reader: SkillReader): Map<string, string> {
 export const REMOVED_MARK = "removed"
 
 /**
- * What an agent has seen of a live skill: its version, name and when to use
- * it, so a rename or a new description is a change to tell it about.
+ * What an agent has seen of a live skill: its version, name, when to use it
+ * and its library, so a rename, a new description or a library change is a
+ * change to tell it about. The Worktable's library adds nothing, so marks
+ * recorded before libraries were named still match.
  */
-export function seenMark(entry: Pick<LibraryEntry, "name" | "description">, live: { generationId: string }): string {
-  return `${live.generationId}\n${entry.name}\n${entry.description}`
+export function seenMark(
+  entry: Pick<LibraryEntry, "name" | "description" | "library">,
+  live: { generationId: string }
+): string {
+  const library = entry.library.kind === "worktable" ? "" : `\n${libraryKeyOf(entry.library)}`
+  return `${live.generationId}\n${entry.name}\n${entry.description}${library}`
 }
 
 /** The name a seen mark recorded, if it recorded one. */

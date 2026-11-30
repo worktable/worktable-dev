@@ -656,6 +656,13 @@ describe("skill libraries", () => {
     )
     expect(await notices()).toBeUndefined()
 
+    // So is a new library the agent still follows the skill in.
+    await rest("PATCH", `/api/library/${entry.id}`, { library: { kind: "space" } })
+    expect(await notices()).toBe(
+      "Your team's Library changed: updated release-checklist. worktable_skills_read returns the current ones."
+    )
+    expect(await notices()).toBeUndefined()
+
     // After a break, the next call starts a session and names the skills
     // again, even when that call is a search.
     setSystemTime(new Date(Date.now() + SESSION_GAP_MS + 1000))

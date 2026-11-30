@@ -74,10 +74,12 @@ describe("the team's Library skills as OpenClaw skills", () => {
       }),
       { OPENCLAW_STATE_DIR: root }
     )
+    library.stop()
+    // One refresh run to the end, rather than waiting on the background one.
+    expect(await library.refresh()).toBe(true)
+    expect(closed).toBeGreaterThan(0)
     const folder = join(root, "plugins", "worktable", "library-acme-team")
     const file = join(folder, "release-checklist-acme-team", "SKILL.md")
-    for (let tries = 0; closed === 0 && tries < 100; tries++) await Bun.sleep(10)
-    library.stop()
     const listed = await readFile(file, "utf8")
     expect(listed).toContain("name: release-checklist-acme-team")
     expect(listed).toContain(

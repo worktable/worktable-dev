@@ -69,7 +69,7 @@ function installFakeClaude(root: string, scope: "Local" | "Project" | "User" | n
     : `printf '%s\\n' 'No MCP server named "worktable".' >&2\nexit 1`;
   writeFileSync(
     executable,
-    `#!/bin/sh\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\n` +
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$CLAUDE_CONFIG_DIR/argv.log"\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\n` +
       // Adding writes the user's servers, as Claude Code does.
       `if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then\n  printf '{"mcpServers":{"worktable":{}}}\\n' > "$CLAUDE_CONFIG_DIR/.claude.json"\n  exit 0\nfi\nexit 2\n`
   );
@@ -332,7 +332,11 @@ describe("the account's Worktable in a coding agent", () => {
     const written = JSON.parse(readFileSync(settings, "utf8"));
     expect(written.permissions).toEqual({ allow: ["Bash(ls)"] });
     expect(written.deniedMcpServers).toEqual([{ serverName: "mine" }, { serverName: "claude.ai Worktable" }]);
-    expect(existsSync(join(root, ".claude.json"))).toBe(true);
+    // The key reaches Claude Code's config, never its command line.
+    expect(JSON.parse(readFileSync(join(root, ".claude.json"), "utf8")).mcpServers.worktable.headers).toEqual({
+      Authorization: `Bearer ${TARGET.token}`,
+    });
+    expect(readFileSync(join(root, "argv.log"), "utf8")).not.toContain(TARGET.token);
 
     expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
     expect(restoreClientConfig(checked.snapshot!).ok).toBe(true);

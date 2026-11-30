@@ -1097,27 +1097,38 @@ export function claudeCodeAdd(
   if (!claudeCodeAvailable()) {
     return { ok: false, message: "Claude Code CLI not found." };
   }
+  // The key never goes on the command line, where anyone else on the
+  // machine could read it while `claude` runs: the entry is added without
+  // it, then its header is written into Claude Code's own config.
   const result = spawnSync(
     claudeCodeCommand(),
-    [
-      "mcp",
-      "add",
-      "--transport",
-      "http",
-      name,
-      // The URL must come right after the name and BEFORE --header: claude's
-      // `-H, --header <header...>` is variadic and greedily swallows a trailing
-      // URL, yielding "missing required argument 'commandOrUrl'". Keep --header
-      // last (matches claude's own documented example).
-      endpoint,
-      "--scope",
-      "user",
-      ...(token ? ["--header", `Authorization: Bearer ${token}`] : []),
-    ],
+    ["mcp", "add", "--transport", "http", name, endpoint, "--scope", "user"],
     { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: spawnEnv() }
   );
-  if (result.status === 0) return { ok: true };
-  return { ok: false, message: (result.stderr ?? "").toString().trim() };
+  if (result.status !== 0) return { ok: false, message: (result.stderr ?? "").toString().trim() };
+  if (!token) return { ok: true };
+  try {
+    writeClaudeCodeHeader(name, token);
+    return { ok: true };
+  } catch (err) {
+    claudeCodeRemove(name);
+    return { ok: false, message: redactBearer((err as Error).message) };
+  }
+}
+
+/** Give the user-scoped entry `claude mcp add` just wrote its key. */
+function writeClaudeCodeHeader(name: string, token: string): void {
+  const path = claudeCodePath();
+  const text = readFileSync(path, "utf8");
+  const servers = readJsonObjectForMutation(path)["mcpServers"];
+  if (!isObject(servers) || !isObject(servers[name])) {
+    throw new Error(`Claude Code didn't save the ${name} server in ${path}.`);
+  }
+  const edited = applyEdits(
+    text,
+    modify(text, ["mcpServers", name, "headers"], bearerHeaders(token), JSON_FORMAT)
+  );
+  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, existingMode(path));
 }
 
 export function claudeCodeRemove(name = DEFAULT_ENTRY): void {

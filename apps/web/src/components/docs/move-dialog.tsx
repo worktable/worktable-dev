@@ -67,14 +67,16 @@ export function MoveDialog({
       documents: documents ?? NO_DOCUMENTS,
       docs: docs ?? NO_DOCS,
     }
-    const trees = spaceDocumentTrees({
-      ...input,
-      sort: space ? getDocSort(space) : "custom",
-      order: space ? getDocOrder(space) : undefined,
-      live: true,
-    })
+    const sort = space ? getDocSort(space) : "custom"
+    const order = space ? getDocOrder(space) : undefined
+    const trees = spaceDocumentTrees({ ...input, sort, order, live: true })
     const index = spaceDocumentIndex(input)
-    const found = findTreeNode(trees.active, path)
+    // A file a Doc shows isn't listed in the sidebar, but it can move too.
+    const found = findTreeNode(
+      spaceDocumentTrees({ ...input, sort, order, live: true, withEmbedded: true })
+        .active,
+      path
+    )
     const kind: MoveKind = found?.isFolder
       ? "folder"
       : index.isHtmlDocument(path)

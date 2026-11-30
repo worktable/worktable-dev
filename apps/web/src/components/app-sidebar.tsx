@@ -1223,6 +1223,7 @@ function WidgetTreeActions({
   newItems?: ReactNode
 }) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const router = useRouter()
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -1245,6 +1246,12 @@ function WidgetTreeActions({
     try {
       const wasOpen = isOpen()
       const result = await moveWidget(spaceId, widgetId, newPath)
+      const worktableId = queryClient.getQueryData(
+        workspaceQueryOptions().queryKey
+      )?.id
+      if (worktableId) {
+        moveRecentOpens(worktableId, spaceId, widgetId, result.to)
+      }
       await onRefresh()
       if (wasOpen) {
         void navigate({

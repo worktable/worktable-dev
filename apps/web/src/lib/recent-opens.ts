@@ -4,6 +4,7 @@
 // clears it.
 
 import { useSyncExternalStore } from "react"
+import { documentPathKey } from "./document-views"
 import { browserTeamCacheKey } from "./team-context"
 
 export type RecentOpenRole =
@@ -132,7 +133,7 @@ export function withMovedOpens(
   from: string,
   to: string
 ): RecentOpen[] {
-  const fromKey = from.normalize("NFC").toLowerCase()
+  const fromKey = documentPathKey(from)
   const moved = opens.map((open) => {
     const match = /^\/spaces\/([^/]+)\/(documents|folders)\/(.+)$/.exec(open.path)
     if (!match || match[1] !== spaceId) return open
@@ -142,9 +143,11 @@ export function withMovedOpens(
     } catch {
       return open
     }
-    const key = path.normalize("NFC").toLowerCase()
+    const key = documentPathKey(path)
     if (key !== fromKey && !key.startsWith(`${fromKey}/`)) return open
-    const next = `${to}${path.slice(from.length)}`
+    // Below the moved part, segments stay as the entry spells them.
+    const below = path.split("/").slice(from.split("/").length)
+    const next = [to, ...below].join("/")
     const encoded = next.split("/").map(encodeURIComponent).join("/")
     return { ...open, path: `/spaces/${spaceId}/${match[2]}/${encoded}` }
   })

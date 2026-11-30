@@ -151,7 +151,9 @@ export async function downloadDocumentSource(
 export async function moveDocumentFolder(
   spaceId: string,
   oldPath: string,
-  newPath: string
+  newPath: string,
+  /** The path names existing folders, as a move does: keep them as named. */
+  keepNames = false
 ): Promise<{
   ok: true
   oldPath: string
@@ -162,7 +164,7 @@ export async function moveDocumentFolder(
   await flushDrawingBeforeMove(spaceId, oldPath)
   return fetchJSON(`/api/spaces/${spaceId}/documents/move-folder`, {
     method: "POST",
-    body: JSON.stringify({ oldPath, newPath }),
+    body: JSON.stringify({ oldPath, newPath, ...(keepNames ? { keepNames } : {}) }),
   })
 }
 

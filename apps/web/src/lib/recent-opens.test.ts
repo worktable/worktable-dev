@@ -117,6 +117,15 @@ describe("recent opens after a move", () => {
       "/spaces/hub/documents/plans/q40",
       "/spaces/hub/folders/notes/q4",
     ])
+    // The moved part in another Unicode form: what's below keeps its own.
+    expect(
+      withMovedOpens(
+        [doc("cafe\u0301/menu", 1)],
+        "hub",
+        "caf\u00e9",
+        "notes/caf\u00e9"
+      ).map((open) => open.path)
+    ).toEqual([`/spaces/hub/documents/notes/${encodeURIComponent("caf\u00e9")}/menu`])
     // Moving it back where an older entry already is keeps one, in its place.
     expect(
       withMovedOpens(

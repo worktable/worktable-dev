@@ -1487,6 +1487,12 @@ documentsRouter.get("/", requireScope("documents:read"), async (c) => {
 const MoveFolderSchema = z.strictObject({
   oldPath: z.string().min(1),
   newPath: z.string().min(1),
+  /**
+   * The new path names folders that exist and the folder's own name, as a
+   * move into another folder does: keep them as they are. Without it, the
+   * path is a name someone typed and is made into one.
+   */
+  keepNames: z.literal(true).optional(),
 })
 
 const ArchiveFolderSchema = z.strictObject({
@@ -1555,7 +1561,9 @@ documentsRouter.post(
     if (pathIsHidden(parsed.data.newPath)) {
       return c.json({ error: HIDDEN_NAME_MESSAGE, code: "HIDDEN_NAME" }, 400)
     }
-    const newPath = slugifyDocPath(parsed.data.newPath)
+    const newPath = parsed.data.keepNames
+      ? parsed.data.newPath
+      : slugifyDocPath(parsed.data.newPath)
     if (!newPath) {
       return c.json(
         {

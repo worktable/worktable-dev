@@ -937,6 +937,32 @@ describe("format-neutral document route", () => {
     expect(listedBefore).not.toContainEqual(expect.stringMatching(/env|git|link/))
     // A link stays where it was, so it alone keeps the old folder.
     expect(await readdir(join(docs, "notes"))).toEqual([".link"])
+
+    // Moved into a folder whose name isn't a slug, the names stay as they
+    // are; a typed name would be made into one.
+    await mkdir(join(docs, "Client Files"), { recursive: true })
+    await writeFile(join(docs, "Client Files", "brief.md"), "# Brief\n")
+    noteSpaceChanged(spaceId)
+    const into = await instance.request(
+      `/api/spaces/${spaceId}/documents/move-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:write",
+        },
+        body: JSON.stringify({
+          oldPath: "library",
+          newPath: "Client Files/library",
+          keepNames: true,
+        }),
+      }
+    )
+    expect(into.status).toBe(200)
+    expect(await into.json()).toMatchObject({ newPath: "Client Files/library" })
+    expect((await readDoc(spaceId, "Client Files/library/readme")).data).toBe(
+      "# Readme"
+    )
   }, 10_000)
 
   it("refuses a folder over the limit with how many it holds, and moves nothing", async () => {

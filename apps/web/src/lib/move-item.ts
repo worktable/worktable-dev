@@ -90,9 +90,11 @@ export function followMove(
   const route = documentPathKey(routePath)
   const item = documentPathKey(from)
   if (route === item) return to
-  return route.startsWith(`${item}/`)
-    ? `${to}${routePath.slice(from.length)}`
-    : null
+  if (!route.startsWith(`${item}/`)) return null
+  // What's below keeps its segments as the route spells them; the moved
+  // part may be spelled in another case or Unicode form.
+  const below = routePath.split("/").slice(from.split("/").length)
+  return [to, ...below].join("/")
 }
 
 /** How the server moves this item. */
@@ -113,7 +115,7 @@ export async function moveItem(
   to: string
 ): Promise<{ to: string; renamed: Array<{ from: string; to: string }> }> {
   if (kind === "folder") {
-    const result = await moveDocumentFolder(spaceId, path, to)
+    const result = await moveDocumentFolder(spaceId, path, to, true)
     return { to: result.newPath, renamed: result.renamed }
   }
   if (kind === "html") {

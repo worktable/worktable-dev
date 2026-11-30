@@ -66,5 +66,9 @@ describe("Move destinations", () => {
       "notes/q4/budget"
     )
     expect(followMove("plans/q40", "plans/q4", "notes/q4")).toBeNull()
+    // The moved part in another Unicode form: what's below keeps its own.
+    expect(followMove("cafe\u0301/menu", "caf\u00e9", "notes/caf\u00e9")).toBe(
+      "notes/caf\u00e9/menu"
+    )
   })
 })

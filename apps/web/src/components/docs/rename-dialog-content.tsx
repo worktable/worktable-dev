@@ -71,6 +71,11 @@ export function RenameDialog({
       onClose()
       return
     }
+    // A name stays in its folder; Move takes it somewhere else.
+    if (title === undefined && newName.includes("/")) {
+      setError("A name can’t include /.")
+      return
+    }
     const newPath =
       title !== undefined
         ? newName.trim()

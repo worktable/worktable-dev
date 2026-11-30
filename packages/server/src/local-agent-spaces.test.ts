@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { scopesForAccess } from "@worktable/types"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -220,6 +220,23 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
         path: "plan",
       })
     ).toMatchObject({ result: { kind: "document" } })
+  })
+
+  it("works in no Space while its limits can't be read", async () => {
+    const codex = await pairCodex()
+    await updateAgentConnection(codex.id, { spaceIds: ["home"] })
+    // As after a restart, with the file damaged since.
+    const elsewhere = await mkdtemp(
+      join(tmpdir(), "worktable-agent-spaces-app-")
+    )
+    setAppDirOverride(elsewhere)
+    expect(canAccessSpace("work", "read", codex.identity)).toBe(true)
+    await writeFile(join(appDir, "agent-connections.json"), "{")
+    setAppDirOverride(appDir)
+    await rm(elsewhere, { recursive: true, force: true })
+    expect(canAccessSpace("home", "read", codex.identity)).toBe(false)
+    expect(canAccessSpace("work", "read", codex.identity)).toBe(false)
+    expect(canAccessSpace("work", "manage", ownerIdentity())).toBe(true)
   })
 
   it("keeps its limit when it pairs again or its credential rotates", async () => {

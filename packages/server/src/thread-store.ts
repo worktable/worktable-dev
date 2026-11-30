@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { withAdmittedRoom } from "./storage-limit.ts"
-import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace } from "./team-policy.ts";
+import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace, readableSpaceIds } from "./team-policy.ts";
 import {
   copyFile,
   mkdir,
@@ -499,9 +499,13 @@ export async function scanAllThreadDigests(
   const scans = await Promise.all(
     locations.map((location) => scanThreadDigests(location))
   )
-  // A team member's scan covers only the Spaces they can read, so it keeps
-  // other members' cached directories unless the directory is gone.
-  const partial = Boolean(currentRequestIdentity() && teamsEnabled())
+  // A team member's scan, or that of an agent kept to some Spaces, covers
+  // only the Spaces they can read, so it keeps others' cached directories
+  // unless the directory is gone.
+  const identity = currentRequestIdentity()
+  const partial = Boolean(
+    identity && (teamsEnabled() || readableSpaceIds(identity) !== null)
+  )
   const scanned = new Set(locations.map((location) => threadsDir(location)))
   for (const dir of threadFiles.keys()) {
     if (!scanned.has(dir) && (!partial || !existsSync(dir))) {

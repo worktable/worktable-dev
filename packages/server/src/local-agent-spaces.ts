@@ -31,9 +31,17 @@ interface LimitIndex {
   byKey: Map<string, SpaceLimit>
   /** By principal ID: Link apps and sign-ins, whose key may be bound later. */
   byPrincipal: Map<string, SpaceLimit>
+  /** The file holds limits that can't be read: every agent works in no Space. */
+  closed?: true
 }
 
 const EMPTY: LimitIndex = { byKey: new Map(), byPrincipal: new Map() }
+const UNREADABLE: LimitIndex = {
+  byKey: new Map(),
+  byPrincipal: new Map(),
+  closed: true,
+}
+const NO_SPACES: SpaceLimit = new Set()
 
 interface StoredLimit {
   workspace?: unknown
@@ -135,10 +143,10 @@ function currentIndex(): LimitIndex {
     cache!.checkedAt = now
     return cache!.index
   }
-  // A file caught mid-replace or damaged keeps the limits last read: a read
-  // failure never lifts them.
+  // A damaged file keeps the limits last read; with none read yet, agents
+  // work in no Space until it can be read. A read failure never lifts a limit.
   const loaded = load(path, signature, workspace)
-  const index = loaded ?? (same ? cache!.index : EMPTY)
+  const index = loaded ?? (same ? cache!.index : UNREADABLE)
   if (!same || cache!.index !== index) revision += 1
   cache = { path, workspace, signature, checkedAt: now, index, revision }
   return index
@@ -152,7 +160,9 @@ export function noteAgentConnectionsWritten(): void {
 /** Whether any agent here has a limit, so callers can skip the work when none does. */
 export function anyLocalSpaceLimits(): boolean {
   const index = currentIndex()
-  return index.byKey.size > 0 || index.byPrincipal.size > 0
+  return (
+    Boolean(index.closed) || index.byKey.size > 0 || index.byPrincipal.size > 0
+  )
 }
 
 /** Changes whenever the limits read from the file change; fences shared reads. */
@@ -169,6 +179,7 @@ export function localSpaceLimit(identity: TokenIdentity): SpaceLimit | null {
   if (identity.principal.type !== "agent" || identity.operatorVerification)
     return null
   const index = currentIndex()
+  if (index.closed) return NO_SPACES
   if (index.byKey.size === 0 && index.byPrincipal.size === 0) return null
   return (
     index.byKey.get(participantKey(identity)) ??
@@ -179,7 +190,8 @@ export function localSpaceLimit(identity: TokenIdentity): SpaceLimit | null {
 
 /** The same, for background work that knows an agent by its participant key. */
 export function localSpaceLimitForKey(key: string): SpaceLimit | null {
-  return currentIndex().byKey.get(key) ?? null
+  const index = currentIndex()
+  return index.closed ? NO_SPACES : (index.byKey.get(key) ?? null)
 }
 
 /** Whether the agent with this participant key may work in a thread's location. */

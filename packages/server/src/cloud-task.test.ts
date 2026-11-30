@@ -335,6 +335,27 @@ describe("Claude's cloud task", () => {
     expect(calls).toHaveLength(4)
   })
 
+  it("waits while its owner keeps it out of the Space, and fires once given it back", async () => {
+    await api("PUT", `/${connectionId}/cloud-task`, { url: URL_OK, token: TOKEN })
+    await until(async () => Boolean((await task()).sessionUrl))
+    await readPending(claude, { mode: "notices" })
+    await until(async () => Boolean((await task()).verifiedAt))
+    expect(calls).toHaveLength(1)
+
+    await comment("Team at 49 feels high.")
+    await until(async () => (await task()).nextAt !== undefined)
+    // Kept out of Pricing before the gathered fire: nothing it could claim.
+    await api("PATCH", `/${connectionId}`, { spaceIds: [] })
+    await later(11_000)
+    expect(calls).toHaveLength(1)
+    expect((await task()).nextAt).toBeUndefined()
+
+    await api("PATCH", `/${connectionId}`, { spaceIds: null })
+    await until(async () => (await task()).nextAt !== undefined)
+    await later(11_000)
+    expect(calls).toHaveLength(2)
+  })
+
   it("never fires twice for one batch, waits when told to, and stops when refused", async () => {
     // The send fails without an answer: a run may have started.
     answers.push(() => {

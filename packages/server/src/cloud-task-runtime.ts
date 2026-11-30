@@ -41,7 +41,9 @@ import { onCheckIn } from "./pending-read.ts"
 import {
   anyLocalSpaceLimits,
   localSpaceLimitForKey,
+  localSpaceLimitRevision,
 } from "./local-agent-spaces.ts"
+import { onWorkspaceChange } from "./workspace-events.ts"
 import { participantsByKey } from "./participant-store.ts"
 import { currentTeamWorktable } from "./team-database.ts"
 import { workspaceCacheKey } from "./workspace.ts"
@@ -346,12 +348,40 @@ export function startCloudTaskRuntime(
     })
   })
 
+  // An agent given back a Space is rung for what waited for it there: a
+  // gathered fire skipped those items while it couldn't claim them.
+  let limits = localSpaceLimitRevision()
+  const offLimits = onWorkspaceChange((event) => {
+    if (event.type !== "participants" || event.spaceId !== undefined) return
+    const revision = localSpaceLimitRevision()
+    if (revision === limits) return
+    limits = revision
+    for (const participantId of targets)
+      record(participantId, async () => {
+        const task = await cloudTaskFor(participantId)
+        if (
+          !task ||
+          !(await unshownAfter(participantId, task.firedRevision ?? 0))
+        )
+          return false
+        return Boolean(
+          await updateCloudTask(participantId, task.generation, (t) => {
+            if (!t.enabled || t.error || !t.verifiedAt) return false
+            if (t.firedAt !== undefined || t.nextAt !== undefined) return false
+            t.nextAt = Date.now() + COALESCE_MS
+            return true
+          })
+        )
+      })
+  })
+
   const offChange = onCloudTaskChange(nudge)
   nudge()
   return () => {
     stopped = true
     offPending()
     offCheckIn()
+    offLimits()
     offChange()
     abort.abort()
     if (timer) clearTimeout(timer)

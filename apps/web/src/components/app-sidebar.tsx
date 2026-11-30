@@ -27,6 +27,7 @@ import {
   File,
   History,
   Folder,
+  FolderInput,
   FolderOpen,
   AlertTriangle,
   LayoutDashboard,
@@ -111,6 +112,7 @@ import {
   queryKeys,
   recordCollectionsQueryOptions,
   spaceQueryOptions,
+  workspaceQueryOptions,
 } from "@/lib/queries"
 import { spaceDocsQueryOptions, useSpaceDocs } from "@/lib/docs-queries"
 import { useLiveSpaceCatalog } from "@/hooks/use-live-space-catalog"
@@ -182,6 +184,16 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { RenameDialog } from "@/components/docs/rename-dialog"
+import {
+  hiddenNameError,
+  moveRefusal,
+  openMove,
+  pathInFolder,
+  takenNameError,
+  type MoveKind,
+} from "@/lib/move-item"
+import { useMoveItem } from "@/hooks/use-move-item"
+import { moveRecentOpens } from "@/lib/recent-opens"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useSkillLibrariesEnabled } from "@/hooks/use-deployment-info"
 import {
@@ -226,6 +238,7 @@ import {
 } from "@/lib/documents-queries"
 import {
   documentPathIsAtOrBelow,
+  documentPathKey,
   specializedDocumentView,
 } from "@/lib/document-views"
 import { canonicalConflictPath, HttpError } from "@/lib/http"
@@ -248,30 +261,6 @@ function folderLifecycleError(error: unknown, fallback: string): string {
   return error instanceof HttpError && [404, 409].includes(error.status)
     ? error.message
     : fallback
-}
-
-/** Why a rename refused a hidden name, as the server says it, for the dialog. */
-function hiddenNameError(error: unknown): string | null {
-  return error instanceof HttpError &&
-    (error.body as { code?: unknown } | null)?.code === "HIDDEN_NAME"
-    ? error.message
-    : null
-}
-
-/** Why a rename failed when the name is already taken, for the dialog. */
-function takenNameError(
-  error: unknown,
-  newPath: string,
-  kind: "doc" | "folder"
-): string | null {
-  if (
-    !(error instanceof HttpError) ||
-    error.status !== 409 ||
-    !error.message.startsWith("Target path already exists")
-  ) {
-    return null
-  }
-  return `A ${kind} named ${newPath.split("/").at(-1)} already exists here.`
 }
 
 // ── Active route ─────────────────────────────────────────────
@@ -1213,6 +1202,7 @@ function WidgetTreeActions({
   archived,
   onRefresh,
   onRenameFolder,
+  onMoveFolder,
   folderArchived,
   onArchiveFolder,
   onRestoreFolder,
@@ -1225,6 +1215,7 @@ function WidgetTreeActions({
   archived: boolean
   onRefresh: (widgetId?: string) => Promise<void>
   onRenameFolder?: () => void
+  onMoveFolder?: () => void
   folderArchived?: boolean
   onArchiveFolder?: () => void
   onRestoreFolder?: () => void
@@ -1321,12 +1312,14 @@ function WidgetTreeActions({
         archived={archived}
         newItems={newItems}
         onRenameFolder={onRenameFolder}
+        onMoveFolder={onMoveFolder}
         folderArchived={folderArchived}
         onArchiveFolder={onArchiveFolder}
         onRestoreFolder={onRestoreFolder}
         onDeleteFolder={onDeleteFolder}
         onCopyHtml={handleCopyHtml}
         onRename={() => setRenameOpen(true)}
+        onMove={() => openMove({ spaceId, path: widgetId })}
         onArchive={handleArchive}
         onRestore={handleRestore}
         onDelete={() => setDeleteOpen(true)}
@@ -1337,7 +1330,6 @@ function WidgetTreeActions({
           onClose={() => setRenameOpen(false)}
           onRename={handleRename}
           currentPath={widgetId}
-          pathInput
         />
       </DeferredMount>
       <DeferredMount active={deleteOpen}>
@@ -1428,12 +1420,14 @@ function WidgetContextMenuButton({
   documentName,
   archived,
   onRenameFolder,
+  onMoveFolder,
   folderArchived,
   onArchiveFolder,
   onRestoreFolder,
   onDeleteFolder,
   onCopyHtml,
   onRename,
+  onMove,
   onArchive,
   onRestore,
   onDelete,
@@ -1442,19 +1436,25 @@ function WidgetContextMenuButton({
   documentName: string
   archived?: boolean
   onRenameFolder?: () => void
+  onMoveFolder?: () => void
   folderArchived?: boolean
   onArchiveFolder?: () => void
   onRestoreFolder?: () => void
   onDeleteFolder?: () => void
   onCopyHtml: () => void
   onRename: () => void
+  onMove: () => void
   onArchive: () => void
   onRestore: () => void
   onDelete: () => void
   newItems?: ReactNode
 }) {
   const hasFolderActions = Boolean(
-    onRenameFolder || onArchiveFolder || onRestoreFolder || onDeleteFolder
+    onRenameFolder ||
+      onMoveFolder ||
+      onArchiveFolder ||
+      onRestoreFolder ||
+      onDeleteFolder
   )
 
   return (
@@ -1481,6 +1481,13 @@ function WidgetContextMenuButton({
             <Pencil className="mr-2 h-4 w-4" />
             Rename
           </DropdownMenuItem>
+          {/* With things under it, the HTML Doc moves with its folder. */}
+          {!hasFolderActions && !archived && (
+            <DropdownMenuItem onClick={onMove}>
+              <FolderInput className="mr-2 h-4 w-4" />
+              Move
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={archived ? onRestore : onArchive}>
             {archived ? (
               <RotateCcw className="mr-2 h-4 w-4" />
@@ -1504,6 +1511,12 @@ function WidgetContextMenuButton({
                 <DropdownMenuItem onClick={onRenameFolder}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Rename
+                </DropdownMenuItem>
+              )}
+              {onMoveFolder && (
+                <DropdownMenuItem onClick={onMoveFolder}>
+                  <FolderInput className="mr-2 h-4 w-4" />
+                  Move
                 </DropdownMenuItem>
               )}
               {(folderArchived ? onRestoreFolder : onArchiveFolder) && (
@@ -1534,15 +1547,27 @@ function WidgetContextMenuButton({
 
 // ── Space Docs Sub-Section ───────────────────────────────────
 
-/** Drag-reorder state and callbacks shared by every row of one doc tree. */
+/**
+ * Where a drag would land on a row: beside it, to reorder, or into it, to
+ * move there when the row is a folder.
+ */
+interface DropHint {
+  path: string
+  after: boolean
+  into: boolean
+}
+
+/** Drag state and callbacks shared by every row of one doc tree. */
 interface DocReorder {
   dragPath: string | null
-  dropHint: { path: string; after: boolean } | null
+  dropHint: DropHint | null
   canDrop: (target: TreeNode) => boolean
+  canDropInto: (target: TreeNode) => boolean
   onDragStart: (node: TreeNode) => void
-  onDragOver: (node: TreeNode, after: boolean) => void
+  onDragOver: (node: TreeNode, after: boolean, into: boolean) => void
   onClearHint: () => void
   onDrop: () => void
+  onDropInto: (target: TreeNode) => void
   onEnd: () => void
 }
 
@@ -1559,32 +1584,41 @@ function treeDragPresentation(node: TreeNode, reorder?: DocReorder) {
           reorder.onDragStart(node)
         },
         onDragOver: (event: React.DragEvent) => {
-          if (!reorder.canDrop(node)) {
+          const rect = event.currentTarget.getBoundingClientRect()
+          const offset = (event.clientY - rect.top) / rect.height
+          // The middle of a folder's row moves into it; its edges reorder.
+          const into =
+            reorder.canDropInto(node) &&
+            (!reorder.canDrop(node) || (offset > 0.25 && offset < 0.75))
+          if (!into && !reorder.canDrop(node)) {
             reorder.onClearHint()
             return
           }
           event.preventDefault()
           event.dataTransfer.dropEffect = "move"
-          const rect = event.currentTarget.getBoundingClientRect()
-          reorder.onDragOver(node, event.clientY > rect.top + rect.height / 2)
+          reorder.onDragOver(node, offset > 0.5, into)
         },
         onDrop: (event: React.DragEvent) => {
           event.preventDefault()
-          if (reorder.canDrop(node) && reorder.dropHint?.path === node.path) {
-            reorder.onDrop()
-          }
+          const hint = reorder.dropHint?.path === node.path ? reorder.dropHint : null
+          if (hint?.into && reorder.canDropInto(node)) reorder.onDropInto(node)
+          else if (hint && reorder.canDrop(node)) reorder.onDrop()
           reorder.onEnd()
         },
         onDragEnd: () => reorder.onEnd(),
       }
     : {}
-  const dropIndicator = dropHere && (
-    <span
-      className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-sidebar-primary ${
-        dropHere.after ? "-bottom-px" : "-top-px"
-      }`}
-    />
-  )
+  const dropIndicator =
+    dropHere &&
+    (dropHere.into ? (
+      <span className="pointer-events-none absolute inset-0 z-10 rounded-md ring-2 ring-inset ring-sidebar-primary" />
+    ) : (
+      <span
+        className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-sidebar-primary ${
+          dropHere.after ? "-bottom-px" : "-top-px"
+        }`}
+      />
+    ))
   return { dragProps, dropIndicator, isDragging }
 }
 
@@ -1684,10 +1718,8 @@ function SpaceTreeSection({
   const [drag, setDrag] = useState<{ path: string; isFolder: boolean } | null>(
     null
   )
-  const [dropHint, setDropHint] = useState<{
-    path: string
-    after: boolean
-  } | null>(null)
+  const [dropHint, setDropHint] = useState<DropHint | null>(null)
+  const move = useMoveItem(spaceId)
   const dragPath = drag?.path ?? null
   const pendingSaveRef = useRef<string[] | null>(null)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
@@ -1731,6 +1763,40 @@ function SpaceTreeSection({
       // visible effect. Every common document format otherwise shares ordering.
       target.isFolder === drag.isFolder
   )
+
+  // A drop in the middle of a folder's row moves the item into that folder.
+  const canDropInto = useStableCallback(
+    (target: TreeNode) =>
+      drag !== null &&
+      target.isFolder &&
+      !target.archived &&
+      !pathIsAtOrBelow(target.path, drag.path) &&
+      documentPathKey(parentOf(drag.path)) !== documentPathKey(target.path) &&
+      (!drag.isFolder || index.folderSupports(drag.path, "move"))
+  )
+
+  const handleDropInto = useStableCallback((target: TreeNode) => {
+    if (!drag) return
+    const kind: MoveKind = drag.isFolder
+      ? "folder"
+      : index.isHtmlDocument(drag.path)
+        ? "html"
+        : "document"
+    void move({
+      kind,
+      path: drag.path,
+      folder: target.path,
+      folderLabel: target.label,
+    }).catch((error: unknown) => {
+      toast.error(
+        moveRefusal(
+          error,
+          pathInFolder(drag.path, target.path),
+          drag.isFolder ? "folder" : "doc"
+        ) ?? "Couldn’t move it. Try again."
+      )
+    })
+  })
 
   const handleDrop = useStableCallback(() => {
     if (!dragPath || !dropHint) return
@@ -1801,23 +1867,25 @@ function SpaceTreeSection({
       dragPath,
       dropHint,
       canDrop,
+      canDropInto,
       onDragStart: (node) =>
         setDrag({ path: node.path, isFolder: node.isFolder }),
-      onDragOver: (node, after) => {
+      onDragOver: (node, after, into) => {
         setDropHint((prev) =>
-          prev?.path === node.path && prev.after === after
+          prev?.path === node.path && prev.after === after && prev.into === into
             ? prev
-            : { path: node.path, after }
+            : { path: node.path, after, into }
         )
       },
       onClearHint: () => setDropHint(null),
       onDrop: handleDrop,
+      onDropInto: handleDropInto,
       onEnd: () => {
         setDrag(null)
         setDropHint(null)
       },
     }),
-    [dragPath, dropHint, canDrop, handleDrop]
+    [dragPath, dropHint, canDrop, canDropInto, handleDrop, handleDropInto]
   )
   // Use the common catalog so every archived format keeps its current row visible.
   const hasArchivedCurrent = useRouterState({
@@ -2284,6 +2352,8 @@ function DocTreeItem({
   }
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const moveThis = () => openMove({ spaceId, path: node.path })
+  const queryClient = useQueryClient()
   const userCollapsedNodeRef = useRef(false)
   const filesOn = useDeploymentInfo().data?.capabilities.files ?? false
   const isFile = node.format?.id === "worktable.file"
@@ -2348,6 +2418,14 @@ function DocTreeItem({
     const openPath = router.state.location.pathname
     // Keep an open document on screen where it now lives.
     const follow = async (renamed: Array<{ from: string; to: string }>) => {
+      const worktableId = queryClient.getQueryData(
+        workspaceQueryOptions().queryKey
+      )?.id
+      if (worktableId) {
+        for (const { from, to } of renamed) {
+          moveRecentOpens(worktableId, spaceId, from, to)
+        }
+      }
       await Promise.all([
         onRefresh(),
         ...(node.isFolder ? [onWidgetRefresh()] : []),
@@ -2654,6 +2732,9 @@ function DocTreeItem({
                           ? undefined
                           : () => setRenameOpen(true)
                       }
+                      onMoveFolder={
+                        folderMoveUnavailable || archived ? undefined : moveThis
+                      }
                       folderArchived={folderArchived}
                       onArchiveFolder={
                         folderArchiveUnavailable ? undefined : handleArchiveFolder
@@ -2677,6 +2758,9 @@ function DocTreeItem({
                         folderMoveUnavailable
                           ? undefined
                           : () => setRenameOpen(true)
+                      }
+                      onMove={
+                        folderMoveUnavailable || archived ? undefined : moveThis
                       }
                       onDelete={
                         folderDeleteUnavailable
@@ -2790,6 +2874,7 @@ function DocTreeItem({
             documentName={node.label}
             archived={archived}
             onRename={() => setRenameOpen(true)}
+            onMove={archived ? undefined : moveThis}
             onDelete={() => setDeleteOpen(true)}
             onArchive={handleArchive}
             onRestore={handleRestore}

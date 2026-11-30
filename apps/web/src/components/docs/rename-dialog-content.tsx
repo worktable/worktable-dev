@@ -31,7 +31,6 @@ export interface RenameDialogProps {
    */
   title?: string
   isFolder?: boolean
-  pathInput?: boolean
   itemType?: "Doc" | "File" | "Thread"
   maxLength?: number
 }
@@ -43,7 +42,6 @@ export function RenameDialog({
   currentPath,
   title,
   isFolder,
-  pathInput,
   itemType = "Doc",
   maxLength,
 }: RenameDialogProps) {
@@ -55,7 +53,7 @@ export function RenameDialog({
   const parts = currentPath.split("/")
   const currentName = parts[parts.length - 1]
   const parentDir = parts.slice(0, -1).join("/")
-  const currentValue = title ?? (pathInput ? currentPath : currentName)
+  const currentValue = title ?? currentName
   // A file keeps its extension when the new name gives none.
   const finalName = (typed: string) =>
     itemType === "File" ? renamedFileName(currentName ?? "", typed) : typed
@@ -74,7 +72,7 @@ export function RenameDialog({
       return
     }
     const newPath =
-      title !== undefined || pathInput
+      title !== undefined
         ? newName.trim()
         : parentDir
           ? `${parentDir}/${finalName(newName.trim())}`
@@ -108,16 +106,14 @@ export function RenameDialog({
             Rename {isFolder ? "Folder" : itemType}
           </ResponsiveDialogTitle>
           <ResponsiveDialogDescription>
-            {pathInput
-              ? "Change its name or use / to move it into a folder."
-              : `Enter a new name for this ${isFolder ? "folder" : itemType.toLowerCase()}.`}
+            {`Enter a new name for this ${isFolder ? "folder" : itemType.toLowerCase()}.`}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
 
         <ResponsiveDialogBody>
           <div className="space-y-2">
             <label htmlFor="new-name" className="text-sm font-medium">
-              {pathInput ? "New path" : "New name"}
+              New name
             </label>
             <Input
               id="new-name"

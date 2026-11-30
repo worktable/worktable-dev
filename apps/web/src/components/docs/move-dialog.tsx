@@ -1,0 +1,305 @@
+import { useMemo, useState, type ReactNode } from "react"
+import { Check, Folder, FolderInput, FolderPlus } from "lucide-react"
+import {
+  ResponsiveDialog,
+  ResponsiveDialogBody,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogFooter,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@worktable/ui/components/responsive-dialog"
+import { Button } from "@worktable/ui/components/button"
+import { Input } from "@worktable/ui/components/input"
+import { TruncatedText } from "@worktable/ui/components/truncated-text"
+import { cn } from "@worktable/ui/lib/utils"
+import { DocumentNodeIcon } from "@/components/document-node-icon"
+import { SpaceIcon } from "@/components/spaces/space-icon"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { useMoveItem } from "@/hooks/use-move-item"
+import { useSpaceDocs } from "@/lib/docs-queries"
+import { useDocuments } from "@/lib/documents-queries"
+import {
+  destinationFolders,
+  folderSegment,
+  moveRefusal,
+  parentFolder,
+  pathInFolder,
+  type MoveKind,
+  type MoveTarget,
+} from "@/lib/move-item"
+import { useSpaces } from "@/lib/queries"
+import {
+  findTreeNode,
+  getDocOrder,
+  getDocSort,
+  spaceDocumentIndex,
+  spaceDocumentTrees,
+} from "@/lib/space-document-tree"
+import type { DocListEntry, DocumentListItem } from "@worktable/types"
+
+const NO_DOCUMENTS: DocumentListItem[] = []
+const NO_DOCS: DocListEntry[] = []
+
+/**
+ * Move one item to another folder in its Space: the folders as the sidebar
+ * lists them, the Space's top level, and a new folder made by moving into it.
+ */
+export function MoveDialog({
+  target,
+  open,
+  onClose,
+}: {
+  target: MoveTarget
+  open: boolean
+  onClose: () => void
+}) {
+  const { spaceId, path } = target
+  const isMobile = useIsMobile()
+  const move = useMoveItem(spaceId)
+  const { data: spaces } = useSpaces()
+  const space = spaces?.find((entry) => entry.id === spaceId)
+  const { data: documents } = useDocuments(spaceId)
+  const { data: docs } = useSpaceDocs(spaceId)
+
+  const { tree, node, kind } = useMemo(() => {
+    const input = {
+      documents: documents ?? NO_DOCUMENTS,
+      docs: docs ?? NO_DOCS,
+    }
+    const trees = spaceDocumentTrees({
+      ...input,
+      sort: space ? getDocSort(space) : "custom",
+      order: space ? getDocOrder(space) : undefined,
+      live: true,
+    })
+    const index = spaceDocumentIndex(input)
+    const found = findTreeNode(trees.active, path)
+    const kind: MoveKind = found?.isFolder
+      ? "folder"
+      : index.isHtmlDocument(path)
+        ? "html"
+        : "document"
+    return { tree: trees.active, node: found, kind }
+  }, [documents, docs, space, path])
+
+  const current = parentFolder(node?.path ?? path)
+  const folders = useMemo(() => destinationFolders(tree, path), [tree, path])
+  const [selected, setSelected] = useState(current)
+  // A new folder goes inside the one selected, named as typed.
+  const [newFolder, setNewFolder] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const noun =
+    node?.isFolder && node.kind === "folder"
+      ? "Folder"
+      : kind === "html"
+        ? "HTML Doc"
+        : node?.format?.id === "worktable.file"
+          ? "File"
+          : "Doc"
+  const segment = newFolder === null ? null : folderSegment(newFolder)
+  const destination =
+    segment === null ? selected : segment ? (selected ? `${selected}/${segment}` : segment) : null
+  const unchanged = destination === current
+  const folderLabel = (folder: string) =>
+    folder === ""
+      ? (space?.name ?? "Top Level")
+      : (findTreeNode(tree, folder)?.label ??
+        newFolder?.trim() ??
+        folder.split("/").at(-1) ??
+        folder)
+
+  const choose = (folder: string) => {
+    setSelected(folder)
+    setError(null)
+  }
+
+  const submit = async () => {
+    if (pending || destination === null || unchanged || !node) return
+    setPending(true)
+    try {
+      await move({
+        kind,
+        path: node.path,
+        folder: destination,
+        folderLabel: folderLabel(destination),
+      })
+      onClose()
+    } catch (failure) {
+      setError(
+        moveRefusal(
+          failure,
+          pathInFolder(node.path, destination),
+          noun === "Folder" ? "folder" : "doc"
+        ) ?? "Couldn’t move it. Try again."
+      )
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const row = (options: {
+    folder: string
+    depth: number
+    icon: ReactNode
+    label: string
+  }) => {
+    const isSelected = newFolder === null && selected === options.folder
+    return (
+      <button
+        key={options.folder || "\0top"}
+        type="button"
+        role="option"
+        aria-selected={isSelected}
+        onClick={() => choose(options.folder)}
+        className={cn(
+          "flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md py-2 pr-3 text-left text-sm transition-colors duration-180 sm:min-h-9",
+          isSelected
+            ? "bg-surface-selected font-medium text-foreground"
+            : "text-foreground/80 hover:bg-surface-hover"
+        )}
+        style={{ paddingLeft: `${12 + options.depth * 16}px` }}
+      >
+        {options.icon}
+        <TruncatedText text={options.label} className="min-w-0 flex-1" />
+        {isSelected && <Check className="size-4 shrink-0 text-primary" />}
+      </button>
+    )
+  }
+
+  // The new folder's field sits where the folder will appear: under the one
+  // selected, one step in.
+  const newFolderDepth =
+    selected === ""
+      ? 0
+      : (folders.find((folder) => folder.node.path === selected)?.depth ?? -1) + 1
+  const newFolderField = (
+    <div
+      key="\0new"
+      className="flex items-center gap-2 py-1 pr-1"
+      style={{ paddingLeft: `${12 + newFolderDepth * 16}px` }}
+    >
+      <FolderPlus className="size-4 shrink-0 text-primary/60" />
+      <Input
+        aria-label="New folder name"
+        placeholder="Folder name"
+        value={newFolder ?? ""}
+        autoFocus
+        maxLength={64}
+        onChange={(event) => {
+          setNewFolder(event.target.value)
+          setError(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") void submit()
+          if (event.key === "Escape") {
+            // Leave the field, not the dialog.
+            event.stopPropagation()
+            setNewFolder(null)
+          }
+        }}
+        className="h-9"
+      />
+    </div>
+  )
+
+  const rows: ReactNode[] = [
+    row({
+      folder: "",
+      depth: 0,
+      icon: space ? (
+        <SpaceIcon space={space} className="shrink-0" />
+      ) : (
+        <Folder className="size-4 shrink-0 text-primary/60" />
+      ),
+      label: space?.name ?? "Top Level",
+    }),
+  ]
+  if (newFolder !== null && selected === "") rows.push(newFolderField)
+  for (const { node: folder, depth } of folders) {
+    rows.push(
+      row({
+        folder: folder.path,
+        depth: depth + 1,
+        icon:
+          folder.kind === "folder" ? (
+            <Folder className="size-4 shrink-0 text-primary/60" />
+          ) : (
+            <DocumentNodeIcon
+              node={folder}
+              className="size-4 shrink-0 text-muted-foreground/60"
+            />
+          ),
+        label: folder.label,
+      })
+    )
+    if (newFolder !== null && selected === folder.path) rows.push(newFolderField)
+  }
+
+  return (
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !pending) onClose()
+      }}
+    >
+      <ResponsiveDialogContent>
+        <ResponsiveDialogHeader>
+          <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-surface-tint">
+            <FolderInput className="h-5 w-5 text-primary" />
+          </div>
+          <ResponsiveDialogTitle>Move {noun}</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription>
+            <span className="block truncate">{node?.label ?? path}</span>
+          </ResponsiveDialogDescription>
+        </ResponsiveDialogHeader>
+        <ResponsiveDialogBody>
+          <div className="space-y-2">
+            <span id="move-folder-label" className="block text-sm font-medium">
+              Folder
+            </span>
+            <div
+              role="listbox"
+              aria-labelledby="move-folder-label"
+              className="well scroll-fade max-h-72 overflow-y-auto rounded-lg p-1"
+            >
+              {rows}
+              {newFolder === null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewFolder("")
+                    setError(null)
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-muted-foreground transition-colors duration-180 hover:bg-surface-hover hover:text-foreground sm:min-h-9"
+                >
+                  <FolderPlus className="size-4 shrink-0" />
+                  New Folder
+                </button>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+        </ResponsiveDialogBody>
+        <ResponsiveDialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={pending}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => void submit()}
+            disabled={!node || destination === null || unchanged || pending}
+            autoFocus={!isMobile && newFolder === null}
+          >
+            {pending ? "Moving…" : "Move"}
+          </Button>
+        </ResponsiveDialogFooter>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  )
+}

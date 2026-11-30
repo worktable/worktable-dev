@@ -122,6 +122,7 @@ import { rendererPreloads } from "@/lib/document-renderers"
 import { preloadWhenIdle, whenQuiet } from "@/lib/idle-preload"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { WelcomeHost } from "@/components/help/welcome-host"
+import { MoveHost } from "@/components/docs/move-host"
 import { RecentColumn } from "@/components/recent-column"
 // Only Worktable Desktop offers to move agents, so browsers never load it.
 // Desktop injects its bridge before any page script runs.
@@ -880,6 +881,7 @@ function RootLayout() {
         ) : null}
         <Toaster theme={theme} />
         <WelcomeHost />
+        <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}
         <UpdateNudge />
         {inDesktop ? (

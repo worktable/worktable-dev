@@ -53,12 +53,20 @@ export function firstLineCenter(block: Element): number | null {
  */
 export const sideMenuFirstLine: Middleware = {
   name: "worktableSideMenuFirstLine",
-  fn: ({ y, elements, rects }) => {
+  fn: ({ x, y, elements, rects }) => {
     const reference = elements.reference
     const block =
       reference instanceof Element ? reference : reference.contextElement
     const center = block ? firstLineCenter(block) : null
     if (center === null) return {}
-    return { y: y + center - rects.floating.height / 2 }
+    // The row handle occupies the wrapper's left padding. Keep the block
+    // buttons to its left as the table and its block anchor widen together.
+    const table = block?.querySelector(
+      ':scope > [data-content-type="table"] .tableWrapper'
+    )
+    const inset = table
+      ? Number.parseFloat(getComputedStyle(table).paddingLeft)
+      : 0
+    return { x: x - inset, y: y + center - rects.floating.height / 2 }
   },
 }

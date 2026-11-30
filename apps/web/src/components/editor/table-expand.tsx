@@ -73,7 +73,7 @@ export function TableExpandControl({
       [...expanded]
         .map(
           (id) =>
-            `.bn-editor [data-id="${CSS.escape(id)}"] > .bn-block > [data-content-type="table"] .tableWrapper{--doc-expanded-width:calc(var(--doc-pane-width,100%) - 3rem);width:calc(var(--doc-expanded-width) + var(--bn-table-handle-size) + var(--bn-table-widget-size))!important;max-width:none;margin-left:calc((100% - var(--doc-expanded-width)) / 2 - var(--bn-table-handle-size))}`
+            `.bn-editor [data-id="${CSS.escape(id)}"] > .bn-block{--doc-table-available-width:var(--doc-pane-width, 100%)}`
         )
         .join(""),
     [expanded]

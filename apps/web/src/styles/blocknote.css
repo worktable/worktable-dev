@@ -930,24 +930,67 @@
    and no fill, so the table sits on the page. Shared with Markdown.
    ============================================ */
 
-/* BlockNote pads the wrapper for its row and column handles; pull it out by
-   that padding so the table itself lines up with the text column. */
+.bn-editor .bn-block:where(:has(> [data-content-type="table"])) {
+  /* Expanded tables use the reading pane's width, set per block in
+     table-expand.tsx. Reset the value here so nested tables expand separately. */
+  --doc-table-available-width: 100%;
+  --doc-table-right-gutter: 1.5rem;
+  --doc-table-left-gutter: var(--doc-table-right-gutter);
+  --doc-table-half-extra: (var(--doc-table-available-width) - 100%) / 2;
+  --doc-table-left-limit: var(--doc-table-available-width);
+  --doc-table-left-offset: clamp(
+    0px,
+    var(--doc-table-half-extra) - var(--doc-table-left-gutter),
+    var(--doc-table-left-limit)
+  );
+  --doc-table-right-offset: max(
+    0px,
+    var(--doc-table-half-extra) - var(--doc-table-right-gutter)
+  );
+  /* Move the side menu's block anchor with the expanding table. The matching
+     padding keeps child blocks and the table's original width basis in place. */
+  margin-left: calc(-1 * var(--doc-table-left-offset));
+  padding-left: var(--doc-table-left-offset);
+  transition:
+    margin-left var(--doc-motion),
+    padding-left var(--doc-motion);
+}
+
+.bn-editor[contenteditable="true"]
+  .bn-block:has(> [data-content-type="table"]) {
+  /* Leave room for both block buttons and the table's row handle. */
+  --doc-table-left-gutter: 4rem;
+  /* BlockNote stops tracking hover 250px from the text column. Keep the
+     buttons within reach on wide panes while the table grows to the right. */
+  --doc-table-left-limit: 180px;
+}
+
+/* Counter the wrapper's padding so the collapsed table starts at the text
+   column and the expanded table starts at its new gutter. */
 .bn-editor [data-content-type="table"] .tableWrapper {
   width: calc(
-    100% + var(--bn-table-handle-size) + var(--bn-table-widget-size)
+    100% + var(--doc-table-left-offset) + var(--doc-table-right-offset) +
+      var(--bn-table-handle-size) +
+      var(--bn-table-widget-size)
   ) !important;
+  max-width: none;
   flex: none;
   margin: calc(-1 * var(--bn-table-handle-size))
     calc(-1 * var(--bn-table-widget-size))
     calc(-1 * var(--bn-table-widget-size))
-    calc(-1 * var(--bn-table-handle-size));
+    calc(-1 * (var(--bn-table-handle-size) + var(--doc-table-left-offset)));
   overflow-x: auto;
   transition:
     width var(--doc-motion),
     margin-left var(--doc-motion);
 }
 
-/* Expanded tables widen to the reading pane; see table-expand.tsx. */
+@media (prefers-reduced-motion: reduce) {
+  .bn-editor .bn-block:has(> [data-content-type="table"]),
+  .bn-editor [data-content-type="table"] .tableWrapper {
+    transition: none;
+  }
+}
 
 .bn-editor [data-content-type="table"] table {
   margin: 0 !important;

@@ -2,6 +2,7 @@
 
 ## 0.0.26
 
+- The agent's Worktable tools always use this connection. A `worktable` entry already in OpenClaw's MCP servers with another token, often copied from another agent's setup, is replaced when you connect, and once when the Gateway starts on an existing connection, so the agent's edits and messages no longer show under another agent's name. A Worktable server you removed stays removed.
 - The agent answers comments sent to it, not only thread messages, on Worktable 0.1.53 or later. The comments waiting on one page come as one turn, in a conversation of their own for that page, and the answer is posted on each one the agent didn't answer itself. The same owner rule applies: a page with a comment from someone the agent doesn't take direction from runs no turn. An older Worktable is asked for thread messages only, as before.
 - A turn the Gateway cuts short to restart is no longer answered with OpenClaw's "Gateway is restarting" notice. It waits for its next lease instead, and an answer OpenClaw recovers after the restart goes where the turn came from, threads and comments alike.
 

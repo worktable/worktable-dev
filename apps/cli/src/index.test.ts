@@ -2152,6 +2152,22 @@ describe("MCP exposure and rotation command integration", () => {
       // Removing Codex turns back on only what setup turned off.
       expectCliSuccess(runCli(["mcp", "remove", "codex"], env), "mcp remove")
       expect(readFileSync(codexPath, "utf8")).toBe("[apps.someone_elses_app]\nenabled = true\n")
+
+      // Codex connected to another Worktable first: this one gets its own
+      // entry beside it, and removing this one leaves that one, with the
+      // account's Worktable still off.
+      const other = '[apps.someone_elses_app]\nenabled = true\n\n[mcp_servers.worktable]\nurl = "https://team.example/mcp"\n'
+      writeFileSync(codexPath, other)
+      const added = runCli(["mcp", "setup", "codex"], env)
+      expectCliSuccess(added, "mcp setup beside another")
+      const entry = readFileSync(codexPath, "utf8").match(/\[mcp_servers\.(worktable-[a-z0-9-]+)\]\nurl = "http:\/\/127\.0\.0\.1:\d+\/mcp"\nhttp_headers/)?.[1]
+      expect(entry).toBeDefined()
+      expect(added.stdout).toContain(`(${entry})`)
+      expect(readFileSync(codexPath, "utf8").startsWith(other)).toBe(true)
+      expectCliSuccess(runCli(["mcp", "remove", "codex"], env), "mcp remove beside another")
+      expect(readFileSync(codexPath, "utf8")).toBe(
+        `${other}\n[apps.asdk_app_6ac4b8759d30819186ae134d52d04610]\nenabled = false\n`
+      )
     } finally {
       rmSync(home, { recursive: true, force: true })
       cleanup()

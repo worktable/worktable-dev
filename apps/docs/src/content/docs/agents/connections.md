@@ -51,8 +51,23 @@ Worktable connection it gets from your claude.ai or ChatGPT account, so the
 agent works only as itself. In Codex that is `enabled = false` for Worktable's
 app under `[apps]` in `config.toml`; in Claude Code, a `deniedMcpServers` entry
 for `claude.ai Worktable` in its user `settings.json`. Your other apps and
-connectors stay on, and `worktable mcp remove` turns back on what setup turned
-off.
+connectors stay on. `worktable mcp remove` turns back on what setup turned
+off, once the agent has no Worktable left.
+
+### Several Worktables
+
+A coding agent can work in several Worktables at once, such as your own and
+your team's. In each one it is a separate member with the same name, and in
+the agent each has its own entry:
+
+- The first Worktable an agent connects is `worktable`.
+- Each other one is named after its Worktable, such as `worktable-acme`. Its
+  tools carry that name, so a request about Acme's work goes to Acme.
+- Connecting a Worktable the agent already has updates its own entry. An
+  entry belongs to the Worktable whose address it calls.
+
+Connecting never replaces another Worktable's entry. `worktable mcp remove`
+removes only this Worktable's, and leaves the others.
 
 For any other MCP agent, choose **Other**. On Cloud, add the address to your
 agent and sign in. On local or self-hosted Worktable, run the command shown,
@@ -100,8 +115,7 @@ On local or self-hosted Worktable, choose the app and run the command shown:
 
 Then start a new session, or reload VS Code. If the Worktable plugin for Cloud
 is already installed in Copilot CLI, its Cloud server takes the place of this
-connection: run `copilot plugin uninstall worktable`, then the command again
-with `--replace`.
+connection: run `copilot plugin uninstall worktable`, then the command again.
 
 ### Devin and Junie
 

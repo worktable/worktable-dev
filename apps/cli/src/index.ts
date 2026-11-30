@@ -4564,7 +4564,9 @@ async function mcpPrintConfig(
       agent: `manual-${clientId}`,
       scopes: [...DEFAULT_AGENT_TOKEN_SCOPES],
     })
-    printClientConfig(clientId as McpSnippetClientId, effective, token)
+    printClientConfig(clientId as McpSnippetClientId, effective, token, {
+      thisMachine: !useRemote,
+    })
     console.log()
     console.log(
       style.yellow(
@@ -4580,7 +4582,9 @@ async function mcpPrintConfig(
     }
     return
   }
-  printClientConfig(clientId as McpSnippetClientId, config)
+  printClientConfig(clientId as McpSnippetClientId, config, undefined, {
+    thisMachine: true,
+  })
   // Reachable binds and configured public origins need an explicit bearer.
   // Minted credentials can coexist with bare same-machine loopback clients.
   if (config.service.reachable || resolveInviteOrigin(config).configured) {

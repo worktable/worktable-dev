@@ -75,7 +75,7 @@ import {
   type ConnectionRequestTarget,
 } from "../connection-request-store.ts";
 import { readSpace } from "../store.ts";
-import { getWorkspaceRoot } from "../workspace.ts";
+import { ensureWorkspaceManifest, getWorkspaceRoot } from "../workspace.ts";
 import { hostedAgentBase, isHosted } from "../hosted.ts";
 import { resolveOrigin } from "./system.ts";
 
@@ -556,7 +556,13 @@ pairingRouter.post("/target", async (c) => {
       result.reason === "not_found" ? 404 : 410
     );
   }
-  return c.json({ client: result.client });
+  // Where the code connects and the Worktable's name, so the connector can
+  // give it its own entry in each client before the code is used.
+  return c.json({
+    client: result.client,
+    mcpUrl: result.mcpUrl,
+    name: ensureWorkspaceManifest().name,
+  });
 });
 
 // POST /api/pairing/redeem — the connector trades the code for the endpoint

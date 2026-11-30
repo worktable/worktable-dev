@@ -284,6 +284,8 @@ export interface McpSnippetInput {
    * stores a connectable 127.0.0.1 endpoint, so the URL always looks loopback.
    */
   reachable?: boolean
+  /** The server's name in the client: `worktable`, or `worktable-<name>` beside another Worktable. */
+  entry?: string
 }
 
 export interface McpClientSnippet {
@@ -338,6 +340,7 @@ export function mcpClientSnippet(
 ): McpClientSnippet {
   const meta = MCP_CLIENTS[id]
   const { endpoint, token, reachable } = input
+  const name = input.entry ?? "worktable"
   const base = {
     id,
     label: meta.label,
@@ -365,7 +368,7 @@ export function mcpClientSnippet(
       return {
         ...base,
         language: "shell",
-        body: `claude mcp add --transport http worktable ${endpoint} --scope user${
+        body: `claude mcp add --transport http ${name} ${endpoint} --scope user${
           token ? ` --header "Authorization: Bearer ${token}"` : ""
         }`,
       }
@@ -376,7 +379,7 @@ export function mcpClientSnippet(
       return {
         ...base,
         language: "toml",
-        body: `[mcp_servers.worktable]\nurl = "${endpoint}"\n${header}`.trimEnd(),
+        body: `[mcp_servers.${name}]\nurl = "${endpoint}"\n${header}`.trimEnd(),
       }
     }
     case "cursor":
@@ -385,7 +388,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           mcpServers: {
-            worktable: {
+            [name]: {
               url: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
             },
@@ -401,7 +404,7 @@ export function mcpClientSnippet(
         body: jsonBody({
           mcp: {
             servers: {
-              worktable: {
+              [name]: {
                 type: "remote",
                 url: endpoint,
                 ...(token ? { headers: bearerHeaders(token) } : {}),
@@ -416,7 +419,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           servers: {
-            worktable: {
+            [name]: {
               type: "http",
               url: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
@@ -430,7 +433,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           mcpServers: {
-            worktable: {
+            [name]: {
               type: "http",
               url: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
@@ -445,7 +448,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           mcpServers: {
-            worktable: {
+            [name]: {
               serverUrl: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
             },
@@ -459,7 +462,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           mcpServers: {
-            worktable: {
+            [name]: {
               url: endpoint,
               transport: "http",
               ...(token ? { headers: bearerHeaders(token) } : {}),
@@ -474,7 +477,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           mcpServers: {
-            worktable: {
+            [name]: {
               url: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
             },
@@ -494,7 +497,7 @@ export function mcpClientSnippet(
         language: "json",
         body: jsonBody({
           [key]: {
-            worktable: {
+            [name]: {
               ...extra,
               url: endpoint,
               ...(token ? { headers: bearerHeaders(token) } : {}),
@@ -508,7 +511,7 @@ export function mcpClientSnippet(
         ...base,
         language: "json",
         body: jsonBody({
-          name: "worktable",
+          name,
           type: "remote",
           url: endpoint,
           enabled: true,

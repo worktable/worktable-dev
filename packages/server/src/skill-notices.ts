@@ -276,14 +276,39 @@ export async function listSkills(reader: SkillReader) {
   return { skills: live.map((skill) => listing(skill, selector)) }
 }
 
-/** worktable_state's skills, which the agent has now seen. */
-export async function stateSkills(reader: SkillReader, spaceId?: string) {
+/**
+ * How near a skill's library is to the Space an agent works in: that
+ * Space's own, then the agent's, then the Worktable's, then other Spaces'.
+ */
+function nearness(skill: AgentSkill, spaceId: string): number {
+  const library = skill.entry.library
+  if (library.kind === "space") return library.spaceId === spaceId ? 0 : 3
+  return library.kind === "agent" ? 1 : 2
+}
+
+/**
+ * worktable_state's skills, which the agent has now seen. With a Space,
+ * only that Space's library besides the Worktable's and the agent's own;
+ * acrossSpaces lists every Space's that the agent can read too, nearest
+ * first, since reading a Space is what decides who follows its skills.
+ */
+export async function stateSkills(
+  reader: SkillReader,
+  spaceId?: string,
+  options: { acrossSpaces?: boolean } = {}
+) {
   if (reader.participantId) noteCall(reader.participantId, Date.now())
-  const { live, removed } = await skillsForAgent(reader, { spaceId })
+  const scoped = spaceId && !options.acrossSpaces ? spaceId : undefined
+  const { live: found, removed } = await skillsForAgent(reader, { spaceId: scoped })
+  const live = spaceId && options.acrossSpaces
+    ? found.map((skill, index) => ({ skill, index }))
+        .sort((a, b) => nearness(a.skill, spaceId) - nearness(b.skill, spaceId) || a.index - b.index)
+        .map(({ skill }) => skill)
+    : found
   const shown = live.slice(0, STATE_SKILL_LIMIT)
   // A name is shared whether or not the other skill is in this Space, since
   // reading by name looks in every library.
-  const selector = selectorFor(spaceId ? (await skillsForAgent(reader)).live : live)
+  const selector = selectorFor(scoped ? (await skillsForAgent(reader)).live : live)
   if (reader.participantId && (shown.length > 0 || removed.length > 0)) {
     // Merged after the wait, so a change seen meanwhile isn't undone.
     const marks = { ...marksFor(reader.participantId), ...marksOf(shown, removed) }

@@ -3021,7 +3021,12 @@ async function _dispatchOperationInner(
         (args["includeArchived"] as boolean | undefined) ?? false
       // Listed last, so a state that fails never counts as the agent
       // seeing its skills.
-      const skills = async () => await stateSkills(skillReaderFor(identity), spaceId)
+      // On the preview surface a Space's state lists every readable
+      // Space's skills, that Space's first.
+      const skills = async () =>
+        await stateSkills(skillReaderFor(identity), spaceId, {
+          acrossSpaces: context.surface === "preview",
+        })
       if (!spaceId) {
         const spaces = (await listSpaces()).filter(
           (space) => includeArchived || !getSpaceArchiveInfo(space)

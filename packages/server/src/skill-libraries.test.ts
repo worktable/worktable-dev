@@ -281,6 +281,30 @@ describe("skill libraries", () => {
     ])
   })
 
+  it("lists every readable Space's skills in a Space's state on the preview tools, that Space's first", async () => {
+    await addRelease()
+    await addRelease({ kind: "space" })
+    await rest("POST", "/api/library", {
+      spaceId: "private",
+      path: "pay-runbook",
+      description: "Use when running payroll.",
+      library: { kind: "space" },
+    })
+    const listed = async (surface: "released" | "preview") =>
+      ((await call(await connect(surface), "worktable_state", { spaceId: "private" })).skills as Array<{
+        name: string
+        library: string
+      }>).map((skill) => `${skill.library}/${skill.name}`)
+    // Released: that Space's and the Worktable's only, by name.
+    expect(await listed("released")).toEqual(["Space: Private/pay-runbook", "Worktable/release-checklist"])
+    // Preview: Ops's too, after the Space's own and the Worktable's.
+    expect(await listed("preview")).toEqual([
+      "Space: Private/pay-runbook",
+      "Worktable/release-checklist",
+      "Space: Ops/release-checklist",
+    ])
+  })
+
   it("turns an agent's changes into proposals that do nothing until a person approves", async () => {
     const agent = await connect()
     const proposed = await call(agent, "worktable_skills_write", {

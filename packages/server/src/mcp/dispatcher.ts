@@ -1,4 +1,5 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
+import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
 import { commentReplier, commentRecipients } from "../comment-recipients.ts"
 import { markOpened, readPending } from "../pending-read.ts"
@@ -1175,7 +1176,9 @@ export async function dispatchOperation(
   }
   const result = await runAsActivityActor(principal, () =>
     _dispatchOperationInner(operationId, args, { ...context, principal })
-  )
+  ).catch(async (error: unknown) => {
+    throw await withForward(error, args)
+  })
   authorize()
   const operation = OPERATION_DEFINITIONS[operationId]
   if (operation?.mutation === "records") {
@@ -1186,6 +1189,33 @@ export async function dispatchOperation(
     invalidateSearchIndex(typeof spaceId === "string" ? { spaceId } : undefined)
   }
   return result
+}
+
+/**
+ * A Doc that moved to another Space is not found by its old path. Say where
+ * it went, when the caller can read that Space; anyone else hears only that
+ * it isn't there. Read only after a miss.
+ */
+async function withForward(
+  error: unknown,
+  args: Record<string, unknown>
+): Promise<unknown> {
+  const spaceId = args["spaceId"]
+  const path = args["path"] ?? args["docPath"]
+  if (
+    !(error instanceof Error) ||
+    !/not found/i.test(error.message) ||
+    typeof spaceId !== "string" ||
+    typeof path !== "string"
+  ) {
+    return error
+  }
+  const forward = await readableForwardAfterMiss(spaceId, path)
+  if (!forward) return error
+  return new Error(
+    `${error.message.replace(/[.\s]+$/, "")}. It moved to another Space: read it with spaceId "${forward.spaceId}" and path "${forward.path}".`,
+    { cause: error }
+  )
 }
 
 async function _dispatchOperationInner(

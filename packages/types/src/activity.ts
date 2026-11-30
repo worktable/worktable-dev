@@ -91,6 +91,10 @@ export const ActivityEventSchema = z.object({
    */
   from: z.string().optional(),
   to: z.string().optional(),
+  /** A move between Spaces: the Space it came from, in the one it entered. */
+  fromSpaceId: z.string().optional(),
+  /** A move between Spaces: the Space it went to, in the one it left. */
+  toSpaceId: z.string().optional(),
 })
 
 export type ActivityActor = z.infer<typeof ActivityActorSchema>

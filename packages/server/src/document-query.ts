@@ -464,6 +464,19 @@ async function documentQueryInputTrees(spaceRoot: string): Promise<string[]> {
 }
 
 /** The Space's document catalog from its read-model snapshot, for reads. */
+/**
+ * The catalog as the files say now, published as the Space's snapshot. For
+ * a writer that holds the Space's document path lock and must not decide
+ * from a snapshot that may be behind.
+ */
+export async function readCurrentDocumentCatalogLocked(
+  spaceId: string
+): Promise<DocumentCatalog> {
+  return (
+    await snapshotDocumentQueryContext(spaceId, { lockHeld: true, refresh: true })
+  ).catalog
+}
+
 export async function readDocumentCatalogSnapshot(
   spaceId: string,
   options: { lockHeld?: boolean } = {}

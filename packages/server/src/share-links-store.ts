@@ -72,6 +72,7 @@ export type ShareLinkRevocationReason =
   | "space-removed"
   | "workspace-reset"
   | "link-disconnected"
+  | "document-moved"
 
 export interface StoredShareLink {
   id: string
@@ -1002,6 +1003,39 @@ export function revokeDocumentShareLinks(
     )
   }
   return revoked
+}
+
+/**
+ * Links to a document follow it to another Space. `ends` decides which open
+ * links end instead; every link, ended or not, then names the new Space, so
+ * the document's link history goes with it. Safe to repeat.
+ */
+export function moveDocumentShareLinks(
+  fromSpaceId: string,
+  toSpaceId: string,
+  documentId: string,
+  ends: (link: StoredShareLink) => boolean
+): { kept: number; ended: number } {
+  const db = openDatabase(false)
+  if (!db) return { kept: 0, ended: 0 }
+  const open = listDocumentShareLinks(fromSpaceId, documentId)
+  const ending = open.filter(ends).map((link) => link.id)
+  const ended =
+    ending.length > 0
+      ? revokeWhere(
+          `space_id = ? AND document_id = ? AND id IN (${ending.map(() => "?").join(", ")})`,
+          [fromSpaceId, documentId, ...ending],
+          "document-moved"
+        )
+      : 0
+  const moved = db
+    .query<{ id: string }, [string, string, string]>(
+      `UPDATE share_links SET space_id = ? WHERE space_id = ? AND document_id = ?
+       RETURNING id`
+    )
+    .all(toSpaceId, fromSpaceId, documentId)
+  if (moved.length > 0) notifyChanged(moved.map((row) => row.id))
+  return { kept: open.length - ending.length, ended }
 }
 
 /** Revoke every link into a Space. */

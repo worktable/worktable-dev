@@ -6,6 +6,7 @@ import { analyzeDocumentPath } from "./document-path.ts"
 import {
   activeSpaceShareLinks,
   revokeAllShareLinks,
+  moveDocumentShareLinks,
   revokeDocumentShareLinks,
   revokeSpaceShareLinks,
   ShareLinksStoreError,
@@ -207,8 +208,31 @@ export async function reconcileSpaceShareLinks(spaceId: string): Promise<void> {
           removed.push(documentId)
         }
       }
+      // A document that moved to another Space takes its links along. Its
+      // move does that once it commits; this covers a crash in between.
+      const gone: string[] = []
       if (removed.length > 0) {
-        revokeDocumentShareLinks(spaceId, removed, "document-removed")
+        const [{ locateDepartedDocument }, { shareLinkEndsOnMove }] =
+          await Promise.all([
+            import("./doc-departures.ts"),
+            import("./document-space-move-records.ts"),
+          ])
+        for (const documentId of removed) {
+          const moved = await locateDepartedDocument(
+            spaceId,
+            documentId as DocumentId
+          ).catch(() => null)
+          if (!moved) {
+            gone.push(documentId)
+            continue
+          }
+          moveDocumentShareLinks(spaceId, moved.spaceId, documentId, (link) =>
+            shareLinkEndsOnMove(link, moved.spaceId)
+          )
+        }
+      }
+      if (gone.length > 0) {
+        revokeDocumentShareLinks(spaceId, gone, "document-removed")
       }
     })
   )

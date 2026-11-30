@@ -458,6 +458,59 @@ export function noteCommentsMoved(spaceId: string): void {
   })
 }
 
+/**
+ * A Doc moved to another Space: its comments' open requests go with it,
+ * still open and with their marks, so neither Space's next rescan reads the
+ * move as a resolution. Call before either Space is rescanned.
+ */
+export async function moveCommentGroups(
+  fromSpaceId: string,
+  toSpaceId: string,
+  documentId: string
+): Promise<void> {
+  const current = state
+  if (!current || current.root !== getWorkspaceRoot()) return
+  await current.ready
+  await commentRebuilds.get(fromSpaceId)
+  if (state !== current) return
+  const prefix = `cmt:${fromSpaceId}:`
+  for (const [group, itemIds] of [...current.groups]) {
+    if (!group.startsWith(prefix)) continue
+    const entries = [...itemIds].flatMap((itemId) => {
+      const entry = current.entries.get(itemId)
+      return entry ? [entry] : []
+    })
+    if (
+      !entries.some(
+        (entry) =>
+          entry.source.kind === "comment" &&
+          entry.source.documentId === documentId
+      )
+    ) {
+      continue
+    }
+    const target = commentGroup(toSpaceId, group.slice(prefix.length))
+    const moved = current.groups.get(target) ?? new Set<string>()
+    for (const entry of entries) {
+      moved.add(entry.itemId)
+      if (entry.source.kind !== "comment") continue
+      current.entries.set(entry.itemId, {
+        ...entry,
+        scope: { ...entry.scope, spaceId: toSpaceId },
+        source: { ...entry.source, spaceId: toSpaceId },
+      })
+    }
+    current.groups.delete(group)
+    current.groups.set(target, moved)
+    // A write recorded against the old group now belongs to the new one.
+    const changedAt = commentChangedAt.get(group)
+    if (changedAt !== undefined) {
+      commentChangedAt.delete(group)
+      commentChangedAt.set(target, changedAt)
+    }
+  }
+}
+
 /** Index every comment in a Space that waits on someone. */
 async function rebuildSpaceComments(
   current: ListState,

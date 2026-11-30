@@ -1617,6 +1617,40 @@ export async function reconcileCommentDeliveries(
   })
 }
 
+/**
+ * Open comment deliveries on a page follow it to another Space. Safe to
+ * repeat.
+ */
+export async function moveCommentDeliveries(
+  fromSpaceId: string,
+  toSpaceId: string,
+  page: string
+): Promise<void> {
+  const matches = (record: DeliveryRecord) =>
+    record.comment?.spaceId === fromSpaceId &&
+    record.comment.page === page &&
+    commentWaiting(record)
+  if (!(await readDeliveryState()).deliveries.some(matches)) return
+  await serialized(async () => {
+    const file = await loadFile()
+    const changed: DeliveryRecord[] = []
+    const now = new Date().toISOString()
+    for (const record of file.deliveries) {
+      if (!matches(record)) continue
+      record.comment = { ...record.comment!, spaceId: toSpaceId }
+      if (record.location.kind === "space") {
+        record.location = { ...record.location, spaceId: toSpaceId }
+      }
+      record.revision += 1
+      record.updatedAt = now
+      changed.push(record)
+    }
+    if (!changed.length) return
+    await saveFile(file)
+    for (const record of changed) notify(record)
+  })
+}
+
 function retireComment(record: DeliveryRecord, now: string): void {
   record.state = "failed"
   record.leaseId = undefined

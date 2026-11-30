@@ -249,6 +249,28 @@ function changeLibrary<T>(change: (file: LibraryFile, now: string) => T): Promis
   return next
 }
 
+/**
+ * A skill's Doc moved to another Space: its entries name that Space now,
+ * and stay in their libraries. Its live version is a generation in the
+ * Doc's history, which moved with it. Safe to repeat.
+ */
+export async function moveLibraryDoc(
+  documentId: string,
+  fromSpaceId: string,
+  toSpaceId: string
+): Promise<void> {
+  const names = (doc: LibraryEntry["doc"]) =>
+    doc.spaceId === fromSpaceId && doc.documentId === documentId
+  if (!readLibrary().entries.some((entry) => names(entry.doc))) return
+  await changeLibrary((file) => {
+    for (const entry of file.entries) {
+      if (!names(entry.doc)) continue
+      entry.doc = { ...entry.doc, spaceId: toSpaceId }
+      touched(entry)
+    }
+  })
+}
+
 // ---- Names, libraries and versions ----
 
 function sameLibrary(a: LibraryRef, b: LibraryRef): boolean {

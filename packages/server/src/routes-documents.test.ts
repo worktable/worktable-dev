@@ -47,6 +47,14 @@ import {
   type WidgetFile,
 } from "@worktable/types"
 import { setLinkedSharing } from "./linked-sharing.ts"
+import { LinkGrantSchema } from "@worktable/types"
+import { createShareLink, getShareLink } from "./share-links-store.ts"
+import {
+  onPendingChange,
+  pendingFor,
+  pendingList,
+  type PendingChange,
+} from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createAnnotation } from "./annotation-store.ts"
 import { HOSTED_BROWSER_RUNTIME_SCOPES } from "./hosted-auth.ts"
@@ -87,6 +95,7 @@ import {
   writeSpace,
 } from "./store.ts"
 import { readWidget, setWidgetArchived} from "./widget-store.ts"
+import { readWidgetState, writeWidgetState } from "./record-store.ts"
 import { yjsManager } from "./yjs-manager.ts"
 import { WsManager } from "./ws.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
@@ -3206,4 +3215,210 @@ describe("format-neutral document route", () => {
     expect(json.has("reports/rows")).toBe(false)
     expect(json.has("reports/later")).toBe(false)
   }, 15_000)
+})
+
+describe("moving a Doc to another Space", () => {
+  it("takes its history, comments and share links along, and forwards its old address", async () => {
+    const instance = app()
+    const otherId = "move-target"
+    await writeSpace({ ...space(), id: otherId, name: "Elsewhere" })
+    const markdown = (text: string) => new TextEncoder().encode(text)
+    const created = await createRegisteredDocument({
+      spaceId,
+      path: "plans/launch",
+      format: { id: "worktable.markdown", sourceVersion: 1 },
+      bytes: markdown("# Launch\n\nFirst draft"),
+      createdBy: "test",
+      source: "test",
+    })
+    await replaceRegisteredDocument({
+      spaceId,
+      path: "plans/launch",
+      bytes: markdown("# Launch\n\nSecond draft, after [the readme](/notes/readme)"),
+      expectedRevision: created.sourceRevision,
+      updatedBy: "test",
+      source: "test",
+    })
+    // A version kept by path from before the storage upgrade, which its
+    // history still shows.
+    const legacy = join(root, "versions", spaceId, "docs", "plans", "launch")
+    await mkdir(legacy, { recursive: true })
+    await writeFile(
+      join(legacy, "2026-06-01T00-00-00-000Z-0000aaaa.json"),
+      JSON.stringify({
+        type: "worktable.doc-version",
+        version: 1,
+        id: "2026-06-01T00-00-00-000Z-0000aaaa",
+        spaceId,
+        docPath: "plans/launch",
+        operation: "create",
+        createdAt: "2026-06-01T00:00:00.000Z",
+        createdBy: "test",
+        source: "rest-api",
+        checkpoint: { meaningful: true, kind: "manual" },
+        before: null,
+        after: { content: "# Launch" },
+      })
+    )
+    // The comment asks an agent, so it waits in their Pending.
+    await pendingList()
+    const pendingChanges: PendingChange[] = []
+    const stopPending = onPendingChange((change) => pendingChanges.push(change))
+    await createAnnotation(spaceId, {
+      target: { type: "doc", docPath: "plans/launch" },
+      category: "comment",
+      body: "Ship it on Monday",
+      to: [{ id: "ptc_reviewer", kind: "agent", name: "Reviewer" }],
+    })
+    await writeDoc(spaceId, "notes/index", "Start with [the launch](/plans/launch)", {
+      updatedBy: "test",
+      source: "rest-api",
+    })
+    await writeDoc(spaceId, "guides", "# Guides", { updatedBy: "test", source: "rest-api" })
+    await writeDoc(spaceId, "guides/setup", "# Setup", { updatedBy: "test", source: "rest-api" })
+    await writeDoc(otherId, "taken", "# Taken", { updatedBy: "test", source: "rest-api" })
+    const shareLink = (grant?: ReturnType<typeof LinkGrantSchema.parse>) =>
+      createShareLink({
+        workspaceEpoch: "epoch",
+        spaceId,
+        documentId: created.documentId,
+        kind: "doc",
+        label: "",
+        level: "view",
+        createdBy: { id: "local:owner", name: "Owner" },
+        expiresAt: null,
+        comments: { acceptComments: true },
+        ...(grant ? { grant } : {}),
+      }).link
+    const viewLink = shareLink()
+    const recordsLink = shareLink(
+      LinkGrantSchema.parse({
+        version: 1,
+        collections: { tasks: { fields: ["title"], timestamps: false } },
+      })
+    )
+    const move = (from: string, body: Record<string, unknown>) =>
+      instance.request(`/api/spaces/${from}/documents/move`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    const read = (inSpace: string, route: string) =>
+      instance.request(`/api/spaces/${inSpace}/documents/${route}`)
+
+    // Refused, with nothing changed: an archived Doc, a Doc with Docs in its
+    // folder, a path taken in the other Space, and a hidden one.
+    for (const [body, status] of [
+      [{ path: "notes/old", toSpaceId: otherId }, 409],
+      [{ path: "guides", toSpaceId: otherId }, 409],
+      [{ path: "plans/launch", toSpaceId: otherId, to: "taken" }, 409],
+      [{ path: "plans/launch", toSpaceId: otherId, to: ".private/launch" }, 400],
+      [{ path: "plans/launch", toSpaceId: "no-such-space" }, 404],
+    ] as const) {
+      expect((await move(spaceId, body)).status).toBe(status)
+    }
+    expect(
+      (await readRegisteredDocumentSource({ spaceId, path: "plans/launch" })).documentId
+    ).toBe(created.documentId)
+
+    // A connection without records:read hears nothing of Records.
+    const moved = await instance.request(`/api/spaces/${spaceId}/documents/move`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-test-scopes": "documents:read,documents:write",
+      },
+      body: JSON.stringify({ path: "plans/launch", toSpaceId: otherId }),
+    })
+    expect(moved.status).toBe(200)
+    const report = (await moved.json()) as { leftBehind: Record<string, unknown> }
+    expect(report.leftBehind["records"]).toBeUndefined()
+    expect(report).toMatchObject({
+      documentId: created.documentId,
+      fromSpaceId: spaceId,
+      spaceId: otherId,
+      path: "plans/launch",
+      sourceRevision: expect.any(String),
+      // Links don't cross Spaces, so the move says what stays behind.
+      leftBehind: {
+        links: { count: 1, items: ["notes/index"] },
+        ownLinks: { count: 1, items: ["notes/readme"] },
+      },
+      shareLinks: { kept: 1, ended: 1 },
+    })
+
+    // The same Doc in its new Space: its identity, content, versions and
+    // comment.
+    const there = await readRegisteredDocumentSource({
+      spaceId: otherId,
+      path: "plans/launch",
+    })
+    expect(there.documentId).toBe(created.documentId)
+    expect(new TextDecoder().decode(there.bytes)).toContain("Second draft")
+    const versions = (await (
+      await read(otherId, "versions?path=plans/launch&all=true")
+    ).json()) as { versions: Array<{ id: string }> }
+    expect(versions.versions).toHaveLength(3)
+    expect(versions.versions.map((version) => version.id)).toContain(
+      "2026-06-01T00-00-00-000Z-0000aaaa"
+    )
+    // Its request still waits on the agent, from the new Space, never
+    // closed on the way.
+    expect(
+      (await pendingFor("ptc_reviewer")).map((entry) => entry.scope.spaceId)
+    ).toEqual([otherId])
+    stopPending()
+    expect(pendingChanges.map((change) => change.type)).toEqual(["added"])
+    const comments = (await (
+      await read(otherId, "annotations?path=plans/launch")
+    ).json()) as { total: number; annotations: Array<{ body: string }> }
+    expect(comments.total).toBe(1)
+    expect(comments.annotations[0]?.body).toBe("Ship it on Monday")
+    // A view link opens it where it is now; one that opened Records ends.
+    expect(getShareLink(viewLink.id)).toMatchObject({
+      spaceId: otherId,
+      revokedAt: null,
+    })
+    expect(getShareLink(recordsLink.id)).toMatchObject({
+      revokedReason: "document-moved",
+    })
+
+    // Nothing of it stays in the old Space, whose old address says where
+    // it went.
+    for (const kept of ["versions", join("spaces", spaceId, "document-data")]) {
+      const base = kept === "versions" ? join(root, "versions", spaceId, "documents") : join(root, kept)
+      await expect(access(join(base, created.documentId))).rejects.toThrow()
+    }
+    const gone = await read(spaceId, "page?path=plans/launch")
+    expect(gone.status).toBe(404)
+    expect(await gone.json()).toMatchObject({
+      movedTo: { spaceId: otherId, path: "plans/launch" },
+    })
+
+    // An HTML Doc takes its saved state along.
+    const board = await createHtmlDocument({
+      spaceId,
+      explicitId: "boards/plan",
+      name: "Plan",
+      html: "<h1>Plan</h1>",
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    expect(board.error).toBeUndefined()
+    await writeWidgetState(spaceId, "boards/plan", { step: 3 })
+    expect(
+      (await move(spaceId, { path: "boards/plan", toSpaceId: otherId })).status
+    ).toBe(200)
+    expect(await readWidgetState(otherId, "boards/plan")).toEqual({ step: 3 })
+
+    // It moves back to its old path, which its forward kept for it.
+    expect(
+      (await move(otherId, { path: "plans/launch", toSpaceId: spaceId })).status
+    ).toBe(200)
+    expect((await read(spaceId, "page?path=plans/launch")).status).toBe(200)
+    expect(
+      (await readRegisteredDocumentSource({ spaceId, path: "plans/launch" })).documentId
+    ).toBe(created.documentId)
+    expect(getShareLink(viewLink.id)?.spaceId).toBe(spaceId)
+  })
 })

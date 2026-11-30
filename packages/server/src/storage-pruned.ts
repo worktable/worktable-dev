@@ -113,6 +113,30 @@ export async function recordPruning(run: {
   }
 }
 
+/**
+ * What pruning removed from a document's history follows it to another
+ * Space. Never throws; safe to repeat.
+ */
+export async function movePrunedItem(
+  fromSpaceId: string,
+  toSpaceId: string,
+  documentId: string
+): Promise<void> {
+  if (recordKey !== workspaceCacheKey()) await loadPrunedRecord()
+  const item = record.items[`${fromSpaceId}/${documentId}`]
+  if (!item) return
+  delete record.items[`${fromSpaceId}/${documentId}`]
+  record.items[`${toSpaceId}/${documentId}`] = item
+  index()
+  try {
+    const path = recordPath(ensureAppDir())
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await atomicWriteText(path, `${JSON.stringify(record)}\n`)
+  } catch (error) {
+    console.error("[storage-limit] could not save what was pruned:", logError(error))
+  }
+}
+
 /** Totals for Settings, from memory; null when nothing was ever pruned. */
 export function prunedSummary(): PrunedSummary | null {
   if (!record.at || recordKey !== workspaceCacheKey()) return null

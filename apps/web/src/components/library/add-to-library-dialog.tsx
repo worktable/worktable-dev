@@ -11,13 +11,11 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from "@worktable/ui/components/responsive-dialog"
-import {
-  LibrarySelect,
-  useLibraryChoice,
-} from "@/components/library/library-picker"
+import { LibrarySelect } from "@/components/library/library-picker"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { type LibraryRef } from "@/lib/library"
 import { useLibraryActions } from "@/lib/library-actions"
+import { useLibraryChoice } from "@/lib/library-choice"
 
 /** Add a Doc to a library: the Worktable's, its Space's, or an agent's. */
 export function AddToLibraryDialog({

@@ -8,12 +8,10 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from "@worktable/ui/components/responsive-dialog"
-import {
-  LibrarySelect,
-  useLibraryChoice,
-} from "@/components/library/library-picker"
+import { LibrarySelect } from "@/components/library/library-picker"
 import { type LibraryEntry } from "@/lib/library"
 import { useLibraryActions } from "@/lib/library-actions"
+import { useLibraryChoice } from "@/lib/library-choice"
 
 /**
  * Put a skill in another library, an agent's proposal still waiting

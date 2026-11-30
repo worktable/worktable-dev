@@ -299,6 +299,7 @@ describe("skill libraries", () => {
       expect.objectContaining({
         kind: "skillProposal",
         skillName: "release-checklist",
+        library: "space",
         libraryLabel: "Space: Ops",
         agentName: "Helper",
         change: "add",
@@ -406,6 +407,26 @@ describe("skill libraries", () => {
     expect(read.content).not.toContain("Announce")
     expect((await rest("PATCH", `/api/library/${id}`, { name: "Not A Name" })).status).toBe(400)
     expect((await rest("PATCH", `/api/library/${id}`, { name: "x" }, helperIdentity)).status).toBe(403)
+
+    // Put in its Doc's Space's library, agents get the same approved text from there.
+    const moved = await rest("PATCH", `/api/library/${id}`, { library: { kind: "space" } })
+    expect(moved.body.entry).toMatchObject({ library: { kind: "space", spaceId: "ops" } })
+    const fromSpace = await call(agent, "worktable_skills_read", { name: "release-steps" })
+    expect(fromSpace).toMatchObject({ library: "Space: Ops", description: "Use before tagging a release." })
+    expect(fromSpace.content).not.toContain("Announce")
+    expect(
+      (await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } }, helperIdentity)).status
+    ).toBe(403)
+    // A library that already has a skill by that name refuses it.
+    await writeDoc("ops", "release-steps", RELEASE)
+    const clash = await rest<{ entry: { id: string } }>("POST", "/api/library", {
+      spaceId: "ops",
+      path: "release-steps",
+      description: "Use it.",
+      library: { kind: "worktable" },
+    })
+    expect((await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } })).status).toBe(409)
+    await rest("DELETE", `/api/library/${clash.body.entry.id}`)
 
     // A removed skill goes back as it was.
     await rest("DELETE", `/api/library/${id}`)

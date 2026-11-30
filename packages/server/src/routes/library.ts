@@ -68,17 +68,20 @@ async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer
   return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400)
 }
 
+/** A library a person names: a Space's is the Doc's own unless spaceId says. */
+const LibrarySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("worktable") }),
+  z.strictObject({ kind: z.literal("space"), spaceId: z.string().min(1).optional() }),
+  z.strictObject({ kind: z.literal("agent"), participantId: z.string().min(1) }),
+])
+
 const AddSchema = z.strictObject({
   spaceId: z.string().min(1),
   path: z.string().min(1).max(4096).optional(),
   documentId: z.string().min(1).optional(),
   name: z.string().min(1).max(64).optional(),
   description: z.string().max(1000),
-  library: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("worktable") }),
-    z.strictObject({ kind: z.literal("space"), spaceId: z.string().min(1).optional() }),
-    z.strictObject({ kind: z.literal("agent"), participantId: z.string().min(1) }),
-  ]),
+  library: LibrarySchema,
 })
 
 const SaveSchema = z.strictObject({
@@ -150,13 +153,16 @@ libraryRouter.get("/:id/change", (c) =>
   answer(c, () => librarySkillChange(c.get("identity"), c.req.param("id")!))
 )
 
-// PATCH /api/library/:id: rename or redescribe a skill.
+// PATCH /api/library/:id: rename or redescribe a skill, or change its library.
 const DetailsSchema = z
   .strictObject({
     name: z.string().min(1).max(64).optional(),
     description: z.string().max(1000).optional(),
+    library: LibrarySchema.optional(),
   })
-  .refine((input) => input.name !== undefined || input.description !== undefined)
+  .refine(
+    (input) => input.name !== undefined || input.description !== undefined || input.library !== undefined
+  )
 
 libraryRouter.patch("/:id", requireScope("documents:write"), async (c) => {
   const input = await body(c, DetailsSchema)

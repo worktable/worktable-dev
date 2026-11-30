@@ -1356,6 +1356,19 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .describe("With toSpaceId: share links that work at the new place, and those that ended (they opened Records, or their maker can't open the new Space)."),
     },
   }),
+  // Skills: a new skill belongs to the Space whose work it guides, with its
+  // Doc written there; the Worktable's library is for work across Spaces.
+  worktable_skills_write: (tool) => ({
+    ...tool,
+    description:
+      "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, keep following the live version. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      library: (tool.inputSchema.shape.library as z.ZodType).describe(
+        "To add: space for work in the Doc's Space, worktable only for work that spans Spaces, or agent for only you. To update or remove, picks between skills that share a name."
+      ),
+    }),
+  }),
   worktable_threads_read: (tool) => ({
     ...tool,
     description:

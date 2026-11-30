@@ -17,7 +17,7 @@ import { ActorAvatar } from "@/components/home/home-latest"
 import { useMarkPendingDone, usePending } from "@/lib/activity"
 import { shortWhen } from "@/lib/activity-format"
 import { useActorName } from "@/lib/use-actor-name"
-import { useSpaces } from "@/lib/queries"
+import { useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
 
@@ -53,6 +53,7 @@ function PendingRow({
   onDone: (id: string) => void
 }) {
   const nameOf = useActorName()
+  const { data: workspace } = useWorkspace()
   const from =
     item.kind === "threadRequest" || item.kind === "commentRequest"
       ? item.from
@@ -71,7 +72,12 @@ function PendingRow({
     item.kind === "visitorComments"
       ? item.linkLabel || "Untitled link"
       : item.kind === "skillProposal"
-        ? (spaceName ?? item.libraryLabel)
+        ? (spaceName ??
+          // The Worktable's library goes by the Worktable's name, as the
+          // Library names it, so it never reads as a Space called Worktable.
+          (item.library === "worktable" && workspace?.name
+            ? workspace.name
+            : item.libraryLabel))
         : spaceName
   const what =
     item.kind === "threadRequest"

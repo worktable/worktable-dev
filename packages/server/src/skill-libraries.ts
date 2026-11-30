@@ -1206,21 +1206,30 @@ export async function removeFromLibrary(
   return { entry: entry ? (await viewOf([entry], identity))[0]! : null }
 }
 
-/** Rename or redescribe a skill. What agents get from its Doc stays as it is. */
+/**
+ * Rename or redescribe a skill, or put it in another library, waiting
+ * proposal included. What agents get from its Doc stays as it is; agents
+ * the new library doesn't reach are told it no longer applies to them.
+ */
 export async function updateLibrarySkillDetails(
   identity: TokenIdentity,
   id: string,
-  input: { name?: string; description?: string }
+  input: { name?: string; description?: string; library?: LibraryInput["library"] }
 ): Promise<LibraryEntryView> {
-  await entryPersonMayChange(id, identity)
+  const before = await entryPersonMayChange(id, identity)
   const name = input.name === undefined ? undefined : checkedName(input.name)
   const description = input.description === undefined ? undefined : checkedDescription(input.description)
+  const library = input.library ? await resolveLibrary(input.library, before.doc.spaceId) : undefined
+  if (library) await requirePersonMayChange(library, identity)
   const entry = await changeLibrary((file) => {
     const entry = entryById(file, id)
     if (entry.removed) throw new LibraryError("not_found", "This skill was removed from its library.")
-    if (name !== undefined) assertNameFree(file, entry.library, name, entry.id)
+    if (name !== undefined || library) {
+      assertNameFree(file, library ?? entry.library, name ?? entry.name, entry.id)
+    }
     if (name !== undefined) entry.name = name
     if (description !== undefined) entry.description = description
+    if (library) entry.library = library
     touched(entry)
     return entry
   })
@@ -1309,6 +1318,7 @@ export async function pendingSkillProposals(
       kind: "skillProposal",
       id: `skill:${entry.id}:${entry.revision}`,
       at: proposal.at,
+      library: entry.library.kind,
       spaceId: entry.library.kind === "space" ? entry.library.spaceId : null,
       entryId: entry.id,
       revision: entry.revision,

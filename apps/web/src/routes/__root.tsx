@@ -82,6 +82,7 @@ import { onOpenSettings } from "@/lib/settings-open"
 import { isSearchShortcut, openSearch } from "@/lib/search-open"
 import { onOpenWelcome } from "@/lib/help/welcome-open"
 import { UpdateNudge } from "@/components/update-nudge"
+import { DesktopUpdateRequests } from "@/components/sidebar/desktop-update-requests"
 import { BillingRoot } from "@/components/billing/billing-root"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
 import { ShareDocumentAction } from "@/components/share-document-action"
@@ -884,6 +885,7 @@ function RootLayout() {
         <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}
         <UpdateNudge />
+        {inDesktop ? <DesktopUpdateRequests /> : null}
         {inDesktop ? (
           <Suspense fallback={null}>
             <DesktopAgentOffer />

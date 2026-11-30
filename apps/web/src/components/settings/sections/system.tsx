@@ -41,6 +41,7 @@ import {
   type DesktopUpdateChannel,
   type DesktopUpdateStatus,
 } from "@/lib/desktop-updates"
+import { DesktopReleaseHighlights } from "@/components/sidebar/desktop-update-control"
 import { useSettingsPatch } from "../use-settings-patch"
 import { useSettingsSectionActive } from "../settings-dialog"
 
@@ -79,7 +80,15 @@ export function SystemSection() {
   const desktopUpdate = useDesktopUpdate()
 
   if (cloud) {
-    return <AboutGroup cloud />
+    // Worktable Desktop updates itself on a Cloud page too.
+    return desktopUpdate.data ? (
+      <div className="flex flex-col gap-6">
+        <AboutGroup cloud />
+        <DesktopUpdateGroups status={desktopUpdate.data} />
+      </div>
+    ) : (
+      <AboutGroup cloud />
+    )
   }
 
   // In Worktable Desktop the app updates itself, so its own controls replace
@@ -113,12 +122,7 @@ export function SystemSection() {
           </div>
         </DesktopUpdateFrame>
       ) : desktopUpdate.data ? (
-        <>
-          <DesktopUpdateSection status={desktopUpdate.data} />
-          {desktopUpdate.data.channel ? (
-            <DesktopChannelGroup channel={desktopUpdate.data.channel} />
-          ) : null}
-        </>
+        <DesktopUpdateGroups status={desktopUpdate.data} />
       ) : inDesktop && desktopUpdate.isPending ? null : (
         <>
           {deployment?.capabilities.softwareUpdates ? (
@@ -314,6 +318,15 @@ function formatBytes(bytes: number): string {
   return `${megabytes >= 10 ? megabytes.toFixed(0) : megabytes.toFixed(1)} MB`
 }
 
+function DesktopUpdateGroups({ status }: { status: DesktopUpdateStatus }) {
+  return (
+    <>
+      <DesktopUpdateSection status={status} />
+      {status.channel ? <DesktopChannelGroup channel={status.channel} /> : null}
+    </>
+  )
+}
+
 // Desktop checks, downloads and installs on its own; this only shows where it
 // is and offers the restart. Checking here never takes over the window.
 function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
@@ -327,7 +340,10 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
     },
     onSettled: refresh,
   })
-  const restart = useMutation({ mutationFn: restartDesktopToUpdate })
+  const restart = useMutation({
+    mutationFn: restartDesktopToUpdate,
+    onSettled: refresh,
+  })
   const version = status.availableVersion
   const working =
     status.state === "checking" ||
@@ -376,6 +392,17 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
         Checking for updates…
       </StatusRow>
     )
+  } else if (status.state === "error") {
+    body = (
+      <StatusRow
+        icon={<TriangleAlert className="size-4 text-destructive" />}
+        alert
+      >
+        <span className="text-destructive">
+          {status.error ?? "Couldn’t install the update."}
+        </span>
+      </StatusRow>
+    )
   } else if (lastCheck?.outcome === "failed") {
     body = (
       <StatusRow
@@ -405,10 +432,8 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
   return (
     <DesktopUpdateFrame version={status.currentVersion}>
       {body}
-      {status.canRestart && status.notes ? (
-        <p className="text-sm whitespace-pre-wrap text-muted-foreground">
-          {status.notes}
-        </p>
+      {status.canRestart && version ? (
+        <DesktopReleaseHighlights version={version} notes={status.notes} />
       ) : null}
       {lastCheck && !working && !status.canRestart ? (
         <p

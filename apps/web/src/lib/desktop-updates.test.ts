@@ -22,6 +22,8 @@ const readyStatus = {
   downloadedBytes: 155_000_000,
   totalBytes: 155_000_000,
   canRestart: true,
+  installsOnQuit: true,
+  error: null,
   lastCheck: { checkedAt: 1_791_605_530, outcome: "available", message: null },
   channel: "beta",
 }
@@ -34,7 +36,8 @@ describe("Desktop update bridge", () => {
   it("is absent outside Desktop and on pages Desktop refuses", async () => {
     expect(await getDesktopUpdateStatus()).toBeNull()
     for (const message of [
-      "native update command requires the active local Desktop workspace and origin",
+      "native update command requires the active Desktop workspace and origin",
+      "native update command needs a local or Worktable Cloud page",
       "desktop_workspace_update_status not allowed. Permissions associated with this command do not allow this invocation.",
     ]) {
       desktopGlobal.__TAURI__ = {
@@ -58,6 +61,8 @@ describe("Desktop update bridge", () => {
       downloadedBytes: 155_000_000,
       totalBytes: 155_000_000,
       canRestart: true,
+      installsOnQuit: true,
+      error: null,
       lastCheck: {
         checkedAt: 1_791_605_530,
         outcome: "available",
@@ -65,11 +70,16 @@ describe("Desktop update bridge", () => {
       },
       channel: "beta",
     })
-    // A Desktop from before release channels doesn't say which it follows.
+    // An older Desktop leaves out what it didn't report yet.
     const older: Record<string, unknown> = { ...readyStatus }
     delete older.channel
+    delete older.installsOnQuit
+    delete older.error
     respond(older)
-    expect((await getDesktopUpdateStatus())?.channel).toBeNull()
+    const olderStatus = await getDesktopUpdateStatus()
+    expect(olderStatus?.channel).toBeNull()
+    expect(olderStatus?.installsOnQuit).toBe(false)
+    expect(olderStatus?.error).toBeNull()
   })
 
   it("rejects a status it does not understand instead of guessing", async () => {
@@ -78,6 +88,7 @@ describe("Desktop update bridge", () => {
       { ...readyStatus, state: "paused" },
       { ...readyStatus, canRestart: "yes" },
       { ...readyStatus, channel: "nightly" },
+      { ...readyStatus, error: 42 },
       {
         ...readyStatus,
         lastCheck: { checkedAt: 1, outcome: "maybe", message: null },

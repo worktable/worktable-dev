@@ -1,6 +1,7 @@
-// Worktable Desktop's own updates, as seen from a local workspace page. The
-// commands exist only in Desktop and only for its active local workspace, so
-// every call resolves to null anywhere else (a browser, a remote server).
+// Worktable Desktop's own updates, as seen from a workspace page. The commands
+// exist only in Desktop and only for its active local or Worktable Cloud page,
+// so every call resolves to null anywhere else (a browser, a self-hosted
+// server, which Desktop reports in its own dialogs).
 
 export type DesktopUpdateState =
   | "idle"
@@ -29,6 +30,10 @@ export interface DesktopUpdateStatus {
   downloadedBytes: number
   totalBytes: number | null
   canRestart: boolean
+  /** Whether quitting Desktop also installs the ready update. */
+  installsOnQuit: boolean
+  /** What went wrong, while `state` is `error`. */
+  error: string | null
   lastCheck: DesktopUpdateCheck | null
   /** Null when this Desktop predates release channels. */
   channel: DesktopUpdateChannel | null
@@ -117,6 +122,9 @@ export function parseDesktopUpdateStatus(value: unknown): DesktopUpdateStatus {
     typeof status.downloadedBytes !== "number" ||
     (status.totalBytes !== null && typeof status.totalBytes !== "number") ||
     typeof status.canRestart !== "boolean" ||
+    (status.installsOnQuit !== undefined &&
+      typeof status.installsOnQuit !== "boolean") ||
+    (status.error !== undefined && !optionalString(status.error)) ||
     (status.channel !== undefined &&
       status.channel !== "stable" &&
       status.channel !== "beta")
@@ -131,6 +139,8 @@ export function parseDesktopUpdateStatus(value: unknown): DesktopUpdateStatus {
     downloadedBytes: status.downloadedBytes,
     totalBytes: status.totalBytes as number | null,
     canRestart: status.canRestart,
+    installsOnQuit: (status.installsOnQuit as boolean | undefined) ?? false,
+    error: (status.error as string | null | undefined) ?? null,
     lastCheck: parseCheck(status.lastCheck ?? null),
     channel: (status.channel as DesktopUpdateChannel | undefined) ?? null,
   }
@@ -171,6 +181,16 @@ export async function restartDesktopToUpdate(): Promise<void> {
   const nativeInvoke = invoke()
   if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
   await nativeInvoke("desktop_workspace_restart_to_update")
+}
+
+/** Desktop dispatches this when someone chooses Check for Updates… in its menu. */
+export const DESKTOP_UPDATE_CHECK_EVENT = "worktable:desktop-update-check"
+
+/** The release's page on GitHub, with its full notes. */
+export function desktopReleaseUrl(version: string): string {
+  // A beta's tag carries no build metadata.
+  const tag = `v${version.split("+")[0]}`
+  return `https://github.com/worktable/worktable-dev/releases/tag/${encodeURIComponent(tag)}`
 }
 
 /** Whether a Desktop bridge may exist at all, without asking it. */

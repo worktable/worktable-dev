@@ -12,14 +12,16 @@ Desktop checks for signed releases at startup and every six hours, even with
 its window closed. It downloads updates in the background and installs them
 when you quit, or right away when you restart to update.
 
-- With a local workspace open, **Settings → System → Software update** shows
-  progress and **Restart to update**.
-- **Worktable → Check for Updates…** checks now. When an update is ready, it
-  reads **Restart to Update…**.
+- With a local or Worktable Cloud workspace open, the bottom of the sidebar
+  shows a download's progress, then **Restart to update** with what's new.
+  **Settings → System → Software update** shows the same.
+- **Worktable → Check for Updates…** checks now and shows the result there, or
+  in a short message with a self-hosted workspace or none open.
+- **Worktable → Restart to Update** installs an update that is ready.
 
 If updating needs an administrator password, quitting won't install it; restart
 to update instead. If installation fails, Desktop keeps the current app and
-offers the signed DMG. If **Check for Updates…** is missing, install the latest
+offers the signed DMG the next time it starts. If **Check for Updates…** is missing, install the latest
 DMG once.
 
 Desktop only installs a release that is still offered, and keeps the current

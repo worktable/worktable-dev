@@ -20,6 +20,7 @@ import {
   type StoredShareLink,
 } from "./share-links-store.ts"
 import { moveLibraryDoc } from "./skill-libraries.ts"
+import { moveCommentGroups } from "./pending-list.ts"
 import { movePrunedItem } from "./storage-pruned.ts"
 import { moveCommentDeliveries } from "./thread-delivery-store.ts"
 import { moveVisitorComments } from "./visitor-comment-store.ts"
@@ -66,6 +67,8 @@ export async function followSpaceMove(move: {
       console.warn("[space-move] derived output stays behind:", logError(error))
     }
     await movePrunedItem(from.spaceId, to.spaceId, documentId)
+    // Pending first, so neither Space's rescan closes what is still asked.
+    await moveCommentGroups(from.spaceId, to.spaceId, documentId)
     await moveCommentDeliveries(from.spaceId, to.spaceId, documentId)
     await moveLibraryDoc(documentId, from.spaceId, to.spaceId)
   })

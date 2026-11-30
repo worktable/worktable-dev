@@ -697,6 +697,21 @@ const SpaceMoveJournalSchema = JournalBaseSchema.extend({
       sourceSize: z.number().int().min(0).max(SOURCE_MAX_BYTES),
       history: z.enum(["present", "absent"]),
       data: z.enum(["present", "absent"]),
+      /**
+       * Versions kept by path before the workspace's storage upgrade, which
+       * its history still shows: each snapshot names its Space, so each is
+       * written again in the new Space.
+       */
+      legacyHistory: z
+        .object({
+          kind: z.enum(["docs", "widgets"]),
+          files: z
+            .array(DirectHistoryFileSchema.shape.name)
+            .min(1)
+            .max(HISTORY_MAX_FILES),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   from: EndpointSchema,
@@ -11830,6 +11845,27 @@ async function prepareSpaceMove(input: {
     )
   }
 
+  const legacyKind = lifecycleFormatRegistry.get(format.id)?.legacyVersionKind
+  const legacyFiles = legacyKind
+    ? legacyHistoryFiles(
+        legacyHistoryDirectory(fromSpaceId, legacyKind, from).directory
+      )
+    : []
+  if (
+    legacyKind &&
+    legacyHistoryFiles(legacyHistoryDirectory(toSpaceId, legacyKind, to).directory)
+      .length > 0
+  ) {
+    throw new DocumentLifecyclePreconditionError(
+      `The other Space keeps old versions at that path: ${to}`
+    )
+  }
+  if (legacyFiles.length > HISTORY_MAX_FILES) {
+    throw new DocumentLifecyclePreconditionError(
+      "Document history contains too many snapshots to move safely"
+    )
+  }
+
   const now = new Date().toISOString()
   const blobs = new Map<string, Buffer>()
   const edits: SpaceMoveEdit[] = []
@@ -12019,6 +12055,9 @@ async function prepareSpaceMove(input: {
       sourceSize: fingerprint.size,
       history: directoryPresent(histories[0]!) ? "present" : "absent",
       data: directoryPresent(data[0]!) ? "present" : "absent",
+      ...(legacyKind && legacyFiles.length > 0
+        ? { legacyHistory: { kind: legacyKind, files: legacyFiles } }
+        : {}),
     },
     from: { spaceId: fromSpaceId, logicalPath: from, source: source.handle.source },
     to: { spaceId: toSpaceId, logicalPath: to, source: targetSource },
@@ -12155,6 +12194,107 @@ function pruneEmptyDirectoriesBelow(start: string, stop: string): void {
       return
     }
   }
+}
+
+/** Where a path's versions from before the storage upgrade are kept. */
+function legacyHistoryDirectory(
+  spaceId: string,
+  kind: "docs" | "widgets",
+  logicalPath: string
+): { root: string; directory: string } {
+  const root = resolve(getWorkspaceRoot(), "versions", spaceId, kind)
+  const directory = resolve(root, logicalPath)
+  assertSafeWorkspacePath(directory)
+  if (directory === root || !inside(root, directory)) {
+    throw new Error("legacy document history escapes its store")
+  }
+  return { root, directory }
+}
+
+/** The snapshot files kept directly under a path, not those of Docs below it. */
+function legacyHistoryFiles(directory: string): string[] {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(directory, { withFileTypes: true })
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => entry.name)
+    .sort()
+}
+
+function legacyHistoryEndpoints(journal: SpaceMoveJournal) {
+  const legacy = journal.document.legacyHistory
+  if (!legacy) return null
+  return {
+    files: legacy.files,
+    from: legacyHistoryDirectory(
+      journal.from.spaceId,
+      legacy.kind,
+      journal.from.logicalPath
+    ),
+    to: legacyHistoryDirectory(
+      journal.to.spaceId,
+      legacy.kind,
+      journal.to.logicalPath
+    ),
+  }
+}
+
+/**
+ * Write the versions kept by path before the storage upgrade into the new
+ * Space. Each names its Space, and every read checks it.
+ */
+function copySpaceMoveLegacyHistory(journal: SpaceMoveJournal): void {
+  const legacy = legacyHistoryEndpoints(journal)
+  if (!legacy) return
+  ensureDurableDirectory(legacy.to.directory, getWorkspaceRoot())
+  for (const name of legacy.files) {
+    const bytes = readOptionalRegularFile(
+      join(legacy.from.directory, name),
+      SOURCE_MAX_BYTES
+    )
+    if (!bytes) throw new Error("a kept document version disappeared")
+    const snapshot = parseJson(bytes, "document version")
+    if (snapshot["spaceId"] !== journal.from.spaceId) {
+      throw new Error("a kept document version belongs to another Space")
+    }
+    writeDurableFile(
+      join(legacy.to.directory, name),
+      Buffer.from(
+        `${JSON.stringify(
+          {
+            ...snapshot,
+            spaceId: journal.to.spaceId,
+            // Each names its path, and a read checks that too.
+            ...(typeof snapshot["docPath"] === "string"
+              ? { docPath: journal.to.logicalPath }
+              : {}),
+            ...(typeof snapshot["widgetId"] === "string"
+              ? { widgetId: journal.to.logicalPath }
+              : {}),
+          },
+          null,
+          2
+        )}\n`,
+        "utf8"
+      ),
+      0o600
+    )
+  }
+}
+
+/** Remove the listed snapshot files from one side, and folders left empty. */
+function removeLegacyHistoryFiles(
+  files: readonly string[],
+  side: { root: string; directory: string }
+): void {
+  if (!hasFilesystemEntry(side.directory)) return
+  for (const name of files) removeDurably(join(side.directory, name))
+  pruneEmptyDirectoriesBelow(side.directory, side.root)
 }
 
 /**
@@ -12359,6 +12499,14 @@ function verifySpaceMoveState(
   ) {
     throw new Error("document history did not reach the other Space")
   }
+  const legacy = legacyHistoryEndpoints(journal)
+  if (legacy) {
+    const there = new Set(legacyHistoryFiles(legacy.to.directory))
+    const arrived = legacy.files.every((name) => there.has(name))
+    if (expected === "before" ? there.size > 0 : !arrived) {
+      throw new Error("kept document versions are not where the move left them")
+    }
+  }
 }
 
 /** Undo whatever of a move had happened, in reverse. Never after commit. */
@@ -12374,6 +12522,8 @@ function compensateSpaceMove(journal: SpaceMoveJournal): void {
   removeDirectoryDurably(paths.toData)
   removeDirectoryDurably(`${paths.toHistory}.moving`)
   removeDirectoryDurably(paths.toHistory)
+  const legacy = legacyHistoryEndpoints(journal)
+  if (legacy) removeLegacyHistoryFiles(legacy.files, legacy.to)
 }
 
 /** What a committed move leaves for the old Space: its copies, then caches. */
@@ -12382,6 +12532,8 @@ function finishSpaceMoveOnDisk(journal: SpaceMoveJournal): void {
   removeDirectoryDurably(`${paths.toHistory}.moving`)
   removeDirectoryDurably(paths.fromHistory)
   removeDirectoryDurably(paths.fromData)
+  const legacy = legacyHistoryEndpoints(journal)
+  if (legacy) removeLegacyHistoryFiles(legacy.files, legacy.from)
   const collaboration = join(getAppDir(), "yjs", workspaceCacheKey())
   for (const endpoint of [journal.from, journal.to]) {
     const path = resolve(
@@ -12415,6 +12567,7 @@ async function executeSpaceMove(prepared: {
       verifySpaceMoveState(journal, "before")
     )
     if (journal.document.history === "present") copySpaceMoveHistory(journal)
+    copySpaceMoveLegacyHistory(journal)
     markSpaceMoveStep(journal, "history")
     await stepHookForTests?.("space-move-history")
     if (journal.document.data === "present") await copySpaceMoveData(journal)

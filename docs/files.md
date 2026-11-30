@@ -236,7 +236,10 @@ ends it. A new file at a deleted file's path doesn't inherit it.
 Moving one Doc or file to another Space keeps its identity, history, comments,
 state and share links. Its history and data are written to the new Space
 before anything there names them, every kept file hard-linked rather than
-copied, so the move costs as many versions as it has, not their size. The old
+copied, so the move costs as many versions as it has, not their size.
+Versions kept by path from before the storage upgrade are written again in
+the new Space, since each names its Space and path. Open comment requests
+stay open in Pending through the move. The old
 Space keeps a forward at its old path (`doc-departures.json`), read only when
 a lookup there misses: the old address leads to the Doc for someone who can
 read the new Space, and is plain not found for anyone else. The path stays

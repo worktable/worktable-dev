@@ -49,6 +49,12 @@ import {
 import { setLinkedSharing } from "./linked-sharing.ts"
 import { LinkGrantSchema } from "@worktable/types"
 import { createShareLink, getShareLink } from "./share-links-store.ts"
+import {
+  onPendingChange,
+  pendingFor,
+  pendingList,
+  type PendingChange,
+} from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createAnnotation } from "./annotation-store.ts"
 import { HOSTED_BROWSER_RUNTIME_SCOPES } from "./hosted-auth.ts"
@@ -3206,10 +3212,36 @@ describe("moving a Doc to another Space", () => {
       updatedBy: "test",
       source: "test",
     })
+    // A version kept by path from before the storage upgrade, which its
+    // history still shows.
+    const legacy = join(root, "versions", spaceId, "docs", "plans", "launch")
+    await mkdir(legacy, { recursive: true })
+    await writeFile(
+      join(legacy, "2026-06-01T00-00-00-000Z-0000aaaa.json"),
+      JSON.stringify({
+        type: "worktable.doc-version",
+        version: 1,
+        id: "2026-06-01T00-00-00-000Z-0000aaaa",
+        spaceId,
+        docPath: "plans/launch",
+        operation: "create",
+        createdAt: "2026-06-01T00:00:00.000Z",
+        createdBy: "test",
+        source: "rest-api",
+        checkpoint: { meaningful: true, kind: "manual" },
+        before: null,
+        after: { content: "# Launch" },
+      })
+    )
+    // The comment asks an agent, so it waits in their Pending.
+    await pendingList()
+    const pendingChanges: PendingChange[] = []
+    const stopPending = onPendingChange((change) => pendingChanges.push(change))
     await createAnnotation(spaceId, {
       target: { type: "doc", docPath: "plans/launch" },
       category: "comment",
       body: "Ship it on Monday",
+      to: [{ id: "ptc_reviewer", kind: "agent", name: "Reviewer" }],
     })
     await writeDoc(spaceId, "notes/index", "Start with [the launch](/plans/launch)", {
       updatedBy: "test",
@@ -3289,8 +3321,18 @@ describe("moving a Doc to another Space", () => {
     expect(new TextDecoder().decode(there.bytes)).toContain("Second draft")
     const versions = (await (
       await read(otherId, "versions?path=plans/launch&all=true")
-    ).json()) as { versions: unknown[] }
-    expect(versions.versions).toHaveLength(2)
+    ).json()) as { versions: Array<{ id: string }> }
+    expect(versions.versions).toHaveLength(3)
+    expect(versions.versions.map((version) => version.id)).toContain(
+      "2026-06-01T00-00-00-000Z-0000aaaa"
+    )
+    // Its request still waits on the agent, from the new Space, never
+    // closed on the way.
+    expect(
+      (await pendingFor("ptc_reviewer")).map((entry) => entry.scope.spaceId)
+    ).toEqual([otherId])
+    stopPending()
+    expect(pendingChanges.map((change) => change.type)).toEqual(["added"])
     const comments = (await (
       await read(otherId, "annotations?path=plans/launch")
     ).json()) as { total: number; annotations: Array<{ body: string }> }

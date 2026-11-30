@@ -756,6 +756,25 @@ describe("recoverable document lifecycle", () => {
         category: "comment",
         body: "Keep this comment.",
       })
+      // A version kept by path from before the storage upgrade.
+      const legacy = join(workspace, "versions", "source", "docs", "old")
+      mkdirSync(legacy, { recursive: true })
+      writeFileSync(
+        join(legacy, "2026-06-01T00-00-00-000Z-0000aaaa.json"),
+        JSON.stringify({
+          type: "worktable.doc-version",
+          version: 1,
+          id: "2026-06-01T00-00-00-000Z-0000aaaa",
+          spaceId: "source",
+          docPath: "old",
+          operation: "create",
+          createdAt: "2026-06-01T00:00:00.000Z",
+          createdBy: "test",
+          source: "rest-api",
+          before: null,
+          after: { content: "# Legacy" },
+        })
+      )
       return workspace
     }
     // Where the document is, as everything that names it says.
@@ -775,12 +794,22 @@ describe("recoverable document lifecycle", () => {
               .annotations.map((annotation) => annotation.body),
             history: readdirSync(join(workspace, "versions", spaceId, "documents", id))
               .filter((name) => !name.startsWith(".")).length,
+            legacy: (
+              await listDocVersions(spaceId, "old", { checkpointsOnly: false })
+            ).length,
           }
         })
       )
       expect(sides.filter(Boolean)).toHaveLength(1)
       const [at] = sides.flatMap((side, index) => (side ? [{ index, ...side }] : []))
-      expect(at).toMatchObject({ comments: ["Keep this comment."], history: 2 })
+      expect(at).toMatchObject({
+        comments: ["Keep this comment."],
+        history: 2,
+        legacy: 3,
+      })
+      // Nothing of it is left in the other Space.
+      const other = join(workspace, "versions", at!.index === 0 ? "target" : "source", "docs", "old")
+      expect(existsSync(other) ? readdirSync(other) : []).toEqual([])
       expect(String(at!.content)).toContain("Second")
       return at!.index === 0 ? "source" : "target"
     }

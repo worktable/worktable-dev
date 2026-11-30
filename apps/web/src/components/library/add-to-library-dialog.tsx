@@ -45,6 +45,7 @@ export function AddToLibraryDialog({
   const [name, setName] = useState(() => skillNameFrom(title))
   const [description, setDescription] = useState("")
   const [pending, setPending] = useState(false)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const ready = name.trim() !== "" && description.trim() !== ""
   const checking = choice.checking
@@ -75,7 +76,7 @@ export function AddToLibraryDialog({
         if (!open && !pending) onClose()
       }}
     >
-      <ResponsiveDialogContent>
+      <ResponsiveDialogContent ref={setContainer}>
         <ResponsiveDialogHeader>
           <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-lg bg-surface-tint">
             <LibraryIcon className="h-5 w-5 text-primary" />
@@ -87,6 +88,7 @@ export function AddToLibraryDialog({
             <LibrarySelect
               id="library-target"
               choice={choice}
+              container={container}
               onChange={() => setError(null)}
             />
             <div className="space-y-2">

@@ -14,10 +14,13 @@ import {
 export function LibrarySelect({
   id,
   choice,
+  container,
   onChange,
 }: {
   id: string
   choice: LibraryChoice
+  /** The dialog, so the list opens above its backdrop on a phone. */
+  container: HTMLElement | null
   onChange?: () => void
 }) {
   return (
@@ -35,7 +38,7 @@ export function LibrarySelect({
         <SelectTrigger id={id} className="w-full">
           <SelectValue>{(value: string) => choice.labelOf(value)}</SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent container={container}>
           {choice.options.map((option) => (
             <SelectItem key={option} value={option}>
               {choice.labelOf(option)}

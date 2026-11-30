@@ -30,6 +30,7 @@ export function SkillLibraryDialog({
     initial: entry.library,
   })
   const [pending, setPending] = useState(false)
+  const [container, setContainer] = useState<HTMLElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const ready = !choice.unchanged && !choice.checking
 
@@ -50,7 +51,7 @@ export function SkillLibraryDialog({
         if (!open && !pending) onClose()
       }}
     >
-      <ResponsiveDialogContent>
+      <ResponsiveDialogContent ref={setContainer}>
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle>Change Library</ResponsiveDialogTitle>
         </ResponsiveDialogHeader>
@@ -59,6 +60,7 @@ export function SkillLibraryDialog({
             <LibrarySelect
               id="skill-library"
               choice={choice}
+              container={container}
               onChange={() => setError(null)}
             />
             {error && (

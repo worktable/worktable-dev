@@ -275,7 +275,10 @@ describe("connector transaction model", () => {
     // The person sees which entry it is, and signs that one in.
     expect(output.stdout).toContain(`  Codex CLI: configured as worktable-acme-team (${configPath})`)
     expect(signIns).toEqual([["codex", "worktable-acme-team"]])
-    expect(output.stdout.join("\n")).toContain("Run: codex mcp login worktable-acme-team")
+    // Worded by whether this machine has the codex command; either names the entry.
+    expect(output.stdout.join("\n")).toMatch(
+      /Run: codex mcp login worktable-acme-team|sign in to worktable-acme-team/
+    )
 
     // The same Worktable again finds its own entry, set up differently here.
     writeFileSync(configPath, `${first}\n${named}enabled = false\n${app}`)

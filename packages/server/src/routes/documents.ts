@@ -69,6 +69,8 @@ import {
   restoreRegisteredDocumentVersion,
   setRegisteredDocumentArchived,
 } from "../document-write-service.ts"
+import { moveRegisteredDocumentToSpace } from "../document-space-move.ts"
+import { readableForwardAfterMiss } from "../doc-departures.ts"
 import {
   createDocumentAnnotationForPath,
   DocumentAnnotationError,
@@ -167,10 +169,16 @@ const OpenAsHtmlDocSchema = z.object({
   path: z.string().min(1).max(4096),
 })
 
-const MoveDocumentSchema = z.object({
-  path: z.string().min(1).max(4096),
-  to: z.string().min(1).max(4096),
-})
+const MoveDocumentSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+    to: z.string().min(1).max(4096).optional(),
+    /** Move it to this Space; `to` defaults to the same path there. */
+    toSpaceId: z.string().min(1).max(128).optional(),
+  })
+  .refine((body) => body.to !== undefined || body.toSpaceId !== undefined, {
+    message: "Name where to move it: to, toSpaceId or both",
+  })
 
 const ArchiveDocumentSchema = z.object({
   path: z.string().min(1).max(4096),
@@ -377,7 +385,14 @@ documentsRouter.get("/page", requireScope("documents:read"), async (c) => {
     skillsOf: (documentId: string) => skillsOfDoc(c.get("identity"), spaceId, documentId).catch(() => []),
   })
   if (!page) {
-    return c.json({ error: "Document not found.", code: "NOT_FOUND" }, 404)
+    // A Doc that moved to another Space: where it is now, for someone who
+    // can read that Space. Anyone else gets the same answer as for any
+    // missing Doc.
+    const movedTo = await readableForwardAfterMiss(spaceId, path)
+    return c.json(
+      { error: "Document not found.", code: "NOT_FOUND", ...(movedTo ? { movedTo } : {}) },
+      404
+    )
   }
   if (page.kind === "alias-error") {
     return c.json(
@@ -1019,13 +1034,27 @@ documentsRouter.post("/move", requireScope("documents:write"), async (c) => {
       400
     )
   }
+  const spaceId = c.req.param("spaceId") ?? ""
+  const { toSpaceId } = parsed.data
   try {
+    if (toSpaceId !== undefined && toSpaceId !== spaceId) {
+      return c.json({
+        ok: true,
+        ...(await moveRegisteredDocumentToSpace({
+          spaceId,
+          path: parsed.data.path,
+          toSpaceId,
+          ...(parsed.data.to !== undefined ? { to: parsed.data.to } : {}),
+          scopes: c.get("identity")?.scopes ?? [],
+        })),
+      })
+    }
     return c.json({
       ok: true,
       ...(await moveRegisteredDocument({
-        spaceId: c.req.param("spaceId") ?? "",
+        spaceId,
         path: parsed.data.path,
-        to: parsed.data.to,
+        to: parsed.data.to ?? parsed.data.path,
         scopes: c.get("identity")?.scopes ?? [],
       })),
     })

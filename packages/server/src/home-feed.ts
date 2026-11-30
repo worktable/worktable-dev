@@ -8,6 +8,7 @@
 // top-level folder) carries how busy its last two weeks were and who worked
 // there. It reads the same logs Activity does, once per request.
 
+import { forwardOfPath } from "./doc-departures.ts"
 import type {
   ActivityActor,
   HomeFeed,
@@ -281,29 +282,35 @@ export async function resolveHomePins(
   canRead: (spaceId: string) => boolean
 ): Promise<HomePin[]> {
   const readable = refs.filter((ref) => canRead(ref.spaceId))
-  const bySpace = new Map(
-    await Promise.all(
-      [...new Set(readable.map((ref) => ref.spaceId))].map(
-        async (spaceId) =>
-          [
-            spaceId,
-            await listDocumentsWithAliases({
-              spaceId,
-              includeArchived: true,
-            }).catch(() => null),
-          ] as const
-      )
-    )
-  )
-  const pins = readable.map((ref): HomePin => {
-    const listed = bySpace.get(ref.spaceId)
+  type Listing = Awaited<ReturnType<typeof listDocumentsWithAliases>> | null
+  const bySpace = new Map<string, Promise<Listing>>()
+  const listing = (spaceId: string): Promise<Listing> => {
+    const known = bySpace.get(spaceId)
+    if (known) return known
+    const listed: Promise<Listing> = listDocumentsWithAliases({
+      spaceId,
+      includeArchived: true,
+    }).catch(() => null)
+    bySpace.set(spaceId, listed)
+    return listed
+  }
+  const resolvePin = async (
+    ref: HomePinRef,
+    followed = false
+  ): Promise<HomePin> => {
+    const listed = await listing(ref.spaceId)
     if (!listed) return { ...ref, status: "missing" }
     const path = createDocAliasResolver(listed.aliases)(ref.path) ?? ref.path
     const document = listed.documents.find(
       (item) => item.kind === "document" && item.path === path
     )
     if (!document || document.kind !== "document") {
-      return { ...ref, status: "missing" }
+      // A Doc that moved to another Space the person can read: the pin
+      // follows it there. Read only when the pin missed.
+      const moved = followed ? null : await forwardOfPath(ref.spaceId, path).catch(() => null)
+      return moved && canRead(moved.spaceId)
+        ? resolvePin({ ...ref, spaceId: moved.spaceId, path: moved.path }, true)
+        : { ...ref, status: "missing" }
     }
     return {
       spaceId: ref.spaceId,
@@ -312,7 +319,8 @@ export async function resolveHomePins(
       title: document.title,
       formatId: document.format.id,
     }
-  })
+  }
+  const pins = await Promise.all(readable.map((ref) => resolvePin(ref)))
   const pictures = new Map(
     await Promise.all(
       [...new Set(pins.map((pin) => pin.spaceId))].map(

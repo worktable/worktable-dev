@@ -193,6 +193,30 @@ test.beforeAll(async () => {
     { length: 10 },
     (_, index) => `Column ${index + 1}`
   )
+  const wideRich = await fetch(
+    `${harness.apiUrl}/api/spaces/layout/docs/wide-rich`,
+    {
+      method: "PUT",
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        content: [
+          item("heading", "Wide table", { props: { level: 1 } }),
+          {
+            type: "table",
+            content: {
+              type: "tableContent",
+              headerRows: 1,
+              rows: [
+                { cells: columns.map(text) },
+                { cells: columns.map((name) => text(`${name} value`)) },
+              ],
+            },
+          },
+        ],
+      }),
+    }
+  )
+  expect(wideRich.ok).toBe(true)
   await writeFile(
     harness.workspacePath("spaces/layout/docs/wide.md"),
     [
@@ -299,6 +323,48 @@ test("block handles sit beside the first line of each block", async ({
       )
       .toBeLessThanOrEqual(2)
   }
+})
+
+test("expanding a rich text table keeps block controls beside the table", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.goto(appUrl("/spaces/layout/documents/wide-rich"))
+  const editor = page.locator('.bn-editor[contenteditable="true"]')
+  await expect(editor).toBeVisible({ timeout: 30_000 })
+  const table = editor.locator("table")
+  const header = table.getByRole("columnheader", {
+    name: "Column 1",
+    exact: true,
+  })
+  const wrapper = editor.locator(".tableWrapper")
+  const collapsedWidth = (await wrapper.boundingBox())!.width
+  await header.hover()
+  await page.getByRole("button", { name: "Expand table" }).click()
+  await expect
+    .poll(async () => (await wrapper.boundingBox())!.width)
+    .toBeGreaterThan(collapsedWidth + 50)
+
+  await header.hover()
+  const menu = page.locator(".bn-side-menu")
+  await expect(menu.getByRole("button", { name: "Add block" })).toBeVisible()
+  await expect
+    .poll(async () => {
+      const gutter = (await wrapper.boundingBox())!.x
+      const box = await menu.boundingBox()
+      return box ? box.x + box.width - gutter : Infinity
+    })
+    .toBeLessThanOrEqual(1)
+  await expect(page.locator(".bn-table-handle")).toHaveCount(2)
+  await menu.getByRole("button", { name: "Open block menu" }).click()
+  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeVisible()
+  await page.keyboard.press("Escape")
+
+  await header.hover()
+  await page.getByRole("button", { name: "Collapse table" }).click()
+  await expect
+    .poll(async () => (await wrapper.boundingBox())!.width)
+    .toBeCloseTo(collapsedWidth, 0)
 })
 
 test("wide Markdown tables and long links stay inside the page on a phone", async ({

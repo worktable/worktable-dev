@@ -7819,32 +7819,57 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
+/// Height of the header the workspace draws under the traffic lights; it
+/// matches `titlebarHeight` in the injected desktop chrome.
 #[cfg(target_os = "macos")]
-fn align_macos_traffic_lights(window: &tauri::Window) -> Result<(), String> {
+const DESKTOP_TITLEBAR_HEIGHT: f64 = 48.0;
+/// Distance from the window's left edge to the close button.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS_LEFT: f64 = 12.0;
+
+/// Centres the traffic lights in the workspace header. AppKit puts them back
+/// in the corner whenever it lays out the title bar again, such as on a resize
+/// or leaving full screen, so this runs again after each of those. It sets an
+/// absolute position, so running it repeatedly leaves them in the same place.
+#[cfg(target_os = "macos")]
+fn place_traffic_lights(window: &tauri::Window) {
     use objc2_app_kit::{NSWindow, NSWindowButton};
 
-    let ns_window = window
-        .ns_window()
-        .map_err(|error| format!("failed to resolve the native Desktop window: {error}"))?;
-    // SAFETY: Tauri returns the retained NSWindow backing this live window,
-    // and setup executes on the main thread.
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri returns the NSWindow backing this live window, and window
+    // setup and window events run on the main thread.
     let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
-    for (index, kind) in [
+    let buttons = [
         NSWindowButton::CloseButton,
         NSWindowButton::MiniaturizeButton,
         NSWindowButton::ZoomButton,
     ]
-    .into_iter()
-    .enumerate()
-    {
-        if let Some(button) = ns_window.standardWindowButton(kind) {
-            let mut frame = button.frame();
-            frame.origin.x = 12.0 + (index as f64 * 20.0);
-            frame.origin.y -= 10.0;
-            button.setFrameOrigin(frame.origin);
-        }
+    .map(|kind| ns_window.standardWindowButton(kind));
+    let [Some(close), Some(minimize), Some(zoom)] = buttons else {
+        return;
+    };
+    // SAFETY: the standard window buttons always sit inside AppKit's title bar
+    // container, and the window is alive for the duration of this call.
+    let Some(title_bar) = (unsafe { close.superview().and_then(|view| view.superview()) }) else {
+        return;
+    };
+    // AppKit keeps the buttons a fixed distance above the container's bottom
+    // edge, so the container's height sets how far down they sit. Size it so
+    // the buttons' centre lands on the header's centre.
+    let close_frame = close.frame();
+    let mut title_bar_frame = title_bar.frame();
+    title_bar_frame.size.height =
+        (DESKTOP_TITLEBAR_HEIGHT + close_frame.size.height) / 2.0 + close_frame.origin.y;
+    title_bar_frame.origin.y = ns_window.frame().size.height - title_bar_frame.size.height;
+    title_bar.setFrame(title_bar_frame);
+    let spacing = minimize.frame().origin.x - close_frame.origin.x;
+    for (index, button) in [close, minimize, zoom].iter().enumerate() {
+        let mut origin = button.frame().origin;
+        origin.x = TRAFFIC_LIGHTS_LEFT + index as f64 * spacing;
+        button.setFrameOrigin(origin);
     }
-    Ok(())
 }
 
 fn build_window(app: &mut tauri::App) -> Result<(), String> {
@@ -7875,7 +7900,7 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         .get_window(WINDOW_LABEL)
         .ok_or_else(|| "failed to resolve the desktop window".to_string())?;
     #[cfg(target_os = "macos")]
-    align_macos_traffic_lights(&window)?;
+    place_traffic_lights(&window);
 
     let resize_app = app.handle().clone();
     window.on_window_event(move |event| match event {
@@ -7888,9 +7913,17 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         }
         WindowEvent::Resized(size) => {
             size_webviews(&resize_app, size.width, size.height);
+            #[cfg(target_os = "macos")]
+            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
+                place_traffic_lights(&window);
+            }
         }
         WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
-            size_webviews(&resize_app, new_inner_size.width, new_inner_size.height)
+            size_webviews(&resize_app, new_inner_size.width, new_inner_size.height);
+            #[cfg(target_os = "macos")]
+            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
+                place_traffic_lights(&window);
+            }
         }
         WindowEvent::Focused(true) => {
             if !cloud_shell_is_ready(&resize_app) {

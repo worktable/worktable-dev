@@ -274,6 +274,38 @@ export function deleteDocument(spaceId: string, path: string, keep?: string[]) {
   )
 }
 
+/** Some of what stays behind when an item moves to another Space. */
+export interface LeftBehind {
+  count: number
+  items: string[]
+}
+
+/**
+ * Move a Doc or file to another Space, to the same path there unless `to`
+ * names another. Links into the old Space don't follow; the answer counts
+ * them.
+ */
+export async function moveDocumentToSpace(
+  spaceId: string,
+  path: string,
+  toSpaceId: string,
+  to?: string
+): Promise<{
+  spaceId: string
+  path: string
+  leftBehind: { links: LeftBehind; records?: LeftBehind; ownLinks: LeftBehind }
+  shareLinks: { kept: number; ended: number }
+}> {
+  await flushDrawingBeforeMove(spaceId, path)
+  return fetchJSON(
+    `/api/spaces/${encodeURIComponent(spaceId)}/documents/move`,
+    {
+      method: "POST",
+      body: JSON.stringify({ path, toSpaceId, ...(to ? { to } : {}) }),
+    }
+  )
+}
+
 export async function mutateDocument(
   spaceId: string,
   action: "move" | "archive" | "restore" | "delete",

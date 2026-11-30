@@ -1793,7 +1793,7 @@ function SpaceTreeSection({
       kind,
       path: drag.path,
       folder: target.path,
-      folderLabel: target.label,
+      label: target.label,
     }).catch((error: unknown) => {
       toast.error(
         moveRefusal(

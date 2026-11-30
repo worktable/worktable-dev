@@ -497,8 +497,14 @@ describe("workspace activity", () => {
       ["doc.edited", "agent", "Codex"],
       ["doc.created", "person", "Owner"],
     ])
-    // Later, the agent changes the page itself.
-    setSystemTime(new Date(Date.now() + 60 * 60_000))
+    // Later the same day, the agent changes the page itself: up to an hour
+    // on, but never past midnight, when the change would start a new line.
+    const now = Date.now()
+    const midnight = new Date(now)
+    midnight.setUTCHours(24, 0, 0, 0)
+    setSystemTime(
+      new Date(now + Math.min(60 * 60_000, Math.max(1, midnight.getTime() - now - 1_000)))
+    )
     const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
     await agentTool("worktable_html_write", {
       action: "update",

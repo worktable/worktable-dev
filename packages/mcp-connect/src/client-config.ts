@@ -1055,7 +1055,21 @@ export function codexCliAdd(endpoint: string, name = DEFAULT_ENTRY): boolean {
 // ---- Claude Code (CLI-managed) -------------------------------------------------
 
 export function claudeCodeCommand(): string {
-  return process.env["WORKTABLE_CLAUDE_COMMAND"]?.trim() || "claude";
+  const explicit = process.env["WORKTABLE_CLAUDE_COMMAND"]?.trim();
+  if (explicit) return explicit;
+  if (commandExists("claude")) return "claude";
+  // A background service starts with a short PATH that leaves out the
+  // folders Claude Code's own installer uses.
+  const home = process.env["HOME"]?.trim() || homedir();
+  for (const installed of [join(home, ".local", "bin", "claude"), join(home, ".claude", "local", "claude")]) {
+    try {
+      accessSync(installed, constants.X_OK);
+      if (statSync(installed).isFile()) return installed;
+    } catch {
+      // Not installed there.
+    }
+  }
+  return "claude";
 }
 
 function claudeCodeAvailable(): boolean {
@@ -1083,27 +1097,39 @@ export function claudeCodeAdd(
   if (!claudeCodeAvailable()) {
     return { ok: false, message: "Claude Code CLI not found." };
   }
+  // The key never goes on the command line, where anyone else on the
+  // machine could read it while `claude` runs: the entry is added without
+  // it, then its header is written into Claude Code's own config.
   const result = spawnSync(
     claudeCodeCommand(),
-    [
-      "mcp",
-      "add",
-      "--transport",
-      "http",
-      name,
-      // The URL must come right after the name and BEFORE --header: claude's
-      // `-H, --header <header...>` is variadic and greedily swallows a trailing
-      // URL, yielding "missing required argument 'commandOrUrl'". Keep --header
-      // last (matches claude's own documented example).
-      endpoint,
-      "--scope",
-      "user",
-      ...(token ? ["--header", `Authorization: Bearer ${token}`] : []),
-    ],
+    ["mcp", "add", "--transport", "http", name, endpoint, "--scope", "user"],
     { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: spawnEnv() }
   );
-  if (result.status === 0) return { ok: true };
-  return { ok: false, message: (result.stderr ?? "").toString().trim() };
+  if (result.status !== 0) return { ok: false, message: (result.stderr ?? "").toString().trim() };
+  if (!token) return { ok: true };
+  try {
+    writeClaudeCodeHeader(name, token);
+    return { ok: true };
+  } catch (err) {
+    claudeCodeRemove(name);
+    return { ok: false, message: redactBearer((err as Error).message) };
+  }
+}
+
+/** Give the user-scoped entry `claude mcp add` just wrote its key. */
+function writeClaudeCodeHeader(name: string, token: string): void {
+  const path = claudeCodePath();
+  const text = readFileSync(path, "utf8");
+  const servers = readJsonObjectForMutation(path)["mcpServers"];
+  if (!isObject(servers) || !isObject(servers[name])) {
+    throw new Error(`Claude Code didn't save the ${name} server in ${path}.`);
+  }
+  const edited = applyEdits(
+    text,
+    modify(text, ["mcpServers", name, "headers"], bearerHeaders(token), JSON_FORMAT)
+  );
+  // It now holds a key, so only its owner may read it, whatever it was before.
+  writeFilePrivate(path, edited.endsWith("\n") ? edited : `${edited}\n`, 0o600);
 }
 
 export function claudeCodeRemove(name = DEFAULT_ENTRY): void {
@@ -1466,6 +1492,24 @@ function storedEntry(surface: ConfigSurface, name: string): unknown {
     }
   }
   return jsonEntry(readJsonObject(surface.path), surface.places!, name);
+}
+
+/**
+ * How a client's entry stands against a Worktable: `keyless` is exactly the
+ * entry a tokenless setup writes for it, `other` calls it some other way, such
+ * as with a key, and `elsewhere` calls another address.
+ */
+export function entryStanding(
+  id: ConnectorInstallableMcpClientId,
+  name: string,
+  endpoint: string
+): "missing" | "elsewhere" | "keyless" | "other" {
+  const surface = configSurface(id);
+  if (!surface || !existsSync(surface.path)) return "missing";
+  const stored = storedEntry(surface, name);
+  if (!isObject(stored)) return "missing";
+  if (!sameEndpoint(entryUrl(stored), endpoint)) return "elsewhere";
+  return sameValue(stored, tokenlessEntry(id, endpoint)) ? "keyless" : "other";
 }
 
 function sameValue(left: unknown, right: unknown): boolean {

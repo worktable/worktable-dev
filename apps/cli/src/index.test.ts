@@ -2173,6 +2173,80 @@ describe("MCP exposure and rotation command integration", () => {
       cleanup()
     }
   })
+
+  it("moves agents older versions set up over quietly, and the last Worktable removed turns the account's back on", () => {
+    const first = tempWsAppPair()
+    const second = tempWsAppPair()
+    const home = mkdtempSync(join(tmpdir(), "wt-home-"))
+    const shared = {
+      HOME: home,
+      CODEX_HOME: join(home, ".codex"),
+      XDG_STATE_HOME: join(home, ".local", "state"),
+    }
+    const envA = { ...shared, WORKTABLE_WORKSPACE: first.ws, WORKTABLE_APP_DIR: first.app }
+    const envB = { ...shared, WORKTABLE_WORKSPACE: second.ws, WORKTABLE_APP_DIR: second.app }
+    const accountApp = "[apps.asdk_app_6ac4b8759d30819186ae134d52d04610]\nenabled = false"
+    const codexPath = join(home, ".codex", "config.toml")
+    const cursorPath = join(home, ".cursor", "mcp.json")
+    const configOf = (app: string) => JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
+    const recordPath =
+      process.platform === "darwin"
+        ? join(home, "Library", "Application Support", "Worktable Agents", "turned-off.json")
+        : join(home, ".local", "state", "worktable", "turned-off.json")
+    try {
+      expectCliSuccess(runCli(["setup", "--yes", "--skip-mcp", "--no-launch"], envA), "setup A")
+      expectCliSuccess(runCli(["setup", "--yes", "--skip-mcp", "--no-launch"], envB), "setup B")
+      const endpoint: string = configOf(first.app).mcp.endpoint
+
+      // A as a version before per-agent keys left it: keyless entries, one
+      // recorded and one not, beside an entry the person wrote by hand.
+      const handWritten = `[mcp_servers.mine]\nurl = "${endpoint}"\nhttp_headers = { Authorization = "Bearer wt_handwritten" }\n`
+      mkdirSync(dirname(codexPath), { recursive: true })
+      writeFileSync(codexPath, `${handWritten}\n[mcp_servers.worktable]\nurl = "${endpoint}"\n`)
+      mkdirSync(dirname(cursorPath), { recursive: true })
+      writeFileSync(cursorPath, JSON.stringify({ mcpServers: { worktable: { url: endpoint } } }))
+      const configA = configOf(first.app)
+      configA.mcp.clients = { codex: { desired: true, state: "configured" } }
+      writeFileSync(join(first.app, "config.json"), JSON.stringify(configA))
+
+      // B as the previous version left it: its own Codex entry, with what it
+      // turned off remembered in its own config.
+      expectCliSuccess(runCli(["mcp", "setup", "codex"], envB), "mcp setup B")
+      const configB = configOf(second.app)
+      configB.mcp.clients.codex.turnedOff = Object.values(JSON.parse(readFileSync(recordPath, "utf8")).codex).flat()
+      writeFileSync(join(second.app, "config.json"), JSON.stringify(configB))
+      rmSync(recordPath)
+
+      expectCliSuccess(runCli(["mcp", "migrate"], envA), "migrate")
+      const codex = readFileSync(codexPath, "utf8")
+      expect(codex.startsWith(handWritten)).toBe(true)
+      expect(codex).toMatch(/\[mcp_servers\.worktable\]\nurl = "[^"]+"\nhttp_headers = \{ Authorization = "Bearer wt_/)
+      expect(codex).toContain(accountApp)
+      expect(readFileSync(cursorPath, "utf8")).toContain("Bearer wt_")
+      const tokensA = JSON.parse(readFileSync(join(first.app, "tokens.json"), "utf8"))
+      expect(
+        (Array.isArray(tokensA) ? tokensA : (tokensA.tokens ?? []))
+          .filter((t: { revokedAt?: unknown }) => !t.revokedAt)
+          .map((t: { agent?: string }) => t.agent)
+          .sort()
+      ).toEqual(["managed:codex", "managed:cursor"])
+
+      const before = [codexPath, cursorPath, join(first.app, "tokens.json")].map((path) => readFileSync(path, "utf8"))
+      expectCliSuccess(runCli(["mcp", "migrate"], envA), "migrate again")
+      expect([codexPath, cursorPath, join(first.app, "tokens.json")].map((path) => readFileSync(path, "utf8"))).toEqual(before)
+
+      // B goes first, so A's entry keeps the account's Worktable off; A,
+      // which never turned it off itself, turns it back on as the last one.
+      expectCliSuccess(runCli(["mcp", "remove", "codex"], envB), "mcp remove B")
+      expect(readFileSync(codexPath, "utf8")).toContain(accountApp)
+      expectCliSuccess(runCli(["mcp", "remove", "codex"], envA), "mcp remove A")
+      expect(readFileSync(codexPath, "utf8")).toBe(handWritten)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      first.cleanup()
+      second.cleanup()
+    }
+  })
 })
 
 describe("shell completion command integration", () => {

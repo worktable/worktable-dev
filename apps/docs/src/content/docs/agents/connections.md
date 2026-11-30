@@ -52,7 +52,12 @@ agent works only as itself. In Codex that is `enabled = false` for Worktable's
 app under `[apps]` in `config.toml`; in Claude Code, a `deniedMcpServers` entry
 for `claude.ai Worktable` in its user `settings.json`. Your other apps and
 connectors stay on. `worktable mcp remove` turns back on what setup turned
-off, once the agent has no Worktable left.
+off, once the agent has no Worktable left, whichever Worktable on this computer
+turned it off.
+
+Agents an earlier version connected get the same when Worktable first starts
+after an update: their own key, and the account's Worktable turned off. Entries
+you added yourself are left as they are.
 
 ### Several Worktables
 

@@ -11,7 +11,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import type { Option } from "@clack/prompts"
 import {
   Command,
@@ -193,7 +193,7 @@ import {
   type WorkspaceClassification,
   type WorkspacePreparationIntent,
 } from "@worktable/server/runtime"
-import { ensureManagedToken } from "./mcp.ts"
+import { ensureManagedToken, migrateOlderSetups, olderSetupsMigrated } from "./mcp.ts"
 import { completionPaths, registerCompletion } from "./completion.ts"
 import {
   commandSkillOperation,
@@ -3374,7 +3374,35 @@ async function commandLaunchUnderAuthority(
   }
   recordManagedPid()
   startServiceLogRotation()
+  if (!supervised && !additionalHost) startOlderSetupsMigration()
   if (!noBrowser && staticInfo.staticDir) await openBrowser(url)
+}
+
+/**
+ * The first launch of each version, which is also the restart after an
+ * update, brings agents an older version set up up to date. It runs as its
+ * own process so the agents' own commands it calls never hold up the server,
+ * and prints one line for each agent it changes.
+ */
+function startOlderSetupsMigration(): void {
+  if (olderSetupsMigrated()) return
+  const launcher = process.env["WORKTABLE_LAUNCHER"]?.trim()
+  const script = process.argv[1]
+  const command = launcher
+    ? [launcher]
+    : script && isAbsolute(script) && !script.startsWith("/$bunfs/")
+      ? [process.execPath, script]
+      : [process.execPath]
+  try {
+    Bun.spawn([...command, "mcp", "migrate"], {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      env: { ...process.env },
+    })
+  } catch (err) {
+    console.log(`Could not check agents set up by an older version: ${(err as Error).message}`)
+  }
 }
 
 // When started by the managed-process service backend, record our real PID so
@@ -5940,6 +5968,12 @@ export function buildProgram(): Command {
     .description("Re-apply config for connected agents")
     .action(async () => {
       await repairClients()
+    })
+  mcp
+    .command("migrate", { hidden: true })
+    .description("Bring agents an older version set up to what setup does now")
+    .action(async () => {
+      await migrateOlderSetups()
     })
   mcp
     .command("test")

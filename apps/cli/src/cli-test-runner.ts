@@ -76,6 +76,7 @@ export async function runCliInProcess(
       ? {
           XDG_CONFIG_HOME: join(isolatedHome, ".config"),
           XDG_DATA_HOME: join(isolatedHome, ".local", "share"),
+          XDG_STATE_HOME: join(isolatedHome, ".local", "state"),
           WORKTABLE_CODEX_CONFIG: join(isolatedHome, ".codex", "config.toml"),
           WORKTABLE_CURSOR_MCP_CONFIG: join(
             isolatedHome,

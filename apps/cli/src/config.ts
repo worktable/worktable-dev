@@ -93,8 +93,8 @@ export interface McpClientRecord {
    */
   entry?: string;
   /**
-   * The account's Worktable connections setup turned off in this client, so
-   * it uses only its own; removing the client turns these back on.
+   * What an earlier version turned off in this client. It now lives in the
+   * machine's record (./turned-off.ts), which this moves to when read.
    */
   turnedOff?: string[];
 }
@@ -562,11 +562,4 @@ export function setClientState(
 export function noteEntry(config: WorktableConfig, clientId: McpClientId, entry: string | undefined): void {
   const record = config.mcp.clients[clientId];
   if (record && entry) record.entry = entry;
-}
-
-/** Remember what setup turned off in a client, besides what it turned off before. */
-export function noteTurnedOff(config: WorktableConfig, clientId: McpClientId, turnedOff: readonly string[] = []): void {
-  const record = config.mcp.clients[clientId];
-  if (!record || turnedOff.length === 0) return;
-  record.turnedOff = [...new Set([...(record.turnedOff ?? []), ...turnedOff])];
 }

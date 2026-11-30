@@ -104,24 +104,35 @@ function emptyFile(): SightingsFile {
 
 async function loadFile(path: string): Promise<SightingsFile> {
   if (cache?.path === path) return cache.file
-  let file = emptyFile()
+  let text: string | null = null
   try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<SightingsFile>
-    if (
-      parsed.type === "worktable.mcp-clients" &&
-      parsed.version === 1 &&
-      parsed.credentials &&
-      typeof parsed.credentials === "object"
-    ) {
-      file = parsed as SightingsFile
-    }
+    text = await readFile(path, "utf8")
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      console.error("[mcp] could not read MCP client sightings:", logError(error))
-    }
+    // A file that can't be read isn't empty: never write over it.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+  let file = emptyFile()
+  if (text !== null) {
+    const parsed = parseFile(text)
+    if (parsed) file = parsed
+    else console.error("[mcp] MCP client sightings were malformed; starting over")
   }
   cache = { path, file }
   return file
+}
+
+function parseFile(text: string): SightingsFile | null {
+  try {
+    const parsed = JSON.parse(text) as Partial<SightingsFile> | null
+    return parsed?.type === "worktable.mcp-clients" &&
+      parsed.version === 1 &&
+      parsed.credentials &&
+      typeof parsed.credentials === "object"
+      ? (parsed as SightingsFile)
+      : null
+  } catch {
+    return null
+  }
 }
 
 async function saveFile(path: string, file: SightingsFile): Promise<void> {
@@ -205,6 +216,10 @@ async function record(
     forgetOldestCredentials(file)
     await saveFile(path, file)
   } catch (error) {
+    // Nothing unsaved counts as recorded: the next read goes back to the
+    // file, and the next request from these clients tries again.
+    cache = null
+    for (const info of infos) stamped.delete(`${credential}\u0000${clientKey(info.name)}`)
     console.error("[mcp] could not record an MCP client:", logError(error))
   }
 }
@@ -232,7 +247,13 @@ export async function mcpClientsForCredential(
 ): Promise<CredentialMcpClients | null> {
   // After any write in flight, so a read follows the requests before it.
   await queue
-  const stored = (await loadFile(sightingsPath())).credentials[credential]
+  let stored: StoredSighting[] | undefined
+  try {
+    stored = (await loadFile(sightingsPath())).credentials[credential]
+  } catch (error) {
+    console.error("[mcp] could not read MCP client sightings:", logError(error))
+    return null
+  }
   if (!stored?.length) return null
   const clients = stored.map((client) => ({
     ...client,

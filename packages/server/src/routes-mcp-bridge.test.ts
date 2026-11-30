@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -672,6 +672,18 @@ describe("Programs that use an agent's credential", () => {
     expect(
       (await mcpClientsForCredential(other.metadata.principal.id))?.clients.map((client) => client.name)
     ).toEqual(["claude-code", "modern"])
+
+    // A write that fails isn't taken as recorded, and what was saved stays:
+    // the next request retries.
+    const late = await createToken({ scopes: ["*"], agent: "codex" })
+    const blocked = `${file}.tmp-${process.pid}`
+    await mkdir(blocked)
+    await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
+    expect(await mcpClientsForCredential(late.metadata.principal.id)).toBeNull()
+    await rm(blocked, { recursive: true })
+    await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
+    expect((await mcpClientsForCredential(cursor.metadata.principal.id))?.clients).toHaveLength(2)
+    expect((await mcpClientsForCredential(late.metadata.principal.id))?.first.name).toBe("codex-mcp-client")
   })
 
   it("calls only two known, unrelated programs a strong mismatch", () => {

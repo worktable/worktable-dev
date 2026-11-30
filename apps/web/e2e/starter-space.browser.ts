@@ -555,16 +555,17 @@ test("nested HTML docs recover from move conflicts, archive with folders, and re
   await treeLink.locator("..").getByRole("button").click()
   await page.getByRole("menuitem", { name: "Rename" }).click()
   const renameDialog = page.getByRole("dialog", { name: "Rename Doc" })
-  const pathInput = renameDialog.getByRole("textbox", { name: "New path" })
-  await pathInput.fill("launch-board")
+  // Rename keeps it in its folder, where a Doc already has this name.
+  const nameInput = renameDialog.getByRole("textbox", { name: "New name" })
+  await nameInput.fill("move-note")
   await renameDialog.getByRole("button", { name: "Rename" }).click()
   await expect(
     page.getByText("Failed to rename HTML doc", { exact: true })
   ).toBeVisible()
   await expect(renameDialog).toBeVisible()
-  await expect(pathInput).toHaveValue("launch-board")
+  await expect(nameInput).toHaveValue("move-note")
 
-  await pathInput.fill("plans/live-status-renamed")
+  await nameInput.fill("live-status-renamed")
   await renameDialog.getByRole("button", { name: "Rename" }).click()
   await expect(renameDialog).toBeHidden()
   await expect(page).toHaveURL(

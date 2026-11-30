@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react"
-import { Check, Folder, FolderInput, FolderPlus } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Check, ChevronRight, Folder, FolderInput, FolderPlus } from "lucide-react"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -88,6 +88,26 @@ export function MoveDialog({
   const current = parentFolder(node?.path ?? path)
   const folders = useMemo(() => destinationFolders(tree, path), [tree, path])
   const [selected, setSelected] = useState(current)
+  // Folders show folded, except the way down to where the item is now.
+  const [expanded, setExpanded] = useState(() => {
+    const segments = current ? current.split("/") : []
+    return new Set(segments.map((_, i) => segments.slice(0, i + 1).join("/")))
+  })
+  // A long list opens with the item's folder in view.
+  const listRef = useRef<HTMLDivElement>(null)
+  const found = Boolean(node)
+  useEffect(() => {
+    if (!found) return
+    listRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" })
+  }, [found])
+  const toggle = (folder: string) =>
+    setExpanded((open) => {
+      const next = new Set(open)
+      if (!next.delete(folder)) next.add(folder)
+      return next
+    })
   // A new folder goes inside the one selected, named as typed.
   const [newFolder, setNewFolder] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -142,32 +162,58 @@ export function MoveDialog({
     }
   }
 
+  // Each level steps in by the width of a fold button.
+  const indent = (depth: number) => ({ paddingLeft: `${4 + depth * 20}px` })
+
   const row = (options: {
     folder: string
     depth: number
     icon: ReactNode
     label: string
+    /** Whether it holds folders, and so can fold. */
+    folds: boolean
   }) => {
     const isSelected = newFolder === null && selected === options.folder
+    const isOpen = expanded.has(options.folder)
     return (
-      <button
+      <div
         key={options.folder || "\0top"}
-        type="button"
-        role="option"
-        aria-selected={isSelected}
-        onClick={() => choose(options.folder)}
         className={cn(
-          "flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md py-2 pr-3 text-left text-sm transition-colors duration-180 sm:min-h-9",
-          isSelected
-            ? "bg-surface-selected font-medium text-foreground"
-            : "text-foreground/80 hover:bg-surface-hover"
+          "flex min-w-0 items-center rounded-md transition-colors duration-180",
+          isSelected ? "bg-surface-selected" : "hover:bg-surface-hover"
         )}
-        style={{ paddingLeft: `${12 + options.depth * 16}px` }}
+        style={indent(options.depth)}
       >
-        {options.icon}
-        <TruncatedText text={options.label} className="min-w-0 flex-1" />
-        {isSelected && <Check className="size-4 shrink-0 text-primary" />}
-      </button>
+        {options.folds ? (
+          <button
+            type="button"
+            aria-label={isOpen ? `Collapse ${options.label}` : `Expand ${options.label}`}
+            aria-expanded={isOpen}
+            onClick={() => toggle(options.folder)}
+            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRight
+              className={cn("size-3.5 transition-transform", isOpen && "rotate-90")}
+            />
+          </button>
+        ) : (
+          <span className="size-6 shrink-0" />
+        )}
+        <button
+          type="button"
+          role="option"
+          aria-selected={isSelected}
+          onClick={() => choose(options.folder)}
+          className={cn(
+            "flex min-h-10 min-w-0 flex-1 items-center gap-2 py-2 pr-3 pl-1 text-left text-sm sm:min-h-9",
+            isSelected ? "font-medium text-foreground" : "text-foreground/80"
+          )}
+        >
+          {options.icon}
+          <TruncatedText text={options.label} className="min-w-0 flex-1" />
+          {isSelected && <Check className="size-4 shrink-0 text-primary" />}
+        </button>
+      </div>
     )
   }
 
@@ -175,13 +221,13 @@ export function MoveDialog({
   // selected, one step in.
   const newFolderDepth =
     selected === ""
-      ? 0
-      : (folders.find((folder) => folder.node.path === selected)?.depth ?? -1) + 1
+      ? 1
+      : (folders.find((folder) => folder.node.path === selected)?.depth ?? -1) + 2
   const newFolderField = (
     <div
       key="\0new"
       className="flex items-center gap-2 py-1 pr-1"
-      style={{ paddingLeft: `${12 + newFolderDepth * 16}px` }}
+      style={{ paddingLeft: `${4 + newFolderDepth * 20 + 28}px` }}
     >
       <FolderPlus className="size-4 shrink-0 text-primary/60" />
       <Input
@@ -207,6 +253,14 @@ export function MoveDialog({
     </div>
   )
 
+  // A folder shows while every folder above it is unfolded.
+  const holdsFolders = new Set(folders.map(({ node }) => parentFolder(node.path)))
+  const shows = (path: string) => {
+    const segments = path.split("/")
+    return segments
+      .slice(0, -1)
+      .every((_, i) => expanded.has(segments.slice(0, i + 1).join("/")))
+  }
   const rows: ReactNode[] = [
     row({
       folder: "",
@@ -217,10 +271,12 @@ export function MoveDialog({
         <Folder className="size-4 shrink-0 text-primary/60" />
       ),
       label: space?.name ?? "Top Level",
+      folds: false,
     }),
   ]
   if (newFolder !== null && selected === "") rows.push(newFolderField)
   for (const { node: folder, depth } of folders) {
+    if (!shows(folder.path)) continue
     rows.push(
       row({
         folder: folder.path,
@@ -235,6 +291,7 @@ export function MoveDialog({
             />
           ),
         label: folder.label,
+        folds: holdsFolders.has(folder.path),
       })
     )
     if (newFolder !== null && selected === folder.path) rows.push(newFolderField)
@@ -263,6 +320,7 @@ export function MoveDialog({
               Folder
             </span>
             <div
+              ref={listRef}
               role="listbox"
               aria-labelledby="move-folder-label"
               className="well scroll-fade max-h-72 overflow-y-auto rounded-lg p-1"
@@ -275,7 +333,7 @@ export function MoveDialog({
                     setNewFolder("")
                     setError(null)
                   }}
-                  className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-muted-foreground transition-colors duration-180 hover:bg-surface-hover hover:text-foreground sm:min-h-9"
+                  className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 pr-3 pl-8 text-left text-sm text-muted-foreground transition-colors duration-180 hover:bg-surface-hover hover:text-foreground sm:min-h-9"
                 >
                   <FolderPlus className="size-4 shrink-0" />
                   New Folder

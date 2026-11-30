@@ -126,6 +126,11 @@ describe("recent opens after a move", () => {
         "notes/caf\u00e9"
       ).map((open) => open.path)
     ).toEqual([`/spaces/hub/documents/notes/${encodeURIComponent("caf\u00e9")}/menu`])
+    // Moved to another Space, it's listed there.
+    expect(
+      withMovedOpens([doc("skills/desk", 1)], "hub", "skills/desk", "skills/desk", "work")
+        .map((open) => open.path)
+    ).toEqual(["/spaces/work/documents/skills/desk"])
     // Moving it back where an older entry already is keeps one, in its place.
     expect(
       withMovedOpens(

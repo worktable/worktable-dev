@@ -2,7 +2,11 @@ import { HttpError } from "@/lib/http"
 import { DrawingUnsavedError } from "@/lib/drawing-drafts"
 import { documentPathKey } from "@/lib/document-views"
 import type { TreeNode } from "@/lib/tree"
-import { moveDocumentFolder, mutateDocument } from "@/lib/documents-api"
+import {
+  moveDocumentFolder,
+  moveDocumentToSpace,
+  mutateDocument,
+} from "@/lib/documents-api"
 import { moveWidget } from "@/lib/widgets-api"
 
 /** Something in a Space that Move can take somewhere else. */
@@ -104,11 +108,41 @@ export type MoveKind =
   | "html"
   | "document"
 
+/** Where a move left an item, and what of its links didn't follow it. */
+export interface MovedItem {
+  spaceId: string
+  to: string
+  renamed: Array<{ from: string; to: string }>
+  /** Docs and Records in the old Space whose links to it no longer reach it. */
+  linksLeft?: number
+}
+
 /**
- * Move an item to a new path in its Space, and answer where it is now. The
- * server may adjust the path it was given, so callers follow the answer.
+ * Move an item to a new path, in its Space or, one Doc or file at a time,
+ * in another; and answer where it is now. The server may adjust the path it
+ * was given, so callers follow the answer.
  */
 export async function moveItem(
+  spaceId: string,
+  kind: MoveKind,
+  path: string,
+  to: string,
+  toSpaceId: string = spaceId
+): Promise<MovedItem> {
+  if (toSpaceId !== spaceId) {
+    const result = await moveDocumentToSpace(spaceId, path, toSpaceId, to)
+    const { links, records } = result.leftBehind
+    return {
+      spaceId: result.spaceId,
+      to: result.path,
+      renamed: [{ from: path, to: result.path }],
+      linksLeft: links.count + (records?.count ?? 0),
+    }
+  }
+  return { spaceId, ...(await moveInSpace(spaceId, kind, path, to)) }
+}
+
+async function moveInSpace(
   spaceId: string,
   kind: MoveKind,
   path: string,

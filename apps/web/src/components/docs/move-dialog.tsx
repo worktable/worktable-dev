@@ -11,6 +11,13 @@ import {
 } from "@worktable/ui/components/responsive-dialog"
 import { Button } from "@worktable/ui/components/button"
 import { Input } from "@worktable/ui/components/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@worktable/ui/components/select"
 import { TruncatedText } from "@worktable/ui/components/truncated-text"
 import { cn } from "@worktable/ui/lib/utils"
 import { DocumentNodeIcon } from "@/components/document-node-icon"
@@ -28,7 +35,9 @@ import {
   type MoveKind,
   type MoveTarget,
 } from "@/lib/move-item"
+import { HttpError } from "@/lib/http"
 import { useSpaces } from "@/lib/queries"
+import { getSpaceArchiveInfo } from "@/lib/spaces"
 import {
   findTreeNode,
   getDocOrder,
@@ -42,8 +51,9 @@ const NO_DOCUMENTS: DocumentListItem[] = []
 const NO_DOCS: DocListEntry[] = []
 
 /**
- * Move one item to another folder in its Space: the folders as the sidebar
- * lists them, the Space's top level, and a new folder made by moving into it.
+ * Move one item to another folder, in its Space or, for one Doc or file, in
+ * another: the folders as the sidebar lists them, the Space's top level,
+ * and a new folder made by moving into it.
  */
 export function MoveDialog({
   target,
@@ -61,6 +71,12 @@ export function MoveDialog({
   const space = spaces?.find((entry) => entry.id === spaceId)
   const { data: documents } = useDocuments(spaceId)
   const { data: docs } = useSpaceDocs(spaceId)
+  // Where it goes: its own Space unless the person picks another.
+  const [toSpaceId, setToSpaceId] = useState(spaceId)
+  const crossing = toSpaceId !== spaceId
+  const toSpace = spaces?.find((entry) => entry.id === toSpaceId)
+  // Another Space's folders come from its list, which the sidebar reads too.
+  const { data: toDocuments, isLoading: toLoading } = useDocuments(toSpaceId)
 
   const { tree, node, kind } = useMemo(() => {
     const input = {
@@ -85,8 +101,38 @@ export function MoveDialog({
     return { tree: trees.active, node: found, kind }
   }, [documents, docs, space, path])
 
+  // The other Space's tree, by paths: its Docs' titles aren't loaded.
+  const toTree = useMemo(
+    () =>
+      crossing
+        ? spaceDocumentTrees({
+            documents: toDocuments ?? NO_DOCUMENTS,
+            docs: NO_DOCS,
+            sort: toSpace ? getDocSort(toSpace) : "custom",
+            order: toSpace ? getDocOrder(toSpace) : undefined,
+            live: true,
+          }).active
+        : tree,
+    [crossing, toDocuments, toSpace, tree]
+  )
+  // One Doc or file moves to another Space; a folder stays in its own.
+  const spaceChoices = useMemo(
+    () =>
+      node && !node.isFolder
+        ? (spaces ?? []).filter(
+            (entry) =>
+              entry.id === spaceId ||
+              (entry.permissions?.edit !== false && !getSpaceArchiveInfo(entry))
+          )
+        : [],
+    [node, spaces, spaceId]
+  )
+
   const current = parentFolder(node?.path ?? path)
-  const folders = useMemo(() => destinationFolders(tree, path), [tree, path])
+  const folders = useMemo(
+    () => destinationFolders(toTree, crossing ? "\0" : path),
+    [toTree, crossing, path]
+  )
   const [selected, setSelected] = useState(current)
   // Folders show folded, except the way down to where the item is now.
   const [expanded, setExpanded] = useState(() => {
@@ -124,14 +170,26 @@ export function MoveDialog({
   const segment = newFolder === null ? null : folderSegment(newFolder)
   const destination =
     segment === null ? selected : segment ? (selected ? `${selected}/${segment}` : segment) : null
-  const unchanged = destination === current
+  const unchanged = !crossing && destination === current
+  const spaceName = (crossing ? toSpace?.name : space?.name) ?? "Top Level"
   const folderLabel = (folder: string) =>
     folder === ""
-      ? (space?.name ?? "Top Level")
-      : (findTreeNode(tree, folder)?.label ??
+      ? spaceName
+      : (findTreeNode(toTree, folder)?.label ??
         newFolder?.trim() ??
         folder.split("/").at(-1) ??
         folder)
+
+  const chooseSpace = (next: string) => {
+    setToSpaceId(next)
+    setNewFolder(null)
+    setError(null)
+    // Its own Space opens where it is; another at its top.
+    const folder = next === spaceId ? current : ""
+    setSelected(folder)
+    const segments = folder ? folder.split("/") : []
+    setExpanded(new Set(segments.map((_, i) => segments.slice(0, i + 1).join("/"))))
+  }
 
   const choose = (folder: string) => {
     setSelected(folder)
@@ -146,7 +204,11 @@ export function MoveDialog({
         kind,
         path: node.path,
         folder: destination,
-        folderLabel: folderLabel(destination),
+        ...(crossing ? { toSpaceId } : {}),
+        label:
+          crossing && destination
+            ? `${folderLabel(destination)} in ${spaceName}`
+            : folderLabel(destination),
       })
       onClose()
     } catch (failure) {
@@ -155,7 +217,13 @@ export function MoveDialog({
           failure,
           pathInFolder(node.path, destination),
           noun === "Folder" ? "folder" : "doc"
-        ) ?? "Couldn’t move it. Try again."
+        ) ??
+          // Another Space refuses in words a person can act on.
+          (crossing &&
+          failure instanceof HttpError &&
+          [403, 404, 409].includes(failure.status)
+            ? failure.message
+            : "Couldn’t move it. Try again.")
       )
     } finally {
       setPending(false)
@@ -265,12 +333,12 @@ export function MoveDialog({
     row({
       folder: "",
       depth: 0,
-      icon: space ? (
-        <SpaceIcon space={space} className="shrink-0" />
+      icon: (crossing ? toSpace : space) ? (
+        <SpaceIcon space={(crossing ? toSpace : space)!} className="shrink-0" />
       ) : (
         <Folder className="size-4 shrink-0 text-primary/60" />
       ),
-      label: space?.name ?? "Top Level",
+      label: spaceName,
       folds: false,
     }),
   ]
@@ -315,6 +383,43 @@ export function MoveDialog({
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody>
+          {spaceChoices.length > 1 && (
+            <div className="mb-4 space-y-2">
+              <label htmlFor="move-space" className="block text-sm font-medium">
+                Space
+              </label>
+              <Select
+                value={toSpaceId}
+                onValueChange={(value) => {
+                  if (typeof value === "string") chooseSpace(value)
+                }}
+              >
+                <SelectTrigger id="move-space" className="w-full">
+                  <SelectValue>
+                    {(value: string) => {
+                      const chosen = spaceChoices.find((entry) => entry.id === value)
+                      return chosen ? (
+                        <span className="flex min-w-0 items-center gap-2">
+                          <SpaceIcon space={chosen} className="shrink-0" />
+                          <span className="truncate">{chosen.name}</span>
+                        </span>
+                      ) : null
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {spaceChoices.map((entry) => (
+                    <SelectItem key={entry.id} value={entry.id}>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <SpaceIcon space={entry} className="shrink-0" />
+                        <span className="truncate">{entry.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="space-y-2">
             <span id="move-folder-label" className="block text-sm font-medium">
               Folder
@@ -325,8 +430,12 @@ export function MoveDialog({
               aria-labelledby="move-folder-label"
               className="well scroll-fade max-h-72 overflow-y-auto rounded-lg p-1"
             >
-              {rows}
-              {newFolder === null && (
+              {crossing && toLoading ? (
+                <p className="px-3 py-2 text-sm text-muted-foreground">Loading…</p>
+              ) : (
+                rows
+              )}
+              {newFolder === null && !(crossing && toLoading) && (
                 <button
                   type="button"
                   onClick={() => {

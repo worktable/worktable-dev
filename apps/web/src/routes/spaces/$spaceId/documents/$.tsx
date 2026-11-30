@@ -49,6 +49,17 @@ export const Route = createFileRoute("/spaces/$spaceId/documents/$")({
   component: DocumentPageRoute,
 })
 
+/** Where a Doc went when it moved to another Space, as a miss says. */
+function movedToOf(error: unknown): { spaceId: string; path: string } | null {
+  if (!(error instanceof HttpError)) return null
+  const movedTo = (error.body as { movedTo?: unknown } | null)?.movedTo
+  if (!movedTo || typeof movedTo !== "object") return null
+  const { spaceId, path } = movedTo as { spaceId?: unknown; path?: unknown }
+  return typeof spaceId === "string" && typeof path === "string"
+    ? { spaceId, path }
+    : null
+}
+
 function DocumentPageRoute() {
   const { spaceId, _splat } = Route.useParams()
   const path = _splat ?? ""
@@ -70,6 +81,17 @@ function DocumentPageRoute() {
         ? (openError.body as { error: string }).error
         : null
     const notFound = status === 404
+    const movedTo = notFound ? movedToOf(openError) : null
+    if (movedTo) {
+      // It moved to another Space this person can open: go there.
+      return (
+        <Navigate
+          to="/spaces/$spaceId/documents/$"
+          params={{ spaceId: movedTo.spaceId, _splat: movedTo.path }}
+          replace
+        />
+      )
+    }
     const conflict = status === 409
     return (
       <DocumentState

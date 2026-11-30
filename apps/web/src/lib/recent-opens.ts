@@ -131,7 +131,8 @@ export function withMovedOpens(
   opens: readonly RecentOpen[],
   spaceId: string,
   from: string,
-  to: string
+  to: string,
+  toSpaceId: string = spaceId
 ): RecentOpen[] {
   const fromKey = documentPathKey(from)
   const moved = opens.map((open) => {
@@ -149,7 +150,7 @@ export function withMovedOpens(
     const below = path.split("/").slice(from.split("/").length)
     const next = [to, ...below].join("/")
     const encoded = next.split("/").map(encodeURIComponent).join("/")
-    return { ...open, path: `/spaces/${spaceId}/${match[2]}/${encoded}` }
+    return { ...open, path: `/spaces/${toSpaceId}/${match[2]}/${encoded}` }
   })
   const seen = new Set<string>()
   return moved.filter((open) => {
@@ -164,10 +165,11 @@ export function moveRecentOpens(
   worktableId: string,
   spaceId: string,
   from: string,
-  to: string
+  to: string,
+  toSpaceId: string = spaceId
 ): void {
   const opens = readRecentOpens(worktableId)
-  const next = withMovedOpens(opens, spaceId, from, to)
+  const next = withMovedOpens(opens, spaceId, from, to, toSpaceId)
   if (next.length === opens.length && next.every((open, i) => open === opens[i])) {
     return
   }

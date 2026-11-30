@@ -7828,19 +7828,35 @@ const DESKTOP_TITLEBAR_HEIGHT: f64 = 48.0;
 const TRAFFIC_LIGHTS_LEFT: f64 = 12.0;
 
 /// Centres the traffic lights in the workspace header. AppKit puts them back
-/// in the corner whenever it lays out the title bar again, such as on a resize
-/// or leaving full screen, so this runs again after each of those. It sets an
-/// absolute position, so running it repeatedly leaves them in the same place.
+/// in the corner whenever it lays out the title bar again, such as on a resize,
+/// leaving full screen or an appearance change, so this runs again after each
+/// of those. It sets an absolute position, so running it repeatedly leaves
+/// them in the same place.
 #[cfg(target_os = "macos")]
 fn place_traffic_lights(window: &tauri::Window) {
-    use objc2_app_kit::{NSWindow, NSWindowButton};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
 
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
     let Ok(ns_window) = window.ns_window() else {
         return;
     };
-    // SAFETY: Tauri returns the NSWindow backing this live window, and window
-    // setup and window events run on the main thread.
-    let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
+    // SAFETY: Tauri returns the NSWindow backing this live window, and the
+    // check above keeps this on the main thread.
+    let Some(ns_window) = (unsafe { ns_window.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    // In full screen AppKit moves the title bar into the bar that slides down
+    // from the top of the screen and lays it out itself. Leaving full screen
+    // resizes the window, which places the buttons again.
+    if ns_window
+        .styleMask()
+        .contains(NSWindowStyleMask::FullScreen)
+    {
+        return;
+    }
     let buttons = [
         NSWindowButton::CloseButton,
         NSWindowButton::MiniaturizeButton,
@@ -7859,12 +7875,12 @@ fn place_traffic_lights(window: &tauri::Window) {
     // edge, so the container's height sets how far down they sit. Size it so
     // the buttons' centre lands on the header's centre.
     let close_frame = close.frame();
+    let spacing = minimize.frame().origin.x - close_frame.origin.x;
     let mut title_bar_frame = title_bar.frame();
     title_bar_frame.size.height =
         (DESKTOP_TITLEBAR_HEIGHT + close_frame.size.height) / 2.0 + close_frame.origin.y;
     title_bar_frame.origin.y = ns_window.frame().size.height - title_bar_frame.size.height;
     title_bar.setFrame(title_bar_frame);
-    let spacing = minimize.frame().origin.x - close_frame.origin.x;
     for (index, button) in [close, minimize, zoom].iter().enumerate() {
         let mut origin = button.frame().origin;
         origin.x = TRAFFIC_LIGHTS_LEFT + index as f64 * spacing;
@@ -7921,6 +7937,12 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
             size_webviews(&resize_app, new_inner_size.width, new_inner_size.height);
             #[cfg(target_os = "macos")]
+            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
+                place_traffic_lights(&window);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        WindowEvent::ThemeChanged(_) => {
             if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
                 place_traffic_lights(&window);
             }

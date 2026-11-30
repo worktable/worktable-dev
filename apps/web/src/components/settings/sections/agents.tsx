@@ -339,22 +339,21 @@ function PreviewToolsRow() {
   if (settingsQuery.isError) return null
   const override = settings?.agents.previewToolsOverride ?? null
   return (
-    <div className="rounded-xl card-surface p-4">
-      <SettingRow
-        label="Preview agent tools"
-        description={
-          override === null
-            ? "Agents use tool changes that aren't released yet, from the next time they connect."
-            : "Set by WORKTABLE_MCP_PREVIEW on this server."
-        }
-      >
-        <Switch
-          checked={override ?? settings?.agents.previewTools ?? false}
-          disabled={!settings || patch.isPending || override !== null}
-          onCheckedChange={(v) => patch.mutate({ agents: { previewTools: v } })}
-        />
-      </SettingRow>
-    </div>
+    <SettingRow
+      className="min-h-14 rounded-xl card-surface px-4 py-3"
+      label="Preview agent tools"
+      description={
+        override === null
+          ? "Agents use tool changes that aren't released yet, from the next time they connect."
+          : "Set by WORKTABLE_MCP_PREVIEW on this server."
+      }
+    >
+      <Switch
+        checked={override ?? settings?.agents.previewTools ?? false}
+        disabled={!settings || patch.isPending || override !== null}
+        onCheckedChange={(v) => patch.mutate({ agents: { previewTools: v } })}
+      />
+    </SettingRow>
   )
 }
 
@@ -1061,7 +1060,7 @@ export function AccessTokensGroup({ children }: { children?: ReactNode } = {}) {
       </h3>
       <Collapsible open={open} onOpenChange={setOpen}>
         <Card className="gap-0 py-0">
-          <div className="flex min-h-14 items-center gap-2 pr-3">
+          <div className="flex min-h-14 items-center gap-2 pr-4">
             <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium text-foreground">

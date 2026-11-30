@@ -45,13 +45,26 @@ function storageKey(worktableId: string): string {
     : `worktable-recent-opens:${worktableId}`
 }
 
+/**
+ * Whether two opens are the same page. A skill's address names its library
+ * too, so a skill put in another library is the same skill by its id.
+ */
+function sameOpen(a: RecentOpen, b: RecentOpen): boolean {
+  if (a.path === b.path) return true
+  return (
+    a.role === "skill" &&
+    b.role === "skill" &&
+    a.path.split("/").at(-1) === b.path.split("/").at(-1)
+  )
+}
+
 /** `opens` with `open` first, once, and no longer than the limit. */
 export function withRecentOpen(
   opens: readonly RecentOpen[],
   open: RecentOpen,
   limit = RECENT_OPENS_LIMIT
 ): RecentOpen[] {
-  return [open, ...opens.filter((other) => other.path !== open.path)].slice(
+  return [open, ...opens.filter((other) => !sameOpen(other, open))].slice(
     0,
     limit
   )
@@ -104,7 +117,7 @@ export function withOpenInPlace(
   opens: readonly RecentOpen[],
   open: RecentOpen
 ): RecentOpen[] {
-  const at = opens.findIndex((other) => other.path === open.path)
+  const at = opens.findIndex((other) => sameOpen(other, open))
   if (at === -1) return withRecentOpen(opens, open)
   return opens.map((other, index) => (index === at ? open : other))
 }

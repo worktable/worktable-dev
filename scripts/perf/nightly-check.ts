@@ -65,12 +65,22 @@ if (import.meta.main) {
   } catch {
     state = null
   }
-  let files: string[] = []
-  if (state && state.unmeasuredNights >= UNMEASURED_LIMIT)
-    files = await changedFiles(
-      process.env["BASE_SHA"] ?? "",
-      process.env["HEAD_SHA"] ?? ""
-    )
+  let files: string[] | null = []
+  if (state && state.unmeasuredNights >= UNMEASURED_LIMIT) {
+    try {
+      files = await changedFiles(
+        process.env["BASE_SHA"] ?? "",
+        process.env["HEAD_SHA"] ?? ""
+      )
+    } catch (error) {
+      // An outage must not stop merges, a harness fix included.
+      console.log(
+        `::warning::Could not list this change's files (${String(error)}); letting it merge.`
+      )
+      files = null
+    }
+  }
+  if (files === null) process.exit(0)
   const { allowed, reason } = mergeAllowed(state, files)
   console.log(allowed ? reason : `::error::${reason}`)
   if (!allowed) process.exit(1)

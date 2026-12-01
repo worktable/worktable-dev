@@ -1086,7 +1086,11 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
             name: z.string(),
             kind: z.enum(["personal", "team"]),
             home: z.boolean().describe("Where new work goes when you don't name a Worktable."),
-            access: z.object({ threads: z.boolean(), read: z.boolean(), edit: z.boolean() }),
+            access: z
+              .enum(["edit", "read-reply", "read-only", "custom"])
+              .describe(
+                "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
+              ),
             spaces: z.array(z.object({ id: z.string(), name: z.string() })),
           })
         )

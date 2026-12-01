@@ -634,14 +634,16 @@ export function installInstrumentation(): void {
         text(panel).length > 0
       )
     },
-    // Search: marked matches for the current query in its results.
+    // Search: marked matches for the current query in its results, or in
+    // the sidebar on builds from before the search palette (0.1.52 and
+    // earlier), which the speed gate compares with.
     search: (args) => {
       const tokens = (args["tokens"] as string[]).map((token) =>
         token.toLowerCase()
       )
-      return all("[data-worktable-search-results] a mark").some((mark) =>
-        tokens.includes(text(mark).toLowerCase())
-      )
+      return all(
+        "[data-worktable-search-results] a mark, [data-worktable-sidebar-root] a span.bg-surface-selected"
+      ).some((match) => tokens.includes(text(match).toLowerCase()))
     },
   }
 

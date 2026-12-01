@@ -72,7 +72,9 @@ export function ProvenanceChip() {
   return (
     <div
       ref={ref}
-      className="relative shrink-0"
+      // It may shrink, its label truncating, so a narrow sidebar never pushes
+      // it over the Worktable menu beside it.
+      className="relative min-w-0"
       onMouseEnter={cancelClose}
       onMouseLeave={scheduleClose}
     >
@@ -89,11 +91,14 @@ export function ProvenanceChip() {
           cancelClose()
           setOpen(true)
         }}
-        className="flex items-center gap-1.5 rounded-full border border-accent-bronze bg-surface-tint px-2 py-0.5 text-xs font-medium text-accent-bronze-ink"
+        className="flex max-w-full items-center gap-1.5 rounded-full border border-accent-bronze bg-surface-tint px-2 py-0.5 text-xs font-medium text-accent-bronze-ink"
         aria-label={`Workspace provenance: ${label}`}
       >
-        <span className="size-1.5 rounded-full bg-accent-bronze" aria-hidden />
-        {label}
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-accent-bronze"
+          aria-hidden
+        />
+        <span className="truncate">{label}</span>
       </button>
       {open && (
         <div

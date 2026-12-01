@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { TeamMember, TeamRole } from "@worktable/types"
+import type { TeamMember } from "@worktable/types"
 import { advanceTeamPolicy, requireTeamDatabase } from "./team-database.ts"
 import { accessSnapshot } from "./team-access.ts"
 
@@ -128,6 +128,3 @@ export function hasTeamOperatorAuthority(userId: string): boolean {
   return Boolean(memberId && current!.members.get(memberId)?.operator)
 }
 
-export function isTeamRole(value: unknown): value is TeamRole {
-  return value === "owner" || value === "member"
-}

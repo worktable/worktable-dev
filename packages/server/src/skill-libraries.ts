@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 // ============================================================
 // Skill libraries
 // ============================================================
@@ -638,7 +639,7 @@ export async function personMayChange(
   const key = await participantKeyFor(library.participantId)
   const agent = key ? teamAgentForParticipantKey(key) : null
   if (agent?.ownership === "personal") return agent.memberId === member.id
-  return member.role === "owner"
+  return managesTeam(member.role)
 }
 
 async function requirePersonMayChange(

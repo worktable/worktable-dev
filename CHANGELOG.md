@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Admins in Teams:** People in a team can be an Admin as well as an Owner or Member. Admins manage people, agents and every Space as owners do, but not billing, clearing or replacing the Worktable, password resets, or who the owners are. Choose the role from **Settings → Team**.
 - **Agents (preview):** With preview tools on, an agent proposing a skill writes its Doc in the Space whose work it guides and uses the Worktable's library only for work across Spaces.
 - **Agents (preview):** With preview tools on, an agent working in a Space sees skills from every Space it can open, that Space's first, so a skill kept in one Space's library still reaches it in another.
 - **Coding agents on each computer (preview):** Where Worktable Cloud has this turned on, Codex and Claude Code added in **Settings → Agents** each get their own address, so the same agent on your laptop and on a server are two members, each shown with the computer it was set up on. Disconnecting one leaves the others connected.

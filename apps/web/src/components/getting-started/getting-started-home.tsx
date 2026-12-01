@@ -459,7 +459,7 @@ export function GettingStartedHome() {
             Getting Started
           </h1>
           <p className="mt-1.5 text-[0.95rem] leading-6 text-muted-foreground">
-            {role === "member"
+            {role !== "owner"
               ? `Get set up in ${worktableName}.`
               : `Finish setting up ${worktableName}.`}
           </p>
@@ -503,7 +503,7 @@ export function GettingStartedHome() {
               <Check className="size-3.5" strokeWidth={3} />
             </span>
             <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-              {role === "member" ? "You're set up." : `${worktableName} is set up.`}
+              {role !== "owner" ? "You're set up." : `${worktableName} is set up.`}
             </span>
             {setup.hidden ? null : (
               <button

@@ -25,7 +25,8 @@ export function MemberWelcome({ spaceId }: { spaceId: string }) {
   const joined = setup.items["join-space"]
   if (
     helpEnabled ||
-    person?.role !== "member" ||
+    !person ||
+    person.role === "owner" ||
     setup.welcomed ||
     !joined ||
     joined.spaceId !== spaceId

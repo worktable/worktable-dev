@@ -733,7 +733,7 @@ function RootLayout() {
   // Setup is the owner's; people who join skip it.
   if (
     workspace?.onboarding?.status === "pending" &&
-    workspace.person?.role !== "member"
+    (workspace.person?.role ?? "owner") === "owner"
   ) {
     return (
       <>

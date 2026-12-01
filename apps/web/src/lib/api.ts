@@ -13,6 +13,7 @@ import type {
 } from "@worktable/types"
 import type { PersonalSetup } from "@worktable/types/setup"
 import type { WorktableLogo } from "@worktable/types/recognition"
+import type { TeamRole } from "@worktable/types"
 import { fetchJSON, fetchVoid, type ReadOptions } from "./http.ts"
 
 export type SpaceView = SpaceFile & {
@@ -62,7 +63,7 @@ export interface WorkspaceInfo {
     /** Their participant id, which Threads also show. */
     id: string
     name: string
-    role: "owner" | "member"
+    role: TeamRole
     /** How Activity names them as its actor. */
     activityId?: string
     /** How they sign out here; null without a session, such as on this computer. */

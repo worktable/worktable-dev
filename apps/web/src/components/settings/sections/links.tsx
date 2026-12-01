@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import { useRef, useState } from "react"
 import {
   useInfiniteQuery,
@@ -84,7 +85,7 @@ import { useSettingsSectionActive } from "../settings-dialog"
 export function LinksSection() {
   const active = useSettingsSectionActive()
   const workspace = useWorkspace().data
-  const owner = workspace?.person?.role === "owner"
+  const owner = managesTeam(workspace?.person?.role)
   return (
     <div className="flex flex-col gap-6">
       {owner ? (

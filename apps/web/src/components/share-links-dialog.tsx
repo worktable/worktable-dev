@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -178,7 +179,7 @@ export function ShareLinksDialog({
   const session = useRef(0)
   const scrollRef = useScrollFade<HTMLDivElement>()
   // Owners can lift a pause or allow the Space from Settings → Sharing.
-  const owner = useWorkspace().data?.person?.role === "owner"
+  const owner = managesTeam(useWorkspace().data?.person?.role)
 
   const links = list.data?.links
   const policy = list.data?.policy

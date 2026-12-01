@@ -7829,9 +7829,9 @@ const TRAFFIC_LIGHTS_LEFT: f64 = 12.0;
 
 /// Centres the traffic lights in the workspace header. AppKit puts them back
 /// in the corner whenever it lays out the title bar again, such as on a resize,
-/// leaving full screen or an appearance change, so this runs again after each
-/// of those. It sets an absolute position, so running it repeatedly leaves
-/// them in the same place.
+/// leaving full screen or an appearance change, so
+/// `keep_traffic_lights_placed` runs this again each time. It sets an absolute
+/// position, so running it repeatedly leaves them in the same place.
 #[cfg(target_os = "macos")]
 fn place_traffic_lights(window: &tauri::Window) {
     use objc2::MainThreadMarker;
@@ -7888,6 +7888,98 @@ fn place_traffic_lights(window: &tauri::Window) {
     }
 }
 
+/// Puts the traffic lights back the moment AppKit moves them. During a live
+/// resize AppKit lays the title bar out again on every frame; placing the
+/// buttons from the resize event afterwards let each frame draw them in the
+/// corner first, so they flickered. A frame-change notification arrives
+/// while AppKit is still laying out, before anything is drawn.
+#[cfg(target_os = "macos")]
+fn keep_traffic_lights_placed(window: &tauri::Window) {
+    use std::cell::Cell;
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSViewFrameDidChangeNotification, NSWindow, NSWindowButton,
+        NSWindowDidEndLiveResizeNotification,
+    };
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+
+    thread_local! {
+        static PLACING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri returns the NSWindow backing this live window, and the
+    // check above keeps this on the main thread.
+    let Some(ns_window) = (unsafe { ns_window.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    let buttons = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .map(|kind| ns_window.standardWindowButton(kind));
+    let [Some(close), Some(minimize), Some(zoom)] = buttons else {
+        return;
+    };
+    // SAFETY: as in `place_traffic_lights`.
+    let Some(button_row) = (unsafe { close.superview() }) else {
+        return;
+    };
+    // SAFETY: as above.
+    let Some(title_bar) = (unsafe { button_row.superview() }) else {
+        return;
+    };
+    let center = NSNotificationCenter::defaultCenter();
+    let window = window.clone();
+    let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+        // Placing the buttons changes these frames too; that change needs
+        // no answer.
+        if PLACING.with(Cell::get) {
+            return;
+        }
+        PLACING.with(|placing| placing.set(true));
+        place_traffic_lights(&window);
+        PLACING.with(|placing| placing.set(false));
+    });
+    // SAFETY: each observed object is a live view or the window, the
+    // notifications are posted on the main thread with no queue, and the
+    // observers live as long as the app, as the window does.
+    let observe = |name, object: &objc2::runtime::AnyObject| {
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(name),
+                Some(object),
+                None,
+                &block,
+            )
+        };
+        std::mem::forget(observer);
+    };
+    // SAFETY: AppKit's notification names are immutable constants.
+    let (frame_changed, live_resize_ended) = unsafe {
+        (
+            NSViewFrameDidChangeNotification,
+            NSWindowDidEndLiveResizeNotification,
+        )
+    };
+    for view in [&*title_bar, &*button_row, &**close, &**minimize, &**zoom] {
+        view.setPostsFrameChangedNotifications(true);
+        observe(frame_changed, view);
+    }
+    // The end of a live resize can move the buttons without changing a frame
+    // seen above.
+    observe(live_resize_ended, ns_window);
+}
+
 fn build_window(app: &mut tauri::App) -> Result<(), String> {
     let window_builder = WebviewWindowBuilder::new(
         app,
@@ -7916,7 +8008,10 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         .get_window(WINDOW_LABEL)
         .ok_or_else(|| "failed to resolve the desktop window".to_string())?;
     #[cfg(target_os = "macos")]
-    place_traffic_lights(&window);
+    {
+        place_traffic_lights(&window);
+        keep_traffic_lights_placed(&window);
+    }
 
     let resize_app = app.handle().clone();
     window.on_window_event(move |event| match event {
@@ -7929,23 +8024,9 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         }
         WindowEvent::Resized(size) => {
             size_webviews(&resize_app, size.width, size.height);
-            #[cfg(target_os = "macos")]
-            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
-                place_traffic_lights(&window);
-            }
         }
         WindowEvent::ScaleFactorChanged { new_inner_size, .. } => {
-            size_webviews(&resize_app, new_inner_size.width, new_inner_size.height);
-            #[cfg(target_os = "macos")]
-            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
-                place_traffic_lights(&window);
-            }
-        }
-        #[cfg(target_os = "macos")]
-        WindowEvent::ThemeChanged(_) => {
-            if let Some(window) = resize_app.get_window(WINDOW_LABEL) {
-                place_traffic_lights(&window);
-            }
+            size_webviews(&resize_app, new_inner_size.width, new_inner_size.height)
         }
         WindowEvent::Focused(true) => {
             if !cloud_shell_is_ready(&resize_app) {

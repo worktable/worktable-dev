@@ -68,7 +68,14 @@ const FANOUT: Record<string, Merge> = {
   worktable_delivery_claim: "claim",
 }
 
-/** Arguments, at the top level or one object down, that hold an id. */
+/**
+ * The arguments a Worktable itself reads a Space from: `spaceId` and a
+ * move's `toSpaceId`, at the top level or inside these. Other objects, such
+ * as a Record's data, hold the agent's content and never route a call.
+ */
+const SPACE_KEYS = new Set(["spaceId", "toSpaceId"])
+const NESTED = ["scope", "location"]
+/** Arguments, at the top level or inside scope, that hold an id. */
 const ID_KEYS = new Set([
   "threadId",
   "messageId",
@@ -89,32 +96,39 @@ interface Reference {
   value: string
 }
 
-/** Each string under `key`, at the top level or one object down. */
-function references(args: Record<string, unknown>, keys: (key: string) => boolean): Reference[] {
+/** Each string under one of `keys`, at the top level or inside scope or location. */
+function references(args: Record<string, unknown>, keys: Set<string>): Reference[] {
   const found: Reference[] = []
-  const visit = (object: Record<string, unknown>, prefix: string, depth: number) => {
-    for (const [key, value] of Object.entries(object)) {
-      if (typeof value === "string" && keys(key)) found.push({ label: `${prefix}${key}`, value })
-      else if (depth === 0 && value && typeof value === "object" && !Array.isArray(value))
-        visit(value as Record<string, unknown>, `${prefix}${key}.`, 1)
+  const visit = (object: Record<string, unknown>, prefix: string) => {
+    for (const key of keys) {
+      const value = object[key]
+      if (typeof value === "string") found.push({ label: `${prefix}${key}`, value })
     }
   }
-  visit(args, "", 0)
+  visit(args, "")
+  for (const key of NESTED) {
+    const nested = args[key]
+    if (nested && typeof nested === "object" && !Array.isArray(nested))
+      visit(nested as Record<string, unknown>, `${key}.`)
+  }
   return found
 }
 
 /**
- * The handle in a fetch id's `w`: a string, null for a fetch id without one,
- * undefined for anything that isn't a fetch id the router can read.
+ * What a fetch id points at: its Worktable's handle from `w` (null in an id
+ * made without one) and its Space. Undefined for anything the router can't read.
  */
-function fetchHandle(id: string): string | null | undefined {
+function fetchTarget(id: string): { handle: string | null; spaceId?: string } | undefined {
   if (!id.startsWith(FETCH_ID_PREFIX)) return undefined
   try {
     const base64 = id.slice(FETCH_ID_PREFIX.length).replace(/-/g, "+").replace(/_/g, "/")
     const target: unknown = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")))
     if (!target || typeof target !== "object") return undefined
-    const w = (target as { w?: unknown }).w
-    return typeof w === "string" ? w : null
+    const { w, spaceId } = target as { w?: unknown; spaceId?: unknown }
+    return {
+      handle: typeof w === "string" ? w : null,
+      ...(typeof spaceId === "string" ? { spaceId } : {}),
+    }
   } catch {
     return undefined
   }
@@ -156,7 +170,11 @@ export function routeCall(
 ): Route {
   const { [WORKTABLE_ARGUMENT]: worktableArgument, ...args } = call.arguments ?? {}
   const merge = FANOUT[call.name]
-  const spaces = references(args, (key) => key === "spaceId")
+  const fetched =
+    call.name === "fetch" && typeof args["id"] === "string" ? fetchTarget(args["id"]) : undefined
+  const spaces = references(args, SPACE_KEYS)
+  // A result id from before handles still names its Space.
+  if (fetched?.handle === null && fetched.spaceId) spaces.push({ label: "This result id", value: fetched.spaceId })
   // worktable_state with a Space describes that Space, not the Worktables.
   const fanout = merge === "state" && spaces.length > 0 ? undefined : merge
   const to = (handle: string, unnamed = false): Route =>
@@ -188,8 +206,7 @@ export function routeCall(
     const conflict = choose(handle, `${space.label} ${JSON.stringify(space.value)}`)
     if (conflict) return error(conflict)
   }
-  const ids = references(args, (key) => ID_KEYS.has(key))
-  const fetchId = call.name === "fetch" && typeof args["id"] === "string" ? args["id"] : undefined
+  const ids = references(args, ID_KEYS)
   const old: string[] = []
   for (const id of ids) {
     const handle = handleOfId(id.value)
@@ -201,13 +218,13 @@ export function routeCall(
     const conflict = choose(handle, id.value)
     if (conflict) return error(conflict)
   }
-  if (fetchId !== undefined) {
-    const handle = fetchHandle(fetchId)
+  if (fetched) {
+    const { handle } = fetched
     if (handle) {
       if (!byHandle(directory, handle)) return error(unknownWorktable("This result id", directory))
       const conflict = choose(handle, "This result id")
       if (conflict) return error(conflict)
-    } else if (handle === null) old.push(fetchId)
+    } else old.push(args["id"] as string)
   }
   if (picked.chosen) return to(picked.chosen.handle)
 
@@ -235,16 +252,27 @@ export function routeCall(
     if (found) return to(found.handle)
   }
 
-  // Step 5: a Space named without its Worktable.
+  // Step 5: Spaces named without their Worktable. The Default if it has
+  // them all, else the one Worktable that does. When none has them all (a
+  // move to a Space made since the list was read), the first one decides.
   const home = defaultWorktable(directory)
-  for (const space of spaces) {
-    const holders = directory.worktables.filter((worktable) =>
-      worktable.spaces.some((candidate) => candidate.id === space.value)
+  const plain = [...new Set(spaces.map((space) => space.value))]
+  const holding = (ids: string[]) =>
+    directory.worktables.filter((worktable) =>
+      ids.every((id) => worktable.spaces.some((candidate) => candidate.id === id))
     )
+  if (plain.length > 0) {
+    const all = holding(plain)
+    const holders = all.length > 0 ? all : holding(plain.slice(0, 1))
     if (home && holders.includes(home)) return to(home.handle)
     if (holders.length === 1) return to(holders[0]!.handle)
     if (holders.length > 1)
-      return error(ambiguousWorktable(`Several Worktables have a Space ${JSON.stringify(space.value)}`, holders))
+      return error(
+        ambiguousWorktable(
+          `Several Worktables have ${plain.length > 1 ? "the Spaces" : "a Space"} ${plain.map((id) => JSON.stringify(id)).join(" and ")}`,
+          holders
+        )
+      )
   }
 
   // Step 6: nothing names a Worktable.

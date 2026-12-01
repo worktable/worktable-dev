@@ -56,11 +56,21 @@ const rows: Row[] = [
     { kind: "one", handle: NORTHWIND, args: { spaceId: `general@${NORTHWIND}`, docPath: "a" } }],
   ["2 location", { name: "worktable_threads_post", arguments: { location: { kind: "space", spaceId: `sales@${ACME}` }, body: "Hi" } },
     { kind: "one", handle: ACME }],
+  ["2 move's destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: `sales@${ACME}` } },
+    { kind: "one", handle: ACME }],
+  ["2 move between Worktables", { name: "worktable_files_update", arguments: { spaceId: `general@${ANA}`, path: "plan", toSpaceId: `sales@${ACME}` } },
+    { code: "wrong_worktable" }],
   ["2 unknown handle", { name: "worktable_docs_read", arguments: { spaceId: "general@zzzzzzzz" } }, { code: "unknown_worktable" }],
   // 3. A handle inside an id, or a fetch id's w.
   ["3 thread", { name: "worktable_threads_read", arguments: { threadId: thread(ACME) } }, { kind: "one", handle: ACME }],
   ["3 fetch", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "research", docPath: "a", w: NORTHWIND }) } },
     { kind: "one", handle: NORTHWIND }],
+  ["3 fetch id without w", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "sales", docPath: "a" }) } },
+    { kind: "one", handle: ACME }],
+  ["3 content isn't an address", {
+    name: "worktable_records_create",
+    arguments: { spaceId: "general", collectionId: "c", metadata: { threadId: thread(ACME) }, data: { spaceId: `x@${NORTHWIND}` } },
+  }, { kind: "one", handle: ANA }],
   ["3 disagree", { name: "worktable_threads_post", arguments: { worktable: "Acme", threadId: thread(NORTHWIND), body: "Hi" } },
     { code: "wrong_worktable" }],
   // 4. An old id: locate first, then route by the answers.
@@ -75,6 +85,8 @@ const rows: Row[] = [
   ["5 default has it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } }, { kind: "one", handle: ANA }],
   ["5 one has it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { kind: "one", handle: ACME }],
   ["5 two have it", { name: "worktable_docs_write", arguments: { spaceId: "projects", docPath: "a" } }, { code: "ambiguous_worktable" }],
+  ["5 every Space named", { name: "worktable_files_update", arguments: { spaceId: "projects", path: "plan", toSpaceId: "research" } },
+    { kind: "one", handle: NORTHWIND }],
   ["5 state of a Space", { name: "worktable_state", arguments: { spaceId: "research" } }, { kind: "one", handle: NORTHWIND }],
   // 6. Nothing names a Worktable.
   ["6 search asks all, Default first", { name: "worktable_search", arguments: { query: "plan" } },
@@ -164,6 +176,7 @@ describe("an id or Space that carries a handle", () => {
   const reference = (h: string, name: string) =>
     fc.oneof(
       fc.constant<[string, unknown]>(["spaceId", `general@${h}`]),
+      fc.constant<[string, unknown]>(["toSpaceId", `sales@${h}`]),
       fc.constant<[string, unknown]>(["location", { kind: "space", spaceId: `sales@${h}` }]),
       fc.constant<[string, unknown]>(["threadId", `thr_${h}_${"b".repeat(16)}`]),
       fc.constant<[string, unknown]>(["messageId", `msg_${h}_${"c".repeat(16)}`]),

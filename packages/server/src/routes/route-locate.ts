@@ -2,7 +2,9 @@ import { Hono } from "hono"
 import { z } from "zod"
 import { requireIdentity } from "../auth.ts"
 import { configuredMcpSurface } from "../mcp/surface.ts"
-import { deliveryLeaseExists } from "../thread-delivery-store.ts"
+import { deliveryLeaseHolder } from "../thread-delivery-store.ts"
+import { resolveParticipant } from "../participant-store.ts"
+import { canAccessSpace, canAccessWorktableThreads } from "../team-policy.ts"
 import { threadExists } from "../thread-store.ts"
 import { hasScope } from "../token-store.ts"
 import { worktableLabel } from "../worktable-handle.ts"
@@ -46,10 +48,22 @@ routeLocateRouter.post("/locate", async (c) => {
     return c.json({ error: "Send ids: a list of 1 to 50 ids.", code: "invalid_request" }, 400)
   }
   const ids = [...new Set(parsed.data.ids)]
+  let callerId: string | undefined
+  // A lease is only ever the agent's own, in a thread it may still read:
+  // anything else answers notHere, as an unknown id does.
+  const leaseIsCallers = async (leaseId: string): Promise<boolean> => {
+    const holder = await deliveryLeaseHolder(leaseId)
+    if (!holder) return false
+    callerId ??= (await resolveParticipant(identity)).participant.id
+    if (holder.participantId !== callerId) return false
+    return holder.location.kind === "space"
+      ? canAccessSpace(holder.location.spaceId)
+      : canAccessWorktableThreads("read")
+  }
   const answers = await Promise.all(
     ids.map(async (id): Promise<"here" | "notHere" | "unchecked"> => {
       if (THREAD_ID.test(id)) return (await threadExists(id)) ? "here" : "notHere"
-      if (LEASE_ID.test(id)) return (await deliveryLeaseExists(id)) ? "here" : "notHere"
+      if (LEASE_ID.test(id)) return (await leaseIsCallers(id)) ? "here" : "notHere"
       if (MESSAGE_OR_COMMENT_ID.test(id)) return "unchecked"
       return "notHere"
     })

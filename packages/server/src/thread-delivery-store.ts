@@ -411,9 +411,16 @@ function replyLease(
   return record
 }
 
-/** Whether a delivery lease was handed out here and not yet released. */
-export async function deliveryLeaseExists(leaseId: string): Promise<boolean> {
-  return (await readDeliveryState()).deliveries.some((delivery) => delivery.leaseId === leaseId)
+/** Where a delivery lease handed out here belongs, and to whom; undefined once released. */
+export async function deliveryLeaseHolder(
+  leaseId: string
+): Promise<{ location: ThreadLocation; participantId: string } | undefined> {
+  const delivery = (await readDeliveryState()).deliveries.find(
+    (candidate) => candidate.leaseId === leaseId
+  )
+  return delivery
+    ? { location: delivery.location, participantId: delivery.participantId }
+    : undefined
 }
 
 export async function requireThreadDeliveryLease(

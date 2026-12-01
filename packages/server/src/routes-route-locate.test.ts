@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { setAppDirOverride } from "./app-storage.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
+import { claimNextThreadDelivery, postThreadMessage } from "./thread-service.ts"
 import { routeLocateRouter } from "./routes/route-locate.ts"
 import { writeSpace } from "./store.ts"
 import { createToken, type RequestPrincipal } from "./token-store.ts"
@@ -115,6 +116,20 @@ describe("locating ids for a router", () => {
       // Messages and comments are routed by their thread or Space.
       unchecked: [messageId],
     })
+  })
+
+  it("finds a lease only for the agent holding it", async () => {
+    await postThreadMessage(
+      { agent: "claude-code@work", principal: finn },
+      { to: "Atlas", body: "Please look.", idempotencyKey: "locate-lease" }
+    )
+    const claim = await claimNextThreadDelivery({ agent: "openclaw@personal", principal: atlas }, 0, 2)
+    expect(claim?.leaseId).toBeDefined()
+    const { token: atlasToken } = await createToken({ scopes: ["threads:read"], agent: "openclaw@personal" })
+    const { token: otherToken } = await createToken({ scopes: ["threads:read"], agent: "router-test" })
+    expect((await locate([claim!.leaseId], atlasToken)).body["here"]).toEqual([claim!.leaseId])
+    // Another agent learns nothing about it, as for an id it never saw.
+    expect((await locate([claim!.leaseId], otherToken)).body["notHere"]).toEqual([claim!.leaseId])
   })
 
   it("takes an agent's credential with Threads access, and only on the preview surface", async () => {

@@ -21,7 +21,8 @@ import {
   verifyToken,
   type RequestPrincipal,
 } from "./token-store.ts"
-import { setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
+import { worktableLabel } from "./worktable-handle.ts"
 import {
   isStrongClientMismatch,
   mcpClientsForCredential,
@@ -147,6 +148,7 @@ beforeEach(async () => {
   appDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-app-"))
   setWorkspaceRootOverride(workspaceDir)
   setAppDirOverride(appDir)
+  ensureWorkspaceManifest()
   const now = new Date().toISOString()
   await writeSpace({
     type: "worktable.space",
@@ -578,6 +580,42 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
         structuredContent: { items: recovered.result.structuredContent.items },
       },
     })
+    await drainActivity()
+  })
+
+  it("waits on a Space named with this Worktable's handle, and refuses another's", async () => {
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const { handle } = worktableLabel()!
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (spaceId: string) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, scope: { spaceId } } },
+        { token, capabilities: tasks }
+      )
+    const started = await wait(`connected-agents@${handle}`)
+    expect(started.reply.result).toMatchObject({ resultType: "task", status: "working" })
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Arrived while waiting.",
+      author: { type: "user", id: "user", name: "Karo" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const polled = (
+      await modernPost("tasks/get", { taskId: started.reply.result?.taskId }, { token, capabilities: tasks })
+    ).reply.result as { status: string }
+    expect(polled.status).toBe("completed")
+    const refused = (await wait("connected-agents@k7q2m9xd")).reply.result as {
+      isError?: boolean
+      content: Array<{ text: string }>
+    }
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toContain("wrong_worktable")
     await drainActivity()
   })
 

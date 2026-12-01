@@ -23,6 +23,7 @@ import {
   type PendingEntry,
 } from "../pending-list.ts"
 import { noteWaiting, waitSince } from "../pending-wait.ts"
+import { ownSpaceId, WrongWorktableError } from "../worktable-handle.ts"
 import {
   EventsError,
   listEvents,
@@ -297,6 +298,25 @@ async function startPendingWait(
   ctx: ServerContext
 ) {
   let since = wait.since
+  // The task keeps the Space as the pending list names it, so a Space given
+  // with this Worktable's handle is matched without it; another's is refused.
+  let scope = wait.scope
+  if (scope?.spaceId?.includes("@") && exchange.server.surface === "preview") {
+    try {
+      scope = { ...scope, spaceId: ownSpaceId(scope.spaceId) }
+    } catch (error) {
+      if (!(error instanceof WrongWorktableError)) throw error
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ error: error.message, code: error.code, ...error.details }, null, 2),
+          },
+        ],
+        isError: true,
+      } satisfies CallToolResult
+    }
+  }
   if (since === undefined) {
     // A wait that starts answers at once with what the agent hasn't been
     // shown; else it waits for what arrives from the revision this read gives.
@@ -305,7 +325,7 @@ async function startPendingWait(
       pendingCall({
         mode: "notices",
         undelivered: true,
-        ...(wait.scope ? { scope: wait.scope } : {}),
+        ...(scope ? { scope } : {}),
       }),
       ctx
     )
@@ -320,7 +340,7 @@ async function startPendingWait(
     v: 1,
     at,
     since,
-    ...(wait.scope ? { scope: wait.scope } : {}),
+    ...(scope ? { scope } : {}),
   }
   const taskId = Buffer.from(JSON.stringify(task)).toString("base64url")
   return {

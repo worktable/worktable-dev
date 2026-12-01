@@ -111,7 +111,8 @@ export const OPERATION_DEFINITIONS = {
   "annotations.read": tool("annotations:read", "none"),
   "annotations.context": tool("annotations:read", "none"),
   "annotations.create": tool("annotations:write", "workspace"),
-  "annotations.reply": tool("annotations:write", "workspace"),
+  // Editing comments includes replying; without it, only to comments sent to the agent.
+  "annotations.reply": tool("annotations:reply", "workspace"),
   "annotations.update": tool("annotations:write", "workspace"),
   "annotations.resolve": tool("annotations:write", "workspace"),
   "threads.participants": tool("threads:read", "none"),
@@ -127,8 +128,8 @@ export const OPERATION_DEFINITIONS = {
   "thread_delivery.accept": tool("threads:participate", "none"),
   "thread_delivery.progress": tool("threads:participate", "none"),
   "thread_delivery.fail": tool("threads:participate", "none"),
-  // Posts replies on comments, so it also needs to write them.
-  "thread_delivery.reply": tool("annotations:write", "workspace"),
+  // Posts replies on the comments sent to the agent.
+  "thread_delivery.reply": tool("annotations:reply", "workspace"),
   "guidance.format_spec": tool(null, "none"),
   "guidance.drawings": tool(null, "none"),
   // Preview only.

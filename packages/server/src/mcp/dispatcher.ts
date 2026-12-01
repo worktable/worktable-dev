@@ -1,11 +1,15 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
-import { accessFromScopes } from "@worktable/types"
+import { accessForScopes } from "@worktable/types"
 import { teamsEnabled } from "../team-database.ts"
 import { worktableLabel } from "../worktable-handle.ts"
 import { moveRegisteredDocumentToSpace } from "../document-space-move.ts"
 import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
-import { commentReplier, commentRecipients } from "../comment-recipients.ts"
+import {
+  assertMayReply,
+  commentReplier,
+  commentRecipients,
+} from "../comment-recipients.ts"
 import { markOpened, readPending } from "../pending-read.ts"
 import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
@@ -1107,7 +1111,7 @@ function worktableList(
         ...worktable,
         kind: teamsEnabled() ? ("team" as const) : ("personal" as const),
         home: true,
-        access: accessFromScopes(scopes),
+        access: accessForScopes(scopes),
         spaces: spaces.map(({ id, name }) => ({ id, name })),
       },
     ],
@@ -3283,13 +3287,20 @@ async function _dispatchOperationInner(
     }
     case "annotations.reply": {
       const parsed = ReplyAnnotationInputPreview.parse(args)
+      const replier = await commentReplier(identity)
+      await assertMayReply(
+        identity,
+        parsed.spaceId,
+        parsed.annotationId,
+        replier
+      )
       const result = await replyAnnotation(
         parsed.spaceId,
         parsed.annotationId,
         parsed.body,
         annotationAuthor,
         {
-          replier: await commentReplier(identity),
+          replier,
           to: await commentRecipients(
             identity,
             parsed.spaceId,

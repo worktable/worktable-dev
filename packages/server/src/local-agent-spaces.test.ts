@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
-import { scopesForAccess } from "@worktable/types"
+import { scopesForLevel } from "@worktable/types"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -32,7 +32,7 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 
-const SCOPES = scopesForAccess({ threads: true, read: true, edit: true })
+const SCOPES = scopesForLevel("edit")
 
 let root = ""
 let appDir = ""

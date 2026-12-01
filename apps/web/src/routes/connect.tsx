@@ -3,10 +3,10 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   AGENT_PLATFORMS,
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
   platformForAdapter,
   platformForClient,
-  type AgentAccess,
+  type AccessLevel,
 } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { Card, CardContent } from "@worktable/ui/components/card"
@@ -100,7 +100,7 @@ function RequestReview({ code }: { code: string }) {
   const request = requestQuery.data?.request
   const [name, setName] = useState("")
   const [icon, setIcon] = useState<string | null>(null)
-  const [access, setAccess] = useState<AgentAccess>(DEFAULT_AGENT_ACCESS)
+  const [access, setAccess] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
   const [answer, setAnswer] = useState<"approved" | "declined" | null>(null)
 
   useEffect(() => {
@@ -181,7 +181,7 @@ function RequestReview({ code }: { code: string }) {
   const alwaysOn = request.target.kind === "agent-adapter"
   const canApprove =
     name.trim().length > 0 &&
-    (access.threads || access.read || access.edit) &&
+    !(alwaysOn && access === "read-only") &&
     !approve.isPending &&
     !deny.isPending
   return (

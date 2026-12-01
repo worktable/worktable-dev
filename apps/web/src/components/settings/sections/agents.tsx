@@ -13,10 +13,10 @@ import {
 } from "lucide-react"
 import {
   AGENT_PLATFORMS,
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
   CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,
   MCP_CLIENTS,
-  type AgentAccess,
+  type AccessLevel,
   type AgentConnection,
   type ConnectorInstallableMcpClientId,
 } from "@worktable/types"
@@ -100,7 +100,7 @@ import {
 } from "@/components/onboarding/connect-agent"
 import type { SetupRecord } from "@/lib/onboarding-setups"
 import { timeAgo } from "@/lib/time"
-import { AgentAccessFields } from "@/components/agents/agent-access-fields"
+import { AccessMenu } from "@/components/agents/agent-access-fields"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentEditDialog } from "@/components/agents/agent-edit-dialog"
 import { AutoReplyDot } from "@/components/agents/auto-reply"
@@ -420,7 +420,7 @@ function QuickConnectPanel({
   // can't outlive the dialog. Codes are single-use and expire server-side
   // anyway (15 minutes).
   const [pairing, setPairing] = useState<PairingCreated | null>(null)
-  const [access, setAccess] = useState<AgentAccess>(DEFAULT_AGENT_ACCESS)
+  const [access, setAccess] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
 
   const create = useMutation({
     mutationFn: () =>
@@ -496,7 +496,7 @@ function QuickConnectPanel({
         </Select>
       </div>
 
-      <AgentAccessFields
+      <AccessMenu
         value={access}
         onChange={(next) => {
           setAccess(next)
@@ -513,10 +513,7 @@ function QuickConnectPanel({
         <div>
           <Button
             onClick={() => create.mutate()}
-            disabled={
-              create.isPending ||
-              !(access.threads || access.read || access.edit)
-            }
+            disabled={create.isPending}
           >
             {create.isPending ? "Connecting…" : "Connect"}
           </Button>

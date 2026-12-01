@@ -1,128 +1,104 @@
 import { useId } from "react"
-import type { AgentAccess } from "@worktable/types"
-import { Checkbox } from "@worktable/ui/components/checkbox"
+import { ChevronDown } from "lucide-react"
+import {
+  isAccessLevel,
+  type AccessLevel,
+  type AgentAccess,
+} from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
-import { cn } from "@worktable/ui/lib/utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@worktable/ui/components/dropdown-menu"
 
-const ACCESS_OPTIONS = [
+const LEVELS: ReadonlyArray<{
+  value: AccessLevel
+  label: string
+  detail: string
+}> = [
+  { value: "edit", label: "Edit", detail: "Read, change and reply" },
   {
-    key: "threads",
-    label: "Threads",
-    description: "Read and reply in its threads",
+    value: "read-reply",
+    label: "Read and Reply",
+    detail: "Read, and answer what’s sent to it",
   },
-  {
-    key: "read",
-    label: "Read workspace",
-    description: "Docs, records, drawings, and search",
-  },
-  {
-    key: "edit",
-    label: "Edit workspace",
-    description: "Create and change them",
-  },
-] as const
+  { value: "read-only", label: "Read Only", detail: "Read without replying" },
+]
+
+/** What an agent's access is called. */
+function accessLabel(access: AgentAccess): string {
+  return LEVELS.find((level) => level.value === access)?.label ?? "Custom"
+}
 
 /**
- * What an agent may do, as three checkboxes. Edit includes Read; an always-on
- * agent keeps Threads, which is how it receives messages.
+ * What an agent may do, as one of three levels. Access that is none of them
+ * shows as Custom until a level is picked. An always-on agent can't be Read
+ * Only: replying is how it answers.
  */
-export function AgentAccessFields({
+export function AccessMenu({
   value,
   onChange,
   alwaysOn,
   disabled,
 }: {
   value: AgentAccess
-  onChange: (access: AgentAccess) => void
+  onChange: (level: AccessLevel) => void
   alwaysOn?: boolean
   disabled?: boolean
 }) {
   const id = useId()
-  function set(key: keyof AgentAccess, checked: boolean) {
-    const next = { ...value, [key]: checked }
-    if (key === "edit" && checked) next.read = true
-    if (key === "read" && !checked) next.edit = false
-    onChange(next)
-  }
   return (
-    <fieldset className="flex flex-col gap-2" disabled={disabled}>
-      <legend className="mb-1 text-sm font-medium text-foreground">
+    <div className="flex flex-col gap-1.5">
+      <span id={id} className="text-sm font-medium text-foreground">
         Access
-      </legend>
-      {ACCESS_OPTIONS.map((option) => {
-        const locked = option.key === "threads" && alwaysOn
-        return (
-          <label
-            key={option.key}
-            htmlFor={`${id}-${option.key}`}
-            className={cn(
-              "flex items-start gap-2.5",
-              locked || disabled ? "cursor-not-allowed" : "cursor-pointer"
-            )}
-          >
-            <Checkbox
-              id={`${id}-${option.key}`}
-              className="mt-0.5"
-              checked={value[option.key]}
-              disabled={locked || disabled}
-              onCheckedChange={(checked) => set(option.key, checked === true)}
+      </span>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="outline"
+              disabled={disabled}
+              aria-labelledby={`${id} ${id}-value`}
+              className="w-full justify-between font-normal sm:w-64"
             />
-            <span className="flex flex-col">
-              <span className="text-sm text-foreground">{option.label}</span>
-              <span className="text-xs text-muted-foreground">
-                {locked ? "Needed to receive messages" : option.description}
-              </span>
-            </span>
-          </label>
-        )
-      })}
-    </fieldset>
-  )
-}
-
-const PILLS = [
-  { key: "threads", label: "Threads" },
-  { key: "read", label: "Read" },
-  { key: "edit", label: "Edit" },
-] as const
-
-/**
- * The same choice as AgentAccessFields, as a row of pills, for setting an
- * agent's access before its command or token is made.
- */
-export function AccessPills({
-  value,
-  onChange,
-  alwaysOn,
-  disabled,
-}: {
-  value: AgentAccess
-  onChange: (access: AgentAccess) => void
-  alwaysOn?: boolean
-  disabled?: boolean
-}) {
-  function set(key: keyof AgentAccess, pressed: boolean) {
-    const next = { ...value, [key]: pressed }
-    if (key === "edit" && pressed) next.read = true
-    if (key === "read" && !pressed) next.edit = false
-    onChange(next)
-  }
-  return (
-    <div role="group" aria-label="Access" className="flex flex-wrap gap-1.5">
-      {PILLS.map((pill) => (
-        <Button
-          key={pill.key}
-          type="button"
-          variant="outline"
-          size="sm"
-          className="rounded-full px-3 aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary-text"
-          aria-pressed={value[pill.key]}
-          disabled={disabled || (pill.key === "threads" && alwaysOn)}
-          onClick={() => set(pill.key, !value[pill.key])}
+          }
         >
-          {pill.label}
-        </Button>
-      ))}
+          <span id={`${id}-value`}>{accessLabel(value)}</span>
+          <ChevronDown className="size-4 text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-72">
+          <DropdownMenuRadioGroup
+            value={value}
+            onValueChange={(next) => {
+              if (isAccessLevel(next) && next !== value) onChange(next)
+            }}
+          >
+            {LEVELS.map((level) => {
+              const locked = alwaysOn && level.value === "read-only"
+              return (
+                <DropdownMenuRadioItem
+                  key={level.value}
+                  value={level.value}
+                  disabled={locked}
+                  className="items-start py-2"
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-sm text-foreground">
+                      {level.label}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {locked ? "Always-on agents need to reply" : level.detail}
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              )
+            })}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

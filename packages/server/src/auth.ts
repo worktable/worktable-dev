@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto"
 import type { Context, Next } from "hono"
 import {
   hasActiveTokens,
+  allowsScope,
   hasScope,
   verifyToken,
   type TokenIdentity,
@@ -661,7 +662,7 @@ export function requireScope(
     spaceAccess?.(identity) ?? (scope.endsWith(":write") ? "edit" : "read")
   return async (c: Context, next: Next) => {
     const identity = c.get("identity")
-    if (!identity || !hasScope(identity.scopes, scope)) {
+    if (!identity || !allowsScope(identity.scopes, scope)) {
       return c.json({ error: "Forbidden", required: scope }, 403)
     }
     if (teamsEnabled()) {

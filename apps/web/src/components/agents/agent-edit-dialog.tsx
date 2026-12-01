@@ -33,10 +33,6 @@ import { ExternalButton } from "./setup-parts"
 import { WorksInSetting } from "./works-in"
 import { CloudTaskSetup } from "./cloud-task-setup"
 
-function sameAccess(a: AgentAccess | null, b: AgentAccess | null): boolean {
-  return a?.threads === b?.threads && a?.read === b?.read && a?.edit === b?.edit
-}
-
 /** Rename an agent, change its picture, change what it may do, or disconnect it. */
 export function AgentEditDialog({
   connection,
@@ -125,7 +121,7 @@ export function AgentEditDialog({
   const changed =
     trimmed !== connection.displayName ||
     icon !== (connection.icon ?? null) ||
-    !sameAccess(access, connection.access) ||
+    access !== (connection.access ?? null) ||
     (spacesEditable &&
       JSON.stringify(spaceIds) !== JSON.stringify(connection.spaceIds ?? null))
   const canSave =

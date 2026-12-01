@@ -415,7 +415,7 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
     platform: "other",
     ownership: "personal",
     icon: null,
-    access: { threads: true, read: true, edit: true },
+    access: "edit",
     target: { kind: "mcp-client", clientId },
     mode: "on-demand",
     participant: null,
@@ -726,7 +726,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
         target: expect.objectContaining({ adapter: "hermes" }),
         displayName: "Hermes",
         platform: "hermes",
-        access: { threads: true, read: true, edit: true },
+        access: "edit",
       }),
     ]),
   })
@@ -744,7 +744,8 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     .click()
   const editAgent = page.getByRole("dialog", { name: "Hermes" })
   await editAgent.getByLabel("Name").fill("Ada Lovelace")
-  await editAgent.getByText("Edit workspace").click()
+  await editAgent.getByRole("button", { name: /^Access / }).click()
+  await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
   await editAgent.getByRole("button", { name: "Save" }).click()
   await expect(editAgent).toHaveCount(0)
   await expect(
@@ -759,7 +760,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
       expect.objectContaining({
         displayName: "Ada Lovelace",
         participant: expect.objectContaining({ name: "Ada Lovelace" }),
-        access: { threads: true, read: true, edit: false },
+        access: "read-reply",
       }),
     ]),
   })

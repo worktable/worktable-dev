@@ -8,6 +8,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { McpSurface } from "./surface.ts"
 import { ok, mkAccessErr, mkErr } from "./helpers.ts"
 import {
+  allowsScope,
   hasScope,
   type RequestPrincipal,
   type TokenIdentity,
@@ -94,7 +95,7 @@ export function missingOperationScope(
   if (id === "records.import") required.push("documents:read")
   // A skill proposal reads the Doc it proposes.
   if (id === "skills.propose") required.push("documents:read")
-  return required.find((scope) => !hasScope(scopes, scope)) ?? null
+  return required.find((scope) => !allowsScope(scopes, scope)) ?? null
 }
 
 /** The first scope an earlier-surface request needs but the token lacks. */

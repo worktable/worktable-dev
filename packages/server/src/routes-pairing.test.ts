@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Hono } from "hono";
 import {
-  DEFAULT_AGENT_ACCESS,
-  scopesForAccess,
+  DEFAULT_ACCESS_LEVEL,
+  scopesForGroups,
+  scopesForLevel,
   type SpaceFile,
 } from "@worktable/types";
 import { setAppDirOverride } from "./app-storage.ts";
@@ -389,7 +390,7 @@ describe("create (owner surface)", () => {
     });
 
     expect(created.client).toBeNull();
-    expect(created.scopes).toEqual(scopesForAccess(DEFAULT_AGENT_ACCESS));
+    expect(created.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
     expect(created.target).toEqual({
       kind: "agent-adapter",
       adapter: "openclaw",
@@ -421,7 +422,7 @@ describe("create (owner surface)", () => {
 
     const identity = await verifyToken(payload.token);
     expect(identity?.agent).toBe("openclaw@oci_personal_install");
-    expect(identity?.scopes).toEqual(scopesForAccess(DEFAULT_AGENT_ACCESS));
+    expect(identity?.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
     const bindings = await agentBindings();
     expect(bindings).toHaveLength(1);
     expect(bindings[0]).toMatchObject({
@@ -488,9 +489,10 @@ describe("create (owner surface)", () => {
       ((await redeemed.json()) as { token: string }).token
     );
     expect(identity?.agent).toBe("future-agent@oci_portable_install");
-    expect(identity?.scopes).toEqual(scopesForAccess(DEFAULT_AGENT_ACCESS));
+    expect(identity?.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
 
-    // The owner can narrow an always-on agent to threads, but not take them away.
+    // The owner can narrow an always-on agent to threads, but not take them
+    // away. A Cloud from before access levels still sends checkboxes.
     const threadsOnly = { threads: true, read: false, edit: false };
     const narrowed = await createPairing(app, {
       target: {
@@ -513,7 +515,7 @@ describe("create (owner surface)", () => {
     const narrowedIdentity = await verifyToken(
       ((await narrowedRedeemed.json()) as { token: string }).token
     );
-    expect(narrowedIdentity?.scopes).toEqual(scopesForAccess(threadsOnly));
+    expect(narrowedIdentity?.scopes).toEqual(scopesForGroups(["conversations"]));
     const withoutThreads = await app.fetch(
       jsonReq("POST", "/api/pairing", {
         body: {
@@ -522,7 +524,7 @@ describe("create (owner surface)", () => {
             adapter: "hermes",
             participantName: "Hermes",
           },
-          access: { threads: false, read: true, edit: true },
+          level: "read-only",
         },
       })
     );
@@ -1612,7 +1614,7 @@ describe("connection requests (an agent asks, the owner approves)", () => {
       jsonReq("POST", `/api/pairing/requests/${asked.code}/approve`, {
         body: {
           displayName: "Ada",
-          access: { threads: false, read: true, edit: true },
+          level: "read-only",
         },
       })
     );
@@ -1623,7 +1625,7 @@ describe("connection requests (an agent asks, the owner approves)", () => {
         body: {
           displayName: "Ada",
           icon: "brain",
-          access: { threads: true, read: true, edit: false },
+          level: "read-reply",
         },
       })
     );
@@ -1665,7 +1667,7 @@ describe("connection requests (an agent asks, the owner approves)", () => {
         platform: "hermes",
         icon: "brain",
         mode: "always-on",
-        access: { threads: true, read: true, edit: false },
+        access: "read-reply",
       },
     ]);
   });

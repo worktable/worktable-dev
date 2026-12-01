@@ -493,10 +493,18 @@ intended workspace and Spaces. A conversation-only agent may not be able to
 call it; send it a test message instead.
 
 On local and self-hosted Worktable, choose an agent's access when you connect
-it: **Threads**, **Read workspace**, and **Edit workspace**. All three are on
-by default, and always-on agents always keep Threads. Reconnecting the same app
-or client counts as the same agent, and its access applies to every token it
-holds. Select **Edit** on a connected agent to rename it, change its icon, or
+it:
+
+- **Edit** (the default): read, change Docs, Records and files, and reply in
+  threads and comments.
+- **Read and Reply**: read, take part in threads, and reply to comments sent to
+  it. It can't start, change or resolve comments.
+- **Read Only**: read, including threads, without replying.
+
+Always-on agents can't be Read Only, since replying is how they answer. An
+agent connected with other access shows **Custom** and keeps it until you pick
+a level. Reconnecting the same app or client counts as the same agent, and its
+access applies to every token it holds. Select **Edit** on a connected agent to rename it, change its icon, or
 change its access. Its name is also its name in threads.
 
 To disconnect, remove the client configuration and revoke its token or

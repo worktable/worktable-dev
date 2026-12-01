@@ -115,7 +115,7 @@ describe("agent connection routes", () => {
     const created = await connect({
       client: "chatgpt-desktop",
       displayName: "Research GPT",
-      access: { threads: true, read: true, edit: false },
+      level: "read-reply",
     })
     expect(created.status).toBe(201)
     const first = (await created.json()) as {
@@ -125,10 +125,10 @@ describe("agent connection routes", () => {
     expect(first.connection).toMatchObject({
       displayName: "Research GPT",
       platform: "chatgpt-desktop",
-      access: { threads: true, read: true, edit: false },
+      access: "read-reply",
     })
     const scopes = (await verifyToken(first.token))?.scopes ?? []
-    expect(scopes).toContain("docs:read")
+    expect(scopes).toContain("annotations:reply")
     expect(scopes).not.toContain("docs:write")
 
     // Connecting it again starts from the agent it already is.
@@ -139,7 +139,17 @@ describe("agent connection routes", () => {
     ).json()) as { connection: { id: string } | null }
     expect(known.connection?.id).toBe(first.connection.id)
 
-    // Connecting the same app again is the same agent, with the new access.
+    // Connecting the same app again with no level keeps its access.
+    const kept = (await (
+      await connect({ client: "chatgpt-desktop" })
+    ).json()) as typeof first
+    expect(kept.connection).toMatchObject({ access: "read-reply" })
+    expect(new Set((await verifyToken(kept.token))?.scopes)).toEqual(
+      new Set(scopes)
+    )
+
+    // Connecting it again is the same agent, with the new access: here
+    // checkboxes, as a Cloud from before levels sends them.
     const again = (await (
       await connect({
         client: "chatgpt-desktop",
@@ -147,8 +157,11 @@ describe("agent connection routes", () => {
       })
     ).json()) as typeof first
     expect(again.connection.id).toBe(first.connection.id)
-    expect(again.connection).toMatchObject({ displayName: "Research GPT" })
-    for (const token of [first.token, again.token]) {
+    expect(again.connection).toMatchObject({
+      displayName: "Research GPT",
+      access: "custom",
+    })
+    for (const token of [first.token, kept.token, again.token]) {
       expect((await verifyToken(token))?.scopes).not.toContain("docs:read")
     }
   })
@@ -293,7 +306,7 @@ describe("agent connection routes", () => {
       displayName: "Atlas",
       platform: "openclaw",
       icon: null,
-      access: { threads: true, read: false, edit: false },
+      access: "custom",
     })
 
     const path = `/api/agent-connections/${body.connections[0]!.id}`
@@ -301,7 +314,7 @@ describe("agent connection routes", () => {
       request("PATCH", path, cookie, {
         displayName: "Research Claw",
         icon: "flask-conical",
-        access: { threads: true, read: true, edit: false },
+        level: "read-reply",
       })
     )
     expect(updated.status).toBe(200)
@@ -312,18 +325,16 @@ describe("agent connection routes", () => {
       displayName: "Research Claw",
       participant: { name: "Research Claw" },
       icon: "flask-conical",
-      access: { threads: true, read: true, edit: false },
+      access: "read-reply",
     })
     // The agent's own credential now carries exactly the chosen access.
     const scopes = (await verifyToken(credential.token))?.scopes ?? []
     expect(scopes).toContain("docs:read")
     expect(scopes).not.toContain("docs:write")
 
-    // An always-on agent receives messages through threads.
+    // An always-on agent answers what's sent to it, so it can't be Read Only.
     const withoutThreads = await app.fetch(
-      request("PATCH", path, cookie, {
-        access: { threads: false, read: true, edit: true },
-      })
+      request("PATCH", path, cookie, { level: "read-only" })
     )
     expect(withoutThreads.status).toBe(400)
     expect((await verifyToken(credential.token))?.scopes).toEqual(scopes)

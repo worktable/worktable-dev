@@ -4,8 +4,8 @@ import {
   HOSTED_OAUTH_SCOPES,
 } from "@worktable/hosted-contract"
 import {
-  DEFAULT_AGENT_ACCESS,
-  scopesForAccess,
+  DEFAULT_ACCESS_LEVEL,
+  scopesForLevel,
 } from "@worktable/types/agent-connections"
 import { mcpToolAuthorized } from "./mcp/tools.ts"
 import {
@@ -13,7 +13,7 @@ import {
   type WorktableToolName,
 } from "./mcp/operations.ts"
 import { AS_BEARER_SCOPES } from "./oauth-jwt.ts"
-import { hasScope } from "./token-store.ts"
+import { allowsScope, hasScope } from "./token-store.ts"
 
 /**
  * What a Cloud agent with every access group holds: the hosted vocabulary,
@@ -124,7 +124,7 @@ describe("MCP action-level scope enforcement", () => {
   // A scope a tool needs but no access grants would refuse every agent:
   // add it to a group (or a new one) when adding the tool.
   it("lets an agent with full access use every action, locally and on Cloud", () => {
-    const local = scopesForAccess(DEFAULT_AGENT_ACCESS)
+    const local = scopesForLevel(DEFAULT_ACCESS_LEVEL)
     for (const item of ACTIONS) {
       expect(mcpToolAuthorized(item.tool, item.request, local)).toBe(true)
       expect(
@@ -133,11 +133,11 @@ describe("MCP action-level scope enforcement", () => {
     }
     for (const [id, definition] of Object.entries(OPERATION_DEFINITIONS)) {
       if (!definition.scope) continue
-      expect({ id, local: hasScope(local, definition.scope) }).toEqual({
+      expect({ id, local: allowsScope(local, definition.scope) }).toEqual({
         id,
         local: true,
       })
-      expect({ id, cloud: hasScope(HOSTED_FULL_ACCESS, definition.scope) })
+      expect({ id, cloud: allowsScope(HOSTED_FULL_ACCESS, definition.scope) })
         .toEqual({ id, cloud: true })
     }
   })

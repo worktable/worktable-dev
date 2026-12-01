@@ -28,10 +28,12 @@ import { ChevronRight, Loader2, Plug } from "lucide-react"
 import {
   AGENT_PLATFORMS,
   agentConnectionOnCodexHost,
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
+  isAccessLevel,
   IN_APP_SIGN_IN,
   platformForClient,
   signsInInApp,
+  type AccessLevel,
   type AgentAccess,
   type AgentConnection,
   type DirectAgentLabel,
@@ -47,10 +49,7 @@ import { Input } from "@worktable/ui/components/input"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 
-import {
-  AccessPills,
-  AgentAccessFields,
-} from "@/components/agents/agent-access-fields"
+import { AccessMenu } from "@/components/agents/agent-access-fields"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AutoReplySetting } from "@/components/agents/auto-reply"
 import {
@@ -262,7 +261,7 @@ function PairingPanel({
   const pairing = pairings[key]
   // Where another agent is added, its access is chosen before the command is
   // made; a new choice makes a new command.
-  const [access, setAccess] = useState(DEFAULT_AGENT_ACCESS)
+  const [access, setAccess] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
   const agent = way.kind === "always-on" ? ALWAYS_ON[way.adapter] : null
   const client = way.kind === "pairing" ? way.client : null
   const create = useMutation({
@@ -363,7 +362,7 @@ function PairingPanel({
       </Instruction>
       {another ? (
         <div className="mb-3">
-          <AccessPills
+          <AccessMenu
             value={access}
             alwaysOn={Boolean(agent)}
             // Once its code is used, the command's access is settled.
@@ -475,15 +474,17 @@ function TokenPanel({
   const name =
     existing.data?.connection?.displayName ??
     (label ? AGENT_PLATFORMS[platformForClient(label)].name : agentName(app))
-  const [chosenAccess, setAccess] = useState<AgentAccess | null>(null)
-  const access =
-    chosenAccess ?? existing.data?.connection?.access ?? DEFAULT_AGENT_ACCESS
+  const [chosenAccess, setAccess] = useState<AccessLevel | null>(null)
+  // An app connected before starts from its access; Custom stays unless a
+  // level is picked.
+  const access: AgentAccess =
+    chosenAccess ?? existing.data?.connection?.access ?? DEFAULT_ACCESS_LEVEL
   const mint = useMutation({
     mutationFn: () =>
       connectAgentApp({
         client: label,
         displayName: name,
-        access,
+        ...(isAccessLevel(access) ? { access } : {}),
       }),
     onSuccess: ({ token: value, connection: agent }) => {
       const id = tokenId(value)
@@ -533,7 +534,7 @@ function TokenPanel({
       )}
       {another && !token ? (
         <div className="mb-3">
-          <AccessPills
+          <AccessMenu
             value={access}
             disabled={mint.isPending}
             onChange={setAccess}
@@ -1176,7 +1177,7 @@ function ConnectedPanel({
         </div>
       )}
       {editable && shownAccess ? (
-        <AgentAccessFields
+        <AccessMenu
           value={shownAccess}
           alwaysOn={connection.mode === "always-on"}
           disabled={save.isPending}

@@ -632,6 +632,7 @@ export function authorizationServerMetadataCandidates(
  */
 export const HOSTED_AGENT_SCOPES = [
   "annotations:read",
+  "annotations:reply",
   "annotations:write",
   "documents:read",
   "documents:write",

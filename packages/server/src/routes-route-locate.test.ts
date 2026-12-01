@@ -11,7 +11,7 @@ import { resolveParticipant } from "./participant-store.ts"
 import { claimNextThreadDelivery, postThreadMessage } from "./thread-service.ts"
 import { routeLocateRouter } from "./routes/route-locate.ts"
 import { writeSpace } from "./store.ts"
-import { createToken, type RequestPrincipal } from "./token-store.ts"
+import { createToken, type RequestPrincipal, type TokenIdentity } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import { worktableLabel } from "./worktable-handle.ts"
 
@@ -119,11 +119,18 @@ describe("locating ids for a router", () => {
   })
 
   it("finds a lease only for the agent holding it", async () => {
+    const as = (agent: string, principal: RequestPrincipal): TokenIdentity => ({
+      user: "owner",
+      workspace: "test",
+      scopes: ["threads:*"],
+      agent,
+      principal,
+    })
     await postThreadMessage(
-      { agent: "claude-code@work", principal: finn },
+      as("claude-code@work", finn),
       { to: "Atlas", body: "Please look.", idempotencyKey: "locate-lease" }
     )
-    const claim = await claimNextThreadDelivery({ agent: "openclaw@personal", principal: atlas }, 0, 2)
+    const claim = await claimNextThreadDelivery(as("openclaw@personal", atlas), 0, 2)
     expect(claim?.leaseId).toBeDefined()
     const { token: atlasToken } = await createToken({ scopes: ["threads:read"], agent: "openclaw@personal" })
     const { token: otherToken } = await createToken({ scopes: ["threads:read"], agent: "router-test" })

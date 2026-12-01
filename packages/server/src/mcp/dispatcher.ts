@@ -1110,7 +1110,7 @@ function worktableList(
       {
         ...worktable,
         kind: teamsEnabled() ? ("team" as const) : ("personal" as const),
-        home: true,
+        isDefault: true,
         access: accessForScopes(scopes),
         spaces: spaces.map(({ id, name }) => ({ id, name })),
       },

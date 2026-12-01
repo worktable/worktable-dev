@@ -513,7 +513,7 @@ describe("the preview tools", () => {
     // "*", which is no level.
     const state = await call("worktable_state", {})
     expect(state.worktables).toEqual([
-      { ...here, kind: "personal", home: true, access: "custom", spaces: [{ id: spaceId, name: "Plans" }] },
+      { ...here, kind: "personal", isDefault: true, access: "custom", spaces: [{ id: spaceId, name: "Plans" }] },
     ])
 
     // search and fetch keep OpenAI's shapes: the handle rides in the id and fetch's metadata.

@@ -27,6 +27,7 @@ import {
   memberLevel,
   spaceInventory,
 } from "./team-access.ts"
+import { localSpaceLimit } from "./local-agent-spaces.ts"
 
 export class TeamAccessError extends Error {
   readonly code: string
@@ -340,7 +341,13 @@ export function canAccessSpace(
 ): boolean {
   const visitor = linkVisitor.getStore()
   if (visitor) return access === "read" && visitor.grantRead === spaceId
-  if (!currentTeamWorktable() || !identity) return true
+  if (!identity) return true
+  if (!currentTeamWorktable()) {
+    // Without Teams, an agent its owner limited works only in its Spaces,
+    // and never manages one.
+    const limit = localSpaceLimit(identity)
+    return !limit || (access !== "manage" && limit.has(spaceId))
+  }
   if (!isSpaceIdShape(spaceId)) return false
   if (identity.operatorVerification) return access === "read"
   const member = teamMemberForIdentity(identity)
@@ -377,7 +384,10 @@ export function agentWorktableThreadAccess(
   return agent.worktableThreads
 }
 
-/** Threads outside every Space: all members, and agents granted them. */
+/**
+ * Threads outside every Space: all members, and agents granted them. Without
+ * Teams, every agent keeps them, a limited one too.
+ */
 export function canAccessWorktableThreads(
   access: "read" | "edit" = "read",
   identity = currentRequestIdentity()
@@ -397,7 +407,11 @@ export function readableSpaceIds(
   identity = currentRequestIdentity()
 ): string[] | null {
   if (linkVisitor.getStore()) return []
-  if (!currentTeamWorktable() || !identity) return null
+  if (!identity) return null
+  if (!currentTeamWorktable()) {
+    const limit = localSpaceLimit(identity)
+    return limit ? [...limit] : null
+  }
   if (teamMemberForIdentity(identity)?.role === "owner") return null
   return spaceInventory().ids.filter((spaceId) =>
     canAccessSpace(spaceId, "read", identity)
@@ -429,6 +443,10 @@ export function assertSpaceAccess(
   if (!canAccessSpace(spaceId, access, identity)) throw new TeamAccessError()
 }
 
+/**
+ * Without Teams, any agent may create a Space; one its owner limited gets the
+ * new Space added to its list (`addCreatedSpaceToAgentLimit`).
+ */
 export function canCreateTeamSpace(
   identity = currentRequestIdentity()
 ): boolean {

@@ -100,6 +100,16 @@ function badRequest(error: string) {
   return { error, code: "BAD_REQUEST" }
 }
 
+/** Space ids, null for every Space, undefined when not given; false when malformed. */
+function parseSpaceIds(value: unknown): string[] | null | undefined | false {
+  if (value === undefined || value === null) return value
+  return Array.isArray(value) &&
+    value.length <= 1000 &&
+    value.every((id) => typeof id === "string" && id.length > 0)
+    ? (value as string[])
+    : false
+}
+
 // The agent an app already is, so connecting it again starts from its name
 // and access rather than resetting them.
 agentConnectionsRouter.get("/apps/:label", async (c) => {
@@ -206,13 +216,8 @@ agentConnectionsRouter.patch("/:id", async (c) => {
       400
     )
   }
-  if (
-    body.spaceIds !== undefined &&
-    body.spaceIds !== null &&
-    (!Array.isArray(body.spaceIds) ||
-      body.spaceIds.length > 1000 ||
-      body.spaceIds.some((id) => typeof id !== "string" || !id))
-  ) {
+  const spaceIds = parseSpaceIds(body.spaceIds)
+  if (spaceIds === false) {
     return c.json(badRequest("spaceIds must be Space identifiers or null"), 400)
   }
   try {
@@ -220,9 +225,7 @@ agentConnectionsRouter.patch("/:id", async (c) => {
       ...(displayName !== undefined ? { displayName } : {}),
       ...(body.icon !== undefined ? { icon: body.icon as string | null } : {}),
       ...(access ? { access } : {}),
-      ...(body.spaceIds !== undefined
-        ? { spaceIds: body.spaceIds as string[] | null }
-        : {}),
+      ...(spaceIds !== undefined ? { spaceIds } : {}),
     })
     if (!connection) {
       return c.json(
@@ -242,8 +245,8 @@ agentConnectionsRouter.patch("/:id", async (c) => {
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 // On Cloud, the owner's name, icon, and platform for a sign-in agent such as
-// Claude or ChatGPT. Cloud keeps its access and grant; this workspace keeps
-// how it appears in threads.
+// Claude or ChatGPT, and the Spaces it may work in. Cloud keeps its access
+// and grant; this workspace keeps how it appears in threads and where it works.
 agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
   const owner = getOwnerSubject()
   const clientId = c.req.param("clientId")
@@ -255,10 +258,15 @@ agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
     icon?: unknown
     platform?: unknown
     threads?: unknown
+    spaceIds?: unknown
   } | null
   if (!body) return c.json(badRequest("Expected a JSON object"), 400)
   if (body.threads !== undefined && typeof body.threads !== "boolean") {
     return c.json(badRequest("threads must be true or false"), 400)
+  }
+  const spaceIds = parseSpaceIds(body.spaceIds)
+  if (spaceIds === false) {
+    return c.json(badRequest("spaceIds must be Space identifiers or null"), 400)
   }
   const displayName =
     body.displayName === undefined
@@ -289,6 +297,7 @@ agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
         ? { platform: body.platform as AgentPlatformId }
         : {}),
       ...(typeof body.threads === "boolean" ? { threads: body.threads } : {}),
+      ...(spaceIds !== undefined ? { spaceIds } : {}),
     })
   } catch (error) {
     if (error instanceof AgentConnectionUpdateError)

@@ -31,6 +31,7 @@ import {
   type PendingItem,
   type FoundResult,
 } from "@worktable/types"
+import { listAgentConnections } from "./agent-connection-store.ts"
 import { ensureAppDir } from "./app-storage.ts"
 import { atomicWriteText } from "./atomic-file.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -769,34 +770,61 @@ function libraryVisibility(identity: TokenIdentity): (library: LibraryRef) => Pr
       : library.kind === "worktable" || (await mayChange(library))
 }
 
+/** An agent as "agents outside" asks about it: who it is and what it opens. */
+interface AudienceAgent {
+  id: string
+  name: string
+  reads: (spaceId: string) => boolean
+}
+
+/** A team's agents as a person sees them, or, without Teams, the agents limited to some Spaces. */
+async function audienceAgents(identity: TokenIdentity): Promise<AudienceAgent[]> {
+  try {
+    if (teamsEnabled())
+      return listTeamAgents(identity)
+        .filter((agent) => agent.active)
+        .map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          reads: (spaceId) => teamAgentHasSpaceAccess(agent, spaceId, "read"),
+        }))
+    // An agent with every Space opens every Doc, so only limited ones count.
+    return (await listAgentConnections()).flatMap((connection) => {
+      const spaceIds = connection.spaceIds
+      return spaceIds && connection.participant
+        ? [{ id: connection.participant.id, name: connection.displayName, reads: (spaceId: string) => spaceIds.includes(spaceId) }]
+        : []
+    })
+  } catch {
+    return []
+  }
+}
+
+/** The agent whose library this is, among those `audienceAgents` lists. */
+async function libraryOwnerId(participantId: string): Promise<string | null> {
+  if (!teamsEnabled()) return participantId
+  const key = await participantKeyFor(participantId)
+  return (key ? teamAgentForParticipantKey(key) : null)?.id ?? null
+}
+
 /**
- * The agents a library reaches, as a person sees a team's agents, that can't
- * open a Space. Only a team Worktable narrows what agents open.
+ * The agents a library reaches, as a person sees them, that can't open a
+ * Space: a team's agents, or the agents their owner limited to some Spaces.
  */
 function agentsOutside(identity: TokenIdentity): (library: LibraryRef, spaceId: string) => Promise<string[]> {
-  let agents: ReturnType<typeof listTeamAgents> | null = null
-  const visible = () => {
-    if (agents) return agents
-    try {
-      agents = teamsEnabled() ? listTeamAgents(identity).filter((agent) => agent.active) : []
-    } catch {
-      agents = []
-    }
-    return agents
-  }
+  let agents: Promise<AudienceAgent[]> | null = null
   return async (library, spaceId) => {
-    const all = visible()
+    const all = await (agents ??= audienceAgents(identity))
     if (all.length === 0) return []
     let audience = all
     if (library.kind === "space") {
-      audience = all.filter((agent) => teamAgentHasSpaceAccess(agent, library.spaceId, "read"))
+      audience = all.filter((agent) => agent.reads(library.spaceId))
     } else if (library.kind === "agent") {
-      const key = await participantKeyFor(library.participantId)
-      const agent = key ? teamAgentForParticipantKey(key) : null
-      audience = agent ? all.filter((candidate) => candidate.id === agent.id) : []
+      const owner = await libraryOwnerId(library.participantId)
+      audience = all.filter((candidate) => candidate.id === owner)
     }
     return audience
-      .filter((agent) => !teamAgentHasSpaceAccess(agent, spaceId, "read"))
+      .filter((agent) => !agent.reads(spaceId))
       .map((agent) => agent.name)
       .sort((a, b) => a.localeCompare(b))
   }

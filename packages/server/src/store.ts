@@ -12,7 +12,7 @@ import {
   type RecognitionColor,
 } from "@worktable/types/recognition";
 import { assertWorkspaceAvailable } from "./workspace-safety.ts";
-import { assertSpaceAccess, canAccessSpace, canCreateTeamSpace, registerTeamSpace, retireTeamSpacePolicy, TeamAccessError } from "./team-policy.ts";
+import { assertSpaceAccess, canAccessSpace, canCreateTeamSpace, currentRequestIdentity, registerTeamSpace, retireTeamSpacePolicy, TeamAccessError } from "./team-policy.ts";
 
 // Moved to @worktable/types so the web UI shares the same categorization;
 // re-exported to keep this module the server-side home of the concept.
@@ -829,16 +829,27 @@ export async function writeSpace(space: SpaceFile): Promise<void> {
   await withCrossProcessLock(creationLock, { label: "Space creation" }, async () => {
     const existing = existsSync(path);
     let registered = false;
+    let limited = false;
     if (existing) assertSpaceAccess(space.id, "edit");
     else {
       if (!canCreateTeamSpace()) throw new TeamAccessError();
       registered = registerTeamSpace(space.id);
+      // Without Teams, a limited agent may work in the Space it made.
+      const identity = currentRequestIdentity();
+      if (identity) {
+        const { addCreatedSpaceToAgentLimit } = await import("./agent-connection-store.ts");
+        limited = await addCreatedSpaceToAgentLimit(identity, space.id);
+      }
     }
     try {
       await ensureSpaceDirs(space.id);
       await withWriteLock(path, () => atomicWrite(path, space));
     } catch (error) {
       if (registered && !existsSync(path)) retireTeamSpacePolicy(space.id);
+      if (limited && !existsSync(path)) {
+        const { removeSpaceFromAgentLimits } = await import("./agent-connection-store.ts");
+        await removeSpaceFromAgentLimits(space.id);
+      }
       throw error;
     }
   });
@@ -1238,6 +1249,10 @@ export async function deleteSpace(spaceId: string): Promise<{ error: string | nu
       }
       await retireSpaceHistory(spaceId, trashName);
       retireTeamSpacePolicy(spaceId);
+      const { removeSpaceFromAgentLimits } = await import("./agent-connection-store.ts");
+      await removeSpaceFromAgentLimits(spaceId).catch((error) =>
+        console.error("[store] a deleted Space is still in an agent's Spaces:", logError(error))
+      );
       await invalidateHostedDocumentSharesForSpace(spaceId, "removed");
       await notifyWorkspaceChangeAndWait({ type: "space", spaceId });
       noteDeletedItems();

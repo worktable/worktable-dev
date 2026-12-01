@@ -851,6 +851,9 @@ export function ConnectedAgentsGroup({
                           : ""}
                         {connection?.machine ? `${connection.machine} · ` : ""}
                         {connection?.link ? "Worktable Link · " : ""}
+                        {Array.isArray(connection?.spaceIds)
+                          ? `${connection.spaceIds.length} ${connection.spaceIds.length === 1 ? "Space" : "Spaces"} · `
+                          : ""}
                         {elsewhere
                           ? `Works in ${worktableLabel(elsewhere)}`
                           : grok

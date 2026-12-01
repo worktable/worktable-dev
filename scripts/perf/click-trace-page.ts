@@ -509,22 +509,41 @@ export function installInstrumentation(): void {
     !!element &&
     element.getBoundingClientRect().height > 0 &&
     visibleNow(element)
+  // What the predicates look for carries a `data-perf` marker (see
+  // "Markers" in README.md). `before` finds it in builds from before the
+  // markers (0.1.53 and earlier), which the speed gate still measures with
+  // this script; drop the fallbacks once the previous release and the
+  // nightly baseline both have markers. Until the app first renders a page
+  // has no marker either way, and nothing the predicates look for.
+  const hasMarkers = () => document.querySelector("[data-perf]") !== null
+  const marked = (name: string, before: string) =>
+    hasMarkers() ? `[data-perf="${name}"]` : before
+  const within = (scope: string, inner: string) => `:is(${scope}) ${inner}`
+  const markdownBody = () =>
+    marked("markdown-body", "article.worktable-markdown")
+  const spaceTitle = () => marked("space-title", "main h1")
+  const recentSection = () =>
+    marked("recent", 'section[aria-labelledby="recent-heading"]')
   const recentRows = () =>
-    all('section[aria-labelledby="recent-heading"] a[href*="/documents/"]')
+    all(within(recentSection(), 'a[href*="/documents/"]'))
   const predicates: Record<string, (args: Rec) => boolean> = {
     // Home: Latest's rows under the greeting only Home has.
     home: () =>
       location.pathname === "/" &&
-      all("main h1").some((h1) => /^Good /.test(text(h1))) &&
+      all(marked("home-greeting", "main h1")).some(
+        (h1) => hasMarkers() || /^Good /.test(text(h1))
+      ) &&
       recentRows().length > 0,
     // A Space overview: its name as the page title and its Recent rows.
     space: (args) =>
       location.pathname === `/spaces/${args["spaceId"]}` &&
-      all("main h1").some((h1) => text(h1) === args["name"]) &&
+      all(spaceTitle()).some((h1) => text(h1) === args["name"]) &&
       recentRows().length > 0,
     // A Space opened in the sidebar: its Space Home row and its docs show.
     sidebarSpace: (args) => {
-      const root = document.querySelector("[data-worktable-sidebar-root]")
+      const root = document.querySelector(
+        marked("sidebar", "[data-worktable-sidebar-root]")
+      )
       const id = String(args["spaceId"])
       const doc = root?.querySelector(`a[href^="/spaces/${id}/documents/"]`)
       return (
@@ -533,14 +552,14 @@ export function installInstrumentation(): void {
     },
     // Markdown: the rendered article shows the document's first heading.
     markdown: (args) =>
-      all("article.worktable-markdown h1, article.worktable-markdown h2").some(
+      all(within(markdownBody(), ":is(h1, h2)")).some(
         (heading) =>
           outsideOpening(heading) && text(heading) === args["heading"]
       ),
     // Images of files, on a file's page or in a Doc: every one has loaded,
     // and the Doc's first heading shows when one is given.
     images: (args) => {
-      const loaded = all("article.worktable-markdown img")
+      const loaded = all(within(markdownBody(), "img"))
         .filter(outsideOpening)
         .filter((image) => {
           const element = image as HTMLImageElement
@@ -549,9 +568,7 @@ export function installInstrumentation(): void {
         .map((image) => image.getAttribute("src") ?? "")
       return (
         (args["heading"] === undefined ||
-          all(
-            "article.worktable-markdown h1, article.worktable-markdown h2"
-          ).some(
+          all(within(markdownBody(), ":is(h1, h2)")).some(
             (heading) =>
               outsideOpening(heading) && text(heading) === args["heading"]
           )) &&
@@ -588,41 +605,55 @@ export function installInstrumentation(): void {
     // HTML: the document's frame has loaded (the app removes its skeleton
     // overlay on the frame's load event).
     html: (args) =>
-      all("iframe[data-worktable-widget-frame]").some((frame) => {
-        const src = frame.getAttribute("src") ?? ""
-        if (!src.includes(String(args["srcPart"]))) return false
-        const overlay = frame.parentElement?.querySelector(
-          ":scope > .pointer-events-none.absolute"
-        )
-        return !overlay
-      }),
+      all(marked("html-frame", "iframe[data-worktable-widget-frame]")).some(
+        (frame) => {
+          const src = frame.getAttribute("src") ?? ""
+          if (!src.includes(String(args["srcPart"]))) return false
+          const overlay = frame.parentElement?.querySelector(
+            `:scope > ${marked("html-placeholder", ".pointer-events-none.absolute")}`
+          )
+          return !overlay
+        }
+      ),
     // A Space overview with this name on screen, wherever the URL is: armed
     // on document clicks to catch the overview rendering on the way.
     overview: (args) =>
-      all("main h1").some((h1) => text(h1) === args["name"]) &&
-      document.querySelector('section[aria-labelledby="recent-heading"]') !==
-        null,
+      all(spaceTitle()).some((h1) => text(h1) === args["name"]) &&
+      document.querySelector(recentSection()) !== null,
     threads: () =>
       location.pathname.startsWith("/threads") &&
-      all('nav[aria-label="Threads"] [role="listitem"]').length > 0,
+      all(marked("thread-row", 'nav[aria-label="Threads"] [role="listitem"]'))
+        .length > 0,
     thread: (args) =>
       location.pathname.includes(String(args["threadId"])) &&
       all(
-        '[aria-label="Thread conversation"] [data-slot="message-scroller-item"]'
+        within(
+          marked("thread-conversation", '[aria-label="Thread conversation"]'),
+          '[data-slot="message-scroller-item"]'
+        )
       ).length >= 3,
     // Settings: the named section is selected and shows its own content,
     // not its loading fallback.
     settings: (args) => {
-      const dialog = document.querySelector('[role="dialog"]')
+      const dialog = document.querySelector(
+        marked("settings-dialog", '[role="dialog"]')
+      )
       if (!dialog) return false
       const label = String(args["label"])
+      // Its tab is pressed: the label is the tab's text as setup read it.
       const selected =
-        all("h3", dialog).some((heading) => text(heading) === label) ||
-        all('button[aria-pressed="true"]', dialog).some(
-          (button) => text(button) === label
-        )
+        hasMarkers()
+          ? all('[data-perf="settings-tab"][aria-pressed="true"]', dialog).some(
+              (tab) =>
+                (tab as HTMLElement).innerText.replace(/\s+/g, " ").trim() ===
+                label
+            )
+          : all("h3", dialog).some((heading) => text(heading) === label) ||
+            all('button[aria-pressed="true"]', dialog).some(
+              (button) => text(button) === label
+            )
       const panel = dialog.querySelector(
-        "[data-settings-section]:not([hidden])"
+        `${marked("settings-section", "[data-settings-section]")}:not([hidden])`
       )
       return (
         selected &&
@@ -634,15 +665,17 @@ export function installInstrumentation(): void {
         text(panel).length > 0
       )
     },
-    // Search: marked matches for the current query in its results, or in
-    // the sidebar on builds from before the search palette (0.1.52 and
-    // earlier), which the speed gate compares with.
+    // Search: marked matches for the current query in its results; before
+    // the markers, in the palette (0.1.53) or in the sidebar (0.1.52 and
+    // earlier, before the search palette).
     search: (args) => {
       const tokens = (args["tokens"] as string[]).map((token) =>
         token.toLowerCase()
       )
       return all(
-        "[data-worktable-search-results] a mark, [data-worktable-sidebar-root] a span.bg-surface-selected"
+        hasMarkers()
+          ? '[data-perf="search-results"] mark'
+          : "[data-worktable-search-results] a mark, [data-worktable-sidebar-root] a span.bg-surface-selected"
       ).some((match) => tokens.includes(text(match).toLowerCase()))
     },
   }

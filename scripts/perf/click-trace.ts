@@ -1316,31 +1316,72 @@ async function measure(
 
 // ── UI helpers ────────────────────────────────────────────────────────
 
-const sidebar = (session: Session) =>
-  session.page.locator("[data-worktable-sidebar-root]").first()
+/**
+ * Whether the build under test carries `data-perf` markers, from its first
+ * page in `setup`. A run measures one build.
+ */
+let markedBuild: boolean | undefined
+
+/**
+ * What the harness acts on carries a `data-perf` marker (see "Markers" in
+ * README.md). `before` finds the element in builds from before the markers
+ * (0.1.53 and earlier), which the speed gate still drives with this script.
+ * Drop the fallbacks once the previous release and the nightly baseline both
+ * have markers.
+ */
+function marked(name: string, before: string): string {
+  if (markedBuild === undefined)
+    throw new Error(`selector "${name}" used before setup checked the build`)
+  return markedBuild ? `[data-perf="${name}"]` : before
+}
+
+/** `inner` inside any element `scope` matches. */
+const within = (scope: string, inner: string) => `:is(${scope}) ${inner}`
+
+/** Selectors for what the harness finds by name, on this build. */
+const ui = {
+  sidebar: () => marked("sidebar", "[data-worktable-sidebar-root]"),
+  appShell: () => marked("app-shell", "[data-worktable-app-shell]"),
+  folderList: () =>
+    marked("folder-list", 'aside[aria-label="Folder"], main nav'),
+  threadRow: () =>
+    marked("thread-row", 'nav[aria-label="Threads"] [role="listitem"]'),
+  settingsOpen: () =>
+    marked(
+      "settings-open",
+      '[data-worktable-sidebar-root] button[aria-label^="Settings"]'
+    ),
+  settingsDialog: () => marked("settings-dialog", '[role="dialog"]'),
+  settingsTab: () =>
+    marked("settings-tab", '[role="dialog"] nav[aria-label="Settings"] button'),
+}
+
+const sidebar = (session: Session) => session.page.locator(ui.sidebar()).first()
 
 async function showSidebar(session: Session): Promise<void> {
   if (!session.network.phone) return
-  const shell = session.page.locator("[data-worktable-app-shell]")
+  const shell = session.page.locator(ui.appShell())
   if ((await shell.getAttribute("data-worktable-sidebar-open")) === "true")
     return
   await session.page
-    .locator('header button[aria-label^="Toggle sidebar"]')
+    .locator(
+      marked("sidebar-toggle", 'header button[aria-label^="Toggle sidebar"]')
+    )
     .tap()
   await session.page.waitForSelector(
-    '[data-worktable-app-shell][data-worktable-sidebar-open="true"]'
+    `:is(${ui.appShell()})[data-worktable-sidebar-open="true"]`
   )
   await session.page.waitForTimeout(350) // drawer transition
 }
 
 async function hideSidebar(session: Session): Promise<void> {
   if (!session.network.phone) return
-  const shell = session.page.locator("[data-worktable-app-shell]")
+  const shell = session.page.locator(ui.appShell())
   if ((await shell.getAttribute("data-worktable-sidebar-open")) !== "true")
     return
   await session.page.touchscreen.tap(12, 400)
   await session.page.waitForSelector(
-    '[data-worktable-app-shell][data-worktable-sidebar-open="false"]'
+    `:is(${ui.appShell()})[data-worktable-sidebar-open="false"]`
   )
   await session.page.waitForTimeout(350)
 }
@@ -1375,13 +1416,16 @@ function escapeRegExp(value: string): string {
  * release gate runs this script against the previous release too.
  */
 function spaceToggle(session: Session, name: string) {
-  const spaces = sidebar(session).locator(".group\\/space")
-  return spaces
-    .getByRole("button", { name, exact: true })
+  const root = sidebar(session)
+  const toggles = root.locator(marked("space-toggle", ".group\\/space button"))
+  return toggles
+    .and(root.getByRole("button", { name, exact: true }))
     .or(
-      spaces.getByRole("button", {
-        name: new RegExp(`^(Expand|Collapse) ${escapeRegExp(name)}$`),
-      })
+      toggles.and(
+        root.getByRole("button", {
+          name: new RegExp(`^(Expand|Collapse) ${escapeRegExp(name)}$`),
+        })
+      )
     )
     .first()
 }
@@ -1436,9 +1480,7 @@ async function revealDocument(session: Session, doc: DocTarget) {
     if (listed === undefined)
       throw new Error(`no row or See All leads to ${doc.path}`)
     await press(session, tree.locator(`[data-see-all="${listed}"]`).first())
-    const list = session.page.locator(
-      'aside[aria-label="Folder"], main nav'
-    )
+    const list = session.page.locator(ui.folderList())
     await list.locator("a, button").first().waitFor()
     await openFolders(
       list,
@@ -1483,12 +1525,10 @@ async function openFolders(scope: Locator, folders: string[]) {
 
 /** The document's link in the sidebar, in the list beside the page, or on a folder's page. */
 function documentLinks(doc: DocTarget): string {
-  const href = `a[href="${documentHref(doc)}"]`
-  return [
-    `[data-worktable-sidebar-root] ${href}`,
-    `aside[aria-label="Folder"] ${href}`,
-    `main nav ${href}`,
-  ].join(", ")
+  return within(
+    `${ui.sidebar()}, ${ui.folderList()}`,
+    `a[href="${documentHref(doc)}"]`
+  )
 }
 
 function documentHref(doc: DocTarget): string {
@@ -1630,10 +1670,7 @@ function openSpace(pass: Pass, space: SpaceTarget): Action {
       await expandSpace(session, space.name)
     },
     act: (session) =>
-      press(
-        session,
-        `[data-worktable-sidebar-root] a[href="/spaces/${space.id}"]`
-      ),
+      press(session, within(ui.sidebar(), `a[href="/spaces/${space.id}"]`)),
     t0: "click",
   }
 }
@@ -1678,7 +1715,10 @@ function goHome(pass: Pass): Action {
     act: (session) =>
       press(
         session,
-        '[data-worktable-sidebar-root] a[href="/"]:has-text("Home")'
+        marked(
+          "home-link",
+          '[data-worktable-sidebar-root] a[href="/"]:has-text("Home")'
+        )
       ),
     t0: "click",
   }
@@ -1694,10 +1734,7 @@ function openThreads(pass: Pass, targets: Targets): Action {
     gate: /\/api\/threads(\?|$)/,
     prepare: showSidebar,
     act: (session) =>
-      press(
-        session,
-        `[data-worktable-sidebar-root] a[href="${targets.threadsHref}"]`
-      ),
+      press(session, within(ui.sidebar(), `a[href="${targets.threadsHref}"]`)),
     t0: "click",
   }
 }
@@ -1712,13 +1749,25 @@ function openThread(pass: Pass, thread: ThreadTarget): Action {
     gate: new RegExp(`/threads/${thread.id}`),
     prepare: hideSidebar,
     act: (session) =>
-      press(session, `nav[aria-label="Threads"] a[href="${thread.href}"]`),
+      press(session, within(ui.threadRow(), `a[href="${thread.href}"]`)),
     t0: "click",
   }
 }
 
 const searchField = (session: Session) =>
-  session.page.locator('input[role="combobox"][aria-label="Search"]')
+  session.page.locator(
+    marked("search-field", 'input[role="combobox"][aria-label="Search"]')
+  )
+
+/** What opens search: the header's button on a phone, the sidebar's elsewhere. */
+const searchOpener = (session: Session) =>
+  session.network.phone
+    ? session.page.locator(
+        marked("header-search", 'header button[aria-label="Search"]')
+      )
+    : sidebar(session).locator(
+        marked("search-open", 'button[aria-label="Search"]')
+      )
 
 // Releases before the search palette (0.1.52 and earlier) search from a
 // field in the sidebar. The speed gate drives both sides with the head's
@@ -1733,9 +1782,7 @@ async function hasLegacySearch(session: Session): Promise<boolean> {
   if (known !== undefined) return known
   // On a phone the old field sits in the closed drawer, so the header,
   // which always shows, tells the two apart there.
-  const opener = session.network.phone
-    ? session.page.locator('header button[aria-label="Search"]')
-    : sidebar(session).locator('button[aria-label="Search"]')
+  const opener = searchOpener(session)
   await (
     session.network.phone
       ? session.page.locator("header").first()
@@ -1768,11 +1815,8 @@ function search(pass: Pass, query: string): Action {
         await legacySearchField(session).click()
         return
       }
-      if (session.network.phone) {
-        await session.page.locator('header button[aria-label="Search"]').tap()
-      } else {
-        await sidebar(session).locator('button[aria-label="Search"]').click()
-      }
+      if (session.network.phone) await searchOpener(session).tap()
+      else await searchOpener(session).click()
       await searchField(session).waitFor()
     },
     act: async (session) =>
@@ -1813,11 +1857,11 @@ function quickSpaceInSidebar(pass: Pass, space: SpaceTarget): Action {
 }
 
 const settingsDialog = (session: Session) =>
-  session.page.locator('[role="dialog"]').first()
+  session.page.locator(ui.settingsDialog()).first()
 
 function settingsTabButton(session: Session, label: string): Locator {
   return settingsDialog(session)
-    .locator("button")
+    .locator(marked("settings-tab", "button"))
     .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`) })
     .first()
 }
@@ -1845,8 +1889,7 @@ function settingsJourney(pass: Pass, targets: Targets): Action[] {
     contentKey: "content",
     gate: SETTINGS_GATE,
     prepare: showSidebar,
-    act: (session) =>
-      press(session, '[data-worktable-sidebar-root] button[aria-label^="Settings"]'),
+    act: (session) => press(session, ui.settingsOpen()),
     t0: "click",
     ...(rest.length === 0 ? { cleanup: close } : {}),
   }
@@ -2599,6 +2642,15 @@ async function setup(
       note(`console ${message.type()}: ${message.text().slice(0, 200)}`)
   })
   await page.goto(base + "/")
+  // Whether the build has the harness's markers decides every selector.
+  await page
+    .locator('[data-perf="app-shell"], [data-worktable-app-shell]')
+    .first()
+    .waitFor()
+  markedBuild = (await page.locator('[data-perf="app-shell"]').count()) > 0
+  console.log(
+    `[clicks] ${markedBuild ? "build has data-perf markers" : "build from before data-perf markers: older selectors"}`
+  )
   const get = <T>(path: string) => api<T>(base, cookies, path)
   const spaceA = fixture.spaces[0]!
   const spaces = (
@@ -2702,16 +2754,18 @@ async function setup(
   let hrefs: string[] = []
   try {
     threadsHref = await page
-      .locator('[data-worktable-sidebar-root] a[href^="/threads"]')
+      .locator(
+        marked(
+          "threads-link",
+          '[data-worktable-sidebar-root] a[href^="/threads"]'
+        )
+      )
       .first()
       .getAttribute("href")
     await page.goto(base + threadsHref!)
-    await page
-      .locator('nav[aria-label="Threads"] [role="listitem"] a')
-      .first()
-      .waitFor()
+    await page.locator(within(ui.threadRow(), "a")).first().waitFor()
     hrefs = await page
-      .locator('nav[aria-label="Threads"] [role="listitem"] a')
+      .locator(within(ui.threadRow(), "a"))
       .evaluateAll((links) =>
         links.slice(0, 2).map((link) => link.getAttribute("href")!)
       )
@@ -2751,16 +2805,9 @@ async function setup(
   )!
   // Settings sections, as the dialog lists them for this person.
   await page.goto(base + "/", { waitUntil: "commit" })
-  await page.locator('button[aria-label^="Settings"]').first().click()
-  await page
-    .locator('[role="dialog"] nav[aria-label="Settings"] button')
-    .first()
-    .waitFor()
-  const settings = (
-    await page
-      .locator('[role="dialog"] nav[aria-label="Settings"] button')
-      .allInnerTexts()
-  )
+  await page.locator(ui.settingsOpen()).first().click()
+  await page.locator(ui.settingsTab()).first().waitFor()
+  const settings = (await page.locator(ui.settingsTab()).allInnerTexts())
     .map((label) => label.replace(/\s+/g, " ").trim())
     .filter(Boolean)
   await page.keyboard.press("Escape")

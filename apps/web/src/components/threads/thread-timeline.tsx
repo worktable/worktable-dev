@@ -539,6 +539,7 @@ function ThreadConversation({
         <MessageScrollerViewport
           ref={viewportRef}
           aria-label="Thread conversation"
+          data-perf="thread-conversation"
           fade="bottom"
           className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
           onScroll={showEarlierNearTop}

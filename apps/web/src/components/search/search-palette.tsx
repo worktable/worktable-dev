@@ -616,6 +616,7 @@ function PaletteBody({
           onKeyDown={onKeyDown}
           role="combobox"
           aria-label="Search"
+          data-perf="search-field"
           aria-autocomplete="list"
           aria-expanded={rows.length > 0}
           aria-controls={listId}
@@ -674,7 +675,7 @@ function PaletteBody({
         id={listId}
         role="listbox"
         aria-label="Results"
-        data-worktable-search-results
+        data-perf="search-results"
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 empty:hidden"
       >
         {rows.map((row, at) => (

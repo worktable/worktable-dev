@@ -271,6 +271,7 @@ export function MarkdownViewer({
         <DataTooltips rootRef={scrollRoot} />
         <article
           ref={article}
+          data-perf="markdown-body"
           className="worktable-markdown worktable-document-content"
         >
           {afterTitle != null && titleLine === null && afterTitle}

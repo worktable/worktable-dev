@@ -1078,7 +1078,10 @@ function WidgetDetailPage({
           {/* The placeholder covers the first load only: a new revision
               replaces the page in place, at the reader's place. */}
           {(frameSrc === null || loadedFrameSrc === null) && (
-            <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden bg-background">
+            <div
+              data-perf="html-placeholder"
+              className="pointer-events-none absolute inset-0 z-10 overflow-hidden bg-background"
+            >
               <EditorSkeleton />
             </div>
           )}
@@ -1093,6 +1096,7 @@ function WidgetDetailPage({
               sandbox="allow-scripts allow-modals allow-forms"
               referrerPolicy="no-referrer"
               data-worktable-widget-frame="true"
+              data-perf="html-frame"
               className="h-full w-full flex-1 border-0 bg-background"
             />
           )}

@@ -173,7 +173,9 @@ function HomePage() {
           <p className="mb-1.5 h-4 text-[0.6875rem] leading-4 font-semibold tracking-[0.08em] text-muted-foreground uppercase">
             {today}
           </p>
-          <h1 className="min-h-9 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]">
+          <h1
+            data-perf="home-greeting"
+            className="min-h-9 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:min-h-10 sm:text-[2rem]">
             {greeting}
           </h1>
         </div>
@@ -190,7 +192,11 @@ function HomePage() {
       >
         <div className="order-1 flex min-w-0 flex-col gap-9">
           <PendingSection />
-          <section aria-labelledby="recent-heading" className="min-w-0">
+          <section
+            aria-labelledby="recent-heading"
+            data-perf="recent"
+            className="min-w-0"
+          >
           <div className="mb-2.5 flex items-baseline justify-between gap-3">
             <h2 id="recent-heading" className={sectionHeading}>
               Latest

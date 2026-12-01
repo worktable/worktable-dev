@@ -312,6 +312,65 @@ disk. Keep a run inside the `--timeout` you give `ns-verify` (at most
 10,800 s); results are written as each profile finishes, so a run cut short
 still returns its finished rounds.
 
+## Markers
+
+The release speed gate and the nightly run drive both the base build and
+the candidate with the candidate's `click-trace.ts`, so the harness must keep
+working on builds older than itself. It finds what it clicks and what counts
+as content by `data-perf` attributes in `apps/web/src`, which exist only for
+it:
+
+| Marker                | Element                                                    |
+| --------------------- | ---------------------------------------------------------- |
+| `app-shell`           | The app's outer frame; keeps `data-worktable-sidebar-open` |
+| `sidebar`             | The sidebar                                                |
+| `sidebar-toggle`      | The phone's button that opens the sidebar                  |
+| `space-toggle`        | A Space's row in the sidebar, named by the Space           |
+| `home-link`           | Home in the sidebar                                        |
+| `threads-link`        | Threads in the sidebar                                     |
+| `folder-list`         | A folder's list beside the page, or as the page            |
+| `search-open`         | The sidebar's way into search                              |
+| `header-search`       | The header's search button                                 |
+| `search-field`        | Search's text field                                        |
+| `search-results`      | Search's results, with matches in `mark`                   |
+| `settings-open`       | Settings in the sidebar                                    |
+| `settings-dialog`     | The Settings dialog                                        |
+| `settings-tab`        | A section's button in Settings, `aria-pressed` when shown  |
+| `settings-section`    | A section's panel in Settings                              |
+| `thread-row`          | A row in the Threads list, holding its link                |
+| `thread-conversation` | A thread's messages                                        |
+| `home-greeting`       | Home's title                                               |
+| `space-title`         | A Space overview's title                                   |
+| `recent`              | Recent on Home and a Space overview                        |
+| `markdown-body`       | A Markdown Doc's or a file page's content                  |
+| `html-frame`          | An HTML Doc's frame                                        |
+| `html-placeholder`    | What covers an HTML Doc until its frame loads              |
+
+Links inside a marked element are found by their `href`, and the sidebar's
+tree by `data-tree-path`, `data-space-id` and `data-see-all`, which belong to
+the same contract. Rich documents are found by the opening preview's
+`data-document-preview` and the editor's `.ProseMirror`, which the app itself
+depends on.
+
+- A change that moves or redesigns one of these elements keeps the
+  attribute on the element that does the same job.
+- Removing one, or changing what it marks, needs a matching change to
+  `click-trace.ts` or `click-trace-page.ts`, and the pairing check below must
+  pass.
+
+Builds from before the markers (0.1.53 and earlier) are still found by the
+selectors the harness used before; each fallback says which releases need it.
+The harness checks once per run whether the build has markers. The fallbacks
+can go once both the previous release and the nightly baseline have markers.
+
+**Pairing check.** `.github/workflows/perf-pairing.yml` runs on pull requests
+that change `scripts/perf/` or a line with `data-perf`. It builds the pull
+request and the latest stable release (the newest `vX.Y.Z` tag, from its own
+source) and drives each once with the pull request's harness, untimed, on the
+desktop profile with the release gate's passes. It fails when a journey
+cannot run or never shows its content on either build (`pairing.ts`), never
+on timing.
+
 ## File I/O and SQL per request
 
 `io-count.ts` counts what one hot request costs the server in file system

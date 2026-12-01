@@ -504,7 +504,7 @@ export function FolderList({
   const list = loading ? null : items.length === 0 ? (
     <p className="px-3 py-2 text-sm text-muted-foreground">Nothing here yet.</p>
   ) : (
-    <nav aria-label={label}>
+    <nav aria-label={label} data-perf="folder-list">
       <RowMenus.Provider value={canEdit ? rowMenus : null}>
         <FolderItems spaceId={spaceId} items={items} openPath={openPath} />
       </RowMenus.Provider>

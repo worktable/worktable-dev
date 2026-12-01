@@ -411,6 +411,7 @@ function MobileSidebarToggle({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       aria-label={label}
       title={label}
+      data-perf="sidebar-toggle"
       className="relative size-8 shrink-0 text-muted-foreground hover:text-foreground"
     >
       <PanelRight className="size-4" />
@@ -446,6 +447,7 @@ function SearchButton() {
       size="icon"
       onClick={openSearch}
       aria-label="Search"
+      data-perf="header-search"
       className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
     >
       <Search className="size-4" />
@@ -751,6 +753,7 @@ function RootLayout() {
         <ScreenViews settingsOpen={settingsOpen} />
         <div
           data-worktable-app-shell
+          data-perf="app-shell"
           data-worktable-sidebar-open={sidebarOpen ? "true" : "false"}
           className="relative flex h-dvh overflow-hidden bg-background text-foreground antialiased"
           style={

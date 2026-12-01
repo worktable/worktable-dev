@@ -171,6 +171,8 @@ export type PendingItem =
       kind: "skillProposal"
       id: string
       at: string
+      /** Which library: the Worktable's, a Space's or an agent's own. */
+      library: "worktable" | "space" | "agent"
       /** The library's Space; null for the Worktable's library and agents' own. */
       spaceId: string | null
       entryId: string

@@ -452,7 +452,8 @@ describe("released tool surface", () => {
     // full; a file's versions say when older ones were removed at the limit.
     // A Record read gives its history, an update archives and says what it
     // changed, and delete says where a Record is archived instead. A file
-    // update can move one file to another Space.
+    // update can move one file to another Space. A proposed skill goes in
+    // the Space whose work it guides.
     // Every other tool is listed the same on both.
     const waiting = [
       "worktable_state",
@@ -464,6 +465,7 @@ describe("released tool surface", () => {
       "worktable_records_query",
       "worktable_records_update",
       "worktable_delete",
+      "worktable_skills_write",
     ]
     const storageNotes: Record<string, string> = {
       worktable_state: "storage",

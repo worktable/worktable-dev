@@ -1,10 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { ArrowUpRight, Plus, SquarePen, Trash2 } from "lucide-react"
+import {
+  ArrowUpRight,
+  Library as LibraryIcon,
+  Plus,
+  SquarePen,
+  Trash2,
+} from "lucide-react"
 import { lazy, Suspense, useCallback, useEffect, useState } from "react"
 import { savedSinceLive } from "@worktable/types"
 import { SkillFrame, SkillHead } from "@/components/library/skill-frame"
 import { loadDocCode, loadedDocCode } from "@/components/library/doc-code"
+import { SkillLibraryDialog } from "@/components/library/skill-library-dialog"
 import { SkillNameDialog } from "@/components/library/skill-name-dialog"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
@@ -166,6 +173,7 @@ export function OpenSkill({
   // What the Doc's page offers its header; the skill keeps part of it.
   const [docMeta, setDocMeta] = useState<PageMeta | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const [changingLibrary, setChangingLibrary] = useState(false)
   const [pending, setPending] = useState(false)
 
   // The Doc's page keeps its last save current while it is open, so a draft
@@ -245,6 +253,12 @@ export function OpenSkill({
           icon: SquarePen,
           onSelect: () => setRenaming(true),
           separatorBefore: actions.length > 0,
+        },
+        {
+          id: "change-skill-library",
+          label: "Change Library",
+          icon: LibraryIcon,
+          onSelect: () => setChangingLibrary(true),
         },
         {
           id: "remove-skill",
@@ -351,6 +365,12 @@ export function OpenSkill({
 
       {renaming && (
         <SkillNameDialog entry={entry} onClose={() => setRenaming(false)} />
+      )}
+      {changingLibrary && (
+        <SkillLibraryDialog
+          entry={entry}
+          onClose={() => setChangingLibrary(false)}
+        />
       )}
     </>
   )

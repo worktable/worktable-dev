@@ -214,11 +214,15 @@ export function useLibraryActions() {
     },
     [queryClient, refresh]
   )
-  /** Rename or redescribe a skill; resolves like `add`. */
+  /** Rename or redescribe a skill, or change its library; resolves like `add`. */
   const describe = useCallback(
     async (
       id: string,
-      details: { name?: string; description?: string }
+      details: {
+        name?: string
+        description?: string
+        library?: AddToLibraryInput["library"]
+      }
     ): Promise<string | null> => {
       try {
         await fetchJSON(`/api/library/${encodeURIComponent(id)}`, {

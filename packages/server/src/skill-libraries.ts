@@ -274,6 +274,13 @@ export async function moveLibraryDoc(
 
 // ---- Names, libraries and versions ----
 
+/** A library as one string, as the app's Library addresses name it. */
+function libraryKeyOf(library: LibraryRef): string {
+  if (library.kind === "space") return `space:${library.spaceId}`
+  if (library.kind === "agent") return `agent:${library.participantId}`
+  return "worktable"
+}
+
 function sameLibrary(a: LibraryRef, b: LibraryRef): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === "space") return a.spaceId === (b as typeof a).spaceId
@@ -746,12 +753,7 @@ export interface LibraryEntryView extends LibraryEntry {
 function changeRights(identity: TokenIdentity): (library: LibraryRef) => Promise<boolean> {
   const rights = new Map<string, Promise<boolean>>()
   return (library) => {
-    const key =
-      library.kind === "space"
-        ? `space:${library.spaceId}`
-        : library.kind === "agent"
-          ? `agent:${library.participantId}`
-          : "worktable"
+    const key = libraryKeyOf(library)
     if (!rights.has(key)) rights.set(key, personMayChange(library, identity))
     return rights.get(key)!
   }
@@ -1206,21 +1208,30 @@ export async function removeFromLibrary(
   return { entry: entry ? (await viewOf([entry], identity))[0]! : null }
 }
 
-/** Rename or redescribe a skill. What agents get from its Doc stays as it is. */
+/**
+ * Rename or redescribe a skill, or put it in another library, waiting
+ * proposal included. What agents get from its Doc stays as it is; agents
+ * the new library doesn't reach are told it no longer applies to them.
+ */
 export async function updateLibrarySkillDetails(
   identity: TokenIdentity,
   id: string,
-  input: { name?: string; description?: string }
+  input: { name?: string; description?: string; library?: LibraryInput["library"] }
 ): Promise<LibraryEntryView> {
-  await entryPersonMayChange(id, identity)
+  const before = await entryPersonMayChange(id, identity)
   const name = input.name === undefined ? undefined : checkedName(input.name)
   const description = input.description === undefined ? undefined : checkedDescription(input.description)
+  const library = input.library ? await resolveLibrary(input.library, before.doc.spaceId) : undefined
+  if (library) await requirePersonMayChange(library, identity)
   const entry = await changeLibrary((file) => {
     const entry = entryById(file, id)
     if (entry.removed) throw new LibraryError("not_found", "This skill was removed from its library.")
-    if (name !== undefined) assertNameFree(file, entry.library, name, entry.id)
+    if (name !== undefined || library) {
+      assertNameFree(file, library ?? entry.library, name ?? entry.name, entry.id)
+    }
     if (name !== undefined) entry.name = name
     if (description !== undefined) entry.description = description
+    if (library) entry.library = library
     touched(entry)
     return entry
   })
@@ -1309,6 +1320,7 @@ export async function pendingSkillProposals(
       kind: "skillProposal",
       id: `skill:${entry.id}:${entry.revision}`,
       at: proposal.at,
+      library: entry.library.kind,
       spaceId: entry.library.kind === "space" ? entry.library.spaceId : null,
       entryId: entry.id,
       revision: entry.revision,
@@ -1392,11 +1404,17 @@ export function applicableVersions(reader: SkillReader): Map<string, string> {
 export const REMOVED_MARK = "removed"
 
 /**
- * What an agent has seen of a live skill: its version, name and when to use
- * it, so a rename or a new description is a change to tell it about.
+ * What an agent has seen of a live skill: its version, name, when to use it
+ * and its library, so a rename, a new description or a library change is a
+ * change to tell it about. The Worktable's library adds nothing, so marks
+ * recorded before libraries were named still match.
  */
-export function seenMark(entry: Pick<LibraryEntry, "name" | "description">, live: { generationId: string }): string {
-  return `${live.generationId}\n${entry.name}\n${entry.description}`
+export function seenMark(
+  entry: Pick<LibraryEntry, "name" | "description" | "library">,
+  live: { generationId: string }
+): string {
+  const library = entry.library.kind === "worktable" ? "" : `\n${libraryKeyOf(entry.library)}`
+  return `${live.generationId}\n${entry.name}\n${entry.description}${library}`
 }
 
 /** The name a seen mark recorded, if it recorded one. */

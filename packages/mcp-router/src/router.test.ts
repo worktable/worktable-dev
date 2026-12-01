@@ -1,0 +1,250 @@
+import { describe, expect, it } from "bun:test"
+import { decodeCursor, encodeCursor } from "./cursor.ts"
+import type { WorktableEntry } from "./directory.ts"
+import { createRouter, type RouterHost } from "./router.ts"
+import type { ToolResult } from "./tool.ts"
+
+const ANA = "k7q2m9xd"
+const ACME = "p3x8w2ra"
+const NORTHWIND = "n4w9r2tb"
+
+function ok(data: Record<string, unknown>): ToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data }
+}
+
+interface Item {
+  itemId: string
+  revision: number
+  at: string
+  shown: boolean
+}
+
+/**
+ * One fake Worktable: search answers after `delay`, pending keeps items by
+ * revision and marks what a notices answer returns as shown, as the server
+ * does, and claims hand out its waiting deliveries one at a time.
+ */
+class FakeWorktable {
+  up = true
+  delay = 0
+  revision = 0
+  items: Item[] = []
+  deliveries: string[] = []
+  calls: Array<{ name: string; args: Record<string, unknown> }> = []
+  threads = new Set<string>()
+  private waiting = new Set<() => void>()
+
+  readonly entry: WorktableEntry
+  constructor(entry: WorktableEntry) {
+    this.entry = entry
+  }
+
+  add(itemId: string) {
+    this.revision += 1
+    this.items.push({ itemId, revision: this.revision, at: new Date(Date.now() + this.revision).toISOString(), shown: false })
+    for (const wake of this.waiting) wake()
+  }
+
+  async call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
+    if (!this.up) throw new Error("connection refused")
+    this.calls.push({ name, args })
+    if (this.delay) await sleep(this.delay, signal)
+    const worktable = { handle: this.entry.handle, name: this.entry.name }
+    if (name === "worktable_search")
+      return ok({ results: [1, 2].map((rank) => ({ spaceId: "general", type: "doc", title: `${this.entry.name} ${rank}`, score: 1 })), worktable })
+    if (name === "worktable_pending") return this.pending(args, signal)
+    if (name === "worktable_delivery_claim") {
+      const messageId = this.deliveries.shift()
+      return ok({ delivery: messageId ? { messageId, leaseId: `lease-${messageId}` } : null, worktable })
+    }
+    return ok({ answeredBy: this.entry.name, worktable })
+  }
+
+  private async pending(args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
+    const since = args["since"] as number | undefined
+    const select = () =>
+      this.items.filter((item) => (since === undefined ? !item.shown : item.revision > since))
+    if (args["wait"] === true && select().length === 0) {
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          this.waiting.delete(wake)
+          resolve()
+        }
+        this.waiting.add(wake)
+        signal.addEventListener("abort", () => {
+          this.waiting.delete(wake)
+          reject(signal.reason)
+        })
+        setTimeout(wake, 300)
+      })
+    }
+    const items = select()
+    for (const item of items) item.shown = true
+    return ok({
+      revision: this.revision,
+      count: items.length,
+      items: items.map(({ itemId, revision, at }) => ({ itemId, revision, at })),
+    })
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    })
+  })
+}
+
+function entry(handle: string, name: string, isDefault = false): WorktableEntry {
+  return {
+    handle,
+    name,
+    kind: isDefault ? "personal" : "team",
+    access: "edit",
+    spaces: [{ id: "general", name: "General" }],
+    isDefault,
+    available: true,
+  }
+}
+
+function setup(options: { searchBudgetMs?: number } = {}) {
+  const worktables = {
+    ana: new FakeWorktable(entry(ANA, "Ana's Worktable", true)),
+    acme: new FakeWorktable(entry(ACME, "Acme")),
+    northwind: new FakeWorktable(entry(NORTHWIND, "Northwind")),
+  }
+  const all = Object.values(worktables)
+  const at = (handle: string) => all.find((worktable) => worktable.entry.handle === handle)!
+  let inFlightClaims = 0
+  let mostClaimsAtOnce = 0
+  const locates: string[][] = []
+  const host: RouterHost = {
+    directory: async () => ({ worktables: all.map((worktable) => worktable.entry) }),
+    call: async (handle, name, args, signal) => {
+      if (name !== "worktable_delivery_claim") return at(handle).call(name, args, signal)
+      inFlightClaims += 1
+      mostClaimsAtOnce = Math.max(mostClaimsAtOnce, inFlightClaims)
+      try {
+        return await at(handle).call(name, args, signal)
+      } finally {
+        inFlightClaims -= 1
+      }
+    },
+    locate: async (handle, ids) => {
+      locates.push(ids)
+      const worktable = at(handle)
+      return worktable.up ? { here: ids.filter((id) => worktable.threads.has(id)) } : null
+    },
+  }
+  const router = createRouter(host, options)
+  router.listTools([
+    { name: "worktable_docs_read", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+    { name: "worktable_docs_write", inputSchema: { type: "object" } },
+  ])
+  const call = (name: string, args: Record<string, unknown> = {}) =>
+    router.callTool(name, args, new AbortController().signal)
+  return { ...worktables, call, claims: () => mostClaimsAtOnce, locates }
+}
+
+const data = (result: ToolResult) => result.structuredContent as Record<string, unknown>
+const text = (result: ToolResult) => result.content.map((item) => item.text ?? "").join("\n")
+const error = (result: ToolResult) => JSON.parse(result.content[0]!.text!) as { code: string; error: string }
+
+describe("a router across three Worktables", () => {
+  it("answers a search without the Worktable that's late, and says so", async () => {
+    const { ana, call } = setup({ searchBudgetMs: 100 })
+    ana.delay = 2_000
+    const started = Date.now()
+    const result = await call("worktable_search", { query: "plan" })
+    expect(Date.now() - started).toBeLessThan(1_000)
+    // Interleaved by each Worktable's own rank, each naming its Worktable.
+    expect((data(result)["results"] as Array<{ title: string; worktable: { name: string } }>).map((item) => [item.title, item.worktable.name])).toEqual([
+      ["Acme 1", "Acme"],
+      ["Northwind 1", "Northwind"],
+      ["Acme 2", "Acme"],
+      ["Northwind 2", "Northwind"],
+    ])
+    expect(text(result)).toContain(`Ana's Worktable (@${ANA}, your Default) can't be reached right now`)
+    // Slow isn't down: new work still goes to the Default.
+    ana.delay = 0
+    expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })
+  })
+
+  it("keeps reading and searching with the Default offline, and never creates without it", async () => {
+    const { ana, acme, call } = setup()
+    ana.up = false
+    const created = await call("worktable_docs_write", { docPath: "plan", content: "x" })
+    expect(created.isError).toBe(true)
+    expect(error(created)).toMatchObject({
+      code: "default_unreachable",
+      error: expect.stringContaining("Ana's Worktable, your Default Worktable, can't be reached right now."),
+    })
+    expect([ana, acme].flatMap((worktable) => worktable.calls.filter((made) => made.name === "worktable_docs_write"))).toEqual([])
+
+    const read = await call("worktable_docs_read", { docPath: "plan" })
+    expect(data(read)).toMatchObject({ answeredBy: "Acme" })
+    const searched = await call("worktable_search", { query: "plan" })
+    expect((data(searched)["results"] as unknown[]).length).toBe(4)
+    const named = await call("worktable_docs_write", { docPath: "plan", content: "x", worktable: "Acme" })
+    expect(data(named)).toMatchObject({ answeredBy: "Acme" })
+    expect(acme.calls.at(-1)!.args).not.toHaveProperty("worktable")
+  })
+
+  it("hands back a pending answer that never reached the agent on its next wait", async () => {
+    const { acme, call } = setup()
+    const start = data(await call("worktable_pending", {}))
+    expect(start).toMatchObject({ count: 0 })
+
+    const waiting = call("worktable_pending", { wait: true, since: start["revision"] })
+    setTimeout(() => acme.add("comment-1"), 20)
+    const answer = data(await waiting)
+    expect(answer).toMatchObject({ count: 1, items: [{ itemId: "comment-1", worktable: { handle: ACME } }] })
+    expect(answer["revision"]).not.toBe(start["revision"])
+
+    // That answer was lost on its way: the agent waits again from where it was.
+    const again = data(await call("worktable_pending", { wait: true, since: start["revision"] }))
+    expect(again).toMatchObject({ count: 1, items: [{ itemId: "comment-1" }] })
+    // From the answer it did get, nothing is new.
+    const after = data(await call("worktable_pending", { wait: true, since: answer["revision"] }))
+    expect(after).toMatchObject({ count: 0 })
+  })
+
+  it("claims from one Worktable at a time, the Default first, and stops at the first delivery", async () => {
+    const { ana, acme, northwind, call, claims } = setup()
+    ana.deliveries.push("msg-ana")
+    acme.deliveries.push("msg-acme")
+    northwind.deliveries.push("msg-northwind")
+    expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-ana" } })
+    expect([acme.calls, northwind.calls]).toEqual([[], []])
+
+    expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-acme" } })
+    expect(northwind.calls).toEqual([])
+    ana.up = false
+    expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-northwind" } })
+    expect(claims()).toBe(1)
+  })
+
+  it("finds an old thread id once and remembers where it is", async () => {
+    const { northwind, call, locates } = setup()
+    const old = `thr_${"q".repeat(16)}`
+    northwind.threads.add(old)
+    for (let round = 0; round < 2; round++)
+      expect(data(await call("worktable_threads_read", { threadId: old }))).toMatchObject({ answeredBy: "Northwind" })
+    expect(locates).toEqual([[old], [old], [old]])
+  })
+})
+
+describe("the pending cursor", () => {
+  it("survives a task id and refuses anything else", () => {
+    const cursor = { [ACME]: 5, [ANA]: 12 }
+    const encoded = encodeCursor(cursor)
+    expect(encoded).toBe(`${ANA}-12.${ACME}-5`)
+    expect(decodeCursor(encoded)).toEqual(cursor)
+    expect(decodeCursor("")).toEqual({})
+    for (const bad of [`${ANA}-1.${ANA}-2`, "Acme-1", `${ANA}-01`, `${ANA}-x`, `${ANA}-1.`, `${ANA}-99999999999999999`])
+      expect(decodeCursor(bad)).toBeNull()
+  })
+})

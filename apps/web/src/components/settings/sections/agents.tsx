@@ -973,7 +973,8 @@ export function ConnectedAgentsGroup({
               )}
             {editingConnection &&
               (editingConnection.authKind === "local-token" ||
-                editingConnection.access) && (
+                editingConnection.access ||
+                limitable(editingConnection)) && (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -981,7 +982,10 @@ export function ConnectedAgentsGroup({
                     setEditing(editingConnection)
                   }}
                 >
-                  Access and avatar
+                  {editingConnection.authKind === "local-token" ||
+                  editingConnection.access
+                    ? "Access and avatar"
+                    : "Spaces"}
                 </Button>
               )}
             <Button variant="outline" onClick={() => setGrokOpen(false)}>
@@ -1170,6 +1174,11 @@ function clientDisplayName(id: string): string {
 // status is derived from the last successful verify: seen recently = active,
 // silent for a week = stale, never seen = configured but unproven.
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+
+/** An agent its owner can keep to some Spaces on a Worktable without Teams. */
+function limitable(connection: AgentConnection): boolean {
+  return connection.ownership === undefined && connection.spaceIds !== undefined
+}
 
 function lastSeenInfo(token: TokenMetadata): {
   label: string

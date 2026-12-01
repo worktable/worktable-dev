@@ -91,7 +91,8 @@ export function AgentSpaces({
       <label className="flex items-center gap-2 text-sm">
         <Checkbox
           checked={spaceIds === null}
-          disabled={disabled}
+          // Narrowing waits for the Spaces, so it never saves none by accident.
+          disabled={disabled || (spaceIds === null && spaces === undefined)}
           // Narrowing starts from every Space, so leaving a few out is a few clicks.
           onCheckedChange={(checked) =>
             onChange(checked ? null : active.map((space) => space.id))

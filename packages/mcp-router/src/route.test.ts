@@ -67,6 +67,12 @@ const rows: Row[] = [
     { kind: "one", handle: NORTHWIND }],
   ["3 fetch id without w", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "sales", docPath: "a" }) } },
     { kind: "one", handle: ACME }],
+  ["3 fetch id without w, Space in several", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "general", docPath: "a" }) } },
+    { code: "ambiguous_worktable" }],
+  ["3 fetch id without w, seen in a search", { name: "fetch", arguments: { id: fetchId({ kind: "doc", spaceId: "general", docPath: "a" }) } },
+    { kind: "one", handle: ACME }, all, { located: { [fetchId({ kind: "doc", spaceId: "general", docPath: "a" })]: [ACME] } }],
+  ["3 assigned message", { name: "worktable_threads_update", arguments: { threadId: thread(ACME), assignResponse: { messageId: `msg_${NORTHWIND}_${"m".repeat(16)}`, identityId: null } } },
+    { code: "wrong_worktable" }],
   ["3 content isn't an address", {
     name: "worktable_records_create",
     arguments: { spaceId: "general", collectionId: "c", metadata: { threadId: thread(ACME) }, data: { spaceId: `x@${NORTHWIND}` } },

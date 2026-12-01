@@ -74,8 +74,9 @@ const FANOUT: Record<string, Merge> = {
  * as a Record's data, hold the agent's content and never route a call.
  */
 const SPACE_KEYS = new Set(["spaceId", "toSpaceId"])
-const NESTED = ["scope", "location"]
-/** Arguments, at the top level or inside scope, that hold an id. */
+const SPACE_CONTAINERS = ["scope", "location"]
+/** Arguments, at the top level or inside these, that hold an id. */
+const ID_CONTAINERS = ["scope", "assignResponse"]
 const ID_KEYS = new Set([
   "threadId",
   "messageId",
@@ -96,8 +97,8 @@ interface Reference {
   value: string
 }
 
-/** Each string under one of `keys`, at the top level or inside scope or location. */
-function references(args: Record<string, unknown>, keys: Set<string>): Reference[] {
+/** Each string under one of `keys`, at the top level or inside one of `containers`. */
+function references(args: Record<string, unknown>, keys: Set<string>, containers: string[]): Reference[] {
   const found: Reference[] = []
   const visit = (object: Record<string, unknown>, prefix: string) => {
     for (const key of keys) {
@@ -106,7 +107,7 @@ function references(args: Record<string, unknown>, keys: Set<string>): Reference
     }
   }
   visit(args, "")
-  for (const key of NESTED) {
+  for (const key of containers) {
     const nested = args[key]
     if (nested && typeof nested === "object" && !Array.isArray(nested))
       visit(nested as Record<string, unknown>, `${key}.`)
@@ -172,9 +173,12 @@ export function routeCall(
   const merge = FANOUT[call.name]
   const fetched =
     call.name === "fetch" && typeof args["id"] === "string" ? fetchTarget(args["id"]) : undefined
-  const spaces = references(args, SPACE_KEYS)
-  // A result id from before handles still names its Space.
-  if (fetched?.handle === null && fetched.spaceId) spaces.push({ label: "This result id", value: fetched.spaceId })
+  const spaces = references(args, SPACE_KEYS, SPACE_CONTAINERS)
+  // A result id from a Worktable that doesn't put itself in its ids still
+  // names its Space. Unlike a Space the agent names, it never means the
+  // Default just because the Default has a Space by that name.
+  const unqualified = fetched?.handle === null
+  if (unqualified && fetched.spaceId) spaces.push({ label: "This result id", value: fetched.spaceId })
   // worktable_state with a Space describes that Space, not the Worktables.
   const fanout = merge === "state" && spaces.length > 0 ? undefined : merge
   const to = (handle: string, unnamed = false): Route =>
@@ -206,7 +210,7 @@ export function routeCall(
     const conflict = choose(handle, `${space.label} ${JSON.stringify(space.value)}`)
     if (conflict) return error(conflict)
   }
-  const ids = references(args, ID_KEYS)
+  const ids = references(args, ID_KEYS, ID_CONTAINERS)
   const old: string[] = []
   for (const id of ids) {
     const handle = handleOfId(id.value)
@@ -264,7 +268,7 @@ export function routeCall(
   if (plain.length > 0) {
     const all = holding(plain)
     const holders = all.length > 0 ? all : holding(plain.slice(0, 1))
-    if (home && holders.includes(home)) return to(home.handle)
+    if (home && holders.includes(home) && !unqualified) return to(home.handle)
     if (holders.length === 1) return to(holders[0]!.handle)
     if (holders.length > 1)
       return error(
@@ -277,6 +281,8 @@ export function routeCall(
 
   // Step 6: nothing names a Worktable.
   if (directory.worktables.length === 0) return error(noWorktables())
+  if (unqualified && directory.worktables.length > 1)
+    return error(ambiguousWorktable("This result id doesn't say which Worktable it's from", directory.worktables))
   const order = claimOrder(directory)
   if (fanout) return { kind: "fanout", handles: order, merge: fanout, args }
   const all = directory.worktables

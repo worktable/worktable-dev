@@ -189,7 +189,10 @@ export async function saveAgentChanges(
   const renamed = name !== connection.displayName
   const iconChanged = changes.icon !== (connection.icon ?? null)
   const shownPlatform = agentConnectionPlatform(connection)
+  // A Worktable Link app is an OAuth client too, but Cloud holds its sign-in:
+  // only its Spaces change here.
   const signInClient =
+    !connection.link &&
     connection.requestScope !== "workspace" &&
     connection.ownership === undefined &&
     connection.authKind === "oauth" &&

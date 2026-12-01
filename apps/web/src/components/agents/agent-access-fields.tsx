@@ -6,6 +6,7 @@ import {
   type AccessLevel,
   type AgentAccess,
 } from "@worktable/types"
+import { accessLabel, LEVELS } from "./access-levels"
 import { Button } from "@worktable/ui/components/button"
 import {
   DropdownMenu,
@@ -14,25 +15,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
-
-const LEVELS: ReadonlyArray<{
-  value: AccessLevel
-  label: string
-  detail: string
-}> = [
-  { value: "edit", label: "Edit", detail: "Read, change and reply" },
-  {
-    value: "read-reply",
-    label: "Read and Reply",
-    detail: "Read, and answer what’s sent to it",
-  },
-  { value: "read-only", label: "Read Only", detail: "Read without replying" },
-]
-
-/** What an agent's access is called. */
-export function accessLabel(access: AgentAccess): string {
-  return LEVELS.find((level) => level.value === access)?.label ?? "Custom"
-}
 
 /**
  * The three levels as radio items, for any menu that sets an agent's access.

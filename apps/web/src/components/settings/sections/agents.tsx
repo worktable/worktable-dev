@@ -108,8 +108,8 @@ import { timeAgo } from "@/lib/time"
 import {
   AccessLevelItems,
   AccessMenu,
-  accessLabel,
 } from "@/components/agents/agent-access-fields"
+import { accessLabel } from "@/components/agents/access-levels"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentEditDialog } from "@/components/agents/agent-edit-dialog"
 import { AutoReplyDot } from "@/components/agents/auto-reply"

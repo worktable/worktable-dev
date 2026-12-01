@@ -1,0 +1,20 @@
+{
+  "$comment": "Absolute limits for the paired speed gate (gate.ts). The head's median time to content for each journey must stay at or under `ms`, whatever the base measured, including a journey the base lacks. Ids are gate.ts comparison ids. Going over is a regression with the journey's id, so a perf-change approval can cover it. Phone limits are left out: the same commit's phone medians move by up to half between nights, so a fixed number would flag the machine, not the build.",
+  "limits": [
+    {
+      "id": "click:desktop:warm:search",
+      "ms": 150,
+      "why": "Results should show right after typing stops."
+    },
+    {
+      "id": "click:desktop:warm:open_markdown_doc",
+      "ms": 100,
+      "why": "A doc the tab has already opened should show at once."
+    },
+    {
+      "id": "click:desktop:warm:open_rich_doc",
+      "ms": 100,
+      "why": "A doc the tab has already opened should show at once."
+    }
+  ]
+}

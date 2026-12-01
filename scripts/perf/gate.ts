@@ -5,6 +5,7 @@
  *
  *   bun scripts/perf/gate.ts --results <dir> --base <commit> --head <commit>
  *     [--k 3] [--require clicks:desktop,server] [--confirm <verdict.json>]
+ *     [--approved <approvals.json>] [--limits <time-limits.json>]
  *     [--out <verdict.json>] [--plan <confirm.json>] [--check]
  *
  * Reads every result.json under `--results` (any depth) and sorts it by its
@@ -27,12 +28,23 @@
  *   every screen shows here first.
  * - **Server (D4):** per route, the median over runs of the solo p95 from
  *   io-count's timing run; floor 10%, at least 1 ms under 1 ms.
+ * - **Limits:** a journey or route in `--limits` (time-limits.json next to
+ *   this script by default) fails when the head's median is over its `ms`,
+ *   whatever the base measured, also when only the head measured it.
+ *
+ * `--approved` takes the JSON array approvals.ts writes from merged pull
+ * requests' `perf-change` blocks: a regression whose head median is within
+ * its approval's `upTo` moves to the verdict's `approved` list and no longer
+ * fails. One that went past it stays a regression.
  *
  * Nightly use is two independent stages: a screen with `--k 2` lists
  * suspects and, with `--plan`, the passes to re-time; a confirmation run
  * re-times only those with more rounds, is judged with `--k 3` on its own
  * data, and `--confirm <first verdict>` keeps only ids both stages found
- * slower. Writes the verdict as JSON (`--out`) and a Markdown report to
+ * slower. The plan has one entry per network and pass (warm, revisit, reopen
+ * and idle with the first visits they build on), so each can run as its own
+ * job; a verdict over several of them counts the first visits once. Writes
+ * the verdict as JSON (`--out`) and a Markdown report to
  * stdout and the GitHub step summary. `--check` exits 1 when a regression
  * remains. It exits 2 when it cannot judge: no comparable runs, a measure
  * with more runs on one side than the other, or a measure named by
@@ -48,6 +60,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
+import type { Approval } from "./approvals.ts"
 import type { ClickTraceResult } from "./click-trace.ts"
 import { markdownTable, median, parseArgs, round } from "./lib.ts"
 
@@ -59,6 +72,8 @@ export const SERVER_FLOOR_MS = 1
 export const PASS_RATIO = 0.05
 /** How many standard errors a change must exceed. */
 export const NOISE_K = 3
+/** The timed passes, in the order click-trace.ts runs them. */
+const PASSES = ["cold", "first", "warm", "revisit", "reopen", "idle"]
 
 export interface Comparison {
   /** Opaque, stable id: letters, digits, `_`, `:` and `-` only. */
@@ -73,7 +88,18 @@ export interface Comparison {
   /** The change's standard error, in percent. */
   noise: number
   limit: number | null
+  /** The absolute limit from time-limits.json, in ms, when one applies. */
+  maxMs?: number
+  /** The perf-change approval for this id, when one applies. */
+  approval?: Approval
   regressed: boolean
+}
+
+/** An absolute limit on a journey's or route's median (time-limits.json). */
+export interface TimeLimit {
+  id: string
+  ms: number
+  why: string
 }
 
 export interface Verdict {
@@ -85,6 +111,8 @@ export interface Verdict {
   }
   comparisons: Comparison[]
   regressions: Comparison[]
+  /** Regressions within a perf-change approval: listed, not failed. */
+  approved: Comparison[]
   /**
    * Measures one side has more runs of than the other (a run that failed or
    * an artifact that is missing): the verdict does not count.
@@ -197,12 +225,16 @@ function medianError(sigma: number, n: number): number {
  * every journey of a run shares (the machine's state during that run) and a
  * part that averages out over journeys, so a slowdown that touches every
  * screen shows there well before any single noisy journey can prove it.
+ *
+ * Each of `limits` fails its journey or route when the head's median is
+ * over it, whatever the base measured, also when only the head has it.
  */
 export function compare(
   all: unknown[],
   base: string,
   head: string,
-  k = NOISE_K
+  k = NOISE_K,
+  limits: TimeLimit[] = []
 ): Verdict {
   const clicks = all.filter(
     (item): item is ClickTraceResult =>
@@ -239,6 +271,35 @@ export function compare(
     )
   const headOnly: string[] = []
   const baseOnly: string[] = []
+  // What only the head has, for the limits.
+  const onlyHead: { kind: "click" | "server"; key: string }[] = []
+  const noteHeadOnly = (kind: "click" | "server", key: string) => {
+    headOnly.push(`${kind} ${key}`)
+    onlyHead.push({ kind, key })
+  }
+
+  // A confirmation runs one job per pass, and warm, revisit, reopen and idle
+  // bring the first visits they build on, so several jobs can time a
+  // network's first visits. Count them from one kind of job only, the same
+  // on both sides: preferably the one that re-timed first visits alone.
+  const planOf = (run: ClickTraceResult) => {
+    const passes: string[] = run.options?.passes ?? PASSES
+    return PASSES.filter((pass) => passes.includes(pass)).join(",")
+  }
+  const firstFrom = new Map<string, string>()
+  for (const run of [...sides.base.clicks, ...sides.head.clicks]) {
+    const plan = planOf(run)
+    for (const click of run.clicks) {
+      if (click.pass !== "first") continue
+      const chosen = firstFrom.get(click.network)
+      if (
+        chosen === undefined ||
+        plan.split(",").length < chosen.split(",").length ||
+        (plan.split(",").length === chosen.split(",").length && plan < chosen)
+      )
+        firstFrom.set(click.network, plan)
+    }
+  }
 
   const labels = new Map<string, string>()
   // One run per result and round (a result can hold several rounds). The
@@ -246,8 +307,11 @@ export function compare(
   const clickRuns = (runs: ClickTraceResult[]): Run[] =>
     runs.flatMap((run) => {
       const rounds = new Map<number, Run>()
+      const plan = planOf(run)
       for (const click of run.clicks) {
         if (click.pass === "churn" || click.pass === "backup") continue
+        if (click.pass === "first" && plan !== firstFrom.get(click.network))
+          continue
         const key = `${click.network}:${click.pass}:${slug(click.journey)}`
         labels.set(key, `${click.network}, ${click.pass}, ${click.journey}`)
         const values = rounds.get(click.round) ?? new Map()
@@ -274,7 +338,7 @@ export function compare(
   // counted per group: a click run belongs to the passes it timed, and every
   // server run to `every`, whatever it measured.
   const pairKeys = (
-    kind: string,
+    kind: "click" | "server",
     left: Run[],
     right: Run[],
     groupOf: (key: string) => string,
@@ -302,8 +366,7 @@ export function compare(
       const l = leftKeys.counts.get(key) ?? 0
       const r = rightKeys.counts.get(key) ?? 0
       const group = groupOf(key)
-      if (l === 0 && r === rightKeys.groups.get(group))
-        headOnly.push(`${kind} ${key}`)
+      if (l === 0 && r === rightKeys.groups.get(group)) noteHeadOnly(kind, key)
       else if (r === 0 && l === leftKeys.groups.get(group))
         baseOnly.push(`${kind} ${key}`)
       else if (l !== r)
@@ -342,7 +405,7 @@ export function compare(
       else if (
         finite(logs(headClicks, key)).length === logs(headClicks, key).length
       )
-        headOnly.push(`click ${key}`)
+        noteHeadOnly("click", key)
       else incomplete.push(`click ${key}: the base never showed its content`)
     }
     if (keys.length === 0) continue
@@ -473,6 +536,38 @@ export function compare(
       regressed: Math.log(headMedian / baseMedian) > limit,
     })
   }
+
+  // Absolute limits: on a compared journey or route, and on one only the
+  // head measured (a screen the base can't show is still held to its limit).
+  const maxOf = new Map(limits.map((item) => [item.id, item.ms]))
+  for (const item of comparisons) {
+    const maxMs = maxOf.get(item.id)
+    if (maxMs === undefined || item.kind === "pass") continue
+    item.maxMs = maxMs
+    if (item.head === null || item.head > maxMs) item.regressed = true
+  }
+  for (const { kind, key } of onlyHead) {
+    const id = kind === "click" ? `click:${key}` : `server:p95:${slug(key)}`
+    const maxMs = maxOf.get(id)
+    if (maxMs === undefined) continue
+    const headLogs = logs(kind === "click" ? headClicks : headServer, key)
+    const center = median0(headLogs)
+    const value = Number.isFinite(center)
+      ? round(Math.exp(center), kind === "click" ? 1 : 2)!
+      : null
+    comparisons.push({
+      id,
+      kind,
+      label: kind === "click" ? (labels.get(key) ?? key) : `server p95, ${key}`,
+      base: null,
+      head: value,
+      runs: { base: 0, head: headLogs.length },
+      noise: 0,
+      limit: null,
+      maxMs,
+      regressed: value === null || value > maxMs,
+    })
+  }
   return {
     base,
     head,
@@ -482,6 +577,7 @@ export function compare(
     },
     comparisons,
     regressions: comparisons.filter((item) => item.regressed),
+    approved: [],
     incomplete,
     headOnly,
     baseOnly,
@@ -490,52 +586,137 @@ export function compare(
 }
 
 /**
- * What a confirmation run should re-time: per network, the passes with
- * suspects (and the first visits that warm, revisit and reopen build on),
- * and the server routes as one measure.
+ * What a confirmation run should re-time, one entry per network and pass so
+ * each can run as its own job: cold and first alone, warm, revisit, reopen
+ * and idle after the first visits they build on in the same tab, and the
+ * server routes as one entry.
  */
 export function confirmationPlan(
   verdict: Verdict
 ): { network: string; passes: string }[] {
-  const passes = new Map<string, Set<string>>()
+  const plan = new Map<string, { network: string; passes: string }>()
+  const order: string[] = []
   for (const item of verdict.regressions) {
     const [kind, network, pass] = item.id.split(":")
-    if (kind === "server") passes.set("server", new Set())
-    else {
-      const set = passes.get(network!) ?? new Set<string>()
-      set.add(pass!)
-      if (pass !== "cold" && pass !== "first") set.add("first")
-      passes.set(network!, set)
+    if (kind === "server") {
+      plan.set("server", { network: "server", passes: "" })
+      if (!order.includes("server")) order.push("server")
+      continue
     }
+    const passes = pass === "cold" || pass === "first" ? pass : `first,${pass}`
+    plan.set(`${network}:${passes}`, { network: network!, passes })
+    if (!order.includes(network!)) order.push(network!)
   }
   // Churn and backup passes are never timed by compare().
-  const order = ["cold", "first", "warm", "revisit", "reopen", "idle"]
-  return [...passes].map(([network, set]) => ({
-    network,
-    passes: order.filter((pass) => set.has(pass)).join(","),
-  }))
+  const rank = (passes: string) => PASSES.indexOf(passes.split(",").at(-1)!)
+  return [...plan.values()].sort(
+    (left, right) =>
+      order.indexOf(left.network) - order.indexOf(right.network) ||
+      rank(left.passes) - rank(right.passes)
+  )
 }
 
 /**
  * Two independent tests of the same thing: a confirmation run re-times only
  * the measures (network and pass, or the server) where the first run found
  * suspects, with more rounds, and is judged on its own data. A regression
- * counts only for a journey, pass or route that both runs found slower.
+ * counts only for a journey, pass or route that both runs found slower, and
+ * past its approval if it has one. A slowdown both runs found within its
+ * approval, or the first run found within it and the confirmation did not
+ * re-time, is listed as approved.
  */
 export function confirm(verdict: Verdict, earlier: Verdict): Verdict {
   const before = new Set(earlier.regressions.map((item) => item.id))
+  const earlierApproved = earlier.approved ?? []
+  const slower = new Set([...before, ...earlierApproved.map((item) => item.id)])
+  const retimed = new Set(verdict.comparisons.map((item) => item.id))
+  const approved = verdict.approved.filter((item) => slower.has(item.id))
+  const listed = new Set(approved.map((item) => item.id))
+  const stillSlow = new Set(verdict.regressions.map((item) => item.id))
+  for (const item of earlierApproved)
+    if (
+      !listed.has(item.id) &&
+      (!retimed.has(item.id) || stillSlow.has(item.id))
+    )
+      approved.push(item)
   return {
     ...verdict,
     regressions: verdict.regressions.filter((item) => before.has(item.id)),
+    approved,
     confirmedFrom: [...before],
   }
 }
 
+/**
+ * Move each regression within its perf-change approval (head median at or
+ * under `upTo`) to `approved`. A regression past its approval stays, with
+ * the approval attached so the report can say so. With several approvals
+ * for one id (pull requests merged between base and head), the highest
+ * counts.
+ */
+export function applyApprovals(
+  verdict: Verdict,
+  approvals: Approval[]
+): Verdict {
+  const best = new Map<string, Approval>()
+  for (const approval of approvals) {
+    const current = best.get(approval.id)
+    if (
+      !current ||
+      approval.upTo > current.upTo ||
+      (approval.upTo === current.upTo && approval.pr > current.pr)
+    )
+      best.set(approval.id, approval)
+  }
+  const regressions: Comparison[] = []
+  const approved: Comparison[] = [...verdict.approved]
+  const changed = new Map<string, Comparison>()
+  for (const item of verdict.regressions) {
+    const approval = item.kind === "pass" ? undefined : best.get(item.id)
+    if (!approval) {
+      regressions.push(item)
+      continue
+    }
+    const marked = { ...item, approval }
+    changed.set(item.id, marked)
+    if (item.head !== null && item.head <= approval.upTo) approved.push(marked)
+    else regressions.push(marked)
+  }
+  return {
+    ...verdict,
+    comparisons: verdict.comparisons.map(
+      (item) => changed.get(item.id) ?? item
+    ),
+    regressions,
+    approved,
+  }
+}
+
+function overMax(item: Comparison): boolean {
+  return (
+    item.maxMs !== undefined && (item.head === null || item.head > item.maxMs)
+  )
+}
+
+/** Why a regression failed, for its Change cell. */
+function change(item: Comparison): string | null {
+  const parts: string[] = []
+  if (overMax(item)) parts.push(`over its limit of ${item.maxMs} ms`)
+  else if (item.head !== null && item.base !== null)
+    parts.push(`+${round(item.head - item.base, 1)}`)
+  if (item.approval)
+    parts.push(
+      `past its approval of ${item.approval.upTo} ms (#${item.approval.pr})`
+    )
+  return parts.length ? parts.join(", ") : null
+}
+
 export function report(verdict: Verdict): string {
+  const approved = verdict.approved ?? []
   const lines = [
     "## Paired speed gate",
     "",
-    `Base \`${verdict.base.slice(0, 12)}\` (${verdict.runs.base.clicks} click runs, ${verdict.runs.base.io} server runs) against head \`${verdict.head.slice(0, 12)}\` (${verdict.runs.head.clicks}, ${verdict.runs.head.io}). A change fails when it exceeds both its floor and ${verdict.k} times its noise (the standard error of the change, from the run-to-run spread in these runs). Floors: a journey's median time to content max(10%, 30 ms); a pass's typical journey ${PASS_RATIO * 100}%; a route's median p95 10%, at least 1 ms under 1 ms.`,
+    `Base \`${verdict.base.slice(0, 12)}\` (${verdict.runs.base.clicks} click runs, ${verdict.runs.base.io} server runs) against head \`${verdict.head.slice(0, 12)}\` (${verdict.runs.head.clicks}, ${verdict.runs.head.io}). A change fails when it exceeds both its floor and ${verdict.k} times its noise (the standard error of the change, from the run-to-run spread in these runs). Floors: a journey's median time to content max(10%, 30 ms); a pass's typical journey ${PASS_RATIO * 100}%; a route's median p95 10%, at least 1 ms under 1 ms. A journey or route with an absolute limit also fails over it, whatever the base measured.`,
     "",
   ]
   if (verdict.confirmedFrom)
@@ -550,7 +731,7 @@ export function report(verdict: Verdict): string {
     )
   if (verdict.headOnly.length)
     lines.push(
-      `Only the head measured ${verdict.headOnly.join("; ")}; the base predates them, so they are not judged.`,
+      `Only the head measured ${verdict.headOnly.join("; ")}; the base predates them, so they are not compared with it.`,
       ""
     )
   if (verdict.baseOnly.length)
@@ -575,11 +756,30 @@ export function report(verdict: Verdict): string {
           item.label,
           item.base,
           item.head ?? "no content",
-          item.head === null || item.base === null
-            ? null
-            : `+${round(item.head - item.base, 1)}`,
+          change(item),
           item.noise,
-          `+${item.limit}`,
+          item.limit === null || overMax(item)
+            ? `${item.maxMs} ms`
+            : `+${item.limit}`,
+        ])
+      ),
+      ""
+    )
+  if (approved.length)
+    lines.push(
+      "### Approved slowdowns",
+      "",
+      "Slower, within what a merged pull request's `perf-change` block approved.",
+      "",
+      markdownTable(
+        ["Measure", "Base", "Head", "Approved up to", "Pull request", "Reason"],
+        approved.map((item) => [
+          item.label,
+          item.base,
+          item.head,
+          item.approval ? `${item.approval.upTo} ms` : null,
+          item.approval ? `#${item.approval.pr}` : null,
+          item.approval?.reason.replaceAll("|", "\\|") ?? null,
         ])
       ),
       ""
@@ -597,7 +797,9 @@ export function report(verdict: Verdict): string {
           ? null
           : round(item.head - item.base, 1),
         item.noise,
-        item.limit,
+        [item.limit, item.maxMs === undefined ? null : `max ${item.maxMs} ms`]
+          .filter((part) => part !== null)
+          .join(", "),
         `${item.runs.base}/${item.runs.head}`,
       ])
     ),
@@ -619,7 +821,34 @@ async function main() {
     )
   const k = args.has("k") ? Number(args.get("k")) : NOISE_K
   if (!(k > 0)) throw new Error("--k must be a positive number")
-  let verdict = compare(results(dir), base, head, k)
+  const limitsFile =
+    args.get("limits") ?? join(import.meta.dir, "time-limits.json")
+  const limits = (
+    JSON.parse(readFileSync(limitsFile, "utf8")) as { limits: TimeLimit[] }
+  ).limits
+  if (
+    !Array.isArray(limits) ||
+    !limits.every((item) => typeof item.id === "string" && item.ms > 0)
+  )
+    throw new Error(`${limitsFile}: expected { limits: [{ id, ms, why }] }`)
+  let verdict = compare(results(dir), base, head, k, limits)
+  const approvedFile = args.get("approved")
+  if (approvedFile) {
+    const approvals = JSON.parse(
+      readFileSync(approvedFile, "utf8")
+    ) as Approval[]
+    if (
+      !Array.isArray(approvals) ||
+      !approvals.every(
+        (item) =>
+          typeof item.id === "string" &&
+          typeof item.upTo === "number" &&
+          typeof item.pr === "number"
+      )
+    )
+      throw new Error(`${approvedFile}: expected [{ id, upTo, pr, reason }]`)
+    verdict = applyApprovals(verdict, approvals)
+  }
   const earlier = args.get("confirm")
   if (earlier)
     verdict = confirm(

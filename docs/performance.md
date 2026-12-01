@@ -114,4 +114,12 @@ run, about half of it shared by a run's journeys), 9 rounds detect a pass
 whose typical journey is about 18% slower (around 270 ms on a 1.5 s cold
 load) and a single journey about 30% slower. The release gate runs once, 3 rounds on the
 desktop profile and 5 of server timings, at k = 3.
-See the [perf lane](../scripts/perf/README.md) for the commands.
+
+Some desktop journeys also have an absolute limit in
+`scripts/perf/time-limits.json`, held whatever the base measured. A pull
+request that makes something slower on purpose declares it in a
+`perf-change` block in its body and carries the `perf-change` label; both
+gates then list the slowdown as approved up to the stated time instead of
+failing it.
+See the [perf lane](../scripts/perf/README.md) for the commands and the
+block format.

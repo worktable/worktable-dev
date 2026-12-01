@@ -435,12 +435,55 @@ route). It sorts every `result.json` under `--results` by its `commit`. A
 change fails only above both its floor (max(10%, 30 ms) per journey, 5% per
 pass, 10% or 1 ms per route) and `--k` standard errors of the change, from
 the run-to-run spread pooled per network and pass. `--plan` writes the
-passes to re-time for a confirmation run; `--confirm <verdict.json>` keeps
-only regressions an earlier, independent run also found; `--check` exits 1
-on a regression and 2 when the sides do not pair. The private perf-nightly
-and release workflows run it after `perf-gates.sh` in its `paired` mode; see
+passes to re-time for a confirmation run, one entry per network and pass
+(`cold`, `first`, or `first,<pass>` for warm, revisit, reopen and idle, which
+build on the first visits in the same tab), so each can run as its own job;
+a verdict over several of those jobs counts the first visits once.
+`--confirm <verdict.json>` keeps only regressions an earlier, independent
+run also found; `--check` exits 1 on a regression and 2 when the sides do
+not pair. The private perf-nightly and release workflows run it after
+`perf-gates.sh` in its `paired` mode; see
 [Speed gates](../../docs/performance.md#speed-gates) for the stages.
 
 ```sh
 bun scripts/perf/gate.ts --results results/ --base <sha> --head <sha> --k 3 --out verdict.json
+```
+
+### Limits
+
+`time-limits.json` sets the slowest median time to content some journeys may
+reach, whatever the base measured, including a journey the base lacks (a
+screen the base can't show is still held to its limit). Going over is a
+regression with the journey's id; in a confirmation it counts only when both
+runs found it. `--limits <file>` reads another file. Phone journeys have no
+limits: the same build's phone medians move by up to half between nights,
+so a fixed number would judge the machine, not the build.
+
+### Approved slowdowns
+
+When a pull request makes something slower on purpose, say so in its body
+and add the `perf-change` label:
+
+````md
+```perf-change
+click:desktop:warm:open_markdown_doc up to 110 ms: why, in plain words
+server:p95:search up to 35 ms: FTS5 index, a quarter of the memory
+```
+````
+
+Each line is a comparison id as the gate reports it (`click:<network>:<pass>:<journey>`
+or `server:p95:<route>`), the slowest median you accept in ms, and the
+reason. Use it for a trade-off you mean to keep, or to hold the gate at
+today's level while a fix is a tracked follow-up; fix an accidental
+slowdown instead. `approvals.ts` reads `gh pr list --json number,body` (pass
+`--label perf-change`, or include `labels`) on stdin and writes the
+approvals; `gate.ts --approved <file>` takes them. The release and nightly
+gates pass the pull requests merged between base and head. A regression
+within its approval is listed under "Approved slowdowns" and does not fail;
+one past it still fails, and the report says it went past its approval.
+
+```sh
+gh pr list --state merged --label perf-change --json number,body \
+  | bun scripts/perf/approvals.ts > approved.json
+bun scripts/perf/gate.ts --results results/ --base <sha> --head <sha> --approved approved.json --check
 ```

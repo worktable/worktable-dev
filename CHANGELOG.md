@@ -28,6 +28,7 @@ infrastructure and personal context out of release notes.
 
 ### Changed
 
+- **Wider sidebar:** The sidebar starts at 320 pixels instead of 288, so a Worktable's name fits beside the window buttons on a Mac. A width you've set stays; double-click the sidebar's edge to return to the default.
 - **Pending, one row per thread:** A thread that asks you more than once shows once in Pending, and replying in the thread clears it. Before, every message was a row of its own, and a row stayed until you used **Respond** on that exact message. An agent waiting on your answer now gets the reply you typed.
 - **Sidebar in large Spaces:** A Space and each of its folders show their newest few rows, with **See All** to list the whole folder beside the page, where its folders unfold in place. Temporary docs stay in their folders with a clock that shows when they archive, and images a Doc shows are no longer rows of their own. **Records** is one row that opens the collection you had open last; switch collections from its name above the table. A Space's archived docs show when you choose **Show Archived** in its menu. A folder's menu in the path at the top lists its newest docs first.
 - **Sidebar follows what you open:** Opening a doc from search, Home or a link opens its Space and folders in the sidebar and brings its row into view. Clicking around the sidebar itself leaves it where it is.

@@ -37,7 +37,7 @@
   position: fixed;
   bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   left: calc(
-    var(--app-sidebar-width, var(--worktable-opening-sidebar, 288px)) + 1rem
+    var(--app-sidebar-width, var(--worktable-opening-sidebar, 320px)) + 1rem
   );
   z-index: 40;
 }

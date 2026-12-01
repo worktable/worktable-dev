@@ -244,7 +244,7 @@ function RootShell({ children }: { children: ReactNode }) {
               body { margin: 0; overflow: hidden; }
               body.loaded { overflow: auto; }
               #worktable-opening-preview:not(:empty) { position: fixed; inset: calc(3rem + env(safe-area-inset-top, 0px)) 0 0; z-index: 10000; background: var(--background); }
-              @media (min-width: 768px) { #worktable-opening-preview:not(:empty) { left: var(--worktable-opening-sidebar, 288px); } }
+              @media (min-width: 768px) { #worktable-opening-preview:not(:empty) { left: var(--worktable-opening-sidebar, 320px); } }
               .initial-loader {
                 display: flex;
                 align-items: center;
@@ -654,7 +654,7 @@ function RootLayout() {
   // Desktop sidebar drag-resize; width persists across sessions.
   const sidebarResize = useResizable({
     edge: "right",
-    defaultSize: 288,
+    defaultSize: 320,
     minSize: 220,
     maxSize: 480,
     storageKey: "worktable-sidebar-width",

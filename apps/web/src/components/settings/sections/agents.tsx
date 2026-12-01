@@ -786,9 +786,12 @@ export function AgentsGroup({
   const [editingGrok, setEditingGrok] = useState<string | null>(null)
   const [grokOpen, setGrokOpen] = useState(false)
   const viewer = browserTeamMemberId()
-  const connections = (connectionsQuery.data?.connections ?? []).filter(
-    (connection) => !settingUp?.has(connection.id)
-  )
+  // On a Team, your own agents come first.
+  const yours = (connection: AgentConnection) =>
+    viewer !== null && connection.memberId === viewer ? 0 : 1
+  const connections = (connectionsQuery.data?.connections ?? [])
+    .filter((connection) => !settingUp?.has(connection.id))
+    .sort((a, b) => yours(a) - yours(b))
   const grokBots = connectionsQuery.data?.grokBots ?? []
   const candidates = connectionsQuery.data?.grokBotCandidates ?? []
   const botForConnection = (connection: AgentConnection) =>

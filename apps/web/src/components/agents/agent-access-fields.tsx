@@ -1,4 +1,5 @@
 import { useId } from "react"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { ChevronDown } from "lucide-react"
 import {
   isAccessLevel,
@@ -89,6 +90,7 @@ export function AccessMenu({
   disabled?: boolean
 }) {
   const id = useId()
+  const [ref, container] = useDrawerPortal<HTMLButtonElement>()
   return (
     <div className="flex flex-col gap-1.5">
       <span id={id} className="text-sm font-medium text-foreground">
@@ -98,6 +100,7 @@ export function AccessMenu({
         <DropdownMenuTrigger
           render={
             <Button
+              ref={ref}
               variant="outline"
               disabled={disabled}
               aria-labelledby={`${id} ${id}-value`}
@@ -108,7 +111,11 @@ export function AccessMenu({
           <span id={`${id}-value`}>{accessLabel(value)}</span>
           <ChevronDown className="size-4 text-muted-foreground" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuContent
+          align="start"
+          className="w-72"
+          container={container}
+        >
           <AccessLevelItems
             value={value}
             onChange={onChange}

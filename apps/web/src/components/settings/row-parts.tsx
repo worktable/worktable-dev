@@ -7,6 +7,7 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { cn } from "@worktable/ui/lib/utils"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 
 /**
  * One person, invitation or agent in a Settings list. Its role, access or
@@ -67,11 +68,13 @@ export function RowSelect({
   disabled?: boolean
   children: ReactNode
 }) {
+  const [ref, container] = useDrawerPortal<HTMLButtonElement>()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
+            ref={ref}
             variant="ghost"
             size="sm"
             disabled={disabled}
@@ -83,7 +86,7 @@ export function RowSelect({
         {label}
         <ChevronDown className="size-3.5" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
+      <DropdownMenuContent align="end" className="w-72" container={container}>
         {children}
       </DropdownMenuContent>
     </DropdownMenu>

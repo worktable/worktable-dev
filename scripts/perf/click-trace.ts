@@ -1720,6 +1720,32 @@ function openThread(pass: Pass, thread: ThreadTarget): Action {
 const searchField = (session: Session) =>
   session.page.locator('input[role="combobox"][aria-label="Search"]')
 
+// Releases before the search palette (0.1.52 and earlier) search from a
+// field in the sidebar. The speed gate drives both sides with the head's
+// harness, so search is measured on whichever the build has.
+const legacySearchField = (session: Session) =>
+  sidebar(session).locator('input[aria-label="Search workspace"]')
+
+const legacySearch = new WeakMap<Session, boolean>()
+
+async function hasLegacySearch(session: Session): Promise<boolean> {
+  const known = legacySearch.get(session)
+  if (known !== undefined) return known
+  // On a phone the old field sits in the closed drawer, so the header,
+  // which always shows, tells the two apart there.
+  const opener = session.network.phone
+    ? session.page.locator('header button[aria-label="Search"]')
+    : sidebar(session).locator('button[aria-label="Search"]')
+  await (
+    session.network.phone
+      ? session.page.locator("header").first()
+      : opener.or(legacySearchField(session)).first()
+  ).waitFor({ state: "attached" })
+  const legacy = (await opener.count()) === 0
+  legacySearch.set(session, legacy)
+  return legacy
+}
+
 function search(pass: Pass, query: string): Action {
   return {
     pass,
@@ -1737,6 +1763,11 @@ function search(pass: Pass, query: string): Action {
     // Search opens over the page: from the header on a phone, where the
     // sidebar is a drawer, and from the sidebar's field elsewhere.
     prepare: async (session) => {
+      if (await hasLegacySearch(session)) {
+        await showSidebar(session)
+        await legacySearchField(session).click()
+        return
+      }
       if (session.network.phone) {
         await session.page.locator('header button[aria-label="Search"]').tap()
       } else {
@@ -1744,10 +1775,19 @@ function search(pass: Pass, query: string): Action {
       }
       await searchField(session).waitFor()
     },
-    act: (session) => searchField(session).fill(query),
+    act: async (session) =>
+      (await hasLegacySearch(session))
+        ? legacySearchField(session).fill(query)
+        : searchField(session).fill(query),
     t0: "input",
     // Search keeps what was typed for its next opening; each run types anew.
     cleanup: async (session) => {
+      if (await hasLegacySearch(session)) {
+        await sidebar(session)
+          .locator('button[aria-label="Clear search"]')
+          .click()
+        return
+      }
       await searchField(session).fill("")
       await session.page.keyboard.press("Escape")
       await searchField(session).waitFor({ state: "detached" })

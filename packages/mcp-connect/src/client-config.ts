@@ -43,6 +43,9 @@ import { parse as parseToml } from "smol-toml";
 // Hard rule carried over from the CLI adapters: preserve existing config,
 // mutate ONLY this Worktable's own server entry.
 
+/** Names the computer for an agent at its own Cloud address (hosted-contract INSTALL_MACHINE_HEADER). */
+const MACHINE_HEADER = "X-Worktable-Machine";
+
 export interface ConnectTarget {
   /** MCP endpoint URL the client should call. */
   endpoint: string;
@@ -50,6 +53,11 @@ export interface ConnectTarget {
   token?: string;
   /** The Worktable's name, which names its entry when it isn't the first. */
   name?: string;
+  /**
+   * The computer this agent runs on, for an agent at its own Cloud address.
+   * Codex and Claude Code send it with each request; it is no credential.
+   */
+  machine?: string;
   /**
    * A key comes later, as when pairing redeems one after preflight. The entry
    * is then never "already done": the key still has to be written.
@@ -758,14 +766,24 @@ export function readCodexConfigError(path = codexPath()): string | undefined {
   }
 }
 
-function codexBlock(endpoint: string, token: string | undefined, name: string): string {
+function codexBlock(endpoint: string, token: string | undefined, name: string, machine?: string): string {
   if (!isWorktableEntry(name)) throw new Error(`"${name}" is not a Worktable entry name.`);
-  const header = token ? `http_headers = { Authorization = "Bearer ${token}" }\n` : "";
+  const headers = [
+    ...(token ? [`Authorization = "Bearer ${token}"`] : []),
+    ...(machine ? [`${MACHINE_HEADER} = ${JSON.stringify(machine)}`] : []),
+  ];
+  const header = headers.length > 0 ? `http_headers = { ${headers.join(", ")} }\n` : "";
   return `[mcp_servers.${name}]\nurl = "${endpoint}"\n${header}`;
 }
 
-export function writeCodexUrl(endpoint: string, token?: string, path = codexPath(), name = DEFAULT_ENTRY): void {
-  const block = codexBlock(endpoint, token, name);
+export function writeCodexUrl(
+  endpoint: string,
+  token?: string,
+  path = codexPath(),
+  name = DEFAULT_ENTRY,
+  machine?: string
+): void {
+  const block = codexBlock(endpoint, token, name, machine);
   if (!existsSync(path)) {
     parseCodexConfig(block);
     writeFilePrivate(path, `${block}`);
@@ -1092,7 +1110,8 @@ export function claudeCodePath(): string {
 export function claudeCodeAdd(
   endpoint: string,
   token?: string,
-  name = DEFAULT_ENTRY
+  name = DEFAULT_ENTRY,
+  machine?: string
 ): { ok: boolean; message?: string } {
   if (!claudeCodeAvailable()) {
     return { ok: false, message: "Claude Code CLI not found." };
@@ -1102,7 +1121,17 @@ export function claudeCodeAdd(
   // it, then its header is written into Claude Code's own config.
   const result = spawnSync(
     claudeCodeCommand(),
-    ["mcp", "add", "--transport", "http", name, endpoint, "--scope", "user"],
+    [
+      "mcp",
+      "add",
+      "--transport",
+      "http",
+      name,
+      endpoint,
+      "--scope",
+      "user",
+      ...(machine ? ["--header", `${MACHINE_HEADER}: ${machine}`] : []),
+    ],
     { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: spawnEnv() }
   );
   if (result.status !== 0) return { ok: false, message: (result.stderr ?? "").toString().trim() };
@@ -1815,7 +1844,7 @@ function installClientUnsafe(
           };
         }
       }
-      const result = claudeCodeAdd(target.endpoint, target.token, entry);
+      const result = claudeCodeAdd(target.endpoint, target.token, entry, target.machine);
       return {
         id,
         ok: result.ok,
@@ -1824,7 +1853,7 @@ function installClientUnsafe(
       };
     }
     case "codex": {
-      writeCodexUrl(target.endpoint, target.token, codexPath(), entry);
+      writeCodexUrl(target.endpoint, target.token, codexPath(), entry, target.machine);
       return {
         id,
         ok: true,

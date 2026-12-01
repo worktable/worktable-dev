@@ -5,6 +5,7 @@ import {
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
+  installForSignInPrincipal,
   isAgentPlatformId,
   scopesForAccess,
   type AgentAccess,
@@ -76,11 +77,14 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         space_ids: string | null
         mode: "on-demand" | "always-on"
         icon: string | null
+        machine: string | null
+        install_id: string | null
       },
       [string]
     >(
-      `SELECT a.*, e.user_id AS owner_user_id FROM wt_agents a
+      `SELECT a.*, e.user_id AS owner_user_id, i.machine AS machine, i.id AS install_id FROM wt_agents a
        LEFT JOIN wt_enrollments e ON e.id = a.member_id AND e.worktable_id = a.worktable_id
+       LEFT JOIN wt_agent_installs i ON i.agent_id = a.id AND i.worktable_id = a.worktable_id
        WHERE a.worktable_id = ? ORDER BY a.name, a.id`
     )
     .all(worktable.id)
@@ -136,11 +140,18 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
       return {
         id: row.id,
         displayName: row.name,
-        platform: agentConnectionPlatform({
-          platform: isAgentPlatformId(row.platform) ? row.platform : "other",
-          target,
-          displayName: row.name,
-        }),
+        // An agent added for its own address is the app its member chose,
+        // whichever app its client id shares (Codex with ChatGPT Desktop).
+        platform:
+          row.install_id && isAgentPlatformId(row.platform)
+            ? row.platform
+            : agentConnectionPlatform({
+                platform: isAgentPlatformId(row.platform)
+                  ? row.platform
+                  : "other",
+                target,
+                displayName: row.name,
+              }),
         icon: row.icon,
         ownership: row.ownership,
         memberId: row.member_id,
@@ -168,7 +179,7 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         target,
         mode: row.mode,
         participant: participants.get(row.participant_key) ?? null,
-        machine: null,
+        machine: row.machine,
         scopes,
         connectedAt: credentials[0]?.createdAt ?? null,
         lastSeenAt: credentials.at(-1)?.lastUsedAt ?? null,
@@ -335,7 +346,11 @@ export function disconnectTeamAgentConnection(id: string): boolean {
   return true
 }
 
-/** The Cloud sign-ins a disconnect ended, for the gateway to revoke. */
+/**
+ * The Cloud sign-ins a disconnect ended, for the gateway to revoke. An agent
+ * at its own install address isn't one: its WorkOS consent is shared by every
+ * install of that app, so disconnecting it here ends only this one.
+ */
 export function disconnectedSignIns(id: string): string[] {
   if (!currentTeamWorktable()) return []
   return requireTeamDatabase()
@@ -344,4 +359,5 @@ export function disconnectedSignIns(id: string): string[] {
     )
     .all(id)
     .map((row) => row.credential_key)
+    .filter((key) => !installForSignInPrincipal(key))
 }

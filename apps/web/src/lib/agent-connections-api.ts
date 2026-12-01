@@ -57,6 +57,17 @@ export async function listAgentConnections(
   }
 }
 
+/** A coding agent's own address on Cloud, for the command its Add step shows. */
+export function createInstallAddress(input: {
+  platform: "codex" | "claude-code"
+  name: string
+}): Promise<{ id: string; mcpUrl: string }> {
+  return fetchJSON("/api/agent-connections/installs", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+}
+
 export function disconnectAgentConnection(
   connection: ListedAgentConnection
 ): Promise<{ ok: true }> {

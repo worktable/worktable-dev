@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test"
 import {
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
+  installAllowed,
+  installForSignInPrincipal,
   platformForClient,
   platformForName,
   signInAgentName,
@@ -48,11 +50,33 @@ describe("agent platforms", () => {
     const principal = `oauth:${codex}:user_01`
     expect(clientIdForSignInPrincipal(principal)).toBe(codex)
     expect(signInAgentName(principal, "Codex")).toBe("ChatGPT Desktop")
-    // Cloud marks a sign-in to a linked Worktable after the account.
-    for (const linked of [`${principal}:w:wl_01`, `${principal}:d:dst_01`]) {
+    // Cloud marks a sign-in to a linked Worktable after the account, and a
+    // coding agent at its own address carries its install before that.
+    for (const linked of [
+      `${principal}:w:wl_01`,
+      `${principal}:d:dst_01`,
+      `${principal}:i:abcdefghijklmnop`,
+      `${principal}:i:abcdefghijklmnop:w:wl_01`,
+    ]) {
       expect(clientIdForSignInPrincipal(linked)).toBe(codex)
       expect(signInAgentName(linked, "Codex")).toBe("ChatGPT Desktop")
     }
+    expect(installForSignInPrincipal(principal)).toBeNull()
+    expect(
+      installForSignInPrincipal(`${principal}:i:abcdefghijklmnop:d:dst_01`)
+    ).toBe("abcdefghijklmnop")
+    // Coding agents are one member per install; chat apps one per person.
+    expect(installAllowed(codex)).toBe(true)
+    expect(
+      installAllowed("https://claude.ai/oauth/claude-code-client-metadata")
+    ).toBe(true)
+    for (const chat of [
+      "https://chatgpt.com/oauth/app_01/client.json",
+      "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      "client_01EXAMPLEDYNAMICREGISTRATION",
+      "codex",
+    ])
+      expect(installAllowed(chat)).toBe(false)
     // A self-registered client keeps the name it gave itself.
     expect(signInAgentName("oauth:client_01:user_01", "Cursor")).toBe("Cursor")
     // The signed id outweighs a platform recorded from the name before.

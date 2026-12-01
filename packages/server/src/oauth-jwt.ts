@@ -1,9 +1,9 @@
 import { isHosted } from "./hosted.ts";
 import { teamsEnabled } from "./team-database.ts";
 import { cloudTeamMemberForSubject } from "./team-cloud.ts";
-import { hostedOAuthPrincipalId } from "@worktable/hosted-contract";
+import { hostedOAuthPrincipalId, installForAudience, installResourceUrl } from "@worktable/hosted-contract";
 import { signInAgentName } from "@worktable/types";
-import { createRemoteJWKSet, jwtVerify } from "jose"
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose"
 import {
   authorizationServerMetadataCandidates,
   sameAuthorizationServerIssuer,
@@ -64,9 +64,30 @@ export function getExpectedAudience(): string | null {
  * `/api/mcp` resource of existing directory connectors. The gateway forwards
  * a shared-resource token only to the account's default or only Worktable.
  */
-function acceptedAudiences(audience: string): string | string[] {
+function acceptedAudiences(audience: string): string[] {
   const shared = process.env["WORKTABLE_LEGACY_RESOURCE_URL"]?.trim()
-  return isHosted() && shared && shared !== audience ? [audience, shared] : audience
+  return isHosted() && shared && shared !== audience ? [audience, shared] : [audience]
+}
+
+/**
+ * Whether a coding agent on Cloud is one member per install, at its own
+ * address (cloud-installs.ts). Off unless WORKTABLE_CLOUD_INSTALL_MEMBERS is 1.
+ */
+export function cloudInstallMembersEnabled(): boolean {
+  return process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"]?.trim() === "1"
+}
+
+/**
+ * The install address a team's bearer names, if any: this Worktable's
+ * resource plus `/i/<install>`. Read before verification only to choose the
+ * audience to require; the signature check then covers it.
+ */
+function claimedInstall(raw: string, audience: string): string | null {
+  try {
+    return installForAudience(decodeJwt(raw).aud, audience)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -309,9 +330,14 @@ export async function verifyAuthServerJwt(
       return null
 
     const jwks = await jwksFor(authServer)
+    const team = isHosted() && teamsEnabled();
+    const install =
+      team && cloudInstallMembersEnabled() ? claimedInstall(raw, audience) : null
     const { payload } = await jwtVerify(raw, jwks, {
       issuer,
-      audience: acceptedAudiences(audience),
+      audience: install
+        ? [installResourceUrl(audience, install)]
+        : acceptedAudiences(audience),
       algorithms: ["RS256"],
       // jose validates exp only when present; a token template that omits
       // it would otherwise mint a NEVER-expiring owner bearer. This path
@@ -324,7 +350,6 @@ export async function verifyAuthServerJwt(
     // it is refused whatever `act` says, and never read as a person.
     if (payload.act !== undefined) return null
     const subject = payload.sub
-    const team = isHosted() && teamsEnabled();
     if (team ? !cloudTeamMemberForSubject(authServer, subject) : subject !== ownerSubject) return null
     if (team && (typeof payload.client_id !== "string" || !payload.client_id)) return null
     return {
@@ -335,7 +360,7 @@ export async function verifyAuthServerJwt(
       ...(typeof payload.iat === "number" ? { credentialIssuedAt: payload.iat * 1000 } : {}),
       scopes: AS_BEARER_SCOPES,
       agent: team ? payload.client_id as string : null,
-      principal: team ? { id: hostedOAuthPrincipalId(payload.client_id as string, subject), type: "agent", displayName: signInAgentName(hostedOAuthPrincipalId(payload.client_id as string, subject), typeof payload.client_name === "string" && payload.client_name ? payload.client_name : "Connected agent"), authorizedBy: `workos:${subject}` } : {
+      principal: team ? { id: hostedOAuthPrincipalId(payload.client_id as string, subject, install), type: "agent", displayName: signInAgentName(hostedOAuthPrincipalId(payload.client_id as string, subject), typeof payload.client_name === "string" && payload.client_name ? payload.client_name : "Connected agent"), authorizedBy: `workos:${subject}` } : {
             id: `workos:${subject}`,
             type: "human",
             displayName: "Worktable user",

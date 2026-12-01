@@ -53,6 +53,13 @@ import { accessSnapshot } from "./team-access.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { listSpaces } from "./store.ts"
 import { isHosted } from "./hosted.ts"
+import { installForSignInPrincipal } from "@worktable/types"
+import { cloudInstallMembersEnabled } from "./oauth-jwt.ts"
+import {
+  completeInstall,
+  pendingInstall,
+  UNKNOWN_INSTALL_MESSAGE,
+} from "./cloud-installs.ts"
 import {
   bindTeamAgentCredential,
   createTeamAgent,
@@ -317,7 +324,9 @@ export async function resolveCloudTeamAgentCredential(
   identity: TokenIdentity,
   issuer = process.env[ENV.AUTH_SERVER_URL]?.trim(),
   /** When the gateway saw this sign-in authorized again after a disconnect. */
-  reauthorizedAt: number | null = null
+  reauthorizedAt: number | null = null,
+  /** The computer a coding agent at its own address was set up on. */
+  machine: string | null = null
 ): Promise<TokenIdentity | null> {
   const existing = resolveTeamAgentCredential(identity)
   if (
@@ -354,16 +363,28 @@ export async function resolveCloudTeamAgentCredential(
       if (known)
         return reconnectedAfterSignIn(identity, member.id, known, reauthorizedAt)
       const sponsor = identityForTeamMember(member)
+      // At its own address, a coding agent is the agent its member added in
+      // Settings, and nothing else.
+      const installId =
+        isHosted() && cloudInstallMembersEnabled()
+          ? installForSignInPrincipal(identity.principal.id)
+          : null
+      const install = installId ? pendingInstall(installId) : null
+      if (installId && install?.memberId !== member.id)
+        throw new TeamAccessError(UNKNOWN_INSTALL_MESSAGE, "UNKNOWN_INSTALL")
       const agent = createTeamAgent(
-        {
-          name: identity.principal.displayName,
-          platform: identity.agent ?? "agent",
-          ownership: "personal",
-        },
+        install
+          ? { name: install.name, platform: install.platform, ownership: "personal" }
+          : {
+              name: identity.principal.displayName,
+              platform: identity.agent ?? "agent",
+              ownership: "personal",
+            },
         sponsor
       )
       updateTeamAgent(agent.id, { scopeCeiling: identity.scopes }, sponsor)
       bindTeamAgentCredential(agent.id, identity.principal.id, sponsor, true)
+      if (install) completeInstall(install.id, agent.id, machine)
       // An agent that signed in is connected, before it does anything else.
       await noteAgentPairedForSetup(setupKeyForIdentity(sponsor))
       return resolveTeamAgentCredential(identity)

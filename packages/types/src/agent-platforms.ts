@@ -271,8 +271,9 @@ export function signInAgentName(principalId: string, clientName: string) {
 
 /**
  * The client id inside a Cloud or Worktable Link sign-in's principal,
- * `oauth:<client id>:<account>`, which Cloud ends with `:w:<Worktable>` or
- * `:d:<destination>` when it reaches a linked Worktable. Null for any other
+ * `oauth:<client id>:<account>`. A coding agent that signed in at its own
+ * install address adds `:i:<install>`, and Cloud ends it with `:w:<Worktable>`
+ * or `:d:<destination>` when it reaches a linked Worktable. Null for any other
  * principal.
  */
 export function clientIdForSignInPrincipal(principalId: string): string | null {
@@ -280,8 +281,35 @@ export function clientIdForSignInPrincipal(principalId: string): string | null {
   const rest = principalId
     .slice("oauth:".length)
     .replace(/:[wd]:[^:]+$/, "")
+    .replace(/:i:[^:]+$/, "")
   const end = rest.lastIndexOf(":")
   return end > 0 ? rest.slice(0, end) : null
+}
+
+/** The install a sign-in's principal names (`…:i:<install>`), or null. */
+export function installForSignInPrincipal(principalId: string): string | null {
+  if (!principalId.startsWith("oauth:")) return null
+  return (
+    /:i:([^:]+)$/.exec(principalId.replace(/:[wd]:[^:]+$/, ""))?.[1] ?? null
+  )
+}
+
+/** Platforms whose signed client is one program on one computer. */
+const INSTALL_PLATFORMS: readonly AgentPlatformId[] = [
+  // Codex's signed client id; Codex CLI and the desktop app share it.
+  "chatgpt-desktop",
+  "claude-code",
+  "hermes",
+]
+
+/**
+ * Whether a signed client id is a coding agent that becomes one member per
+ * install when it signs in at an install address. Chat apps (ChatGPT, Claude,
+ * Grok) and clients without a signed metadata URL stay one member per person.
+ */
+export function installAllowed(clientId: string | null | undefined): boolean {
+  const platform = platformForClientMetadata(clientId)
+  return platform !== null && INSTALL_PLATFORMS.includes(platform)
 }
 
 /** Own entries only: a client named like `constructor` is no platform. */

@@ -69,6 +69,7 @@ import { MoveHereButton } from "@/components/agents/works-in"
 import {
   agentConnectionPlatform,
   connectAgentApp,
+  createInstallAddress,
   getAppAgent,
   listAgentConnections,
   saveAgentChanges,
@@ -737,10 +738,45 @@ function CloudStatus(props: PanelProps) {
   return <StatusLine waiting>Waiting for {waitingFor(app)}</StatusLine>
 }
 
+/**
+ * A coding agent's own address on Cloud, made once when its command is shown,
+ * so each install signs in as its own agent. Null where Cloud has none.
+ */
+function useInstallAddress(app: AgentApp, way: Way, connection: ConnectionInfo) {
+  const platform =
+    connection.installAddresses &&
+    way.kind === "cloud-command" &&
+    (way.client === "codex" || way.client === "claude-code")
+      ? way.client
+      : null
+  const create = useMutation({
+    mutationFn: () => createInstallAddress({ platform: platform!, name: app.name }),
+  })
+  // One address per command: a render before the mutation reports pending
+  // must not make another.
+  const requested = useRef(false)
+  useEffect(() => {
+    if (!platform || requested.current) return
+    requested.current = true
+    create.mutate()
+  }, [platform, create])
+  if (!platform) return null
+  return {
+    mcpUrl: create.data?.mcpUrl ?? null,
+    failed: create.isError,
+    retry: () => create.mutate(),
+  }
+}
+
 /** On Cloud, agents sign in with the Worktable's address or the plugin. */
 function SignInPanel(props: PanelProps) {
   const { app, way, connection } = props
-  const { step, value, open } = cloudStep(app, way, connection)
+  const install = useInstallAddress(app, way, connection)
+  const { step, value, open } = cloudStep(
+    app,
+    way,
+    install?.mcpUrl ? { ...connection, remoteMcpUrl: install.mcpUrl } : connection
+  )
   const { skills } = way
   // An address brings no skills, so they are a step of their own. The
   // installer's comes first: this card settles once the agent signs in.
@@ -757,7 +793,19 @@ function SignInPanel(props: PanelProps) {
         {step}
         {skills.via === "files" ? null : back}
       </Instruction>
-      <CommandBlock value={value} />
+      <CommandBlock value={value} pending={Boolean(install && !install.mcpUrl)} />
+      {install?.failed ? (
+        <Callout variant="danger" className="mt-3">
+          Couldn’t make the command.{" "}
+          <button
+            type="button"
+            className="font-medium underline underline-offset-2"
+            onClick={install.retry}
+          >
+            Try again
+          </button>
+        </Callout>
+      ) : null}
       {open ? (
         <div className="mt-3">
           <ExternalButton href={open.href}>{open.label}</ExternalButton>

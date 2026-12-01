@@ -1,4 +1,5 @@
 import { resolveCloudTeamAgentCredential } from "./team-cloud.ts";
+import { installMachine } from "./cloud-installs.ts";
 import { timingSafeEqual } from "node:crypto"
 import type { Context, Next } from "hono"
 import {
@@ -263,7 +264,8 @@ export async function verifyBearer(
     ? resolveCloudTeamAgentCredential(
         identity,
         undefined,
-        request ? trustedGatewayReauthorizedAt(request) : null
+        request ? trustedGatewayReauthorizedAt(request) : null,
+        installMachine(request)
       )
     : resolveTeamAgentCredential(identity)
 }

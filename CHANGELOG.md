@@ -12,6 +12,7 @@ infrastructure and personal context out of release notes.
 ### Added
 
 - **Coding agents in several Worktables:** A coding agent can connect to your own Worktable and your team's at once. The first stays `worktable` in the agent; each other one is named after its Worktable, such as `worktable-acme`, so the agent can tell them apart. Connecting a Worktable again updates its own entry, and connecting or removing one leaves the others as they are.
+- **Coding agents on each computer (preview):** Where Worktable Cloud has this turned on, Codex and Claude Code added in **Settings → Agents** each get their own address, so the same agent on your laptop and on a server are two members, each shown with the computer it was set up on. Disconnecting one leaves the others connected.
 - **OpenClaw in several Worktables:** One OpenClaw can now be in your Worktable and your team's at once. Run `openclaw worktable connect` with the other Worktable's address: it is added beside the first, as a separate member there, and its tools carry its name, for example `worktable-acme-team`. Update the OpenClaw plugin.
 - **Done in Pending:** A thread or comment that waits on you has **Done**, which lets it go without an answer. It leaves Pending and stops waiting on you. Point at the row to see it; on a touch screen it always shows.
 - **Images in HTML Docs open full screen:** Click a picture on an HTML Doc to see it in the image viewer, as in other Docs: zoom, pan, and move through the page's pictures. A picture the page links or uses as a button keeps its own click.

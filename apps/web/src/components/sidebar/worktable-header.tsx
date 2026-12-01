@@ -228,7 +228,13 @@ export function WorktableHeader() {
             />
           }
         >
-          <WorktableTile name={name} color={color} logo={logo} />
+          <WorktableTile
+            name={name}
+            color={color}
+            logo={logo}
+            // Smaller beside the window buttons, so the title bar stays light.
+            className={desktop ? "size-5 text-[0.6875rem]" : undefined}
+          />
           <TruncatedText text={name} className="flex-1 text-sm font-medium" />
           <ChevronsUpDown className="size-3.5 shrink-0 text-sidebar-foreground/40" />
         </DropdownMenuTrigger>

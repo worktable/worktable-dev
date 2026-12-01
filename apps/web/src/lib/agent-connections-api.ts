@@ -34,7 +34,16 @@ export function accessRequest(level: AccessLevel): {
   return { level, access: checkboxesForLevel(level) }
 }
 
-/** An inventory with each agent's access as a level or Custom, whichever shape it came in. */
+/**
+ * An agent's access as a level or Custom, whichever shape it came in. Cloud
+ * lists a `level` beside the checkboxes that Worktables before levels read.
+ */
+function responseAccess(connection: AgentConnection) {
+  const { level } = connection as AgentConnection & { level?: unknown }
+  return accessFromResponse(level ?? connection.access)
+}
+
+/** An inventory with each agent's access as a level or Custom. */
 function withAccessLevels<T extends { connections: AgentConnection[] }>(
   inventory: T
 ): T {
@@ -42,7 +51,7 @@ function withAccessLevels<T extends { connections: AgentConnection[] }>(
     ...inventory,
     connections: inventory.connections.map((connection) => ({
       ...connection,
-      access: accessFromResponse(connection.access),
+      access: responseAccess(connection),
     })),
   }
 }
@@ -195,7 +204,7 @@ export async function getAppAgent(
   return {
     connection: connection && {
       ...connection,
-      access: accessFromResponse(connection.access),
+      access: responseAccess(connection),
     },
   }
 }

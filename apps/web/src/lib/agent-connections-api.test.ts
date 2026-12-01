@@ -38,6 +38,8 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
     authKind: "oauth",
     access: { threads: true, read: true, edit: false },
   }
+  // A Cloud with levels lists the level beside those checkboxes.
+  const replying = { ...signedIn, id: "oauth:replying", level: "read-reply" }
   const mutations: string[] = []
   const bodies: unknown[] = []
   globalThis.fetch = (async (input, init) => {
@@ -48,12 +50,17 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
       return Response.json({ ok: true, connection: paired })
     }
     return Response.json({
-      connections: url.searchParams.get("scope") ? [paired] : [signedIn],
+      connections: url.searchParams.get("scope")
+        ? [paired]
+        : [signedIn, replying],
     })
   }) as unknown as typeof fetch
   const inventory = await listAgentConnections({ workspaceAgentsOnCloud: true })
   expect(inventory.connections.find((c) => c.id === signedIn.id)?.access).toBe(
     "custom"
+  )
+  expect(inventory.connections.find((c) => c.id === replying.id)?.access).toBe(
+    "read-reply"
   )
   const workspaceAgent = inventory.connections.find((c) => c.id === paired.id)!
   await saveAgentChanges(workspaceAgent, {

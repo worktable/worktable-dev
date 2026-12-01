@@ -20,7 +20,7 @@ import {
 import { resolveDocAlias } from "./doc-aliases.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { onDocContentChanged } from "./content-events.ts"
-import { docExists, readDoc, writeDoc, writeSpace } from "./store.ts"
+import { docExists, readDoc, setDocArchived, writeDoc, writeSpace } from "./store.ts"
 import {
   ensureWorkspaceManifest,
   getDocAliasesPath,
@@ -214,6 +214,12 @@ describe("document rename lifecycle", () => {
       expect(
         (await renameDocsByPrefixAndSync("space", "folder", "moved")).error
       ).toBe("Target path already exists: moved/one")
+      // An archived Doc is out of sight, so a rename onto it says it's there.
+      await writeDoc("space", "shelved", "# Shelved")
+      await setDocArchived("space", "shelved", true, "test")
+      expect((await renameDocAndSync("space", "source", "shelved")).error).toBe(
+        "Target path already exists: shelved. An archived document has it; restore or delete that one first."
+      )
       // A document busy with another change refuses the move as a conflict.
       await yjsManager.withDocGenerationTransitions(
         "space",

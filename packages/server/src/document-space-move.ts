@@ -19,6 +19,7 @@ import {
 } from "@worktable/types"
 import { recordActivity } from "./activity-log.ts"
 import { BUILTIN_DOCUMENT_FORMATS } from "./document-format-registry.ts"
+import { documentEntryIsArchived } from "./document-occupant.ts"
 import { noteDocumentActivity } from "./document-activity.ts"
 import { formatsWritableWith } from "./document-folder-move.ts"
 import {
@@ -229,7 +230,7 @@ export async function moveRegisteredDocumentToSpace(options: {
       "This connection can't move this kind of document"
     )
   }
-  if (entry.handle.archived) {
+  if (await documentEntryIsArchived(spaceId, entry)) {
     throw new DocumentWriteError(
       "conflict",
       "Restore this document before moving it to another Space"

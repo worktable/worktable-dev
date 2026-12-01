@@ -182,7 +182,18 @@ export function takenNameError(
   ) {
     return null
   }
-  return `A ${kind} named ${newPath.split("/").at(-1)} already exists here.`
+  // The server names the path that's taken: for a folder, it can be a Doc
+  // inside it rather than the folder.
+  const held =
+    /^Target path already exists: (.+?)(?:\. An archived document has it\b.*)?$/s.exec(
+      error.message
+    )?.[1] ?? newPath
+  const name = held.split("/").at(-1)
+  // An archived Doc is out of sight, so say that's what holds the name.
+  if (error.message.includes("An archived document has it")) {
+    return `An archived doc named ${name} is already here.`
+  }
+  return `A ${held === newPath ? kind : "doc"} named ${name} already exists here.`
 }
 
 /** Why a move was refused, in words the person can act on, if there are any. */

@@ -423,6 +423,16 @@ export function pathRefusal(path: string): PathRefusal | null {
 }
 
 /**
+ * Why a move or rename can't take a path another document holds. An
+ * archived one is out of sight, so the answer says that's what is there.
+ */
+export function targetTakenMessage(path: string, archived = false): string {
+  return archived
+    ? `Target path already exists: ${path}. An archived document has it; restore or delete that one first.`
+    : `Target path already exists: ${path}`
+}
+
+/**
  * Whether Worktable can give a new item this path, and if not, the one
  * reason it can't. Unsafe comes first, since nothing else can be said of an
  * unsafe path, then hidden, then the rest.

@@ -5,6 +5,7 @@ import {
   authRequired,
   canOperateHost,
   canManageUserSettings,
+  canHoldWorktable,
   isHumanWorkspaceOwner,
   mcpBearerRequired,
   publicSurfaceAuthRequired,
@@ -167,6 +168,8 @@ export interface DeploymentInfo {
     workspacePath: boolean;
     workspaceUrl: boolean;
     workspacePortability: boolean;
+    /** Replacing the whole Worktable from a package; Teams keep it to owners. */
+    workspaceImport?: boolean;
     editorSettings: boolean;
     historySettings: boolean;
     softwareUpdates: boolean;
@@ -202,6 +205,7 @@ export function getDeploymentInfo(): DeploymentInfo {
       workspacePath: !cloud,
       workspaceUrl: !cloud,
       workspacePortability: true,
+      workspaceImport: true,
       editorSettings: true,
       historySettings: true,
       softwareUpdates: !cloud,
@@ -258,14 +262,16 @@ function managesShareLinks(c: Context): boolean {
 systemRouter.get("/deployment", (c) => {
   const deployment = getDeploymentInfo();
   if (teamsEnabled()) {
+    // Admins manage the Worktable; only owners pay for, clear or replace it.
     const owner = canManageUserSettings(c);
+    const custody = canHoldWorktable(c);
     const operator = canOperateHost(c);
     Object.assign(deployment.capabilities, {
-      cloudAccount: deployment.mode === "cloud" && owner, workspaceName: owner,
+      cloudAccount: deployment.mode === "cloud" && custody, workspaceName: owner,
       workspacePath: deployment.mode !== "cloud" && operator, workspaceUrl: deployment.mode !== "cloud" && operator,
-      workspacePortability: owner, editorSettings: owner, historySettings: owner,
+      workspacePortability: owner, workspaceImport: custody, editorSettings: owner, historySettings: owner,
       softwareUpdates: deployment.mode !== "cloud" && operator, updateChecks: deployment.mode !== "cloud" && operator,
-      workspaceClear: deployment.mode !== "cloud" && owner,
+      workspaceClear: deployment.mode !== "cloud" && custody,
       previewStatus: deployment.mode !== "cloud" && operator,
     });
   }

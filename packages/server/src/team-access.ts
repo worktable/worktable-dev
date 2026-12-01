@@ -12,6 +12,7 @@ import {
   teamStateGeneration,
   type TeamWorktable,
 } from "./team-database.ts"
+import { isTeamRole, managesTeam } from "@worktable/types"
 import { getSpacesDir } from "./workspace.ts"
 
 export interface AgentRecord {
@@ -120,7 +121,7 @@ function build(worktable: TeamWorktable, key: string): AccessSnapshot {
     )
     .all(worktable.organizationId, worktable.id)) {
     const { participantKey, ...member } = row
-    if (member.role !== "owner" && member.role !== "member") continue
+    if (!isTeamRole(member.role)) continue
     members.set(row.id, {
       ...member,
       role: member.role,
@@ -250,7 +251,7 @@ export function memberLevel(
   member: Pick<TeamMember, "id" | "role">,
   spaceId: string
 ): SpaceAccessLevel | null {
-  if (member.role === "owner") return "manage"
+  if (managesTeam(member.role)) return "manage"
   const granted = grantedLevel(current, spaceId, "member", member.id)
   if (current.visibility.get(spaceId) === "shared")
     return granted === "manage" ? "manage" : "edit"

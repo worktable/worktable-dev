@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 // ============================================================
 // Skill libraries
 // ============================================================
@@ -622,8 +623,8 @@ async function participantKeyFor(participantId: string): Promise<string | null> 
 /**
  * Whether a person may change a library: Edit on a Space's; any member on a
  * team Worktable (the owner otherwise) for the Worktable's; an agent's owner
- * for an agent's: the member a personal agent belongs to, or a Team owner for
- * a team agent.
+ * for an agent's: the member a personal agent belongs to, or a Team owner or
+ * admin for a team agent and for an agent that is no longer connected.
  */
 export async function personMayChange(
   library: LibraryRef,
@@ -638,7 +639,7 @@ export async function personMayChange(
   const key = await participantKeyFor(library.participantId)
   const agent = key ? teamAgentForParticipantKey(key) : null
   if (agent?.ownership === "personal") return agent.memberId === member.id
-  return member.role === "owner"
+  return managesTeam(member.role)
 }
 
 async function requirePersonMayChange(

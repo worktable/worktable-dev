@@ -10,7 +10,7 @@ import { retirePasswordResets } from "./team-recovery.ts"
 import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import {
   requireTeamHuman,
-  requireTeamOwner,
+  requireTeamManager,
   TeamAccessError,
 } from "./team-policy.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -43,10 +43,16 @@ export async function changeTeamMembership(
     async () => {
       // Another process may have changed roles while this request waited.
       refreshTeamStateForWrite()
-      requireTeamOwner(identity)
+      const actor = requireTeamManager(identity)
       const member = findTeamMemberById(memberId)
       if (!member)
         throw new TeamAccessError("This person is no longer a member")
+      // Admins manage everyone but the owners, and never make one.
+      if (
+        actor.role !== "owner" &&
+        (member.role === "owner" || role === "owner")
+      )
+        throw new TeamAccessError("Only an owner can change the owners")
       if (
         member.role === "owner" &&
         role !== "owner" &&

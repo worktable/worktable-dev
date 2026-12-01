@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import {
   type ShareLinkBlockedBy,
   type ShareLinkLevel,
@@ -136,7 +137,7 @@ function memberMayShare(
   spaceId: string,
   policy: SharingPolicy
 ): boolean {
-  if (member.role === "owner") return true
+  if (managesTeam(member.role)) return true
   const level = memberLevel(snapshot, member, spaceId)
   switch (policy.whoMayShare) {
     case "owners":
@@ -298,7 +299,7 @@ export function authorizeShareAction(
   }
   const member = teamMemberForIdentity(identity)
   if (!member) return FORBIDDEN
-  const owner = member.role === "owner"
+  const owner = managesTeam(member.role)
   switch (action) {
     case "read":
       return owner ||

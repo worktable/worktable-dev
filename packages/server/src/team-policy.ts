@@ -9,6 +9,7 @@ import type {
   TeamMember,
   WorktableThreadAccess,
 } from "@worktable/types"
+import { managesTeam } from "@worktable/types"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
 import { currentScopesForStored } from "@worktable/types/agent-connections"
 import {
@@ -309,10 +310,19 @@ export function requireTeamHuman(identity: TokenIdentity): TeamMember {
   return member
 }
 
+/** Billing, deleting the Worktable and choosing its owners. */
 export function requireTeamOwner(identity: TokenIdentity): TeamMember {
   const member = requireTeamHuman(identity)
   if (member.role !== "owner")
     throw new TeamAccessError("A Worktable owner must perform this action")
+  return member
+}
+
+/** Everything else an owner does: people, agents and every Space. */
+export function requireTeamManager(identity: TokenIdentity): TeamMember {
+  const member = requireTeamHuman(identity)
+  if (!managesTeam(member.role))
+    throw new TeamAccessError("A Worktable owner or admin must perform this action")
   return member
 }
 
@@ -329,7 +339,7 @@ function memberHasSpaceAccess(
   spaceId: string,
   access: SpaceAccessLevel
 ): boolean {
-  if (member.role === "owner") return true
+  if (managesTeam(member.role)) return true
   return levelAtLeast(memberLevel(accessSnapshot()!, member, spaceId), access)
 }
 
@@ -412,7 +422,7 @@ export function readableSpaceIds(
     const limit = localSpaceLimit(identity)
     return limit ? [...limit] : null
   }
-  if (teamMemberForIdentity(identity)?.role === "owner") return null
+  if (managesTeam(teamMemberForIdentity(identity)?.role)) return null
   return spaceInventory().ids.filter((spaceId) =>
     canAccessSpace(spaceId, "read", identity)
   )
@@ -655,7 +665,7 @@ export function createTeamAgent(
 ): TeamAgent {
   const member =
     input.ownership === "team"
-      ? requireTeamOwner(identity)
+      ? requireTeamManager(identity)
       : requireTeamHuman(identity)
   const worktable = currentTeamWorktable()!
   const agent: TeamAgent = {
@@ -695,7 +705,7 @@ export function listTeamAgents(identity: TokenIdentity): TeamAgent[] {
   return rows
     .filter(
       (row) =>
-        member.role === "owner" ||
+        managesTeam(member.role) ||
         row.ownership === "team" ||
         row.member_id === member.id
     )
@@ -721,7 +731,7 @@ export function bindTeamAgentCredential(
     !agent ||
     (agent.ownership === "personal"
       ? agent.member_id !== member.id
-      : member.role !== "owner")
+      : !managesTeam(member.role))
   ) {
     throw new TeamAccessError("You cannot connect this agent")
   }
@@ -812,7 +822,7 @@ export function requireTeamAgentAdministrator(
     !row ||
     (row.ownership === "personal"
       ? row.member_id !== member.id
-      : member.role !== "owner")
+      : !managesTeam(member.role))
   ) {
     throw new TeamAccessError("You cannot administer this agent")
   }

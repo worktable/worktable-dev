@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import { APIError } from "better-auth/api"
 import {
   accessForScopes,
@@ -158,7 +159,7 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
           member &&
           (row.ownership === "personal"
             ? row.member_id === member.id
-            : member.role === "owner")
+            : managesTeam(member.role))
         ),
         authKind: signIn
           ? "oauth"

@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import type { TokenIdentity } from "./token-store.ts"
 import { isHosted } from "./hosted.ts"
 import { getOwnerSubject } from "./oauth-jwt.ts"
@@ -19,7 +20,7 @@ export function hasWorkspaceOwnerAuthority(
 ): boolean {
   if (teamsEnabled()) {
     const current = currentRequestIdentity()
-    return Boolean(current && current.principal.id === identity.principal.id && teamMemberForIdentity(current)?.role === "owner")
+    return Boolean(current && current.principal.id === identity.principal.id && managesTeam(teamMemberForIdentity(current)?.role))
   }
   if (identity.scopes.includes("*")) return true
   if (

@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import { resolveCloudTeamAgentCredential } from "./team-cloud.ts";
 import { installMachine } from "./cloud-installs.ts";
 import { timingSafeEqual } from "node:crypto"
@@ -87,7 +88,7 @@ export function ownerIdentity(): TokenIdentity {
 /** Whether the resolved request identity carries local owner authority. */
 export function isLocalOwner(c: Context): boolean {
   const identity = c.get("identity")
-  if (teamsEnabled()) return Boolean(identity && teamMemberForIdentity(identity)?.role === "owner")
+  if (teamsEnabled()) return Boolean(identity && managesTeam(teamMemberForIdentity(identity)?.role))
   return Boolean(identity && identity.scopes.includes("*"))
 }
 
@@ -98,7 +99,7 @@ export function isLocalOwner(c: Context): boolean {
  */
 export function isHostedBrowserOwner(c: Context): boolean {
   if (!isHosted()) return false
-  if (teamsEnabled()) return teamMemberForIdentity(c.get("identity"))?.role === "owner"
+  if (teamsEnabled()) return managesTeam(teamMemberForIdentity(c.get("identity"))?.role)
   const ownerSubject = getOwnerSubject()
   const principal = trustedGatewayPrincipal(c.req.raw)
   return Boolean(
@@ -111,6 +112,16 @@ export function isHostedBrowserOwner(c: Context): boolean {
 /** Human-facing workspace preferences are manageable by either deployment's owner. */
 export function canManageUserSettings(c: Context): boolean {
   return isLocalOwner(c) || isHostedBrowserOwner(c)
+}
+
+/**
+ * Paying for, clearing or replacing the whole Worktable. In Teams that is an
+ * owner's alone; admins manage everything else.
+ */
+export function canHoldWorktable(c: Context): boolean {
+  if (teamsEnabled())
+    return teamMemberForIdentity(c.get("identity"))?.role === "owner"
+  return canManageUserSettings(c)
 }
 
 /** Host controls never follow a newly granted team-owner role. */

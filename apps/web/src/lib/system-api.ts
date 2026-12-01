@@ -143,6 +143,8 @@ export interface DeploymentInfo {
     workspaceUrl: boolean
     workspaceClear?: boolean
     workspacePortability: boolean
+    /** Replacing the whole Worktable from a package; Teams keep it to owners. */
+    workspaceImport?: boolean
     editorSettings: boolean
     historySettings: boolean
     softwareUpdates: boolean

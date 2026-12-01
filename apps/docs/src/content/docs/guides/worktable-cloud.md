@@ -26,8 +26,9 @@ Invite people from **Settings → Team**:
 - Choose a starting Space to open for them when they join.
 - If the email doesn't arrive, copy the invitation link and send it yourself.
 
-New Spaces are shared by default. Owners can access every Space, and Space
-creators manage their Spaces. Threads follow the access of their Space.
+New Spaces are shared by default. Owners and admins can access every Space,
+and Space creators manage their Spaces. Threads follow the access of their
+Space.
 
 ## Connect an agent
 

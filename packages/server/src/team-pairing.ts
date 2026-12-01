@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import {
   finalizeAgentTokenRotations,
   listTokens,
@@ -202,7 +203,7 @@ export function requireTeamPairingAdministrator(
     >("SELECT member_id, agent_id FROM wt_pairing_authorizations WHERE session_id = ? AND worktable_id = ?")
     .get(sessionId, worktableId)
   if (pending) {
-    if (pending.member_id !== member.id && member.role !== "owner")
+    if (pending.member_id !== member.id && !managesTeam(member.role))
       throw new TeamAccessError()
     if (pending.agent_id)
       requireTeamAgentAdministrator(pending.agent_id, identity)
@@ -215,7 +216,7 @@ export function requireTeamPairingAdministrator(
     >("SELECT agent_id, member_id FROM wt_pairings WHERE session_id = ? AND worktable_id = ?")
     .get(sessionId, worktableId)
   if (!row) throw new TeamAccessError("This connection is no longer available")
-  if (row.member_id !== member.id && member.role !== "owner")
+  if (row.member_id !== member.id && !managesTeam(member.role))
     throw new TeamAccessError()
 }
 

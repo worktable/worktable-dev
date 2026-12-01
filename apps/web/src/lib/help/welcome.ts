@@ -1,3 +1,4 @@
+import type { TeamRole } from "@worktable/types"
 /**
  * Which welcome a person gets, when it opens on its own, and how its keys
  * move through it. Kept apart from the copy, since the app shell loads it.
@@ -6,8 +7,8 @@
 /** Someone who made the Worktable, or someone joining its team. */
 export type WelcomeRole = "owner" | "joiner"
 
-export function welcomeRole(role: "owner" | "member" | undefined): WelcomeRole {
-  return role === "member" ? "joiner" : "owner"
+export function welcomeRole(role: TeamRole | undefined): WelcomeRole {
+  return (role ?? "owner") === "owner" ? "owner" : "joiner"
 }
 
 /**
@@ -18,13 +19,13 @@ export function welcomeRole(role: "owner" | "member" | undefined): WelcomeRole {
 export function welcomesOnItsOwn(options: {
   enabled: boolean
   welcomed: boolean | undefined
-  role: "owner" | "member" | undefined
+  role: TeamRole | undefined
   where: "setup" | "app"
 }): boolean {
   if (!options.enabled || options.welcomed || !options.role) return false
   return options.where === "setup"
-    ? options.role !== "member"
-    : options.role === "member"
+    ? options.role === "owner"
+    : options.role !== "owner"
 }
 
 export type WelcomeStep = "next" | "back" | "finish"

@@ -205,8 +205,8 @@ Space, people and agents alike.
 
 Every member can read and edit a new Space. To limit one, choose
 **Manage Access** from the Space's menu and pick **Only selected people and
-agents**. Owners can open every Space. Your agents follow your access, and team
-agents need their own. A Space's threads follow its access.
+agents**. Owners and admins can open every Space. Your agents follow your
+access, and team agents need their own. A Space's threads follow its access.
 
 When you turn on Teams on your own Worktable, your existing Spaces stay limited
 until you share them.

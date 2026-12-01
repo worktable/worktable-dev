@@ -22,7 +22,11 @@ import {
   writeWorkspaceManifest,
   type WorkspaceManifest,
 } from "../workspace.ts"
-import { canManageUserSettings, canOperateHost } from "../auth.ts"
+import {
+  canHoldWorktable,
+  canManageUserSettings,
+  canOperateHost,
+} from "../auth.ts"
 import { memberAccess, spaceAccessKey } from "../team-access.ts"
 import { hasScope } from "../token-store.ts"
 import {
@@ -274,8 +278,9 @@ function transferView(job: WorkspaceTransferJob) {
   }
 }
 
-function transferOwner(c: Context): Response | null {
-  return canManageUserSettings(c) &&
+/** Replacing or clearing everything takes an owner, not an admin. */
+function transferOwner(c: Context, replaces = false): Response | null {
+  return (replaces ? canHoldWorktable(c) : canManageUserSettings(c)) &&
     c.get("identity")?.principal.type === "human" &&
     // A bare loopback request inherits the implicit owner identity. Browser
     // requests using that identity must be same-origin on every transfer
@@ -469,7 +474,7 @@ async function readWorkspaceImportChunk(
 
 function clearOwner(c: Context): Response | null {
   return (
-    transferOwner(c) ??
+    transferOwner(c, true) ??
     (isHosted()
       ? c.json(
           { error: "Workspace clear is unavailable on this deployment" },
@@ -650,7 +655,7 @@ workspaceRouter.get("/transfers/exports/:id/download", async (c) => {
 })
 
 workspaceRouter.post("/transfers/imports", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     const body = (await c.req.json()) as {
@@ -691,7 +696,7 @@ workspaceRouter.post("/transfers/imports", async (c) => {
 })
 
 workspaceRouter.get("/transfers/imports/current", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     const job = await getCurrentWorkspaceImportJob()
@@ -709,7 +714,7 @@ workspaceRouter.get("/transfers/imports/current", async (c) => {
 })
 
 workspaceRouter.put("/transfers/imports/:id/content", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
@@ -747,7 +752,7 @@ workspaceRouter.put("/transfers/imports/:id/content", async (c) => {
 })
 
 workspaceRouter.get("/transfers/imports/:id", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     return c.json(transferView(await getWorkspaceImportJob(c.req.param("id"))))
@@ -757,7 +762,7 @@ workspaceRouter.get("/transfers/imports/:id", async (c) => {
 })
 
 workspaceRouter.post("/transfers/imports/:id/prepare", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     const job = await prepareWorkspaceImportJob(c.req.param("id"))
@@ -768,7 +773,7 @@ workspaceRouter.post("/transfers/imports/:id/prepare", async (c) => {
 })
 
 workspaceRouter.post("/transfers/imports/:id/replace", async (c) => {
-  const forbidden = transferOwner(c)
+  const forbidden = transferOwner(c, true)
   if (forbidden) return forbidden
   try {
     const body = (await c.req.json().catch(() => null)) as {

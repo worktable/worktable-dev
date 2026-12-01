@@ -1116,7 +1116,8 @@ export const TeamDirectorySnapshot = z
             subject: z.string().min(1).max(128),
             memberId: z.string().min(1).max(128),
             actorId: z.string().min(1).max(128),
-            role: z.enum(["owner", "member"]),
+            /** `admin` only when the reader's credential asks (`admins: true`). */
+            role: z.enum(["owner", "admin", "member"]),
           })
           .strict()
       )

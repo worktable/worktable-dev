@@ -1,5 +1,6 @@
 import { admitWorkspaceRequest } from "./workspace-request-lifecycle.ts"
 import { createHash } from "node:crypto"
+import type { TeamRole } from "@worktable/types"
 import { base64url, jwtVerify } from "jose"
 import { AssertionKeyring, ENV } from "@worktable/hosted-contract"
 import { gatewayAdmits, isHosted } from "./hosted.ts"
@@ -107,13 +108,17 @@ export async function serveTeamDirectory(request: Request): Promise<Response> {
       if (previousName !== name) write("directory_name", name)
       if (previousMark !== markKey) write("directory_mark", markKey)
     })()
+    // A reader that knows admins asks for them; an older one would refuse
+    // the whole directory, so it sees them as members, which keeps billing
+    // and deleting the Worktable with the owners there too.
+    const admins = payload["admins"] === true
     const members = db
       .query<
         {
           subject: string
           memberId: string
           actorId: string
-          role: "owner" | "member"
+          role: TeamRole
         },
         [string, string]
       >(
@@ -121,11 +126,16 @@ export async function serveTeamDirectory(request: Request): Promise<Response> {
       SELECT i.subject, e.id AS memberId, e.actor_id AS actorId, m.role
       FROM wt_identity_bindings i JOIN wt_enrollments e ON e.user_id = i.user_id AND e.worktable_id = i.worktable_id
       JOIN member m ON m.id = e.id
-      WHERE i.worktable_id = ? AND i.issuer = ? AND e.active = 1 AND m.role IN ('owner', 'member')
+      WHERE i.worktable_id = ? AND i.issuer = ? AND e.active = 1 AND m.role IN ('owner', 'admin', 'member')
       ORDER BY i.subject
     `
       )
       .all(worktable.id, process.env[ENV.AUTH_SERVER_URL]!)
+      .map((member) =>
+        member.role === "admin" && !admins
+          ? { ...member, role: "member" as const }
+          : member
+      )
     return Response.json(
       {
         workspaceId: cloudId,

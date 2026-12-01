@@ -204,7 +204,7 @@ const SCOPE_EXPORTS = {
   checks: [
     "canAccessSpace", "assertSpaceAccess", "canAccessWorktableThreads", "assertWorktableThreadAccess", "readableSpaceIds",
     "canCreateTeamSpace", "teamMemberForIdentity", "teamAgentForIdentity", "teamAgentForParticipantKey", "assertCurrentTeamIdentity", "requireTeamHuman",
-    "requireTeamOwner", "teamAgentHasSpaceAccess", "agentWorktableThreadAccess", "resolveTeamAgentCredential", "currentRequestIdentity",
+    "requireTeamOwner", "requireTeamManager", "teamAgentHasSpaceAccess", "agentWorktableThreadAccess", "resolveTeamAgentCredential", "currentRequestIdentity",
   ],
   // Acts for an identity, or takes one on; must refuse inside the scope.
   actions: [
@@ -262,6 +262,7 @@ function checkProbes(identities: Record<string, TokenIdentity | undefined>, agen
       [`assertCurrentTeamIdentity ${as}`, () => (p.assertCurrentTeamIdentity(who), true)],
       [`requireTeamHuman ${as}`, () => p.requireTeamHuman(who)],
       [`requireTeamOwner ${as}`, () => p.requireTeamOwner(who)],
+      [`requireTeamManager ${as}`, () => p.requireTeamManager(who)],
       [`resolveTeamAgentCredential ${as}`, () => p.resolveTeamAgentCredential(who)],
     );
   }

@@ -52,7 +52,6 @@ import {
   SelectValue,
 } from "@worktable/ui/components/select"
 import { managesTeam, type TeamAgent, type TeamMember } from "@worktable/types"
-import { ROLE_LABELS } from "@/lib/team-roles"
 
 const TeamAgentConnectPanel = lazy(() =>
   import("./agents").then((module) => ({
@@ -162,10 +161,10 @@ function EnableTeams() {
  */
 const SHOW_TEAM_AGENTS = false
 
-const ROLES: Array<{ value: TeamMember["role"]; detail: string }> = [
-  { value: "owner", detail: "Manages the plan, people and every Space" },
-  { value: "admin", detail: "Manages people, agents and every Space" },
-  { value: "member", detail: "Works in the Spaces shared with them" },
+const ROLES: Array<{ value: TeamMember["role"]; label: string; detail: string }> = [
+  { value: "owner", label: "Owner", detail: "Manages the plan, people and every Space" },
+  { value: "admin", label: "Admin", detail: "Manages people, agents and every Space" },
+  { value: "member", label: "Member", detail: "Works in the Spaces shared with them" },
 ]
 
 function TeamMembers({
@@ -354,7 +353,8 @@ function TeamMembers({
             <ul className="-mx-1 flex flex-col">
               {members.data?.map((member) => {
                 const self = member.id === selfId
-                const label = ROLE_LABELS[member.role]
+                const label =
+                  ROLES.find((option) => option.value === member.role)?.label ?? "Member"
                 const manages =
                   manager && !self && (owner || member.role !== "owner")
                 // Operators grant and withdraw operating whatever their role.
@@ -407,9 +407,7 @@ function TeamMembers({
                                 className="items-start py-2"
                               >
                                 <span className="flex flex-col gap-0.5">
-                                  <span className="text-sm text-foreground">
-                                    {ROLE_LABELS[option.value]}
-                                  </span>
+                                  <span className="text-sm text-foreground">{option.label}</span>
                                   <span className="text-xs text-muted-foreground">{option.detail}</span>
                                 </span>
                               </DropdownMenuRadioItem>

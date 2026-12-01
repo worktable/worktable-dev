@@ -22,7 +22,6 @@ import { queryKeys, useWorkspace } from "@/lib/queries"
 import { runtimePath } from "@/lib/runtime-path"
 import { openSettings } from "@/lib/settings-open"
 import { profileStorageKey, signOutLocalTeam } from "@/lib/team-context"
-import { ROLE_LABELS } from "@/lib/team-roles"
 
 type SignOut = NonNullable<NonNullable<WorkspaceInfo["person"]>["signOut"]>
 
@@ -71,7 +70,8 @@ export function ProfileMenu() {
   const person = workspace?.person
   if (!person) return <div className="min-w-0 flex-1" />
 
-  const role = ROLE_LABELS[person.role]
+  const role =
+    person.role === "owner" ? "Owner" : person.role === "admin" ? "Admin" : "Member"
   const desktop = document.documentElement.hasAttribute("data-worktable-desktop")
   // Desktop keeps Cloud sign-out in its own menu, where it ends Desktop's
   // session too; the page cannot.

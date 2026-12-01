@@ -354,6 +354,16 @@ jobs:
           node-version: 24.22.3
       - name: Require every selected job
         run: bun scripts/testing/source-verification.ts
+      # After two nights in a row in which the speed nightly measured
+      # nothing, only changes to the speed harness merge
+      # (scripts/perf/nightly-check.ts).
+      - name: Speed nightly
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: bun scripts/perf/nightly-check.ts
       - name: Download selected lane evidence
         if: always() && needs.plan.outputs.required == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

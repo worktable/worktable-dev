@@ -2149,3 +2149,18 @@ export function withNotices(schema: z.ZodType): z.ZodType {
   // Extending drops the description; the result keeps the one it had.
   return schema.description ? extended.describe(schema.description) : extended
 }
+
+/** The Worktable a result came from, as the preview surface names it. */
+export const WorktableLabelSchema = z
+  .object({
+    handle: z.string().describe("Name a Space in this Worktable as spaceId@handle."),
+    name: z.string(),
+  })
+  .describe("The Worktable this result came from.")
+
+/** A result that names its Worktable (preview surface). */
+export function withWorktable(schema: z.ZodType): z.ZodType {
+  if (!(schema instanceof z.ZodObject)) return schema
+  const extended = schema.extend({ worktable: WorktableLabelSchema.optional() })
+  return schema.description ? extended.describe(schema.description) : extended
+}

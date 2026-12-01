@@ -94,6 +94,7 @@ import { libraryRouter } from "./routes/library.ts"
 import { tokensRouter } from "./routes/tokens.ts"
 import { wellKnownRouter } from "./routes/well-known.ts"
 import { mcpRouter } from "./routes/mcp.ts"
+import { routeLocateRouter } from "./routes/route-locate.ts"
 import { pairingRouter } from "./routes/pairing.ts"
 import { agentConnectionsRouter } from "./routes/agent-connections.ts"
 import { sharesRouter } from "./routes/shares.ts"
@@ -430,6 +431,9 @@ app.onError(apiErrorResponse);
 // for its own MCP feature and swallows every non-POST method on it —
 // hosted deployments point WORKTABLE_RESOURCE_URL here instead.
 app.route("/api/mcp", mcpRouter);
+// Locating ids for a router takes the credentials /api/mcp takes, so it
+// mounts beside it (routes/route-locate.ts).
+app.route("/api/route", routeLocateRouter);
 // Pairing also mounts BEFORE the /api/* identity middleware: its redeem and
 // progress routes are authenticated by the pairing code alone (the remote
 // agent machine has no cookie or bearer yet), while its owner routes mount

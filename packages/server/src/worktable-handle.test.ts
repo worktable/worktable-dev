@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { nanoid } from "nanoid"
+import { handleOfId, isWorktableHandle } from "@worktable/mcp-router"
 import { ThreadMessageIdSchema } from "@worktable/types"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import {
-  handleOfId,
   newWorktableId,
   ownSpaceId,
   worktableHandle,
@@ -30,7 +30,7 @@ describe("Worktable handles", () => {
 
   it("derives a stable 8-character handle from the Worktable's id", () => {
     const handle = worktableHandle(ensureWorkspaceManifest().id)
-    expect(handle).toMatch(/^[0-9a-hjkmnp-tv-z]{8}$/)
+    expect(isWorktableHandle(handle)).toBe(true)
     expect(worktableLabel()).toEqual({ handle, name: "Local Workspace" })
     expect(worktableHandle("ws_other")).not.toBe(handle)
   })
@@ -54,20 +54,6 @@ describe("Worktable handles", () => {
     expect(made.thr).toMatch(/^thr_[A-Za-z0-9_-]{12,}$/)
     expect(made.lease).toMatch(/^lease_[A-Za-z0-9_-]{12,}$/)
     expect(ThreadMessageIdSchema.safeParse(made.msg).success).toBe(true)
-  })
-
-  it("tells old ids apart by length, even when their random part has an underscore", () => {
-    for (const old of [
-      "thr_abcdefgh_1234567",
-      `thr_${nanoid(16)}`,
-      `msg_${nanoid(16)}`,
-      "msg_abcdefgh_123",
-      `ann_${nanoid(12)}`,
-      `lease_${"b".repeat(24)}`,
-      "doc_k7q2m9xd_0123456789abcdef",
-    ]) {
-      expect(handleOfId(old)).toBeNull()
-    }
   })
 
   it("takes a Space named with this Worktable's handle and refuses another's", () => {

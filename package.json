@@ -13,6 +13,7 @@
     "packages/hosted-contract",
     "packages/mcp",
     "packages/mcp-connect",
+    "packages/mcp-router",
     "packages/openclaw-plugin",
     "packages/public-analytics",
     "packages/server",

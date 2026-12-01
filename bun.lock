@@ -191,6 +191,16 @@
         "typescript-eslint": "^8.72.2",
       },
     },
+    "packages/mcp-router": {
+      "name": "@worktable/mcp-router",
+      "version": "0.0.1",
+      "devDependencies": {
+        "@eslint/js": "^9.39.5",
+        "eslint": "^9.39.4",
+        "typescript": "5.9.3",
+        "typescript-eslint": "^8.72.2",
+      },
+    },
     "packages/openclaw-plugin": {
       "name": "@worktable/openclaw",
       "version": "0.0.26",
@@ -234,6 +244,7 @@
         "@modelcontextprotocol/server": "2.4.0",
         "@quickdrawjs/core": "0.2.0",
         "@worktable/hosted-contract": "workspace:*",
+        "@worktable/mcp-router": "workspace:*",
         "@worktable/types": "workspace:*",
         "@worktable/ui": "workspace:*",
         "better-auth": "1.7.25",
@@ -1545,6 +1556,8 @@
     "@worktable/mcp": ["@worktable/mcp@workspace:packages/mcp"],
 
     "@worktable/mcp-connect": ["@worktable/mcp-connect@workspace:packages/mcp-connect"],
+
+    "@worktable/mcp-router": ["@worktable/mcp-router@workspace:packages/mcp-router"],
 
     "@worktable/openclaw": ["@worktable/openclaw@workspace:packages/openclaw-plugin"],
 

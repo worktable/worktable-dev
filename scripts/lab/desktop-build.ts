@@ -48,6 +48,7 @@ export const DESKTOP_BUNDLE_INPUTS = [
   "packages/config-typescript",
   "packages/hosted-contract/LICENSE",
   "packages/mcp-connect",
+  "packages/mcp-router",
   "packages/server",
   "packages/types",
   "packages/ui",

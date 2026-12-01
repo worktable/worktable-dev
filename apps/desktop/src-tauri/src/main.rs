@@ -7888,7 +7888,7 @@ static TRAFFIC_LIGHTS_INSET: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 
 /// Gap between the last traffic light and the Worktable menu beside it.
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS_MENU_GAP: f64 = 8.0;
+const TRAFFIC_LIGHTS_MENU_GAP: f64 = 12.0;
 
 /// The traffic lights' room as CSS, falling back to the room they take on
 /// macOS versions that space them 20 points apart.

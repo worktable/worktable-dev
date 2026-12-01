@@ -175,3 +175,61 @@ test("clipped sidebar names reveal their full text and stop showing a tooltip wh
   await expect(page).toHaveURL(new URL(`/spaces/${spaceId}/documents/research`, harness.webUrl).href)
   await expect(tooltip).not.toBeVisible()
 })
+
+test("the temporary Doc's archive date stays visible at the top of the sidebar", async ({
+  page,
+}) => {
+  const spaceId = "archive-tooltip"
+  const endpoint = `${harness.apiUrl}/api/spaces/${spaceId}`
+  expect(
+    (
+      await page.request.post(`${harness.apiUrl}/api/spaces`, {
+        data: { id: spaceId, name: "Archive tooltip" },
+      })
+    ).ok()
+  ).toBe(true)
+  for (let i = 1; i <= 5; i++) {
+    expect(
+      (
+        await page.request.post(`${endpoint}/docs`, {
+          data: { title: `Note ${i}`, content: [] },
+        })
+      ).ok()
+    ).toBe(true)
+  }
+  expect(
+    (
+      await page.request.post(`${endpoint}/docs`, {
+        data: {
+          title: "A Temporary Doc",
+          content: [],
+          lifetime: "temporary",
+          archiveOn: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        },
+      })
+    ).ok()
+  ).toBe(true)
+
+  await page.setViewportSize({ width: 1280, height: 360 })
+  await page.goto(`${harness.webUrl}/spaces/${spaceId}`)
+  const sidebar = page.locator("[data-worktable-sidebar-root]")
+  const clock = sidebar
+    .locator("[data-tree-row]", {
+      has: page.getByRole("link", { name: "A Temporary Doc", exact: true }),
+    })
+    .getByLabel(/^Archives /)
+  await expect(clock).toBeVisible({ timeout: 30_000 })
+  // Leave the clock fully inside the viewport but too close to the top for
+  // an inline tooltip above it to fit.
+  await clock.evaluate((element) => {
+    const viewport = element.closest<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]'
+    )!
+    viewport.scrollTop +=
+      element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 8
+  })
+  await clock.hover()
+  const tooltip = page.getByRole("tooltip", { name: /^Archives / })
+  await expect(tooltip).toHaveText((await clock.getAttribute("aria-label"))!)
+  await expect(tooltip).toBeInViewport({ ratio: 1 })
+})

@@ -1,4 +1,9 @@
 import { Clock3 } from "lucide-react"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@worktable/ui/components/tooltip"
 import { formatArchiveDate } from "@/lib/lifetime"
 
 /** Within this long of its date, a temporary doc's clock turns amber. */
@@ -23,19 +28,23 @@ export function TemporaryMark({
   const soon = archivesSoon(archiveOn)
   const label = archiveOn ? `Archives ${formatArchiveDate(archiveOn)}` : "Temporary"
   return (
-    <span
-      className={`group/clock relative flex size-6 shrink-0 items-center justify-center ${className}`}
-    >
-      <Clock3
-        aria-label={label}
-        className={`size-3.5 ${soon ? "text-warning" : "text-sidebar-foreground/30"}`}
-      />
-      <span
-        role="tooltip"
-        className="pointer-events-none invisible absolute right-0 bottom-full z-20 mb-1 translate-y-1 rounded-md bg-foreground px-2 py-1 text-xs leading-4 whitespace-nowrap text-background opacity-0 transition-[opacity,translate,visibility] duration-150 ease-out group-hover/clock:visible group-hover/clock:translate-y-0 group-hover/clock:opacity-100"
+    <Tooltip disableHoverablePopup>
+      <TooltipTrigger
+        delay={0}
+        render={
+          <span
+            className={`flex size-6 shrink-0 items-center justify-center ${className}`}
+          />
+        }
       >
+        <Clock3
+          aria-label={label}
+          className={`size-3.5 ${soon ? "text-warning" : "text-sidebar-foreground/30"}`}
+        />
+      </TooltipTrigger>
+      <TooltipContent role="tooltip" align="end">
         {label}
-      </span>
-    </span>
+      </TooltipContent>
+    </Tooltip>
   )
 }

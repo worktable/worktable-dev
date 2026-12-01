@@ -7421,7 +7421,7 @@ fn create_workspace_webview(
       } else {
       window.addEventListener('DOMContentLoaded', () => {
         const titlebarHeight = '48px';
-        const trafficLightsInset = '80px';
+        const trafficLightsInset = '__TRAFFIC_LIGHTS_INSET__';
         document.documentElement.dataset.worktableDesktop = '';
         const chromeStyle = document.createElement('style');
         chromeStyle.dataset.worktableDesktopChrome = '';
@@ -7429,6 +7429,9 @@ fn create_workspace_webview(
           html[data-worktable-desktop] {
             --worktable-desktop-titlebar-height: ${titlebarHeight};
             --worktable-desktop-traffic-lights-inset: ${trafficLightsInset};
+          }
+          html[data-worktable-desktop][data-worktable-desktop-full-screen] {
+            --worktable-desktop-traffic-lights-inset: 0.5rem;
           }
           html[data-worktable-desktop] [data-worktable-sidebar-root],
           html[data-worktable-desktop] .desktop-sidebar-surface > .glass > [style*="safe-area-inset-top"] {
@@ -7512,7 +7515,8 @@ fn create_workspace_webview(
         .replace(
             "__BOUNDARY_REPORT_MS__",
             &WORKSPACE_BOUNDARY_REPORT_MS.to_string(),
-        );
+        )
+        .replace("__TRAFFIC_LIGHTS_INSET__", &traffic_lights_inset_css());
     let workspace_builder =
         WebviewBuilder::new(WORKSPACE_WEBVIEW_LABEL, WebviewUrl::External(initial_url))
             .initialization_script(&probe_script)
@@ -7554,6 +7558,13 @@ fn create_workspace_webview(
                 eprintln!("[Worktable Desktop] workspace page {stage}");
                 if payload.event() != PageLoadEvent::Finished {
                     return;
+                }
+                // A page that loads while the window is in full screen starts
+                // without room for the hidden traffic lights.
+                if let Some(window) = page_load_app.get_window(WINDOW_LABEL) {
+                    if window.is_fullscreen().unwrap_or(false) {
+                        show_workspace_full_screen(&page_load_app, true);
+                    }
                 }
                 let should_probe = page_load_app
                     .state::<DesktopHostState>()
@@ -7870,6 +7881,24 @@ impl TrafficLights {
     }
 }
 
+/// Room the workspace header leaves for the traffic lights, in points: from
+/// the window's left edge to just past the last button, plus the gap before
+/// the Worktable menu. Zero until the buttons are first placed.
+static TRAFFIC_LIGHTS_INSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Gap between the last traffic light and the Worktable menu beside it.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS_MENU_GAP: f64 = 8.0;
+
+/// The traffic lights' room as CSS, falling back to the room they take on
+/// macOS versions that space them 20 points apart.
+fn traffic_lights_inset_css() -> String {
+    match f64::from_bits(TRAFFIC_LIGHTS_INSET.load(Ordering::Relaxed)) {
+        inset if inset > 0.0 => format!("{inset}px"),
+        _ => "80px".to_string(),
+    }
+}
+
 #[cfg(target_os = "macos")]
 thread_local! {
     /// AppKit's own layout of the buttons, read before they are first moved:
@@ -7916,6 +7945,13 @@ fn place_traffic_lights(window: &tauri::Window) {
             let spacing = minimize.frame().origin.x - close_frame.origin.x;
             // Before AppKit has laid the buttons out they share one place.
             let native = (spacing > 0.0).then_some((close_frame.origin.y, spacing));
+            if native.is_some() {
+                let inset = TRAFFIC_LIGHTS_LEFT
+                    + 2.0 * spacing
+                    + close_frame.size.width
+                    + TRAFFIC_LIGHTS_MENU_GAP;
+                TRAFFIC_LIGHTS_INSET.store(inset.to_bits(), Ordering::Relaxed);
+            }
             cell.set(native);
             native
         })
@@ -8010,13 +8046,19 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
 }
 
 /// Keeps the traffic lights centred in the workspace header for the life of
-/// the window. Besides the frame observers, the end of a live resize and
-/// leaving full screen place the buttons again, and watch the title bar's
-/// views anew in case AppKit replaced them.
+/// the window. Besides the frame observers, each step of a resize, its end
+/// and leaving full screen place the buttons again: during a live resize
+/// AppKit can move the full-screen button once more without a frame
+/// notification. The end of a resize and leaving full screen also watch the
+/// title bar's views anew in case AppKit replaced them. Entering and leaving
+/// full screen tell the workspace page, which no longer leaves room for the
+/// buttons while they are hidden.
 #[cfg(target_os = "macos")]
 fn keep_traffic_lights_placed(window: &tauri::Window) {
     use objc2_app_kit::{
         NSWindowDidEndLiveResizeNotification, NSWindowDidExitFullScreenNotification,
+        NSWindowDidResizeNotification, NSWindowWillEnterFullScreenNotification,
+        NSWindowWillExitFullScreenNotification,
     };
 
     let Some(lights) = TrafficLights::of(window) else {
@@ -8025,18 +8067,41 @@ fn keep_traffic_lights_placed(window: &tauri::Window) {
     place_traffic_lights(window);
     observe_traffic_light_frames(window);
     // SAFETY: AppKit's notification names are immutable constants.
-    let names = unsafe {
-        [
+    let (resized, resize_ended, full_screen_ended, entering, leaving) = unsafe {
+        (
+            NSWindowDidResizeNotification,
             NSWindowDidEndLiveResizeNotification,
             NSWindowDidExitFullScreenNotification,
-        ]
+            NSWindowWillEnterFullScreenNotification,
+            NSWindowWillExitFullScreenNotification,
+        )
     };
-    for name in names {
+    let placing = window.clone();
+    observe_notification(resized, &lights.window, move || {
+        place_traffic_lights(&placing);
+    });
+    for name in [resize_ended, full_screen_ended] {
         let window = window.clone();
         observe_notification(name, &lights.window, move || {
             place_traffic_lights(&window);
             observe_traffic_light_frames(&window);
         });
+    }
+    for (name, full_screen) in [(entering, true), (leaving, false)] {
+        let app = window.app_handle().clone();
+        observe_notification(name, &lights.window, move || {
+            show_workspace_full_screen(&app, full_screen);
+        });
+    }
+}
+
+/// Marks the workspace page as full screen or not. Its title bar row then
+/// drops, or keeps, the room it leaves for the traffic lights.
+fn show_workspace_full_screen<R: Runtime>(app: &AppHandle<R>, full_screen: bool) {
+    if let Some(workspace) = app.get_webview(WORKSPACE_WEBVIEW_LABEL) {
+        let _ = workspace.eval(format!(
+            "document.documentElement.toggleAttribute('data-worktable-desktop-full-screen', {full_screen})"
+        ));
     }
 }
 

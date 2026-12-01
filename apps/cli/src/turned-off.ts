@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { claudeCodeSettingsPath, codexPath } from "@worktable/mcp-connect"
 import type { McpClientId, WorktableConfig } from "./config.ts"
+import { withFileLock } from "./file-lock.ts"
 
 // What setup turned off in each agent, kept once for everyone using this
 // machine account rather than in each Worktable's own config. Two Worktables
@@ -61,36 +62,8 @@ function read(): TurnedOff {
   return record
 }
 
-/** Hold the record while one process reads and rewrites it. */
-function locked<T>(run: () => T): T {
-  const lock = `${turnedOffPath()}.lock`
-  mkdirSync(dirname(lock), { recursive: true, mode: 0o700 })
-  const deadline = Date.now() + 5_000
-  for (;;) {
-    try {
-      mkdirSync(lock, { mode: 0o700 })
-      break
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
-      try {
-        // Held for milliseconds; an old one was left by a process that stopped.
-        if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { recursive: true, force: true })
-      } catch {
-        // Released meanwhile.
-      }
-      if (Date.now() > deadline) throw new Error(`Another Worktable is updating ${turnedOffPath()}.`)
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
-    }
-  }
-  try {
-    return run()
-  } finally {
-    rmSync(lock, { recursive: true, force: true })
-  }
-}
-
 function update(change: (record: TurnedOff) => void): void {
-  locked(() => {
+  withFileLock(turnedOffPath(), () => {
     const record = read()
     change(record)
     const path = turnedOffPath()

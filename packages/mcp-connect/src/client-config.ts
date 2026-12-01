@@ -107,6 +107,15 @@ function sameEndpoint(left: string | undefined, right: string): boolean {
   return left !== undefined && normal(left) === normal(right);
 }
 
+/**
+ * The Worktable an address reaches: an agent's own Cloud address,
+ * `…/w/<worktable>/i/<install>`, is that Worktable's, so a new install
+ * replaces the entry its Worktable already has instead of adding another.
+ */
+function worktableAddress(url: string | undefined): string | undefined {
+  return url?.replace(/\/i\/[A-Za-z0-9_-]+\/*$/, "");
+}
+
 /** One server entry in a client's config. */
 export interface ClientEntry {
   name: string;
@@ -1462,13 +1471,17 @@ export function worktableEntries(id: ConnectorInstallableMcpClientId): ClientEnt
 
 /**
  * The entry a Worktable takes in this client: the one already calling its
- * address, else `worktable` while that is free, else one named after it that
+ * address (an install's or the Worktable's own), else `worktable` while that is free, else one named after it that
  * nothing else uses. It never takes another Worktable's.
  */
 export function entryFor(id: ConnectorInstallableMcpClientId, target: ConnectTarget): string {
   const entries = clientEntries(id);
   const own = entries
-    .filter((entry) => isWorktableEntry(entry.name) && sameEndpoint(entry.url, target.endpoint))
+    .filter(
+      (entry) =>
+        isWorktableEntry(entry.name) &&
+        sameEndpoint(worktableAddress(entry.url), worktableAddress(target.endpoint)!)
+    )
     .sort((left, right) => Number(right.name === DEFAULT_ENTRY) - Number(left.name === DEFAULT_ENTRY))[0];
   if (own) return own.name;
   const taken = new Set(entries.map((entry) => entry.name));

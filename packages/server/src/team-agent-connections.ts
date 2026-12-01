@@ -129,29 +129,26 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         ...new Set(credentials.flatMap((token) => token.scopes)),
       ]
       const scopes: string[] = teamScopeCeiling(row.scope_ceiling) ?? rawScopes
-      // A sign-in's signed client id says which app it is; a token's label does.
+      // A sign-in's signed client id says which app it is; a token's label
+      // does, and so does the app chosen for an agent's own address, since
+      // Codex shares its signed client with ChatGPT Desktop.
       const target = {
         kind: "mcp-client" as const,
         clientId:
+          (row.install_id ? clientIdForAgentLabel(row.platform) : null) ??
           (resource && signIn
             ? clientIdForSignInPrincipal(resource.credential_key)
-            : null) ?? clientIdForAgentLabel(row.platform),
+            : null) ??
+          clientIdForAgentLabel(row.platform),
       }
       return {
         id: row.id,
         displayName: row.name,
-        // An agent added for its own address is the app its member chose,
-        // whichever app its client id shares (Codex with ChatGPT Desktop).
-        platform:
-          row.install_id && isAgentPlatformId(row.platform)
-            ? row.platform
-            : agentConnectionPlatform({
-                platform: isAgentPlatformId(row.platform)
-                  ? row.platform
-                  : "other",
-                target,
-                displayName: row.name,
-              }),
+        platform: agentConnectionPlatform({
+          platform: isAgentPlatformId(row.platform) ? row.platform : "other",
+          target,
+          displayName: row.name,
+        }),
         icon: row.icon,
         ownership: row.ownership,
         memberId: row.member_id,

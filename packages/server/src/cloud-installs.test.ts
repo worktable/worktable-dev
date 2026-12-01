@@ -35,6 +35,7 @@ import { resetAuthServerJwtState } from "./oauth-jwt.ts"
 import { verifyBearer } from "./auth.ts"
 import { createCloudInstall, installAddressesOffered } from "./cloud-installs.ts"
 import type { TokenIdentity } from "./token-store.ts"
+import { agentConnectionPlatform } from "@worktable/types"
 
 // Coding agents on Worktable Cloud at their own install addresses, with
 // tokens signed by a real RS256 key that a local authorization server
@@ -236,7 +237,11 @@ test("each install of a coding agent is its own member, named for its tool and m
   expect(new Set(ids).size).toBe(3)
   expect(
     (await agents())
-      .map((agent) => `${agent.displayName}/${agent.platform}/${agent.machine}`)
+      // As the web app classifies them, from what the list reports.
+      .map(
+        (agent) =>
+          `${agent.displayName}/${agentConnectionPlatform(agent)}/${agent.machine}`
+      )
       .sort()
   ).toEqual([
     "Claude Code/claude-code/laptop",

@@ -342,9 +342,12 @@ describe("connector transaction model", () => {
         { ...host.dependencies, signInClient: async () => "no-terminal" }
       )
     ).toBe(0)
-    expect(readFileSync(configPath, "utf8")).toContain(
-      'url = "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop"\nhttp_headers = { X-Worktable-Machine = "test-agent" }\n'
+    // It takes the place of this Worktable's entry rather than adding one.
+    const installed = readFileSync(configPath, "utf8")
+    expect(installed).toContain(
+      '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop"\nhttp_headers = { X-Worktable-Machine = "test-agent" }\n'
     )
+    expect(installed).not.toContain("api/mcp/w/team_one\"")
   })
 
   it("writes a real client config and retries only idempotent completion", async () => {

@@ -42,6 +42,7 @@ infrastructure and personal context out of release notes.
 
 ### Changed
 
+- **Wider sidebar:** The sidebar starts at 320 pixels instead of 288, so a Worktable's name fits beside the window buttons on a Mac. A width you've set stays; double-click the sidebar's edge to return to the default.
 - **Pending, one row per thread:** A thread that asks you more than once shows once in Pending, and replying in the thread clears it. Before, every message was a row of its own, and a row stayed until you used **Respond** on that exact message. An agent waiting on your answer now gets the reply you typed.
 - **Sidebar in large Spaces:** A Space and each of its folders show their newest few rows, with **See All** to list the whole folder beside the page, where its folders unfold in place. Temporary docs stay in their folders with a clock that shows when they archive, and images a Doc shows are no longer rows of their own. **Records** is one row that opens the collection you had open last; switch collections from its name above the table. A Space's archived docs show when you choose **Show Archived** in its menu. A folder's menu in the path at the top lists its newest docs first.
 - **Sidebar follows what you open:** Opening a doc from search, Home or a link opens its Space and folders in the sidebar and brings its row into view. Clicking around the sidebar itself leaves it where it is.
@@ -92,6 +93,7 @@ infrastructure and personal context out of release notes.
 - **Tables in Docs:** A wide table in a Doc keeps its block controls beside it as it grows.
 - **Taken names:** Moving or renaming onto a name an archived Doc holds says that an archived Doc has it.
 - **Records nobody changed:** Saving a Record with the values it already has no longer marks it as updated, moves it up the list or adds a line to Activity.
+- **Desktop title bar:** On a Mac, your Worktable's name sits in the title bar beside the close, minimize and full-screen buttons, as in other Mac apps, so the sidebar starts a row higher. The buttons stay lined up with the name while you resize the window or leave full screen. Before, they jumped to the window's corner.
 
 ## [0.1.52] - 2026-11-19
 

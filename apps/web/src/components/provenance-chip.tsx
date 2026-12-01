@@ -22,7 +22,14 @@ function chipLabel(ws: WorkspaceInfo): string {
  * DESIGN_SYSTEM: bronze = status (not a clickable-primary); the popover is opaque
  * (`bg-popover`, no backdrop-filter).
  */
-export function ProvenanceChip() {
+export function ProvenanceChip({
+  compact = false,
+}: {
+  /** Shows only the dot, for a row with no room for the label, which the
+   * popover and the accessible name still give. The row must be positioned:
+   * the popover spans it. */
+  compact?: boolean
+}) {
   const { data: ws } = useWorkspace()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -72,7 +79,8 @@ export function ProvenanceChip() {
   return (
     <div
       ref={ref}
-      className="relative shrink-0"
+      // Compact, the popover anchors to the row the chip sits in instead.
+      className={compact ? "shrink-0" : "relative shrink-0"}
       onMouseEnter={cancelClose}
       onMouseLeave={scheduleClose}
     >
@@ -89,17 +97,20 @@ export function ProvenanceChip() {
           cancelClose()
           setOpen(true)
         }}
-        className="flex items-center gap-1.5 rounded-full border border-accent-bronze bg-surface-tint px-2 py-0.5 text-xs font-medium text-accent-bronze-ink"
+        className={`flex items-center gap-1.5 rounded-full border border-accent-bronze bg-surface-tint text-xs font-medium text-accent-bronze-ink ${compact ? "size-5 justify-center" : "px-2 py-0.5"}`}
         aria-label={`Workspace provenance: ${label}`}
       >
         <span className="size-1.5 rounded-full bg-accent-bronze" aria-hidden />
-        {label}
+        {!compact && label}
       </button>
       {open && (
         <div
           role="status"
           onMouseEnter={cancelClose}
-          className="overlay-floating absolute top-full left-0 z-50 mt-1.5 w-64 rounded-md bg-popover p-3 text-xs text-popover-foreground"
+          // The sidebar clips what overflows it. Compact, the popover spans
+          // the chip's row, which is the sidebar's width, so it fits wherever
+          // the dot sits.
+          className={`overlay-floating absolute top-full z-50 mt-1.5 rounded-md bg-popover p-3 text-xs text-popover-foreground ${compact ? "inset-x-2" : "left-0 w-64"}`}
         >
           <div className="font-semibold">
             {label}

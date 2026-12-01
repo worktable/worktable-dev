@@ -7,7 +7,6 @@ import {
   type AgentConnection,
   type AutoReply,
 } from "@worktable/types"
-import { Checkbox } from "@worktable/ui/components/checkbox"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import { getSpaces } from "@/lib/api"
 import { Button } from "@worktable/ui/components/button"
@@ -26,6 +25,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import { saveAgentChanges } from "@/lib/agent-connections-api"
 import { threadQueryKeys } from "@/lib/threads-queries"
 import { AgentAvatar } from "./agent-avatar"
+import { AgentSpaces } from "./agent-spaces"
 import { AgentFields } from "./agent-fields"
 import { AutoReplySetting } from "./auto-reply"
 import { useConnectionApp, worksElsewhere } from "@/lib/app-choices"
@@ -55,10 +55,15 @@ export function AgentEditDialog({
 }) {
   const { isMobile } = useResponsiveDialog()
   const queryClient = useQueryClient()
+  // A Team member's own agent narrows their access; without Teams, the owner
+  // limits any agent the list says can be limited, Link apps included.
+  const spaceScoped =
+    connection?.ownership === "personal" ||
+    (connection?.ownership === undefined && connection?.spaceIds !== undefined)
   const spaces = useQuery({
     queryKey: ["spaces"],
     queryFn: getSpaces,
-    enabled: connection?.ownership === "personal",
+    enabled: spaceScoped,
   })
   const [spaceIds, setSpaceIds] = useState<string[] | null>(null)
   const [name, setName] = useState("")
@@ -90,7 +95,7 @@ export function AgentEditDialog({
         name,
         icon,
         access,
-        ...(connection.ownership === "personal" ? { spaceIds } : {}),
+        ...(spaceScoped ? { spaceIds } : {}),
       })
     },
     onSuccess: () => {
@@ -110,6 +115,10 @@ export function AgentEditDialog({
   const editable =
     connection.authKind === "local-token" ||
     (connection.authKind === "oauth" && connection.access != null)
+  const team = connection.ownership !== undefined
+  // Spaces save here wherever the list offers them; a Team agent's with its other fields.
+  const spacesEditable = spaceScoped && (!team || editable)
+  const saves = editable || spacesEditable
   const platformId = agentConnectionPlatform(connection)
   const platform = AGENT_PLATFORMS[platformId]
   const trimmed = name.trim()
@@ -117,7 +126,7 @@ export function AgentEditDialog({
     trimmed !== connection.displayName ||
     icon !== (connection.icon ?? null) ||
     !sameAccess(access, connection.access) ||
-    (connection.ownership === "personal" &&
+    (spacesEditable &&
       JSON.stringify(spaceIds) !== JSON.stringify(connection.spaceIds ?? null))
   const canSave =
     trimmed.length > 0 && trimmed.length <= 100 && changed && !save.isPending
@@ -186,41 +195,20 @@ export function AgentEditDialog({
               autoFocus={!isMobile}
             />
           )}
-          {editable && connection.ownership === "personal" && (
-            <div className="mt-5 flex flex-col gap-3">
-              <p className="text-sm font-medium">Space access</p>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={spaceIds === null}
-                  disabled={save.isPending}
-                  onCheckedChange={(checked) =>
-                    setSpaceIds(checked ? null : [])
-                  }
-                />
-                Follow my current and future Space access
-              </label>
-              {spaceIds !== null &&
-                spaces.data?.map((space) => (
-                  <label
-                    key={space.id}
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <Checkbox
-                      checked={spaceIds.includes(space.id)}
-                      disabled={save.isPending}
-                      onCheckedChange={(checked) =>
-                        setSpaceIds((previous) =>
-                          checked
-                            ? [...(previous ?? []), space.id]
-                            : (previous ?? []).filter((id) => id !== space.id)
-                        )
-                      }
-                    />
-                    {space.name}
-                  </label>
-                ))}
+          {spacesEditable && (
+            <div className={editable ? "mt-5" : undefined}>
+              <AgentSpaces
+                spaces={spaces.data}
+                spaceIds={spaceIds}
+                onChange={setSpaceIds}
+                disabled={save.isPending}
+                title={team ? "Space access" : "Spaces"}
+                allLabel={
+                  team ? "Follow my current and future Space access" : "All Spaces"
+                }
+              />
               {spaces.isError && (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="mt-2 text-sm text-destructive">
                   Could not load Spaces.
                 </p>
               )}
@@ -248,9 +236,9 @@ export function AgentEditDialog({
             </Button>
           )}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {editable ? "Cancel" : "Close"}
+            {saves ? "Cancel" : "Close"}
           </Button>
-          {editable && (
+          {saves && (
             <Button disabled={!canSave} onClick={() => save.mutate()}>
               {save.isPending ? "Saving…" : "Save"}
             </Button>

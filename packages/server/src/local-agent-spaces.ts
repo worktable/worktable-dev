@@ -75,11 +75,17 @@ function signatureOf(path: string): string {
   }
 }
 
+/**
+ * An agent's stored Spaces: null when it has no limit (the field absent or
+ * null). A limit that is there but can't be read keeps it in no Space: a
+ * damaged value never lifts a limit.
+ */
 function spaceIdsOf(record: StoredLimit): string[] | null {
+  if (record.spaceIds === undefined || record.spaceIds === null) return null
   return Array.isArray(record.spaceIds) &&
     record.spaceIds.every((id) => typeof id === "string")
     ? (record.spaceIds as string[])
-    : null
+    : []
 }
 
 function add(map: Map<string, SpaceLimit>, key: string, ids: string[]): void {

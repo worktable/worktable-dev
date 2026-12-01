@@ -64,3 +64,38 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
     "DELETE /api/agent-connections/oauth%3Acloud",
   ])
 })
+
+it("saves a Worktable Link app's Spaces on its own record, not as a sign-in", async () => {
+  resetBrowserTeamContext()
+  const link: AgentConnection = {
+    id: "acn_link_chat",
+    authKind: "oauth",
+    displayName: "Chat app",
+    platform: "chatgpt",
+    icon: null,
+    access: null,
+    target: { kind: "mcp-client", clientId: "client_chat" },
+    mode: "on-demand",
+    participant: null,
+    machine: null,
+    scopes: ["*"],
+    connectedAt: null,
+    lastSeenAt: null,
+    permissionGroups: null,
+    spaceIds: null,
+    link: { manageUrl: "https://example.test/manage" },
+  }
+  const mutations: string[] = []
+  globalThis.fetch = (async (input, init) => {
+    const url = new URL(String(input), "http://127.0.0.1:7480")
+    mutations.push(`${init?.method ?? "GET"} ${url.pathname} ${String(init?.body ?? "")}`)
+    return Response.json({ ok: true, connection: link })
+  }) as unknown as typeof fetch
+  await saveAgentChanges(link, {
+    name: link.displayName,
+    icon: null,
+    access: null,
+    spaceIds: ["home"],
+  })
+  expect(mutations).toEqual([`PATCH /api/agent-connections/acn_link_chat {"spaceIds":["home"]}`])
+})

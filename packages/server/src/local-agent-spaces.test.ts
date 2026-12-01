@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
 import { scopesForAccess } from "@worktable/types"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -237,6 +237,25 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
     expect(canAccessSpace("home", "read", codex.identity)).toBe(false)
     expect(canAccessSpace("work", "read", codex.identity)).toBe(false)
     expect(canAccessSpace("work", "manage", ownerIdentity())).toBe(true)
+  })
+
+  it("works in no Space when its own limit is damaged", async () => {
+    const codex = await pairCodex()
+    await updateAgentConnection(codex.id, { spaceIds: ["home"] })
+    const path = join(appDir, "agent-connections.json")
+    const file = JSON.parse(await readFile(path, "utf8")) as {
+      connections: Array<{ id: string; spaceIds?: unknown }>
+    }
+    file.connections.find((connection) => connection.id === codex.id)!.spaceIds = "home"
+    await writeFile(path, JSON.stringify(file))
+    // A file written elsewhere is read again within a second.
+    setSystemTime(new Date(Date.now() + 2_000))
+    try {
+      expect(canAccessSpace("home", "read", codex.identity)).toBe(false)
+      expect(canAccessSpace("work", "read", codex.identity)).toBe(false)
+    } finally {
+      setSystemTime()
+    }
   })
 
   it("keeps its limit when it pairs again or its credential rotates", async () => {

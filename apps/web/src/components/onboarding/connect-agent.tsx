@@ -64,7 +64,6 @@ import {
   ExternalButton,
   StatusLine,
 } from "@/components/agents/setup-parts"
-import { MoveHereButton } from "@/components/agents/works-in"
 import {
   agentConnectionPlatform,
   connectAgentApp,
@@ -79,7 +78,6 @@ import {
   useAppChoices,
   useConnectionApp,
   worksElsewhere,
-  worktableLabel,
   type AppChoice,
   type AppFamily,
 } from "@/lib/app-choices"
@@ -934,21 +932,14 @@ function usesSharedAddress(way: Way): boolean {
   )
 }
 
-/**
- * Where the app will work, and how it gets there. On Cloud, an app that
- * Cloud knows says which Worktable it works in, with Move Here when that's
- * another one.
- */
+/** Where the app will work, and how it gets there. */
 function Destination({
   way,
   place,
-  known,
   sharedHere,
 }: {
   way: Way
   place: Place
-  /** Where Cloud says the app works, when it can say. */
-  known: AppChoice | undefined
   sharedHere: boolean
 }) {
   const workspace = useWorkspace()
@@ -963,19 +954,12 @@ function Destination({
         : place === "computer"
           ? "On this computer"
           : "Connects directly"
-  const elsewhere =
-    known?.worktable && !known.worktable.here ? known.worktable : null
   // Off Cloud, Link sends the app here. On Cloud, a way with this
   // Worktable's own address works here, and a plugin wherever Cloud sends it.
   const worksHere = place !== "cloud" || !usesSharedAddress(way) || sharedHere
   return (
     <p className="text-xs leading-5 text-muted-foreground">
-      {elsewhere ? (
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>Works in {worktableLabel(elsewhere)}</span>
-          {known ? <MoveHereButton app={known} /> : null}
-        </span>
-      ) : worksHere && name ? (
+      {worksHere && name ? (
         <>
           Works in <span className="text-foreground">{name}</span>
           {/* On a phone the route takes its own line, with no dot to strand. */}
@@ -1266,7 +1250,6 @@ function SetupCard({
           <Destination
             way={ways.best}
             place={place}
-            known={known}
             sharedHere={sharedHere}
           />
         </div>

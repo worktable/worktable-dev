@@ -1,24 +1,21 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import type { AgentConnection } from "@worktable/types"
-import { toast } from "@worktable/ui/components/sonner"
 import { fetchJSON, HttpError } from "./http"
 
 /** An app at Cloud's shared address, from the family Cloud recognizes. */
 export type AppFamily = "chatgpt" | "claude" | "grok"
 
-/** Where one app the person connected through Cloud works. */
+/**
+ * One app the person connected through Cloud. Cloud still sends each app to
+ * one Worktable, so whether that is this one decides which setup steps work
+ * here and whether auto-reply can start here.
+ */
 export interface AppChoice {
   clientId: string
   name: string
   family: AppFamily | null
-  /** Cloud's page that changes where this app works. */
-  changeUrl: string
   /** Null until the person has a Worktable it can work in. */
   worktable: {
-    id: string
-    name: string
-    /** The device a linked Worktable is on. */
-    device?: string
     /** Whether it is the Worktable open here. */
     here: boolean
   } | null
@@ -64,42 +61,12 @@ export function appOfFamily(
 }
 
 /** The app behind a connection, matched by its signed client id. */
-export function appForClient(
+function appForClient(
   choices: AppChoices | null | undefined,
   clientId: string | null | undefined
 ): AppChoice | undefined {
   if (!clientId) return undefined
   return choices?.apps.find((app) => app.clientId === clientId)
-}
-
-/** "Karo's Worktable" or "Control Base on clawd". */
-export function worktableLabel(worktable: NonNullable<AppChoice["worktable"]>) {
-  return worktable.device
-    ? `${worktable.name} on ${worktable.device}`
-    : worktable.name
-}
-
-/**
- * Move here: the app works in this Worktable from its next request, and no
- * longer in the one it leaves. The button asks first.
- */
-export function useMoveHere() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (app: AppChoice) =>
-      fetchJSON<AppChoices>("/api/app-choices", {
-        method: "POST",
-        body: JSON.stringify({ clientId: app.clientId }),
-      }),
-    onSuccess: async (choices, app) => {
-      // A read started before the move must not overwrite where it went.
-      await queryClient.cancelQueries({ queryKey: ["app-choices"] })
-      queryClient.setQueryData(["app-choices"], choices)
-      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
-      toast.success(`${app.name} now works here.`)
-    },
-    onError: (_error, app) => toast.error(`Couldn’t move ${app.name} here.`),
-  })
 }
 
 /** The Cloud app behind a connection, when Cloud says where it works. */

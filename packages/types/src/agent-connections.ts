@@ -373,7 +373,15 @@ export interface AgentConnection {
   memberId?: string | null
   /** null follows current and future member Space access; an array narrows it. */
   spaceIds?: string[] | null
+  /** On a Team, the name of the person whose own agent this is. */
+  ownerName?: string | null
+  /** May change its name, icon and Spaces: its owner, or for a Team agent an owner or admin. */
   canManage?: boolean
+  /**
+   * May change its access or remove it: anyone who can manage it, and on a
+   * Team any owner or admin. Absent off Teams, where `canManage` decides.
+   */
+  canManageAccess?: boolean
   canReconnect?: boolean
   id: string
   authKind: AgentConnectionAuthKind

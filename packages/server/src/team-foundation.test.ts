@@ -726,6 +726,14 @@ describe("team foundation", () => {
     expect(canAccessSpace("original", "edit", bob)).toBe(true)
     expect(canAccessSpace("original", "manage", alice)).toBe(false)
     expect(() => requireTeamHuman(alice)).toThrow()
+    // A member changes only their own agent's access, and removes only it.
+    for (const patch of [
+      { scopeCeiling: ["docs:read"] },
+      { active: false },
+    ] as const)
+      expect(() => updateTeamAgent(aliceAgent.id, patch, member)).toThrow(
+        "You cannot administer this agent"
+      )
     updateTeamAgent(bobAgent.id, { spaceIds: [] }, member)
     expect(canAccessSpace("original", "read", bob)).toBe(false)
     expect(canCreateTeamSpace(bob)).toBe(false)
@@ -1064,6 +1072,30 @@ describe("team foundation", () => {
       { name: "Admin Codex", platform: "codex", ownership: "team" },
       bob
     )
+    // Someone's own agent too, for its access and removal. Its name, icon
+    // and Spaces stay with the person whose agent it is.
+    const alicesOwn = createTeamAgent(
+      { name: "Alice Claude", platform: "claude-code", ownership: "personal" },
+      owner
+    )
+    const listed = async () =>
+      (await runWithTeamIdentity(bob, listTeamAgentConnections)).find(
+        (connection) => connection.id === alicesOwn.id
+      )
+    expect(await listed()).toMatchObject({
+      ownerName: "Alice",
+      canManage: false,
+      canManageAccess: true,
+    })
+    expect(
+      updateTeamAgent(alicesOwn.id, { scopeCeiling: ["docs:read"] }, bob)
+        .scopeCeiling
+    ).toEqual(["docs:read"])
+    expect(() =>
+      updateTeamAgent(alicesOwn.id, { name: "Bob's now" }, bob)
+    ).toThrow("You cannot administer this agent")
+    updateTeamAgent(alicesOwn.id, { active: false }, bob)
+    expect(await listed()).toBeUndefined()
 
     // Billing, clearing and replacing the Worktable stay with the owners.
     const capabilities = async (session: Headers) =>

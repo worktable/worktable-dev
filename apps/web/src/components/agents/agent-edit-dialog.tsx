@@ -3,11 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AGENT_PLATFORMS,
   agentConnectionPlatform,
-  type AgentAccess,
   type AgentConnection,
   type AutoReply,
 } from "@worktable/types"
-import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import { getSpaces } from "@/lib/api"
 import { Button } from "@worktable/ui/components/button"
 import {
@@ -30,24 +28,21 @@ import { AgentFields } from "./agent-fields"
 import { AutoReplySetting } from "./auto-reply"
 import { useConnectionApp, worksElsewhere } from "@/lib/app-choices"
 import { ExternalButton } from "./setup-parts"
-import { WorksInSetting } from "./works-in"
 import { CloudTaskSetup } from "./cloud-task-setup"
 
-/** Rename an agent, change its picture, change what it may do, or disconnect it. */
+/**
+ * An agent's name, icon, auto-reply and, for a member's own agent on a Team,
+ * the Spaces it may use. Its access and Remove sit on its row.
+ */
 export function AgentEditDialog({
   connection,
   autoReply,
   onOpenChange,
-  onDisconnect,
-  disconnecting = false,
 }: {
   connection: AgentConnection | null
   /** Its latest auto-reply, which changes while the dialog is open. */
   autoReply?: AutoReply
   onOpenChange: (open: boolean) => void
-  /** Absent when this agent can't be disconnected here. */
-  onDisconnect?: () => void
-  disconnecting?: boolean
 }) {
   const { isMobile } = useResponsiveDialog()
   const queryClient = useQueryClient()
@@ -64,10 +59,8 @@ export function AgentEditDialog({
   const [spaceIds, setSpaceIds] = useState<string[] | null>(null)
   const [name, setName] = useState("")
   const [icon, setIcon] = useState<string | null>(null)
-  const [access, setAccess] = useState<AgentAccess | null>(null)
   // The dialog shows a cloud task's setup steps in place of the agent's fields.
   const [settingUp, setSettingUp] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   // Where an app reached through Cloud works, when Cloud can say.
   const app = useConnectionApp(connection)
 
@@ -76,9 +69,7 @@ export function AgentEditDialog({
     setSpaceIds(connection.spaceIds ?? null)
     setName(connection.displayName)
     setIcon(connection.icon ?? null)
-    setAccess(connection.access ?? null)
     setSettingUp(false)
-    setConfirming(false)
   }, [connection])
 
   // Back to the agent once the test reaches it.
@@ -90,7 +81,7 @@ export function AgentEditDialog({
       await saveAgentChanges(connection, {
         name,
         icon,
-        access,
+        access: null,
         ...(spaceScoped ? { spaceIds } : {}),
       })
     },
@@ -121,7 +112,6 @@ export function AgentEditDialog({
   const changed =
     trimmed !== connection.displayName ||
     icon !== (connection.icon ?? null) ||
-    access !== (connection.access ?? null) ||
     (spacesEditable &&
       JSON.stringify(spaceIds) !== JSON.stringify(connection.spaceIds ?? null))
   const canSave =
@@ -164,11 +154,6 @@ export function AgentEditDialog({
       <ResponsiveDialogContent>
         {header}
         <ResponsiveDialogBody>
-          {app?.worktable && (
-            <div className={autoReply ? "mb-3" : "mb-5"}>
-              <WorksInSetting app={app} />
-            </div>
-          )}
           {autoReply && (
             <div className="mb-5">
               <AutoReplySetting
@@ -185,9 +170,6 @@ export function AgentEditDialog({
               onNameChange={setName}
               icon={icon}
               onIconChange={setIcon}
-              access={access}
-              onAccessChange={setAccess}
-              alwaysOn={connection.mode === "always-on"}
               autoFocus={!isMobile}
             />
           )}
@@ -221,16 +203,6 @@ export function AgentEditDialog({
               Manage in Cloud
             </ExternalButton>
           )}
-          {onDisconnect && (
-            <Button
-              variant="destructive"
-              className="sm:mr-auto"
-              disabled={disconnecting || save.isPending}
-              onClick={() => setConfirming(true)}
-            >
-              Disconnect
-            </Button>
-          )}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {saves ? "Cancel" : "Close"}
           </Button>
@@ -240,22 +212,6 @@ export function AgentEditDialog({
             </Button>
           )}
         </ResponsiveDialogFooter>
-        {/* Nested, so answering it never counts as leaving the dialog. */}
-        {onDisconnect && (
-          <ConfirmDialog
-            open={confirming}
-            onOpenChange={(open) => {
-              if (!disconnecting) setConfirming(open)
-            }}
-            title={`Disconnect ${connection.displayName}?`}
-            description="It loses access to this Worktable."
-            confirmLabel="Disconnect"
-            variant="destructive"
-            loading={disconnecting}
-            loadingLabel="Disconnecting…"
-            onConfirm={onDisconnect}
-          />
-        )}
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )

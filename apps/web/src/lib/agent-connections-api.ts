@@ -16,10 +16,14 @@ import { fetchJSON } from "./http"
 
 export { agentConnectionPlatform }
 
-type ListedAgentConnection = AgentConnection & {
+/** An agent as the list reads it: on Cloud, from the gateway or the workspace. */
+export type ListedAgentConnection = AgentConnection & {
   requestScope?: "workspace"
 }
-type ListedAgentInventory = Omit<AgentConnectionInventory, "connections"> & {
+export type ListedAgentInventory = Omit<
+  AgentConnectionInventory,
+  "connections"
+> & {
   connections: ListedAgentConnection[]
 }
 

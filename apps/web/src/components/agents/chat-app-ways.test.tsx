@@ -11,7 +11,6 @@ const choices = (worktable: NonNullable<AppChoices["apps"][number]["worktable"]>
       clientId: CHATGPT,
       name: "ChatGPT",
       family: "chatgpt",
-      changeUrl: "https://cloud.example/gateway/worktables/app?app=chatgpt",
       worktable,
     },
   ],
@@ -54,25 +53,23 @@ function steps(
 test("ChatGPT's steps finish adding once Cloud knows it, and say where to paste the auto-reply line", () => {
   // Working in another Worktable: adding is done, and the auto-reply step
   // waits for Move Here, which the setup shows beside where it works.
-  const elsewhere = steps(
-    choices({ id: "wt_studio", name: "Studio", device: "office-mac", here: false })
-  )
+  const elsewhere = steps(choices({ here: false }))
   expect(elsewhere).not.toContain("find Worktable in Apps")
   expect(elsewhere).not.toContain("Watch Worktable for comments")
 
   // Working here: the line to paste.
-  const here = steps(choices({ id: "wl_notes", name: "Notes", here: true }), "off")
+  const here = steps(choices({ here: true }), "off")
   expect(here).not.toContain("find Worktable in Apps")
   expect(here).toContain("Watch Worktable for comments")
   expect(here).toContain("a Work chat on chatgpt.com")
 
   // A watching chat seen before ChatGPT moved away doesn't count here.
   expect(
-    steps(choices({ id: "wt_studio", name: "Studio", here: false }), "on")
+    steps(choices({ here: false }), "on")
   ).not.toContain("Auto-reply is on")
 
   // Once ChatGPT watches, the step is done.
-  expect(steps(choices({ id: "wl_notes", name: "Notes", here: true }), "on")).toContain(
+  expect(steps(choices({ here: true }), "on")).toContain(
     "Auto-reply is on"
   )
 
@@ -85,6 +82,6 @@ test("ChatGPT's steps finish adding once Cloud knows it, and say where to paste 
   // Waiting for it says so until Cloud knows it.
   expect(steps(null, undefined, true)).toContain("Waiting for ChatGPT")
   expect(
-    steps(choices({ id: "wl_notes", name: "Notes", here: true }), "off", true)
+    steps(choices({ here: true }), "off", true)
   ).not.toContain("Waiting for ChatGPT")
 })

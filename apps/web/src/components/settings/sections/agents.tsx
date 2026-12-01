@@ -86,7 +86,13 @@ import {
   agentConnectionPlatform,
   disconnectAgentConnection,
   listAgentConnections,
+  saveAgentChanges,
+  type ListedAgentConnection,
+  type ListedAgentInventory,
 } from "@/lib/agent-connections-api"
+import { browserTeamMemberId } from "@/lib/team-context"
+import { threadQueryKeys } from "@/lib/threads-queries"
+import { useIsMobile } from "@/hooks/use-mobile"
 import {
   PLUGIN_DOWNLOAD,
   PLUGIN_REPOSITORY,
@@ -100,16 +106,23 @@ import {
 } from "@/components/onboarding/connect-agent"
 import type { SetupRecord } from "@/lib/onboarding-setups"
 import { timeAgo } from "@/lib/time"
-import { AccessMenu } from "@/components/agents/agent-access-fields"
+import {
+  AccessLevelItems,
+  AccessMenu,
+  accessLabel,
+} from "@/components/agents/agent-access-fields"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentEditDialog } from "@/components/agents/agent-edit-dialog"
 import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GrokBotSetupPanel } from "@/components/agents/grok-bot-setup"
-import { appForClient, useAppChoices, worktableLabel } from "@/lib/app-choices"
-import { WorksInSetting } from "@/components/agents/works-in"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
 import { useSettingsSectionActive } from "../settings-dialog"
+import { PersonRow, RemoveButton, RowLabel, RowSelect } from "../row-parts"
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@worktable/ui/components/dropdown-menu"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -121,7 +134,7 @@ export function AgentsSection() {
     enabled: sectionActive,
     staleTime: 30_000,
   })
-  // The list Connected Agents shows, read once for both.
+  // The list Agents shows, read once for both.
   const agentsOnCloud = connectionQuery.data?.mcpAuthMode === "oauth"
   const agents = useQuery({
     queryKey: ["agent-connections", agentsOnCloud],
@@ -129,23 +142,10 @@ export function AgentsSection() {
       listAgentConnections({ workspaceAgentsOnCloud: agentsOnCloud }),
     enabled: sectionActive && connectionQuery.isFetched,
   })
-  // What's connected leads once there is something; until then, connecting
-  // does, and an empty list waits below it for an agent. Decided once, when
-  // the section opens, so connecting an agent moves nothing on the page.
-  const anyConnected =
-    (agents.data?.connections.length ?? 0) > 0 ||
-    (agents.data?.grokBots?.length ?? 0) > 0 ||
-    agents.isError
-  const [opened, setOpened] = useState<{
-    leadWithAgents: boolean
-    listed: Set<string>
-  } | null>(null)
+  // The agents listed when the section opened.
+  const [opened, setOpened] = useState<Set<string> | null>(null)
   if (!opened && (agents.isSuccess || agents.isError))
-    setOpened({
-      leadWithAgents: anyConnected,
-      listed: new Set(agents.data?.connections.map((item) => item.id)),
-    })
-  const leadWithAgents = opened?.leadWithAgents ?? null
+    setOpened(new Set(agents.data?.connections.map((item) => item.id)))
   // A new agent connected here is set up in its card, and joins the list on
   // Done, so the list doesn't grow under the card meanwhile. So does one the
   // card made that hasn't connected yet. One listed already, reconnected,
@@ -158,13 +158,8 @@ export function AgentsSection() {
         setup.connectionId ? [setup.connectionId] : []
       ),
       ...pending.map((item) => item.connectionId),
-    ].filter((id) => !opened?.listed.has(id))
+    ].filter((id) => !opened?.has(id))
   )
-  const listed =
-    (agents.data?.connections.filter((item) => !settingUp.has(item.id))
-      .length ?? 0) > 0 ||
-    (agents.data?.grokBots?.length ?? 0) > 0 ||
-    agents.isError
 
   if (connectionQuery.isError && !connectionQuery.data) {
     return (
@@ -194,16 +189,13 @@ export function AgentsSection() {
   const cloud = connectionQuery.data.mcpAuthMode === "oauth"
   return (
     <div className="flex flex-col gap-8">
-      {leadWithAgents ? <ConnectedAgentsGroup settingUp={settingUp} /> : null}
+      <AgentsGroup settingUp={settingUp} />
       <ConnectAppGroup
         active={sectionActive}
         setups={setups}
         onSetupsChange={setSetups}
         onPendingChange={setPending}
       />
-      {leadWithAgents === false && listed ? (
-        <ConnectedAgentsGroup settingUp={settingUp} />
-      ) : null}
       <ManualSetupGroup connection={connectionQuery.data} />
       <DesktopAgentSkillsGroup enabled={sectionActive} />
       {cloud ? null : (
@@ -629,7 +621,7 @@ function PairingStatus({ session }: { session: PairingSession | undefined }) {
   )
 }
 
-// ── Connected agents ---------------------------------------------------------
+// ── Agents -------------------------------------------------------------------
 
 /** The agent's one name; Cloud's inventory still reports it beside a platform label. */
 function agentConnectionName(connection: AgentConnection): string {
@@ -640,7 +632,27 @@ function agentConnectionName(connection: AgentConnection): string {
   )
 }
 
-export function ConnectedAgentsGroup({
+/** Who may change an agent's access or remove it; off Teams, whoever manages it. */
+function managesAccess(connection: AgentConnection): boolean {
+  return connection.canManageAccess ?? connection.canManage !== false
+}
+
+/** On a Team, whose agent this is. */
+function ownerLine(
+  connection: AgentConnection,
+  viewer: string | null
+): string | undefined {
+  if (connection.ownership === "team") return "Team agent"
+  if (connection.ownership !== "personal") return undefined
+  if (viewer && connection.memberId === viewer) return "You"
+  return connection.ownerName ?? undefined
+}
+
+/**
+ * This Worktable's agents, the way Team lists people: each with its access
+ * and Remove. Its name opens the rest: its name, icon, auto-reply and Spaces.
+ */
+export function AgentsGroup({
   settingUp,
 }: {
   /** Agents still being set up in their card, listed once it's done. */
@@ -648,6 +660,8 @@ export function ConnectedAgentsGroup({
 } = {}) {
   const sectionActive = useSettingsSectionActive()
   const queryClient = useQueryClient()
+  // Touch rows always show their actions, so Remove moves into the menu.
+  const touch = useIsMobile()
   const systemConnection = useQuery({
     queryKey: ["system", "connection"],
     queryFn: getConnection,
@@ -729,11 +743,50 @@ export function ConnectedAgentsGroup({
           : "Could not reconnect the agent."
       ),
   })
+
+  const changeAccess = useMutation({
+    mutationFn: ({
+      connection,
+      level,
+    }: {
+      connection: ListedAgentConnection
+      level: AccessLevel
+    }) =>
+      saveAgentChanges(connection, {
+        name: connection.displayName,
+        icon: connection.icon ?? null,
+        access: level,
+      }),
+    onSuccess: (_saved, { connection, level }) => {
+      // The row keeps the new level while the list is read again.
+      queryClient.setQueriesData<ListedAgentInventory>(
+        { queryKey: ["agent-connections"] },
+        (inventory) =>
+          inventory && {
+            ...inventory,
+            connections: inventory.connections.map((entry) =>
+              entry.id === connection.id ? { ...entry, access: level } : entry
+            ),
+          }
+      )
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
+      void queryClient.invalidateQueries({ queryKey: ["tokens"] })
+      void queryClient.invalidateQueries({ queryKey: threadQueryKeys.root })
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof Error ? error.message : "Couldn’t change the access."
+      ),
+  })
+
   const [editing, setEditing] = useState<AgentConnection | null>(null)
+  const [removing, setRemoving] = useState<{
+    connection: ListedAgentConnection
+    name: string
+  } | null>(null)
   const [editingGrok, setEditingGrok] = useState<string | null>(null)
   const [grokOpen, setGrokOpen] = useState(false)
-  const [confirmingGrok, setConfirmingGrok] = useState(false)
-  const appChoices = useAppChoices(sectionActive)
+  const viewer = browserTeamMemberId()
   const connections = (connectionsQuery.data?.connections ?? []).filter(
     (connection) => !settingUp?.has(connection.id)
   )
@@ -769,68 +822,115 @@ export function ConnectedAgentsGroup({
   const editingConnection = connections.find(
     (connection) => botForConnection(connection)?.connectionId === editingGrok
   )
-  // Grok Bot is an app at Cloud's shared address too, so it can work elsewhere.
-  const editingGrokApp =
-    editingConnection?.target.kind === "mcp-client"
-      ? appForClient(appChoices.data, editingConnection.target.clientId)
-      : undefined
   const oauthInventoryUnavailable =
     (connectionsQuery.data?.unavailableAuthKinds?.length ?? 0) > 0
+  const pending = changeAccess.isPending ? changeAccess.variables : undefined
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="connected-agents">
-      <h3 id="connected-agents" className="text-sm font-medium text-foreground">
-        Connected Agents
+    <section className="flex flex-col gap-3" aria-labelledby="agents-list">
+      <h3 id="agents-list" className="text-sm font-medium text-foreground">
+        Agents
       </h3>
-      <Card>
-        <CardContent>
-          {oauthInventoryUnavailable ? (
-            <Callout variant="warning" className="mb-3">
-              Some details are unavailable. Registered agents can still be
-              disconnected.
-            </Callout>
-          ) : null}
-          {connectionsQuery.isLoading ? (
-            <p className="text-sm text-muted-foreground">
-              Loading connected agents…
-            </p>
-          ) : connectionsQuery.isError ? (
-            <p className="text-sm text-muted-foreground">
-              Owner access required.
-            </p>
-          ) : rows.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No agents connected yet.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {rows.map(({ connection, grok }) => {
-                const candidate = candidates.find(
-                  (candidate) => candidate.id === grok?.connectionId
-                )
-                const name =
-                  candidate?.displayName ??
-                  (connection ? agentConnectionName(connection) : "Grok Bot")
-                const platform = grok
-                  ? "grok-bot"
-                  : agentConnectionPlatform(connection!)
-                const platformName = AGENT_PLATFORMS[platform].name
-                // An app working in another Worktable says so in place of when it was seen.
-                const app =
-                  connection?.target.kind === "mcp-client"
-                    ? appForClient(appChoices.data, connection.target.clientId)
-                    : undefined
-                const elsewhere =
-                  app?.worktable && !app.worktable.here ? app.worktable : null
-                return (
-                  <li
-                    key={connection?.id ?? grok!.connectionId}
-                    className="flex min-h-14 items-center gap-3 rounded-xl bg-surface-inset px-3 py-2"
-                  >
+      <Card className="gap-3 px-4">
+        {oauthInventoryUnavailable ? (
+          <Callout variant="warning">
+            Some details are unavailable. Registered agents can still be
+            removed.
+          </Callout>
+        ) : null}
+        {connectionsQuery.isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading agents…</p>
+        ) : connectionsQuery.isError ? (
+          <p className="text-sm text-muted-foreground">
+            Owner access required.
+          </p>
+        ) : rows.length === 0 ? (
+          <p className="py-2 text-center text-sm text-muted-foreground">
+            No agents connected yet.
+          </p>
+        ) : (
+          <ul className="-mx-1 flex flex-col">
+            {rows.map(({ connection, grok }) => {
+              const candidate = candidates.find(
+                (candidate) => candidate.id === grok?.connectionId
+              )
+              const name =
+                candidate?.displayName ??
+                (connection ? agentConnectionName(connection) : "Grok Bot")
+              const platform = grok
+                ? "grok-bot"
+                : agentConnectionPlatform(connection!)
+              // Its name opens what's left to set: name, icon, auto-reply, Spaces.
+              const opens = Boolean(grok) || connection?.canManage !== false
+              const open = () => {
+                if (grok) {
+                  setEditingGrok(grok.connectionId)
+                  setGrokOpen(true)
+                } else setEditing(connection!)
+              }
+              const access =
+                connection &&
+                (pending?.connection.id === connection.id
+                  ? pending.level
+                  : connection.access)
+              const manages = connection ? managesAccess(connection) : false
+              // A Link app's access and sign-in are Cloud's.
+              const removable = Boolean(
+                connection && !connection.link && manages
+              )
+              const settable =
+                access != null &&
+                manages &&
+                connection?.authKind !== "agent-registration"
+              const remove = () =>
+                setRemoving({ connection: connection!, name })
+              const status = connection?.canReconnect ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={reconnect.isPending}
+                  className="w-full justify-start px-2 font-normal text-primary-text"
+                  onClick={() => reconnect.mutate(connection.id)}
+                >
+                  Reconnect
+                </Button>
+              ) : settable ? (
+                <RowSelect
+                  label={accessLabel(access)}
+                  aria={`Access for ${name}`}
+                  disabled={changeAccess.isPending}
+                >
+                  <AccessLevelItems
+                    value={access}
+                    alwaysOn={connection!.mode === "always-on"}
+                    onChange={(level) =>
+                      changeAccess.mutate({ connection: connection!, level })
+                    }
+                  />
+                  {touch && removable ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={remove}>
+                        Remove
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </RowSelect>
+              ) : access ? (
+                <RowLabel>{accessLabel(access)}</RowLabel>
+              ) : grok ? (
+                <RowLabel>{GROK_BOT_STATUS_LABELS[grok.status]}</RowLabel>
+              ) : null
+              return (
+                <PersonRow
+                  key={connection?.id ?? grok!.connectionId}
+                  wide
+                  avatar={
                     <span className="relative shrink-0">
                       <AgentAvatar
                         name={name}
                         platform={platform}
                         icon={connection?.icon}
+                        className="size-9"
                       />
                       <AutoReplyDot
                         autoReply={
@@ -838,60 +938,68 @@ export function ConnectedAgentsGroup({
                         }
                       />
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-sm font-medium text-foreground">
-                        {name}
-                      </span>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {platform !== "other" && platformName !== name
-                          ? `${platformName} · `
-                          : ""}
-                        {connection?.machine ? `${connection.machine} · ` : ""}
-                        {connection?.link ? "Worktable Link · " : ""}
-                        {Array.isArray(connection?.spaceIds)
-                          ? `${connection.spaceIds.length} ${connection.spaceIds.length === 1 ? "Space" : "Spaces"} · `
-                          : ""}
-                        {elsewhere
-                          ? `Works in ${worktableLabel(elsewhere)}`
-                          : grok
-                            ? GROK_BOT_STATUS_LABELS[grok.status]
-                            : connection?.lastSeenAt
-                              ? `Last seen ${timeAgo(connection.lastSeenAt)}`
-                              : "Not used yet"}
-                      </p>
-                    </div>
-                    {/* Edit holds everything else, Disconnect included. */}
-                    {connection?.canManage !== false && (grok || connection) ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          if (grok) {
-                            setEditingGrok(grok.connectionId)
-                            setGrokOpen(true)
-                          } else setEditing(connection!)
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    ) : null}
-                    {connection?.canReconnect && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={reconnect.isPending}
-                        onClick={() => reconnect.mutate(connection.id)}
-                      >
-                        Reconnect
-                      </Button>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </CardContent>
+                  }
+                  name={
+                    <span className="flex min-w-0 items-baseline gap-1">
+                      {opens ? (
+                        <button
+                          type="button"
+                          onClick={open}
+                          className="min-w-0 truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                        >
+                          {name}
+                        </button>
+                      ) : (
+                        <span className="min-w-0 truncate">{name}</span>
+                      )}
+                      {connection?.machine ? (
+                        <span className="min-w-0 shrink-[2] truncate font-normal text-muted-foreground">
+                          · {connection.machine}
+                        </span>
+                      ) : null}
+                    </span>
+                  }
+                  detail={
+                    connection
+                      ? (ownerLine(connection, viewer) ??
+                        (connection.link ? "Worktable Link" : undefined))
+                      : undefined
+                  }
+                  status={status}
+                  action={
+                    removable && !(touch && settable) ? (
+                      <RemoveButton
+                        label={`Remove ${name}`}
+                        disabled={disconnect.isPending}
+                        onClick={remove}
+                      />
+                    ) : null
+                  }
+                />
+              )
+            })}
+          </ul>
+        )}
       </Card>
+      {/* Removing is disconnecting while this is the agent's only Worktable. */}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open && !disconnect.isPending) setRemoving(null)
+        }}
+        title={`Disconnect ${removing?.name ?? "this agent"}?`}
+        description="It loses access to this Worktable."
+        confirmLabel="Disconnect"
+        variant="destructive"
+        loading={disconnect.isPending}
+        loadingLabel="Disconnecting…"
+        onConfirm={() => {
+          if (removing)
+            disconnect.mutate(removing.connection.id, {
+              onSuccess: () => setRemoving(null),
+            })
+        }}
+      />
       <AgentEditDialog
         connection={editing}
         autoReply={
@@ -901,15 +1009,6 @@ export function ConnectedAgentsGroup({
         onOpenChange={(open) => {
           if (!open) setEditing(null)
         }}
-        onDisconnect={
-          editing && !editing.link && editing.canManage !== false
-            ? () =>
-                disconnect.mutate(editing.id, {
-                  onSuccess: () => setEditing(null),
-                })
-            : undefined
-        }
-        disconnecting={disconnect.isPending}
       />
       <ResponsiveDialog
         open={grokOpen}
@@ -930,11 +1029,6 @@ export function ConnectedAgentsGroup({
             <ResponsiveDialogDescription>Grok Bot</ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody>
-            {editingGrokApp?.worktable && (
-              <div className="mb-5">
-                <WorksInSetting app={editingGrokApp} />
-              </div>
-            )}
             {editingGrok && systemConnection.data && (
               <GrokBotSetupPanel
                 key={editingGrok}
@@ -957,18 +1051,7 @@ export function ConnectedAgentsGroup({
               </ExternalButton>
             )}
             {editingConnection &&
-              !editingConnection.link &&
-              editingConnection.canManage !== false && (
-                <Button
-                  variant="destructive"
-                  className="sm:mr-auto"
-                  disabled={disconnect.isPending}
-                  onClick={() => setConfirmingGrok(true)}
-                >
-                  Disconnect
-                </Button>
-              )}
-            {editingConnection &&
+              editingConnection.canManage !== false &&
               (editingConnection.authKind === "local-token" ||
                 editingConnection.access ||
                 limitable(editingConnection)) && (
@@ -981,7 +1064,7 @@ export function ConnectedAgentsGroup({
                 >
                   {editingConnection.authKind === "local-token" ||
                   editingConnection.access
-                    ? "Access and avatar"
+                    ? "Name and Icon"
                     : "Spaces"}
                 </Button>
               )}
@@ -989,28 +1072,6 @@ export function ConnectedAgentsGroup({
               Close
             </Button>
           </ResponsiveDialogFooter>
-          {editingConnection && (
-            <ConfirmDialog
-              open={confirmingGrok}
-              onOpenChange={(open) => {
-                if (!disconnect.isPending) setConfirmingGrok(open)
-              }}
-              title={`Disconnect ${editingCandidate?.displayName ?? "Grok Bot"}?`}
-              description="It loses access to this Worktable."
-              confirmLabel="Disconnect"
-              variant="destructive"
-              loading={disconnect.isPending}
-              loadingLabel="Disconnecting…"
-              onConfirm={() =>
-                disconnect.mutate(editingConnection.id, {
-                  onSuccess: () => {
-                    setConfirmingGrok(false)
-                    setGrokOpen(false)
-                  },
-                })
-              }
-            />
-          )}
         </ResponsiveDialogContent>
       </ResponsiveDialog>
     </section>

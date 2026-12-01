@@ -28,6 +28,7 @@ import {
   assertPublicOperationOutput,
   PublicOperationOutputError,
   withNotices,
+  withWorktable,
 } from "./output-schemas.ts"
 import {
   installOpenAiToolDescriptorCompatibility,
@@ -43,6 +44,7 @@ import {
   routeCatalogCall,
 } from "./catalog.ts"
 import { installLegacyCalls } from "./legacy-calls.ts"
+import { ownSpaceId, worktableLabel, worktableLine, WrongWorktableError } from "../worktable-handle.ts"
 
 // ============================================================
 // Public capability registry
@@ -231,17 +233,46 @@ function publicizeResult(
 }
 
 // Tool contracts are immutable, and a server is built for every request.
+// On the preview surface every result names its Worktable.
 const CATALOG_OUTPUT_SCHEMAS = Object.fromEntries(
   (["released", "preview"] as const).map((surface) => [
     surface,
     new Map(
-      catalogTools(surface).map((tool) => [
-        tool.name,
-        withNotices(catalogOutputSchema(tool)),
-      ])
+      catalogTools(surface).map((tool) => {
+        const schema = withNotices(catalogOutputSchema(tool))
+        return [tool.name, surface === "preview" ? withWorktable(schema) : schema]
+      })
     ),
   ])
 ) as Record<McpSurface, Map<string, ReturnType<typeof withNotices>>>
+
+/**
+ * A call's Space ids as this Worktable knows them, on the preview surface:
+ * `general@k7q2m9xd` is `general` here when the handle is this Worktable's,
+ * and refused when it isn't.
+ */
+function withOwnSpaceIds(args: Record<string, unknown>): Record<string, unknown> {
+  const own = (value: Record<string, unknown>) => {
+    let changed: Record<string, unknown> | null = null
+    for (const key of ["spaceId", "toSpaceId"]) {
+      const spaceId = value[key]
+      if (typeof spaceId !== "string" || !spaceId.includes("@")) continue
+      changed ??= { ...value }
+      changed[key] = ownSpaceId(spaceId)
+    }
+    return changed ?? value
+  }
+  let result = own(args)
+  // Where a Space is named inside an argument: pending's scope and a
+  // thread's location.
+  for (const key of ["scope", "location"]) {
+    const nested = result[key]
+    if (!nested || typeof nested !== "object" || Array.isArray(nested)) continue
+    const owned = own(nested as Record<string, unknown>)
+    if (owned !== nested) result = { ...result, [key]: owned }
+  }
+  return result
+}
 
 export function registerTools(
   server: McpServer,
@@ -361,7 +392,9 @@ export function registerTools(
         media.push(...content)
         last = { operation, result: publicResult }
       }
-      const response = ok(data)
+      // On the preview surface a result names its Worktable, in both forms.
+      const worktable = surface === "preview" ? worktableLabel() : null
+      const response = ok(worktable ? { ...data, worktable } : data)
       // What waits on the agent rides beside the result, and on the preview
       // surface, a line when its skills changed.
       const reader = identity ? { ...identity, ...sameCaller(identity), scopes } : null
@@ -390,6 +423,7 @@ export function registerTools(
           : {}),
         content: [
           ...response.content,
+          ...(worktable ? [{ type: "text" as const, text: worktableLine(worktable) }] : []),
           ...media,
           ...(notices ? [{ type: "text" as const, text: notices }] : []),
         ],
@@ -414,6 +448,7 @@ export function registerTools(
 
   registerCompanyKnowledgeTools(server, {
     scopes,
+    surface,
     urlOrigin: urlOriginFor(),
     // Agents often start with search, so it carries the skills line too.
     ...(callerIdentity
@@ -449,9 +484,10 @@ export function registerTools(
       async (args: Record<string, unknown>, extra: CallExtra) => {
         let routed
         try {
-          routed = routeCatalogCall(tool, args)
+          routed = routeCatalogCall(tool, surface === "preview" ? withOwnSpaceIds(args) : args)
         } catch (error) {
           if (error instanceof ToolArgumentError) return mkErr(error.message)
+          if (error instanceof WrongWorktableError) return errorResult(error)
           throw error
         }
         return run(tool.name, routed.operations, extra, { file: routed.file })

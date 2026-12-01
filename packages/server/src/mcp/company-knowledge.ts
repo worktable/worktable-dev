@@ -23,6 +23,13 @@ import {
 import { hasScope } from "../token-store.ts"
 import { docUrlToSendInChat, recordUrlToSendInChat, mcpContentUrl } from "./chat-links.ts"
 import { mkAccessErr, mkErr, ok } from "./helpers.ts"
+import type { McpSurface } from "./surface.ts"
+import {
+  isWorktableHandle,
+  worktableLabel,
+  worktableLine,
+  WrongWorktableError,
+} from "../worktable-handle.ts"
 import { oauthToolMetadata } from "./openai-tool-auth.ts"
 
 const SearchInput = z
@@ -64,10 +71,14 @@ const FetchOutput = z
   })
   .strict()
 
+/** The handle of the Worktable a result came from, in ids made on the preview surface. */
+const WorktableHandleField = z.string().refine(isWorktableHandle).optional()
+
 const DocFetchTarget = z
   .object({
     kind: z.literal("doc"),
     spaceId: CanonicalIdSchema,
+    w: WorktableHandleField,
     docPath: z
       .string()
       .min(1)
@@ -85,6 +96,7 @@ const CommonDocumentFetchTarget = z
   .object({
     kind: z.literal("document"),
     spaceId: CanonicalIdSchema,
+    w: WorktableHandleField,
     path: z
       .string()
       .min(1)
@@ -99,6 +111,7 @@ const RecordFetchTarget = z
   .object({
     kind: z.literal("record"),
     spaceId: CanonicalIdSchema,
+    w: WorktableHandleField,
     collectionId: CanonicalIdSchema,
     recordId: CanonicalIdSchema,
   })
@@ -121,9 +134,11 @@ export function encodeCompanyKnowledgeId(
   return `${FETCH_ID_PREFIX}${Buffer.from(JSON.stringify(parsed)).toString("base64url")}`
 }
 
-function encodeFetchableCompanyKnowledgeId(target: unknown): string | null {
+function encodeFetchableCompanyKnowledgeId(target: unknown, handle?: string): string | null {
   const parsed = FetchTarget.safeParse(target)
-  return parsed.success ? encodeCompanyKnowledgeId(parsed.data) : null
+  return parsed.success
+    ? encodeCompanyKnowledgeId(handle ? { ...parsed.data, w: handle } : parsed.data)
+    : null
 }
 
 export function decodeCompanyKnowledgeId(
@@ -139,13 +154,21 @@ export function decodeCompanyKnowledgeId(
   ) {
     throw new Error("Malformed Worktable result ID")
   }
+  let target: CompanyKnowledgeFetchTarget
   try {
-    return FetchTarget.parse(
+    target = FetchTarget.parse(
       JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"))
     )
   } catch {
     throw new Error("Malformed Worktable result ID")
   }
+  // An id from another Worktable could name a Space and path this one has
+  // too: it is refused rather than answered with this Worktable's item.
+  if (target.w) {
+    const here = worktableLabel()
+    if (here && target.w !== here.handle) throw new WrongWorktableError("This result ID", here)
+  }
+  return target
 }
 
 function requireScope(scopes: string[], scope: string, toolName: string) {
@@ -189,15 +212,39 @@ async function withNotice<T extends ToolResult>(
   }
 }
 
+/**
+ * On the preview surface a result names its Worktable. search and fetch
+ * keep the shapes OpenAI's company knowledge expects, so search says it only
+ * in a line of text and in its ids, and fetch in its metadata too.
+ */
+function namingWorktable<T extends ToolResult>(
+  result: T,
+  worktable: { handle: string; name: string } | null,
+  inMetadata: boolean
+): T {
+  if (!worktable || result.isError) return result
+  const line = { type: "text", text: worktableLine(worktable) }
+  const structured = result.structuredContent
+  if (!structured || !inMetadata) return { ...result, content: [...result.content, line] }
+  const named = ok({
+    ...structured,
+    metadata: { ...(structured.metadata as Record<string, unknown> | undefined), worktable },
+  })
+  return { ...result, ...named, content: [...named.content, ...result.content.slice(1), line] }
+}
+
 export function registerCompanyKnowledgeTools(
   server: McpServer,
   options: {
     scopes: string[]
     urlOrigin: string
+    /** On the preview surface results name their Worktable. */
+    surface?: McpSurface
     /** For an identified caller: the skills line for this call, if any. */
     notice?: (operationId: string) => Promise<string | null>
   }
 ): void {
+  const worktable = () => (options.surface === "preview" ? worktableLabel() : null)
   // Notices go beside results.
   const searchOutput = SearchOutput.extend({ notices: z.string().optional() })
   const fetchOutput = FetchOutput.extend({ notices: z.string().optional() })
@@ -218,10 +265,12 @@ export function registerCompanyKnowledgeTools(
       },
       ...oauthToolMetadata(),
     },
-    async ({ query }) => measureMcpCall("search", "search.query", async () => withNotice(await (async () => {
+    async ({ query }) => measureMcpCall("search", "search.query", async () => withNotice(namingWorktable(await (async () => {
       const denied = requireScope(options.scopes, "search:read", "search")
       if (denied) return denied
       try {
+        // On the preview surface ids carry this Worktable's handle.
+        const handle = worktable()?.handle
         const commonDocuments = hasScope(options.scopes, "documents:read")
         const hits = await searchWorkspace(query, {
           maxResults: 50,
@@ -236,7 +285,7 @@ export function registerCompanyKnowledgeTools(
                   kind: "document",
                   spaceId: hit.spaceId,
                   path: hit.path,
-                })
+                }, handle)
                 if (!id) return []
                 return [
                   {
@@ -254,7 +303,7 @@ export function registerCompanyKnowledgeTools(
                 kind: "doc",
                 spaceId: hit.spaceId,
                 docPath: hit.path,
-              })
+              }, handle)
               if (!id) return []
               return [
                 {
@@ -274,7 +323,7 @@ export function registerCompanyKnowledgeTools(
                 spaceId: hit.spaceId,
                 collectionId: hit.collectionId,
                 recordId: hit.recordId,
-              })
+              }, handle)
               if (!id) return []
               return [
                 {
@@ -295,7 +344,7 @@ export function registerCompanyKnowledgeTools(
       } catch (error) {
         return mkErr(error instanceof Error ? error.message : String(error))
       }
-    })(), "search.query", options.notice))
+    })(), worktable(), false), "search.query", options.notice))
   )
 
   server.registerTool(
@@ -315,7 +364,7 @@ export function registerCompanyKnowledgeTools(
       },
       ...oauthToolMetadata(),
     },
-    async ({ id }) => measureMcpCall("fetch", "company_knowledge.fetch", async () => withNotice(await (async () => {
+    async ({ id }) => measureMcpCall("fetch", "company_knowledge.fetch", async () => withNotice(namingWorktable(await (async () => {
       try {
         const target = decodeCompanyKnowledgeId(id)
         const requiredScope =
@@ -452,8 +501,10 @@ export function registerCompanyKnowledgeTools(
           ),
         })
       } catch (error) {
+        if (error instanceof WrongWorktableError)
+          return mkErr(JSON.stringify({ error: error.message, code: error.code, ...error.details }, null, 2))
         return mkErr(error instanceof Error ? error.message : String(error))
       }
-    })(), "company_knowledge.fetch", options.notice))
+    })(), worktable(), true), "company_knowledge.fetch", options.notice))
   )
 }

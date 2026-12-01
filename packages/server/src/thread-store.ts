@@ -55,6 +55,7 @@ import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
+import { newWorktableId } from "./worktable-handle.ts"
 
 export type ThreadErrorCode =
   | "THREAD_NOT_FOUND"
@@ -566,14 +567,12 @@ async function threadFileExists(
   }
 }
 
-export async function findThread(
-  threadId: string,
-  preferredLocation?: ThreadLocation | string
-): Promise<Thread> {
-  if (preferredLocation) return readThread(preferredLocation, threadId)
-  let match: Thread | undefined
-  // A stat per location finds the file; only a Space that has it is checked
-  // the way listSpaces would, and only its thread file is read.
+/**
+ * The locations the caller may read that hold a thread: a stat per location
+ * finds the file, and only a Space that has it is checked the way
+ * listSpaces would. No thread file is read.
+ */
+async function threadLocationsOf(threadId: string): Promise<ThreadLocation[]> {
   let spaceIds: string[] = []
   try {
     spaceIds = (await readdir(getSpacesBaseDir(), { withFileTypes: true }))
@@ -600,7 +599,21 @@ export async function findThread(
     }
     locations.push(location)
   }
-  for (const location of locations) {
+  return locations
+}
+
+/** Whether the caller may read a thread with this id here, without reading it. */
+export async function threadExists(threadId: string): Promise<boolean> {
+  return (await threadLocationsOf(threadId)).length > 0
+}
+
+export async function findThread(
+  threadId: string,
+  preferredLocation?: ThreadLocation | string
+): Promise<Thread> {
+  if (preferredLocation) return readThread(preferredLocation, threadId)
+  let match: Thread | undefined
+  for (const location of await threadLocationsOf(threadId)) {
     try {
       const candidate = await readThread(location, threadId)
       if (match) {
@@ -1033,7 +1046,7 @@ export async function createThread(
     const now = new Date().toISOString()
     let threadId: string
     while (true) {
-      threadId = `thr_${nanoid(16)}`
+      threadId = newWorktableId("thr", nanoid(16))
       try {
         await findThread(threadId)
       } catch (error) {
@@ -1124,7 +1137,7 @@ export async function createThread(
       }
     }
     const message: ThreadMessage = {
-      id: `msg_${nanoid(16)}`,
+      id: newWorktableId("msg", nanoid(16)),
       sequence: 1,
       authorIdentityId: authorIdentity.id,
       authorMemberId: input.author.id,
@@ -1256,7 +1269,7 @@ export async function appendThreadMessage(
           : [...thread.messages].reverse().find(waitsOnAuthor)?.id)
     const replyTargetId = namedTargetId ?? answeredId
     const message: ThreadMessage = {
-      id: `msg_${nanoid(16)}`,
+      id: newWorktableId("msg", nanoid(16)),
       sequence: thread.messages.length + 1,
       authorIdentityId: intent.authorIdentityId,
       authorMemberId: input.author.id,

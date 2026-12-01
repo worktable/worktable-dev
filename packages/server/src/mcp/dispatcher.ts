@@ -1,4 +1,7 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
+import { accessFromScopes } from "@worktable/types"
+import { teamsEnabled } from "../team-database.ts"
+import { worktableLabel } from "../worktable-handle.ts"
 import { moveRegisteredDocumentToSpace } from "../document-space-move.ts"
 import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
@@ -1090,6 +1093,26 @@ export const GETTING_STARTED_ADD_REFUSAL =
   "Getting Started holds Worktable's guides. Create a Space named for this work with worktable_spaces_write, then save it there."
 export const FIRST_SPACE_HINT =
   "No Space holds the person's work yet. Create one named for the work with worktable_spaces_write, then save there. Getting Started holds Worktable's guides."
+
+/** This Worktable as the preview surface lists it, until a router lists the others. */
+function worktableList(
+  scopes: string[],
+  spaces: Array<{ id: string; name: string }>
+) {
+  const worktable = worktableLabel()
+  if (!worktable) return {}
+  return {
+    worktables: [
+      {
+        ...worktable,
+        kind: teamsEnabled() ? ("team" as const) : ("personal" as const),
+        home: true,
+        access: accessFromScopes(scopes),
+        spaces: spaces.map(({ id, name }) => ({ id, name })),
+      },
+    ],
+  }
+}
 
 /**
  * Orientation tells an agent when the Worktable is close to its storage
@@ -3052,6 +3075,9 @@ async function _dispatchOperationInner(
               : {}),
           },
           spaces: spacesWithDetail,
+          // The Worktables the agent reaches, with their handles. Only this
+          // one until a router fills in the others.
+          ...(context.surface === "preview" ? worktableList(identity.scopes, spacesWithDetail) : {}),
           hint:
             spaces.length === 1 && isGettingStartedSpace(spaces[0]!)
               ? FIRST_SPACE_HINT

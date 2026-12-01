@@ -1,6 +1,5 @@
-import { readFileSync, statSync } from "node:fs"
 import { SOURCE_URL } from "../release-info.ts"
-import { getWorkspaceManifestPath } from "../workspace.ts"
+import { currentWorktable } from "../worktable-handle.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { RequestPrincipal, TokenIdentity } from "../token-store.ts"
 import { SERVER_INSTRUCTIONS } from "./instructions.ts"
@@ -31,38 +30,14 @@ export interface WorktableMcpServerOptions {
   skillsExtension?: boolean
 }
 
-let namedWorktable: {
-  path: string
-  mtimeMs: number
-  name: string | null
-} | null = null
-
 /**
- * The Worktable's own name, re-read only when its manifest changes. Null when
- * the manifest can't be read, and on a team Worktable: there the owner names
- * it and members' agents would read that name as instructions.
+ * The Worktable's own name. Null when the manifest can't be read, and on a
+ * team Worktable: there the owner names it and members' agents would read
+ * that name as instructions.
  */
 function worktableName(): string | null {
-  const path = getWorkspaceManifestPath()
-  try {
-    const { mtimeMs } = statSync(path)
-    if (namedWorktable?.path !== path || namedWorktable.mtimeMs !== mtimeMs) {
-      const { name, teamAccessRequired } = JSON.parse(
-        readFileSync(path, "utf8")
-      ) as { name?: unknown; teamAccessRequired?: unknown }
-      namedWorktable = {
-        path,
-        mtimeMs,
-        name:
-          typeof name === "string" && name.trim() && teamAccessRequired !== true
-            ? name.trim()
-            : null,
-      }
-    }
-    return namedWorktable.name
-  } catch {
-    return null
-  }
+  const worktable = currentWorktable()
+  return worktable && worktable.name && !worktable.team ? worktable.name : null
 }
 
 /**

@@ -1055,7 +1055,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_state: (tool) => ({
     ...tool,
     description:
-      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
+      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. Without spaceId: your Worktables, each with its handle and Spaces; name a Space in one as spaceId@handle. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
     inputSchema: z.strictObject(without(tool.inputSchema.shape, "index")),
     runs: [["worktable_discover", "state"]],
     route: (args) => step("worktable_discover", "state", without(args, "index")),
@@ -1079,6 +1079,19 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .describe(
           "Present when the Worktable has used 80% or more of its storage limit. At the limit its oldest history is removed to make room, and writes that still don't fit are refused."
         ),
+      worktables: z
+        .array(
+          z.object({
+            handle: z.string(),
+            name: z.string(),
+            kind: z.enum(["personal", "team"]),
+            home: z.boolean().describe("Where new work goes when you don't name a Worktable."),
+            access: z.object({ threads: z.boolean(), read: z.boolean(), edit: z.boolean() }),
+            spaces: z.array(z.object({ id: z.string(), name: z.string() })),
+          })
+        )
+        .optional()
+        .describe("Without spaceId: the Worktables you reach. Name a Space in one as spaceId@handle."),
     },
   }),
   // Contents: a text file of any size reads a page of lines at a time,

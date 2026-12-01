@@ -105,7 +105,10 @@ export function ProvenanceChip({
         <div
           role="status"
           onMouseEnter={cancelClose}
-          className="overlay-floating absolute top-full left-0 z-50 mt-1.5 w-64 rounded-md bg-popover p-3 text-xs text-popover-foreground"
+          // The compact dot sits at the sidebar's right edge, which clips
+          // what overflows it: open leftward, narrow enough for the
+          // narrowest sidebar.
+          className={`overlay-floating absolute top-full z-50 mt-1.5 rounded-md bg-popover p-3 text-xs text-popover-foreground ${compact ? "right-0 w-52" : "left-0 w-64"}`}
         >
           <div className="font-semibold">
             {label}

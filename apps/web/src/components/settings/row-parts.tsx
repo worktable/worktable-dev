@@ -87,11 +87,7 @@ export function RowSelect({
           {label}
           <ChevronDown className="size-3.5" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="w-72"
-          container={container}
-        >
+        <DropdownMenuContent align="end" className="w-72" container={container}>
           {children}
         </DropdownMenuContent>
       </DropdownMenu>

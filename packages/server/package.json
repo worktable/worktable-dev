@@ -32,6 +32,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@quickdrawjs/core": "0.2.0",
     "@worktable/hosted-contract": "workspace:*",
+    "@worktable/mcp-router": "workspace:*",
     "@worktable/types": "workspace:*",
     "@worktable/ui": "workspace:*",
     "better-auth": "1.7.25",

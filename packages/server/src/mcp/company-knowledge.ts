@@ -24,8 +24,8 @@ import { hasScope } from "../token-store.ts"
 import { docUrlToSendInChat, recordUrlToSendInChat, mcpContentUrl } from "./chat-links.ts"
 import { mkAccessErr, mkErr, ok } from "./helpers.ts"
 import type { McpSurface } from "./surface.ts"
+import { isWorktableHandle } from "@worktable/mcp-router"
 import {
-  isWorktableHandle,
   worktableLabel,
   worktableLine,
   WrongWorktableError,

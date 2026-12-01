@@ -344,6 +344,7 @@ function ThreadRows({
           return (
             <div
               role="listitem"
+              data-perf="thread-row"
               key={item.key}
               ref={virtualizer.measureElement}
               data-index={item.index}

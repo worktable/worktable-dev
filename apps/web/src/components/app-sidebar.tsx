@@ -472,6 +472,7 @@ function SettingsButton() {
       type="button"
       onClick={() => openSettings()}
       aria-label={settingsLabel}
+      data-perf="settings-open"
       title={settingsLabel}
       className="relative flex size-10 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/50 transition-colors duration-180 hover:bg-sidebar-hover hover:text-sidebar-foreground"
     >
@@ -835,6 +836,7 @@ const SpaceSection = memo(function SpaceSection({
               isInSpace ? "text-sidebar-foreground" : "text-sidebar-space-foreground"
             }`}
             render={<button type="button" aria-expanded={expanded} />}
+            data-perf="space-toggle"
             onPointerEnter={(event) => {
               if (event.pointerType !== "mouse" || expanded) return
               intent.current = window.setTimeout(preload, INTENT_MS)
@@ -3273,6 +3275,7 @@ export function AppSidebar() {
     <div
       ref={rootRef}
       data-worktable-sidebar-root
+      data-perf="sidebar"
       className="flex h-full flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none"
       style={{
         paddingTop: "env(safe-area-inset-top, 0px)",
@@ -3300,6 +3303,7 @@ export function AppSidebar() {
           <Link
             to="/"
             onClick={handleNavigateHome}
+            data-perf="home-link"
             className={`mx-1 mb-0.5 flex items-center gap-2.5 rounded-md px-3 py-2.5 text-sm transition-colors duration-180 ${
               section === "home"
                 ? "bg-sidebar-accent font-medium text-sidebar-primary"
@@ -3315,6 +3319,7 @@ export function AppSidebar() {
             params={{ _splat: "" }}
             search={{ location: "all" }}
             onClick={handleNavigateHome}
+            data-perf="threads-link"
             className={`mx-1 flex items-center gap-2.5 rounded-md px-3 py-2.5 text-sm transition-colors duration-180 ${
               section === "threads"
                 ? "bg-sidebar-accent font-medium text-sidebar-primary"

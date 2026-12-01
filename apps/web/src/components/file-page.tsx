@@ -357,6 +357,7 @@ export function FilePage({
       >
         <article
           ref={article}
+          data-perf="markdown-body"
           className="worktable-markdown worktable-document-content"
         >
           <h1>{name}</h1>

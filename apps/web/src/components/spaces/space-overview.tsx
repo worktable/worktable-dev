@@ -158,7 +158,9 @@ export function SpaceOverview({
         ) : (
           <div className="flex min-w-0 items-center gap-3">
             {space && <SpaceIcon space={space} size="lg" />}
-            <h1 className="min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
+            <h1
+              data-perf="space-title"
+              className="min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
               {spaceName}
             </h1>
           </div>
@@ -186,7 +188,11 @@ export function SpaceOverview({
       >
         <div className="order-1 flex min-w-0 flex-col gap-9">
           <PendingSection spaceId={spaceId} />
-          <section aria-labelledby="recent-heading" className="min-w-0">
+          <section
+            aria-labelledby="recent-heading"
+            data-perf="recent"
+            className="min-w-0"
+          >
           <div className="mb-2.5 flex items-baseline gap-2">
             <h2 id="recent-heading" className={sectionHeading}>
               {folder ? humanizeSegment(folder) : "Latest"}

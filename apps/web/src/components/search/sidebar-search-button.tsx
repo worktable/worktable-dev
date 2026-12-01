@@ -27,6 +27,7 @@ export function SidebarSearchButton({ onOpen }: { onOpen?: () => void }) {
       type="button"
       aria-label="Search"
       aria-haspopup="dialog"
+      data-perf="search-open"
       onClick={() => {
         onOpen?.()
         openSearch()

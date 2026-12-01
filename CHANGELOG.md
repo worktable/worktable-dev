@@ -25,6 +25,7 @@ infrastructure and personal context out of release notes.
 
 ### Changed
 
+- **Agents:** **Settings → Agents** now starts with the list of this Worktable's agents, laid out like **Settings → Team**: each agent with its computer, its access, and Remove. On a Team each row says whose agent it is, and owners and admins can change any agent's access or remove it, while members manage their own. Select an agent's name to rename it, change its icon, or set up auto-reply. On a phone, Remove is in the access menu. **Move Here** is gone; move ChatGPT, Claude or Grok on Cloud's Apps page.
 - **Agents:** An agent's access is now one of three levels: **Edit**, **Read and Reply** or **Read Only**. Read and Reply reads, takes part in threads and replies to comments sent to it, without starting, changing or resolving comments. Read Only reads, including threads, without replying. Agents connected with another mix of the earlier checkboxes show **Custom** and keep exactly their access until you pick a level.
 
 ## [0.1.53] - 2026-12-01

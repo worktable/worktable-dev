@@ -23,7 +23,7 @@ const LOGO_MARKS: IconSearchMark[] = AGENT_LOGO_CHOICES.map((logo) => ({
   node: <AgentAvatar name={logo.name} icon={logo.key} className="size-6" />,
 }))
 
-/** An agent's name, icon, and access, as its owner sets them. */
+/** An agent's name, icon and, when asked for, access, as its owner sets them. */
 export function AgentFields({
   platform,
   name,
@@ -40,9 +40,9 @@ export function AgentFields({
   onNameChange: (name: string) => void
   icon: string | null
   onIconChange: (icon: string | null) => void
-  access: AgentAccess | null
-  onAccessChange: (level: AccessLevel) => void
-  alwaysOn: boolean
+  access?: AgentAccess | null
+  onAccessChange?: (level: AccessLevel) => void
+  alwaysOn?: boolean
   autoFocus?: boolean
 }) {
   const id = useId()
@@ -96,7 +96,7 @@ export function AgentFields({
           }
         />
       </div>
-      {access ? (
+      {access && onAccessChange ? (
         <AccessMenu
           value={access}
           onChange={onAccessChange}

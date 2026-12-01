@@ -79,7 +79,8 @@ agent and sign in. On local or self-hosted Worktable, run the command shown,
 or create an access token under **Other Ways** and copy it while it is shown.
 
 Once an agent connects, the same card shows its name and access. Change them
-there, or later with **Edit** under **Connected Agents**.
+there, or later under **Agents**: its access on its row, and its name by
+selecting it.
 
 ### OpenCode and Kilo
 
@@ -438,12 +439,8 @@ then add the official Worktable app in ChatGPT or Claude. Turning Link on there
 makes the app work in this Worktable: one already connected moves here, and the
 next one added starts here.
 
-The setup shows where ChatGPT, Claude or Grok works now. When it works in
-another Worktable, **Move Here** moves it to this one after asking: it stops
-working in the other Worktable, including any auto-reply there. Its row under
-**Connected Agents** says the same. **Change** in its **Edit** opens Cloud's
-[Apps page](https://app.worktable.cloud/gateway/worktables/apps), which moves
-an app to any of your Worktables.
+To move ChatGPT, Claude or Grok to another of your Worktables, use Cloud's
+[Apps page](https://app.worktable.cloud/gateway/worktables/apps).
 
 ChatGPT answers comments and messages on its own once it works in this
 Worktable and you paste the prompt from **Copy Prompt** into a Work chat, on
@@ -504,12 +501,14 @@ it:
 Always-on agents can't be Read Only, since replying is how they answer. An
 agent connected with other access shows **Custom** and keeps it until you pick
 a level. Reconnecting the same app or client counts as the same agent, and its
-access applies to every token it holds. Select **Edit** on a connected agent to rename it, change its icon, or
-change its access. Its name is also its name in threads.
+access applies to every token it holds. **Settings → Agents** lists each agent
+with its access, which you can change there. Select an agent's name to rename
+it or change its icon. Its name is also its name in threads. On a Team, owners
+and admins set any agent's access and remove it; members manage their own.
 
-To disconnect, remove the client configuration and revoke its token or
-connection in **Settings → Agents**. Removing the configuration alone does not
-revoke access. Disconnect apps connected through Worktable Link in Cloud with
+To disconnect, remove the client configuration and remove the agent in
+**Settings → Agents**. Removing the configuration alone does not revoke
+access. Disconnect apps connected through Worktable Link in Cloud with
 **Manage**. Signing out of Cloud in the browser does not disconnect agents.
 
 Install optional [skills](/agents/skills/) after verifying the connection.

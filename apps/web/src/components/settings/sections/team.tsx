@@ -1,22 +1,20 @@
-import { useState, lazy, Suspense, type ReactNode } from "react"
-import { ChevronDown, Mail, Trash2 } from "lucide-react"
+import { useState, lazy, Suspense } from "react"
+import { Mail } from "lucide-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { Input } from "@worktable/ui/components/input"
 import { Card } from "@worktable/ui/components/card"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import { toast } from "@worktable/ui/components/sonner"
 import { SettingsGroup } from "../settings-group"
 import { LinkToSend } from "../link-to-send"
+import { PersonRow, RemoveButton, RowLabel, RowSelect } from "../row-parts"
 import { copyText } from "@/lib/clipboard"
 import { PlanFullNotice } from "@/components/billing/plan-full-notice"
 import { roomFor, useCloudPlan } from "@/lib/cloud-plan"
@@ -576,99 +574,6 @@ function TeamMembers({
         }}
       />
     </div>
-  )
-}
-
-/**
- * One person or invitation. Role or status and the remove button sit in
- * fixed columns, so they line up down the list.
- */
-function PersonRow({
-  avatar,
-  name,
-  detail,
-  status,
-  action,
-}: {
-  avatar: ReactNode
-  name: ReactNode
-  detail: string
-  status: ReactNode
-  action: ReactNode
-}) {
-  return (
-    <li className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_7rem_2rem] items-center gap-3 px-1 py-2">
-      {avatar}
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-        <p className="truncate text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <div className="flex">{status}</div>
-      <div className="flex justify-end">{action}</div>
-    </li>
-  )
-}
-
-/** A role or status that opens choices; its text starts where a plain label's does. */
-function RowSelect({
-  label,
-  aria,
-  disabled,
-  children,
-}: {
-  label: string
-  aria: string
-  disabled?: boolean
-  children: ReactNode
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            aria-label={aria}
-            className="w-full justify-between px-2 font-normal text-muted-foreground"
-          />
-        }
-      >
-        {label}
-        <ChevronDown className="size-3.5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function RowLabel({ children }: { children: ReactNode }) {
-  return <span className="px-2 text-sm text-muted-foreground">{children}</span>
-}
-
-function RemoveButton({
-  label,
-  disabled,
-  onClick,
-}: {
-  label: string
-  disabled?: boolean
-  onClick: () => void
-}) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      className="text-muted-foreground hover:text-destructive"
-      onClick={onClick}
-    >
-      <Trash2 className="size-4" />
-    </Button>
   )
 }
 

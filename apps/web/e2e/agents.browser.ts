@@ -146,9 +146,10 @@ test("a connected Grok account stays editable while another account is added", a
   await openAgents(page)
   await page.setViewportSize({ width: 390, height: 844 })
   const dialog = page.getByRole("dialog")
-  const connected = dialog.getByRole("region", { name: "Connected agents" })
+  const connected = dialog.getByRole("region", { name: "Agents", exact: true })
   const comet = connected.getByRole("listitem").filter({ hasText: "Comet" })
-  await comet.getByRole("button", { name: "Edit", exact: true }).click()
+  // An agent's name opens it.
+  await comet.getByRole("button", { name: "Comet", exact: true }).click()
   await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Comet"
   )
@@ -197,7 +198,7 @@ test("a connected Grok account stays editable while another account is added", a
     dialog.getByRole("textbox", { name: "Bot name", exact: true })
   ).toHaveCount(0)
   await expect(comet).toContainText("Connected")
-  await orbit.getByRole("button", { name: "Edit", exact: true }).click()
+  await orbit.getByRole("button", { name: "Orbit", exact: true }).click()
   await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Orbit"
   )
@@ -210,7 +211,7 @@ test("a connected Grok account stays editable while another account is added", a
     animations: "disabled",
   })
   await page.getByRole("button", { name: "Close", exact: true }).click()
-  await comet.getByRole("button", { name: "Edit", exact: true }).click()
+  await comet.getByRole("button", { name: "Comet", exact: true }).click()
   await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Comet"
   )
@@ -316,10 +317,9 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
     await expect(tiles.nth(index)).toHaveAccessibleName(name)
   await expect(
     dialog
-      .getByRole("region", { name: "Connected Agents" })
-      .getByText("Claude", { exact: true })
+      .getByRole("region", { name: "Agents", exact: true })
+      .getByRole("button", { name: "Claude", exact: true })
   ).toBeVisible()
-  await expect(dialog.getByText("Not used yet", { exact: true })).toBeVisible()
   await expect(dialog.getByRole("button", { name: "New token" })).toHaveCount(0)
 
   // Claude's plugin comes first; leaving for Claude opens a new tab.
@@ -407,11 +407,12 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
       return route.fulfill({ json: { ok: true } })
     }
   )
-  // Disconnect lives in the agent's dialog and asks first.
-  await dialog.getByRole("button", { name: "Edit", exact: true }).click()
-  const editor = page.getByRole("dialog", { name: "Grok Bot", exact: true })
-  await editor.getByRole("button", { name: "Disconnect", exact: true }).click()
-  const confirm = page.getByRole("dialog", { name: "Disconnect Grok Bot?" })
+  // Remove sits on the row. In its only Worktable, removing an agent
+  // disconnects it, so it asks the way Disconnect does.
+  await dialog
+    .getByRole("button", { name: "Remove Claude", exact: true })
+    .click()
+  const confirm = page.getByRole("dialog", { name: "Disconnect Claude?" })
   await confirm.getByRole("button", { name: "Disconnect", exact: true }).click()
   await expect(
     page.getByText("Disconnect unavailable", { exact: true })
@@ -421,7 +422,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
     confirm.getByRole("button", { name: "Disconnect", exact: true })
   ).toBeEnabled()
   await confirm.getByRole("button", { name: "Disconnect", exact: true }).click()
-  await expect(editor).toHaveCount(0)
+  await expect(confirm).toHaveCount(0)
   await expect(
     page.getByText("Agent disconnected. Could not remove its Grok routine.", {
       exact: true,
@@ -797,7 +798,7 @@ test("a one-time token made for an agent survives changing apps and settings sec
   // card is open.
   await relisted
   const listedAgent = dialog
-    .getByRole("region", { name: "Connected Agents", exact: true })
+    .getByRole("region", { name: "Agents", exact: true })
     .getByText("My agent", { exact: true })
   await expect(listedAgent).toHaveCount(0)
 
@@ -834,7 +835,7 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
   await openAgents(page)
   const dialog = page.getByRole("dialog")
   const inventory = dialog.getByRole("region", {
-    name: "Connected Agents",
+    name: "Agents",
     exact: true,
   })
   for (const [app, client, label, logo] of [
@@ -947,7 +948,7 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
   const vscode = inventory
     .getByRole("listitem")
     .filter({ has: page.locator('img[src="/agent-logos/vscode.svg"]') })
-  await vscode.getByRole("button", { name: "Edit", exact: true }).click()
+  await vscode.getByRole("button", { name: "VS Code", exact: true }).click()
   const editor = page
     .getByRole("dialog")
     .filter({ has: page.getByRole("button", { name: "Save", exact: true }) })
@@ -1014,100 +1015,4 @@ test("a failed connection refetch preserves a newly minted one-time token", asyn
   await expect(
     settings.getByText("Couldn’t read the agent connection settings.")
   ).toHaveCount(0)
-})
-
-test("Move Here asks before moving ChatGPT into this Worktable, which connects it here with auto-reply", async ({
-  page,
-}) => {
-  const chatgpt = "https://chatgpt.com/oauth/client.json"
-  let here = false
-  const moves: unknown[] = []
-  const choices = () => ({
-    apps: [
-      {
-        clientId: chatgpt,
-        name: "ChatGPT",
-        family: "chatgpt",
-        changeUrl: "https://cloud.example.test/gateway/worktables/app?app=chatgpt",
-        worktable: here
-          ? { id: `wl_${"b".repeat(32)}`, name: "Notes", here: true }
-          : { id: "hosted_one", name: "Studio", here: false },
-      },
-    ],
-    appsUrl: "https://cloud.example.test/gateway/worktables/apps",
-  })
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({ json: { ...connection, mcpAuthMode: "local-token" } })
-  )
-  await page.route("**/api/linked", (route) =>
-    route.fulfill({ json: { enabled: true, state: "online", account: { user: null } } })
-  )
-  await page.route("**/api/app-choices", async (route) => {
-    if (route.request().method() === "POST") {
-      moves.push(route.request().postDataJSON())
-      here = true
-    }
-    await route.fulfill({ json: choices() })
-  })
-  // ChatGPT reaches this Worktable through Link once it works here.
-  await page.route("**/api/agent-connections", (route) => {
-    if (route.request().method() !== "GET") return route.continue()
-    return route.fulfill({
-      json: {
-        connections: here
-          ? [
-              {
-                id: "acn_link_chatgpt",
-                authKind: "oauth",
-                displayName: "ChatGPT",
-                platform: "chatgpt",
-                icon: null,
-                access: null,
-                target: { kind: "mcp-client", clientId: chatgpt },
-                mode: "on-demand",
-                participant: null,
-                machine: null,
-                scopes: [],
-                connectedAt: null,
-                lastSeenAt: null,
-                permissionGroups: null,
-                link: { manageUrl: "https://cloud.example.test/gateway/worktables/apps" },
-                autoReply: { kind: "chat", state: "off" },
-              },
-            ]
-          : [],
-      },
-    })
-  })
-
-  await openAgents(page)
-  const card = await pick(page, "ChatGPT")
-  await expect(card.getByText("Works in Studio")).toBeVisible()
-
-  // It asks first, and Cancel leaves ChatGPT where it was.
-  await card.getByRole("button", { name: "Move Here" }).click()
-  const confirm = page.getByRole("dialog", { name: "Move ChatGPT here?" })
-  await expect(confirm).toContainText(
-    "It stops working in Studio, including any auto-reply there."
-  )
-  await confirm.getByRole("button", { name: "Cancel" }).click()
-  expect(moves).toEqual([])
-  await expect(card.getByText("Works in Studio")).toBeVisible()
-
-  // Confirming moves it here, naming only the app, and it is connected:
-  // Cloud holds its access, and auto-reply is one paste away.
-  await card.getByRole("button", { name: "Move Here" }).click()
-  await page
-    .getByRole("dialog", { name: "Move ChatGPT here?" })
-    .getByRole("button", { name: "Move Here" })
-    .click()
-  expect(moves).toEqual([{ clientId: chatgpt }])
-  await expect(page.getByText("ChatGPT now works here.")).toBeVisible()
-  await expect(card.getByRole("img", { name: "Connected" })).toBeVisible()
-  await expect(card.getByText("Paste it into a Work chat")).toBeVisible()
-  await expect(
-    card.getByRole("link", { name: "Manage in Cloud" })
-  ).toHaveAttribute("target", "_blank")
-  await card.getByRole("button", { name: "Done", exact: true }).click()
-  await expect(apps(page)).toBeVisible()
 })

@@ -829,6 +829,39 @@ export function requireTeamAgentAdministrator(
   return parseAgent(row)
 }
 
+/**
+ * Who may change an agent's access or remove it: whoever administers it, and
+ * any owner or admin, a member's own agent included. Its name, icon, Spaces
+ * and credentials stay with whoever administers it.
+ */
+export function requireTeamAgentAccessManager(
+  agentId: string,
+  identity: TokenIdentity
+): TeamAgent {
+  const member = requireTeamHuman(identity)
+  if (!managesTeam(member.role))
+    return requireTeamAgentAdministrator(agentId, identity)
+  const row = requireTeamDatabase()
+    .query<
+      AgentRow,
+      [string, string]
+    >("SELECT * FROM wt_agents WHERE worktable_id = ? AND id = ? AND active = 1")
+    .get(currentTeamWorktable()!.id, agentId)
+  if (!row) throw new TeamAccessError("You cannot administer this agent")
+  return parseAgent(row)
+}
+
+/** Whether a change touches only an agent's access, or removes it. */
+export function changesOnlyAccess(patch: object): boolean {
+  return Object.entries(patch).every(
+    ([key, value]) =>
+      value === undefined ||
+      key === "scopeCeiling" ||
+      key === "groups" ||
+      (key === "active" && value === false)
+  )
+}
+
 export function updateTeamAgent(
   agentId: string,
   patch: {
@@ -841,7 +874,9 @@ export function updateTeamAgent(
   },
   identity: TokenIdentity
 ): TeamAgent {
-  const agent = requireTeamAgentAdministrator(agentId, identity)
+  const agent = changesOnlyAccess(patch)
+    ? requireTeamAgentAccessManager(agentId, identity)
+    : requireTeamAgentAdministrator(agentId, identity)
   const worktable = currentTeamWorktable()!
   if (patch.spaceIds !== undefined && agent.ownership !== "personal")
     throw new TeamAccessError("Team agents use explicit Space grants")

@@ -16,9 +16,11 @@ import {
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import {
   bindTeamAgentCredential,
+  changesOnlyAccess,
   createTeamAgent,
   currentRequestIdentity,
   listTeamAgents,
+  requireTeamAgentAccessManager,
   requireTeamAgentAdministrator,
   requireTeamHuman,
   resolveTeamAgentCredential,
@@ -36,6 +38,7 @@ import { participantsByKey, resolveParticipant } from "./participant-store.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { teamDatabasePath } from "./team-database.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
+import { findTeamMemberById } from "./team-members.ts"
 
 function credentialAgentId(key: string): string | null {
   const worktable = currentTeamWorktable()!
@@ -125,6 +128,13 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         >("SELECT credential_key, active FROM wt_agent_credentials WHERE agent_id = ? AND (credential_key LIKE 'oauth:%' OR credential_key LIKE 'workos-agent:%') ORDER BY credential_key LIKE 'oauth:%' DESC, active DESC LIMIT 1")
         .get(row.id)
       const signIn = resource?.credential_key.startsWith("oauth:") ?? false
+      const canManage = Boolean(
+        row.active === 1 &&
+        member &&
+        (row.ownership === "personal"
+          ? row.member_id === member.id
+          : managesTeam(member.role))
+      )
       const retiredOnly = Boolean(resource) && !signIn && !credentials.length
       const rawScopes = [
         ...new Set(credentials.flatMap((token) => token.scopes)),
@@ -153,14 +163,15 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         icon: row.icon,
         ownership: row.ownership,
         memberId: row.member_id,
+        ownerName:
+          row.ownership === "personal" && row.member_id
+            ? (findTeamMemberById(row.member_id)?.name ?? null)
+            : null,
         spaceIds: row.space_ids === null ? null : JSON.parse(row.space_ids),
-        canManage: Boolean(
-          row.active === 1 &&
-          member &&
-          (row.ownership === "personal"
-            ? row.member_id === member.id
-            : managesTeam(member.role))
-        ),
+        canManage,
+        canManageAccess:
+          canManage ||
+          Boolean(row.active === 1 && member && managesTeam(member.role)),
         authKind: signIn
           ? "oauth"
           : retiredOnly
@@ -274,7 +285,9 @@ export async function updateTeamAgentConnection(
   }
 ): Promise<AgentConnection | null> {
   const identity = currentRequestIdentity()!
-  requireTeamAgentAdministrator(id, identity)
+  // Owners and admins set any agent's access; the rest stays with its owner.
+  if (changesOnlyAccess(changes)) requireTeamAgentAccessManager(id, identity)
+  else requireTeamAgentAdministrator(id, identity)
   const tokens = (await listTokens()).filter(
     (token) =>
       token.workspace === getWorkspaceRoot() &&

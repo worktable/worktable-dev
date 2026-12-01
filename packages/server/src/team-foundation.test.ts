@@ -727,10 +727,11 @@ describe("team foundation", () => {
     expect(canAccessSpace("original", "manage", alice)).toBe(false)
     expect(() => requireTeamHuman(alice)).toThrow()
     // A member changes only their own agent's access, and removes only it.
-    for (const patch of [
+    const accessPatches: Array<{ scopeCeiling?: string[]; active?: false }> = [
       { scopeCeiling: ["docs:read"] },
       { active: false },
-    ] as const)
+    ]
+    for (const patch of accessPatches)
       expect(() => updateTeamAgent(aliceAgent.id, patch, member)).toThrow(
         "You cannot administer this agent"
       )

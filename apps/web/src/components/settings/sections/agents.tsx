@@ -882,6 +882,9 @@ export function AgentsGroup({
                 connection?.authKind !== "agent-registration"
               const remove = () =>
                 setRemoving({ connection: connection!, name })
+              // On touch, Remove joins the access menu when there is one.
+              const removeInMenu =
+                touch && removable && settable && !connection?.canReconnect
               const status = connection?.canReconnect ? (
                 <Button
                   variant="ghost"
@@ -905,7 +908,7 @@ export function AgentsGroup({
                       changeAccess.mutate({ connection: connection!, level })
                     }
                   />
-                  {touch && removable ? (
+                  {removeInMenu ? (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={remove}>
@@ -966,7 +969,7 @@ export function AgentsGroup({
                   }
                   status={status}
                   action={
-                    removable && !(touch && settable) ? (
+                    removable && !removeInMenu ? (
                       <RemoveButton
                         label={`Remove ${name}`}
                         disabled={disconnect.isPending}

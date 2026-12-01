@@ -1,0 +1,272 @@
+import { claimOrder, defaultWorktable, type Directory, type WorktableEntry } from "./directory.ts"
+import {
+  ambiguousWorktable,
+  conflictingWorktables,
+  defaultUnreachable,
+  noWorktables,
+  unknownWorktable,
+  worktableUnreachable,
+  type RouterError,
+} from "./errors.ts"
+import { handleOfId, isWorktableHandle, splitSpaceId } from "./ids.ts"
+
+/** How a call that asks several Worktables is answered. */
+export type Merge = "state" | "search" | "pending" | "claim"
+
+export type Route =
+  /**
+   * One Worktable answers. `unnamed` when nothing in the call named it and
+   * the router picked it by the D3 rule.
+   */
+  | { kind: "one"; handle: string; args: Record<string, unknown>; unnamed?: true }
+  /** Ask every Worktable where these ids are, then route again with the answers. */
+  | { kind: "locate"; ids: string[] }
+  /** Several Worktables, in this order, answered as `merge` says. */
+  | { kind: "fanout"; handles: string[]; merge: Merge; args: Record<string, unknown> }
+  | { kind: "error"; error: RouterError }
+
+export interface RouteOptions {
+  /** id -> the handles of the Worktables that said it is there. */
+  located?: Record<string, string[]>
+  /**
+   * Whether the tool only reads. A read that names no Worktable may go
+   * elsewhere when the Default is down; a write never does.
+   */
+  readOnly?: boolean
+}
+
+/** The argument the router adds to every tool, and removes before forwarding. */
+export const WORKTABLE_ARGUMENT = "worktable"
+
+const WORKTABLE_ARGUMENT_SCHEMA = {
+  type: "string",
+  description:
+    "The Worktable to use, by name or @handle. Leave it out to use the one an id or spaceId names, or else your Default Worktable.",
+} as const
+
+/** The tool list with the `worktable` argument added to each tool's input. */
+export function withWorktableArgument<T extends { inputSchema: object }>(tools: T[]): T[] {
+  return tools.map((tool) => {
+    const schema = tool.inputSchema as { properties?: Record<string, unknown> }
+    if (schema.properties && Object.hasOwn(schema.properties, WORKTABLE_ARGUMENT)) return tool
+    return {
+      ...tool,
+      inputSchema: {
+        ...schema,
+        properties: { ...schema.properties, [WORKTABLE_ARGUMENT]: WORKTABLE_ARGUMENT_SCHEMA },
+      },
+    }
+  })
+}
+
+/** Tools that, when nothing names a Worktable, ask every one of them. */
+const FANOUT: Record<string, Merge> = {
+  worktable_state: "state",
+  worktable_search: "search",
+  search: "search",
+  worktable_pending: "pending",
+  worktable_delivery_claim: "claim",
+}
+
+/** Arguments, at the top level or one object down, that hold an id. */
+const ID_KEYS = new Set([
+  "threadId",
+  "messageId",
+  "annotationId",
+  "leaseId",
+  "deliveryLeaseId",
+  "inReplyTo",
+  "responseTo",
+  "replyTo",
+])
+/** Old ids the server can locate; messages and comments it can't. */
+const LOCATABLE_ID = /^(?:thr|lease)_[A-Za-z0-9_-]{12,}$/
+const FETCH_ID_PREFIX = "wt1."
+
+interface Reference {
+  /** How the agent wrote it, for messages. */
+  label: string
+  value: string
+}
+
+/** Each string under `key`, at the top level or one object down. */
+function references(args: Record<string, unknown>, keys: (key: string) => boolean): Reference[] {
+  const found: Reference[] = []
+  const visit = (object: Record<string, unknown>, prefix: string, depth: number) => {
+    for (const [key, value] of Object.entries(object)) {
+      if (typeof value === "string" && keys(key)) found.push({ label: `${prefix}${key}`, value })
+      else if (depth === 0 && value && typeof value === "object" && !Array.isArray(value))
+        visit(value as Record<string, unknown>, `${prefix}${key}.`, 1)
+    }
+  }
+  visit(args, "", 0)
+  return found
+}
+
+/**
+ * The handle in a fetch id's `w`: a string, null for a fetch id without one,
+ * undefined for anything that isn't a fetch id the router can read.
+ */
+function fetchHandle(id: string): string | null | undefined {
+  if (!id.startsWith(FETCH_ID_PREFIX)) return undefined
+  try {
+    const base64 = id.slice(FETCH_ID_PREFIX.length).replace(/-/g, "+").replace(/_/g, "/")
+    const target: unknown = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")))
+    if (!target || typeof target !== "object") return undefined
+    const w = (target as { w?: unknown }).w
+    return typeof w === "string" ? w : null
+  } catch {
+    return undefined
+  }
+}
+
+function byHandle(directory: Directory, handle: string): WorktableEntry | undefined {
+  return directory.worktables.find((worktable) => worktable.handle === handle)
+}
+
+/** A handle, `@handle`, or a Worktable's exact name in any case. */
+function named(directory: Directory, given: string): WorktableEntry[] {
+  const value = given.trim()
+  const handle = value.startsWith("@") ? value.slice(1) : value
+  const exact = byHandle(directory, handle.toLowerCase())
+  if (exact) return [exact]
+  const name = value.toLowerCase()
+  return directory.worktables.filter((worktable) => worktable.name.trim().toLowerCase() === name)
+}
+
+/**
+ * Where a tool call goes. In order, the first that names a Worktable wins:
+ * 1. the `worktable` argument;
+ * 2. a `spaceId` written `space@handle`;
+ * 3. a handle inside an id, or a fetch id's `w`;
+ * 4. an old thread or lease id, through `locate`;
+ * 5. a plain `spaceId`: the Default if it has it, else the one Worktable that does;
+ * 6. nothing: search, pending, claims and the Worktable list ask every
+ *    Worktable; anything else goes to the Default if the agent is in it,
+ *    else to its only Worktable, else the agent is asked to choose (D3).
+ *    A write never goes anywhere else when the Default is down (D4).
+ *
+ * Arguments that name different Worktables in steps 1 to 3 are refused, so
+ * a call never lands anywhere but where every id and Space in it points.
+ */
+export function routeCall(
+  call: { name: string; arguments?: Record<string, unknown> },
+  directory: Directory,
+  options: RouteOptions = {}
+): Route {
+  const { [WORKTABLE_ARGUMENT]: worktableArgument, ...args } = call.arguments ?? {}
+  const merge = FANOUT[call.name]
+  const spaces = references(args, (key) => key === "spaceId")
+  // worktable_state with a Space describes that Space, not the Worktables.
+  const fanout = merge === "state" && spaces.length > 0 ? undefined : merge
+  const to = (handle: string, unnamed = false): Route =>
+    fanout
+      ? { kind: "fanout", handles: [handle], merge: fanout, args }
+      : { kind: "one", handle, args, ...(unnamed ? { unnamed: true as const } : {}) }
+  const error = (routerError: RouterError): Route => ({ kind: "error", error: routerError })
+
+  // Steps 1 to 3: everything that names a Worktable outright must agree.
+  const picked: { chosen?: { handle: string; label: string } } = {}
+  const choose = (handle: string, label: string): RouterError | undefined => {
+    const { chosen } = picked
+    if (!chosen) picked.chosen = { handle, label }
+    else if (chosen.handle !== handle) return conflictingWorktables(chosen.label, label)
+    return undefined
+  }
+  if (typeof worktableArgument === "string" && worktableArgument.trim()) {
+    const matches = named(directory, worktableArgument)
+    if (matches.length === 0) return error(unknownWorktable(JSON.stringify(worktableArgument), directory))
+    if (matches.length > 1)
+      return error(ambiguousWorktable(`Several Worktables are called ${JSON.stringify(worktableArgument)}`, matches))
+    choose(matches[0]!.handle, `worktable ${JSON.stringify(worktableArgument)}`)
+  }
+  for (const space of spaces) {
+    const { handle } = splitSpaceId(space.value)
+    if (handle === null) continue
+    if (!isWorktableHandle(handle) || !byHandle(directory, handle))
+      return error(unknownWorktable(`${space.label} ${JSON.stringify(space.value)}`, directory))
+    const conflict = choose(handle, `${space.label} ${JSON.stringify(space.value)}`)
+    if (conflict) return error(conflict)
+  }
+  const ids = references(args, (key) => ID_KEYS.has(key))
+  const fetchId = call.name === "fetch" && typeof args["id"] === "string" ? args["id"] : undefined
+  const old: string[] = []
+  for (const id of ids) {
+    const handle = handleOfId(id.value)
+    if (handle === null) {
+      if (LOCATABLE_ID.test(id.value)) old.push(id.value)
+      continue
+    }
+    if (!byHandle(directory, handle)) return error(unknownWorktable(id.value, directory))
+    const conflict = choose(handle, id.value)
+    if (conflict) return error(conflict)
+  }
+  if (fetchId !== undefined) {
+    const handle = fetchHandle(fetchId)
+    if (handle) {
+      if (!byHandle(directory, handle)) return error(unknownWorktable("This result id", directory))
+      const conflict = choose(handle, "This result id")
+      if (conflict) return error(conflict)
+    } else if (handle === null) old.push(fetchId)
+  }
+  if (picked.chosen) return to(picked.chosen.handle)
+
+  // Step 4: ids from before handles. Where the host has asked, use that.
+  if (old.length > 0 && directory.worktables.length > 1) {
+    const located = options.located ?? {}
+    const unasked = old.filter((id) => !Object.hasOwn(located, id) && !id.startsWith(FETCH_ID_PREFIX))
+    if (unasked.length > 0) return { kind: "locate", ids: unasked }
+    let found: { handle: string; id: string } | undefined
+    for (const id of old) {
+      const here = (located[id] ?? []).filter((handle) => byHandle(directory, handle))
+      if (here.length > 1)
+        return error(
+          ambiguousWorktable(
+            `${id} is in several Worktables`,
+            here.map((handle) => byHandle(directory, handle)!)
+          )
+        )
+      if (here.length === 1) {
+        if (found && found.handle !== here[0]) return error(conflictingWorktables(found.id, id))
+        found = { handle: here[0]!, id }
+      }
+    }
+    // None said here: the call goes on, and its Worktable answers not found.
+    if (found) return to(found.handle)
+  }
+
+  // Step 5: a Space named without its Worktable.
+  const home = defaultWorktable(directory)
+  for (const space of spaces) {
+    const holders = directory.worktables.filter((worktable) =>
+      worktable.spaces.some((candidate) => candidate.id === space.value)
+    )
+    if (home && holders.includes(home)) return to(home.handle)
+    if (holders.length === 1) return to(holders[0]!.handle)
+    if (holders.length > 1)
+      return error(ambiguousWorktable(`Several Worktables have a Space ${JSON.stringify(space.value)}`, holders))
+  }
+
+  // Step 6: nothing names a Worktable.
+  if (directory.worktables.length === 0) return error(noWorktables())
+  const order = claimOrder(directory)
+  if (fanout) return { kind: "fanout", handles: order, merge: fanout, args }
+  const all = directory.worktables
+  if (options.readOnly) {
+    // Reads continue wherever is up, the Default first.
+    const up = order.map((handle) => byHandle(directory, handle)!).find((worktable) => worktable.available)
+    return up ? to(up.handle, true) : error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+  }
+  const pick = home ?? (all.length === 1 ? all[0] : undefined)
+  if (!pick) return error(ambiguousWorktable("This could go in any of your Worktables", all))
+  if (!pick.available)
+    return error(
+      pick.isDefault
+        ? defaultUnreachable(
+            pick.name,
+            all.filter((worktable) => worktable !== pick && worktable.available)
+          )
+        : worktableUnreachable(pick)
+    )
+  return to(pick.handle, true)
+}

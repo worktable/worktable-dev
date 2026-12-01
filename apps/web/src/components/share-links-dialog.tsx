@@ -178,7 +178,7 @@ export function ShareLinksDialog({
   // Results from an earlier opening never apply to a later one.
   const session = useRef(0)
   const scrollRef = useScrollFade<HTMLDivElement>()
-  // Owners can lift a pause or allow the Space from Settings → Sharing.
+  // Owners and admins can lift a pause or allow the Space from Settings → Sharing.
   const owner = managesTeam(useWorkspace().data?.person?.role)
 
   const links = list.data?.links

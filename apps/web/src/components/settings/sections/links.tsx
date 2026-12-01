@@ -102,7 +102,7 @@ const WHO_MAY_SHARE: Array<{
   value: SharingPolicy["whoMayShare"]
   label: string
 }> = [
-  { value: "owners", label: "Owners only" },
+  { value: "owners", label: "Owners and admins" },
   { value: "space-managers", label: "Space managers" },
   { value: "editors", label: "Anyone who can edit" },
 ]

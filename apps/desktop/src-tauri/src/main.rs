@@ -7910,10 +7910,12 @@ thread_local! {
     /// Set while the buttons are being placed, whose own frame changes need no
     /// answer.
     static PLACING_TRAFFIC_LIGHTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The frame observers on the title bar's views, removed when AppKit
-    /// rebuilds the title bar and its views go away.
-    static TRAFFIC_LIGHT_FRAME_OBSERVERS: std::cell::RefCell<Vec<NotificationObserver>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    /// The frame observers on the title bar's views, each with the view it
+    /// watches, held so the view outlives its observer. When AppKit rebuilds
+    /// the title bar, the observers are removed and only then the views let go.
+    static TRAFFIC_LIGHT_FRAME_OBSERVERS: std::cell::RefCell<
+        Vec<(objc2::rc::Retained<objc2_app_kit::NSView>, NotificationObserver)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
     /// The title bar container and close button whose views carry frame
     /// observers, so a title bar that AppKit rebuilds gets observers of its own.
     static OBSERVED_TRAFFIC_LIGHTS: std::cell::Cell<(*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton)> =
@@ -8036,9 +8038,11 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
     OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.set(views));
     let center = objc2_foundation::NSNotificationCenter::defaultCenter();
     let previous = TRAFFIC_LIGHT_FRAME_OBSERVERS.with(|observers| observers.take());
-    for observer in previous {
-        // SAFETY: the observer came from this center's block registration.
+    for (view, observer) in previous {
+        // SAFETY: the observer came from this center's block registration,
+        // and its view is still held, so it is removed before the view can go.
         unsafe { center.removeObserver(observer.as_ref()) };
+        drop(view);
     }
     // SAFETY: AppKit's notification names are immutable constants.
     let frame_changed = unsafe { NSViewFrameDidChangeNotification };
@@ -8057,7 +8061,9 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
                 place_traffic_lights(&window);
             }
         });
-        TRAFFIC_LIGHT_FRAME_OBSERVERS.with(|observers| observers.borrow_mut().push(observer));
+        let view = objc2::Message::retain(view);
+        TRAFFIC_LIGHT_FRAME_OBSERVERS
+            .with(|observers| observers.borrow_mut().push((view, observer)));
     }
 }
 

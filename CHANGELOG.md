@@ -65,7 +65,7 @@ infrastructure and personal context out of release notes.
 - **Full Worktable:** When a Worktable is at its storage limit, or a file is larger than 64 MiB, uploads, new Docs and drawings, saved versions and pasted images now say so instead of asking you to try again. A drawing that can't save says why and saves once there is room, and a pasted image that can't be saved no longer leaves an empty block.
 - **Comment states:** The comments list says the same as the open comment: To, Delivered to, Read by or Replied by.
 - **Records nobody changed:** Saving a Record with the values it already has no longer marks it as updated, moves it up the list or adds a line to Activity.
-- **Desktop window buttons:** On a Mac, the close, minimize and full-screen buttons stay lined up with the top bar when you resize the window or leave full screen. Before, they jumped to the window's corner.
+- **Desktop title bar:** On a Mac, your Worktable's name sits in the title bar beside the close, minimize and full-screen buttons, as in other Mac apps, so the sidebar starts a row higher. The buttons stay lined up with it while you resize the window or leave full screen. Before, they jumped to the window's corner.
 
 ## [0.1.52] - 2026-11-19
 

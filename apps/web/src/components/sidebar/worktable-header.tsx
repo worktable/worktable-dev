@@ -71,9 +71,8 @@ function WorktableLocation() {
 
 /**
  * The current Worktable, which opens the Worktable menu: every Worktable the
- * person can reach, in groups, then the actions. Desktop draws its titlebar
- * over the sidebar's first row, so there the menu takes the row below an
- * empty drag row; older Desktop builds style that row only.
+ * person can reach, in groups, then the actions. In Desktop it sits in the
+ * title bar, after the window buttons, as a native Mac app's sidebar does.
  */
 export function WorktableHeader() {
   const { data: workspace } = useWorkspace()
@@ -197,7 +196,15 @@ export function WorktableHeader() {
   )
 
   const switcher = (
-    <div className="flex h-12 shrink-0 items-center gap-1 px-2">
+    <div
+      className={
+        desktop
+          ? // The window buttons sit at the row's left; the inset clears them.
+            "flex h-12 shrink-0 items-center gap-1 pr-2 pl-[calc(var(--worktable-desktop-traffic-lights-inset,80px)-0.25rem)]"
+          : "flex h-12 shrink-0 items-center gap-1 px-2"
+      }
+      {...(desktop && { "data-tauri-drag-region": "deep" })}
+    >
       <DropdownMenu
         onOpenChange={(open) => {
           if (!open) return
@@ -214,7 +221,9 @@ export function WorktableHeader() {
                 if (event.pointerType === "mouse") prepare()
               }}
               onFocus={prepare}
-              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent"
+              // In Desktop the menu is only as wide as the name, so the rest
+              // of the title bar row still drags the window.
+              className={`flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent ${desktop ? "" : "flex-1"}`}
             />
           }
         >
@@ -254,11 +263,10 @@ export function WorktableHeader() {
   if (!desktop) return switcher
   return (
     <>
-      <div
-        data-tauri-drag-region="deep"
-        data-worktable-sidebar-header
-        className="flex h-12 shrink-0 items-center px-3"
-      />
+      {/* Older Desktop builds restyle the sidebar's first row, or the one
+          marked as its header, as an empty title bar. This hidden row takes
+          those styles so the menu keeps its place beside the window buttons. */}
+      <div data-worktable-sidebar-header hidden />
       {switcher}
     </>
   )

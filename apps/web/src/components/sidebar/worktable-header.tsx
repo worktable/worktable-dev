@@ -256,7 +256,8 @@ export function WorktableHeader() {
           {settings}
         </DropdownMenuContent>
       </DropdownMenu>
-      <ProvenanceChip />
+      {/* Beside the window buttons there is no room for its label. */}
+      <ProvenanceChip compact={desktop} />
     </div>
   )
 

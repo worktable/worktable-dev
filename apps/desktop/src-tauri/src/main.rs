@@ -7872,17 +7872,19 @@ impl TrafficLights {
 
 #[cfg(target_os = "macos")]
 thread_local! {
-    /// AppKit's own gap between the buttons, read before they are first moved.
-    /// Reading it later could catch one button reset and the next not.
-    static TRAFFIC_LIGHT_SPACING: std::cell::Cell<Option<f64>> =
+    /// AppKit's own layout of the buttons, read before they are first moved:
+    /// their height in their row and the gap between them. Reading either
+    /// later could catch AppKit partway through resetting the buttons, one
+    /// before the next, and keep the buttons uneven.
+    static NATIVE_TRAFFIC_LIGHTS: std::cell::Cell<Option<(f64, f64)>> =
         const { std::cell::Cell::new(None) };
     /// Set while the buttons are being placed, whose own frame changes need no
     /// answer.
     static PLACING_TRAFFIC_LIGHTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The close button whose views carry frame observers, so a title bar that
-    /// AppKit rebuilds gets observers of its own.
-    static OBSERVED_CLOSE_BUTTON: std::cell::Cell<*const objc2_app_kit::NSButton> =
-        const { std::cell::Cell::new(std::ptr::null()) };
+    /// The title bar container and close button whose views carry frame
+    /// observers, so a title bar that AppKit rebuilds gets observers of its own.
+    static OBSERVED_TRAFFIC_LIGHTS: std::cell::Cell<(*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton)> =
+        const { std::cell::Cell::new((std::ptr::null(), std::ptr::null())) };
 }
 
 /// Centres the traffic lights in the workspace header. AppKit puts them back
@@ -7909,25 +7911,33 @@ fn place_traffic_lights(window: &tauri::Window) {
     }
     let [close, minimize, zoom] = &lights.buttons;
     let close_frame = close.frame();
-    let spacing = TRAFFIC_LIGHT_SPACING.with(|cell| {
-        let spacing = cell
-            .get()
-            .unwrap_or(minimize.frame().origin.x - close_frame.origin.x);
-        cell.set(Some(spacing));
-        spacing
+    let native = NATIVE_TRAFFIC_LIGHTS.with(|cell| {
+        cell.get().or_else(|| {
+            let spacing = minimize.frame().origin.x - close_frame.origin.x;
+            // Before AppKit has laid the buttons out they share one place.
+            let native = (spacing > 0.0).then_some((close_frame.origin.y, spacing));
+            cell.set(native);
+            native
+        })
     });
-    // AppKit keeps the buttons a fixed distance above the container's bottom
-    // edge, so the container's height sets how far down they sit. Size it so
-    // the buttons' centre lands on the header's centre.
+    let Some((button_y, spacing)) = native else {
+        return;
+    };
+    // The buttons sit at `button_y` above their row's bottom edge, which
+    // follows the container's, so the container's height sets how far down
+    // they sit. Size it so the buttons' centre lands on the header's centre.
     let mut title_bar_frame = lights.title_bar.frame();
     title_bar_frame.size.height =
-        (DESKTOP_TITLEBAR_HEIGHT + close_frame.size.height) / 2.0 + close_frame.origin.y;
+        (DESKTOP_TITLEBAR_HEIGHT + close_frame.size.height) / 2.0 + button_y;
     title_bar_frame.origin.y = lights.window.frame().size.height - title_bar_frame.size.height;
     PLACING_TRAFFIC_LIGHTS.with(|placing| placing.set(true));
     lights.title_bar.setFrame(title_bar_frame);
+    // Both coordinates are set, so a button AppKit moved on its own, in either
+    // direction, comes back in line with the others.
     for (index, button) in [close, minimize, zoom].iter().enumerate() {
         let mut origin = button.frame().origin;
         origin.x = TRAFFIC_LIGHTS_LEFT + index as f64 * spacing;
+        origin.y = button_y;
         button.setFrameOrigin(origin);
     }
     PLACING_TRAFFIC_LIGHTS.with(|placing| placing.set(false));
@@ -7973,11 +7983,12 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
     let Some(lights) = TrafficLights::of(window) else {
         return;
     };
-    let close: *const objc2_app_kit::NSButton = &*lights.buttons[0];
-    if OBSERVED_CLOSE_BUTTON.with(|observed| observed.get() == close) {
+    let views: (*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton) =
+        (&*lights.title_bar, &*lights.buttons[0]);
+    if OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.get() == views) {
         return;
     }
-    OBSERVED_CLOSE_BUTTON.with(|observed| observed.set(close));
+    OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.set(views));
     // SAFETY: AppKit's notification names are immutable constants.
     let frame_changed = unsafe { NSViewFrameDidChangeNotification };
     let [close, minimize, zoom] = &lights.buttons;

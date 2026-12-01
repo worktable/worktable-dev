@@ -1,10 +1,9 @@
 import { Clock3 } from "lucide-react"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@worktable/ui/components/tooltip"
+import { lazy, Suspense, useState } from "react"
 import { formatArchiveDate } from "@/lib/lifetime"
+
+// Keep the positioning code off the sidebar's startup path.
+const TemporaryMarkTooltip = lazy(() => import("./temporary-mark-tooltip"))
 
 /** Within this long of its date, a temporary doc's clock turns amber. */
 const SOON_MS = 2 * 86_400_000
@@ -27,24 +26,26 @@ export function TemporaryMark({
 }) {
   const soon = archivesSoon(archiveOn)
   const label = archiveOn ? `Archives ${formatArchiveDate(archiveOn)}` : "Temporary"
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null)
+  const close = () => setAnchor(null)
   return (
-    <Tooltip disableHoverablePopup>
-      <TooltipTrigger
-        delay={0}
-        render={
-          <span
-            className={`flex size-6 shrink-0 items-center justify-center ${className}`}
-          />
-        }
-      >
-        <Clock3
-          aria-label={label}
-          className={`size-3.5 ${soon ? "text-warning" : "text-sidebar-foreground/30"}`}
-        />
-      </TooltipTrigger>
-      <TooltipContent role="tooltip" align="end">
-        {label}
-      </TooltipContent>
-    </Tooltip>
+    <span
+      className={`flex size-6 shrink-0 items-center justify-center ${className}`}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") setAnchor(event.currentTarget)
+      }}
+      onPointerLeave={close}
+      onPointerDown={close}
+    >
+      <Clock3
+        aria-label={label}
+        className={`size-3.5 ${soon ? "text-warning" : "text-sidebar-foreground/30"}`}
+      />
+      {anchor && (
+        <Suspense fallback={null}>
+          <TemporaryMarkTooltip anchor={anchor} label={label} onClose={close} />
+        </Suspense>
+      )}
+    </span>
   )
 }

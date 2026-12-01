@@ -21,6 +21,11 @@ import {
   updateSignInAgent,
 } from "../agent-connection-store.ts"
 import { isHosted } from "../hosted.ts"
+import {
+  createCloudInstall,
+  installAddressesOffered,
+  isInstallAgentPlatform,
+} from "../cloud-installs.ts"
 import { disconnectedSignIns } from "../team-agent-connections.ts"
 import { getOwnerSubject } from "../oauth-jwt.ts"
 import { withAutoReply } from "../auto-reply.ts"
@@ -181,6 +186,34 @@ agentConnectionsRouter.post("/", async (c) => {
     }
     throw error
   }
+})
+
+// A coding agent's own address on Cloud, for the command Settings shows. The
+// agent that first signs in there becomes this member's, with this name.
+agentConnectionsRouter.post("/installs", async (c) => {
+  if (!installAddressesOffered())
+    return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
+  const body = (await c.req.json().catch(() => null)) as {
+    platform?: unknown
+    name?: unknown
+  } | null
+  if (!body || !isInstallAgentPlatform(body.platform))
+    return c.json(badRequest("platform must be codex, claude-code or hermes"), 400)
+  const name =
+    body.name === undefined
+      ? undefined
+      : typeof body.name === "string"
+        ? body.name.trim()
+        : ""
+  if (name !== undefined && (!name || name.length > 100))
+    return c.json(badRequest("name must be 1 to 100 characters"), 400)
+  return c.json(
+    createCloudInstall(
+      { platform: body.platform, ...(name ? { name } : {}) },
+      c.get("identity")
+    ),
+    201
+  )
 })
 
 // The owner renames an agent, changes its icon, or changes its access.

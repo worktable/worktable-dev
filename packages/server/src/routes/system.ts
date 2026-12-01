@@ -35,6 +35,7 @@ import { memberAccess } from "../team-access.ts";
 import { normalizePublicUrl } from "../public-origin.ts";
 import { hasOwnerPassword } from "../session-store.ts";
 import { hostedAgentBase, isHosted } from "../hosted.ts";
+import { installAddressesOffered } from "../cloud-installs.ts";
 import { getDocumentSharingConfig } from "../linked-sharing.ts";
 import { runRetentionSweep } from "../version-retention.ts";
 import {
@@ -335,6 +336,8 @@ systemRouter.get("/connection", async (c) => {
       originSource === "config" ||
       originSource === "resource",
     connectorRelease: releaseTag(),
+    // Cloud gives each coding agent its own address, made at its Add step.
+    ...(installAddressesOffered() ? { installAddresses: true } : {}),
   });
 });
 

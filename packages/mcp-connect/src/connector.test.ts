@@ -324,6 +324,30 @@ describe("connector transaction model", () => {
       )
     ).toBe(2)
     expect(readFileSync(configPath, "utf8")).toBe(config)
+
+    // An agent's own address names this computer in each request, so
+    // Worktable shows the agent with the machine it was set up on.
+    expect(
+      await runConnector(
+        [
+          "--oauth",
+          "--server",
+          "https://app.worktable.cloud",
+          "--mcp-url",
+          "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop",
+          "--client",
+          "codex",
+        ],
+        output.io,
+        { ...host.dependencies, signInClient: async () => "no-terminal" }
+      )
+    ).toBe(0)
+    // It takes the place of this Worktable's entry rather than adding one.
+    const installed = readFileSync(configPath, "utf8")
+    expect(installed).toContain(
+      '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop"\nhttp_headers = { X-Worktable-Machine = "test-agent" }\n'
+    )
+    expect(installed).not.toContain("api/mcp/w/team_one\"")
   })
 
   it("writes a real client config and retries only idempotent completion", async () => {

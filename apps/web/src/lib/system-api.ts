@@ -201,6 +201,11 @@ export interface ConnectionInfo {
    * command runs. Null for builds that aren't a release; older servers omit it.
    */
   connectorRelease?: string | null
+  /**
+   * True when Cloud gives each coding agent its own address, made when its
+   * command is shown, so each install is its own agent.
+   */
+  installAddresses?: boolean
 }
 
 /**

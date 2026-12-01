@@ -167,7 +167,9 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
       endpoint.search ||
       endpoint.hash ||
       !["http:", "https:"].includes(endpoint.protocol) ||
-      !/^\/api\/mcp(?:\/[wd]\/[A-Za-z0-9_-]+)?\/?$/.test(endpoint.pathname)
+      !/^\/api\/mcp(?:\/[wd]\/[A-Za-z0-9_-]+(?:\/i\/[A-Za-z0-9_-]+)?)?\/?$/.test(
+        endpoint.pathname
+      )
     )
       throw new Error(
         "--mcp-url must be an OAuth MCP endpoint on the chosen Worktable server"
@@ -184,6 +186,12 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
     replace,
     oauth,
   }
+}
+
+/** A computer's short name, as Worktable shows it beside an agent. */
+export function machineName(hostname: string): string | null {
+  const name = hostname.split(".")[0]!.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 63)
+  return /^[A-Za-z0-9]/.test(name) ? name : null
 }
 
 interface RedeemResponse {
@@ -489,9 +497,16 @@ async function runOAuthConnector(
     return 1
   }
   const selected = args.all ? detected : clients
+  const endpoint = args.mcpUrl ?? `${args.origin}/api/mcp`
+  // An agent's own address on Cloud: Worktable shows the agent with the
+  // computer it was set up on, which its requests name in a header.
+  const machine = /\/i\/[^/]+$/.test(new URL(endpoint).pathname)
+    ? machineName(dependencies.hostname())
+    : null
   const target = {
-    endpoint: args.mcpUrl ?? `${args.origin}/api/mcp`,
+    endpoint,
     ...(args.name ? { name: args.name } : {}),
+    ...(machine ? { machine } : {}),
   }
   const preflight = runPreflight(
     selected,

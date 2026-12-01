@@ -180,6 +180,11 @@ export function openTeamDatabase(create = false): Database | null {
         sponsor_member_id TEXT, minimum_issued_at INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
         disconnected_at INTEGER
       );
+      CREATE TABLE IF NOT EXISTS wt_agent_installs (
+        id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, member_id TEXT NOT NULL,
+        name TEXT NOT NULL, platform TEXT NOT NULL, created_at INTEGER NOT NULL,
+        agent_id TEXT, machine TEXT
+      );
       CREATE TABLE IF NOT EXISTS wt_operators (
         worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
         PRIMARY KEY (worktable_id, user_id)

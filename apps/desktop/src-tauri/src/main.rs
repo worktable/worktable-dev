@@ -7910,6 +7910,10 @@ thread_local! {
     /// Set while the buttons are being placed, whose own frame changes need no
     /// answer.
     static PLACING_TRAFFIC_LIGHTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The frame observers on the title bar's views, removed when AppKit
+    /// rebuilds the title bar and its views go away.
+    static TRAFFIC_LIGHT_FRAME_OBSERVERS: std::cell::RefCell<Vec<NotificationObserver>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// The title bar container and close button whose views carry frame
     /// observers, so a title bar that AppKit rebuilds gets observers of its own.
     static OBSERVED_TRAFFIC_LIGHTS: std::cell::Cell<(*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton)> =
@@ -7979,31 +7983,36 @@ fn place_traffic_lights(window: &tauri::Window) {
     PLACING_TRAFFIC_LIGHTS.with(|placing| placing.set(false));
 }
 
+/// A registration with the notification center, which keeps it until it is
+/// removed.
+#[cfg(target_os = "macos")]
+type NotificationObserver =
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>;
+
 /// Calls `on_notification` on the main thread each time `object` posts `name`,
-/// for as long as the app runs.
+/// until the returned observer is removed from the default center.
 #[cfg(target_os = "macos")]
 fn observe_notification(
     name: &objc2_foundation::NSNotificationName,
     object: &objc2::runtime::AnyObject,
     on_notification: impl Fn() + 'static,
-) {
+) -> NotificationObserver {
     use block2::RcBlock;
     use objc2_foundation::{NSNotification, NSNotificationCenter};
 
     let block =
         RcBlock::new(move |_notification: std::ptr::NonNull<NSNotification>| on_notification());
-    // SAFETY: the observed object is a live view or the window, the
-    // notification is posted on the main thread with no queue, and the
-    // observer lives as long as the app, as the window does.
-    let observer = unsafe {
+    // SAFETY: the observed object is a live view or the window, and the
+    // notification is posted on the main thread with no queue. Callers
+    // remove the observer before a view it watches goes away.
+    unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
             Some(name),
             Some(object),
             None,
             &block,
         )
-    };
-    std::mem::forget(observer);
+    }
 }
 
 /// Watches the frames of the title bar, the button row and each button, so
@@ -8025,6 +8034,12 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
         return;
     }
     OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.set(views));
+    let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+    let previous = TRAFFIC_LIGHT_FRAME_OBSERVERS.with(|observers| observers.take());
+    for observer in previous {
+        // SAFETY: the observer came from this center's block registration.
+        unsafe { center.removeObserver(observer.as_ref()) };
+    }
     // SAFETY: AppKit's notification names are immutable constants.
     let frame_changed = unsafe { NSViewFrameDidChangeNotification };
     let [close, minimize, zoom] = &lights.buttons;
@@ -8037,11 +8052,12 @@ fn observe_traffic_light_frames(window: &tauri::Window) {
     ] {
         view.setPostsFrameChangedNotifications(true);
         let window = window.clone();
-        observe_notification(frame_changed, view, move || {
+        let observer = observe_notification(frame_changed, view, move || {
             if !PLACING_TRAFFIC_LIGHTS.with(std::cell::Cell::get) {
                 place_traffic_lights(&window);
             }
         });
+        TRAFFIC_LIGHT_FRAME_OBSERVERS.with(|observers| observers.borrow_mut().push(observer));
     }
 }
 
@@ -8076,22 +8092,37 @@ fn keep_traffic_lights_placed(window: &tauri::Window) {
             NSWindowWillExitFullScreenNotification,
         )
     };
+    // These watch the window, which lives as long as the app, so they are
+    // never removed.
     let placing = window.clone();
-    observe_notification(resized, &lights.window, move || {
+    std::mem::forget(observe_notification(resized, &lights.window, move || {
         place_traffic_lights(&placing);
-    });
-    for name in [resize_ended, full_screen_ended] {
-        let window = window.clone();
-        observe_notification(name, &lights.window, move || {
-            place_traffic_lights(&window);
-            observe_traffic_light_frames(&window);
-        });
-    }
+    }));
+    let resizing = window.clone();
+    std::mem::forget(observe_notification(
+        resize_ended,
+        &lights.window,
+        move || {
+            place_traffic_lights(&resizing);
+            observe_traffic_light_frames(&resizing);
+        },
+    ));
+    let leaving_full_screen = window.clone();
+    std::mem::forget(observe_notification(
+        full_screen_ended,
+        &lights.window,
+        move || {
+            place_traffic_lights(&leaving_full_screen);
+            observe_traffic_light_frames(&leaving_full_screen);
+            // A page that loaded during the exit marked itself full screen.
+            show_workspace_full_screen(leaving_full_screen.app_handle(), false);
+        },
+    ));
     for (name, full_screen) in [(entering, true), (leaving, false)] {
         let app = window.app_handle().clone();
-        observe_notification(name, &lights.window, move || {
+        std::mem::forget(observe_notification(name, &lights.window, move || {
             show_workspace_full_screen(&app, full_screen);
-        });
+        }));
     }
 }
 

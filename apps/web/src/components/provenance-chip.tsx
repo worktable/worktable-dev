@@ -26,7 +26,8 @@ export function ProvenanceChip({
   compact = false,
 }: {
   /** Shows only the dot, for a row with no room for the label, which the
-   * popover and the accessible name still give. */
+   * popover and the accessible name still give. The row must be positioned:
+   * the popover spans it. */
   compact?: boolean
 }) {
   const { data: ws } = useWorkspace()
@@ -78,7 +79,8 @@ export function ProvenanceChip({
   return (
     <div
       ref={ref}
-      className="relative shrink-0"
+      // Compact, the popover anchors to the row the chip sits in instead.
+      className={compact ? "shrink-0" : "relative shrink-0"}
       onMouseEnter={cancelClose}
       onMouseLeave={scheduleClose}
     >
@@ -105,10 +107,10 @@ export function ProvenanceChip({
         <div
           role="status"
           onMouseEnter={cancelClose}
-          // The compact dot sits at the sidebar's right edge, which clips
-          // what overflows it: open leftward, narrow enough for the
-          // narrowest sidebar.
-          className={`overlay-floating absolute top-full z-50 mt-1.5 rounded-md bg-popover p-3 text-xs text-popover-foreground ${compact ? "right-0 w-52" : "left-0 w-64"}`}
+          // The sidebar clips what overflows it. Compact, the popover spans
+          // the chip's row, which is the sidebar's width, so it fits wherever
+          // the dot sits.
+          className={`overlay-floating absolute top-full z-50 mt-1.5 rounded-md bg-popover p-3 text-xs text-popover-foreground ${compact ? "inset-x-2" : "left-0 w-64"}`}
         >
           <div className="font-semibold">
             {label}

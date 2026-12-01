@@ -68,28 +68,34 @@ export function RowSelect({
   disabled?: boolean
   children: ReactNode
 }) {
-  const [ref, container] = useDrawerPortal<HTMLButtonElement>()
+  const [ref, container] = useDrawerPortal<HTMLSpanElement>()
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            ref={ref}
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            aria-label={aria}
-            className="w-full justify-between px-2 font-normal text-muted-foreground"
-          />
-        }
-      >
-        {label}
-        <ChevronDown className="size-3.5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72" container={container}>
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    // The wrapper only finds the drawer; the menu keeps its trigger's ref.
+    <span ref={ref} className="contents">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled}
+              aria-label={aria}
+              className="w-full justify-between px-2 font-normal text-muted-foreground"
+            />
+          }
+        >
+          {label}
+          <ChevronDown className="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="w-72"
+          container={container}
+        >
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
   )
 }
 

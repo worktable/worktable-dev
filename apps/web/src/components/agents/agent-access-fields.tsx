@@ -72,9 +72,9 @@ export function AccessMenu({
   disabled?: boolean
 }) {
   const id = useId()
-  const [ref, container] = useDrawerPortal<HTMLButtonElement>()
+  const [ref, container] = useDrawerPortal<HTMLDivElement>()
   return (
-    <div className="flex flex-col gap-1.5">
+    <div ref={ref} className="flex flex-col gap-1.5">
       <span id={id} className="text-sm font-medium text-foreground">
         Access
       </span>
@@ -82,7 +82,6 @@ export function AccessMenu({
         <DropdownMenuTrigger
           render={
             <Button
-              ref={ref}
               variant="outline"
               disabled={disabled}
               aria-labelledby={`${id} ${id}-value`}

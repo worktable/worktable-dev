@@ -410,9 +410,9 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   // Remove sits on the row. In its only Worktable, removing an agent
   // disconnects it, so it asks the way Disconnect does.
   await dialog
-    .getByRole("button", { name: "Remove Grok Bot", exact: true })
+    .getByRole("button", { name: "Remove Claude", exact: true })
     .click()
-  const confirm = page.getByRole("dialog", { name: "Disconnect Grok Bot?" })
+  const confirm = page.getByRole("dialog", { name: "Disconnect Claude?" })
   await confirm.getByRole("button", { name: "Disconnect", exact: true }).click()
   await expect(
     page.getByText("Disconnect unavailable", { exact: true })

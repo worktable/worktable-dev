@@ -637,7 +637,7 @@ function managesAccess(connection: AgentConnection): boolean {
 }
 
 /** On a Team, whose agent this is. */
-function ownerLine(
+function ownerOf(
   connection: AgentConnection,
   viewer: string | null
 ): string | undefined {
@@ -824,6 +824,28 @@ export function AgentsGroup({
   const oauthInventoryUnavailable =
     (connectionsQuery.data?.unavailableAuthKinds?.length ?? 0) > 0
   const pending = changeAccess.isPending ? changeAccess.variables : undefined
+  const access = (connection: AgentConnection) =>
+    pending?.connection.id === connection.id ? pending.level : connection.access
+  // Who may remove it and set its access here. A Link app's are Cloud's.
+  const removable = (connection: AgentConnection | undefined) =>
+    Boolean(connection && !connection.link && managesAccess(connection))
+  const settable = (connection: AgentConnection | undefined) =>
+    Boolean(
+      connection &&
+      access(connection) != null &&
+      managesAccess(connection) &&
+      connection.authKind !== "agent-registration"
+    )
+  // On touch, Remove joins the access menu when there is one.
+  const removeInMenu = (connection: AgentConnection | undefined) =>
+    touch &&
+    removable(connection) &&
+    settable(connection) &&
+    !connection?.canReconnect
+  // Without a bin on any row, the list drops that column.
+  const binColumn = rows.some(
+    ({ connection }) => removable(connection) && !removeInMenu(connection)
+  )
   return (
     <section className="flex flex-col gap-3" aria-labelledby="agents-list">
       <h3 id="agents-list" className="text-sm font-medium text-foreground">
@@ -866,25 +888,9 @@ export function AgentsGroup({
                   setGrokOpen(true)
                 } else setEditing(connection!)
               }
-              const access =
-                connection &&
-                (pending?.connection.id === connection.id
-                  ? pending.level
-                  : connection.access)
-              const manages = connection ? managesAccess(connection) : false
-              // A Link app's access and sign-in are Cloud's.
-              const removable = Boolean(
-                connection && !connection.link && manages
-              )
-              const settable =
-                access != null &&
-                manages &&
-                connection?.authKind !== "agent-registration"
+              const level = connection ? access(connection) : null
               const remove = () =>
                 setRemoving({ connection: connection!, name })
-              // On touch, Remove joins the access menu when there is one.
-              const removeInMenu =
-                touch && removable && settable && !connection?.canReconnect
               const status = connection?.canReconnect ? (
                 <Button
                   variant="ghost"
@@ -895,20 +901,20 @@ export function AgentsGroup({
                 >
                   Reconnect
                 </Button>
-              ) : settable ? (
+              ) : settable(connection) && level ? (
                 <RowSelect
-                  label={accessLabel(access)}
+                  label={accessLabel(level)}
                   aria={`Access for ${name}`}
                   disabled={changeAccess.isPending}
                 >
                   <AccessLevelItems
-                    value={access}
+                    value={level}
                     alwaysOn={connection!.mode === "always-on"}
                     onChange={(level) =>
                       changeAccess.mutate({ connection: connection!, level })
                     }
                   />
-                  {removeInMenu ? (
+                  {removeInMenu(connection) ? (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={remove}>
@@ -917,8 +923,8 @@ export function AgentsGroup({
                     </>
                   ) : null}
                 </RowSelect>
-              ) : access ? (
-                <RowLabel>{accessLabel(access)}</RowLabel>
+              ) : level ? (
+                <RowLabel>{accessLabel(level)}</RowLabel>
               ) : grok ? (
                 <RowLabel>{GROK_BOT_STATUS_LABELS[grok.status]}</RowLabel>
               ) : null
@@ -942,34 +948,33 @@ export function AgentsGroup({
                     </span>
                   }
                   name={
-                    <span className="flex min-w-0 items-baseline gap-1">
-                      {opens ? (
-                        <button
-                          type="button"
-                          onClick={open}
-                          className="min-w-0 truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                        >
-                          {name}
-                        </button>
-                      ) : (
-                        <span className="min-w-0 truncate">{name}</span>
-                      )}
-                      {connection?.machine ? (
-                        <span className="min-w-0 shrink-[2] truncate font-normal text-muted-foreground">
-                          · {connection.machine}
-                        </span>
-                      ) : null}
-                    </span>
+                    opens ? (
+                      <button
+                        type="button"
+                        onClick={open}
+                        className="max-w-full truncate rounded-sm text-left align-bottom outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                      >
+                        {name}
+                      </button>
+                    ) : (
+                      name
+                    )
                   }
                   detail={
                     connection
-                      ? (ownerLine(connection, viewer) ??
-                        (connection.link ? "Worktable Link" : undefined))
+                      ? [
+                          connection.machine,
+                          ownerOf(connection, viewer),
+                          connection.link ? "Worktable Link" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
                       : undefined
                   }
                   status={status}
                   action={
-                    removable && !removeInMenu ? (
+                    !binColumn ? undefined : removable(connection) &&
+                      !removeInMenu(connection) ? (
                       <RemoveButton
                         label={`Remove ${name}`}
                         disabled={disconnect.isPending}

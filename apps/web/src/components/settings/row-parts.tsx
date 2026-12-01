@@ -11,7 +11,9 @@ import { cn } from "@worktable/ui/lib/utils"
 /**
  * One person, invitation or agent in a Settings list. Its role, access or
  * status and the remove button sit in fixed columns, so they line up down the
- * list. `wide` makes room for a longer status, such as Read and Reply.
+ * list. `wide` makes room for a longer status, such as Read and Reply. A list
+ * whose rows have no remove button at all leaves `action` out, and its rows
+ * drop that column.
  */
 export function PersonRow({
   avatar,
@@ -25,15 +27,18 @@ export function PersonRow({
   name: ReactNode
   detail?: ReactNode
   status: ReactNode
-  action: ReactNode
+  action?: ReactNode
   wide?: boolean
 }) {
+  const column = action !== undefined
   return (
     <li
       className={cn(
         "grid min-h-14 items-center gap-3 px-1 py-2",
         wide
-          ? "grid-cols-[auto_minmax(0,1fr)_9rem_2rem]"
+          ? column
+            ? "grid-cols-[auto_minmax(0,1fr)_9rem_2rem]"
+            : "grid-cols-[auto_minmax(0,1fr)_9rem]"
           : "grid-cols-[auto_minmax(0,1fr)_7rem_2rem]"
       )}
     >
@@ -45,7 +50,7 @@ export function PersonRow({
         ) : null}
       </div>
       <div className="flex">{status}</div>
-      <div className="flex justify-end">{action}</div>
+      {column ? <div className="flex justify-end">{action}</div> : null}
     </li>
   )
 }

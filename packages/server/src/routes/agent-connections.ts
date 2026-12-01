@@ -2,10 +2,9 @@ import { randomUUID } from "node:crypto"
 import { hostedOAuthPrincipalId } from "@worktable/hosted-contract"
 import {
   agentConnectionPlatform,
-  DEFAULT_AGENT_ACCESS,
   isAgentPlatformId,
   isDirectAgentLabel,
-  type AgentAccess,
+  requestedGroups,
   type AgentConnection,
   type AgentPlatformId,
 } from "@worktable/types"
@@ -21,6 +20,7 @@ import {
   updateSignInAgent,
 } from "../agent-connection-store.ts"
 import { isHosted } from "../hosted.ts"
+import { hasScope } from "../token-store.ts"
 import {
   createCloudInstall,
   installAddressesOffered,
@@ -86,20 +86,7 @@ agentConnectionsRouter.delete("/:id", async (c) => {
 
 const ICON_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-function parseAccess(value: unknown): AgentAccess | undefined | false {
-  if (value === undefined) return undefined
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const access = value as Record<string, unknown>
-  return typeof access["threads"] === "boolean" &&
-    typeof access["read"] === "boolean" &&
-    typeof access["edit"] === "boolean"
-    ? {
-        threads: access["threads"],
-        read: access["read"],
-        edit: access["edit"],
-      }
-    : false
-}
+const BAD_ACCESS = "level must be edit, read-reply or read-only"
 
 function badRequest(error: string) {
   return { error, code: "BAD_REQUEST" }
@@ -141,6 +128,7 @@ agentConnectionsRouter.post("/", async (c) => {
     client?: unknown
     displayName?: unknown
     icon?: unknown
+    level?: unknown
     access?: unknown
   } | null
   if (!body) return c.json(badRequest("Expected a JSON object"), 400)
@@ -165,17 +153,12 @@ agentConnectionsRouter.post("/", async (c) => {
   ) {
     return c.json(badRequest("icon must be an icon name or null"), 400)
   }
-  const access = parseAccess(body.access)
-  if (access === false) {
-    return c.json(
-      badRequest("access must have boolean threads, read, and edit"),
-      400
-    )
-  }
+  const groups = requestedGroups(body.level, body.access)
+  if (groups === null) return c.json(badRequest(BAD_ACCESS), 400)
   try {
     const created = await createAgentCredential({
       label: body.client,
-      access: access ?? DEFAULT_AGENT_ACCESS,
+      ...(groups ? { groups } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
       ...(body.icon !== undefined ? { icon: body.icon as string | null } : {}),
     })
@@ -221,6 +204,7 @@ agentConnectionsRouter.patch("/:id", async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     displayName?: unknown
     icon?: unknown
+    level?: unknown
     access?: unknown
     spaceIds?: unknown
   } | null
@@ -242,13 +226,8 @@ agentConnectionsRouter.patch("/:id", async (c) => {
   ) {
     return c.json(badRequest("icon must be an icon name or null"), 400)
   }
-  const access = parseAccess(body.access)
-  if (access === false) {
-    return c.json(
-      badRequest("access must have boolean threads, read, and edit"),
-      400
-    )
-  }
+  const groups = requestedGroups(body.level, body.access)
+  if (groups === null) return c.json(badRequest(BAD_ACCESS), 400)
   const spaceIds = parseSpaceIds(body.spaceIds)
   if (spaceIds === false) {
     return c.json(badRequest("spaceIds must be Space identifiers or null"), 400)
@@ -257,7 +236,7 @@ agentConnectionsRouter.patch("/:id", async (c) => {
     const connection = await updateAgentConnection(c.req.param("id"), {
       ...(displayName !== undefined ? { displayName } : {}),
       ...(body.icon !== undefined ? { icon: body.icon as string | null } : {}),
-      ...(access ? { access } : {}),
+      ...(groups ? { groups } : {}),
       ...(spaceIds !== undefined ? { spaceIds } : {}),
     })
     if (!connection) {
@@ -368,8 +347,11 @@ async function claudeAgent(
   if (!connection.participant)
     return c.json(badRequest("Use Worktable from Claude once first."), 400)
   // The test is a thread, and so is most of what Claude answers.
-  if (!removing && connection.access?.threads === false)
-    return c.json(badRequest("Turn on Threads access for Claude first."), 400)
+  if (!removing && !hasScope(connection.scopes, "threads:write"))
+    return c.json(
+      badRequest("Give Claude Edit or Read and Reply access first."),
+      400
+    )
   return { connection, participantId: connection.participant.id }
 }
 

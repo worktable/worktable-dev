@@ -1,4 +1,4 @@
-import { accessForScope } from "@worktable/types/agent-connections"
+import { levelForScope } from "@worktable/types/agent-connections"
 import type { RequestPrincipal } from "../token-store.ts"
 
 export const AGENT_ID = "worktable-agent"
@@ -38,25 +38,25 @@ export function mkErr(message: string) {
 }
 
 const ACCESS_LABELS = {
-  threads: "Threads",
-  read: "Read workspace",
-  edit: "Edit workspace",
+  edit: "Edit",
+  "read-reply": "Read and Reply",
+  "read-only": "Read Only",
 } as const
 
 const accessRefusals = new WeakSet<object>()
 
 /**
- * A call refused for the agent's access, naming the access that allows it.
- * No OAuth challenge: signing in again never adds access here, turning it on
- * for the agent does.
+ * A call refused for the agent's access, naming the lowest access level that
+ * allows it. No OAuth challenge: signing in again never adds access here,
+ * choosing a level for the agent does.
  */
 export function mkAccessErr(toolName: string, requiredScope: string) {
-  const access = accessForScope(requiredScope)
-  const label = access ? ACCESS_LABELS[access] : null
+  const level = levelForScope(requiredScope)
+  const label = level ? ACCESS_LABELS[level] : null
   const result = mkErr(
     !label
       ? `${toolName} isn't available to agents here.`
-      : `${toolName} needs ${label} access, which this agent doesn't have here. Turn on ${label} for this agent in Settings → Agents.`
+      : `${toolName} needs ${label} access, which this agent doesn't have here. Its owner can change its access in Settings → Agents.`
   )
   accessRefusals.add(result)
   return result

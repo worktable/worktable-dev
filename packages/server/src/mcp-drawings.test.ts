@@ -283,7 +283,7 @@ describe("drawing tools through MCP", () => {
       requestId: "denied",
     })
     expect(denied.isError).toBe(true)
-    expect(JSON.stringify(denied.content)).toContain("needs Read workspace access")
+    expect(JSON.stringify(denied.content)).toContain("needs Read Only access")
     // Signing in again can't add access, so no OAuth challenge sends it there.
     expect(denied._meta?.["mcp/www_authenticate"]).toBeUndefined()
     const guide = await client.callTool({

@@ -506,24 +506,14 @@
                 "description": "Where new work goes when you don't name a Worktable."
               },
               "access": {
-                "type": "object",
-                "properties": {
-                  "threads": {
-                    "type": "boolean"
-                  },
-                  "read": {
-                    "type": "boolean"
-                  },
-                  "edit": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "threads",
-                  "read",
-                  "edit"
+                "type": "string",
+                "enum": [
+                  "edit",
+                  "read-reply",
+                  "read-only",
+                  "custom"
                 ],
-                "additionalProperties": false
+                "description": "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
               },
               "spaces": {
                 "type": "array",

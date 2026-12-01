@@ -1,6 +1,11 @@
 import { browserTeamMemberId } from "./team-context"
 import {
+  accessFromResponse,
   agentConnectionPlatform,
+  checkboxesForLevel,
+  isAccessLevel,
+  levelReceivesMessages,
+  type AccessLevel,
   type AgentAccess,
   type AgentConnection,
   type DirectAgentLabel,
@@ -18,6 +23,30 @@ type ListedAgentInventory = Omit<AgentConnectionInventory, "connections"> & {
   connections: ListedAgentConnection[]
 }
 
+/**
+ * A chosen level as requests carry it. A Cloud from before levels reads the
+ * checkboxes beside it, which never grant more than the level.
+ */
+export function accessRequest(level: AccessLevel): {
+  level: AccessLevel
+  access: ReturnType<typeof checkboxesForLevel>
+} {
+  return { level, access: checkboxesForLevel(level) }
+}
+
+/** An inventory with each agent's access as a level or Custom, whichever shape it came in. */
+function withAccessLevels<T extends { connections: AgentConnection[] }>(
+  inventory: T
+): T {
+  return {
+    ...inventory,
+    connections: inventory.connections.map((connection) => ({
+      ...connection,
+      access: accessFromResponse(connection.access),
+    })),
+  }
+}
+
 function connectionPath(id: string, scope?: "workspace"): string {
   return `/api/agent-connections/${encodeURIComponent(id)}${scope ? "?scope=workspace" : ""}`
 }
@@ -31,7 +60,9 @@ export async function listAgentConnections(
   options: { workspaceAgentsOnCloud?: boolean } = {}
 ): Promise<ListedAgentInventory> {
   if (!options.workspaceAgentsOnCloud || browserTeamMemberId()) {
-    return fetchJSON("/api/agent-connections")
+    return withAccessLevels(
+      await fetchJSON<ListedAgentInventory>("/api/agent-connections")
+    )
   }
   const [signIns, paired] = await Promise.all([
     fetchJSON<AgentConnectionInventory>("/api/agent-connections"),
@@ -39,7 +70,7 @@ export async function listAgentConnections(
       "/api/agent-connections?scope=workspace"
     ).catch(() => null),
   ])
-  return {
+  return withAccessLevels({
     grokBots: paired?.grokBots,
     grokBotCandidates: paired?.grokBotCandidates,
     grokBotMcpUrl: paired?.grokBotMcpUrl,
@@ -54,7 +85,7 @@ export async function listAgentConnections(
       ...(signIns.unavailableAuthKinds ?? []),
       ...(paired ? [] : (["local-token"] as const)),
     ],
-  }
+  })
 }
 
 /** A coding agent's own address on Cloud, for the command its Add step shows. */
@@ -126,14 +157,15 @@ export function updateAgentConnection(
   changes: {
     displayName?: string
     icon?: string | null
-    access?: AgentAccess
+    access?: AccessLevel
     spaceIds?: string[] | null
   },
   scope?: "workspace"
 ): Promise<{ ok: true; connection: AgentConnection }> {
+  const { access, ...rest } = changes
   return fetchJSON(connectionPath(connectionId, scope), {
     method: "PATCH",
-    body: JSON.stringify(changes),
+    body: JSON.stringify({ ...rest, ...(access ? accessRequest(access) : {}) }),
   })
 }
 
@@ -154,10 +186,18 @@ export function updateSignInAgent(
 }
 
 /** The agent an app already is here, if it was connected before. */
-export function getAppAgent(
+export async function getAppAgent(
   label: DirectAgentLabel
 ): Promise<{ connection: AgentConnection | null }> {
-  return fetchJSON(`/api/agent-connections/apps/${encodeURIComponent(label)}`)
+  const { connection } = await fetchJSON<{
+    connection: AgentConnection | null
+  }>(`/api/agent-connections/apps/${encodeURIComponent(label)}`)
+  return {
+    connection: connection && {
+      ...connection,
+      access: accessFromResponse(connection.access),
+    },
+  }
 }
 
 /**
@@ -168,16 +208,14 @@ export function connectAgentApp(input: {
   client: DirectAgentLabel | null
   displayName?: string
   icon?: string | null
-  access: AgentAccess
+  /** Absent, an app connected before keeps its access; a new one gets Edit. */
+  access?: AccessLevel
 }): Promise<{ token: string; connection: AgentConnection }> {
+  const { access, ...rest } = input
   return fetchJSON("/api/agent-connections", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...rest, ...(access ? accessRequest(access) : {}) }),
   })
-}
-
-function sameAccess(a: AgentAccess | null, b: AgentAccess | null): boolean {
-  return a?.threads === b?.threads && a?.read === b?.read && a?.edit === b?.edit
 }
 
 /**
@@ -218,11 +256,11 @@ export async function saveAgentChanges(
       platform: shownPlatform === "other" ? undefined : shownPlatform,
     })
   }
-  // A connection reports access only where it can be changed.
+  // A connection reports access only where it can be changed; Custom stays
+  // until a level is picked.
+  const level = isAccessLevel(changes.access) ? changes.access : null
   const accessChanged =
-    changes.access !== null &&
-    connection.access != null &&
-    !sameAccess(changes.access, connection.access)
+    level !== null && connection.access != null && level !== connection.access
   const spacesChanged =
     changes.spaceIds !== undefined &&
     JSON.stringify(changes.spaceIds) !==
@@ -234,14 +272,16 @@ export async function saveAgentChanges(
         ...(renamed ? { displayName: name } : {}),
         ...(spacesChanged ? { spaceIds: changes.spaceIds } : {}),
         ...(iconChanged ? { icon: changes.icon } : {}),
-        ...(accessChanged && changes.access ? { access: changes.access } : {}),
+        ...(accessChanged && level ? { access: level } : {}),
       },
       connection.requestScope
     )
   }
-  if (signInClient) {
+  // In Threads unless it can't reply there; Custom keeps what it has.
+  const shown = changes.access ?? connection.access
+  if (signInClient && shown !== "custom") {
     await updateSignInAgent(signInClient, {
-      threads: (changes.access ?? connection.access)?.threads ?? true,
+      threads: isAccessLevel(shown) ? levelReceivesMessages(shown) : true,
     })
   }
 }

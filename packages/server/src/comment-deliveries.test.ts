@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import type { Annotation } from "@worktable/types"
+import { scopesForLevel, type Annotation } from "@worktable/types"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
@@ -190,6 +190,113 @@ afterEach(async () => {
 })
 
 describe("comments delivered to an agent's runtime", () => {
+  it("lets Read and Reply answer comments sent to it, and Read Only only read", async () => {
+    const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
+    const sent = await comment("deck", agentId, "Shorten slide one.")
+    const aside = await comment("deck", agentId, "Fix the title.")
+    // A comment to nobody: Read and Reply doesn't answer it.
+    const other = await app.fetch(
+      new Request("http://localhost/api/spaces/demo/annotations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: { type: "block", docPath: "notes", blockId: "s1" },
+          category: "comment",
+          body: "Someone check this.",
+        }),
+      })
+    )
+    const unsent = ((await other.json()) as { annotation: Annotation }).annotation
+
+    const reader = await runtime(robin, "released", scopesForLevel("read-only"))
+    try {
+      // Read Only reads threads, and neither claims nor posts.
+      await reader.call("worktable_threads_read", { action: "list" })
+      await expect(claim(reader.call)).rejects.toThrow("needs Read and Reply access")
+      await expect(
+        reader.call("worktable_threads_write", {
+          action: "post",
+          body: "Hi",
+          idempotencyKey: "read-only-post",
+        })
+      ).rejects.toThrow("needs Read and Reply access")
+      await expect(
+        reader.call("worktable_annotations_write", {
+          action: "reply",
+          spaceId: "demo",
+          annotationId: sent.id,
+          body: "On it.",
+        })
+      ).rejects.toThrow("needs Read and Reply access")
+    } finally {
+      await reader.close()
+    }
+
+    const replier = await runtime(robin, "released", scopesForLevel("read-reply"))
+    try {
+      const page = (await claim(replier.call))!
+      expect(page.comments).toHaveLength(2)
+      await replier.call("worktable_thread_delivery", {
+        action: "accept",
+        messageId: page.messageId,
+        leaseId: page.leaseId,
+      })
+      await replier.call("worktable_annotations_write", {
+        action: "reply",
+        spaceId: "demo",
+        annotationId: aside.id,
+        body: "Title fixed.",
+      })
+      await replier.call("worktable_thread_delivery", {
+        action: "reply",
+        messageId: page.messageId,
+        leaseId: page.leaseId,
+        body: "Shortened.",
+      })
+      expect((await readAnnotation("demo", sent.id)).thread.map((m) => m.body)).toEqual([
+        "Shortened.",
+      ])
+      expect((await readAnnotation("demo", aside.id)).thread.map((m) => m.body)).toEqual([
+        "Title fixed.",
+      ])
+
+      // It doesn't answer, start, change or resolve comments otherwise.
+      await expect(
+        replier.call("worktable_annotations_write", {
+          action: "reply",
+          spaceId: "demo",
+          annotationId: unsent.id,
+          body: "Checked.",
+        })
+      ).rejects.toThrow("only to comments sent to it")
+      await expect(
+        replier.call("worktable_annotations_write", {
+          action: "create",
+          spaceId: "demo",
+          target: { type: "block", docPath: "deck", blockId: "s1" },
+          category: "comment",
+          body: "New thought.",
+        })
+      ).rejects.toThrow("needs Edit access")
+      for (const action of ["update", "resolve"])
+        await expect(
+          replier.call("worktable_annotations_write", {
+            action,
+            spaceId: "demo",
+            annotationId: sent.id,
+            ...(action === "update" ? { patch: { body: "Changed." } } : {}),
+          })
+        ).rejects.toThrow("needs Edit access")
+      expect((await readAnnotation("demo", unsent.id)).thread).toEqual([])
+      expect((await readAnnotation("demo", sent.id))).toMatchObject({
+        body: "Shorten slide one.",
+        status: "open",
+      })
+    } finally {
+      await replier.close()
+    }
+  })
+
   it("hands out a page of comments at once, and answers each one exactly once", async () => {
     const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
     const runner = await runtime(robin, "released")

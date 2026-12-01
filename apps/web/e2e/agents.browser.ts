@@ -441,7 +441,7 @@ test("on Cloud, Done finishes the agent that signed in, so picking the app again
     platform: "other",
     ownership: "personal",
     icon: null,
-    access: { threads: true, read: true, edit: true },
+    access: "edit",
     target: { kind: "mcp-client", clientId: null },
     mode: "on-demand",
     participant: null,
@@ -712,7 +712,7 @@ test("a one-time token made for an agent survives changing apps and settings sec
     displayName: "My agent",
     platform: "other",
     icon: null,
-    access: { threads: true, read: true, edit: true },
+    access: "edit",
     target: { kind: "mcp-client", clientId: null },
     mode: "on-demand",
     participant: null,
@@ -738,7 +738,7 @@ test("a one-time token made for an agent survives changing apps and settings sec
     const grant = route.request().postDataJSON()
     expect(grant.client).toBeNull()
     // It connects with the default access; narrowing comes once it's in.
-    expect(grant.access).toEqual({ threads: true, read: true, edit: true })
+    expect(grant.level).toBe("edit")
     return route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -867,10 +867,11 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
           item.request().method() === "POST" &&
           new URL(item.url()).pathname === "/api/pairing"
       )
-      await card.getByRole("button", { name: "Edit", exact: true }).click()
+      await card.getByRole("button", { name: /^Access / }).click()
+      await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
       const again = await remade
       expect(again.request().postDataJSON()).toMatchObject({
-        access: { threads: true, read: true, edit: false },
+        level: "read-reply",
       })
       created = await again.json()
     }
@@ -891,7 +892,8 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
     let renamed: ReturnType<typeof saved> | null = null
     if (app === "Claude Code") {
       const narrowed = saved()
-      await card.getByText("Edit workspace").click()
+      await card.getByRole("button", { name: /^Access / }).click()
+      await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
       expect((await narrowed).ok()).toBe(true)
       // A new name saves when the field is left, even straight for Done.
       renamed = saved()
@@ -908,7 +910,7 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
         connections: expect.arrayContaining([
           expect.objectContaining({
             displayName: "Codex CLI",
-            access: { threads: true, read: true, edit: false },
+            access: "read-reply",
           }),
         ]),
       })
@@ -922,7 +924,7 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
         connections: expect.arrayContaining([
           expect.objectContaining({
             displayName: "Studio Claude",
-            access: { threads: true, read: true, edit: false },
+            access: "read-reply",
           }),
         ]),
       })

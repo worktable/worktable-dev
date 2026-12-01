@@ -9,23 +9,25 @@ import { createHash, randomUUID } from "node:crypto"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type {
-  AgentAccess,
   AgentConnection,
   AgentConnectionTarget,
+  AgentPermissionGroup,
   AgentPlatformId,
   DirectAgentLabel,
   ParticipantRef,
 } from "@worktable/types"
 import {
-  accessFromScopes,
+  accessForScopes,
   AGENT_PLATFORMS,
   agentConnectionPlatform,
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
   platformForAdapter,
+  DEFAULT_ACCESS_LEVEL,
+  permissionGroupsForLevel,
   platformForClient,
-  scopesForAccess,
+  scopesForGroups,
 } from "@worktable/types"
 import { ensureAppDir } from "./app-storage.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -482,7 +484,7 @@ function publicConnection(
         : AGENT_PLATFORMS[platform].name),
     platform,
     icon: stored.icon ?? null,
-    access: accessFromScopes(token.scopes),
+    access: accessForScopes(token.scopes),
     target: stored.target,
     mode: stored.mode,
     participant,
@@ -764,13 +766,23 @@ export async function createAgentCredential(input: {
   label: DirectAgentLabel | null
   displayName?: string
   icon?: string | null
-  access: AgentAccess
+  /**
+   * The permission groups chosen: a level's, or checkboxes from a Cloud
+   * before levels. Absent, an app connected before keeps its access, and a
+   * new one gets Edit.
+   */
+  groups?: AgentPermissionGroup[]
 }): Promise<{ token: string; connection: AgentConnection }> {
-  const scopes = scopesForAccess(input.access)
+  const existing =
+    !input.groups && input.label ? await findAppAgent(input.label) : null
+  const groups =
+    input.groups ??
+    (existing ? undefined : permissionGroupsForLevel(DEFAULT_ACCESS_LEVEL))
+  const scopes = groups ? scopesForGroups(groups) : existing!.scopes
   if (scopes.length === 0) {
     throw new AgentConnectionUpdateError("Choose at least one kind of access")
   }
-  if (teamsEnabled()) return createTeamAgentConnection(input)
+  if (teamsEnabled()) return createTeamAgentConnection({ ...input, scopes })
   const { token, metadata } = await createToken({
     agent: input.label ?? `manual@${randomUUID()}`,
     scopes,
@@ -800,7 +812,7 @@ export async function createAgentCredential(input: {
     const connection = await updateAgentConnection(
       labeledConnectionId(getWorkspaceRoot(), input.label),
       {
-        access: input.access,
+        ...(groups ? { groups } : {}),
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.icon !== undefined ? { icon: input.icon } : {}),
       }
@@ -815,6 +827,10 @@ export async function createAgentCredential(input: {
 }
 
 export class AgentConnectionUpdateError extends Error {}
+
+/** Why an always-on agent can't be Read Only: replying is how it answers what's sent to it. */
+export const ALWAYS_ON_NEEDS_REPLIES =
+  "An always-on agent needs to reply: that is how it answers what's sent to it"
 
 /**
  * The Spaces an owner chose for an agent, once each, all of them Spaces this
@@ -878,34 +894,32 @@ export async function updateAgentConnection(
   changes: {
     displayName?: string
     icon?: string | null
-    access?: AgentAccess
+    /** The permission groups chosen: a level's, or checkboxes from a Cloud before levels. */
+    groups?: AgentPermissionGroup[]
     spaceIds?: string[] | null
   }
 ): Promise<AgentConnection | null> {
+  const receives = changes.groups?.includes("conversations")
   if (
-    changes.access?.threads === false &&
+    receives === false &&
     (await listAgentConnections()).find((connection) => connection.id === id)
       ?.mode === "always-on"
   ) {
-    throw new AgentConnectionUpdateError(
-      "An always-on agent needs threads: that is how it receives messages"
-    )
+    throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
   }
   if (teamsEnabled()) {
     // The same rules as a one-person Worktable, checked before the team store
     // applies anything.
-    if (changes.access) {
+    if (changes.groups) {
       const mode = requireTeamDatabase()
         .query<
           { mode: string },
           [string]
         >("SELECT mode FROM wt_agents WHERE id = ?")
         .get(id)?.mode
-      if (mode === "always-on" && !changes.access.threads)
-        throw new AgentConnectionUpdateError(
-          "An always-on agent needs threads: that is how it receives messages"
-        )
-      if (scopesForAccess(changes.access).length === 0)
+      if (mode === "always-on" && !receives)
+        throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
+      if (scopesForGroups(changes.groups).length === 0)
         throw new AgentConnectionUpdateError(
           "Choose at least one kind of access"
         )
@@ -921,7 +935,7 @@ export async function updateAgentConnection(
     if (
       changes.displayName !== undefined ||
       changes.icon !== undefined ||
-      changes.access
+      changes.groups
     )
       throw new AgentConnectionUpdateError(
         "Change this app's name and access in Worktable Cloud"
@@ -960,13 +974,11 @@ export async function updateAgentConnection(
         candidate.revokedAt === null
     )
     if (!token) return null
-    if (changes.access) {
-      if (connection.mode === "always-on" && !changes.access.threads) {
-        throw new AgentConnectionUpdateError(
-          "An always-on agent needs threads: that is how it receives messages"
-        )
+    if (changes.groups) {
+      if (connection.mode === "always-on" && !receives) {
+        throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
       }
-      const scopes = scopesForAccess(changes.access)
+      const scopes = scopesForGroups(changes.groups)
       if (scopes.length === 0) {
         throw new AgentConnectionUpdateError(
           "Choose at least one kind of access"

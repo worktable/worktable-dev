@@ -22,8 +22,10 @@ import { documentsRouter } from "./routes/documents.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
   defaultConversationIdentityId,
+  permissionGroupsForLevel,
+  scopesForLevel,
   type DocumentId,
   type SharingPolicy,
 } from "@worktable/types"
@@ -752,7 +754,7 @@ describe("team foundation", () => {
       runWithTeamIdentity(member, () =>
         createTeamAgentConnection({
           label: "chatgpt-desktop",
-          access: { threads: false, read: false, edit: false },
+          scopes: [],
         })
       )
     ).rejects.toThrow("at least one")
@@ -763,7 +765,7 @@ describe("team foundation", () => {
       createTeamAgentConnection({
         label: "chatgpt-desktop",
         displayName: "Bob Assistant",
-        access: { ...DEFAULT_AGENT_ACCESS, edit: false },
+        scopes: scopesForLevel("read-reply"),
       })
     )
     const content = new Hono()
@@ -786,14 +788,14 @@ describe("team foundation", () => {
     await expect(
       runWithTeamIdentity(member, () =>
         updateAgentConnection(first.connection.id, {
-          access: { threads: false, read: false, edit: false },
+          groups: [],
         })
       )
     ).rejects.toThrow("at least one")
     const edited = await runWithTeamIdentity(member, () =>
       updateTeamAgentConnection(first.connection.id, {
         displayName: "Bob Research",
-        access: DEFAULT_AGENT_ACCESS,
+        groups: permissionGroupsForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect((await write()).status).toBe(201)
@@ -802,7 +804,7 @@ describe("team foundation", () => {
     const reconnect = await runWithTeamIdentity(member, () =>
       createTeamAgentConnection({
         label: "chatgpt-desktop",
-        access: DEFAULT_AGENT_ACCESS,
+        scopes: scopesForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect(reconnect.connection.id).toBe(first.connection.id)
@@ -811,7 +813,7 @@ describe("team foundation", () => {
     const otherMember = await runWithTeamIdentity(owner, () =>
       createTeamAgentConnection({
         label: "chatgpt-desktop",
-        access: DEFAULT_AGENT_ACCESS,
+        scopes: scopesForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect(otherMember.connection.id).not.toBe(first.connection.id)

@@ -1,15 +1,15 @@
 import { APIError } from "better-auth/api"
 import {
-  accessFromScopes,
+  accessForScopes,
   agentConnectionPlatform,
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
   installForSignInPrincipal,
   isAgentPlatformId,
-  scopesForAccess,
-  type AgentAccess,
+  scopesForGroups,
   type AgentConnection,
+  type AgentPermissionGroup,
   type DirectAgentLabel,
 } from "@worktable/types"
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
@@ -172,7 +172,7 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
           row.ownership === "personal" &&
           row.owner_user_id === member?.userId
         ),
-        access: accessFromScopes(scopes),
+        access: accessForScopes(scopes),
         target,
         mode: row.mode,
         participant: participants.get(row.participant_key) ?? null,
@@ -189,11 +189,12 @@ export async function createTeamAgentConnection(input: {
   label: DirectAgentLabel | null
   displayName?: string
   icon?: string | null
-  access: AgentAccess
+  /** What its credential and ceiling grant. */
+  scopes: string[]
 }): Promise<{ token: string; connection: AgentConnection }> {
   const identity = currentRequestIdentity()!
   const member = requireTeamHuman(identity)
-  const scopes = scopesForAccess(input.access)
+  const { scopes } = input
   if (!scopes.length)
     throw new APIError("BAD_REQUEST", {
       message: "Choose at least one kind of access",
@@ -241,7 +242,7 @@ export async function createTeamAgentConnection(input: {
           {
             ...(input.displayName ? { name: input.displayName } : {}),
             ...(input.icon !== undefined ? { icon: input.icon } : {}),
-            scopeCeiling: scopesForAccess(input.access),
+            scopeCeiling: scopes,
           },
           identity
         )
@@ -267,7 +268,7 @@ export async function updateTeamAgentConnection(
   changes: {
     displayName?: string
     icon?: string | null
-    access?: AgentAccess
+    groups?: AgentPermissionGroup[]
     spaceIds?: string[] | null
   }
 ): Promise<AgentConnection | null> {
@@ -282,9 +283,9 @@ export async function updateTeamAgentConnection(
   const previousScopes: Array<{ id: string; scopes: string[] }> = []
   let agent: ReturnType<typeof updateTeamAgent>
   try {
-    if (changes.access)
+    if (changes.groups)
       for (const token of tokens) {
-        if (await setTokenScopes(token.id, scopesForAccess(changes.access)))
+        if (await setTokenScopes(token.id, scopesForGroups(changes.groups)))
           previousScopes.push({ id: token.id, scopes: token.scopes })
       }
     agent = updateTeamAgent(
@@ -295,8 +296,8 @@ export async function updateTeamAgentConnection(
         ...(changes.spaceIds !== undefined
           ? { spaceIds: changes.spaceIds }
           : {}),
-        ...(changes.access
-          ? { scopeCeiling: scopesForAccess(changes.access) }
+        ...(changes.groups
+          ? { scopeCeiling: scopesForGroups(changes.groups) }
           : {}),
       },
       identity

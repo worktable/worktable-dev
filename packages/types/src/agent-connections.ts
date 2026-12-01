@@ -33,15 +33,17 @@ export type AgentPermissionGroup =
   | "workspace-write"
   | "conversations"
   | "export"
+  | "comment-replies"
+  | "conversations-read"
 
 /**
  * Scopes each access group grants. Read includes export: an agent that can read everything can already copy it.
  *
  * Agents hold groups, and every Worktable expands them with this table on each
  * request, so a scope added here reaches every connected agent with the group.
- * Add a scope to a group only when it fits what the group's checkbox promises.
- * A new kind of authority gets a new group, which no existing agent has until
- * someone turns it on. `agent-connections.test.ts` pins this table.
+ * Add a scope to a group only when it fits what the group promises. A new kind
+ * of authority gets a new group, which no existing agent has until someone
+ * chooses an access level with it. `agent-connections.test.ts` pins this table.
  */
 export const AGENT_PERMISSION_GROUP_SCOPES: Record<
   AgentPermissionGroup,
@@ -70,23 +72,72 @@ export const AGENT_PERMISSION_GROUP_SCOPES: Record<
     "widgets:write",
   ],
   export: ["workspace:export"],
+  // Replying to comments sent to the agent, for Read and Reply.
+  "comment-replies": ["annotations:reply"],
+  // Reading threads without posting or claiming, for Read Only.
+  "conversations-read": ["threads:read"],
 }
 
-/** What an agent may do, as the owner chooses it: the three access checkboxes. */
-export interface AgentAccess {
+/** What an owner chooses for an agent. Edit is the default. */
+export type AccessLevel = "edit" | "read-reply" | "read-only"
+
+/**
+ * What an agent may do: a level, or Custom for any other access, such as a
+ * combination of the checkboxes that came before levels. Custom keeps exactly
+ * what it has until the owner picks a level.
+ */
+export type AgentAccess = AccessLevel | "custom"
+
+export const ACCESS_LEVELS: readonly AccessLevel[] = [
+  "edit",
+  "read-reply",
+  "read-only",
+]
+
+export const DEFAULT_ACCESS_LEVEL: AccessLevel = "edit"
+
+/** The exact groups each level grants. */
+export const ACCESS_LEVEL_GROUPS: Readonly<
+  Record<AccessLevel, readonly AgentPermissionGroup[]>
+> = {
+  edit: ["conversations", "workspace-read", "workspace-write", "export"],
+  "read-reply": [
+    "conversations",
+    "workspace-read",
+    "export",
+    "comment-replies",
+  ],
+  "read-only": ["workspace-read", "export", "conversations-read"],
+}
+
+export function isAccessLevel(value: unknown): value is AccessLevel {
+  return ACCESS_LEVELS.includes(value as AccessLevel)
+}
+
+export function permissionGroupsForLevel(
+  level: AccessLevel
+): AgentPermissionGroup[] {
+  return [...ACCESS_LEVEL_GROUPS[level]]
+}
+
+/** Whether an agent at this level claims what's sent to it, as an always-on agent must. */
+export function levelReceivesMessages(level: AccessLevel): boolean {
+  return ACCESS_LEVEL_GROUPS[level].includes("conversations")
+}
+
+/**
+ * The access checkboxes that came before levels. A Cloud from before levels
+ * still sends and lists them, so requests carry them beside the level.
+ */
+export interface CheckboxAccess {
   threads: boolean
   read: boolean
   edit: boolean
 }
 
-export const DEFAULT_AGENT_ACCESS: AgentAccess = {
-  threads: true,
-  read: true,
-  edit: true,
-}
-
-export function permissionGroupsForAccess(
-  access: AgentAccess
+/** The groups checkboxes granted. */
+export function groupsForCheckboxes(
+  access: CheckboxAccess
 ): AgentPermissionGroup[] {
   const groups: AgentPermissionGroup[] = []
   if (access.threads) groups.push("conversations")
@@ -95,14 +146,76 @@ export function permissionGroupsForAccess(
   return groups
 }
 
+/** The checkboxes closest to a level without granting more than it. */
+export function checkboxesForLevel(level: AccessLevel): CheckboxAccess {
+  return {
+    threads: levelReceivesMessages(level),
+    read: true,
+    edit: level === "edit",
+  }
+}
+
+function isCheckboxAccess(value: unknown): value is CheckboxAccess {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  const access = value as Record<string, unknown>
+  return (
+    typeof access["threads"] === "boolean" &&
+    typeof access["read"] === "boolean" &&
+    typeof access["edit"] === "boolean"
+  )
+}
+
+/**
+ * The groups a request chooses: its `level`, else its `access` as a level or
+ * as checkboxes from a Cloud before levels. Undefined when it chooses none;
+ * null when what it sends is malformed or grants nothing.
+ */
+export function requestedGroups(
+  level: unknown,
+  access: unknown
+): AgentPermissionGroup[] | null | undefined {
+  if (level !== undefined)
+    return isAccessLevel(level) ? permissionGroupsForLevel(level) : null
+  if (access === undefined) return undefined
+  if (isAccessLevel(access)) return permissionGroupsForLevel(access)
+  if (!isCheckboxAccess(access)) return null
+  const groups = groupsForCheckboxes(access)
+  return groups.length ? groups : null
+}
+
+/** An agent's access as a response states it: a level, or checkboxes from a Cloud before levels. */
+export function accessFromResponse(value: unknown): AgentAccess | null {
+  if (value === "custom" || isAccessLevel(value)) return value
+  if (!isCheckboxAccess(value)) return null
+  return accessForGroups(groupsForCheckboxes(value))
+}
+
+/**
+ * Group sets the access checkboxes made before levels. Threads, Read and Edit
+ * together is Edit; an agent with any other set shows as Custom and keeps it.
+ */
+const CHECKBOX_GROUP_SETS: readonly (readonly AgentPermissionGroup[])[] = [
+  ["conversations"],
+  ["workspace-read", "export"],
+  ["conversations", "workspace-read", "export"],
+  ["workspace-read", "export", "workspace-write"],
+]
+
+/** Every set of groups an owner can have chosen, newest first. */
+const CHOSEN_GROUP_SETS: readonly (readonly AgentPermissionGroup[])[] = [
+  ...ACCESS_LEVELS.map((level) => ACCESS_LEVEL_GROUPS[level]),
+  ...CHECKBOX_GROUP_SETS,
+]
+
 type PermissionGroupTable = Readonly<
-  Record<AgentPermissionGroup, readonly string[]>
+  Partial<Record<AgentPermissionGroup, readonly string[]>>
 >
 
 /**
  * The table as it stood before each change, newest first. When a scope joins a
  * group, add the table from before the change here: access stored as a scope
- * list is then still recognized as the access it was made from.
+ * list is then still recognized as the access it was made from. A new group
+ * needs no entry, since no earlier list can hold it.
  */
 const EARLIER_AGENT_PERMISSION_GROUP_SCOPES: readonly PermissionGroupTable[] = [
   // Before 28 Aug 2026, when documents:* joined the read and edit groups.
@@ -148,46 +261,31 @@ const EARLIER_DEFAULT_TOKEN_SCOPES: readonly (readonly string[])[] = [
   ],
 ]
 
-function scopesForAccessIn(
+/** The scopes groups grant under a table, or null when the table lacks one of them. */
+function scopesForGroupsIn(
   table: PermissionGroupTable,
-  access: AgentAccess
+  groups: readonly AgentPermissionGroup[]
+): string[] | null {
+  if (groups.some((group) => !table[group])) return null
+  return [...new Set(groups.flatMap((group) => table[group]!))]
+}
+
+export function scopesForGroups(
+  groups: readonly AgentPermissionGroup[]
 ): string[] {
-  return [
-    ...new Set(
-      permissionGroupsForAccess(access).flatMap((group) => table[group])
-    ),
-  ]
+  return scopesForGroupsIn(AGENT_PERMISSION_GROUP_SCOPES, groups)!
 }
 
-export function scopesForAccess(access: AgentAccess): string[] {
-  return scopesForAccessIn(AGENT_PERMISSION_GROUP_SCOPES, access)
+export function scopesForLevel(level: AccessLevel): string[] {
+  return scopesForGroups(ACCESS_LEVEL_GROUPS[level])
 }
 
-/** The access checkbox that grants a scope, or null for a scope no access grants. */
-export function accessForScope(scope: string): keyof AgentAccess | null {
-  if (AGENT_PERMISSION_GROUP_SCOPES.conversations.includes(scope))
-    return "threads"
-  if (
-    AGENT_PERMISSION_GROUP_SCOPES["workspace-read"].includes(scope) ||
-    AGENT_PERMISSION_GROUP_SCOPES.export.includes(scope)
-  )
-    return "read"
-  if (AGENT_PERMISSION_GROUP_SCOPES["workspace-write"].includes(scope))
-    return "edit"
+/** The lowest level whose scopes include a scope, or null for a scope no level grants. */
+export function levelForScope(scope: string): AccessLevel | null {
+  for (const level of [...ACCESS_LEVELS].reverse())
+    if (scopesForLevel(level).includes(scope)) return level
   return null
 }
-
-/** Every access an owner can choose that grants anything. */
-const ACCESS_CHOICES: readonly AgentAccess[] = [false, true].flatMap(
-  (threads) =>
-    [
-      { read: false, edit: false },
-      { read: true, edit: false },
-      { read: true, edit: true },
-    ]
-      .map((choice) => ({ threads, ...choice }))
-      .filter((access) => access.threads || access.read)
-)
 
 function sameScopes(a: readonly string[], b: readonly string[]): boolean {
   const left = new Set(a)
@@ -195,56 +293,62 @@ function sameScopes(a: readonly string[], b: readonly string[]): boolean {
   return left.size === right.size && [...left].every((scope) => right.has(scope))
 }
 
+/** The level a set of groups is exactly, or Custom. */
+export function accessForGroups(groups: readonly string[]): AgentAccess {
+  return (
+    ACCESS_LEVELS.find((level) => sameScopes(groups, ACCESS_LEVEL_GROUPS[level])) ??
+    "custom"
+  )
+}
+
 /**
- * The access a stored scope list was made from: the list is exactly what one
- * choice of access granted under this table or an earlier one. Null for any
- * other list, such as a token minted with chosen scopes.
+ * The groups a stored scope list was made from: the list is exactly what one
+ * chosen set of groups granted under this table or an earlier one. Null for
+ * any other list, such as a token minted with chosen scopes.
  */
-export function accessForStoredScopes(
+export function groupsForStoredScopes(
   scopes: readonly string[]
-): AgentAccess | null {
+): AgentPermissionGroup[] | null {
   for (const table of [
     AGENT_PERMISSION_GROUP_SCOPES,
     ...EARLIER_AGENT_PERMISSION_GROUP_SCOPES,
   ])
-    for (const access of ACCESS_CHOICES)
-      if (sameScopes(scopes, scopesForAccessIn(table, access))) return access
+    for (const groups of CHOSEN_GROUP_SETS) {
+      const granted = scopesForGroupsIn(table, groups)
+      if (granted && sameScopes(scopes, granted)) return [...groups]
+    }
   return null
 }
 
+function isDefaultTokenScopes(scopes: readonly string[]): boolean {
+  return [DEFAULT_AGENT_TOKEN_SCOPES, ...EARLIER_DEFAULT_TOKEN_SCOPES].some(
+    (defaults) => sameScopes(scopes, defaults)
+  )
+}
+
 /**
- * What a stored scope list grants now. A list made from a choice of access
- * grants that access as the table defines it today, so a scope added to a
- * group reaches agents connected before it. Any other list grants exactly
- * what it names.
+ * What a stored scope list grants now. A list made from chosen groups grants
+ * those groups as the table defines them today, so a scope added to a group
+ * reaches agents connected before it. Any other list grants exactly what it
+ * names.
  */
 export function currentScopesForStored(scopes: readonly string[]): string[] {
-  const access = accessForStoredScopes(scopes)
-  if (access) return scopesForAccess(access)
+  const groups = groupsForStoredScopes(scopes)
+  if (groups) return scopesForGroups(groups)
   if (EARLIER_DEFAULT_TOKEN_SCOPES.some((earlier) => sameScopes(scopes, earlier)))
     return [...DEFAULT_AGENT_TOKEN_SCOPES]
   return [...scopes]
 }
 
-function grants(scopes: readonly string[], required: string): boolean {
-  const [resource] = required.split(":")
-  return scopes.some(
-    (scope) => scope === "*" || scope === required || scope === `${resource}:*`
-  )
-}
-
-/** The access a credential's scopes amount to. A group counts only when every scope in it is granted. */
-export function accessFromScopes(scopes: readonly string[]): AgentAccess {
-  const has = (group: AgentPermissionGroup) =>
-    AGENT_PERMISSION_GROUP_SCOPES[group].every((scope) => grants(scopes, scope))
-  const edit = has("workspace-write")
-  return {
-    // Reading and replying is what the checkbox promises; claiming deliveries
-    // (threads:participate) comes with it when the owner grants it again.
-    threads: grants(scopes, "threads:read") && grants(scopes, "threads:write"),
-    read: edit || has("workspace-read"),
-    edit,
-  }
+/**
+ * The access a credential's scopes amount to. A token made with the default
+ * scopes, as the CLI makes them, reads, edits and takes part in threads, so
+ * it shows as Edit; it keeps its scopes until the owner picks a level.
+ */
+export function accessForScopes(scopes: readonly string[]): AgentAccess {
+  const groups = groupsForStoredScopes(scopes)
+  if (groups) return accessForGroups(groups)
+  return isDefaultTokenScopes(scopes) ? "edit" : "custom"
 }
 
 /**

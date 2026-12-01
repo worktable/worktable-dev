@@ -1,6 +1,7 @@
 import { useId } from "react"
 import {
   AGENT_PLATFORMS,
+  type AccessLevel,
   type AgentAccess,
   type AgentPlatformId,
 } from "@worktable/types"
@@ -12,7 +13,7 @@ import {
   type IconSearchMark,
 } from "@/components/icon-search-grid"
 import { AGENT_LOGO_CHOICES } from "@/lib/agent-logo-choices"
-import { AgentAccessFields } from "./agent-access-fields"
+import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar, agentLogoUrl } from "./agent-avatar"
 
 const LOGO_MARKS: IconSearchMark[] = AGENT_LOGO_CHOICES.map((logo) => ({
@@ -40,7 +41,7 @@ export function AgentFields({
   icon: string | null
   onIconChange: (icon: string | null) => void
   access: AgentAccess | null
-  onAccessChange: (access: AgentAccess) => void
+  onAccessChange: (level: AccessLevel) => void
   alwaysOn: boolean
   autoFocus?: boolean
 }) {
@@ -96,7 +97,7 @@ export function AgentFields({
         />
       </div>
       {access ? (
-        <AgentAccessFields
+        <AccessMenu
           value={access}
           onChange={onAccessChange}
           alwaysOn={alwaysOn}

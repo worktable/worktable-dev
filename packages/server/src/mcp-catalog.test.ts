@@ -509,10 +509,11 @@ describe("the preview tools", () => {
     expect(JSON.parse((refused.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ code: "wrong_worktable", worktable: here })
     await expect(call("worktable_docs_read", { spaceId, docPath: "elsewhere" })).rejects.toThrow()
 
-    // The Worktable's own list, with its handle and Spaces.
+    // The Worktable's own list, with its handle and Spaces. This test agent holds
+    // "*", which is no level.
     const state = await call("worktable_state", {})
     expect(state.worktables).toEqual([
-      { ...here, kind: "personal", home: true, access: { threads: true, read: true, edit: true }, spaces: [{ id: spaceId, name: "Plans" }] },
+      { ...here, kind: "personal", home: true, access: "custom", spaces: [{ id: spaceId, name: "Plans" }] },
     ])
 
     // search and fetch keep OpenAI's shapes: the handle rides in the id and fetch's metadata.

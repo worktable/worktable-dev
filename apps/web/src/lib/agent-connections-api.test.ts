@@ -21,7 +21,7 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
     displayName: "Runner",
     platform: "openclaw",
     icon: null,
-    access: { threads: true, read: true, edit: true },
+    access: "edit",
     target: { kind: "mcp-client", clientId: null },
     mode: "always-on",
     participant: null,
@@ -31,16 +31,20 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
     lastSeenAt: null,
     permissionGroups: null,
   }
-  const signedIn: AgentConnection = {
+  // A Cloud from before access levels lists the checkboxes.
+  const signedIn = {
     ...paired,
     id: "oauth:cloud",
     authKind: "oauth",
+    access: { threads: true, read: true, edit: false },
   }
   const mutations: string[] = []
+  const bodies: unknown[] = []
   globalThis.fetch = (async (input, init) => {
     const url = new URL(String(input), "https://app.worktable.cloud")
     if (init?.method && init.method !== "GET") {
       mutations.push(`${init.method} ${url.pathname}${url.search}`)
+      if (init.body) bodies.push(JSON.parse(String(init.body)))
       return Response.json({ ok: true, connection: paired })
     }
     return Response.json({
@@ -48,11 +52,20 @@ it("edits and disconnects Cloud workspace agents through their owning endpoint",
     })
   }) as unknown as typeof fetch
   const inventory = await listAgentConnections({ workspaceAgentsOnCloud: true })
+  expect(inventory.connections.find((c) => c.id === signedIn.id)?.access).toBe(
+    "custom"
+  )
   const workspaceAgent = inventory.connections.find((c) => c.id === paired.id)!
   await saveAgentChanges(workspaceAgent, {
     name: "Renamed runner",
     icon: null,
-    access: paired.access,
+    access: "read-reply",
+  })
+  // The level, with checkboxes that never grant more for a Cloud before levels.
+  expect(bodies[0]).toEqual({
+    displayName: "Renamed runner",
+    level: "read-reply",
+    access: { threads: true, read: true, edit: false },
   })
   await disconnectAgentConnection(workspaceAgent)
   await disconnectAgentConnection(

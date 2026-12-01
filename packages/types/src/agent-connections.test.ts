@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import {
   AGENT_PERMISSION_GROUP_SCOPES,
-  accessForScope,
-  accessForStoredScopes,
+  accessForGroups,
+  accessForScopes,
+  accessFromResponse,
+  checkboxesForLevel,
   currentScopesForStored,
-  scopesForAccess,
+  groupsForCheckboxes,
+  levelForScope,
+  permissionGroupsForLevel,
+  requestedGroups,
+  scopesForGroups,
+  scopesForLevel,
 } from "./agent-connections"
 import { DEFAULT_AGENT_TOKEN_SCOPES } from "./mcp-clients"
 
@@ -38,7 +45,56 @@ describe("agent access groups", () => {
         "widgets:write",
       ],
       export: ["workspace:export"],
+      "comment-replies": ["annotations:reply"],
+      "conversations-read": ["threads:read"],
     })
+  })
+
+  it("gives each level exactly its groups", () => {
+    expect(permissionGroupsForLevel("edit")).toEqual([
+      "conversations",
+      "workspace-read",
+      "workspace-write",
+      "export",
+    ])
+    expect(permissionGroupsForLevel("read-reply")).toEqual([
+      "conversations",
+      "workspace-read",
+      "export",
+      "comment-replies",
+    ])
+    expect(permissionGroupsForLevel("read-only")).toEqual([
+      "workspace-read",
+      "export",
+      "conversations-read",
+    ])
+    for (const level of ["edit", "read-reply", "read-only"] as const) {
+      expect(accessForGroups(permissionGroupsForLevel(level))).toBe(level)
+      expect(accessForScopes(scopesForLevel(level))).toBe(level)
+    }
+    // Edit is what Threads, Read and Edit granted together.
+    expect(new Set(scopesForLevel("edit"))).toEqual(
+      new Set(groupsForCheckboxes({ threads: true, read: true, edit: true }).flatMap(
+        (group) => AGENT_PERMISSION_GROUP_SCOPES[group]
+      ))
+    )
+  })
+
+  it("shows other checkbox choices as Custom and keeps exactly their scopes", () => {
+    for (const checkboxes of [
+      { threads: true, read: true, edit: false },
+      { threads: false, read: true, edit: false },
+      { threads: true, read: false, edit: false },
+      { threads: false, read: true, edit: true },
+    ]) {
+      const scopes = scopesForGroups(groupsForCheckboxes(checkboxes))
+      expect(accessForScopes(scopes)).toBe("custom")
+      expect(new Set(currentScopesForStored(scopes))).toEqual(new Set(scopes))
+      expect(accessFromResponse(checkboxes)).toBe("custom")
+    }
+    expect(
+      accessFromResponse({ threads: true, read: true, edit: true })
+    ).toBe("edit")
   })
 
   it("gives access stored as scopes what its groups grant today", () => {
@@ -54,19 +110,13 @@ describe("agent access groups", () => {
       "widgets:read",
       "workspace:export",
     ]
-    const access = { threads: true, read: true, edit: false }
-    expect(accessForStoredScopes(august)).toEqual(access)
     expect(new Set(currentScopesForStored(august))).toEqual(
-      new Set(scopesForAccess(access))
+      new Set(
+        scopesForGroups(["conversations", "workspace-read", "export"])
+      )
     )
-    expect(currentScopesForStored(august)).toContain("documents:read")
-    expect(currentScopesForStored(august)).not.toContain("docs:write")
-
-    for (const chosen of [
-      { threads: true, read: false, edit: false },
-      { threads: false, read: true, edit: true },
-    ])
-      expect(accessForStoredScopes(scopesForAccess(chosen))).toEqual(chosen)
+    expect(currentScopesForStored(august)).not.toContain("annotations:reply")
+    expect(accessForScopes(august)).toBe("custom")
   })
 
   it("gives a token minted with an earlier default today's default", () => {
@@ -82,26 +132,56 @@ describe("agent access groups", () => {
     expect(currentScopesForStored(beforeDocuments)).toEqual([
       ...DEFAULT_AGENT_TOKEN_SCOPES,
     ])
-    expect(currentScopesForStored(beforeDocuments)).toContain("documents:read")
+    expect(accessForScopes([...DEFAULT_AGENT_TOKEN_SCOPES])).toBe("edit")
   })
 
   it("keeps any other scope list exactly as stored", () => {
     for (const scopes of [
-      [...DEFAULT_AGENT_TOKEN_SCOPES],
       ["docs:read"],
       ["*"],
-      [...scopesForAccess({ threads: true, read: true, edit: true }), "tokens:manage"],
+      [...scopesForLevel("edit"), "tokens:manage"],
     ]) {
-      expect(accessForStoredScopes(scopes)).toBeNull()
+      expect(accessForScopes(scopes)).toBe("custom")
       expect(currentScopesForStored(scopes)).toEqual(scopes)
     }
   })
 
-  it("names the access that grants a scope", () => {
-    expect(accessForScope("threads:participate")).toBe("threads")
-    expect(accessForScope("documents:read")).toBe("read")
-    expect(accessForScope("workspace:export")).toBe("read")
-    expect(accessForScope("documents:write")).toBe("edit")
-    expect(accessForScope("tokens:manage")).toBeNull()
+  it("reads a level, or checkboxes from a Cloud before levels", () => {
+    expect(requestedGroups("read-reply", undefined)).toEqual(
+      permissionGroupsForLevel("read-reply")
+    )
+    // The level wins over the checkboxes sent beside it.
+    expect(
+      requestedGroups("read-only", checkboxesForLevel("read-only"))
+    ).toEqual(permissionGroupsForLevel("read-only"))
+    expect(
+      requestedGroups(undefined, { threads: true, read: false, edit: false })
+    ).toEqual(["conversations"])
+    expect(requestedGroups(undefined, undefined)).toBeUndefined()
+    expect(requestedGroups("custom", undefined)).toBeNull()
+    expect(
+      requestedGroups(undefined, { threads: false, read: false, edit: false })
+    ).toBeNull()
+    // The checkboxes sent for a level never grant more than it.
+    for (const level of ["edit", "read-reply", "read-only"] as const) {
+      const granted = new Set(scopesForLevel(level))
+      for (const scope of scopesForGroups(
+        groupsForCheckboxes(checkboxesForLevel(level))
+      ))
+        expect({ level, scope, granted: granted.has(scope) }).toEqual({
+          level,
+          scope,
+          granted: true,
+        })
+    }
+  })
+
+  it("names the lowest level that grants a scope", () => {
+    expect(levelForScope("threads:read")).toBe("read-only")
+    expect(levelForScope("workspace:export")).toBe("read-only")
+    expect(levelForScope("threads:participate")).toBe("read-reply")
+    expect(levelForScope("annotations:reply")).toBe("read-reply")
+    expect(levelForScope("documents:write")).toBe("edit")
+    expect(levelForScope("tokens:manage")).toBeNull()
   })
 })

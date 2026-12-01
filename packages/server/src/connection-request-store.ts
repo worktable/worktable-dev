@@ -1,4 +1,7 @@
-import type { AgentAccess } from "@worktable/types"
+import {
+  requestedGroups,
+  type AgentPermissionGroup,
+} from "@worktable/types"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -39,7 +42,24 @@ export interface ConnectionApproval {
   teamMemberId?: string;
   displayName: string
   icon: string | null
-  access: AgentAccess
+  /** The permission groups chosen. */
+  groups: AgentPermissionGroup[]
+}
+
+/**
+ * The groups an approval grants. One saved before access levels holds the
+ * access checkboxes instead; null when it holds neither.
+ */
+function approvalGroups(
+  approval: ConnectionApproval
+): AgentPermissionGroup[] | null {
+  if (Array.isArray(approval.groups)) return approval.groups
+  return (
+    requestedGroups(
+      undefined,
+      (approval as { access?: unknown }).access
+    ) ?? null
+  )
 }
 
 export interface ConnectionRequestView {
@@ -290,7 +310,12 @@ export async function pollConnectionRequest(
     if (request.status === "pending" || !request.approval) {
       return { status: "pending" }
     }
-    const code = await createPairing(request.target, request.approval)
+    const groups = approvalGroups(request.approval)
+    if (!groups) return { status: "expired" }
+    const code = await createPairing(request.target, {
+      ...request.approval,
+      groups,
+    })
     request.status = "delivered"
     await saveRequests(requests)
     deliveredCodes.set(request.pollTokenHash, {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { compare, confirm, confirmationPlan } from "./gate.ts"
+import { parseApprovals } from "./approvals.ts"
+import { applyApprovals, compare, confirm, confirmationPlan } from "./gate.ts"
 
 const JOURNEYS = ["Home", "Space", "Markdown", "rich", "HTML", "thread"]
 
@@ -8,18 +9,18 @@ function run(
   commit: string,
   scale: number,
   jitter: number[],
-  network = "phone"
+  network = "phone",
+  pass = "cold"
 ) {
   return {
     commit,
     clicks: JOURNEYS.map((journey, index) => ({
       network,
       round: 1,
-      pass: "cold",
+      pass,
       journey,
       contentMs: ((1000 + 100 * index) * scale * (1 + (jitter[index] ?? 0))) as
-        | number
-        | null,
+        number | null,
     })),
   }
 }
@@ -209,7 +210,7 @@ describe("paired speed gate", () => {
     ])
   })
 
-  test("only a regression both independent stages found counts, and the plan re-times its pass", () => {
+  test("only a regression both independent stages found counts, and the plan re-times each pass on its own", () => {
     const base = QUIET.map((jitter) => run("aaaa", 1, jitter))
     const first = compare(
       [...base, ...QUIET.map((jitter) => run("bbbb", 1.2, jitter))],
@@ -217,9 +218,6 @@ describe("paired speed gate", () => {
       "bbbb",
       2
     )
-    expect(confirmationPlan(first)).toEqual([
-      { network: "phone", passes: "cold" },
-    ])
     const second = compare(
       [...base, ...QUIET.map((jitter) => run("bbbb", 1, jitter))],
       "aaaa",
@@ -232,5 +230,152 @@ describe("paired speed gate", () => {
       "bbbb"
     )
     expect(confirm(again, first).regressions.length).toBe(7)
+
+    // One plan entry per network and pass, so each can run as its own job;
+    // warm and the other revisits bring the first visits they build on.
+    const passes = (commit: string, scale: number, pass: string) =>
+      QUIET.map((jitter) => run(commit, scale, jitter, "desktop", pass))
+    const server = (commit: string, p95: number) => ({
+      commit,
+      timing: { timings: [{ role: "solo", endpoint: "search", p95 }] },
+    })
+    const suspects = compare(
+      [
+        ...base,
+        ...QUIET.map((jitter) => run("bbbb", 1.2, jitter)),
+        ...["cold", "first", "warm", "reopen"].flatMap((pass) => [
+          ...passes("aaaa", 1, pass),
+          ...passes("bbbb", pass === "first" ? 1 : 1.2, pass),
+        ]),
+        server("aaaa", 5),
+        server("bbbb", 30),
+      ],
+      "aaaa",
+      "bbbb",
+      2
+    )
+    expect(confirmationPlan(suspects)).toEqual([
+      { network: "phone", passes: "cold" },
+      { network: "desktop", passes: "cold" },
+      { network: "desktop", passes: "first,warm" },
+      { network: "desktop", passes: "first,reopen" },
+      { network: "server", passes: "" },
+    ])
+
+    // Those jobs' results judged together: first visits timed by two jobs
+    // count once, from the job that timed them alone, and the sides pair.
+    const job = (commit: string, plan: string[], pass: string, scale = 1) =>
+      passes(commit, scale, pass).map((item) => ({
+        ...item,
+        options: { passes: plan },
+      }))
+    const together = compare(
+      ["aaaa", "bbbb"].flatMap((commit) => [
+        ...job(commit, ["first"], "first"),
+        ...job(commit, ["first", "warm"], "first", commit === "bbbb" ? 9 : 1),
+        ...job(commit, ["first", "warm"], "warm"),
+      ]),
+      "aaaa",
+      "bbbb"
+    )
+    expect(together.incomplete).toEqual([])
+    expect(together.regressions).toEqual([])
+    expect(
+      together.comparisons.find(
+        (item) => item.id === "click:desktop:first:home"
+      )?.runs
+    ).toEqual({ base: 3, head: 3 })
+  })
+
+  test("an approved slowdown passes until the head goes past its approval", () => {
+    const body = [
+      "Makes Home slower on purpose.",
+      "",
+      "```perf-change",
+      "click:phone:cold:home up to 1250 ms: loads the inbox first",
+      "click:phone:cold:space up to 1290 ms: same reason",
+      "Home gets slower",
+      "```",
+    ].join("\r\n")
+    const approvals = parseApprovals(body, 42)
+    expect(approvals).toEqual([
+      {
+        id: "click:phone:cold:home",
+        upTo: 1250,
+        pr: 42,
+        reason: "loads the inbox first",
+      },
+      {
+        id: "click:phone:cold:space",
+        upTo: 1290,
+        pr: 42,
+        reason: "same reason",
+      },
+    ])
+    // Home (1000 ms) and Space (1100 ms) are both about 20% slower.
+    const results = [
+      ...QUIET.map((jitter) => run("aaaa", 1, jitter)),
+      ...QUIET.map((jitter) => run("bbbb", 1.2, jitter)),
+    ]
+    const verdict = applyApprovals(compare(results, "aaaa", "bbbb"), approvals)
+    expect(verdict.approved.map((item) => item.id)).toEqual([
+      "click:phone:cold:home",
+    ])
+    const past = verdict.regressions.find(
+      (item) => item.id === "click:phone:cold:space"
+    )
+    expect(past?.approval?.upTo).toBe(1290)
+    expect(past?.head).toBeGreaterThan(1290)
+    // A confirmation that found the same keeps it approved, not failed.
+    const screen = applyApprovals(
+      compare(results, "aaaa", "bbbb", 2),
+      approvals
+    )
+    const confirmed = confirm(verdict, screen)
+    expect(confirmed.approved.map((item) => item.id)).toContain(
+      "click:phone:cold:home"
+    )
+    expect(confirmed.regressions.map((item) => item.id)).not.toContain(
+      "click:phone:cold:home"
+    )
+  })
+
+  test("a limit holds the head's median whatever the base measured, also on a screen the base lacks", () => {
+    // Thread takes about 1500 ms; the base predates it.
+    const old = QUIET.map((jitter) => {
+      const item = run("aaaa", 1, jitter)
+      item.clicks.pop()
+      return item
+    })
+    const head = QUIET.map((jitter) => run("bbbb", 1, jitter))
+    const limited = (ms: number) =>
+      compare([...old, ...head], "aaaa", "bbbb", 3, [
+        { id: "click:phone:cold:thread", ms, why: "test" },
+      ])
+    expect(limited(1400).headOnly).toEqual(["click phone:cold:thread"])
+    expect(limited(1400).regressions.map((item) => item.id)).toEqual([
+      "click:phone:cold:thread",
+    ])
+    expect(limited(1600).regressions).toEqual([])
+
+    // A breach counts only when both independent runs found it.
+    const limit = [{ id: "click:phone:cold:home", ms: 980, why: "test" }]
+    const base = QUIET.map((jitter) => run("aaaa", 1, jitter))
+    const timed = (scale: number) =>
+      compare(
+        [...base, ...QUIET.map((jitter) => run("bbbb", scale, jitter))],
+        "aaaa",
+        "bbbb",
+        3,
+        limit
+      )
+    const screen = timed(1)
+    expect(screen.regressions.map((item) => item.id)).toEqual([
+      "click:phone:cold:home",
+    ])
+    expect(confirm(timed(0.95), screen).regressions).toEqual([])
+    expect(
+      confirm(timed(1), screen).regressions.map((item) => item.id)
+    ).toEqual(["click:phone:cold:home"])
   })
 })

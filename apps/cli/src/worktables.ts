@@ -50,17 +50,34 @@ function isCloudHost(host: string): boolean {
   return name === "worktable.cloud" || name.endsWith(".worktable.cloud")
 }
 
-/** The Worktable's origin, from an address with or without a scheme or /mcp. */
+function isLoopback(url: URL): boolean {
+  const host = url.hostname.toLowerCase()
+  return host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host)
+}
+
+/**
+ * The Worktable's origin, from an address with or without a scheme or /mcp.
+ * Pairing sends a poll token and then a key, so a Worktable on another
+ * computer is reached over HTTPS only; plain HTTP stays for this computer.
+ */
 export function worktableOrigin(address: string): URL {
   const trimmed = address.trim()
   let url: URL
   try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`)
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+      url = new URL(trimmed)
+    } else {
+      url = new URL(`https://${trimmed}`)
+      if (isLoopback(url)) url = new URL(`http://${trimmed}`)
+    }
   } catch {
     throw new UsageError(`${address} isn't an address.`)
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new UsageError(`${address} isn't an address.`)
+  }
+  if (url.protocol === "http:" && !isLoopback(url)) {
+    throw new UsageError("Use an https:// address for a Worktable on another computer.")
   }
   if (isCloudHost(url.hostname)) {
     throw new UsageError("Cloud Worktables can't be added here yet.")

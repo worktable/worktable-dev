@@ -9,10 +9,12 @@ import type { ToolResult } from "@worktable/mcp-router"
 // last one got to.
 //
 // A Worktable marks items shown when it answers a wait, before the program
-// has collected them from the task. So a finished result is kept until the
-// program collects it, and one it never collects (it cancelled the task, or
-// left too many uncollected) is handed to its next wait for the same
-// Worktables and scope instead.
+// has collected them from the task, so what the bridge holds may be the only
+// copy. A finished result is kept until the program collects it. A task the
+// program drops (it cancelled it, or left too many waiting or uncollected)
+// isn't cut short: its round in flight finishes, and whatever it or an
+// uncollected result holds is handed to the next wait for the same
+// Worktables and scope. Only the program leaving stops a round.
 
 /** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
 export const TASK_POLL_MS = 2_000
@@ -41,6 +43,8 @@ interface Task {
   updatedAt: string
   askedAt: number
   controller: AbortController
+  /** The program dropped it; a round in flight still finishes. */
+  dropped?: boolean
   /** What the wait asked for, apart from where it started; a result replays only into the same. */
   asked: string
   result?: ToolResult
@@ -68,6 +72,8 @@ export function createPendingTasks(round: PendingRound) {
   const tasks = new Map<string, Task>()
   /** Results whose task went away before the program collected them; the next wait for the same answers with them. */
   const unclaimed: Array<{ asked: string; result: ToolResult }> = []
+  /** Rounds in flight, dropped tasks' included: only the program leaving stops them. */
+  const running = new Set<AbortController>()
   let next = 0
 
   function status(taskId: string, task: Task) {
@@ -80,15 +86,17 @@ export function createPendingTasks(round: PendingRound) {
     }
   }
 
+  function keep(asked: string, result: ToolResult): void {
+    unclaimed.push({ asked, result })
+    if (unclaimed.length > MAX_UNCOLLECTED) unclaimed.shift()
+  }
+
   function forget(taskId: string): void {
     const task = tasks.get(taskId)
     if (!task) return
-    task.controller.abort()
+    task.dropped = true
     tasks.delete(taskId)
-    if (task.result && !task.collected) {
-      unclaimed.push({ asked: task.asked, result: task.result })
-      if (unclaimed.length > MAX_UNCOLLECTED) unclaimed.shift()
-    }
+    if (task.result && !task.collected) keep(task.asked, task.result)
   }
 
   function finish(task: Task, result: ToolResult): void {
@@ -107,12 +115,17 @@ export function createPendingTasks(round: PendingRound) {
       if (signal.aborted) return
       const data = result.structuredContent
       const count = data?.["count"]
-      if (result.isError || typeof count !== "number" || count > 0) return finish(task, result)
+      if (result.isError || typeof count !== "number" || count > 0) {
+        if (!task.dropped) return finish(task, result)
+        if (!result.isError) keep(task.asked, result)
+        return
+      }
+      if (task.dropped) return
       if (Date.now() - task.askedAt > ABANDONED_MS) return forget(taskId)
       if (typeof data?.["revision"] === "number") since = data["revision"]
       const left = MIN_ROUND_MS - (Date.now() - started)
       if (left > 0) await new Promise((resolve) => setTimeout(resolve, left))
-      if (signal.aborted) return
+      if (signal.aborted || task.dropped) return
     }
   }
 
@@ -128,7 +141,12 @@ export function createPendingTasks(round: PendingRound) {
       tasks.set(taskId, task)
       const index = unclaimed.findIndex((left) => left.asked === asked)
       if (index >= 0) finish(task, unclaimed.splice(index, 1)[0]!.result)
-      else void wait(taskId, task, args).catch(() => forget(taskId))
+      else {
+        running.add(task.controller)
+        void wait(taskId, task, args)
+          .catch(() => forget(taskId))
+          .finally(() => running.delete(task.controller))
+      }
       return { resultType: "task" as const, status: "working" as const, ...status(taskId, task) }
     },
 
@@ -150,8 +168,11 @@ export function createPendingTasks(round: PendingRound) {
       forget(taskId)
     },
 
+    /** The program has gone: stop every round. */
     close(): void {
-      for (const taskId of [...tasks.keys()]) forget(taskId)
+      for (const controller of running) controller.abort()
+      running.clear()
+      tasks.clear()
     },
   }
 }

@@ -1,7 +1,7 @@
 import { configuredMcpSurface, getAppDir } from "@worktable/server/local"
 import { existsSync } from "node:fs"
 import { hostname } from "node:os"
-import { chooseKeyStore, openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
+import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
 import { readConfig } from "./config.ts"
 import {
   readRouterState,
@@ -310,7 +310,9 @@ export async function addWorktable(address: string): Promise<void> {
   if (programs.length === 0) {
     throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
   }
-  if (!readRouterState()?.keys) await chooseKeyStore()
+  // Probed with the environment each program gives the bridge, which can lack the keychain's.
+  const { settleKeyStore } = await import("./agent-entries.ts")
+  await settleKeyStore(programs)
   const store = openAgentKeyStore()
 
   // Each program's request stands alone: one that can't be made doesn't

@@ -197,11 +197,15 @@ export async function planFold(
   return { program, entry, target, folded, left, unchanged }
 }
 
-/** Whether this program has anything a fold would change: no bridge entry yet, an older one, or entries to fold. */
+/**
+ * Whether folding would change this program: an entry to fold, or a bridge
+ * entry that runs something else. A program with no Worktable entry left is
+ * the person's choice, so nothing is added back.
+ */
 export function foldWanted(program: RoutedProgram, endpoint: string): boolean {
   const entries = readWorktableEntryConfigs(program)
   const bridge = entries.find((entry) => isBridgeEntry(entry, program))
-  if (!bridge || !hasStdioEntry(program, bridge.name, bridgeTarget(program))) return true
+  if (bridge && !hasStdioEntry(program, bridge.name, bridgeTarget(program))) return true
   return entries.some(
     (entry) =>
       entry.url !== undefined &&

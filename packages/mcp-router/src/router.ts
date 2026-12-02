@@ -56,8 +56,12 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const late: Array<{ key: string; settled: PerWorktable<ToolResult> }> = []
   /** Waits in progress, by the Worktables and scope they're for: each takes one late answer it hasn't seen. */
   const waiting = new Map<string, Set<(settled: PerWorktable<ToolResult>) => "taken" | "seen" | "busy">>()
-  /** Items handed to the agent by waits, by the Worktables and scope they were for, as `handle itemId`. */
-  const delivered = new Map<string, Set<string>>()
+  /**
+   * Items handed to the agent by waits, by the Worktables and scope they were
+   * for: `handle itemId` to the revision it was handed out at. A request that
+   * reopens comes back under its id at a later revision, and is new again.
+   */
+  const delivered = new Map<string, Map<string, number>>()
   // Starting from the clock keeps a restarted router from taking a revision
   // its predecessor handed out for one of its own.
   let lastRevision = Date.now()
@@ -283,24 +287,30 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   }
 
   function noteDelivered(key: string, settled: PerWorktable<ToolResult>): void {
-    let ids = delivered.get(key)
-    if (!ids) delivered.set(key, (ids = new Set()))
+    let handed = delivered.get(key)
+    if (!handed) delivered.set(key, (handed = new Map()))
     for (const { worktable, result } of settled)
-      for (const id of itemIds(result)) {
-        ids.delete(`${worktable.handle} ${id}`)
-        ids.add(`${worktable.handle} ${id}`)
+      for (const { id, revision } of itemsOf(result)) {
+        const at = `${worktable.handle} ${id}`
+        const before = handed.get(at) ?? -Infinity
+        handed.delete(at)
+        handed.set(at, Math.max(before, revision))
       }
-    while (ids.size > DELIVERED_KEPT) ids.delete(ids.values().next().value!)
+    while (handed.size > DELIVERED_KEPT) handed.delete(handed.keys().next().value!)
   }
 
   /** Answers without the items waits for the same have already handed the agent. */
   function undelivered(key: string, settled: PerWorktable<ToolResult>): PerWorktable<ToolResult> {
-    const ids = delivered.get(key)
-    if (!ids?.size) return settled
+    const handed = delivered.get(key)
+    if (!handed?.size) return settled
     return settled.map(({ worktable, result }) => {
       const items = result.structuredContent?.["items"]
       if (result.isError || !Array.isArray(items)) return { worktable, result }
-      const left = items.filter((item) => !ids.has(`${worktable.handle} ${itemId(item)}`))
+      const left = items.filter((item) => {
+        const known = pendingItem(item)
+        const at = known && handed.get(`${worktable.handle} ${known.id}`)
+        return at === undefined || known!.revision > at
+      })
       if (left.length === items.length) return { worktable, result }
       const count = result.structuredContent!["count"]
       const structuredContent = {
@@ -320,8 +330,12 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   function keepLate(key: string, found: PerWorktable<ToolResult>): void {
     const settled = undelivered(key, found)
     if (!settled.some(({ result }) => hasItems(result))) return
-    const answers = [...(waiting.get(key) ?? [])].map((take) => take(settled))
-    if (answers.includes("taken")) return
+    const answers: Array<"seen" | "busy"> = []
+    for (const take of waiting.get(key) ?? []) {
+      const answer = take(settled)
+      if (answer === "taken") return
+      answers.push(answer)
+    }
     // Waits in progress that have all got past it need it no more.
     if (answers.length > 0 && answers.every((answer) => answer === "seen")) return
     late.push({ key, settled })
@@ -519,12 +533,14 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? "null"
 }
 
-function itemId(item: unknown): string | undefined {
-  const id = (item as { itemId?: unknown } | null)?.itemId
-  return typeof id === "string" ? id : undefined
+/** A pending item's id and revision. Without a revision, any later copy counts as the same item. */
+function pendingItem(item: unknown): { id: string; revision: number } | undefined {
+  const { itemId, revision } = (item ?? {}) as { itemId?: unknown; revision?: unknown }
+  if (typeof itemId !== "string") return undefined
+  return { id: itemId, revision: typeof revision === "number" ? revision : Infinity }
 }
 
-function itemIds(result: ToolResult): string[] {
+function itemsOf(result: ToolResult): Array<{ id: string; revision: number }> {
   const items = result.structuredContent?.["items"]
-  return Array.isArray(items) ? items.flatMap((item) => itemId(item) ?? []) : []
+  return Array.isArray(items) ? items.flatMap((item) => pendingItem(item) ?? []) : []
 }

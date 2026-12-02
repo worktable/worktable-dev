@@ -312,7 +312,7 @@ describe("a router across three Worktables", () => {
       return asked.shift()!
     }
     const answer = (revision: number, ...itemIds: string[]) =>
-      ok({ revision, count: itemIds.length, items: itemIds.map((itemId) => ({ itemId, at: `2026-12-02T10:00:00Z` })) })
+      ok({ revision, count: itemIds.length, items: itemIds.map((itemId) => ({ itemId, revision, at: `2026-12-02T10:00:00Z` })) })
     const items = (result: ToolResult) =>
       ((data(result)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
     const wait = (signal = new AbortController().signal) => router.callTool("worktable_pending", { wait: true }, signal)
@@ -344,6 +344,11 @@ describe("a router across three Worktables", () => {
     ;(await nextAsk())(answer(2))
     ;(await nextAsk())(answer(2))
     expect(items(await last)).toEqual([])
+    // A request that reopens comes back under its id at a later revision, and is new.
+    const reopened = await givenUp()
+    reopened(answer(3, "item-1"))
+    await Bun.sleep(5)
+    expect(items(await wait())).toEqual(["item-1"])
   })
 
   it("asks which Worktable when two returned the same result id", async () => {

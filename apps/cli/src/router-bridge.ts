@@ -20,7 +20,7 @@ import {
   type WorktableAccess,
   type WorktableEntry,
 } from "@worktable/mcp-router"
-import { getAppDir } from "@worktable/server/runtime"
+import { getAppDir } from "@worktable/server/local"
 import {
   AGENT_PLATFORMS,
   CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,

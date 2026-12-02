@@ -13,6 +13,8 @@ import { cliTestEnvironment } from "./cli-test-harness.ts"
 // to the bridge through the MCP SDK over stdio, as Codex does.
 
 const cliEntry = join(import.meta.dir, "index.ts")
+// What setup writes into Codex and Claude Code: the installed entry, which starts only the bridge.
+const bridgeEntry = join(import.meta.dir, "..", "bin", "worktable.ts")
 const root = mkdtempSync(join(tmpdir(), "wt-router-bridge-"))
 const servers = new Map<string, Subprocess>()
 const clients: Client[] = []
@@ -97,7 +99,7 @@ async function bridge(env: Record<string, string>, clientName: string, program =
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [cliEntry, "mcp", "--client", program],
+      args: [bridgeEntry, "mcp", "--client", program],
       env,
       stderr: "ignore",
     })

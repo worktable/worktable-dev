@@ -4,7 +4,7 @@ import {
   getWorkspaceRoot,
   localClientHost,
   localHttpOrigin,
-} from "@worktable/server/runtime";
+} from "@worktable/server/local";
 import {
   closeSync,
   copyFileSync,

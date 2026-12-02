@@ -426,3 +426,33 @@ export function platformForMcpClientName(
     ? MCP_CLIENT_INFO_NAMES[key]!
     : platformForName(key)
 }
+
+/**
+ * Platforms that are one product's own surfaces: a grant or config they share
+ * is the same app, not a copy. ChatGPT's desktop app shares its MCP servers
+ * with Codex CLI; Claude Desktop's connectors are Claude's.
+ */
+const PLATFORM_FAMILIES: Partial<Record<AgentPlatformId, string>> = {
+  chatgpt: "chatgpt",
+  "chatgpt-desktop": "chatgpt",
+  codex: "chatgpt",
+  claude: "claude",
+  "claude-desktop": "claude",
+}
+
+/**
+ * Whether two client names are surely two different programs: both name a
+ * platform Worktable knows, from different families. An unknown name, a new
+ * version, or another surface of the same chat app never is.
+ */
+export function isStrongClientMismatch(a: string, b: string): boolean {
+  const first = familyOf(a)
+  const second = familyOf(b)
+  return first !== null && second !== null && first !== second
+}
+
+function familyOf(name: string): string | null {
+  const platform = platformForMcpClientName(name)
+  if (platform === "other") return null
+  return PLATFORM_FAMILIES[platform] ?? platform
+}

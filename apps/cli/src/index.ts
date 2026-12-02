@@ -66,6 +66,7 @@ import {
   type ServiceStatus,
   uninstallService,
 } from "./service.ts"
+import type { ThisComputer } from "./router-bridge.ts"
 import { startServiceLogRotation } from "./service-logs.ts"
 import {
   appArmorProfileName,
@@ -207,6 +208,8 @@ import {
   defaultWorktable,
   printWorktablesStatus,
   removeWorktable,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
 } from "./worktables.ts"
 
 export const SETUP_INTERACTIVE_TERMINAL_REQUIRED_MESSAGE =
@@ -872,6 +875,43 @@ async function runStdioMcp(): Promise<void> {
   })
   await server.connect(new StdioServerTransport())
   console.error("[Worktable MCP] server started on stdio")
+}
+
+/**
+ * `worktable mcp --client <program>`: the routing bridge on stdio, for Codex
+ * and Claude Code with agent previews on. With previews off it still starts,
+ * and every call says to turn them on, which a program shows its agent where
+ * a server that failed to start would show only that it failed.
+ */
+async function runRoutingBridge(client: string | undefined): Promise<void> {
+  if (!client || !(ROUTED_PROGRAMS as readonly string[]).includes(client)) {
+    throw new UsageError(`Use --client with ${ROUTED_PROGRAMS.join(" or ")}.`)
+  }
+  const { runRouterBridge } = await import("./router-bridge.ts")
+  let here: Promise<ThisComputer> | undefined
+  // Settled once per connection to it: the running server when one serves
+  // this workspace, else in this process. A refused connection asks again.
+  const thisComputer = async (): Promise<ThisComputer> => {
+    const config = readConfig()
+    const runtime = await inspectWorkspaceRuntime(config.workspace, 500).catch(() => null)
+    if (runtime?.endpointVerified && samePath(runtime.workspacePath, config.workspace)) {
+      return { endpoint: `${localHttpOrigin(runtime.host, runtime.port)}/mcp` }
+    }
+    here ??= (async () => {
+      applyRuntimeConfig(config)
+      const { inProcessAgentFetch } = await import("@worktable/server/mcp-in-process")
+      return { endpoint: config.mcp.endpoint, fetch: inProcessAgentFetch() }
+    })()
+    return here
+  }
+  await runRouterBridge({
+    program: client as RoutedProgram,
+    version: VERSION,
+    previewsOn: agentPreviewsOn(),
+    thisComputer,
+  })
+  // An in-process Worktable keeps timers of its own; the program is gone.
+  process.exit(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -6031,6 +6071,11 @@ export function buildProgram(): Command {
       await mcpBridge(opts)
     })
   mcp
+    .command("serve", { hidden: true })
+    .description("Reach every Worktable this computer's agents are in, over stdio")
+    .option("--client <id>", "the program this entry is for: codex or claude-code")
+    .action((opts) => runRoutingBridge(opts.client))
+  mcp
     .command("stdio", { hidden: true })
     .description("Run the MCP server over stdio (for agent hosts)")
     .action(() => runStdioMcp())
@@ -6106,12 +6151,17 @@ function parseLinesOption(value: string): number {
 /**
  * Normalize argv before Commander sees it:
  *  - bare `worktable --mcp` is the published MCP stdio spawn contract → `mcp stdio`.
+ *  - `worktable mcp --client <id>` is the routing bridge → hidden `mcp serve`.
  *  - a bare invocation or one that starts with an option (other than the global
  *    --help/--version) defaults to `launch`, preserving `worktable` and
  *    `worktable --port 7000` while keeping clean "unknown command" errors.
  */
 export function preprocessArgv(argv: string[]): string[] {
   if (argv.length === 1 && argv[0] === "--mcp") return ["mcp", "stdio"]
+  // `mcp` defaults to status, so its one option form names the bridge.
+  if (argv[0] === "mcp" && (argv[1] === "--client" || argv[1]?.startsWith("--client="))) {
+    return ["mcp", "serve", ...argv.slice(1)]
+  }
   const globalPassthrough = new Set(["--help", "-h", "--version", "-V"])
   const first = argv[0]
   if (

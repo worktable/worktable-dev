@@ -21,7 +21,7 @@ export const PREVIEWS_OFF_MESSAGE = "Turn on agent previews in Settings → Agen
 export const ROUTED_PROGRAMS = ["codex", "claude-code"] as const
 export type RoutedProgram = (typeof ROUTED_PROGRAMS)[number]
 
-const PROGRAM_LABELS: Record<RoutedProgram, string> = {
+export const PROGRAM_LABELS: Record<RoutedProgram, string> = {
   codex: "Codex",
   "claude-code": "Claude Code",
 }

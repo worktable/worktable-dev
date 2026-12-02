@@ -53,10 +53,14 @@ function apps(page: Page) {
 
 /** Opens Add Agent, unless it's open, and picks the app; its steps follow. */
 async function pick(page: Page, app: string) {
-  if (!(await apps(page).isVisible())) {
-    if (await addAgent(page).isVisible()) await back(page)
-    else await openAdd(page)
-  }
+  if (!(await addAgent(page).isVisible())) await openAdd(page)
+  else if (
+    await addAgent(page)
+      .getByRole("button", { name: "Back", exact: true })
+      .isVisible()
+  )
+    await back(page)
+  await expect(apps(page)).toBeVisible()
   if (app === "Other")
     await addAgent(page)
       .getByRole("region", { name: "Other Ways to Connect" })

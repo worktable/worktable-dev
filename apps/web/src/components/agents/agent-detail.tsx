@@ -334,7 +334,7 @@ export function AgentDetail({
       ) : null}
 
       {connection?.link ? (
-        <DetailRow label="Cloud" description="Cloud holds its sign-in.">
+        <DetailRow label="Cloud" description="Cloud holds its sign-in." action>
           <ExternalButton href={connection.link.manageUrl}>
             Manage in Cloud
           </ExternalButton>
@@ -379,20 +379,27 @@ function DetailSection({
   )
 }
 
-/** One setting with its control beside it, as other Settings rows are. */
+/**
+ * One setting with its control beside it, as other Settings rows are. A
+ * menu or switch takes the row's label as its name; an action button keeps
+ * its own.
+ */
 function DetailRow({
   label,
   description,
+  action = false,
   children,
 }: {
   label: string
   description?: ReactNode
+  /** The control is a button that names itself. */
+  action?: boolean
   children: ReactNode
 }) {
   return (
     <section aria-label={label} className="border-t border-border/60 py-3">
       <SettingRow label={label} description={description}>
-        {children}
+        {action ? <div>{children}</div> : children}
       </SettingRow>
     </section>
   )
@@ -628,7 +635,7 @@ function ReconnectSection({ connectionId }: { connectionId: string }) {
       ),
   })
   return (
-    <DetailRow label="Reconnect" description="It was signed out.">
+    <DetailRow label="Reconnect" description="It was signed out." action>
       <Button
         variant="outline"
         size="sm"
@@ -654,6 +661,7 @@ function RemoveSection({
   const [confirming, setConfirming] = useState(false)
   return (
     <DetailRow
+      action
       label="Remove"
       description={
         confirming

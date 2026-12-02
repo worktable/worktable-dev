@@ -15,7 +15,6 @@ import {
   Trash2,
 } from "lucide-react"
 import {
-  AGENT_PLATFORMS,
   DEFAULT_ACCESS_LEVEL,
   CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,
   MCP_CLIENTS,

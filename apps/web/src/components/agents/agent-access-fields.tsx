@@ -17,49 +17,10 @@ import {
 } from "@worktable/ui/components/dropdown-menu"
 
 /**
- * The three levels as radio items, for any menu that sets an agent's access.
- * Custom checks none of them until a level is picked. An always-on agent
- * can't be Read Only: replying is how it answers.
+ * What an agent may do, as one of three levels. Access that is none of them
+ * shows as Custom until a level is picked. An always-on agent can't be Read
+ * Only: replying is how it answers.
  */
-export function AccessLevelItems({
-  value,
-  onChange,
-  alwaysOn,
-}: {
-  value: AgentAccess
-  onChange: (level: AccessLevel) => void
-  alwaysOn?: boolean
-}) {
-  return (
-    <DropdownMenuRadioGroup
-      value={value}
-      onValueChange={(next) => {
-        if (isAccessLevel(next) && next !== value) onChange(next)
-      }}
-    >
-      {LEVELS.map((level) => {
-        const locked = alwaysOn && level.value === "read-only"
-        return (
-          <DropdownMenuRadioItem
-            key={level.value}
-            value={level.value}
-            disabled={locked}
-            className="items-start py-2"
-          >
-            <span className="flex flex-col gap-0.5">
-              <span className="text-sm text-foreground">{level.label}</span>
-              <span className="text-xs text-muted-foreground">
-                {locked ? "Always-on agents need to reply" : level.detail}
-              </span>
-            </span>
-          </DropdownMenuRadioItem>
-        )
-      })}
-    </DropdownMenuRadioGroup>
-  )
-}
-
-/** What an agent may do, as one of three levels, with its own label. */
 export function AccessMenu({
   value,
   onChange,
@@ -97,11 +58,33 @@ export function AccessMenu({
           className="w-72"
           container={container}
         >
-          <AccessLevelItems
+          <DropdownMenuRadioGroup
             value={value}
-            onChange={onChange}
-            alwaysOn={alwaysOn}
-          />
+            onValueChange={(next) => {
+              if (isAccessLevel(next) && next !== value) onChange(next)
+            }}
+          >
+            {LEVELS.map((level) => {
+              const locked = alwaysOn && level.value === "read-only"
+              return (
+                <DropdownMenuRadioItem
+                  key={level.value}
+                  value={level.value}
+                  disabled={locked}
+                  className="items-start py-2"
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-sm text-foreground">
+                      {level.label}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {locked ? "Always-on agents need to reply" : level.detail}
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              )
+            })}
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

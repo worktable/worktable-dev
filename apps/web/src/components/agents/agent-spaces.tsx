@@ -32,7 +32,8 @@ export function AgentSpaces({
   spaceIds: string[] | null
   onChange: (spaceIds: string[] | null) => void
   disabled: boolean
-  title: string
+  /** Shown above the choices where nothing else names them. */
+  title?: string
   allLabel: string
 }) {
   const { navigation } = usePersonalNavigation()
@@ -87,7 +88,7 @@ export function AgentSpaces({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm font-medium">{title}</p>
+      {title ? <p className="text-sm font-medium">{title}</p> : null}
       <label className="flex items-center gap-2 text-sm">
         <Checkbox
           checked={spaceIds === null}

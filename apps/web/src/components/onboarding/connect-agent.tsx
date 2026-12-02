@@ -1,5 +1,6 @@
 import { AgentInstructions } from "@/components/agent-instructions"
 import {
+  APP_GROUPS,
   APP_STEPS,
   CODING_PLUGIN_STEPS,
   addressStep,
@@ -1205,16 +1206,20 @@ function SetupCard({
   onDone,
   panelFor,
   onRenamed,
+  bare = false,
 }: {
   app: AgentApp
   info: ConnectionInfo
   place: Place
   connected: SetupRecord | undefined
   active: boolean
-  onChange: () => void
+  /** Changes the app; absent where the surface around it goes back. */
+  onChange?: () => void
   onDone?: () => void
   panelFor: (way: Way, place: Place, primary?: boolean) => PanelProps
   onRenamed: (setup: SetupRecord, name: string) => void
+  /** Without its own card, inside a window that is one already. */
+  bare?: boolean
 }) {
   const cloud = info.mcpAuthMode === "oauth"
   const family = FAMILY[app.id]
@@ -1234,7 +1239,7 @@ function SetupCard({
   return (
     <section
       aria-label={`Connect ${app.name}`}
-      className="rounded-xl card-surface p-4 sm:p-5"
+      className={bare ? undefined : "rounded-xl card-surface p-4 sm:p-5"}
     >
       <header className="mb-4 flex items-center gap-3">
         <AppMark app={app} className="size-8" />
@@ -1254,7 +1259,7 @@ function SetupCard({
           />
         </div>
         {/* Once connected, Done brings the apps back where there is one. */}
-        {settled && onDone ? null : (
+        {(settled && onDone) || !onChange ? null : (
           <Button variant="ghost" size="sm" onClick={onChange}>
             Change
           </Button>
@@ -1311,6 +1316,84 @@ export type PendingUpdate = (
 ) => void
 
 /**
+ * Every app that connects here, by kind, with a search box. Other agents
+ * connect from Other Ways to Connect, so they aren't one of the apps.
+ */
+export function AppPicker({
+  onPick,
+  connected,
+}: {
+  onPick: (app: AppId) => void
+  /** Apps that connected in this window, marked. */
+  connected?: (app: AgentApp) => boolean
+}) {
+  const [query, setQuery] = useState("")
+  const connection = useQuery({
+    queryKey: ["system", "connection"],
+    queryFn: getConnection,
+    staleTime: 30_000,
+  })
+  if (!connection.data)
+    return (
+      <div className="flex justify-center py-4">
+        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    )
+  const apps = appsFor(placeOf(connection.data, thisPage())).filter(
+    (app) => app.group !== "other"
+  )
+  const term = query.trim().toLocaleLowerCase()
+  const shown = term
+    ? apps.filter((app) => app.name.toLocaleLowerCase().includes(term))
+    : apps
+  return (
+    <div className="flex flex-col gap-4">
+      <Input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search apps"
+        aria-label="Search apps"
+        autoComplete="off"
+      />
+      <div role="group" aria-label="Apps" className="flex flex-col gap-4">
+        {APP_GROUPS.map((group) => {
+          const items = shown.filter((app) => app.group === group.id)
+          if (!items.length) return null
+          return (
+            <section
+              key={group.id}
+              aria-label={group.label}
+              className="flex flex-col gap-2"
+            >
+              <h4 className="text-xs font-medium text-muted-foreground">
+                {group.label}
+              </h4>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {items.map((item) => (
+                  <AppTile
+                    key={item.id}
+                    app={item}
+                    connected={connected?.(item) ?? false}
+                    compact
+                    onSelect={() => onPick(item.id)}
+                  />
+                ))}
+              </div>
+            </section>
+          )
+        })}
+        {shown.length === 0 ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">
+            No apps match.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/**
  * Pick the app, then its one best setup for this Worktable. The apps fold
  * away into the setup's header, which changes the app. Each setup shows the
  * real command or address and waits for the agent; the other ways stay under
@@ -1324,6 +1407,8 @@ export function AgentConnectOptions({
   active = true,
   compact = false,
   done = false,
+  app: chosenApp,
+  onAppChange,
 }: {
   setups: SetupRecord[]
   onSetupsChange: SetupsUpdate
@@ -1335,8 +1420,18 @@ export function AgentConnectOptions({
   compact?: boolean
   /** A connected app's card ends with Done, which brings the apps back for another. */
   done?: boolean
+  /**
+   * The app, chosen by the window around it, which goes back to the grouped
+   * apps itself. Without it, the apps fold into the card's header.
+   */
+  app?: AppId | null
+  onAppChange?: (app: AppId | null) => void
 }) {
-  const [selected, setSelected] = useState<AppId | null>(null)
+  const controlled = onAppChange !== undefined
+  const [ownSelected, setOwnSelected] = useState<AppId | null>(null)
+  const selected = controlled ? (chosenApp ?? null) : ownSelected
+  const setSelected = (next: AppId | null) =>
+    controlled ? onAppChange(next) : setOwnSelected(next)
   const [pick, setPick] = useState(0)
   // The card keeps its app while it folds away.
   const [shown, setShown] = useState<AppId | null>(null)
@@ -1445,6 +1540,35 @@ export function AgentConnectOptions({
     active: cardActive,
     primary,
   })
+
+  if (controlled)
+    return app ? (
+      <SetupCard
+        key={app.id}
+        app={app}
+        info={info}
+        place={place}
+        connected={setupOf(app)}
+        active={cardActive}
+        panelFor={panelFor}
+        onRenamed={(setup, name) =>
+          onSetupsChange((current) =>
+            current.map((item) =>
+              item.id === setup.id ? { ...item, name } : item
+            )
+          )
+        }
+        bare
+      />
+    ) : (
+      <AppPicker
+        onPick={(id) => {
+          setSelected(id)
+          setPick((count) => count + 1)
+        }}
+        connected={(item) => setupOf(item) !== undefined}
+      />
+    )
 
   return (
     <div className="flex flex-col">

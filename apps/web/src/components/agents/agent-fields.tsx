@@ -23,6 +23,57 @@ const LOGO_MARKS: IconSearchMark[] = AGENT_LOGO_CHOICES.map((logo) => ({
   node: <AgentAvatar name={logo.name} icon={logo.key} className="size-6" />,
 }))
 
+/**
+ * The icons an agent can wear: its platform's logo first, then any app's
+ * logo or a Lucide icon, found by searching.
+ */
+export function AgentIconGrid({
+  platform,
+  name,
+  icon,
+  onChange,
+  columns = 9,
+}: {
+  platform: AgentPlatformId
+  name: string
+  icon: string | null
+  onChange: (icon: string | null) => void
+  columns?: number
+}) {
+  const platformName = (AGENT_PLATFORMS[platform] ?? AGENT_PLATFORMS.other).name
+  const platformLabel = agentLogoUrl(platform)
+    ? `${platformName} logo`
+    : "Initials"
+  return (
+    <IconSearchGrid
+      selected={icon}
+      onSelect={onChange}
+      columns={columns}
+      className="max-h-40"
+      marks={LOGO_MARKS}
+      leading={
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          title={platformLabel}
+          aria-label={platformLabel}
+          aria-pressed={icon === null}
+          className={cn(
+            "flex size-8 items-center justify-center rounded-md transition-colors duration-150",
+            icon === null ? "bg-surface-selected" : "hover:bg-accent"
+          )}
+        >
+          <AgentAvatar
+            name={name.trim() || platformName}
+            platform={platform}
+            className="size-6"
+          />
+        </button>
+      }
+    />
+  )
+}
+
 /** An agent's name, icon and, when asked for, access, as its owner sets them. */
 export function AgentFields({
   platform,
@@ -46,10 +97,6 @@ export function AgentFields({
   autoFocus?: boolean
 }) {
   const id = useId()
-  const platformName = (AGENT_PLATFORMS[platform] ?? AGENT_PLATFORMS.other).name
-  const platformLabel = agentLogoUrl(platform)
-    ? `${platformName} logo`
-    : "Initials"
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
@@ -69,31 +116,11 @@ export function AgentFields({
       </div>
       <div className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-foreground">Icon</span>
-        <IconSearchGrid
-          selected={icon}
-          onSelect={onIconChange}
-          columns={9}
-          className="max-h-40"
-          marks={LOGO_MARKS}
-          leading={
-            <button
-              type="button"
-              onClick={() => onIconChange(null)}
-              title={platformLabel}
-              aria-label={platformLabel}
-              aria-pressed={icon === null}
-              className={cn(
-                "flex size-8 items-center justify-center rounded-md transition-colors duration-150",
-                icon === null ? "bg-surface-selected" : "hover:bg-accent"
-              )}
-            >
-              <AgentAvatar
-                name={name.trim() || platformName}
-                platform={platform}
-                className="size-6"
-              />
-            </button>
-          }
+        <AgentIconGrid
+          platform={platform}
+          name={name}
+          icon={icon}
+          onChange={onIconChange}
         />
       </div>
       {access && onAccessChange ? (

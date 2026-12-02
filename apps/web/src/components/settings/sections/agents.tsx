@@ -6,12 +6,14 @@ import { toast } from "@worktable/ui/components/sonner"
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   CircleAlert,
   Loader2,
   Plus,
   Trash2,
 } from "lucide-react"
 import {
+  AGENT_PLATFORMS,
   DEFAULT_ACCESS_LEVEL,
   CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,
   MCP_CLIENTS,
@@ -19,14 +21,14 @@ import {
   type AgentConnection,
   type ConnectorInstallableMcpClientId,
 } from "@worktable/types"
-import { Button, buttonVariants } from "@worktable/ui/components/button"
-import { ExternalButton } from "@/components/agents/setup-parts"
+import { Button } from "@worktable/ui/components/button"
 import { Badge } from "@worktable/ui/components/badge"
 import { Callout } from "@worktable/ui/components/callout"
 import { Card, CardContent } from "@worktable/ui/components/card"
 import { SettingRow } from "@worktable/ui/components/setting-row"
 import { Switch } from "@worktable/ui/components/switch"
 import { useServerSettings } from "@/hooks/use-server-settings"
+import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useSettingsPatch } from "../use-settings-patch"
 import { Checkbox } from "@worktable/ui/components/checkbox"
 import {
@@ -64,9 +66,7 @@ import {
   TableRow,
 } from "@worktable/ui/components/table"
 import { cn } from "@worktable/ui/lib/utils"
-import { useCopy } from "@worktable/ui/hooks/use-copy"
 import { getConnection, type ConnectionInfo } from "@/lib/system-api"
-import { desktopAgentConnectionDetails } from "@/lib/desktop-agent-connection"
 import {
   createPairing,
   getPairing,
@@ -85,80 +85,120 @@ import {
   agentConnectionPlatform,
   disconnectAgentConnection,
   listAgentConnections,
-  saveAgentChanges,
   type ListedAgentConnection,
   type ListedAgentInventory,
 } from "@/lib/agent-connections-api"
 import { browserTeamMemberId } from "@/lib/team-context"
-import { threadQueryKeys } from "@/lib/threads-queries"
-import { useIsMobile } from "@/hooks/use-mobile"
+import type { AppId } from "@/lib/agent-app-steps"
 import {
-  PLUGIN_DOWNLOAD,
-  PLUGIN_REPOSITORY,
-  SKILLS_GUIDE,
-} from "@/lib/agent-app-steps"
-import {
-  AgentConnectOptions,
+  AppPicker,
   type PendingAgent,
-  type PendingUpdate,
-  type SetupsUpdate,
 } from "@/components/onboarding/connect-agent"
-import type { SetupRecord } from "@/lib/onboarding-setups"
 import { timeAgo } from "@/lib/time"
-import {
-  AccessLevelItems,
-  AccessMenu,
-} from "@/components/agents/agent-access-fields"
+import { AccessMenu } from "@/components/agents/agent-access-fields"
 import { accessLabel } from "@/components/agents/access-levels"
+import { AddAgentDialog } from "@/components/agents/add-agent-dialog"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
-import { AgentEditDialog } from "@/components/agents/agent-edit-dialog"
+import { AgentDetail, type AgentEntry } from "@/components/agents/agent-detail"
 import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
-import { GrokBotSetupPanel } from "@/components/agents/grok-bot-setup"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
-import { useSettingsSectionActive } from "../settings-dialog"
-import { PersonRow, RemoveButton, RowLabel, RowSelect } from "../row-parts"
 import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@worktable/ui/components/dropdown-menu"
+  SettingsHeaderAction,
+  useSettingsSectionActive,
+} from "../settings-dialog"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
 export function AgentsSection() {
   const sectionActive = useSettingsSectionActive()
+  const { isMobile } = useResponsiveDialog()
+  const queryClient = useQueryClient()
   const connectionQuery = useQuery({
     queryKey: ["system", "connection"],
     queryFn: getConnection,
     enabled: sectionActive,
     staleTime: 30_000,
   })
-  // The list Agents shows, read once for both.
-  const agentsOnCloud = connectionQuery.data?.mcpAuthMode === "oauth"
+  // The one list this section reads.
+  const cloud = connectionQuery.data?.mcpAuthMode === "oauth"
   const agents = useQuery({
-    queryKey: ["agent-connections", agentsOnCloud],
-    queryFn: () =>
-      listAgentConnections({ workspaceAgentsOnCloud: agentsOnCloud }),
+    queryKey: ["agent-connections", cloud],
+    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
     enabled: sectionActive && connectionQuery.isFetched,
   })
-  // The agents listed when the section opened.
-  const [opened, setOpened] = useState<Set<string> | null>(null)
-  if (!opened && (agents.isSuccess || agents.isError))
-    setOpened(new Set(agents.data?.connections.map((item) => item.id)))
-  // A new agent connected here is set up in its card, and joins the list on
-  // Done, so the list doesn't grow under the card meanwhile. So does one the
-  // card made that hasn't connected yet. One listed already, reconnected,
-  // stays where it is.
-  const [setups, setSetups] = useState<SetupRecord[]>([])
+  // Add Agent, open on an app or on the apps.
+  const [adding, setAdding] = useState<{ app: AppId | null } | null>(null)
+  // An agent Add Agent made before it connected waits there, not here.
   const [pending, setPending] = useState<PendingAgent[]>([])
-  const settingUp = new Set(
-    [
-      ...setups.flatMap((setup) =>
-        setup.connectionId ? [setup.connectionId] : []
+  const [selected, setSelected] = useState<string | null>(null)
+  // On a phone the agent is a page of its own.
+  const [opened, setOpened] = useState(false)
+  const viewer = browserTeamMemberId()
+
+  const hidden = adding
+    ? new Set(pending.map((item) => item.connectionId))
+    : undefined
+  const entries = agentEntries(agents.data, viewer, hidden)
+  const current =
+    entries.find((entry) => entry.key === selected) ?? entries[0] ?? null
+
+  const disconnect = useMutation({
+    mutationFn: async (connection: ListedAgentConnection) => {
+      const inventory = agents.data
+      const clientId =
+        connection.authKind === "oauth" &&
+        connection.target.kind === "mcp-client"
+          ? connection.target.clientId
+          : null
+      const grok = inventory?.grokBots?.find(
+        (entry) =>
+          (connection.participant &&
+            entry.participantId === connection.participant.id) ||
+          (clientId && entry.connectionId.startsWith(`oauth:${clientId}:`))
+      )
+      const candidate = inventory?.grokBotCandidates?.find(
+        (entry) =>
+          entry.participantId === connection.participant?.id ||
+          (clientId && entry.id.startsWith(`oauth:${clientId}:`))
+      )
+      const grokId = grok?.connectionId ?? candidate?.id
+      const result = await disconnectAgentConnection(connection)
+      // Workspace/Team disconnects own this cleanup. A gateway sign-in is
+      // disconnected on Cloud, so its local routine must be retired here.
+      const cleaned =
+        grokId &&
+        connection.authKind === "oauth" &&
+        connection.ownership === undefined &&
+        connection.requestScope !== "workspace"
+          ? await fetchJSON(
+              `/api/grok-bot/${encodeURIComponent(grokId)}/configuration?scope=workspace&disconnect=1`,
+              { method: "DELETE" }
+            ).then(
+              () => true,
+              () => false
+            )
+          : true
+      if (!cleaned)
+        toast.warning("Agent removed. Couldn’t remove its Grok routine.")
+      return result
+    },
+    onSuccess: (_result, connection) => {
+      // The next agent down takes its place.
+      const at = entries.findIndex((entry) => entry.connection === connection)
+      const next = entries[at + 1] ?? entries[at - 1]
+      setSelected(next?.key ?? null)
+      setOpened(false)
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
+      void queryClient.invalidateQueries({ queryKey: ["tokens"] })
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof Error
+          ? `Couldn’t remove the agent. ${error.message}`
+          : "Couldn’t remove the agent."
       ),
-      ...pending.map((item) => item.connectionId),
-    ].filter((id) => !opened?.has(id))
-  )
+  })
 
   if (connectionQuery.isError && !connectionQuery.data) {
     return (
@@ -185,140 +225,401 @@ export function AgentsSection() {
     )
   }
 
-  const cloud = connectionQuery.data.mcpAuthMode === "oauth"
+  const add = (app: AppId | null = null) => setAdding({ app })
+  const select = (key: string) => {
+    setSelected(key)
+    setOpened(true)
+  }
+  const unavailable = (agents.data?.unavailableAuthKinds?.length ?? 0) > 0
+  const list = (
+    <AgentList
+      entries={entries}
+      loading={agents.isLoading}
+      failed={agents.isError}
+      selected={isMobile ? null : (current?.key ?? null)}
+      onSelect={select}
+      onAdd={() => add()}
+      team={entries.some((entry) => entry.connection?.ownership)}
+      viewer={viewer}
+      phone={isMobile}
+    />
+  )
+  const detail = current ? (
+    <AgentDetail
+      key={current.key}
+      entry={current}
+      info={connectionQuery.data}
+      viewer={viewer}
+      removing={disconnect.isPending}
+      onRemove={() => {
+        if (current.connection) disconnect.mutate(current.connection)
+      }}
+      onBack={isMobile ? () => setOpened(false) : undefined}
+      onGrokRemoved={() => {
+        setSelected(null)
+        setOpened(false)
+      }}
+    />
+  ) : agents.isSuccess ? (
+    <FirstAgent onPick={(app) => add(app)} />
+  ) : null
+
   return (
     <div className="flex flex-col gap-8">
-      <AgentsGroup settingUp={settingUp} />
-      <ConnectAppGroup
-        active={sectionActive}
-        setups={setups}
-        onSetupsChange={setSetups}
-        onPendingChange={setPending}
-      />
-      <ManualSetupGroup connection={connectionQuery.data} />
+      <SettingsHeaderAction>
+        <Button onClick={() => add()}>
+          <Plus className="size-4" />
+          Add Agent
+        </Button>
+      </SettingsHeaderAction>
+      <section aria-label="Agents" className="flex flex-col gap-3">
+        {unavailable ? (
+          <Callout variant="warning">
+            Some details are unavailable. Registered agents can still be
+            removed.
+          </Callout>
+        ) : null}
+        {isMobile ? (
+          opened && current ? (
+            detail
+          ) : (
+            <>
+              <div className="overflow-hidden rounded-xl card-surface">
+                {list}
+              </div>
+              {current ? null : detail}
+            </>
+          )
+        ) : (
+          <div className="grid h-[min(calc(100dvh-13rem),52rem)] min-h-[26rem] grid-cols-[18rem_minmax(0,1fr)] overflow-hidden rounded-xl card-surface">
+            <div className="flex min-h-0 flex-col border-r border-border/60 bg-surface-inset">
+              {list}
+            </div>
+            <DetailPane>{detail}</DetailPane>
+          </div>
+        )}
+      </section>
       <DesktopAgentSkillsGroup enabled={sectionActive} />
       {cloud ? null : (
         <AccessTokensGroup>
           <PreviewToolsRow />
         </AccessTokensGroup>
       )}
+      <AddAgentDialog
+        open={adding !== null}
+        initialApp={adding?.app ?? null}
+        onOpenChange={(open) => {
+          if (open) return
+          setAdding(null)
+          setPending([])
+        }}
+        onConnected={(id) => {
+          setAdding(null)
+          setPending([])
+          setSelected(id)
+          setOpened(true)
+          void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
+        }}
+        onPendingChange={setPending}
+      />
     </div>
   )
 }
 
-/** The same choice as onboarding: the app, then its one best setup. */
-function ConnectAppGroup({
-  active,
-  setups,
-  onSetupsChange,
-  onPendingChange,
-}: {
-  active: boolean
-  /** Agents connected here whose card is still open. */
-  setups: SetupRecord[]
-  onSetupsChange: SetupsUpdate
-  onPendingChange: PendingUpdate
-}) {
+function DetailPane({ children }: { children: ReactNode }) {
+  const scrollRef = useScrollFade<HTMLDivElement>()
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="connect-app">
-      <h3 id="connect-app" className="text-sm font-medium text-foreground">
-        Connect App
-      </h3>
-      <AgentConnectOptions
-        setups={setups}
-        onSetupsChange={onSetupsChange}
-        onPendingChange={onPendingChange}
-        active={active}
-        compact
-        done
-      />
-    </section>
+    <div
+      ref={scrollRef}
+      className="scroll-fade min-h-0 min-w-0 overflow-y-auto overscroll-contain px-6 py-5"
+    >
+      {children}
+    </div>
   )
 }
 
-function ManualRow({
-  title,
-  detail,
-  children,
-}: {
-  title: string
-  detail: ReactNode
-  children: ReactNode
-}) {
+/** With no agents yet, the apps to start from. */
+function FirstAgent({ onPick }: { onPick: (app: AppId) => void }) {
   return (
-    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 not-first:border-t not-first:border-border/60">
-      <div className="min-w-0 flex-1 basis-40">
-        <div className="text-sm font-medium text-foreground">{title}</div>
-        <div className="text-xs wrap-anywhere text-muted-foreground">
-          {detail}
-        </div>
+    <div className="flex flex-col gap-4">
+      <div>
+        <h3 className="text-base font-semibold">Connect Your First Agent</h3>
+        <p className="text-sm text-muted-foreground">
+          Pick the app you use. Its steps come next.
+        </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </li>
+      <AppPicker onPick={onPick} />
+    </div>
   )
 }
 
-// Through cn, so the outline border wins over the base transparent one.
-const ROW_ACTION = cn(buttonVariants({ variant: "outline", size: "sm" }))
+/** The agent's one name; Cloud's inventory still reports it beside a platform label. */
+function agentConnectionName(connection: AgentConnection): string {
+  // This Worktable reports each of its agents under its canonical name.
+  if (connection.authKind === "local-token") return connection.displayName
+  return (
+    connection.participant?.name ?? clientDisplayName(connection.displayName)
+  )
+}
 
 /**
- * Everything the setups above use, for doing it by hand: the plugin, the
- * skills, Claude Desktop's extension and this Worktable's address.
+ * The list's rows: each connection with the Grok Bot routine it runs, then
+ * routines without one. On a Team, the viewer's own come first.
  */
-function ManualSetupGroup({ connection }: { connection: ConnectionInfo }) {
-  const cloud = connection.mcpAuthMode === "oauth"
-  const address = cloud
-    ? connection.remoteMcpUrl
-    : desktopAgentConnectionDetails(connection).endpoint
-  const copy = useCopy(() => toast.success("Copied"))
+function agentEntries(
+  inventory: ListedAgentInventory | undefined,
+  viewer: string | null,
+  hidden?: Set<string>
+): AgentEntry[] {
+  if (!inventory) return []
+  const connections = inventory.connections.filter(
+    (connection) => !hidden?.has(connection.id)
+  )
+  const grokBots = inventory.grokBots ?? []
+  const candidates = inventory.grokBotCandidates ?? []
+  const botFor = (connection: AgentConnection) =>
+    grokBots.find(
+      (bot) =>
+        bot.participantId === connection.participant?.id ||
+        (connection.authKind === "oauth" &&
+          connection.target.kind === "mcp-client" &&
+          connection.target.clientId &&
+          bot.connectionId.startsWith(`oauth:${connection.target.clientId}:`))
+    )
+  const yours = (connection: AgentConnection) =>
+    viewer !== null && connection.memberId === viewer ? 0 : 1
+  const entries: AgentEntry[] = [...connections]
+    .sort((a, b) => yours(a) - yours(b))
+    .map((connection) => {
+      const grok = botFor(connection)
+      const candidate = candidates.find(
+        (item) => item.id === grok?.connectionId
+      )
+      return {
+        key: connection.id,
+        connection,
+        grok,
+        name: candidate?.displayName ?? agentConnectionName(connection),
+        platform: grok ? "grok-bot" : agentConnectionPlatform(connection),
+      }
+    })
+  for (const grok of grokBots) {
+    if (entries.some((entry) => entry.grok?.connectionId === grok.connectionId))
+      continue
+    const candidate = candidates.find((item) => item.id === grok.connectionId)
+    entries.push({
+      key: grok.connectionId,
+      grok,
+      name: candidate?.displayName ?? "Grok Bot",
+      platform: "grok-bot",
+    })
+  }
+  return entries
+}
+
+/** Past this many agents the list gets a search box. */
+const SEARCH_FROM = 9
+
+/**
+ * Every agent here as a row that opens it beside the list. Arrow keys move
+ * through it. On a Team, the viewer's own come first, then the team's.
+ */
+function AgentList({
+  entries,
+  loading,
+  failed,
+  selected,
+  onSelect,
+  onAdd,
+  team,
+  viewer,
+  phone,
+}: {
+  entries: AgentEntry[]
+  loading: boolean
+  failed: boolean
+  selected: string | null
+  onSelect: (key: string) => void
+  onAdd: () => void
+  team: boolean
+  viewer: string | null
+  phone: boolean
+}) {
+  const [query, setQuery] = useState("")
+  const scrollRef = useScrollFade<HTMLDivElement>()
+  const term = query.trim().toLocaleLowerCase()
+  const shown = term
+    ? entries.filter((entry) =>
+        [
+          entry.name,
+          entry.connection?.machine,
+          entry.connection?.ownerName,
+          AGENT_PLATFORMS[entry.platform]?.name,
+        ].some((text) => text?.toLocaleLowerCase().includes(term))
+      )
+    : entries
+  const mine = (entry: AgentEntry) =>
+    viewer !== null && entry.connection?.memberId === viewer
+  const groups: Array<{ heading: string | null; items: AgentEntry[] }> = team
+    ? [
+        { heading: "Yours", items: shown.filter(mine) },
+        { heading: "Team", items: shown.filter((entry) => !mine(entry)) },
+      ].filter((group) => group.items.length > 0)
+    : [{ heading: null, items: shown }]
+
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="manual-setup">
-      <h3 id="manual-setup" className="text-sm font-medium text-foreground">
-        Manual Setup
-      </h3>
-      <ul className="rounded-xl card-surface">
-        {/* The plugin signs in to Cloud, so off Cloud it works through Link. */}
-        <ManualRow
-          title="Plugin"
-          detail={
-            cloud
-              ? "Skills and the connection"
-              : "Skills and the connection, through Worktable Link"
-          }
-        >
-          <a href={PLUGIN_DOWNLOAD} className={ROW_ACTION}>
-            Download
-          </a>
-          <ExternalButton href={PLUGIN_REPOSITORY}>GitHub</ExternalButton>
-        </ManualRow>
-        <ManualRow title="Skills" detail="For agents without the plugin">
-          <ExternalButton href={SKILLS_GUIDE}>Guide</ExternalButton>
-        </ManualRow>
-        {cloud ? null : (
-          <ManualRow title="Desktop Extension" detail="Claude Desktop">
-            <a
-              href="/integrations/claude-desktop.mcpb"
-              download="worktable-claude-desktop.mcpb"
-              className={ROW_ACTION}
-            >
-              Download
-            </a>
-          </ManualRow>
+    <>
+      {entries.length >= SEARCH_FROM ? (
+        <div className="border-b border-border/60 p-2.5">
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search agents"
+            aria-label="Search agents"
+            autoComplete="off"
+          />
+        </div>
+      ) : null}
+      <div
+        ref={phone ? undefined : scrollRef}
+        className={cn(!phone && "scroll-fade min-h-0 flex-1 overflow-y-auto")}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+          const rows = [
+            ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+              "[data-agent-row]"
+            ),
+          ]
+          const at = rows.indexOf(event.target as HTMLButtonElement)
+          if (at < 0) return
+          const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
+          if (!next) return
+          event.preventDefault()
+          next.focus()
+          if (!phone) next.click()
+        }}
+      >
+        {loading ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            Loading agents…
+          </p>
+        ) : failed ? (
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            Owner access required.
+          </p>
+        ) : entries.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            No agents yet.
+          </p>
+        ) : shown.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            No agents match.
+          </p>
+        ) : (
+          groups.map((group) => (
+            <div key={group.heading ?? "all"}>
+              {group.heading ? (
+                <h4 className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+                  {group.heading}
+                </h4>
+              ) : null}
+              {group.items.map((entry) => (
+                <AgentRow
+                  key={entry.key}
+                  entry={entry}
+                  current={entry.key === selected}
+                  viewer={viewer}
+                  phone={phone}
+                  onSelect={() => onSelect(entry.key)}
+                />
+              ))}
+            </div>
+          ))
         )}
-        <ManualRow
-          title="MCP Address"
-          detail={<span className="font-mono">{address}</span>}
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void copy.copy(address)}
-          >
-            {copy.copied ? "Copied" : "Copy"}
-          </Button>
-        </ManualRow>
-      </ul>
-    </section>
+      </div>
+      <button
+        type="button"
+        onClick={onAdd}
+        className="flex w-full shrink-0 items-center gap-3 border-t border-border/60 px-4 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:bg-surface-hover focus-visible:text-foreground"
+      >
+        <Plus className="size-4" />
+        Add Agent
+      </button>
+    </>
+  )
+}
+
+function AgentRow({
+  entry,
+  current,
+  viewer,
+  phone,
+  onSelect,
+}: {
+  entry: AgentEntry
+  current: boolean
+  viewer: string | null
+  phone: boolean
+  onSelect: () => void
+}) {
+  const { connection, grok } = entry
+  const owner =
+    connection?.ownership === "personal" && connection.memberId !== viewer
+      ? connection.ownerName
+      : connection?.ownership === "team"
+        ? "Team agent"
+        : null
+  const detail = [
+    connection?.machine,
+    owner,
+    connection?.link ? "Worktable Link" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const label = connection?.access
+    ? accessLabel(connection.access)
+    : grok
+      ? GROK_BOT_STATUS_LABELS[grok.status]
+      : null
+  return (
+    <button
+      type="button"
+      data-agent-row
+      aria-current={current ? "true" : undefined}
+      onClick={onSelect}
+      className="flex min-h-15 w-full items-center gap-3 border-b border-border/40 px-4 py-2.5 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-surface-selected"
+    >
+      <span className="relative shrink-0">
+        <AgentAvatar
+          name={entry.name}
+          platform={entry.platform}
+          icon={connection?.icon}
+          className="size-9"
+        />
+        <AutoReplyDot
+          autoReply={grok ? grokAutoReply(grok) : connection?.autoReply}
+        />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-foreground">
+          {entry.name}
+        </span>
+        {detail ? (
+          <span className="block truncate text-xs text-muted-foreground">
+            {detail}
+          </span>
+        ) : null}
+      </span>
+      {label ? (
+        <span className="shrink-0 rounded-full bg-surface-tint px-2 py-0.5 text-xs text-muted-foreground">
+          {label}
+        </span>
+      ) : null}
+      {phone ? (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      ) : null}
+    </button>
   )
 }
 
@@ -620,474 +921,6 @@ function PairingStatus({ session }: { session: PairingSession | undefined }) {
   )
 }
 
-// ── Agents -------------------------------------------------------------------
-
-/** The agent's one name; Cloud's inventory still reports it beside a platform label. */
-function agentConnectionName(connection: AgentConnection): string {
-  // This Worktable reports each of its agents under its canonical name.
-  if (connection.authKind === "local-token") return connection.displayName
-  return (
-    connection.participant?.name ?? clientDisplayName(connection.displayName)
-  )
-}
-
-/** Who may change an agent's access or remove it; off Teams, whoever manages it. */
-function managesAccess(connection: AgentConnection): boolean {
-  return connection.canManageAccess ?? connection.canManage !== false
-}
-
-/** On a Team, whose agent this is. */
-function ownerOf(
-  connection: AgentConnection,
-  viewer: string | null
-): string | undefined {
-  if (connection.ownership === "team") return "Team agent"
-  if (connection.ownership !== "personal") return undefined
-  if (viewer && connection.memberId === viewer) return "You"
-  return connection.ownerName ?? undefined
-}
-
-/**
- * This Worktable's agents, the way Team lists people: each with its access
- * and Remove. Its name opens the rest: its name, icon, auto-reply and Spaces.
- */
-export function AgentsGroup({
-  settingUp,
-}: {
-  /** Agents still being set up in their card, listed once it's done. */
-  settingUp?: Set<string>
-} = {}) {
-  const sectionActive = useSettingsSectionActive()
-  const queryClient = useQueryClient()
-  // Touch rows always show their actions, so Remove moves into the menu.
-  const touch = useIsMobile()
-  const systemConnection = useQuery({
-    queryKey: ["system", "connection"],
-    queryFn: getConnection,
-    enabled: sectionActive,
-  })
-  const workspaceAgentsOnCloud = systemConnection.data?.mcpAuthMode === "oauth"
-  const connectionsQuery = useQuery({
-    queryKey: ["agent-connections", workspaceAgentsOnCloud],
-    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud }),
-    enabled: sectionActive && systemConnection.isFetched,
-  })
-  const disconnect = useMutation({
-    mutationFn: async (id: string) => {
-      const inventory = connectionsQuery.data
-      const connection = inventory?.connections.find((entry) => entry.id === id)
-      if (!connection) throw new Error("Agent connection not found")
-      const clientId =
-        connection?.authKind === "oauth" &&
-        connection.target.kind === "mcp-client"
-          ? connection.target.clientId
-          : null
-      const grok = inventory?.grokBots?.find(
-        (entry) =>
-          (connection?.participant &&
-            entry.participantId === connection.participant.id) ||
-          (clientId && entry.connectionId.startsWith(`oauth:${clientId}:`))
-      )
-      const candidate = inventory?.grokBotCandidates?.find(
-        (entry) =>
-          entry.participantId === connection.participant?.id ||
-          (clientId && entry.id.startsWith(`oauth:${clientId}:`))
-      )
-      const grokId = grok?.connectionId ?? candidate?.id
-      const result = await disconnectAgentConnection(connection)
-      // Workspace/Team disconnects own this cleanup. A gateway sign-in is
-      // disconnected on Cloud, so its local routine must be retired here.
-      const cleaned =
-        grokId &&
-        connection.authKind === "oauth" &&
-        connection.ownership === undefined &&
-        connection.requestScope !== "workspace"
-          ? await fetchJSON(
-              `/api/grok-bot/${encodeURIComponent(grokId)}/configuration?scope=workspace&disconnect=1`,
-              { method: "DELETE" }
-            ).then(
-              () => true,
-              () => false
-            )
-          : true
-      if (!cleaned)
-        toast.warning("Agent disconnected. Could not remove its Grok routine.")
-      return result
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
-      void queryClient.invalidateQueries({ queryKey: ["tokens"] })
-    },
-    onError: (error) =>
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Couldn’t disconnect the agent."
-      ),
-  })
-
-  const reconnect = useMutation({
-    mutationFn: (id: string) =>
-      fetchJSON(`/api/team/agents/${encodeURIComponent(id)}/reconnect`, {
-        method: "POST",
-      }),
-    onSuccess: () => {
-      toast.success("Sign in again from your agent to finish reconnecting.")
-      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
-    },
-    onError: (error) =>
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not reconnect the agent."
-      ),
-  })
-
-  const changeAccess = useMutation({
-    mutationFn: ({
-      connection,
-      level,
-    }: {
-      connection: ListedAgentConnection
-      level: AccessLevel
-    }) =>
-      saveAgentChanges(connection, {
-        name: connection.displayName,
-        icon: connection.icon ?? null,
-        access: level,
-      }),
-    onSuccess: (_saved, { connection, level }) => {
-      // The row keeps the new level while the list is read again.
-      queryClient.setQueriesData<ListedAgentInventory>(
-        { queryKey: ["agent-connections"] },
-        (inventory) =>
-          inventory && {
-            ...inventory,
-            connections: inventory.connections.map((entry) =>
-              entry.id === connection.id ? { ...entry, access: level } : entry
-            ),
-          }
-      )
-      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
-      void queryClient.invalidateQueries({ queryKey: ["tokens"] })
-      void queryClient.invalidateQueries({ queryKey: threadQueryKeys.root })
-    },
-    onError: (error) =>
-      toast.error(
-        error instanceof Error ? error.message : "Couldn’t change the access."
-      ),
-  })
-
-  const [editing, setEditing] = useState<AgentConnection | null>(null)
-  const [removing, setRemoving] = useState<{
-    connection: ListedAgentConnection
-    name: string
-  } | null>(null)
-  const [editingGrok, setEditingGrok] = useState<string | null>(null)
-  const [grokOpen, setGrokOpen] = useState(false)
-  const viewer = browserTeamMemberId()
-  // On a Team, your own agents come first.
-  const yours = (connection: AgentConnection) =>
-    viewer !== null && connection.memberId === viewer ? 0 : 1
-  const connections = (connectionsQuery.data?.connections ?? [])
-    .filter((connection) => !settingUp?.has(connection.id))
-    .sort((a, b) => yours(a) - yours(b))
-  const grokBots = connectionsQuery.data?.grokBots ?? []
-  const candidates = connectionsQuery.data?.grokBotCandidates ?? []
-  const botForConnection = (connection: AgentConnection) =>
-    grokBots.find(
-      (bot) =>
-        bot.participantId === connection.participant?.id ||
-        (connection.authKind === "oauth" &&
-          connection.target.kind === "mcp-client" &&
-          connection.target.clientId &&
-          bot.connectionId.startsWith(`oauth:${connection.target.clientId}:`))
-    )
-  const rows = [
-    ...connections.map((connection) => ({
-      connection,
-      grok: botForConnection(connection),
-    })),
-    ...grokBots
-      .filter(
-        (bot) =>
-          !connections.some(
-            (connection) =>
-              botForConnection(connection)?.connectionId === bot.connectionId
-          )
-      )
-      .map((grok) => ({ connection: undefined, grok })),
-  ]
-  const editingCandidate = candidates.find(
-    (candidate) => candidate.id === editingGrok
-  )
-  const editingConnection = connections.find(
-    (connection) => botForConnection(connection)?.connectionId === editingGrok
-  )
-  const oauthInventoryUnavailable =
-    (connectionsQuery.data?.unavailableAuthKinds?.length ?? 0) > 0
-  const pending = changeAccess.isPending ? changeAccess.variables : undefined
-  const access = (connection: AgentConnection) =>
-    pending?.connection.id === connection.id ? pending.level : connection.access
-  // Who may remove it and set its access here. A Link app's are Cloud's.
-  const removable = (connection: AgentConnection | undefined) =>
-    Boolean(connection && !connection.link && managesAccess(connection))
-  const settable = (connection: AgentConnection | undefined) =>
-    Boolean(
-      connection &&
-      access(connection) != null &&
-      managesAccess(connection) &&
-      connection.authKind !== "agent-registration"
-    )
-  // On touch, Remove joins the access menu when there is one.
-  const removeInMenu = (connection: AgentConnection | undefined) =>
-    touch &&
-    removable(connection) &&
-    settable(connection) &&
-    !connection?.canReconnect
-  // Without a bin on any row, the list drops that column.
-  const binColumn = rows.some(
-    ({ connection }) => removable(connection) && !removeInMenu(connection)
-  )
-  return (
-    <section className="flex flex-col gap-3" aria-labelledby="agents-list">
-      <h3 id="agents-list" className="text-sm font-medium text-foreground">
-        Agents
-      </h3>
-      <Card className="gap-3 px-4">
-        {oauthInventoryUnavailable ? (
-          <Callout variant="warning">
-            Some details are unavailable. Registered agents can still be
-            removed.
-          </Callout>
-        ) : null}
-        {connectionsQuery.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading agents…</p>
-        ) : connectionsQuery.isError ? (
-          <p className="text-sm text-muted-foreground">
-            Owner access required.
-          </p>
-        ) : rows.length === 0 ? (
-          <p className="py-2 text-center text-sm text-muted-foreground">
-            No agents connected yet.
-          </p>
-        ) : (
-          <ul className="-mx-1 flex flex-col">
-            {rows.map(({ connection, grok }) => {
-              const candidate = candidates.find(
-                (candidate) => candidate.id === grok?.connectionId
-              )
-              const name =
-                candidate?.displayName ??
-                (connection ? agentConnectionName(connection) : "Grok Bot")
-              const platform = grok
-                ? "grok-bot"
-                : agentConnectionPlatform(connection!)
-              // Its name opens what's left to set: name, icon, auto-reply, Spaces.
-              const opens = Boolean(grok) || connection?.canManage !== false
-              const open = () => {
-                if (grok) {
-                  setEditingGrok(grok.connectionId)
-                  setGrokOpen(true)
-                } else setEditing(connection!)
-              }
-              const level = connection ? access(connection) : null
-              const remove = () =>
-                setRemoving({ connection: connection!, name })
-              const status = connection?.canReconnect ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={reconnect.isPending}
-                  className="w-full justify-start px-2 font-normal text-primary-text"
-                  onClick={() => reconnect.mutate(connection.id)}
-                >
-                  Reconnect
-                </Button>
-              ) : settable(connection) && level ? (
-                <RowSelect
-                  label={accessLabel(level)}
-                  aria={`Access for ${name}`}
-                  disabled={changeAccess.isPending}
-                >
-                  <AccessLevelItems
-                    value={level}
-                    alwaysOn={connection!.mode === "always-on"}
-                    onChange={(level) =>
-                      changeAccess.mutate({ connection: connection!, level })
-                    }
-                  />
-                  {removeInMenu(connection) ? (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onClick={remove}>
-                        Remove
-                      </DropdownMenuItem>
-                    </>
-                  ) : null}
-                </RowSelect>
-              ) : level ? (
-                <RowLabel>{accessLabel(level)}</RowLabel>
-              ) : grok ? (
-                <RowLabel>{GROK_BOT_STATUS_LABELS[grok.status]}</RowLabel>
-              ) : null
-              return (
-                <PersonRow
-                  key={connection?.id ?? grok!.connectionId}
-                  wide
-                  avatar={
-                    <span className="relative shrink-0">
-                      <AgentAvatar
-                        name={name}
-                        platform={platform}
-                        icon={connection?.icon}
-                        className="size-9"
-                      />
-                      <AutoReplyDot
-                        autoReply={
-                          grok ? grokAutoReply(grok) : connection?.autoReply
-                        }
-                      />
-                    </span>
-                  }
-                  name={
-                    opens ? (
-                      <button
-                        type="button"
-                        onClick={open}
-                        className="max-w-full truncate rounded-sm text-left align-bottom outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                      >
-                        {name}
-                      </button>
-                    ) : (
-                      name
-                    )
-                  }
-                  detail={
-                    connection
-                      ? [
-                          connection.machine,
-                          ownerOf(connection, viewer),
-                          connection.link ? "Worktable Link" : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                      : undefined
-                  }
-                  status={status}
-                  action={
-                    !binColumn ? undefined : removable(connection) &&
-                      !removeInMenu(connection) ? (
-                      <RemoveButton
-                        label={`Remove ${name}`}
-                        disabled={disconnect.isPending}
-                        onClick={remove}
-                      />
-                    ) : null
-                  }
-                />
-              )
-            })}
-          </ul>
-        )}
-      </Card>
-      {/* Removing is disconnecting while this is the agent's only Worktable. */}
-      <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(open) => {
-          if (!open && !disconnect.isPending) setRemoving(null)
-        }}
-        title={`Disconnect ${removing?.name ?? "this agent"}?`}
-        description="It loses access to this Worktable."
-        confirmLabel="Disconnect"
-        variant="destructive"
-        loading={disconnect.isPending}
-        loadingLabel="Disconnecting…"
-        onConfirm={() => {
-          if (removing)
-            disconnect.mutate(removing.connection.id, {
-              onSuccess: () => setRemoving(null),
-            })
-        }}
-      />
-      <AgentEditDialog
-        connection={editing}
-        autoReply={
-          (connections.find((entry) => entry.id === editing?.id) ?? editing)
-            ?.autoReply
-        }
-        onOpenChange={(open) => {
-          if (!open) setEditing(null)
-        }}
-      />
-      <ResponsiveDialog
-        open={grokOpen}
-        onOpenChange={(open) => {
-          setGrokOpen(open)
-        }}
-      >
-        <ResponsiveDialogContent>
-          <ResponsiveDialogHeader>
-            <AgentAvatar
-              name={editingCandidate?.displayName ?? "Grok Bot"}
-              platform="grok-bot"
-              className="mb-1 size-10"
-            />
-            <ResponsiveDialogTitle>
-              {editingCandidate?.displayName ?? "Grok Bot"}
-            </ResponsiveDialogTitle>
-            <ResponsiveDialogDescription>Grok Bot</ResponsiveDialogDescription>
-          </ResponsiveDialogHeader>
-          <ResponsiveDialogBody>
-            {editingGrok && systemConnection.data && (
-              <GrokBotSetupPanel
-                key={editingGrok}
-                connection={systemConnection.data}
-                connectionId={editingGrok}
-                open={grokOpen}
-                onRemoved={() => setGrokOpen(false)}
-              />
-            )}
-          </ResponsiveDialogBody>
-          <ResponsiveDialogFooter>
-            {/* Cloud holds a Link sign-in, so it's managed there. */}
-            {editingConnection?.link && (
-              <ExternalButton
-                href={editingConnection.link.manageUrl}
-                size="default"
-                className="sm:mr-auto"
-              >
-                Manage in Cloud
-              </ExternalButton>
-            )}
-            {editingConnection &&
-              editingConnection.canManage !== false &&
-              (editingConnection.authKind === "local-token" ||
-                editingConnection.access ||
-                limitable(editingConnection)) && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setGrokOpen(false)
-                    setEditing(editingConnection)
-                  }}
-                >
-                  {editingConnection.authKind === "local-token" ||
-                  editingConnection.access
-                    ? "Name and Icon"
-                    : "Spaces"}
-                </Button>
-              )}
-            <Button variant="outline" onClick={() => setGrokOpen(false)}>
-              Close
-            </Button>
-          </ResponsiveDialogFooter>
-        </ResponsiveDialogContent>
-      </ResponsiveDialog>
-    </section>
-  )
-}
-
 // ── Advanced access tokens ---------------------------------------------------
 //
 // Local/self-hosted connection management. Today every row is a local bearer
@@ -1242,11 +1075,6 @@ function clientDisplayName(id: string): string {
 // status is derived from the last successful verify: seen recently = active,
 // silent for a week = stale, never seen = configured but unproven.
 const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
-
-/** An agent its owner can keep to some Spaces on a Worktable without Teams. */
-function limitable(connection: AgentConnection): boolean {
-  return connection.ownership === undefined && connection.spaceIds !== undefined
-}
 
 function lastSeenInfo(token: TokenMetadata): {
   label: string

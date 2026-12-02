@@ -1,4 +1,5 @@
 import { markSettingsSectionVisible } from "@/lib/settings-open"
+import { createPortal } from "react-dom"
 import {
   Suspense,
   createContext,
@@ -8,6 +9,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react"
 import {
   ResponsiveDialog,
@@ -45,6 +47,17 @@ const SectionActiveContext = createContext(false)
 
 export function useSettingsSectionActive(): boolean {
   return useContext(SectionActiveContext)
+}
+
+// Where the open section's own action sits, beside its heading. Phones have
+// no room there; a section shows its action in its own content instead.
+const HeaderActionContext = createContext<HTMLElement | null>(null)
+
+/** A section's action, beside its heading on desktop; nothing on a phone. */
+export function SettingsHeaderAction({ children }: { children: ReactNode }) {
+  const target = useContext(HeaderActionContext)
+  const active = useSettingsSectionActive()
+  return target && active ? createPortal(children, target) : null
 }
 
 export function SettingsDialog({
@@ -89,10 +102,11 @@ export function SettingsDialog({
           DialogContent's viewport cap so sm:h- governs. sm:p-0 lets the nav
           rail column run edge to edge; each pane brings its own padding (the
           drawer keeps its built-in inset on mobile). The larger md: bounds
-          match ResponsiveDialog's desktop breakpoint. */}
+          match ResponsiveDialog's desktop breakpoint, up to 1280px wide and
+          nearly the window's height. */}
       <ResponsiveDialogContent
         data-perf="settings-dialog"
-        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(800px,90dvh)] md:w-[calc(100%-3rem)] md:max-w-5xl">
+        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(64rem,calc(100dvh-3rem))] md:w-[calc(100%-3rem)] md:max-w-7xl">
         {/* Mounted only while open, so per-session state (update engagement, a
             one-time connection token) is fresh each open — a past update's
             terminal marker can't leak in. Visited sections stay mounted while the
@@ -143,6 +157,7 @@ function SettingsBody({
     sections[0]
   // Callback ref (survives conditional rendering) drives the vertical edge fade.
   const scrollRef = useScrollFade<HTMLDivElement>()
+  const [headerAction, setHeaderAction] = useState<HTMLElement | null>(null)
 
   // A requested section may not exist in this deployment (Billing locally).
   // Normalize only after the authoritative capability response arrives.
@@ -235,18 +250,24 @@ function SettingsBody({
           mono line (e.g. a connect snippet) would otherwise widen the column
           past the dialog instead of scrolling. */}
       <div className="flex min-h-0 min-w-0 flex-col">
-        {/* pr-12 keeps the title clear of the dialog's absolute close button. */}
-        <header className="shrink-0 pt-5 pr-12 pl-6">
-          <h3 className="text-lg leading-tight font-semibold">
-            {active.label}
-          </h3>
-          {active.description ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {active.description}
-            </p>
-          ) : null}
+        {/* pr-14 keeps the title and action clear of the dialog's absolute
+            close button. */}
+        <header className="flex shrink-0 items-start gap-3 pt-5 pr-14 pl-6">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-lg leading-tight font-semibold">
+              {active.label}
+            </h3>
+            {active.description ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {active.description}
+              </p>
+            ) : null}
+          </div>
+          <div ref={setHeaderAction} className="flex shrink-0 items-center gap-2" />
         </header>
-        {content}
+        <HeaderActionContext.Provider value={headerAction}>
+          {content}
+        </HeaderActionContext.Provider>
       </div>
     </div>
   )
@@ -270,6 +291,8 @@ function SettingsPanel({
       data-settings-section={section.id}
       data-perf="settings-section"
       hidden={!active}
+      // Text reads best in a column; a section laid out across the width says so.
+      className={section.wide ? undefined : "max-w-3xl"}
     >
       <SectionActiveContext.Provider value={active}>
         <Suspense

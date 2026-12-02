@@ -81,6 +81,8 @@ export interface SettingsSection {
   label: string
   /** One-liner under the section title in the content-pane header. */
   description?: string
+  /** Laid out across the dialog's width; other sections keep a reading column. */
+  wide?: boolean
   icon: LucideIcon
   component: ComponentType
   /** Download code ahead without mounting a section's effects. */
@@ -113,6 +115,7 @@ const AGENTS: SettingsSection = {
   group: "Worktable",
   label: "Agents",
   description: "Connect agents and manage their access.",
+  wide: true,
   icon: Bot,
   component: AgentsSection.Component,
   preload: AgentsSection.preload,

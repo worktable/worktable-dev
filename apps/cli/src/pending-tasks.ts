@@ -13,8 +13,9 @@ import type { ToolResult } from "@worktable/mcp-router"
 // copy. A finished result is kept until the program collects it. A task the
 // program drops (it cancelled it, or left too many waiting or uncollected)
 // isn't cut short: its round in flight finishes, and whatever it or an
-// uncollected result holds is handed to the next wait for the same
-// Worktables and scope. Only the program leaving stops a round.
+// uncollected result holds goes to a wait for the same Worktables and scope:
+// one still working, else the next one started. Only the program leaving
+// stops a round.
 
 /** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
 export const TASK_POLL_MS = 2_000
@@ -87,6 +88,8 @@ export function createPendingTasks(round: PendingRound) {
   }
 
   function keep(asked: string, result: ToolResult): void {
+    const waiting = [...tasks.values()].find((task) => task.asked === asked && !task.result)
+    if (waiting) return finish(waiting, result)
     unclaimed.push({ asked, result })
     if (unclaimed.length > MAX_UNCOLLECTED) unclaimed.shift()
   }
@@ -115,17 +118,19 @@ export function createPendingTasks(round: PendingRound) {
       if (signal.aborted) return
       const data = result.structuredContent
       const count = data?.["count"]
+      // Dropped, or finished meanwhile with what another round left.
+      const done = task.dropped || task.result !== undefined
       if (result.isError || typeof count !== "number" || count > 0) {
-        if (!task.dropped) return finish(task, result)
+        if (!done) return finish(task, result)
         if (!result.isError) keep(task.asked, result)
         return
       }
-      if (task.dropped) return
+      if (done) return
       if (Date.now() - task.askedAt > ABANDONED_MS) return forget(taskId)
       if (typeof data?.["revision"] === "number") since = data["revision"]
       const left = MIN_ROUND_MS - (Date.now() - started)
       if (left > 0) await new Promise((resolve) => setTimeout(resolve, left))
-      if (signal.aborted || task.dropped) return
+      if (signal.aborted || task.dropped || task.result) return
     }
   }
 

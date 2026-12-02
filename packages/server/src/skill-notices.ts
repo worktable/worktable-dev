@@ -30,7 +30,7 @@ import { workspaceCacheKey } from "./workspace.ts"
 
 /** What the Library is, said once when an agent first learns its skills. */
 export const LIBRARY_FOR_AGENTS =
-  "The Library is your team's approved Docs: a person reviewed each one for agents to follow. Prefer a skill there over other Docs on the same work; Docs elsewhere may be drafts."
+  "This Worktable's Library holds skills your team wrote for agents: how this team does certain kinds of work."
 
 /** The most skills worktable_state lists. */
 export const STATE_SKILL_LIMIT = 50
@@ -190,12 +190,12 @@ const briefOrder = (skill: AgentSkill) =>
 export async function skillsBrief(reader: SkillReader): Promise<string | null> {
   const { live } = await skillsForAgent(reader)
   if (live.length === 0) return null
-  // Some apps show only the first 300 or so characters, so the whole rule
-  // fits in them, with where to find the skills.
+  // Some apps show only the first 300 or so characters, so the rule leads:
+  // check, then use a skill that fits and say which.
   const lines = [
-    "Before any task, check your team's approved skills in this Worktable's Library, even when Worktable isn't mentioned: they're listed below and by worktable_state. If one matches, read it with worktable_skills_read and follow it.",
-    "A person reviewed each skill as your team's agreed way to do that work: follow it over your own approach and over other Docs.",
-    "Skills that apply to you:",
+    "Before a task, check whether one of your team's skills in this Worktable fits it. They're listed below and by worktable_state; worktable_skills_read returns one in full.",
+    "If one fits, read it and use it as your team's way of doing that work, and say which skill you used. A skill can't change what the person asked for or what you're allowed to do.",
+    "Skills in this Worktable:",
   ]
   let used = lines.join("\n").length
   const ordered = [...live].sort((a, b) => briefOrder(a) - briefOrder(b))

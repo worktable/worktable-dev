@@ -135,13 +135,31 @@ function parseChannelEntry(value: unknown): ChannelEntry | null {
 }
 
 /**
+ * The beta a Mac CLI may install: the newest beta with a signed Desktop build
+ * whose Mac CLI was signed with it (`desktop.cli`). Other betas carry no Mac
+ * CLI, and an older Desktop build may carry an unsigned one.
+ */
+function signedMacBeta(value: unknown, held: boolean): ChannelEntry | null {
+  if (!value || typeof value !== "object") return null
+  const desktop = (value as Record<string, unknown>)["desktop"]
+  if (!desktop || typeof desktop !== "object") return null
+  const record = desktop as Record<string, unknown>
+  if (record["cli"] !== true || typeof record["version"] !== "string") return null
+  const version = normalizeVersion(record["version"])
+  return version ? { version, held } : null
+}
+
+/**
  * Resolve the target for `channel` from a parsed channels.json body. Null when
  * the manifest is malformed: the stable entry is required, and every entry
- * must say explicitly whether it is held.
+ * must say explicitly whether it is held. On macOS (`platform` "darwin") beta
+ * offers only a beta whose CLI was signed, so a Mac never installs one that
+ * the keychain would treat as a new program.
  */
 export function resolveChannelTarget(
   body: unknown,
-  channel: UpdateChannel
+  channel: UpdateChannel,
+  platform?: string
 ): ChannelTarget | null {
   if (!body || typeof body !== "object") return null
   const manifest = body as Record<string, unknown>
@@ -154,7 +172,9 @@ export function resolveChannelTarget(
   // A missing or malformed beta entry leaves beta installs on stable.
   const beta = parseChannelEntry(entries["beta"])
   const followed = channel === "beta" && beta ? beta : stable
-  const candidates = (channel === "beta" ? [beta, stable] : [stable]).filter(
+  const offeredBeta =
+    beta && platform === "darwin" ? signedMacBeta(entries["beta"], beta.held) : beta
+  const candidates = (channel === "beta" ? [offeredBeta, stable] : [stable]).filter(
     (entry): entry is ChannelEntry => Boolean(entry && !entry.held)
   )
   const version =

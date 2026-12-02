@@ -454,6 +454,11 @@ jobs:
           esac
           tag="v${version%%+*}"
           (cd dist/lab-releases && sha256sum -c checksums.txt)
+          # A Mac CLI reaches beta only signed, with a Desktop beta build.
+          if compgen -G "dist/lab-releases/worktable-darwin-*" > /dev/null; then
+            echo "::error::Beta builds must not carry an unsigned Mac CLI" >&2
+            exit 1
+          fi
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" dist/lab-releases/* \
               --repo "$GITHUB_REPOSITORY" \

@@ -21,7 +21,7 @@ import { isDevVersionOf } from "./release-version.ts"
 //   bun scripts/release-channels.ts hold <channel>
 //   bun scripts/release-channels.ts release <channel>
 //   bun scripts/release-channels.ts prune-beta [--keep N]
-//   bun scripts/release-channels.ts publish-desktop <version> <commit>
+//   bun scripts/release-channels.ts publish-desktop <version> <commit> [--signed-cli]
 //   bun scripts/release-channels.ts desktop-due [--last-attempt ISO] [--min-hours H] [--force]
 //
 // Writes need GH_TOKEN with contents: write on the repository
@@ -36,6 +36,11 @@ export interface DesktopBuildRecord {
   tag: string
   commit: string
   publishedAt: string
+  /**
+   * The Mac CLI archives on this tag were signed with the Developer ID along
+   * with Desktop. Macs on beta install only a beta that says so.
+   */
+  cli?: true
 }
 
 export interface ChannelRecord {
@@ -140,7 +145,7 @@ export function publishChannel(
  */
 export function publishDesktop(
   manifest: ChannelsManifest,
-  input: { version: string; commit: string; publishedAt: string }
+  input: { version: string; commit: string; publishedAt: string; signedCli?: boolean }
 ): { manifest: ChannelsManifest; changed: boolean } {
   const version = normalizeVersion(input.version)
   const tag = version ? releaseTagForVersion(version) : null
@@ -164,7 +169,13 @@ export function publishDesktop(
   ) {
     throw new Error(`Beta has not offered ${version} of ${input.commit}`)
   }
-  if (beta.desktop && compareVersions(beta.desktop.version, version) >= 0) {
+  const sameBuild = beta.desktop && compareVersions(beta.desktop.version, version) === 0
+  // A rebuild of the same beta may add its signed Mac CLI; nothing else moves back.
+  if (
+    beta.desktop &&
+    compareVersions(beta.desktop.version, version) >= 0 &&
+    !(sameBuild && input.signedCli && !beta.desktop.cli)
+  ) {
     return { manifest, changed: false }
   }
   return {
@@ -179,6 +190,7 @@ export function publishDesktop(
             tag,
             commit: input.commit,
             publishedAt: input.publishedAt,
+            ...(input.signedCli ? { cli: true as const } : {}),
           },
         },
       },
@@ -469,7 +481,7 @@ async function deleteRelease(tag: string): Promise<void> {
 
 function usage(): never {
   console.error(
-    "usage: release-channels.ts show | publish <channel> <version> <commit> | hold <channel> | release <channel> | prune-beta [--keep N] | publish-desktop <version> <commit> | desktop-due [--last-attempt ISO] [--min-hours H] [--force]"
+    "usage: release-channels.ts show | publish <channel> <version> <commit> | hold <channel> | release <channel> | prune-beta [--keep N] | publish-desktop <version> <commit> [--signed-cli] | desktop-due [--last-attempt ISO] [--min-hours H] [--force]"
   )
   process.exit(2)
 }
@@ -506,9 +518,12 @@ if (import.meta.main) {
   } else if (command === "publish-desktop") {
     const version = args[0] ?? usage()
     const commit = args[1] ?? usage()
+    const extra = args.slice(2)
+    if (extra.some((arg) => arg !== "--signed-cli")) usage()
+    const signedCli = extra.includes("--signed-cli")
     const manifest = await updateRemote(
       (current) =>
-        publishDesktop(current, { version, commit, publishedAt: at }),
+        publishDesktop(current, { version, commit, publishedAt: at, signedCli }),
       `Offer Desktop ${version} on beta`
     )
     console.log(`beta: ${JSON.stringify(manifest.channels.beta)}`)

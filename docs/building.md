@@ -92,10 +92,13 @@ touching published releases.
 Desktop beta builds are signed and notarized less often than beta moves, because
 each takes a macOS build. Release automation builds the newest beta when it has
 no Desktop build yet, at most every few hours, and adds the DMG, updater archive,
-signature and `desktop-updater.json` to that beta's prerelease. `publish-desktop
-<version> <commit>` then records the build in the beta entry as `desktop`
-(`version`, `tag`, `commit`, `publishedAt`). Desktop on beta installs only that
-version or a newer stable release. Pruning keeps its prerelease and the five
+signature and `desktop-updater.json` to that beta's prerelease. The same build
+adds the Mac CLI archives, signed with the Developer ID. `publish-desktop
+<version> <commit> --signed-cli` then records the build in the beta entry as
+`desktop` (`version`, `tag`, `commit`, `publishedAt`, and `cli: true` for the
+signed Mac CLI). Desktop on beta installs only that version or a newer stable
+release, and so does the CLI on a Mac: other betas carry no Mac CLI, because
+the keychain trusts only a CLI signed by the same team. Pruning keeps its prerelease and the five
 newest Desktop betas, whose DMGs a failed update offers for recovery.
 `desktop-due` reports whether a Desktop build is due.
 

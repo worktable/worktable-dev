@@ -97,19 +97,21 @@ export function AddAgentDialog({
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogContent className="sm:max-w-2xl md:h-[min(44rem,calc(100dvh-4rem))]">
-        <ResponsiveDialogHeader className="flex-row items-center gap-2">
-          {back ? (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Back"
-              className="-ml-2"
-              onClick={back}
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-          ) : null}
-          <ResponsiveDialogTitle>{title}</ResponsiveDialogTitle>
+        <ResponsiveDialogHeader>
+          <div className="flex items-center gap-2">
+            {back ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Back"
+                className="-ml-2"
+                onClick={back}
+              >
+                <ArrowLeft className="size-4" />
+              </Button>
+            ) : null}
+            <ResponsiveDialogTitle>{title}</ResponsiveDialogTitle>
+          </div>
           <ResponsiveDialogDescription className="sr-only">
             {app
               ? "Follow these steps to connect it."

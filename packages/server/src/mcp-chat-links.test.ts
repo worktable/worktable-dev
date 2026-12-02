@@ -146,7 +146,10 @@ describe("MCP URLs to send in chat", () => {
   })
 
   it("uses the HTTP-facing origin for single docs and keeps bulk results path-only", async () => {
+    // A proxied request is never trusted as the local owner, so it carries a token.
+    const { token } = await createToken({ scopes: ["*"] })
     const proxyHeaders = {
+      Authorization: `Bearer ${token}`,
       "X-Forwarded-Proto": "https",
       "X-Forwarded-Host": "worktable.example.test",
     }
@@ -387,6 +390,7 @@ describe("MCP URLs to send in chat", () => {
   })
 
   it("rejects a non-HTTP forwarded protocol before dispatch and still returns the persisted write", async () => {
+    const { token } = await createToken({ scopes: ["*"] })
     const written = await callTool(
       "worktable_docs_write",
       {
@@ -399,6 +403,7 @@ describe("MCP URLs to send in chat", () => {
         },
       },
       {
+        Authorization: `Bearer ${token}`,
         "X-Forwarded-Proto": "javascript",
         "X-Forwarded-Host": "attacker.example.test",
       }

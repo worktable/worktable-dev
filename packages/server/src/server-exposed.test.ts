@@ -760,6 +760,10 @@ describe("local access boundary model", () => {
       { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" },
       { "Sec-Fetch-Mode": "navigate" },
       { Host: "other.example.test" },
+      // What a Cloudflare tunnel adds when its settings point it here.
+      { "Cf-Ray": "8f00000000000000-YYZ", "Cf-Warp-Tag-Id": "00000000-0000-4000-8000-000000000000", "Cdn-Loop": "cloudflare; loops=1" },
+      { "X-Forwarded-For": "203.0.113.9" },
+      { Forwarded: "for=203.0.113.9" },
     ] as Record<string, string>[]) {
       const res = await fetch(`${origin}/api/spaces`, { headers })
       expect(res.status).toBe(401)

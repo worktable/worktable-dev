@@ -1,4 +1,10 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react"
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   Check,
@@ -19,7 +25,9 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
+  REQUESTED_CHECK_WINDOW_MS,
   useDesktopUpdate,
+  type DesktopUpdateRequest,
 } from "@/hooks/use-desktop-update"
 import {
   closeDesktopUpdatePopover,
@@ -38,8 +46,12 @@ import { restartDesktopToUpdate } from "@/lib/desktop-update-actions"
  * is ready. The popover holds the version, what's new and the one action.
  */
 export function DesktopUpdateControl() {
-  const status = useDesktopUpdate().data
+  const desktopUpdate = useDesktopUpdate()
+  // A status Desktop can no longer confirm offers nothing to act on, so a
+  // failed read hides the control; Settings → System shows the error.
+  const status = desktopUpdate.isError ? undefined : desktopUpdate.data
   const request = useDesktopUpdateRequest()
+  useRequestDeadline(request)
   const open = request.open
   const view = describeDesktopUpdate(status, request)
   // Opening lands on the popover's one action, not the link before it.
@@ -130,6 +142,24 @@ export function DesktopUpdateControl() {
       </PopoverContent>
     </Popover>
   )
+}
+
+/**
+ * A requested check stops counting at its deadline. Polls that return the
+ * same status don't re-render, so re-render once at the deadline.
+ */
+function useRequestDeadline({
+  checkId,
+  requestedAt,
+}: DesktopUpdateRequest): void {
+  const [, rerender] = useReducer((tick: number) => tick + 1, 0)
+  useEffect(() => {
+    if (checkId === null) return
+    const remaining = requestedAt + REQUESTED_CHECK_WINDOW_MS - Date.now()
+    if (remaining <= 0) return
+    const timer = setTimeout(rerender, remaining + 1)
+    return () => clearTimeout(timer)
+  }, [checkId, requestedAt])
 }
 
 function controlLabel(view: DesktopUpdateView): string {

@@ -1280,12 +1280,19 @@ async fn desktop_workspace_set_update_channel(
     require_update_controls_surface(&webview, &state)?;
     let channel = release_channel::UpdateChannel::parse(&channel)
         .ok_or_else(|| format!("unknown release channel {channel:?}"))?;
-    let check_id = if change_update_channel(&app, channel)? {
-        start_check(app, true).await.and_then(CheckTicket::check_id)
-    } else {
-        None
+    if !change_update_channel(&app, channel)? {
+        return Ok(WorkspaceCheckTicket { check_id: None });
+    }
+    // The channel is saved either way; a check that can't start is reported
+    // on its own, so Settings shows the new channel and why nothing checked.
+    let ticket = match start_check(app, true).await {
+        Some(CheckTicket::Busy) => return Err(UPDATE_BUSY_MESSAGE.into()),
+        Some(ticket) => ticket,
+        None => return Err(UPDATE_CHECK_START_FAILED_MESSAGE.into()),
     };
-    Ok(WorkspaceCheckTicket { check_id })
+    Ok(WorkspaceCheckTicket {
+        check_id: ticket.check_id(),
+    })
 }
 
 /// Switches the followed channel from Settings or the app menu. An update

@@ -15,7 +15,7 @@ export const DESKTOP_UPDATE_QUERY_KEY = ["desktop", "update"] as const
 const ACTIVE_POLL_MS = 1_500
 const IDLE_POLL_MS = 60_000
 // A requested check whose result never arrives stops counting after this.
-const REQUESTED_CHECK_WINDOW_MS = 30_000
+export const REQUESTED_CHECK_WINDOW_MS = 30_000
 
 /**
  * The sidebar popover, and the check someone asked for: its result shows

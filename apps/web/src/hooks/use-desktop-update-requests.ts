@@ -73,25 +73,41 @@ export function closeDesktopUpdatePopover(
   updateDesktopUpdateRequest({ open: false, ...(ended ? { checkId: null } : {}) })
 }
 
+let refreshSequence = 0
+let latestRefresh: Promise<void> = Promise.resolve()
+
 /**
  * Reads Desktop's status now, so whatever shows next reflects it rather
  * than the cache. `answering` tells Desktop the page took its request.
  *
  * This always makes its own read. Joining a poll already in flight would
  * return a status from before the request and never send `answering`, so
- * Desktop would also show its own dialog. The poll is cancelled so its older
- * result can't land on top of this one.
+ * Desktop would also show its own dialog. Cancelling the query stops only
+ * its own poll from landing; another refresh's read can still be in flight,
+ * so only the newest refresh writes. An older one that replies later waits
+ * for the newest instead, so whatever it opens shows the fresh status.
  */
-export async function refreshDesktopUpdate(
+export function refreshDesktopUpdate(
   queryClient: QueryClient,
   { answering = false }: { answering?: boolean } = {}
 ): Promise<void> {
-  await queryClient.cancelQueries({
-    queryKey: DESKTOP_UPDATE_QUERY_KEY,
-    exact: true,
-  })
-  const status = await getDesktopUpdateStatus({ answering })
-  queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, status)
+  const sequence = ++refreshSequence
+  const refresh = (async () => {
+    await queryClient.cancelQueries({
+      queryKey: DESKTOP_UPDATE_QUERY_KEY,
+      exact: true,
+    })
+    const status = await getDesktopUpdateStatus({ answering })
+    if (sequence === refreshSequence) {
+      queryClient.setQueryData(DESKTOP_UPDATE_QUERY_KEY, status)
+    } else {
+      // A newer refresh owns the cache. If it fails, the cache keeps the
+      // last status written.
+      await latestRefresh.catch(() => {})
+    }
+  })()
+  latestRefresh = refresh
+  return refresh
 }
 
 /**
@@ -119,11 +135,17 @@ export async function changeDesktopUpdateChannel(
   channel: DesktopUpdateChannel
 ): Promise<void> {
   const record = claimDesktopCheckRequest()
-  const checkId = await setDesktopUpdateChannel(channel)
+  let checkId: number | null = null
   try {
-    await refreshDesktopUpdate(queryClient)
+    checkId = await setDesktopUpdateChannel(channel)
   } finally {
-    record(checkId)
+    // Even when its check could not start, the channel may have changed:
+    // show what Desktop now follows, then the error.
+    try {
+      await refreshDesktopUpdate(queryClient)
+    } finally {
+      record(checkId)
+    }
   }
 }
 

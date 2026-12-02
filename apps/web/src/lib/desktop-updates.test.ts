@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { getDesktopUpdateStatus } from "./desktop-updates"
+import { checkDesktopUpdates } from "./desktop-update-actions"
 
 interface TestGlobal {
   __TAURI__?: {
@@ -113,5 +114,21 @@ describe("Desktop update bridge", () => {
       respond(status)
       await expect(getDesktopUpdateStatus()).rejects.toThrow("invalid update")
     }
+  })
+
+  it("keeps Desktop's reason when a command is refused", async () => {
+    desktopGlobal.__TAURI__ = {
+      core: {
+        invoke: async () => {
+          // Desktop rejects with its message as a plain string.
+          throw "Wait for the current update to finish, then try again."
+        },
+      },
+    }
+    const refused = await checkDesktopUpdates().catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(Error)
+    expect((refused as Error).message).toBe(
+      "Wait for the current update to finish, then try again."
+    )
   })
 })

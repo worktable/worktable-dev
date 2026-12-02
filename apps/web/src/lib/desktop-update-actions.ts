@@ -11,31 +11,40 @@ function parseCheckId(value: unknown): number | null {
 }
 
 /**
+ * Calls a Desktop update command. Desktop rejects with its message as a
+ * plain string, so this makes it an Error that keeps the message, which is
+ * what the update control and Settings show.
+ */
+async function call(command: string, args?: unknown): Promise<unknown> {
+  const nativeInvoke = invoke()
+  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
+  try {
+    return await nativeInvoke(command, args)
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error))
+  }
+}
+
+/**
  * Starts a background check, or joins the one running, and returns its id;
  * its progress and result arrive through the status.
  */
 export async function checkDesktopUpdates(): Promise<number | null> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  return parseCheckId(await nativeInvoke("desktop_workspace_check_for_updates"))
+  return parseCheckId(await call("desktop_workspace_check_for_updates"))
 }
 
 /** Follows `channel` from now on; returns the id of the check that follows. */
 export async function setDesktopUpdateChannel(
   channel: DesktopUpdateChannel
 ): Promise<number | null> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
   return parseCheckId(
-    await nativeInvoke("desktop_workspace_set_update_channel", { channel })
+    await call("desktop_workspace_set_update_channel", { channel })
   )
 }
 
 /** Installs the downloaded update and restarts Desktop. */
 export async function restartDesktopToUpdate(): Promise<void> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_restart_to_update")
+  await call("desktop_workspace_restart_to_update")
 }
 
 /**

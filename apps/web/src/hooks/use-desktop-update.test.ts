@@ -9,6 +9,7 @@ import {
 import {
   claimDesktopCheckRequest,
   closeDesktopUpdatePopover,
+  refreshDesktopUpdate,
   describeDesktopUpdate,
   noteDesktopCheckRequested,
   requestDesktopUpdateCheck,
@@ -220,6 +221,27 @@ describe("a requested Desktop check", () => {
     expect(desktopUpdateRequest().checkId).toBe(9)
   })
 
+  it("keeps the newest status when an older read replies last", async () => {
+    const replies: ((value: unknown) => void)[] = []
+    desktop.__TAURI__ = {
+      core: {
+        invoke: () => new Promise((resolve) => replies.push(resolve)),
+      },
+    }
+    const queryClient = new QueryClient()
+    const older = refreshDesktopUpdate(queryClient)
+    const newer = refreshDesktopUpdate(queryClient)
+    await waitForReplies(replies, 2)
+    replies[1]({ schemaVersion: 1, ...afterCheck(8) })
+    await newer
+    replies[0]({ schemaVersion: 1, ...afterCheck(7) })
+    await older
+    expect(
+      queryClient.getQueryData<DesktopUpdateStatus>(DESKTOP_UPDATE_QUERY_KEY)
+        ?.lastCheck?.id
+    ).toBe(8)
+  })
+
   it("never lets an older response replace a newer request", () => {
     const fromMenu = claimDesktopCheckRequest()
     const fromSettings = claimDesktopCheckRequest()
@@ -253,3 +275,8 @@ describe("a requested Desktop check", () => {
     ).toEqual({ kind: "hidden" })
   })
 })
+
+/** Lets the reads already started reach the fake Desktop. */
+async function waitForReplies(replies: unknown[], count: number) {
+  while (replies.length < count) await Promise.resolve()
+}

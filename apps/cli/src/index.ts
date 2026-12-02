@@ -201,6 +201,13 @@ import {
   withPreparedSkillProjectionsDuringUninstall,
 } from "./skills.ts"
 import { fail, style, UsageError } from "./style.ts"
+import {
+  addWorktable,
+  agentPreviewsOn,
+  defaultWorktable,
+  printWorktablesStatus,
+  removeWorktable,
+} from "./worktables.ts"
 
 export const SETUP_INTERACTIVE_TERMINAL_REQUIRED_MESSAGE =
   "Setup needs an interactive terminal. Re-run with --yes to accept defaults or use a fully interactive terminal."
@@ -4544,6 +4551,7 @@ function mcpStatus(opts: { json?: boolean }): void {
     return
   }
   printMcpStatuses(statuses)
+  printWorktablesStatus()
 }
 
 function mcpRemove(clientId: string): void {
@@ -5863,6 +5871,29 @@ export function buildProgram(): Command {
     .command("revoke")
     .argument("<email>", "the member's email")
     .action((email) => commandTeamOperator(email, false))
+
+  // The Worktables this computer's agents reach. Preview: hidden, and
+  // refusing, until agent previews are on.
+  const worktablesHidden = !agentPreviewsOn()
+  program
+    .command("add", { hidden: worktablesHidden })
+    .description("Add a Worktable for this computer's agents")
+    .argument("<address>", "the Worktable's address, e.g. acme.example.com")
+    .action(async (address) => {
+      await addWorktable(address)
+    })
+  program
+    .command("default", { hidden: worktablesHidden })
+    .description("Show this computer's Worktables, or set the Default")
+    .argument("[name]", "the Worktable agents use when none is named")
+    .action((name) => defaultWorktable(name))
+  program
+    .command("remove", { hidden: worktablesHidden })
+    .description("Remove a Worktable from this computer's agents")
+    .argument("<name>", "the Worktable's name or @handle")
+    .action(async (name) => {
+      await removeWorktable(name)
+    })
 
   const agent = program
     .command("agent")

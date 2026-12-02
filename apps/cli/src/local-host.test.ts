@@ -1,3 +1,4 @@
+import { cliCommand, cliShellCommand } from "./cli-under-test.ts"
 import {
   afterAll,
   afterEach,
@@ -71,7 +72,7 @@ async function runCliSubprocess(args: string[]): Promise<{
   stdout: string
   stderr: string
 }> {
-  const child = Bun.spawn([process.execPath, cliEntry, ...args], {
+  const child = Bun.spawn([...cliCommand(cliEntry), ...args], {
     env: environment,
     stdout: "pipe",
     stderr: "pipe",
@@ -487,8 +488,7 @@ describe("local-authority state model and command integration", () => {
     await configureSecond()
     const launched = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -557,8 +557,7 @@ describe("local-authority state model and command integration", () => {
     const port = await freePort()
     const owner = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -643,8 +642,7 @@ describe("local-authority state model and command integration", () => {
     const port = await freePort()
     const service = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -788,8 +786,7 @@ describe("local-authority state model and command integration", () => {
       runningPort === 65_535 ? runningPort - 1 : runningPort + 1
     const owner = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -884,8 +881,7 @@ describe("local-authority state model and command integration", () => {
       runningPort === 65_535 ? runningPort - 1 : runningPort + 1
     const owner = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -1462,8 +1458,7 @@ describe("local-authority state model and command integration", () => {
     )
     const service = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -1595,8 +1590,7 @@ describe("local-authority state model and command integration", () => {
     const port = await freePort()
     const owner = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -1639,8 +1633,7 @@ describe("local-authority state model and command integration", () => {
     const port = await freePort()
     const service = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -1708,8 +1701,7 @@ describe("local-authority state model and command integration", () => {
     }
     const service = Bun.spawn(
       [
-        process.execPath,
-        cliEntry,
+        ...cliCommand(cliEntry),
         "launch",
         "--foreground",
         "--no-browser",
@@ -1757,7 +1749,7 @@ describe("local-authority state model and command integration", () => {
     mkdirSync(appDir, { recursive: true })
     writeFileSync(
       launcher,
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliEntry)} "$@"\n`,
+      `#!/bin/sh\nexec ${cliShellCommand(cliEntry)} "$@"\n`,
       { mode: 0o755 }
     )
     const isolatedBin = join(root, "managed-proof-bin")
@@ -1907,7 +1899,7 @@ describe("local-authority state model and command integration", () => {
       ).exitCode
     ).toBe(0)
     const owner = Bun.spawn(
-      [process.execPath, cliEntry, "launch", "--foreground", "--no-browser"],
+      [...cliCommand(cliEntry), "launch", "--foreground", "--no-browser"],
       { env: environment, stdout: "pipe", stderr: "pipe" }
     )
     try {
@@ -2044,8 +2036,7 @@ describe("local-authority state model and command integration", () => {
     const launch = (args: string[], owner: string) =>
       Bun.spawn(
         [
-          process.execPath,
-          cliEntry,
+          ...cliCommand(cliEntry),
           "launch",
           "--foreground",
           "--no-browser",
@@ -2114,8 +2105,7 @@ describe("local-authority state model and command integration", () => {
           "sh",
           "-c",
           '"$0" "$1" launch --foreground --no-browser --keep-configured-workspace --workspace "$2" --port "$3" & wait',
-          process.execPath,
-          cliEntry,
+          ...cliCommand(cliEntry),
           second,
           String(secondPort),
         ],

@@ -130,7 +130,7 @@ export function AddAgentDialog({
           ) : null}
         </ResponsiveDialogBody>
         {app || otherWays ? null : (
-          <ResponsiveDialogFooter className="items-center sm:justify-between">
+          <ResponsiveDialogFooter className="flex-row items-center justify-between">
             <span className="text-sm text-muted-foreground">
               Don’t see yours?
             </span>

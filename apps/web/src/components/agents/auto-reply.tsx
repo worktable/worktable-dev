@@ -235,12 +235,15 @@ export function AutoReplySetting({
   connection,
   onSetUp,
   elsewhere = false,
+  plain = false,
 }: {
   connection: AgentConnection
   /** Opens a cloud task's setup steps. */
   onSetUp?: () => void
   /** The app works in another Worktable, so turning it on here can't work. */
   elsewhere?: boolean
+  /** Without its own box and title, where a heading already names it. */
+  plain?: boolean
 }) {
   const autoReply = connection.autoReply
   if (!autoReply) return null
@@ -249,9 +252,19 @@ export function AutoReplySetting({
     autoReply.state === "off" &&
     (autoReply.kind === "chat" || autoReply.kind === "session")
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-3">
+    <div
+      className={cn(
+        "flex items-center gap-3",
+        !plain && "rounded-xl border border-border px-3.5 py-3"
+      )}
+    >
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
+        <div
+          className={cn(
+            "flex items-center gap-1.5 text-sm font-medium",
+            plain && "sr-only"
+          )}
+        >
           Auto-reply
           <HelpIcon
             entry="agentReplies"
@@ -266,7 +279,7 @@ export function AutoReplySetting({
         </div>
         <p
           className={cn(
-            "text-xs",
+            plain ? "text-sm" : "text-xs",
             autoReply.state === "attention"
               ? "text-warning"
               : "text-muted-foreground"

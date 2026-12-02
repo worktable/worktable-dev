@@ -396,7 +396,11 @@ function AgentIcon({
         >
           {avatar}
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-[22rem]" container={container}>
+        <PopoverContent
+          align="start"
+          className="w-[22rem]"
+          container={container}
+        >
           <AgentIconGrid
             platform={entry.platform}
             name={entry.name}
@@ -609,6 +613,7 @@ function AutoReplySection({
           connection={connection}
           onSetUp={() => setSettingUp(true)}
           elsewhere={worksElsewhere(app)}
+          plain
         />
       )}
     </DetailSection>

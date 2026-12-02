@@ -281,7 +281,7 @@ export function AgentsSection() {
         ) : null}
         {isMobile ? (
           opened && current ? (
-            detail
+            <div ref={toTop}>{detail}</div>
           ) : (
             <>
               <div className="overflow-hidden rounded-xl card-surface">
@@ -299,11 +299,16 @@ export function AgentsSection() {
           </div>
         )}
       </section>
-      <DesktopAgentSkillsGroup enabled={sectionActive} />
-      {cloud ? null : (
-        <AccessTokensGroup>
-          <PreviewToolsRow />
-        </AccessTokensGroup>
+      {/* On a phone an agent is a page of its own. */}
+      {isMobile && opened && current ? null : (
+        <>
+          <DesktopAgentSkillsGroup enabled={sectionActive} />
+          {cloud ? null : (
+            <AccessTokensGroup>
+              <PreviewToolsRow />
+            </AccessTokensGroup>
+          )}
+        </>
       )}
       <AddAgentDialog
         open={adding !== null}
@@ -324,6 +329,19 @@ export function AgentsSection() {
       />
     </div>
   )
+}
+
+/**
+ * An agent's page on a phone opens at its top. Only the Settings content
+ * scrolls, so the drawer around it stays where it is.
+ */
+function toTop(node: HTMLDivElement | null) {
+  let scroller = node?.parentElement ?? null
+  while (scroller && scroller.scrollHeight <= scroller.clientHeight)
+    scroller = scroller.parentElement
+  if (!node || !scroller) return
+  scroller.scrollTop +=
+    node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
 }
 
 function DetailPane({ children }: { children: ReactNode }) {

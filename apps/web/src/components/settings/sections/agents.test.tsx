@@ -81,7 +81,12 @@ test("each agent is a row, and the first opens beside the list with its access, 
             manageUrl: "https://cloud.example/linked/agents?destinationId=d",
           },
         },
-        { ...agent, id: "agent:custom", displayName: "Scout", access: "custom" },
+        {
+          ...agent,
+          id: "agent:custom",
+          displayName: "Scout",
+          access: "custom",
+        },
       ],
     })
     try {

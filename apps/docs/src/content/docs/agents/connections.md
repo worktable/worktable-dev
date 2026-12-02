@@ -22,7 +22,7 @@ For Goose, use the
 configuration from `worktable mcp print-config goose`. Each agent gets its own
 key, so it shows in Worktable under its own name.
 
-For an agent on another computer, choose it under **Connect App** and copy its
+For an agent on another computer, choose it in **Add Agent** and copy its
 command, or run `worktable agent invite` on the Worktable host. The command
 redeems a single-use pairing code. For Claude Code, Codex, Copilot CLI, VS Code,
 Antigravity, Devin, Pi and Factory Droid, the same command then installs
@@ -74,13 +74,15 @@ the agent each has its own entry:
 Connecting never replaces another Worktable's entry. `worktable mcp remove`
 removes only this Worktable's, and leaves the others.
 
-For any other MCP agent, choose **Other**. On Cloud, add the address to your
-agent and sign in. On local or self-hosted Worktable, run the command shown,
-or create an access token under **Other Ways** and copy it while it is shown.
+For any other MCP agent, choose **Other Ways to Connect** in **Add Agent**. On
+Cloud, add the address to your agent and sign in. On local or self-hosted
+Worktable, run the command shown, or create an access token under **Other
+Ways** and copy it while it is shown. The same page has the plugin, the skills
+and this Worktable's MCP address for setting up by hand.
 
-Once an agent connects, the same card shows its name and access. Change them
-there, or later under **Agents**: its access on its row, and its name by
-selecting it.
+Once an agent connects, Add Agent closes and the agent opens in
+**Settings → Agents**, where its name, icon, access and Spaces save as you
+change them.
 
 ### OpenCode and Kilo
 
@@ -174,7 +176,7 @@ Your other servers and settings stay as they are. Without `pi` or `droid`,
 and always for Cline and Amp, the skills are copied to `~/.agents/skills`,
 which each of them reads. Then start a new session.
 
-On Worktable Cloud, choose the app under **Connect App** and run the command
+On Worktable Cloud, choose the app in **Add Agent** and run the command
 shown, which does the same with Cloud's address. Or use the app's own
 commands under **Other Ways**. For Pi, run this and sign in when your browser
 opens:
@@ -317,7 +319,7 @@ reading or writing workspace content.
 ## Always-on agents
 
 Always-on agents run continuously and answer thread messages addressed to them.
-Choose a provider under **Settings → Agents → Connect App**.
+Choose a provider under **Settings → Agents → Add Agent**.
 
 ### OpenClaw
 
@@ -327,7 +329,7 @@ Install the Worktable plugin:
 openclaw plugins install clawhub:@worktable/openclaw
 ```
 
-- Run the single-use command from **Settings → Agents → Connect App →
+- Run the single-use command from **Settings → Agents → Add Agent →
   OpenClaw**, where OpenClaw is installed.
 - Or run `openclaw worktable connect --server <address>` and approve the agent at
   the link it prints. On Cloud, the address is `https://app.worktable.cloud`.
@@ -353,7 +355,7 @@ hermes plugins install worktable/worktable-dev#packages/hermes-plugin --enable
 
 Then connect the Hermes profile:
 
-- Run the single-use command from **Settings → Agents → Connect App →
+- Run the single-use command from **Settings → Agents → Add Agent →
   Hermes**, where Hermes is installed.
 - Or run `hermes worktable connect <address>` and approve Hermes at the link it
   prints. On Cloud, the address is `https://app.worktable.cloud`.
@@ -373,7 +375,7 @@ See [Threads](/guides/threads/) for delivery behavior.
 
 ### Grok Bot
 
-Open **Settings → Agents → Connect App → Grok Bot**, or choose **Grok Bot**
+Open **Settings → Agents → Add Agent → Grok Bot**, or choose **Grok Bot**
 during Getting Started. Use Worktable Cloud, or turn on
 [Worktable Link](/guides/remote-access/) for a local or self-hosted workspace.
 Grok Bot needs OAuth sign-in; a public URL with a bearer token is not enough.
@@ -419,7 +421,7 @@ Manage the connection:
 - **Pause** stops new claims; **Resume** accepts them again.
 - Rename the Bot under **Connection settings**. The connection and threads stay.
 - Each connection is one Grok account. To connect another, use
-  **Settings → Agents → Connect App → Grok Bot** again.
+  **Settings → Agents → Add Agent → Grok Bot** again.
 - **Connection settings** also switches methods and reruns the check. Only the
   selected method sends wakes, so update the routine with the new instructions.
 - **Remove routine** deletes its notification settings and stops new claims.
@@ -433,7 +435,7 @@ See [Grok Bot routines](https://prod.cursor.com/help/grok-bot/routines) and
 ## Chat apps
 
 For local or self-hosted Worktable, choose ChatGPT or Claude in
-**Settings → Agents → Connect App**.
+**Settings → Agents → Add Agent**.
 Turn on [Worktable Link](/guides/remote-access/#worktable-link) with **Set Up**,
 then add the official Worktable app in ChatGPT or Claude. Turning Link on there
 makes the app work in this Worktable: one already connected moves here, and the
@@ -501,10 +503,10 @@ it:
 Always-on agents can't be Read Only, since replying is how they answer. An
 agent connected with other access shows **Custom** and keeps it until you pick
 a level. Reconnecting the same app or client counts as the same agent, and its
-access applies to every token it holds. **Settings → Agents** lists each agent
-with its access, which you can change there. Select an agent's name to rename
-it or change its icon. Its name is also its name in threads. On a Team, owners
-and admins set any agent's access and remove it; members manage their own.
+access applies to every token it holds. **Settings → Agents** lists each agent;
+select one to change its name, icon, access and Spaces, or to remove it. Its
+name is also its name in threads. On a Team, owners and admins set any agent's
+access and remove it; members manage their own.
 
 To disconnect, remove the client configuration and remove the agent in
 **Settings → Agents**. Removing the configuration alone does not revoke

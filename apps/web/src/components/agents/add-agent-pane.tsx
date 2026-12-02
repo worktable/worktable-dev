@@ -2,15 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft } from "lucide-react"
 import { Button, buttonVariants } from "@worktable/ui/components/button"
-import {
-  ResponsiveDialog,
-  ResponsiveDialogBody,
-  ResponsiveDialogContent,
-  ResponsiveDialogDescription,
-  ResponsiveDialogFooter,
-  ResponsiveDialogHeader,
-  ResponsiveDialogTitle,
-} from "@worktable/ui/components/responsive-dialog"
 import { toast } from "@worktable/ui/components/sonner"
 import { useCopy } from "@worktable/ui/hooks/use-copy"
 import { cn } from "@worktable/ui/lib/utils"
@@ -31,47 +22,34 @@ import { getConnection, type ConnectionInfo } from "@/lib/system-api"
 import { ExternalButton } from "./setup-parts"
 
 /**
- * Add an agent: pick its app, then follow that app's steps in the same
- * window. Once the agent connects, the window closes and hands it back.
- * Grok Bot stays: its reply test follows the connection.
+ * Add an agent, in the pane beside the list: pick its app, then follow that
+ * app's steps with Back. Once the agent connects, it is handed back to be
+ * selected. Grok Bot stays: its reply test follows the connection. Other
+ * Ways to Connect ends the apps: any other MCP agent, setting up by hand,
+ * and whatever else is passed in.
  */
-export function AddAgentDialog({
-  open,
-  onOpenChange,
-  initialApp = null,
+export function AddAgentPane({
   onConnected,
   onPendingChange,
+  onBack,
+  otherWays,
 }: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** An app already picked, such as from the empty list. */
-  initialApp?: AppId | null
-  /** The agent that connected, or null when it isn't listed here yet. */
   onConnected: (connectionId: string | null) => void
   onPendingChange?: PendingUpdate
+  /** On a phone, back to the list. */
+  onBack?: () => void
+  otherWays?: ReactNode
 }) {
-  const [app, setApp] = useState<AppId | null>(initialApp)
-  const [otherWays, setOtherWays] = useState(false)
+  const [app, setApp] = useState<AppId | null>(null)
   const [setups, setSetups] = useState<SetupRecord[]>([])
-  const [wasOpen, setWasOpen] = useState(open)
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    if (open) {
-      setApp(initialApp)
-      setOtherWays(false)
-      setSetups([])
-    }
-  }
   const connection = useQuery({
     queryKey: ["system", "connection"],
     queryFn: getConnection,
     staleTime: 30_000,
-    enabled: open,
   })
 
-  // An agent that connected closes the window and opens in the list. Grok
-  // Bot stays for its reply test. A Link app this page couldn't find yet
-  // still closes it; the list shows it once it reaches this Worktable.
+  // An agent that connected opens in the list. A Link app this page couldn't
+  // find yet opens nothing; the list shows it once it reaches this Worktable.
   const arrived = setups.find(
     (setup) => setup.verified && setup.source !== "app:grok-bot"
   )
@@ -82,76 +60,52 @@ export function AddAgentDialog({
     handOver.current = onConnected
   })
   useEffect(() => {
-    if (open && arrivedSetup) handOver.current(arrivedAgent)
-  }, [open, arrivedSetup, arrivedAgent])
+    if (arrivedSetup) handOver.current(arrivedAgent)
+  }, [arrivedSetup, arrivedAgent])
 
   const name = AGENT_APPS.find((item) => item.id === app)?.name
-  const title = otherWays
-    ? "Other Ways to Connect"
-    : app && name
-      ? `Add ${name}`
-      : "Add Agent"
-  const back = otherWays
-    ? () => {
-        setOtherWays(false)
-        setApp(null)
-      }
-    : app
-      ? () => setApp(null)
-      : null
-
+  const back = app ? () => setApp(null) : onBack
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent className="sm:max-w-2xl md:h-[min(44rem,calc(100dvh-4rem))]">
-        <ResponsiveDialogHeader>
-          <div className="flex items-center gap-2">
-            {back ? (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Back"
-                className="-ml-2"
-                onClick={back}
-              >
-                <ArrowLeft className="size-4" />
-              </Button>
+    <section aria-label="Add Agent" className="flex flex-col gap-4">
+      <header className="flex items-center gap-2">
+        {back ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Back"
+            className="-ml-2"
+            onClick={back}
+          >
+            <ArrowLeft className="size-4" />
+          </Button>
+        ) : null}
+        <h3 className="text-base font-medium text-foreground">
+          {app && name
+            ? app === "other"
+              ? "Add Another Agent"
+              : `Add ${name}`
+            : "Add Agent"}
+        </h3>
+      </header>
+      <AgentConnectOptions
+        setups={setups}
+        onSetupsChange={(update) => setSetups(update)}
+        onPendingChange={onPendingChange}
+        // Settings adds another agent: its access is chosen before the
+        // command, and one connected before this opened isn't this one.
+        done
+        app={app}
+        onAppChange={setApp}
+        otherWays={
+          <>
+            {connection.data ? (
+              <ManualSetup connection={connection.data} />
             ) : null}
-            <ResponsiveDialogTitle>{title}</ResponsiveDialogTitle>
-          </div>
-          <ResponsiveDialogDescription className="sr-only">
-            {app
-              ? "Follow these steps to connect it."
-              : "Pick the app you use."}
-          </ResponsiveDialogDescription>
-        </ResponsiveDialogHeader>
-        <ResponsiveDialogBody>
-          <AgentConnectOptions
-            setups={setups}
-            onSetupsChange={(update) => setSetups(update)}
-            onPendingChange={onPendingChange}
-            active={open}
-            // Settings adds another agent: its access is chosen before the
-            // command, and one connected before this opened isn't this one.
-            done
-            app={otherWays ? "other" : app}
-            onAppChange={setApp}
-          />
-          {otherWays && connection.data ? (
-            <ManualSetup connection={connection.data} />
-          ) : null}
-        </ResponsiveDialogBody>
-        {app || otherWays ? null : (
-          <ResponsiveDialogFooter className="flex-row items-center justify-between">
-            <span className="text-sm text-muted-foreground">
-              Don’t see yours?
-            </span>
-            <Button variant="outline" onClick={() => setOtherWays(true)}>
-              Other Ways to Connect
-            </Button>
-          </ResponsiveDialogFooter>
-        )}
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
+            {otherWays}
+          </>
+        }
+      />
+    </section>
   )
 }
 
@@ -192,9 +146,9 @@ function ManualSetup({ connection }: { connection: ConnectionInfo }) {
   const copy = useCopy(() => toast.success("Copied"))
   return (
     <section className="flex flex-col gap-3" aria-labelledby="manual-setup">
-      <h3 id="manual-setup" className="text-sm font-medium text-foreground">
+      <h5 id="manual-setup" className="text-sm text-muted-foreground">
         Manual Setup
-      </h3>
+      </h5>
       <ul className="rounded-xl card-surface">
         {/* The plugin signs in to Cloud, so off Cloud it works through Link. */}
         <ManualRow

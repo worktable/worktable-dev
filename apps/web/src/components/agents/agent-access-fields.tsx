@@ -19,42 +19,53 @@ import {
 /**
  * What an agent may do, as one of three levels. Access that is none of them
  * shows as Custom until a level is picked. An always-on agent can't be Read
- * Only: replying is how it answers.
+ * Only: replying is how it answers. In a settings row, which names it, the
+ * menu goes without its own Access label.
  */
 export function AccessMenu({
   value,
   onChange,
   alwaysOn,
   disabled,
+  "aria-labelledby": labelledBy,
 }: {
   value: AgentAccess
   onChange: (level: AccessLevel) => void
   alwaysOn?: boolean
   disabled?: boolean
+  /** The settings row's label, which then names the menu. */
+  "aria-labelledby"?: string
 }) {
-  const id = useId()
+  const ownId = useId()
+  const id = labelledBy ?? ownId
   const [ref, container] = useDrawerPortal<HTMLDivElement>()
   return (
     <div ref={ref} className="flex flex-col gap-1.5">
-      <span id={id} className="text-sm font-medium text-foreground">
-        Access
-      </span>
+      {labelledBy ? null : (
+        <span id={id} className="text-sm font-medium text-foreground">
+          Access
+        </span>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <Button
               variant="outline"
               disabled={disabled}
-              aria-labelledby={`${id} ${id}-value`}
-              className="w-full justify-between font-normal sm:w-64"
+              aria-labelledby={`${id} ${ownId}-value`}
+              className={
+                labelledBy
+                  ? "w-44 justify-between font-normal"
+                  : "w-full justify-between font-normal sm:w-64"
+              }
             />
           }
         >
-          <span id={`${id}-value`}>{accessLabel(value)}</span>
+          <span id={`${ownId}-value`}>{accessLabel(value)}</span>
           <ChevronDown className="size-4 text-muted-foreground" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="start"
+          align={labelledBy ? "end" : "start"}
           className="w-72"
           container={container}
         >

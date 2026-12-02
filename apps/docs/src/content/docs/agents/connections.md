@@ -74,7 +74,7 @@ the agent each has its own entry:
 Connecting never replaces another Worktable's entry. `worktable mcp remove`
 removes only this Worktable's, and leaves the others.
 
-For any other MCP agent, choose **Other Ways to Connect** in **Add Agent**. On
+For any other MCP agent, choose **Other** under **Other Ways to Connect** in **Add Agent**. On
 Cloud, add the address to your agent and sign in. On local or self-hosted
 Worktable, run the command shown, or create an access token under **Other
 Ways** and copy it while it is shown. The same page has the plugin, the skills

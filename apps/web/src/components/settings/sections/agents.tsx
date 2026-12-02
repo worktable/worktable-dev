@@ -4,12 +4,14 @@ import type { ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "@worktable/ui/components/sonner"
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   Loader2,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react"
 import {
@@ -89,24 +91,17 @@ import {
   type ListedAgentInventory,
 } from "@/lib/agent-connections-api"
 import { browserTeamMemberId } from "@/lib/team-context"
-import type { AppId } from "@/lib/agent-app-steps"
-import {
-  AppPicker,
-  type PendingAgent,
-} from "@/components/onboarding/connect-agent"
+import type { PendingAgent } from "@/components/onboarding/connect-agent"
 import { timeAgo } from "@/lib/time"
 import { AccessMenu } from "@/components/agents/agent-access-fields"
 import { accessLabel } from "@/components/agents/access-levels"
-import { AddAgentDialog } from "@/components/agents/add-agent-dialog"
+import { AddAgentPane } from "@/components/agents/add-agent-pane"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentDetail, type AgentEntry } from "@/components/agents/agent-detail"
 import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
-import {
-  SettingsHeaderAction,
-  useSettingsSectionActive,
-} from "../settings-dialog"
+import { useSettingsSectionActive } from "../settings-dialog"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -127,23 +122,31 @@ export function AgentsSection() {
     queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
     enabled: sectionActive && connectionQuery.isFetched,
   })
-  // Add Agent, open on an app or on the apps.
-  const [adding, setAdding] = useState<{ app: AppId | null } | null>(null)
   // An agent Add Agent made before it connected waits there, not here.
   const [pending, setPending] = useState<PendingAgent[]>([])
+  // An agent's key, Add Agent or Advanced: what the pane beside the list shows.
   const [selected, setSelected] = useState<string | null>(null)
-  // On a phone the agent is a page of its own.
+  // On a phone, what's selected is a page of its own.
   const [opened, setOpened] = useState(false)
   const viewer = browserTeamMemberId()
 
+  const adding = selected === ADD
   const hidden = adding
     ? new Set(pending.map((item) => item.connectionId))
     : undefined
   const entries = agentEntries(agents.data, viewer, hidden)
-  // On a phone only the agent opened shows; beside the list, the first
-  // stands in until one is picked.
+  // Beside the list, the first agent stands in until one is picked, and Add
+  // Agent when there are none. On a phone only what was opened shows.
   const chosen = entries.find((entry) => entry.key === selected) ?? null
-  const current = isMobile ? chosen : (chosen ?? entries[0] ?? null)
+  const fallback =
+    selected === ADD || selected === ADVANCED
+      ? selected
+      : (chosen?.key ?? (agents.isSuccess ? (entries[0]?.key ?? ADD) : null))
+  const showing = isMobile ? (opened ? selected : null) : fallback
+  const current =
+    showing && showing !== ADD && showing !== ADVANCED
+      ? (entries.find((entry) => entry.key === showing) ?? null)
+      : null
   const shown = useRef<string | null>(null)
   useEffect(() => {
     shown.current = current?.key ?? null
@@ -230,11 +233,11 @@ export function AgentsSection() {
     )
   }
 
-  const add = (app: AppId | null = null) => setAdding({ app })
   const select = (key: string) => {
     setSelected(key)
     setOpened(true)
   }
+  const back = isMobile ? () => setOpened(false) : undefined
   const unavailable = (agents.data?.unavailableAuthKinds?.length ?? 0) > 0
   const list = (
     <AgentList
@@ -248,99 +251,100 @@ export function AgentsSection() {
             : "Couldn’t load the agents."
           : null
       }
-      selected={isMobile ? null : (current?.key ?? null)}
+      selected={isMobile ? null : showing}
       onSelect={select}
-      onAdd={() => add()}
+      advanced={!cloud}
       team={entries.some((entry) => entry.connection?.ownership)}
       viewer={viewer}
       phone={isMobile}
     />
   )
-  const detail = current ? (
-    <AgentDetail
-      key={current.key}
-      entry={current}
-      info={connectionQuery.data}
-      viewer={viewer}
-      removing={disconnect.isPending}
-      onRemove={() => {
-        if (current.connection) disconnect.mutate(current.connection)
-      }}
-      onBack={isMobile ? () => setOpened(false) : undefined}
-      onGrokRemoved={() => {
-        setSelected(null)
-        setOpened(false)
-      }}
-    />
-  ) : agents.isSuccess && entries.length === 0 ? (
-    <FirstAgent onPick={(app) => add(app)} />
-  ) : null
-
-  return (
-    <div className="flex flex-col gap-8">
-      <SettingsHeaderAction>
-        <Button onClick={() => add()}>
-          <Plus className="size-4" />
-          Add Agent
-        </Button>
-      </SettingsHeaderAction>
-      <section aria-label="Agents" className="flex flex-col gap-3">
-        {unavailable ? (
-          <Callout variant="warning">
-            Some details are unavailable. Registered agents can still be
-            removed.
-          </Callout>
-        ) : null}
-        {isMobile ? (
-          opened && current ? (
-            <div ref={toTop}>{detail}</div>
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-xl card-surface">
-                {list}
-              </div>
-              {current ? null : detail}
-            </>
-          )
-        ) : (
-          <div className="grid h-[min(calc(100dvh-13rem),52rem)] min-h-[26rem] grid-cols-[18rem_minmax(0,1fr)] overflow-hidden rounded-xl card-surface">
-            <div className="flex min-h-0 flex-col border-r border-border/60 bg-surface-inset">
-              {list}
-            </div>
-            <DetailPane>{detail}</DetailPane>
-          </div>
-        )}
-      </section>
-      {/* On a phone an agent is a page of its own. */}
-      {isMobile && opened && current ? null : (
-        <>
-          <DesktopAgentSkillsGroup enabled={sectionActive} />
-          {cloud ? null : (
-            <AccessTokensGroup>
-              <PreviewToolsRow />
-            </AccessTokensGroup>
-          )}
-        </>
-      )}
-      <AddAgentDialog
-        open={adding !== null}
-        initialApp={adding?.app ?? null}
-        onOpenChange={(open) => {
-          if (open) return
-          setAdding(null)
-          setPending([])
-        }}
+  const pane =
+    showing === ADD ? (
+      <AddAgentPane
+        onBack={back}
+        onPendingChange={setPending}
         onConnected={(id) => {
-          setAdding(null)
           setPending([])
           if (id) {
             setSelected(id)
             setOpened(true)
+          } else {
+            setSelected(null)
+            setOpened(false)
           }
           void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
         }}
-        onPendingChange={setPending}
+        otherWays={<DesktopAgentSkillsGroup enabled={sectionActive} />}
       />
+    ) : showing === ADVANCED ? (
+      <div className="flex flex-col gap-4">
+        {back ? <BackToAgents onBack={back} /> : null}
+        <AccessTokensGroup>
+          <PreviewToolsRow />
+        </AccessTokensGroup>
+      </div>
+    ) : current ? (
+      <AgentDetail
+        key={current.key}
+        entry={current}
+        info={connectionQuery.data}
+        viewer={viewer}
+        removing={disconnect.isPending}
+        onRemove={() => {
+          if (current.connection) disconnect.mutate(current.connection)
+        }}
+        onBack={back}
+        onGrokRemoved={() => {
+          setSelected(null)
+          setOpened(false)
+        }}
+      />
+    ) : null
+
+  const warning = unavailable ? (
+    <Callout variant="warning">
+      Some details are unavailable. Registered agents can still be removed.
+    </Callout>
+  ) : null
+  // A phone shows the list or one page, scrolling with Settings.
+  if (isMobile)
+    return (
+      <section aria-label="Agents" className="flex flex-col gap-3">
+        {warning}
+        {pane && opened ? (
+          <div ref={toTop}>{pane}</div>
+        ) : (
+          <div className="overflow-hidden rounded-xl card-surface">{list}</div>
+        )}
+      </section>
+    )
+  // On desktop the card fills Settings; the list and the pane scroll on
+  // their own.
+  return (
+    <section aria-label="Agents" className="flex min-h-0 flex-1 flex-col gap-3">
+      {warning}
+      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)] overflow-hidden rounded-xl card-surface">
+        <div className="flex min-h-0 flex-col border-r border-border/60">
+          {list}
+        </div>
+        <DetailPane>{pane}</DetailPane>
+      </div>
+    </section>
+  )
+}
+
+/** What the pane beside the list shows besides an agent. */
+const ADD = "~add"
+const ADVANCED = "~advanced"
+
+function BackToAgents({ onBack }: { onBack: () => void }) {
+  return (
+    <div>
+      <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
+        <ArrowLeft className="size-4" />
+        Agents
+      </Button>
     </div>
   )
 }
@@ -370,21 +374,6 @@ function DetailPane({ children }: { children: ReactNode }) {
   )
 }
 
-/** With no agents yet, the apps to start from. */
-function FirstAgent({ onPick }: { onPick: (app: AppId) => void }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h3 className="text-base font-semibold">Connect Your First Agent</h3>
-        <p className="text-sm text-muted-foreground">
-          Pick the app you use. Its steps come next.
-        </p>
-      </div>
-      <AppPicker onPick={onPick} />
-    </div>
-  )
-}
-
 /** The agent's one name; Cloud's inventory still reports it beside a platform label. */
 function agentConnectionName(connection: AgentConnection): string {
   // This Worktable reports each of its agents under its canonical name.
@@ -395,8 +384,22 @@ function agentConnectionName(connection: AgentConnection): string {
 }
 
 /**
+ * Most recently seen first, then most recently connected; one never seen
+ * comes after every agent that was.
+ */
+function byLastSeen(a: AgentConnection, b: AgentConnection): number {
+  const seen = (item: AgentConnection) => (item.lastSeenAt ? 0 : 1)
+  return (
+    seen(a) - seen(b) ||
+    (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "") ||
+    (b.connectedAt ?? "").localeCompare(a.connectedAt ?? "")
+  )
+}
+
+/**
  * The list's rows: each connection with the Grok Bot routine it runs, then
- * routines without one. On a Team, the viewer's own come first.
+ * routines without one. On a Team, the viewer's own come first; each part
+ * is in the order agents were last seen.
  */
 function agentEntries(
   inventory: ListedAgentInventory | undefined,
@@ -414,7 +417,7 @@ function agentEntries(
   const yours = (connection: AgentConnection) =>
     viewer !== null && connection.memberId === viewer ? 0 : 1
   const entries: AgentEntry[] = [...connections]
-    .sort((a, b) => yours(a) - yours(b))
+    .sort((a, b) => yours(a) - yours(b) || byLastSeen(a, b))
     .map((connection) => {
       const grok = botFor(connection)
       const candidate = candidates.find(
@@ -476,12 +479,10 @@ function routineOf<T extends { participantId: string }>(
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/** Past this many agents the list gets a search box. */
-const SEARCH_FROM = 9
-
 /**
- * Every agent here as a row that opens it beside the list. Arrow keys move
- * through it. On a Team, the viewer's own come first, then the team's.
+ * Every agent here as a row that opens it beside the list; arrow keys move
+ * through them. On a Team, the viewer's own come first, then the team's.
+ * Add Agent and Advanced stay pinned under the rows, however many there are.
  */
 function AgentList({
   entries,
@@ -489,7 +490,7 @@ function AgentList({
   failed,
   selected,
   onSelect,
-  onAdd,
+  advanced,
   team,
   viewer,
   phone,
@@ -500,66 +501,47 @@ function AgentList({
   failed: string | null
   selected: string | null
   onSelect: (key: string) => void
-  onAdd: () => void
+  /** Access tokens and preview tools, which a computer's Worktable has. */
+  advanced: boolean
   team: boolean
   viewer: string | null
   phone: boolean
 }) {
-  const [query, setQuery] = useState("")
   const scrollRef = useScrollFade<HTMLDivElement>()
-  const term = query.trim().toLocaleLowerCase()
-  const shown = term
-    ? entries.filter((entry) =>
-        [
-          entry.name,
-          entry.connection?.machine,
-          entry.connection?.ownerName,
-          AGENT_PLATFORMS[entry.platform]?.name,
-        ].some((text) => text?.toLocaleLowerCase().includes(term))
-      )
-    : entries
   const mine = (entry: AgentEntry) =>
     viewer !== null && entry.connection?.memberId === viewer
   const groups: Array<{ heading: string | null; items: AgentEntry[] }> = team
     ? [
-        { heading: "Yours", items: shown.filter(mine) },
-        { heading: "Team", items: shown.filter((entry) => !mine(entry)) },
+        { heading: "Yours", items: entries.filter(mine) },
+        { heading: "Team", items: entries.filter((entry) => !mine(entry)) },
       ].filter((group) => group.items.length > 0)
-    : [{ heading: null, items: shown }]
+    : [{ heading: null, items: entries }]
 
   return (
-    <>
-      {/* While it filters, it stays, even if the list has shrunk since. */}
-      {entries.length >= SEARCH_FROM || query ? (
-        <div className="border-b border-border/60 p-2.5">
-          <Input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search agents"
-            aria-label="Search agents"
-            autoComplete="off"
-          />
-        </div>
-      ) : null}
+    <div
+      className={cn("flex flex-col", !phone && "min-h-0 flex-1")}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+        const rows = [
+          ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+            "[data-agent-row]"
+          ),
+        ]
+        const at = rows.indexOf(event.target as HTMLButtonElement)
+        if (at < 0) return
+        const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
+        if (!next) return
+        event.preventDefault()
+        next.focus()
+        if (!phone) next.click()
+      }}
+    >
       <div
         ref={phone ? undefined : scrollRef}
-        className={cn(!phone && "scroll-fade min-h-0 flex-1 overflow-y-auto")}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-          const rows = [
-            ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-              "[data-agent-row]"
-            ),
-          ]
-          const at = rows.indexOf(event.target as HTMLButtonElement)
-          if (at < 0) return
-          const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)]
-          if (!next) return
-          event.preventDefault()
-          next.focus()
-          if (!phone) next.click()
-        }}
+        className={cn(
+          "py-1.5",
+          !phone && "scroll-fade min-h-0 flex-1 overflow-y-auto"
+        )}
       >
         {loading ? (
           <p className="px-4 py-3 text-sm text-muted-foreground">
@@ -568,18 +550,14 @@ function AgentList({
         ) : failed ? (
           <p className="px-4 py-3 text-sm text-muted-foreground">{failed}</p>
         ) : entries.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+          <p className="px-4 py-3 text-sm text-muted-foreground">
             No agents yet.
-          </p>
-        ) : shown.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-            No agents match.
           </p>
         ) : (
           groups.map((group) => (
             <div key={group.heading ?? "all"}>
               {group.heading ? (
-                <h4 className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+                <h4 className="px-4 pt-2 pb-1 text-xs font-medium text-muted-foreground">
                   {group.heading}
                 </h4>
               ) : null}
@@ -597,17 +575,67 @@ function AgentList({
           ))
         )}
       </div>
-      <button
-        type="button"
-        onClick={onAdd}
-        className="flex w-full shrink-0 items-center gap-3 border-t border-border/60 px-4 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:bg-surface-hover focus-visible:text-foreground"
-      >
-        <Plus className="size-4" />
-        Add Agent
-      </button>
-    </>
+      <div className="shrink-0 border-t border-border/60 py-1.5">
+        <ListAction
+          icon={<Plus className="size-4" />}
+          label="Add Agent"
+          current={selected === ADD}
+          phone={phone}
+          onSelect={() => onSelect(ADD)}
+        />
+        {advanced ? (
+          <ListAction
+            icon={<SlidersHorizontal className="size-4" />}
+            label="Advanced"
+            current={selected === ADVANCED}
+            phone={phone}
+            onSelect={() => onSelect(ADVANCED)}
+          />
+        ) : null}
+      </div>
+    </div>
   )
 }
+
+/** A pinned row under the agents, opening its page as an agent's row does. */
+function ListAction({
+  icon,
+  label,
+  current,
+  phone,
+  onSelect,
+}: {
+  icon: ReactNode
+  label: string
+  current: boolean
+  phone: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-agent-row
+      aria-current={current ? "true" : undefined}
+      onClick={onSelect}
+      className={ROW}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center text-muted-foreground">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        {label}
+      </span>
+      {phone ? (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      ) : null}
+    </button>
+  )
+}
+
+// A row of the list: Team's people rows in size and type, selected like a
+// sidebar row.
+const ROW =
+  "flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-surface-selected"
 
 function AgentRow({
   entry,
@@ -647,7 +675,7 @@ function AgentRow({
       data-agent-row
       aria-current={current ? "true" : undefined}
       onClick={onSelect}
-      className="flex min-h-15 w-full items-center gap-3 border-b border-border/40 px-4 py-2.5 text-left transition-colors outline-none hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset aria-[current=true]:bg-surface-selected"
+      className={ROW}
     >
       <span className="relative shrink-0">
         <AgentAvatar
@@ -671,9 +699,7 @@ function AgentRow({
         ) : null}
       </span>
       {label ? (
-        <span className="shrink-0 rounded-full bg-surface-tint px-2 py-0.5 text-xs text-muted-foreground">
-          {label}
-        </span>
+        <span className="shrink-0 text-sm text-muted-foreground">{label}</span>
       ) : null}
       {phone ? (
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />

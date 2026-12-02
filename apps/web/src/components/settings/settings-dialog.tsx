@@ -1,5 +1,4 @@
 import { markSettingsSectionVisible } from "@/lib/settings-open"
-import { createPortal } from "react-dom"
 import {
   Suspense,
   createContext,
@@ -9,7 +8,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
 } from "react"
 import {
   ResponsiveDialog,
@@ -47,17 +45,6 @@ const SectionActiveContext = createContext(false)
 
 export function useSettingsSectionActive(): boolean {
   return useContext(SectionActiveContext)
-}
-
-// Where the open section's own action sits, beside its heading. Phones have
-// no room there; a section shows its action in its own content instead.
-const HeaderActionContext = createContext<HTMLElement | null>(null)
-
-/** A section's action, beside its heading on desktop; nothing on a phone. */
-export function SettingsHeaderAction({ children }: { children: ReactNode }) {
-  const target = useContext(HeaderActionContext)
-  const active = useSettingsSectionActive()
-  return target && active ? createPortal(children, target) : null
 }
 
 export function SettingsDialog({
@@ -106,7 +93,8 @@ export function SettingsDialog({
           nearly the window's height. */}
       <ResponsiveDialogContent
         data-perf="settings-dialog"
-        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(64rem,calc(100dvh-3rem))] md:w-[calc(100%-3rem)] md:max-w-7xl">
+        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(64rem,calc(100dvh-3rem))] md:w-[calc(100%-3rem)] md:max-w-7xl"
+      >
         {/* Mounted only while open, so per-session state (update engagement, a
             one-time connection token) is fresh each open — a past update's
             terminal marker can't leak in. Visited sections stay mounted while the
@@ -157,7 +145,6 @@ function SettingsBody({
     sections[0]
   // Callback ref (survives conditional rendering) drives the vertical edge fade.
   const scrollRef = useScrollFade<HTMLDivElement>()
-  const [headerAction, setHeaderAction] = useState<HTMLElement | null>(null)
 
   // A requested section may not exist in this deployment (Billing locally).
   // Normalize only after the authoritative capability response arrives.
@@ -185,14 +172,20 @@ function SettingsBody({
   // the cards; the pr-5 keeps content clear of the thumb. Each visited section stays
   // mounted (inactive hidden) so section state survives switching — see the
   // note at the mount site.
+  // A section that fills the pane on desktop scrolls its own parts, so the
+  // pane around it doesn't.
+  const fills = !isMobile && active.fills === true
   const content = (
     <div
-      ref={scrollRef}
+      ref={fills ? undefined : scrollRef}
       className={cn(
-        "scroll-fade min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]",
+        "min-h-0 min-w-0 flex-1",
+        fills
+          ? "flex flex-col pt-4 pr-6 pb-6 pl-6"
+          : "scroll-fade [scrollbar-gutter:stable] overflow-y-auto overscroll-contain",
         // Mobile: full-bleed past the drawer inset so the scrollbar rides the
         // screen edge instead of floating beside the cards.
-        isMobile ? "-mx-5 px-5 pt-4 pb-6" : "pt-4 pr-5 pb-6 pl-6"
+        fills ? null : isMobile ? "-mx-5 px-5 pt-4 pb-6" : "pt-4 pr-5 pb-6 pl-6"
       )}
     >
       {sections.map((section) => (
@@ -200,6 +193,7 @@ function SettingsBody({
           key={section.id}
           section={section}
           active={section.id === active.id}
+          fills={fills && section.id === active.id}
         />
       ))}
     </div>
@@ -250,24 +244,18 @@ function SettingsBody({
           mono line (e.g. a connect snippet) would otherwise widen the column
           past the dialog instead of scrolling. */}
       <div className="flex min-h-0 min-w-0 flex-col">
-        {/* pr-14 keeps the title and action clear of the dialog's absolute
-            close button. */}
-        <header className="flex shrink-0 items-start gap-3 pt-5 pr-14 pl-6">
-          <div className="min-w-0 flex-1">
-            <h3 className="text-lg leading-tight font-semibold">
-              {active.label}
-            </h3>
-            {active.description ? (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {active.description}
-              </p>
-            ) : null}
-          </div>
-          <div ref={setHeaderAction} className="flex shrink-0 items-center gap-2" />
+        {/* pr-12 keeps the title clear of the dialog's absolute close button. */}
+        <header className="shrink-0 pt-5 pr-12 pl-6">
+          <h3 className="text-lg leading-tight font-semibold">
+            {active.label}
+          </h3>
+          {active.description ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {active.description}
+            </p>
+          ) : null}
         </header>
-        <HeaderActionContext.Provider value={headerAction}>
-          {content}
-        </HeaderActionContext.Provider>
+        {content}
       </div>
     </div>
   )
@@ -278,9 +266,11 @@ function SettingsBody({
 function SettingsPanel({
   section,
   active,
+  fills,
 }: {
   section: SettingsSection
   active: boolean
+  fills: boolean
 }) {
   const [visited, setVisited] = useState(active)
   if (active && !visited) setVisited(true)
@@ -291,8 +281,14 @@ function SettingsPanel({
       data-settings-section={section.id}
       data-perf="settings-section"
       hidden={!active}
-      // Text reads best in a column; a section laid out across the width says so.
-      className={section.wide ? undefined : "max-w-3xl"}
+      // Text reads best in a column; a section that fills the pane spans it.
+      className={
+        fills
+          ? "flex min-h-0 flex-1 flex-col"
+          : section.fills
+            ? undefined
+            : "max-w-3xl"
+      }
     >
       <SectionActiveContext.Provider value={active}>
         <Suspense
@@ -487,7 +483,7 @@ function SettingsTabsMobile({
   return (
     <div
       ref={setStrip}
-      className="scroll-fade-x scrollbar-none -mx-5 shrink-0 overflow-x-auto px-5 pb-3"
+      className="scroll-fade-x -mx-5 shrink-0 scrollbar-none overflow-x-auto px-5 pb-3"
     >
       <div className="relative flex w-max items-center gap-1.5">
         {pill && (

@@ -113,7 +113,7 @@ worktable agent invite
 
 Run the printed command on the agent's machine. The pairing is single-use.
 
-If the guided command doesn't fit, choose **Other Ways to Connect** in **Add Agent** and
+If the guided command doesn't fit, choose **Other** under **Other Ways to Connect** in **Add Agent** and
 create an **Access Token** under **Other Ways**, or print the client
 configuration on the host:
 

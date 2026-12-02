@@ -350,15 +350,6 @@ function PairingPanel({
 
   return (
     <>
-      <Instruction>
-        {agent
-          ? place === "computer"
-            ? "Run this in your terminal."
-            : `Run this where ${agent.name} runs.`
-          : client
-            ? "Run this in your terminal."
-            : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
-      </Instruction>
       {another ? (
         <div className="mb-3">
           <AccessMenu
@@ -373,6 +364,15 @@ function PairingPanel({
           />
         </div>
       ) : null}
+      <Instruction>
+        {agent
+          ? place === "computer"
+            ? "Run this in your terminal."
+            : `Run this where ${agent.name} runs.`
+          : client
+            ? "Run this in your terminal."
+            : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
+      </Instruction>
       <CommandBlock value={command} pending={!pairing} />
       {create.isError ? (
         <Callout variant="danger" className="mt-3">
@@ -519,6 +519,15 @@ function TokenPanel({
   const steps = tokenSteps(way.kind)
   return (
     <>
+      {another && !token ? (
+        <div className="mb-3">
+          <AccessMenu
+            value={access}
+            disabled={mint.isPending}
+            onChange={setAccess}
+          />
+        </div>
+      ) : null}
       {steps ? (
         <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm leading-6 text-foreground/80 marker:text-muted-foreground">
           {steps.map((step) => (
@@ -531,15 +540,6 @@ function TokenPanel({
           access token.
         </Instruction>
       )}
-      {another && !token ? (
-        <div className="mb-3">
-          <AccessMenu
-            value={access}
-            disabled={mint.isPending}
-            onChange={setAccess}
-          />
-        </div>
-      ) : null}
       <div className="space-y-2">
         <CommandBlock value={endpoint} />
         {token && !connected ? (
@@ -1316,16 +1316,19 @@ export type PendingUpdate = (
 ) => void
 
 /**
- * Every app that connects here, by kind, with a search box. Other agents
- * connect from Other Ways to Connect, so they aren't one of the apps.
+ * Every app that connects here, by kind, with a search box. Other Ways to
+ * Connect ends it: any other MCP agent, then what's passed in, such as
+ * setting up by hand.
  */
 export function AppPicker({
   onPick,
   connected,
+  otherWays,
 }: {
   onPick: (app: AppId) => void
-  /** Apps that connected in this window, marked. */
+  /** Apps that connected here, marked. */
   connected?: (app: AgentApp) => boolean
+  otherWays?: ReactNode
 }) {
   const [query, setQuery] = useState("")
   const connection = useQuery({
@@ -1339,9 +1342,9 @@ export function AppPicker({
         <Loader2 className="size-5 animate-spin text-muted-foreground" />
       </div>
     )
-  const apps = appsFor(placeOf(connection.data, thisPage())).filter(
-    (app) => app.group !== "other"
-  )
+  const every = appsFor(placeOf(connection.data, thisPage()))
+  const apps = every.filter((app) => app.group !== "other")
+  const other = every.find((app) => app.group === "other")
   const term = query.trim().toLocaleLowerCase()
   const shown = term
     ? apps.filter((app) => app.name.toLocaleLowerCase().includes(term))
@@ -1366,7 +1369,7 @@ export function AppPicker({
               aria-label={group.label}
               className="flex flex-col gap-2"
             >
-              <h4 className="text-xs font-medium text-muted-foreground">
+              <h4 className="text-sm font-medium text-foreground">
                 {group.label}
               </h4>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -1389,6 +1392,27 @@ export function AppPicker({
           </p>
         ) : null}
       </div>
+      {other || otherWays ? (
+        <section
+          aria-label="Other Ways to Connect"
+          className="flex flex-col gap-2"
+        >
+          <h4 className="text-sm font-medium text-foreground">
+            Other Ways to Connect
+          </h4>
+          {other ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <AppTile
+                app={other}
+                connected={connected?.(other) ?? false}
+                compact
+                onSelect={() => onPick(other.id)}
+              />
+            </div>
+          ) : null}
+          {otherWays}
+        </section>
+      ) : null}
     </div>
   )
 }
@@ -1409,6 +1433,7 @@ export function AgentConnectOptions({
   done = false,
   app: chosenApp,
   onAppChange,
+  otherWays,
 }: {
   setups: SetupRecord[]
   onSetupsChange: SetupsUpdate
@@ -1426,6 +1451,8 @@ export function AgentConnectOptions({
    */
   app?: AppId | null
   onAppChange?: (app: AppId | null) => void
+  /** With a chosen app: more ways to connect, at the end of the apps. */
+  otherWays?: ReactNode
 }) {
   const controlled = onAppChange !== undefined
   const [ownSelected, setOwnSelected] = useState<AppId | null>(null)
@@ -1567,6 +1594,7 @@ export function AgentConnectOptions({
           setPick((count) => count + 1)
         }}
         connected={(item) => setupOf(item) !== undefined}
+        otherWays={otherWays}
       />
     )
 

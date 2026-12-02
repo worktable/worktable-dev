@@ -23,6 +23,14 @@ const agent = {
   permissionGroups: null,
 }
 
+/** The Access dropdown's trigger, in a settings row. */
+function accessMenu(html: string): string {
+  const at = html.indexOf('aria-label="Access"')
+  expect(at).toBeGreaterThan(-1)
+  const start = html.indexOf("<button", at)
+  return html.slice(start, html.indexOf("</button>", start))
+}
+
 function render(client: QueryClient) {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -96,7 +104,8 @@ test("each agent is a row, and the first opens beside the list with its access, 
         .split("<button")
         .filter((part) => part.includes("data-agent-row"))
         .map((part) => part.slice(0, part.indexOf("</button>")))
-      expect(rows).toHaveLength(4)
+      // Four agents, then Add Agent and Advanced.
+      expect(rows).toHaveLength(6)
       for (const [index, name] of [
         "Atlas",
         "Harbor",
@@ -114,16 +123,15 @@ test("each agent is a row, and the first opens beside the list with its access, 
       // access as three choices, its Spaces, and Remove at the bottom.
       expect(html).toContain('aria-current="true"')
       expect(html).toMatch(/aria-label="Name"[^>]*value="Atlas"/)
-      expect(html).toContain('aria-label="Access for Atlas"')
-      expect(html).toMatch(/name="access-Atlas" checked="" value="edit"/)
-      // Always-on agents answer by replying.
-      expect(html).toContain("Always-on agents need to reply")
+      expect(accessMenu(html)).toMatch(/>Edit</)
+      expect(accessMenu(html)).not.toContain(' disabled=""')
       expect(html).toContain("All Spaces")
       expect(html).toContain(">Remove Agent<")
       expect(html).toContain("Added ")
-      // Few agents need no search, and Add Agent ends the list.
+      // No search over agents; Add Agent and Advanced end the list.
       expect(html).not.toContain("Search agents")
       expect(html).toContain(">Add Agent<")
+      expect(html).toContain(">Advanced<")
     } finally {
       client.clear()
     }
@@ -171,8 +179,8 @@ test("on a Team, an admin sets a member's agent's access and removes it, and onl
     expect(html).not.toContain(">Yours<")
     expect(html).toContain("Priya’s agent")
     // Access and Remove are the admin's; name, icon and Spaces are Priya's.
-    expect(html).toContain('aria-label="Access for Codex"')
-    expect(html).not.toMatch(/disabled=""[^>]*name="access-Codex"/)
+    expect(accessMenu(html)).toMatch(/>Custom</)
+    expect(accessMenu(html)).not.toContain(' disabled=""')
     expect(html).toContain("Pick a level to replace it.")
     expect(html).toContain(">Remove Agent<")
     expect(html).not.toContain('aria-label="Name"')
@@ -207,7 +215,7 @@ test("a member sees a team agent's access without changing it", () => {
   })
   try {
     const html = render(client)
-    expect(html).toMatch(/disabled=""[^>]*name="access-Scout" value="edit"/)
+    expect(accessMenu(html)).toContain(' disabled=""')
     expect(html).toContain("Only owners and admins can change this.")
     expect(html).not.toContain(">Remove Agent<")
   } finally {
@@ -215,19 +223,39 @@ test("a member sees a team agent's access without changing it", () => {
   }
 })
 
-test("a long list gets a search box, and an empty one offers the apps", () => {
+test("agents are listed by when they were last seen, and with none, Add Agent opens beside the list", () => {
   const client = new QueryClient()
   client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+  const at = (day: number) =>
+    `2026-11-${String(day).padStart(2, "0")}T10:00:00Z`
   client.setQueryData(["agent-connections", false], {
-    connections: Array.from({ length: 9 }, (_, index) => ({
-      ...agent,
-      id: `agent:${index}`,
-      displayName: `Agent ${index}`,
-      access: "edit",
-    })),
+    connections: [
+      { ...agent, id: "a", displayName: "Never Seen", connectedAt: at(20) },
+      { ...agent, id: "b", displayName: "Seen Early", lastSeenAt: at(2) },
+      { ...agent, id: "c", displayName: "Seen Late", lastSeenAt: at(28) },
+      {
+        ...agent,
+        id: "d",
+        displayName: "Never Seen Older",
+        connectedAt: at(1),
+      },
+    ].map((item) => ({ access: "edit", ...item })),
   })
   try {
-    expect(render(client)).toContain("Search agents")
+    const rows = render(client)
+      .split("<button")
+      .filter((part) => part.includes("data-agent-row"))
+      .map((part) => part.slice(0, part.indexOf("</button>")))
+    expect(
+      rows.map((row) => row.match(/font-medium text-foreground">([^<]+)</)?.[1])
+    ).toEqual([
+      "Seen Late",
+      "Seen Early",
+      "Never Seen",
+      "Never Seen Older",
+      "Add Agent",
+      "Advanced",
+    ])
     client.setQueryData(["agent-connections", false], { connections: [] })
     // The apps depend on the page they open in.
     const page = globalThis as { window?: unknown; document?: unknown }
@@ -242,8 +270,9 @@ test("a long list gets a search box, and an empty one offers the apps", () => {
       page.document = before.document
     }
     expect(empty).toContain("No agents yet.")
-    expect(empty).toContain("Connect Your First Agent")
+    expect(empty).toContain('aria-label="Add Agent"')
     expect(empty).toContain('aria-label="Apps"')
+    expect(empty).toContain('aria-label="Other Ways to Connect"')
   } finally {
     client.clear()
   }

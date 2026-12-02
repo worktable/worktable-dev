@@ -3,12 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check } from "lucide-react"
 import {
   AGENT_PLATFORMS,
-  isAccessLevel,
   type AccessLevel,
   type AgentPlatformId,
   type GrokBotConnection,
 } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import { SettingRow } from "@worktable/ui/components/setting-row"
 import {
   Popover,
   PopoverContent,
@@ -27,7 +27,7 @@ import { spacesQueryOptions } from "@/lib/queries"
 import type { ConnectionInfo } from "@/lib/system-api"
 import { threadQueryKeys } from "@/lib/threads-queries"
 import { useDrawerPortal } from "@/hooks/use-drawer-portal"
-import { LEVELS } from "./access-levels"
+import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
 import { AgentSpaces } from "./agent-spaces"
@@ -208,7 +208,7 @@ export function AgentDetail({
   const pending = save.isPending ? save.variables : undefined
 
   return (
-    <div className="@container flex flex-col">
+    <div className="flex flex-col">
       {onBack ? (
         <div className="mb-3">
           <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
@@ -217,7 +217,7 @@ export function AgentDetail({
           </Button>
         </div>
       ) : null}
-      <header className="flex items-center gap-4 pb-4">
+      <header className="flex items-center gap-3 pb-4">
         <AgentIcon
           entry={entry}
           icon={pending?.icon !== undefined ? pending.icon : connection?.icon}
@@ -236,7 +236,7 @@ export function AgentDetail({
               onSave={(name) => save.mutate({ name })}
             />
           ) : (
-            <h3 className="truncate text-lg leading-tight font-semibold">
+            <h3 className="truncate text-base font-medium text-foreground">
               {entry.name}
             </h3>
           )}
@@ -269,9 +269,17 @@ export function AgentDetail({
       </header>
 
       {connection?.access ? (
-        <DetailSection title="Access" detail="What it can do here.">
-          <AccessChoices
-            name={entry.name}
+        <DetailRow
+          label="Access"
+          description={
+            (pending?.access ?? connection.access) === "custom"
+              ? "It has custom access. Pick a level to replace it."
+              : !managesAccess(connection) && team
+                ? "Only owners and admins can change this."
+                : "What it can do here."
+          }
+        >
+          <AccessMenu
             value={pending?.access ?? connection.access}
             alwaysOn={connection.mode === "always-on"}
             disabled={
@@ -281,12 +289,7 @@ export function AgentDetail({
             }
             onChange={(access) => save.mutate({ access })}
           />
-          {!managesAccess(connection) && team ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              Only owners and admins can change this.
-            </p>
-          ) : null}
-        </DetailSection>
+        </DetailRow>
       ) : null}
 
       {connection && spaceScoped ? (
@@ -331,13 +334,11 @@ export function AgentDetail({
       ) : null}
 
       {connection?.link ? (
-        <DetailSection title="Cloud" detail="Cloud holds its sign-in.">
-          <div>
-            <ExternalButton href={connection.link.manageUrl}>
-              Manage in Cloud
-            </ExternalButton>
-          </div>
-        </DetailSection>
+        <DetailRow label="Cloud" description="Cloud holds its sign-in.">
+          <ExternalButton href={connection.link.manageUrl}>
+            Manage in Cloud
+          </ExternalButton>
+        </DetailRow>
       ) : null}
 
       {connection?.canReconnect ? (
@@ -367,13 +368,32 @@ function DetailSection({
   return (
     <section
       aria-label={title}
-      className="grid gap-3 border-t border-border/60 py-4 @xl:grid-cols-[11rem_minmax(0,1fr)] @xl:gap-6"
+      className="flex flex-col gap-3 border-t border-border/60 py-4"
     >
-      <div>
+      <div className="space-y-0.5">
         <h4 className="text-sm font-medium text-foreground">{title}</h4>
-        <p className="text-xs text-muted-foreground">{detail}</p>
+        <p className="text-sm text-muted-foreground">{detail}</p>
       </div>
       <div className="min-w-0">{children}</div>
+    </section>
+  )
+}
+
+/** One setting with its control beside it, as other Settings rows are. */
+function DetailRow({
+  label,
+  description,
+  children,
+}: {
+  label: string
+  description?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section aria-label={label} className="border-t border-border/60 py-3">
+      <SettingRow label={label} description={description}>
+        {children}
+      </SettingRow>
     </section>
   )
 }
@@ -399,7 +419,7 @@ function AgentIcon({
       name={entry.name}
       platform={entry.platform}
       icon={icon}
-      className="size-12"
+      className="size-10"
     />
   )
   if (!editable) return avatar
@@ -479,72 +499,8 @@ function AgentName({
           event.currentTarget.blur()
         }
       }}
-      className="-ml-1.5 w-full max-w-md truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-lg leading-tight font-semibold text-foreground outline-none hover:border-border focus:border-ring focus:bg-background"
+      className="-ml-1.5 w-full max-w-md truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-base font-medium text-foreground outline-none hover:border-border focus:border-ring focus:bg-background disabled:opacity-100"
     />
-  )
-}
-
-/** The three levels as cards; Custom checks none until one is picked. */
-function AccessChoices({
-  name,
-  value,
-  alwaysOn,
-  disabled,
-  onChange,
-}: {
-  name: string
-  value: string
-  alwaysOn: boolean
-  disabled: boolean
-  onChange: (level: AccessLevel) => void
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={`Access for ${name}`}
-      className="grid gap-2"
-    >
-      {LEVELS.map((level) => {
-        const locked = alwaysOn && level.value === "read-only"
-        const checked = value === level.value
-        return (
-          <label
-            key={level.value}
-            className={cn(
-              "flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors",
-              checked ? "border-primary bg-surface-selected" : "border-border",
-              disabled || locked
-                ? "cursor-default opacity-70"
-                : "cursor-pointer hover:bg-surface-hover"
-            )}
-          >
-            <input
-              type="radio"
-              name={`access-${name}`}
-              value={level.value}
-              checked={checked}
-              disabled={disabled || locked}
-              onChange={() => {
-                if (isAccessLevel(level.value) && !checked)
-                  onChange(level.value)
-              }}
-              className="mt-1 accent-primary"
-            />
-            <span className="flex flex-col">
-              <span className="text-sm text-foreground">{level.label}</span>
-              <span className="text-xs text-muted-foreground">
-                {locked ? "Always-on agents need to reply" : level.detail}
-              </span>
-            </span>
-          </label>
-        )
-      })}
-      {value === "custom" ? (
-        <p className="text-xs text-muted-foreground">
-          It has custom access. Pick a level to replace it.
-        </p>
-      ) : null}
-    </div>
   )
 }
 
@@ -672,18 +628,16 @@ function ReconnectSection({ connectionId }: { connectionId: string }) {
       ),
   })
   return (
-    <DetailSection title="Reconnect" detail="It was signed out.">
-      <div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={reconnect.isPending}
-          onClick={() => reconnect.mutate()}
-        >
-          Reconnect
-        </Button>
-      </div>
-    </DetailSection>
+    <DetailRow label="Reconnect" description="It was signed out.">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={reconnect.isPending}
+        onClick={() => reconnect.mutate()}
+      >
+        Reconnect
+      </Button>
+    </DetailRow>
   )
 }
 
@@ -699,14 +653,20 @@ function RemoveSection({
 }) {
   const [confirming, setConfirming] = useState(false)
   return (
-    <DetailSection title="Remove" detail="It loses access right away.">
+    <DetailRow
+      label="Remove"
+      description={
+        confirming
+          ? `Remove ${name}? It loses access right away.`
+          : "It loses access right away."
+      }
+    >
       {confirming ? (
         <div
           role="group"
           aria-label={`Remove ${name}?`}
-          className="flex flex-wrap items-center gap-2"
+          className="flex items-center gap-2"
         >
-          <span className="text-sm text-foreground">Remove {name}?</span>
           <Button
             variant="destructive"
             size="sm"
@@ -725,17 +685,15 @@ function RemoveSection({
           </Button>
         </div>
       ) : (
-        <div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive"
-            onClick={() => setConfirming(true)}
-          >
-            Remove Agent
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="text-destructive"
+          onClick={() => setConfirming(true)}
+        >
+          Remove Agent
+        </Button>
       )}
-    </DetailSection>
+    </DetailRow>
   )
 }

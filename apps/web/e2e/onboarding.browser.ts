@@ -756,10 +756,8 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
       item.request().method() === "PATCH" &&
       new URL(item.url()).pathname.startsWith("/api/agent-connections/")
   )
-  await agentSettings
-    .getByRole("radiogroup", { name: "Access for Ada Lovelace" })
-    .getByText("Read and Reply", { exact: true })
-    .click()
+  await agentSettings.getByRole("button", { name: /^Access / }).click()
+  await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
   expect((await accessSaved).ok()).toBe(true)
   await expect(
     agentSettings.locator("[data-agent-row]").filter({ hasText: "Ada Lovelace" })

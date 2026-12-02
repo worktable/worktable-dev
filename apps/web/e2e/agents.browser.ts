@@ -30,9 +30,20 @@ async function openAgents(page: Page): Promise<void> {
     .click()
 }
 
-/** Add Agent, the window over Settings that connects an agent. */
+/** Add Agent, the pane beside the list that connects an agent. */
 function addAgent(page: Page) {
-  return page.getByRole("dialog", { name: /^(Add |Other Ways to Connect)/ })
+  return page
+    .getByRole("dialog", { name: "Settings" })
+    .getByRole("region", { name: "Add Agent", exact: true })
+}
+
+/** Selects Add Agent, the pinned row under the agents. */
+async function openAdd(page: Page) {
+  await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator("[data-agent-row]")
+    .filter({ hasText: "Add Agent" })
+    .click()
 }
 
 /** The app choices in Add Agent. */
@@ -42,15 +53,14 @@ function apps(page: Page) {
 
 /** Opens Add Agent, unless it's open, and picks the app; its steps follow. */
 async function pick(page: Page, app: string) {
-  if (!(await addAgent(page).isVisible()))
-    await page
-      .getByRole("dialog", { name: "Settings" })
-      .getByRole("button", { name: "Add Agent" })
-      .first()
-      .click()
+  if (!(await apps(page).isVisible())) {
+    if (await addAgent(page).isVisible()) await back(page)
+    else await openAdd(page)
+  }
   if (app === "Other")
     await addAgent(page)
-      .getByRole("button", { name: "Other Ways to Connect" })
+      .getByRole("region", { name: "Other Ways to Connect" })
+      .getByRole("button", { name: "Other", exact: true })
       .click()
   else await apps(page).getByRole("button", { name: app, exact: true }).click()
   await expect(apps(page)).toBeHidden()
@@ -213,8 +223,6 @@ test("a connected Grok account stays editable while another account is added", a
   await expect(
     apps(page).getByRole("button", { name: "Grok Bot", exact: true })
   ).toHaveCount(1)
-  await page.keyboard.press("Escape")
-  await expect(adding).toBeHidden()
   const orbit = agentRow(page, "Orbit")
   await expect(orbit).toContainText("Connected")
   await expect(agentRow(page, "Comet")).toContainText("Connected")
@@ -300,7 +308,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   ).toHaveCount(0)
 
   // Every app shows at once, by kind, the most used first.
-  await settings.getByRole("button", { name: "Add Agent" }).first().click()
+  await openAdd(page)
   const tiles = apps(page).getByRole("button")
   const order = [
     "Claude",
@@ -363,10 +371,6 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
     })
   ).toBeVisible()
   await back(page)
-  const other = await pick(page, "Other")
-  await expect(
-    other.getByText(connection.remoteMcpUrl, { exact: true })
-  ).toBeVisible()
   // Manual Setup, under Other Ways to Connect, names where each link goes.
   const manual = addAgent(page).getByRole("region", { name: "Manual Setup" })
   await expect(manual.getByText("Skills and the connection")).toBeVisible()
@@ -376,6 +380,10 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   await expect(
     manual.getByRole("link", { name: "Guide", exact: true })
   ).toHaveAttribute("target", "_blank")
+  const other = await pick(page, "Other")
+  await expect(
+    other.getByText(connection.remoteMcpUrl, { exact: true })
+  ).toBeVisible()
   expect(forbiddenRequests).toEqual([])
   expect(page.url()).toBe(originalUrl)
   expect(topLevelNavigations).toBe(navigationsAfterOpen)
@@ -524,7 +532,7 @@ test("on this computer, each app says how it connects here, and Manual Setup say
 
   await openAgents(page)
   const settings = page.getByRole("dialog", { name: "Settings" })
-  await settings.getByRole("button", { name: "Add Agent" }).first().click()
+  await openAdd(page)
   // The Gemini app and Perplexity connect from their own servers.
   await expect(
     apps(page).getByRole("button", { name: "Gemini", exact: true })
@@ -558,7 +566,6 @@ test("on this computer, each app says how it connects here, and Manual Setup say
   ).toBeVisible()
 
   await back(page)
-  await pick(page, "Other")
   const manual = addAgent(page).getByRole("region", { name: "Manual Setup" })
   await expect(
     manual.getByText("Skills and the connection, through Worktable Link")
@@ -566,8 +573,9 @@ test("on this computer, each app says how it connects here, and Manual Setup say
   await expect(
     manual.getByRole("link", { name: "Download", exact: true })
   ).toHaveCount(2)
-  await page.keyboard.press("Escape")
 
+  // Access tokens are under Advanced, pinned under the agents.
+  await agentRow(page, "Advanced").click()
   const accessTokens = settings.getByRole("button", { name: /^Access tokens/ })
   await expect(accessTokens).toContainText("1 active token")
   await accessTokens.click()
@@ -917,10 +925,8 @@ test("an agent that connects opens in the list, keeps its logo, and is renamed a
         new URL(item.url()).pathname.startsWith("/api/agent-connections/")
     )
   const narrowed = saved()
-  await settings
-    .getByRole("radiogroup", { name: "Access for Claude Code" })
-    .getByText("Read and Reply", { exact: true })
-    .click()
+  await settings.getByRole("button", { name: /^Access / }).click()
+  await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
   expect((await narrowed).ok()).toBe(true)
   await expect(settings.getByText("Saved", { exact: true })).toBeVisible()
   const renamed = saved()
@@ -1017,6 +1023,7 @@ test("a failed connection refetch preserves a newly minted one-time token", asyn
 
   await openAgents(page)
   const settings = page.getByRole("dialog")
+  await settings.locator("[data-agent-row]").filter({ hasText: "Advanced" }).click()
   await settings.getByRole("button", { name: "New token" }).click()
   const tokenDialog = page.getByRole("dialog", { name: "New access token" })
   await tokenDialog.getByText("Full access (*)", { exact: true }).click()

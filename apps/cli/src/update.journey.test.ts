@@ -1,3 +1,4 @@
+import { cliCommand, cliShellCommand } from "./cli-under-test.ts"
 import { describe, expect, it } from "bun:test"
 import {
   existsSync,
@@ -32,7 +33,7 @@ function runCli(
   home: string,
   env: Record<string, string>
 ): CliResult {
-  const result = Bun.spawnSync([process.execPath, cliEntry, ...args], {
+  const result = Bun.spawnSync([...cliCommand(cliEntry), ...args], {
     env: subprocessEnvironment(home, env),
     stdout: "pipe",
     stderr: "pipe",
@@ -49,7 +50,7 @@ async function runCliAsync(
   home: string,
   env: Record<string, string>
 ): Promise<CliResult> {
-  const child = Bun.spawn([process.execPath, cliEntry, ...args], {
+  const child = Bun.spawn([...cliCommand(cliEntry), ...args], {
     env: subprocessEnvironment(home, env),
     stdout: "pipe",
     stderr: "pipe",
@@ -110,7 +111,7 @@ describe("installed update subprocess journey", () => {
     const launcher = join(appDir, "worktable-test-launcher.sh")
     writeFileSync(
       launcher,
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliEntry)} "$@"\n`,
+      `#!/bin/sh\nexec ${cliShellCommand(cliEntry)} "$@"\n`,
       { mode: 0o755 }
     )
     const baseEnvironment = {

@@ -13,6 +13,8 @@
     "./app-storage": "./src/app-storage.ts",
     "./mcp-surface": "./src/mcp/surface.ts",
     "./release-info": "./src/release-info.ts",
+    "./contents-protocol": "./src/contents-protocol.ts",
+    "./contents-worker": "./src/contents-worker.ts",
     "./preview": "./src/document-preview-browser.ts"
   },
   "scripts": {

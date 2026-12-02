@@ -269,9 +269,10 @@ assert.equal(json("paths.json").appDir, join(root, "app"))
 assert.equal(json("status-before.json").workspace, join(root, "workspace"))
 assert.equal(json("status-before.json").server.url, `http://127.0.0.1:${port}`)
 assert.equal(json("clients/cursor/mcp.json").mcpServers.worktable.url, endpoint)
-assert.deepEqual(json("clients/opencode/opencode.json").mcp.worktable, {
-  type: "remote", url: endpoint, enabled: true,
-})
+// OpenCode 2 reads servers under mcp.servers (opencodeEntry in client-config.ts).
+const opencode = json("clients/opencode/opencode.json").mcp.servers.worktable
+assert.equal(opencode.type, "remote")
+assert.equal(opencode.url, endpoint)
 const codex = Bun.TOML.parse(readFileSync(join(root, "clients/codex/config.toml"), "utf8"))
 assert.equal(codex.mcp_servers.worktable.url, endpoint)
 for (const id of ["cursor", "opencode", "codex"]) {

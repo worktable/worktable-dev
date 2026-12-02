@@ -1,3 +1,4 @@
+import { cliCommand } from "./cli-under-test.ts"
 import { afterAll, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -32,7 +33,7 @@ async function startWorktable(name: string, previews = true): Promise<string> {
   const base = join(root, name)
   const port = await freePort()
   const child = Bun.spawn(
-    [process.execPath, cliEntry, "launch", "--no-browser", "--port", String(port)],
+    [...cliCommand(cliEntry), "launch", "--no-browser", "--port", String(port)],
     {
       env: cliTestEnvironment(join(base, "home"), {
         WORKTABLE_APP_DIR: join(base, "app"),
@@ -99,7 +100,7 @@ function agentComputer(): Record<string, string> {
 }
 
 async function runCli(args: string[], env: Record<string, string>) {
-  const child = Bun.spawn([process.execPath, cliEntry, ...args], { env, stdout: "pipe", stderr: "pipe" })
+  const child = Bun.spawn([...cliCommand(cliEntry), ...args], { env, stdout: "pipe", stderr: "pipe" })
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -110,7 +111,7 @@ async function runCli(args: string[], env: Record<string, string>) {
 
 /** `worktable add`, approving each request it prints as the owner. */
 async function addAndApprove(origin: string, env: Record<string, string>) {
-  const child = Bun.spawn([process.execPath, cliEntry, "add", origin], { env, stdout: "pipe", stderr: "pipe" })
+  const child = Bun.spawn([...cliCommand(cliEntry), "add", origin], { env, stdout: "pipe", stderr: "pipe" })
   const stderr = new Response(child.stderr).text()
   const reader = child.stdout.getReader()
   let stdout = ""

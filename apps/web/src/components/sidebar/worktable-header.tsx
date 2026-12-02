@@ -222,9 +222,7 @@ export function WorktableHeader() {
                 if (event.pointerType === "mouse") prepare()
               }}
               onFocus={prepare}
-              // In Desktop the menu is only as wide as the name, so the rest
-              // of the title bar row still drags the window.
-              className={`flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent ${desktop ? "" : "flex-1"}`}
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent"
             />
           }
         >

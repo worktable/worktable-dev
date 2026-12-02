@@ -42,7 +42,9 @@ async function fileStoreWorks(path: string): Promise<boolean> {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     await fileKeyStore(path).get(ROUTED_PROGRAMS[0], PROBE_HANDLE)
-    accessSync(existsSync(path) ? path : dirname(path), constants.R_OK | constants.W_OK)
+    // Writes go to a new file renamed over the old one, so the folder must be writable, not the file.
+    accessSync(dirname(path), constants.W_OK | constants.X_OK)
+    if (existsSync(path)) accessSync(path, constants.R_OK)
     return true
   } catch {
     return false
@@ -71,11 +73,27 @@ function addCommand(worktable: RouterWorktable): string {
   return `worktable add ${origin}`
 }
 
+/** Another repair changed router.json while this one was reading keys. */
+class Superseded extends Error {}
+
 /**
  * Make the recorded key store work again, or say why it can't. Returns
  * without a word when it works and every key is there.
  */
 export async function repairKeyStore(options: KeyRepairOptions): Promise<void> {
+  // The probes take seconds, too long to hold router.json's lock. A repair
+  // that finds router.json changed under it starts again from what is there.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await repairOnce(options)
+    } catch (error) {
+      if (!(error instanceof Superseded)) throw error
+    }
+  }
+  throw new UsageError("Another repair is changing Worktable's keys. Run `worktable mcp repair` again when it's done.")
+}
+
+async function repairOnce(options: KeyRepairOptions): Promise<void> {
   const state = readRouterState()
   const recorded = state?.keys
   if (!state || !recorded || options.programs.length === 0) return
@@ -130,6 +148,9 @@ export async function repairKeyStore(options: KeyRepairOptions): Promise<void> {
   )
   if (kind !== recorded || lost.length > 0) {
     updateRouterState((current) => {
+      if (current.keys !== recorded || JSON.stringify(current.worktables) !== JSON.stringify(state.worktables)) {
+        throw new Superseded()
+      }
       current.keys = kind
       current.worktables = current.worktables.filter(
         (worktable) => !lost.some((gone) => gone.handle === worktable.handle)

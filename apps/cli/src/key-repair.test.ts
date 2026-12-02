@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { agentKeysPath, fileKeyStore, KEY_SERVICE, type SecretsBackend } from "./agent-keys.ts"
@@ -34,7 +34,7 @@ afterEach(() => {
 function fakeKeychain(entries: Record<string, string> = {}) {
   const store = new Map(Object.entries(entries).map(([name, value]) => [`${KEY_SERVICE}/${name}`, value]))
   const keychain = {
-    broken: false,
+    broken: false as boolean,
     store,
     async get({ service, name }) {
       if (keychain.broken) throw new Error("Cannot autolaunch D-Bus without X11 $DISPLAY")
@@ -144,5 +144,40 @@ it("changes nothing when the recorded store works and every key is there", async
   expect(readFileSync(routerStatePath())).toEqual(before)
   expect(keychain.store.size).toBe(2)
   expect(existsSync(agentKeysPath())).toBe(false)
+  expect(printed).toEqual([])
+})
+
+it("loses nothing when two repairs run at once", async () => {
+  listWorktables("keychain")
+  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })
+  const options = { programs: [...programs], secrets: keychain }
+  // The second reads router.json, then probes until the first has moved the keys.
+  let firstDone = () => {}
+  const done = new Promise<void>((resolve) => (firstDone = resolve))
+  const first = repairKeyStore({ ...options, keychainWorksFor: async () => false }).then(firstDone)
+  const second = repairKeyStore({
+    ...options,
+    keychainWorksFor: async () => {
+      await done
+      return false
+    },
+  })
+
+  await Promise.all([first, second])
+
+  expect(readRouterState()).toMatchObject({ keys: "file", default: ACME })
+  expect(readRouterState()!.worktables.map((worktable) => worktable.name)).toEqual(["Ana", "Acme"])
+  expect(await fileKeyStore(agentKeysPath()).get("codex", ACME)).toBe("wt_acme_codex")
+  expect(printed.filter((line) => line.includes("couldn't be read"))).toEqual([])
+})
+
+it("keeps a key file only its owner can read, since writes replace the file", async () => {
+  listWorktables("file")
+  await fileKeyStore(agentKeysPath()).set("codex", ACME, "wt_acme_codex")
+  chmodSync(agentKeysPath(), 0o400)
+
+  await repairKeyStore({ programs: ["codex"], keychainWorksFor: async () => true })
+
+  expect(readRouterState()).toMatchObject({ keys: "file", default: ACME })
   expect(printed).toEqual([])
 })

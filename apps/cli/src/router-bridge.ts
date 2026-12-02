@@ -1,15 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { Server } from "@modelcontextprotocol/sdk/server/index.js"
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
+import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
 import {
-  CallToolRequestSchema,
-  CallToolResultSchema,
-  ErrorCode,
-  ListToolsRequestSchema,
-  McpError,
-} from "@modelcontextprotocol/sdk/types.js"
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  ProtocolError,
+  Server,
+  type CallToolResult,
+  type ServerCapabilities,
+  type ServerContext,
+} from "@modelcontextprotocol/server"
+import { serveStdio } from "@modelcontextprotocol/server/stdio"
+import { z } from "zod"
 import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/bridge"
 import {
   createRouter,
@@ -39,6 +42,7 @@ import {
   type AgentKeyStore,
 } from "./agent-keys.ts"
 import { readRouterState, routerStatePath, type RouterState, type RouterWorktable } from "./router-state.ts"
+import { createPendingTasks, UnknownTaskError } from "./pending-tasks.ts"
 import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./worktables.ts"
 
 // `worktable mcp --client <program>`: one stdio entry per program that reaches
@@ -49,6 +53,11 @@ import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./work
 // call needs it. Each program has its own key for each Worktable, so the agent
 // is its own member everywhere. This computer's Worktable is reached through
 // its running server or, with the app closed, served in this process.
+//
+// It speaks both the initialize-based revisions and 2026-07-28. On 2026-07-28
+// Claude Code runs MCP tasks, so its pending waits become tasks it follows in
+// the background (pending-tasks.ts). Codex declares no tasks, so its waits
+// stay held calls.
 
 /** Where this computer's Worktable answers right now. */
 export interface ThisComputer {
@@ -65,6 +74,11 @@ export interface RouterBridgeOptions {
   /** Null when this computer has no Worktable set up. */
   thisComputer: () => Promise<ThisComputer | null>
 }
+
+const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+/** Programs whose pending waits become MCP tasks when they declare the extension. */
+const TASK_PROGRAMS: ReadonlySet<RoutedProgram> = new Set(["claude-code"])
+const TaskParams = z.object({ taskId: z.string().min(1) })
 
 const SEVERAL_WORKTABLES_LINE =
   "You can reach several Worktables. Don't move content between them unless the person asks."
@@ -386,7 +400,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       if (JSON.stringify(cachedList(program, handle)) !== JSON.stringify(list)) writeCachedList(program, list)
       if (JSON.stringify(listed) !== JSON.stringify(tools)) {
         tools = listed
-        await server.sendToolListChanged().catch(() => undefined)
+        await current?.sendToolListChanged().catch(() => undefined)
       }
     } catch (error) {
       log(`Couldn't read the tool list: ${(error as Error).message}`)
@@ -512,48 +526,110 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     .filter(Boolean)
     .join("\n\n")
 
-  const server = new Server(
-    { name: "worktable", version: options.version },
-    { capabilities: { tools: { listChanged: true } }, ...(instructions ? { instructions } : {}) }
-  )
-  server.oninitialized = () => {
-    const info = server.getClientVersion()
-    if (info) clientInfo = { name: info.name, version: info.version }
-    log(`${info?.name ?? "A program"} ${info?.version ?? ""} connected as ${PROGRAM_LABELS[program]}.`.replace("  ", " "))
-    const mismatch = programMismatch(program, info?.name)
+  /** The program's name from initialize, or from a 2026-07-28 request's own envelope. */
+  function noteClient(info: { name?: unknown; version?: unknown } | undefined): void {
+    if (clientInfo) return
+    const name = typeof info?.name === "string" ? info.name : undefined
+    const version = typeof info?.version === "string" ? info.version : ""
+    if (name) clientInfo = { name, version }
+    log(`${name ?? "A program"} ${version} connected as ${PROGRAM_LABELS[program]}.`.replace("  ", " "))
+    const mismatch = programMismatch(program, name)
     if (mismatch && !refusal) {
       refusal = mismatch
       log(mismatch)
     }
+    // Logged once, whatever the program said.
+    clientInfo ??= { name: `worktable-${program}`, version: options.version }
   }
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: router.listTools(trustedReadOnly(tools)) }))
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+
+  function envelope(ctx: ServerContext): Record<string, unknown> | undefined {
+    return ctx.mcpReq.envelope as Record<string, unknown> | undefined
+  }
+
+  async function answer(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
     if (refusal) return textResult(refusal)
     try {
-      return await router.callTool(request.params.name, request.params.arguments ?? {}, extra.signal)
+      return await router.callTool(name, args, signal)
     } catch (error) {
       if (error instanceof AgentKeysUnavailableError) return textResult(KEYS_UNREADABLE_MESSAGE)
-      if (extra.signal.aborted) throw error
+      if (signal.aborted) throw error
       return textResult((error as Error).message)
     }
-  })
+  }
+
+  const tasks = createPendingTasks((args, signal) => answer("worktable_pending", args, signal))
+
+  /** The instance serving the program now: a 2026-07-28 probe can be dropped for an initialize. */
+  let current: Server | undefined
+  const served = serveStdio(
+    ({ era }) => {
+      const offersTasks = era === "modern" && TASK_PROGRAMS.has(program)
+      const server = new Server(
+        { name: "worktable", version: options.version },
+        {
+          capabilities: {
+            tools: { listChanged: true },
+            ...(offersTasks ? { extensions: { [TASKS_EXTENSION]: {} } } : {}),
+          } as ServerCapabilities,
+          ...(instructions ? { instructions } : {}),
+        }
+      )
+      if (era === "legacy") server.oninitialized = () => noteClient(server.getClientVersion())
+      server.setRequestHandler("tools/list", (_request, ctx) => {
+        if (era === "modern") noteClient(envelope(ctx)?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined)
+        return { tools: router.listTools(trustedReadOnly(tools)) as never }
+      })
+      server.setRequestHandler("tools/call", async (request, ctx) => {
+        if (era === "modern") noteClient(envelope(ctx)?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined)
+        const args = request.params.arguments ?? {}
+        const runsTasks = Boolean(
+          (envelope(ctx)?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined)
+            ?.extensions?.[TASKS_EXTENSION]
+        )
+        if (offersTasks && runsTasks && !refusal && request.params.name === "worktable_pending" && args["wait"] === true)
+          return tasks.start(args) as never
+        return (await answer(request.params.name, args, ctx.mcpReq.signal)) as CallToolResult
+      })
+      if (offersTasks) {
+        server.setRequestHandler("tasks/get", { params: TaskParams }, (params) => {
+          try {
+            return tasks.get(params.taskId) as never
+          } catch (error) {
+            if (error instanceof UnknownTaskError) throw new ProtocolError(-32602, error.message)
+            throw error
+          }
+        })
+        server.setRequestHandler("tasks/cancel", { params: TaskParams }, (params) => {
+          tasks.cancel(params.taskId)
+          return {}
+        })
+        // Nothing to update: a wait asks the program nothing.
+        server.setRequestHandler("tasks/update", { params: TaskParams }, () => ({}))
+      }
+      current = server
+      return server
+    },
+    { onerror: (error) => log(error.message) }
+  )
 
   let closing = false
   const closed = new Promise<void>((resolve) => {
     const close = () => {
       if (closing) return
       closing = true
+      tasks.close()
       const all = [...connections.values()].map((connection) =>
         connection.then((upstream) => upstream.client.close()).catch(() => undefined)
       )
-      void Promise.race([Promise.all(all), new Promise((done) => setTimeout(done, 1_000))]).then(() => resolve())
+      void Promise.race([Promise.all(all), new Promise((done) => setTimeout(done, 1_000))])
+        .then(() => served.close())
+        .then(() => resolve(), () => resolve())
     }
     process.stdin.once("end", close)
+    process.stdin.once("close", close)
     process.once("SIGINT", close)
     process.once("SIGTERM", close)
-    server.onclose = close
   })
-  await server.connect(new StdioServerTransport())
   void logParent()
   await closed
 }

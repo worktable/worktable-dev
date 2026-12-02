@@ -1,0 +1,117 @@
+import type { ToolResult } from "@worktable/mcp-router"
+
+// A pending wait as an MCP task, for a program that runs tasks (Claude Code on
+// 2026-07-28). The wait answers at once with a task, and the program asks for
+// it with tasks/get until it completes, while it carries on or sits idle. The
+// bridge keeps waiting through the router meanwhile: each round is one held
+// wait on every Worktable, which returns when any of them has items, or empty
+// after the server's 25 s limit, when the next round starts from where the
+// last one got to. Positions move only as the router hands items out, so a
+// result the program never collects comes back on its next wait from the
+// same `since`.
+
+/** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
+export const TASK_POLL_MS = 2_000
+/** A task the program stopped asking about is dropped after this long. */
+const ABANDONED_MS = 60_000
+/** How long a finished task is kept for a program that asks again. */
+const FINISHED_KEPT_MS = 5 * 60_000
+/** Waits held at once; a new one beyond this stops the oldest. */
+const MAX_WAITING = 8
+/** A round that comes back empty sooner than this waits before the next, so a Worktable that doesn't hold waits isn't asked in a loop. */
+const MIN_ROUND_MS = 1_000
+
+/** One round of the wait: the router's own worktable_pending call. Never throws for a Worktable's answer. */
+export type PendingRound = (args: Record<string, unknown>, signal: AbortSignal) => Promise<ToolResult>
+
+export class UnknownTaskError extends Error {
+  constructor() {
+    super("Unknown task")
+  }
+}
+
+interface Task {
+  createdAt: string
+  updatedAt: string
+  askedAt: number
+  controller: AbortController
+  result?: ToolResult
+}
+
+export function createPendingTasks(round: PendingRound) {
+  const tasks = new Map<string, Task>()
+  let next = 0
+
+  function status(taskId: string, task: Task) {
+    return {
+      taskId,
+      createdAt: task.createdAt,
+      lastUpdatedAt: task.updatedAt,
+      ttlMs: null,
+      pollIntervalMs: TASK_POLL_MS,
+    }
+  }
+
+  function forget(taskId: string): void {
+    const task = tasks.get(taskId)
+    if (!task) return
+    task.controller.abort()
+    tasks.delete(taskId)
+  }
+
+  async function wait(taskId: string, task: Task, args: Record<string, unknown>): Promise<void> {
+    const { signal } = task.controller
+    let since = args["since"]
+    for (;;) {
+      const started = Date.now()
+      const result = await round(since === undefined ? args : { ...args, since }, signal)
+      if (signal.aborted) return
+      const data = result.structuredContent
+      const count = data?.["count"]
+      if (result.isError || typeof count !== "number" || count > 0) {
+        task.result = result
+        task.updatedAt = new Date().toISOString()
+        setTimeout(() => forget(taskId), FINISHED_KEPT_MS).unref()
+        return
+      }
+      if (Date.now() - task.askedAt > ABANDONED_MS) return forget(taskId)
+      if (typeof data?.["revision"] === "number") since = data["revision"]
+      const left = MIN_ROUND_MS - (Date.now() - started)
+      if (left > 0) await new Promise((resolve) => setTimeout(resolve, left))
+      if (signal.aborted) return
+    }
+  }
+
+  return {
+    /** Start a wait; the answer the program gets in place of the tool's result. */
+    start(args: Record<string, unknown>) {
+      const waiting = [...tasks].filter(([, task]) => !task.result)
+      if (waiting.length >= MAX_WAITING) forget(waiting[0]![0])
+      const at = new Date().toISOString()
+      const taskId = `wait-${Date.now().toString(36)}-${(next++).toString(36)}`
+      const task: Task = { createdAt: at, updatedAt: at, askedAt: Date.now(), controller: new AbortController() }
+      tasks.set(taskId, task)
+      void wait(taskId, task, args).catch(() => forget(taskId))
+      return { resultType: "task" as const, status: "working" as const, ...status(taskId, task) }
+    },
+
+    /** tasks/get: still working, or completed with the wait's result. */
+    get(taskId: string) {
+      const task = tasks.get(taskId)
+      if (!task) throw new UnknownTaskError()
+      task.askedAt = Date.now()
+      return task.result
+        ? { status: "completed" as const, ...status(taskId, task), result: task.result }
+        : { status: "working" as const, ...status(taskId, task) }
+    },
+
+    /** tasks/cancel: stop waiting. A finished one is dropped; its items come back on a wait from the same `since`. */
+    cancel(taskId: string): void {
+      forget(taskId)
+    },
+
+    close(): void {
+      for (const taskId of [...tasks.keys()]) forget(taskId)
+    },
+  }
+}

@@ -20,6 +20,8 @@ import { isCloudHost, readIdentity, type RoutedProgram } from "./worktables.ts"
 const CODEX_PASSED_ENV = ["HOME", "LANG", "LOGNAME", "PATH", "SHELL", "USER"]
 /** A Linux desktop keychain is reached over the session bus, which Codex passes only when asked. */
 const LINUX_KEYCHAIN_ENV = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]
+/** Agent previews turned on for a shell rather than in Settings reach the bridge too. */
+const PREVIEW_OVERRIDE_ENV = "WORKTABLE_MCP_PREVIEW"
 
 /**
  * How to run this CLI again. An installed CLI's launcher keeps its path when
@@ -44,7 +46,9 @@ export function bridgeTarget(program: RoutedProgram): StdioTarget {
     command: command!,
     args: [...prefix, "mcp", "--client", program],
     ...(env ? { env } : {}),
-    ...(program === "codex" && process.platform === "linux" ? { envVars: LINUX_KEYCHAIN_ENV } : {}),
+    ...(program === "codex"
+      ? { envVars: [...(process.platform === "linux" ? LINUX_KEYCHAIN_ENV : []), PREVIEW_OVERRIDE_ENV] }
+      : {}),
   }
 }
 

@@ -166,7 +166,10 @@ it("folds each program's Worktable entries into one, keeping every key and the p
   expect(codex["worktable"]).toEqual({
     command: "/opt/worktable/bin/worktable",
     args: ["mcp", "--client", "codex"],
-    ...(process.platform === "linux" ? { env_vars: ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] } : {}),
+    env_vars: [
+      ...(process.platform === "linux" ? ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] : []),
+      "WORKTABLE_MCP_PREVIEW",
+    ],
   })
   expect(readFileSync(computer.codexPath, "utf8")).toContain('model = "gpt-5"')
   const claude = claudeServers(computer.claudePath)

@@ -629,8 +629,9 @@ async function rollbackManagedClientTransaction(
       )
     }
   }
+  // A key the key store still holds may be the new one, so it stays valid.
+  if (errors.length === 0) errors.push(...(await undoKeys()))
   if (errors.length === 0) {
-    errors.push(...(await undoKeys()))
     for (const candidateTokenId of candidateTokenIds) {
       if (!(await revokeToken(candidateTokenId))) {
         errors.push(

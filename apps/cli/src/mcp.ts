@@ -783,8 +783,10 @@ function keepHandlesToOneAddress(plans: FoldPlan[]): void {
   for (const plan of plans) {
     plan.folded = plan.folded.filter((worktable) => {
       if (worktable.kind !== "self-hosted" || !worktable.address) return true
+      // The address router.json lists decides; otherwise any two claims conflict.
+      const listed = state?.worktables.some((known) => known.handle === worktable.handle)
       const others = (claims.get(worktable.handle) ?? []).filter((address) => !sameAddress(address, worktable.address!))
-      const elsewhere = handleElsewhere(state, worktable.handle, worktable.address) ?? others[0]
+      const elsewhere = listed ? handleElsewhere(state, worktable.handle, worktable.address) : others[0]
       if (!elsewhere) return true
       plan.left.push({ entry: worktable.entry, reason: `it answers as @${worktable.handle}, which ${elsewhere} also does` })
       return false
@@ -817,8 +819,10 @@ export async function worktablesKeptOnRemove(clientId: ConnectorInstallableMcpCl
     if (!state?.keys) return []
     return await storedWorktables(clientId, openAgentKeyStore(), state)
   } catch (error) {
-    console.log(`${MCP_CLIENTS[clientId].label}: your other Worktables couldn't be kept: ${(error as Error).message}`)
-    return []
+    // Removing the bridge without them would disconnect the others too.
+    throw new UsageError(
+      `${MCP_CLIENTS[clientId].label} wasn't changed: Worktable couldn't read the keys for your other Worktables (${(error as Error).message}).`
+    )
   }
 }
 
@@ -894,8 +898,13 @@ function recordFolds(routing: Routing): void {
       }
     }
     if (!state.worktables.some((listed) => listed.handle === state.default)) {
-      // The Worktable that had the `worktable` entry stays the one agents reach first.
-      state.default = folded.find((worktable) => worktable.entry === DEFAULT_ENTRY)?.handle ?? routing.here.handle
+      // The Worktable that had the `worktable` entry stays the one agents
+      // reach first, when every program had the same one there. The Default
+      // is shared, so otherwise it is this computer's.
+      const first = [...routing.folds.values()].map(
+        (plan) => plan.folded.find((worktable) => worktable.entry === DEFAULT_ENTRY)?.handle
+      )
+      state.default = first.every((handle) => handle && handle === first[0]) ? first[0]! : routing.here.handle
     }
   })
 }
@@ -1144,10 +1153,26 @@ export function removeClient(
     adoptTurnedOff(config)
     // What an earlier version kept in this config, if it couldn't move.
     const kept = config.mcp.clients[clientId]?.turnedOff ?? []
-    result = adapters[clientId].remove(config, ownEntry(config, clientId))
-    for (const worktable of keep) {
+    const entry = ownEntry(config, clientId)
+    const label = MCP_CLIENTS[clientId].label
+    // Removing the bridge and writing the others' entries is one change: if
+    // any of them can't be written, the bridge is put back.
+    const snapshot = keep.length > 0 ? preflightClient(clientId, { replace: true, entry }) : undefined
+    if (snapshot && (!snapshot.ok || !snapshot.snapshot)) {
+      throw new UsageError(`${label} wasn't changed: ${snapshot.message ?? "its config couldn't be checked"}`)
+    }
+    result = adapters[clientId].remove(config, entry)
+    const failed = keep.flatMap((worktable) => {
       const installed = installClient(clientId, { endpoint: worktable.address, token: worktable.key, name: worktable.name })
-      if (!installed.ok) console.log(`${result.label}: couldn't keep ${worktable.name}: ${installed.message ?? "configuration failed"}`)
+      return installed.ok ? [] : [`${worktable.name}: ${installed.message ?? "configuration failed"}`]
+    })
+    if (failed.length > 0) {
+      const restored = captureClientConfigMutation(snapshot!.snapshot!).ok && restoreClientConfig(snapshot!.snapshot!).ok
+      throw new UsageError(
+        restored
+          ? `${label} wasn't removed, so it still reaches your other Worktables: ${failed.join("; ")}`
+          : `${label} was removed, but its other Worktables couldn't all be connected again: ${failed.join("; ")}. Run \`worktable mcp setup\`.`
+      )
     }
     // The account's Worktable stays off while the agent has another
     // Worktable, from this install or another, and comes back on with the
@@ -1233,7 +1258,7 @@ export async function migrateOlderSetups(): Promise<void> {
       const setUp = Boolean(older) || (record?.desired && (record.state === "configured" || record.state === "drift"))
       // Codex and Claude Code reach every Worktable through one entry with
       // previews on, and through one entry per Worktable with them off.
-      if (mintKeys && setUp && isRouted(clientId)) {
+      if (mintKeys && setUp && isRouted(clientId) && currentWorktable()) {
         if (previewsOn ? foldWanted(clientId, config.mcp.endpoint) : hasBridgeEntry(clientId)) {
           await giveClientsOwnKeys(config, [clientId], [older?.entry ?? ownEntry(config, clientId)], [], { keepKeys: true })
           console.log(

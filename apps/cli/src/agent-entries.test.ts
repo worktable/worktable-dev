@@ -225,14 +225,19 @@ it("puts every program, key and token back when one program fails mid-fold", asy
   const routerBefore = readFileSync(join(computer.root, "app", "router.json"))
   process.env["FAKE_CLAUDE_FAIL_ADD"] = "1"
 
-  await expect(setupManagedClients(["codex", "claude-code"], true)).rejects.toThrow(/No agents were changed/)
+  // Claude Code's add fails after Codex was already rewritten.
+  await expect(setupManagedClients(["codex", "claude-code"], true)).rejects.toThrow(
+    /No agents were changed: Claude Code: could not add/
+  )
 
   expect(readFileSync(computer.codexPath)).toEqual(codexBefore)
   expect(readFileSync(computer.claudePath)).toEqual(claudeBefore)
   expect(readFileSync(join(computer.root, "app", "router.json"))).toEqual(routerBefore)
   expect(keysIn(computer.root)).toEqual({})
   // The keys setup minted for the fold are revoked.
-  expect((await listTokens()).filter((token) => !token.revokedAt)).toEqual([])
+  const tokens = await listTokens()
+  expect(tokens.map((token) => token.agent).sort()).toEqual(["managed:claude-code", "managed:codex"])
+  expect(tokens.filter((token) => !token.revokedAt)).toEqual([])
 })
 
 it("leaves an entry as it is, name and key, when it claims a Worktable listed at another address", async () => {
@@ -260,6 +265,8 @@ it("leaves an entry as it is, name and key, when it claims a Worktable listed at
   await setupManagedClients(["codex"], true)
 
   // The other address keeps its entry and its key; the bridge takes this computer's name.
+  // Claude Code's entry at Acme's listed address still folds.
+  expect(keysIn(computer.root)[`claude-code@${ACME.handle}`]).toBe("wt_acme_claude")
   const codex = codexServers(computer.codexPath)
   expect(codex["worktable"]).toEqual({ url: impostorUrl, http_headers: { Authorization: "Bearer wt_other_codex" } })
   expect(codex["worktable-ana"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
@@ -278,4 +285,11 @@ it("keeps the other Worktables when this one is removed from a program", async (
   expect(codex["worktable"]).toEqual({ url: computer.acmeUrl, http_headers: { Authorization: "Bearer wt_acme_codex" } })
   // Codex still has a Worktable, so the account's stays off.
   expect(readFileSync(computer.codexPath, "utf8")).toContain("enabled = false")
+
+  // When Acme's own entry can't be written, Claude Code keeps its bridge.
+  const claudeBefore = readFileSync(computer.claudePath)
+  process.env["FAKE_CLAUDE_FAIL_ADD"] = "1"
+  const keep = await worktablesKeptOnRemove("claude-code")
+  expect(() => removeClient("claude-code", keep)).toThrow(/wasn't removed/)
+  expect(readFileSync(computer.claudePath)).toEqual(claudeBefore)
 })

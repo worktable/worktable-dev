@@ -20,11 +20,13 @@
     "@clack/prompts": "^1.5.1",
     "@commander-js/extra-typings": "^15.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "@worktable/mcp-connect": "workspace:*",
     "@worktable/mcp-router": "workspace:*",
     "@worktable/server": "workspace:*",
     "@worktable/types": "workspace:*",
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@worktable/config-typescript": "workspace:*",

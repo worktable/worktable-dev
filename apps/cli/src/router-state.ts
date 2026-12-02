@@ -32,6 +32,30 @@ export class RouterStateError extends Error {
   }
 }
 
+/** Whether two MCP addresses are the same, ignoring a trailing slash. */
+export function sameAddress(left: string, right: string): boolean {
+  const normal = (value: string) => {
+    try {
+      return new URL(value).href.replace(/\/+$/, "")
+    } catch {
+      return value.replace(/\/+$/, "")
+    }
+  }
+  return normal(left) === normal(right)
+}
+
+/**
+ * Where this computer already reaches the Worktable with this handle, when
+ * that is somewhere other than `address`. A Worktable names its own handle,
+ * so a key kept for a handle must only ever go to the one address it came from.
+ */
+export function handleElsewhere(state: RouterState | null, handle: string, address: string): string | null {
+  const listed = state?.worktables.find((worktable) => worktable.handle === handle)
+  if (!listed) return null
+  if (listed.kind === "this-computer") return "this computer"
+  return listed.address && !sameAddress(listed.address, address) ? listed.address : null
+}
+
 export function routerStatePath(): string {
   return join(getAppDir(), "router.json")
 }

@@ -47,6 +47,8 @@ import {
   agentsGetOwnKeys,
   connectedAgentsHoldKeys,
   removeClient,
+  type StoredWorktable,
+  worktablesKeptOnRemove,
   repairClients,
   setupClients,
   setupManagedClients,
@@ -4181,7 +4183,7 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       const explicitSelection = !yes || Boolean(selectedFromFlag)
       if (explicitSelection) {
         for (const clientId of clientsToDeselect(config, selectedClients)) {
-          removeClient(clientId)
+          removeClient(clientId, await worktablesKeptOnRemove(clientId))
         }
       }
       if (selectedClients.length > 0) {
@@ -4594,8 +4596,9 @@ function mcpStatus(opts: { json?: boolean }): void {
   printWorktablesStatus()
 }
 
-function mcpRemove(clientId: string): void {
-  const result = removeClient(assertConnectorInstallableClient(clientId))
+async function mcpRemove(clientId: string): Promise<void> {
+  const id = assertConnectorInstallableClient(clientId)
+  const result = removeClient(id, await worktablesKeptOnRemove(id))
   console.log(`${result.label}: removed`)
 }
 
@@ -5371,6 +5374,11 @@ async function commandUninstall(opts: {
       }
     }
 
+    // Each agent's other Worktables keep their own entries; their keys are
+    // read now, before the app folder that may hold them goes.
+    const keptOnRemove = new Map<ConnectorInstallableMcpClientId, StoredWorktable[]>()
+    for (const id of configuredClients) keptOnRemove.set(id, await worktablesKeptOnRemove(id))
+
     // Validate and recover every skill projection before the first destructive
     // uninstall step, then retain the shared lifecycle lock through all cleanup.
     const uninstallCompleted = withPreparedSkillProjectionsDuringUninstall(
@@ -5386,7 +5394,7 @@ async function commandUninstall(opts: {
         //    rest of teardown.
         for (const id of configuredClients) {
           try {
-            removeClient(id)
+            removeClient(id, keptOnRemove.get(id))
           } catch {
             // ignore — leave a stale agent entry rather than halt the uninstall.
           }
@@ -6000,7 +6008,9 @@ export function buildProgram(): Command {
     .command("remove")
     .description("Disconnect an agent")
     .argument("<client>", "client id")
-    .action((client) => mcpRemove(client))
+    .action(async (client) => {
+      await mcpRemove(client)
+    })
   mcp
     .command("clients")
     .description("List supported agent clients")
@@ -6075,6 +6085,13 @@ export function buildProgram(): Command {
     .description("Reach every Worktable this computer's agents are in, over stdio")
     .option("--client <id>", "the program this entry is for: codex or claude-code")
     .action((opts) => runRoutingBridge(opts.client))
+  mcp
+    .command("keys-probe", { hidden: true })
+    .description("Exit 0 when the keychain works in this environment")
+    .action(async () => {
+      const { probeKeychain } = await import("./agent-keys.ts")
+      process.exit((await probeKeychain()) ? 0 : 1)
+    })
   mcp
     .command("stdio", { hidden: true })
     .description("Run the MCP server over stdio (for agent hosts)")

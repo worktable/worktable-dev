@@ -217,7 +217,11 @@ it("routes Codex's calls across its Worktables", async () => {
   expect(text(searched)).toContain("can't be reached right now")
 
   // Copied into another program, the entry lists tools and refuses every call.
+  // It starts from files alone: with Acme down, it still opens with what Acme
+  // last told Codex.
   const cursor = await bridge(env, "cursor")
+  expect(cursor.getInstructions()).toContain('You are connected to the Worktable "Acme".')
+  expect(cursor.getInstructions()).toContain("You can reach several Worktables.")
   expect((await cursor.listTools()).tools.length).toBe(listed.tools.length)
   const copied = (await cursor.callTool({ name: "worktable_state", arguments: {} })) as Result
   expect(copied.isError).toBe(true)

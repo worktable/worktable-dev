@@ -30,6 +30,7 @@ import {
 import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { withFileLock } from "./file-lock.ts"
 import bundledTools from "../../../mcp-tools.preview.json" with { type: "json" }
 import {
   AgentKeysUnavailableError,
@@ -107,37 +108,54 @@ export function programMismatch(program: RoutedProgram, clientName: string | und
 // The tool list: the Default's last list, or the one this CLI ships with
 // ---------------------------------------------------------------------------
 
-interface ToolCache {
-  version: 1
+/**
+ * What the Default last gave one program: its tools and its instructions,
+ * which carry that agent's own skills. Kept per program and used only while
+ * that Worktable is still the Default. Servers don't say when their tools
+ * change, so each start reads the list again on the Default's first call.
+ */
+interface CachedList {
   handle: string
-  serverVersion: string
   instructions?: string
   tools: Tool[]
+}
+
+interface ToolCache {
+  version: 1
+  programs: Partial<Record<RoutedProgram, CachedList>>
 }
 
 export function toolCachePath(): string {
   return join(getAppDir(), "router-tools.json")
 }
 
-function readToolCache(): ToolCache | null {
+function readToolCache(): ToolCache {
   try {
     const parsed = JSON.parse(readFileSync(toolCachePath(), "utf8")) as Partial<ToolCache>
-    if (parsed.version !== 1 || !Array.isArray(parsed.tools) || typeof parsed.handle !== "string") return null
-    if (typeof parsed.serverVersion !== "string") return null
-    return parsed as ToolCache
+    if (parsed.version === 1 && parsed.programs && typeof parsed.programs === "object") return parsed as ToolCache
   } catch {
-    return null
+    // None yet, or unreadable: it is only a cache.
   }
+  return { version: 1, programs: {} }
 }
 
-function writeToolCache(cache: ToolCache): void {
+function cachedList(program: RoutedProgram, handle: string | undefined): CachedList | undefined {
+  const entry = readToolCache().programs[program]
+  return entry && entry.handle === handle && Array.isArray(entry.tools) ? entry : undefined
+}
+
+function writeCachedList(program: RoutedProgram, list: CachedList): void {
   const path = toolCachePath()
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const tmp = `${path}.tmp.${process.pid}`
-    writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, path)
+    withFileLock(path, () => {
+      const cache = readToolCache()
+      cache.programs[program] = list
+      const tmp = `${path}.tmp.${process.pid}`
+      writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, path)
+    })
   } catch (error) {
     log(`Couldn't keep the tool list: ${(error as Error).message}`)
   }
@@ -161,7 +179,6 @@ interface Upstream {
   client: Client
   origin: string
   fetch: FetchLike
-  serverVersion: string | undefined
   instructions: string | undefined
   inProcess: boolean
 }
@@ -212,9 +229,6 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   let refusal: string | null = options.previewsOn ? null : PREVIEWS_OFF_MESSAGE
   let clientInfo: { name: string; version: string } | undefined
 
-  const cached = options.previewsOn ? readToolCache() : null
-  let tools: Tool[] = cached?.tools ?? shippedTools()
-
   // router.json, read again only when it changes.
   let routerFile: { stamp: string; state: RouterState | null } | undefined
   function routerState(): RouterState | null {
@@ -228,6 +242,20 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     if (routerFile?.stamp !== stamp) routerFile = { stamp, state: readRouterState() }
     return routerFile.state
   }
+
+  function safeState(): RouterState | null {
+    try {
+      return routerState()
+    } catch {
+      return null
+    }
+  }
+
+  const startState = options.previewsOn ? safeState() : null
+  const startDefault =
+    startState?.default ?? (startState?.worktables.length === 1 ? startState.worktables[0]!.handle : undefined)
+  const cached = cachedList(program, startDefault)
+  let tools: Tool[] = cached?.tools ?? shippedTools()
 
   let store: AgentKeyStore | undefined
   const keys = new Map<string, string | null>()
@@ -289,7 +317,6 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       client,
       origin: endpoint.origin,
       fetch: fetchWithKey,
-      serverVersion: client.getServerVersion()?.version,
       instructions: client.getInstructions(),
       inProcess,
     }
@@ -327,8 +354,6 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   /** Keep the Default's tool list, and tell the program when it changed. */
   async function refreshTools(handle: string, upstream: Upstream): Promise<void> {
-    const current = readToolCache()
-    if (current?.handle === handle && current.serverVersion === upstream.serverVersion) return
     try {
       const listed: Tool[] = []
       let cursor: string | undefined
@@ -337,13 +362,12 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         listed.push(...(page.tools as Tool[]))
         cursor = page.nextCursor
       } while (cursor)
-      writeToolCache({
-        version: 1,
+      const list: CachedList = {
         handle,
-        serverVersion: upstream.serverVersion ?? "",
         ...(upstream.instructions ? { instructions: upstream.instructions } : {}),
         tools: listed,
-      })
+      }
+      if (JSON.stringify(cachedList(program, handle)) !== JSON.stringify(list)) writeCachedList(program, list)
       if (JSON.stringify(listed) !== JSON.stringify(tools)) {
         tools = listed
         await server.sendToolListChanged().catch(() => undefined)
@@ -467,18 +491,10 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   }
 
   const router = createRouter(host)
-  const worktableCount = options.previewsOn ? (safeState()?.worktables.length ?? 0) : 0
+  const worktableCount = startState?.worktables.length ?? 0
   const instructions = [cached?.instructions, worktableCount > 1 ? SEVERAL_WORKTABLES_LINE : undefined]
     .filter(Boolean)
     .join("\n\n")
-
-  function safeState(): RouterState | null {
-    try {
-      return routerState()
-    } catch {
-      return null
-    }
-  }
 
   const server = new Server(
     { name: "worktable", version: options.version },

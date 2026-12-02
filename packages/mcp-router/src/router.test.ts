@@ -158,8 +158,8 @@ function setup(options: { searchBudgetMs?: number } = {}) {
     { name: "worktable_docs_read", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
     { name: "worktable_docs_write", inputSchema: { type: "object" } },
   ])
-  const call = (name: string, args: Record<string, unknown> = {}) =>
-    router.callTool(name, args, new AbortController().signal)
+  const call = (name: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) =>
+    router.callTool(name, args, signal)
   return { ...worktables, call, claims: () => mostClaimsAtOnce, locates }
 }
 
@@ -266,6 +266,37 @@ describe("a router across three Worktables", () => {
     const next = data(await call("worktable_pending", { wait: true, since: first["revision"] }))
     const seen = [first, next].flatMap((answer) => (answer["items"] as Array<{ itemId: string }> | undefined) ?? [])
     expect(seen.map((item) => item.itemId).sort()).toEqual(["comment-acme", "comment-northwind"])
+  })
+
+  it("keeps what a wait the agent gave up on found, for its next wait", async () => {
+    const { acme, call } = setup()
+    // Each answer arrives 100 ms after Acme marked its items shown.
+    acme.answerDelay = 100
+    const items = (answer: ToolResult) => ((data(answer)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
+    // Codex waits without since, and gives up on a held call when its own limit comes.
+    async function giveUpOnWait(itemId: string) {
+      const gaveUp = new AbortController()
+      const waiting = call("worktable_pending", { wait: true }, gaveUp.signal)
+      // The router's first read takes 100 ms; then it waits, and the item is marked when it comes.
+      setTimeout(() => acme.add(itemId), 150)
+      setTimeout(() => gaveUp.abort(new Error("cancelled")), 200)
+      await expect(waiting).rejects.toThrow("cancelled")
+    }
+
+    // The next wait comes after the late answer did.
+    await giveUpOnWait("comment-1")
+    await Bun.sleep(150)
+    const next = await call("worktable_pending", { wait: true })
+    expect(items(next)).toEqual(["comment-1"])
+
+    // The next wait is already waiting when it comes.
+    await giveUpOnWait("comment-2")
+    const started = Date.now()
+    expect(items(await call("worktable_pending", { wait: true }))).toEqual(["comment-2"])
+    expect(Date.now() - started).toBeLessThan(250)
+
+    // Each was handed over once.
+    expect(items(await call("worktable_pending", { wait: true }))).toEqual([])
   })
 
   it("asks which Worktable when two returned the same result id", async () => {

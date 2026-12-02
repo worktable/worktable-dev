@@ -73,7 +73,9 @@ async function pick(page: Page, app: string) {
 
 /** Back to the apps from an app's steps. */
 async function back(page: Page) {
-  await addAgent(page).getByRole("button", { name: "Back", exact: true }).click()
+  await addAgent(page)
+    .getByRole("button", { name: "Back", exact: true })
+    .click()
 }
 
 /** The list of agents beside the open one. */
@@ -307,9 +309,9 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   const originalUrl = page.url()
   const settings = page.getByRole("dialog", { name: "Settings" })
   await expect(agentRow(page, "Claude")).toBeVisible()
-  await expect(
-    settings.getByRole("button", { name: "New token" })
-  ).toHaveCount(0)
+  await expect(settings.getByRole("button", { name: "New token" })).toHaveCount(
+    0
+  )
 
   // Every app shows at once, by kind, the most used first.
   await openAdd(page)
@@ -344,7 +346,9 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   for (const [index, name] of order.entries())
     await expect(tiles.nth(index)).toHaveAccessibleName(name)
   // Search narrows them.
-  await addAgent(page).getByRole("searchbox", { name: "Search apps" }).fill("gem")
+  await addAgent(page)
+    .getByRole("searchbox", { name: "Search apps" })
+    .fill("gem")
   await expect(tiles).toHaveCount(2)
   await addAgent(page).getByRole("searchbox", { name: "Search apps" }).fill("")
 
@@ -891,17 +895,20 @@ test("an agent that connects opens in the list, keeps its logo, and is renamed a
       created = await again.json()
       // Steps left open in another section stop checking until Agents is back.
       const nav = settings.getByRole("navigation", { name: "Settings" })
-      const checks: string[] = []
-      const count = (request: { url(): string }) => {
-        if (new URL(request.url()).pathname.startsWith("/api/pairing/"))
-          checks.push(request.url())
-      }
+      const check = (request: { url(): string }) =>
+        new URL(request.url()).pathname === `/api/pairing/${created.id}`
+      await page.waitForRequest(check)
       await nav.getByRole("button", { name: "General", exact: true }).click()
-      page.on("request", count)
-      await page.waitForTimeout(4_500)
-      page.off("request", count)
-      expect(checks).toEqual([])
+      await expect(
+        settings.getByRole("switch", { name: "Spellcheck" })
+      ).toBeVisible()
+      // Two polling intervals pass without a check.
+      await expect(
+        page.waitForRequest(check, { timeout: 4_500 })
+      ).rejects.toThrow()
+      const resumed = page.waitForRequest(check)
       await nav.getByRole("button", { name: "Agents", exact: true }).click()
+      await resumed
       await expect(card).toBeVisible()
     }
     await completePairing(created.code, { client, hostname: "avatar-review" })
@@ -1041,7 +1048,10 @@ test("a failed connection refetch preserves a newly minted one-time token", asyn
 
   await openAgents(page)
   const settings = page.getByRole("dialog")
-  await settings.locator("[data-agent-row]").filter({ hasText: "Advanced" }).click()
+  await settings
+    .locator("[data-agent-row]")
+    .filter({ hasText: "Advanced" })
+    .click()
   await settings.getByRole("button", { name: "New token" }).click()
   const tokenDialog = page.getByRole("dialog", { name: "New access token" })
   await tokenDialog.getByText("Full access (*)", { exact: true }).click()

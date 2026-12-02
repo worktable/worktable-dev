@@ -396,12 +396,12 @@ function AgentIcon({
         >
           {avatar}
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-80" container={container}>
+        <PopoverContent align="start" className="w-[22rem]" container={container}>
           <AgentIconGrid
             platform={entry.platform}
             name={entry.name}
             icon={icon ?? null}
-            columns={7}
+            columns={8}
             onChange={(next) => {
               setOpen(false)
               if (next !== (icon ?? null)) onChange(next)

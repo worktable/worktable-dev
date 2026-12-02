@@ -38,7 +38,7 @@ export function AgentIconGrid({
   name: string
   icon: string | null
   onChange: (icon: string | null) => void
-  columns?: number
+  columns?: 8 | 9
 }) {
   const platformName = (AGENT_PLATFORMS[platform] ?? AGENT_PLATFORMS.other).name
   const platformLabel = agentLogoUrl(platform)

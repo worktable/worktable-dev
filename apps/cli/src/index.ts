@@ -11,7 +11,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import type { Option } from "@clack/prompts"
 import {
   Command,
@@ -44,7 +44,11 @@ import {
   parseClientSelection,
   printClientConfig,
   printMcpStatuses,
+  agentsGetOwnKeys,
+  connectedAgentsHoldKeys,
   removeClient,
+  type StoredWorktable,
+  worktablesKeptOnRemove,
   repairClients,
   setupClients,
   setupManagedClients,
@@ -64,6 +68,7 @@ import {
   type ServiceStatus,
   uninstallService,
 } from "./service.ts"
+import type { ThisComputer } from "./router-bridge.ts"
 import { startServiceLogRotation } from "./service-logs.ts"
 import {
   appArmorProfileName,
@@ -191,7 +196,7 @@ import {
   type WorkspaceClassification,
   type WorkspacePreparationIntent,
 } from "@worktable/server/runtime"
-import { ensureManagedToken } from "./mcp.ts"
+import { ensureManagedToken, migrateOlderSetups, olderSetupsMigrated } from "./mcp.ts"
 import { completionPaths, registerCompletion } from "./completion.ts"
 import {
   commandSkillOperation,
@@ -199,6 +204,13 @@ import {
   withPreparedSkillProjectionsDuringUninstall,
 } from "./skills.ts"
 import { fail, style, UsageError } from "./style.ts"
+import {
+  addWorktable,
+  agentPreviewsOn,
+  defaultWorktable,
+  printWorktablesStatus,
+  removeWorktable,
+} from "./worktables.ts"
 
 export const SETUP_INTERACTIVE_TERMINAL_REQUIRED_MESSAGE =
   "Setup needs an interactive terminal. Re-run with --yes to accept defaults or use a fully interactive terminal."
@@ -260,7 +272,7 @@ const OWNER_PASSWORD_TOO_SHORT_FAILURE =
 const OWNER_PASSWORD_MIN_LENGTH = 8
 
 const WORKSPACE_SWITCH_AGENTS_WARNING =
-  "Workspace changed on a reachable install: the managed MCP token is workspace-bound, so connected agents must be re-pointed. Run `worktable mcp setup` (or `worktable mcp repair`) to update them, or they will get 401s."
+  "Workspace changed: connected agents still have keys for the old one. Run `worktable mcp repair` to update them, or they will get 401s."
 
 /**
  * Resolve the owner password supplied non-interactively: an explicit
@@ -863,6 +875,41 @@ async function runStdioMcp(): Promise<void> {
   })
   await server.connect(new StdioServerTransport())
   console.error("[Worktable MCP] server started on stdio")
+}
+
+let thisComputerInProcess: Promise<ThisComputer> | undefined
+
+/**
+ * Where this computer's Worktable answers the routing bridge (mcp-client.ts):
+ * the running server when one serves this workspace, else in this process.
+ * The bridge asks once per connection to it, and again after a refused one.
+ */
+export async function thisComputerForBridge(): Promise<ThisComputer> {
+  const config = readConfig()
+  const running = await runningServerMcpEndpoint(config)
+  if (running) return { endpoint: running }
+  thisComputerInProcess ??= (async () => {
+    applyRuntimeConfig(config)
+    const { inProcessAgentFetch } = await import("@worktable/server/mcp-in-process")
+    return { endpoint: config.mcp.endpoint, fetch: inProcessAgentFetch() }
+  })()
+  return thisComputerInProcess
+}
+
+/**
+ * Load what serving this computer's Worktable to the bridge will need, without
+ * serving it: the in-process server's code too while the app is closed.
+ */
+export async function prepareThisComputerForBridge(): Promise<void> {
+  if (!(await runningServerMcpEndpoint(readConfig()))) await import("@worktable/server/mcp-in-process")
+}
+
+/** The running server's MCP address when one serves this workspace. */
+async function runningServerMcpEndpoint(config: WorktableConfig): Promise<string | null> {
+  const runtime = await inspectWorkspaceRuntime(config.workspace, 500).catch(() => null)
+  return runtime?.endpointVerified && samePath(runtime.workspacePath, config.workspace)
+    ? `${localHttpOrigin(runtime.host, runtime.port)}/mcp`
+    : null
 }
 
 // ---------------------------------------------------------------------------
@@ -3088,12 +3135,15 @@ async function commandLaunchUnderAuthority(
     // survive the follow-up foreground launch setup performs, so we only mint
     // when no active managed token exists.
     await ensureManagedToken()
-    if (workspaceChanged) {
-      // The token is workspace-bound and launch does not re-inject agent configs,
-      // so a workspace switch leaves their old-workspace bearers 401ing. Surface it
-      // instead of silently breaking MCP.
-      console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
-    }
+  }
+  // Keys are workspace-bound and launch does not re-inject agent configs, so a
+  // workspace switch leaves their old-workspace keys 401ing. Surface it
+  // instead of silently breaking MCP.
+  if (
+    workspaceChanged &&
+    (launchExposed || connectedAgentsHoldKeys(temporary))
+  ) {
+    console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
   }
 
   // `--no-open` is a back-compat alias for `--no-browser`.
@@ -3369,7 +3419,35 @@ async function commandLaunchUnderAuthority(
   }
   recordManagedPid()
   startServiceLogRotation()
+  if (!supervised && !additionalHost) startOlderSetupsMigration()
   if (!noBrowser && staticInfo.staticDir) await openBrowser(url)
+}
+
+/**
+ * The first launch of each version, which is also the restart after an
+ * update, brings agents an older version set up up to date. It runs as its
+ * own process so the agents' own commands it calls never hold up the server,
+ * and prints one line for each agent it changes.
+ */
+function startOlderSetupsMigration(): void {
+  if (olderSetupsMigrated()) return
+  const launcher = process.env["WORKTABLE_LAUNCHER"]?.trim()
+  const script = process.argv[1]
+  const command = launcher
+    ? [launcher]
+    : script && isAbsolute(script) && !script.startsWith("/$bunfs/")
+      ? [process.execPath, script]
+      : [process.execPath]
+  try {
+    Bun.spawn([...command, "mcp", "migrate"], {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      env: { ...process.env },
+    })
+  } catch (err) {
+    console.log(`Could not check agents set up by an older version: ${(err as Error).message}`)
+  }
 }
 
 // When started by the managed-process service backend, record our real PID so
@@ -4092,8 +4170,8 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       console.log("Background service is not supported on this platform yet.")
     }
 
-    // Configure MCP clients before starting the service. Reachable installs use a
-    // two-phase token transaction; loopback installs remain tokenless.
+    // Configure MCP clients before starting the service, each with its own key
+    // in a two-phase token transaction. A local team Worktable stays keyless.
     if (!skipMcp) {
       // An explicit selection (interactive multiselect or --mcp) is authoritative:
       // drop agents the user toggled off so config matches the chosen set. A
@@ -4101,11 +4179,11 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       const explicitSelection = !yes || Boolean(selectedFromFlag)
       if (explicitSelection) {
         for (const clientId of clientsToDeselect(config, selectedClients)) {
-          removeClient(clientId)
+          removeClient(clientId, await worktablesKeptOnRemove(clientId))
         }
       }
       if (selectedClients.length > 0) {
-        const results = exposed
+        const results = agentsGetOwnKeys(config)
           ? await setupManagedClients(selectedClients, true)
           : setupClients(selectedClients, true)
         const configured = results.filter(
@@ -4144,6 +4222,13 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       ) {
         console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
       }
+    } else if (
+      !willConfigureClients &&
+      resolve(workspace) !== defaultConfig.workspace &&
+      connectedAgentsHoldKeys(config)
+    ) {
+      console.log()
+      console.log(style.yellow(WORKSPACE_SWITCH_AGENTS_WARNING))
     }
 
     if (!noLaunch) {
@@ -4472,7 +4557,12 @@ async function mcpSetup(selection: string[]): Promise<void> {
   // The existing token remains active until all config writes have succeeded.
   const config = ensureConfig()
   applyRuntimeConfig(config)
-  if (!isLoopbackHost(config.service.host)) {
+  if (!agentsGetOwnKeys(config)) {
+    setupClients(clients, false)
+  } else if (isLoopbackHost(config.service.host)) {
+    // Only this machine reaches a local Worktable, so there is nothing more to say.
+    await setupManagedClients(clients, false)
+  } else {
     const results = await setupManagedClients(clients, false)
     const one = results.length === 1
     // Every connected agent gets a new token, since any of them may still hold
@@ -4487,8 +4577,6 @@ async function mcpSetup(selection: string[]): Promise<void> {
         `Updated ${results.length} agent${one ? "" : "s"} on this machine. ${one ? "It has" : "Each has"} a new token, and the old ${one ? "one" : "ones"} no longer work${one ? "s" : ""}.${others} Agents on other machines keep working unless they used the old shared token; reconnect those with \`worktable agent invite\`.`
       )
     )
-  } else {
-    setupClients(clients, false)
   }
 }
 
@@ -4501,10 +4589,12 @@ function mcpStatus(opts: { json?: boolean }): void {
     return
   }
   printMcpStatuses(statuses)
+  printWorktablesStatus()
 }
 
-function mcpRemove(clientId: string): void {
-  const result = removeClient(assertConnectorInstallableClient(clientId))
+async function mcpRemove(clientId: string): Promise<void> {
+  const id = assertConnectorInstallableClient(clientId)
+  const result = removeClient(id, await worktablesKeptOnRemove(id))
   console.log(`${result.label}: removed`)
 }
 
@@ -4549,7 +4639,9 @@ async function mcpPrintConfig(
       agent: `manual-${clientId}`,
       scopes: [...DEFAULT_AGENT_TOKEN_SCOPES],
     })
-    printClientConfig(clientId as McpSnippetClientId, effective, token)
+    printClientConfig(clientId as McpSnippetClientId, effective, token, {
+      thisMachine: !useRemote,
+    })
     console.log()
     console.log(
       style.yellow(
@@ -4565,7 +4657,9 @@ async function mcpPrintConfig(
     }
     return
   }
-  printClientConfig(clientId as McpSnippetClientId, config)
+  printClientConfig(clientId as McpSnippetClientId, config, undefined, {
+    thisMachine: true,
+  })
   // Reachable binds and configured public origins need an explicit bearer.
   // Minted credentials can coexist with bare same-machine loopback clients.
   if (config.service.reachable || resolveInviteOrigin(config).configured) {
@@ -5276,6 +5370,11 @@ async function commandUninstall(opts: {
       }
     }
 
+    // Each agent's other Worktables keep their own entries; their keys are
+    // read now, before the app folder that may hold them goes.
+    const keptOnRemove = new Map<ConnectorInstallableMcpClientId, StoredWorktable[]>()
+    for (const id of configuredClients) keptOnRemove.set(id, await worktablesKeptOnRemove(id))
+
     // Validate and recover every skill projection before the first destructive
     // uninstall step, then retain the shared lifecycle lock through all cleanup.
     const uninstallCompleted = withPreparedSkillProjectionsDuringUninstall(
@@ -5291,7 +5390,7 @@ async function commandUninstall(opts: {
         //    rest of teardown.
         for (const id of configuredClients) {
           try {
-            removeClient(id)
+            removeClient(id, keptOnRemove.get(id))
           } catch {
             // ignore — leave a stale agent entry rather than halt the uninstall.
           }
@@ -5817,6 +5916,29 @@ export function buildProgram(): Command {
     .argument("<email>", "the member's email")
     .action((email) => commandTeamOperator(email, false))
 
+  // The Worktables this computer's agents reach. Preview: hidden, and
+  // refusing, until agent previews are on.
+  const worktablesHidden = !agentPreviewsOn()
+  program
+    .command("add", { hidden: worktablesHidden })
+    .description("Add a Worktable for this computer's agents")
+    .argument("<address>", "the Worktable's address, e.g. acme.example.com")
+    .action(async (address) => {
+      await addWorktable(address)
+    })
+  program
+    .command("default", { hidden: worktablesHidden })
+    .description("Show this computer's Worktables, or set the Default")
+    .argument("[name]", "the Worktable agents use when none is named")
+    .action((name) => defaultWorktable(name))
+  program
+    .command("remove", { hidden: worktablesHidden })
+    .description("Remove a Worktable from this computer's agents")
+    .argument("<name>", "the Worktable's name or @handle")
+    .action(async (name) => {
+      await removeWorktable(name)
+    })
+
   const agent = program
     .command("agent")
     .description("Connect coding agents on other machines")
@@ -5882,7 +6004,9 @@ export function buildProgram(): Command {
     .command("remove")
     .description("Disconnect an agent")
     .argument("<client>", "client id")
-    .action((client) => mcpRemove(client))
+    .action(async (client) => {
+      await mcpRemove(client)
+    })
   mcp
     .command("clients")
     .description("List supported agent clients")
@@ -5923,6 +6047,12 @@ export function buildProgram(): Command {
       await repairClients()
     })
   mcp
+    .command("migrate", { hidden: true })
+    .description("Bring agents an older version set up to what setup does now")
+    .action(async () => {
+      await migrateOlderSetups()
+    })
+  mcp
     .command("test")
     .description("Check whether the MCP endpoint is reachable")
     .action(() => mcpTest())
@@ -5945,6 +6075,21 @@ export function buildProgram(): Command {
     )
     .action(async (opts) => {
       await mcpBridge(opts)
+    })
+  mcp
+    .command("serve", { hidden: true })
+    .description("Reach every Worktable this computer's agents are in, over stdio")
+    .option("--client <id>", "the program this entry is for: codex or claude-code")
+    .action(async (opts) => {
+      const { runRoutingBridge } = await import("./mcp-client.ts")
+      await runRoutingBridge(opts.client)
+    })
+  mcp
+    .command("keys-probe", { hidden: true })
+    .description("Exit 0 when the keychain works in this environment")
+    .action(async () => {
+      const { probeKeychain } = await import("./agent-keys.ts")
+      process.exit((await probeKeychain()) ? 0 : 1)
     })
   mcp
     .command("stdio", { hidden: true })
@@ -6022,12 +6167,17 @@ function parseLinesOption(value: string): number {
 /**
  * Normalize argv before Commander sees it:
  *  - bare `worktable --mcp` is the published MCP stdio spawn contract → `mcp stdio`.
+ *  - `worktable mcp --client <id>` is the routing bridge → hidden `mcp serve`.
  *  - a bare invocation or one that starts with an option (other than the global
  *    --help/--version) defaults to `launch`, preserving `worktable` and
  *    `worktable --port 7000` while keeping clean "unknown command" errors.
  */
 export function preprocessArgv(argv: string[]): string[] {
   if (argv.length === 1 && argv[0] === "--mcp") return ["mcp", "stdio"]
+  // `mcp` defaults to status, so its one option form names the bridge.
+  if (argv[0] === "mcp" && (argv[1] === "--client" || argv[1]?.startsWith("--client="))) {
+    return ["mcp", "serve", ...argv.slice(1)]
+  }
   const globalPassthrough = new Set(["--help", "-h", "--version", "-V"])
   const first = argv[0]
   if (
@@ -6083,7 +6233,7 @@ function reportFatal(message: string): void {
   }
 }
 
-/** Entry point shared by bin/worktable.ts and direct `bun run src/index.ts`. */
+/** Every command but the routing bridge (main.ts), and direct `bun run src/index.ts`. */
 export async function runMain(): Promise<void> {
   try {
     await main()

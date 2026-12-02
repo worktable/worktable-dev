@@ -7894,7 +7894,7 @@ fn create_workspace_webview(
       } else {
       window.addEventListener('DOMContentLoaded', () => {
         const titlebarHeight = '48px';
-        const trafficLightsInset = '80px';
+        const trafficLightsInset = '__TRAFFIC_LIGHTS_INSET__';
         document.documentElement.dataset.worktableDesktop = '';
         const chromeStyle = document.createElement('style');
         chromeStyle.dataset.worktableDesktopChrome = '';
@@ -7902,6 +7902,9 @@ fn create_workspace_webview(
           html[data-worktable-desktop] {
             --worktable-desktop-titlebar-height: ${titlebarHeight};
             --worktable-desktop-traffic-lights-inset: ${trafficLightsInset};
+          }
+          html[data-worktable-desktop][data-worktable-desktop-full-screen] {
+            --worktable-desktop-traffic-lights-inset: 0.5rem;
           }
           html[data-worktable-desktop] [data-worktable-sidebar-root],
           html[data-worktable-desktop] .desktop-sidebar-surface > .glass > [style*="safe-area-inset-top"] {
@@ -7985,7 +7988,8 @@ fn create_workspace_webview(
         .replace(
             "__BOUNDARY_REPORT_MS__",
             &WORKSPACE_BOUNDARY_REPORT_MS.to_string(),
-        );
+        )
+        .replace("__TRAFFIC_LIGHTS_INSET__", &traffic_lights_inset_css());
     let workspace_builder =
         WebviewBuilder::new(WORKSPACE_WEBVIEW_LABEL, WebviewUrl::External(initial_url))
             .initialization_script(&probe_script)
@@ -8027,6 +8031,13 @@ fn create_workspace_webview(
                 eprintln!("[Worktable Desktop] workspace page {stage}");
                 if payload.event() != PageLoadEvent::Finished {
                     return;
+                }
+                // A page that loads while the window is in full screen starts
+                // without room for the hidden traffic lights.
+                if let Some(window) = page_load_app.get_window(WINDOW_LABEL) {
+                    if window.is_fullscreen().unwrap_or(false) {
+                        show_workspace_full_screen(&page_load_app, true);
+                    }
                 }
                 let should_probe = page_load_app
                     .state::<DesktopHostState>()
@@ -8292,32 +8303,316 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
+/// Height of the header the workspace draws under the traffic lights; it
+/// matches `titlebarHeight` in the injected desktop chrome.
 #[cfg(target_os = "macos")]
-fn align_macos_traffic_lights(window: &tauri::Window) -> Result<(), String> {
-    use objc2_app_kit::{NSWindow, NSWindowButton};
+const DESKTOP_TITLEBAR_HEIGHT: f64 = 48.0;
+/// Distance from the window's left edge to the close button.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS_LEFT: f64 = 12.0;
 
-    let ns_window = window
-        .ns_window()
-        .map_err(|error| format!("failed to resolve the native Desktop window: {error}"))?;
-    // SAFETY: Tauri returns the retained NSWindow backing this live window,
-    // and setup executes on the main thread.
-    let ns_window: &NSWindow = unsafe { &*ns_window.cast() };
-    for (index, kind) in [
-        NSWindowButton::CloseButton,
-        NSWindowButton::MiniaturizeButton,
-        NSWindowButton::ZoomButton,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if let Some(button) = ns_window.standardWindowButton(kind) {
-            let mut frame = button.frame();
-            frame.origin.x = 12.0 + (index as f64 * 20.0);
-            frame.origin.y -= 10.0;
-            button.setFrameOrigin(frame.origin);
-        }
+/// The window, its three buttons, the row that holds them and AppKit's title
+/// bar container around that row, when the window is live and has them.
+#[cfg(target_os = "macos")]
+struct TrafficLights {
+    window: objc2::rc::Retained<objc2_app_kit::NSWindow>,
+    buttons: [objc2::rc::Retained<objc2_app_kit::NSButton>; 3],
+    row: objc2::rc::Retained<objc2_app_kit::NSView>,
+    title_bar: objc2::rc::Retained<objc2_app_kit::NSView>,
+}
+
+#[cfg(target_os = "macos")]
+impl TrafficLights {
+    fn of(window: &tauri::Window) -> Option<Self> {
+        use objc2::rc::Retained;
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSWindow, NSWindowButton};
+
+        MainThreadMarker::new()?;
+        let ns_window = window.ns_window().ok()?;
+        // SAFETY: Tauri returns the NSWindow backing this live window, and the
+        // check above keeps this on the main thread.
+        let ns_window = unsafe { Retained::retain(ns_window.cast::<NSWindow>())? };
+        let [close, minimize, zoom] = [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ]
+        .map(|kind| ns_window.standardWindowButton(kind));
+        let buttons = [close?, minimize?, zoom?];
+        // SAFETY: the standard window buttons sit inside AppKit's title bar
+        // container, and the window is alive for the duration of this call.
+        let row = unsafe { buttons[0].superview()? };
+        // SAFETY: as above.
+        let title_bar = unsafe { row.superview()? };
+        Some(Self {
+            window: ns_window,
+            buttons,
+            row,
+            title_bar,
+        })
     }
-    Ok(())
+}
+
+/// Room the workspace header leaves for the traffic lights, in points: from
+/// the window's left edge to just past the last button, plus the gap before
+/// the Worktable menu. Zero until the buttons are first placed.
+static TRAFFIC_LIGHTS_INSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Gap between the last traffic light and the Worktable menu beside it.
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHTS_MENU_GAP: f64 = 12.0;
+
+/// The traffic lights' room as CSS, falling back to the room they take on
+/// macOS versions that space them 20 points apart.
+fn traffic_lights_inset_css() -> String {
+    match f64::from_bits(TRAFFIC_LIGHTS_INSET.load(Ordering::Relaxed)) {
+        inset if inset > 0.0 => format!("{inset}px"),
+        _ => "80px".to_string(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// AppKit's own layout of the buttons, read before they are first moved:
+    /// their height in their row and the gap between them. Reading either
+    /// later could catch AppKit partway through resetting the buttons, one
+    /// before the next, and keep the buttons uneven.
+    static NATIVE_TRAFFIC_LIGHTS: std::cell::Cell<Option<(f64, f64)>> =
+        const { std::cell::Cell::new(None) };
+    /// Set while the buttons are being placed, whose own frame changes need no
+    /// answer.
+    static PLACING_TRAFFIC_LIGHTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The frame observers on the title bar's views, each with the view it
+    /// watches, held so the view outlives its observer. When AppKit rebuilds
+    /// the title bar, the observers are removed and only then the views let go.
+    static TRAFFIC_LIGHT_FRAME_OBSERVERS: std::cell::RefCell<
+        Vec<(objc2::rc::Retained<objc2_app_kit::NSView>, NotificationObserver)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+    /// The title bar container and close button whose views carry frame
+    /// observers, so a title bar that AppKit rebuilds gets observers of its own.
+    static OBSERVED_TRAFFIC_LIGHTS: std::cell::Cell<(*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton)> =
+        const { std::cell::Cell::new((std::ptr::null(), std::ptr::null())) };
+}
+
+/// Centres the traffic lights in the workspace header. AppKit puts them back
+/// in the corner whenever it lays out the title bar again, such as on a resize,
+/// leaving full screen or an appearance change, so
+/// `keep_traffic_lights_placed` runs this again each time. It sets an absolute
+/// position, so running it repeatedly leaves them in the same place.
+#[cfg(target_os = "macos")]
+fn place_traffic_lights(window: &tauri::Window) {
+    use objc2_app_kit::NSWindowStyleMask;
+
+    let Some(lights) = TrafficLights::of(window) else {
+        return;
+    };
+    // In full screen AppKit moves the title bar into the bar that slides down
+    // from the top of the screen and lays it out itself. Leaving full screen
+    // places the buttons again.
+    if lights
+        .window
+        .styleMask()
+        .contains(NSWindowStyleMask::FullScreen)
+    {
+        return;
+    }
+    let [close, minimize, zoom] = &lights.buttons;
+    let close_frame = close.frame();
+    let native = NATIVE_TRAFFIC_LIGHTS.with(|cell| {
+        cell.get().or_else(|| {
+            let spacing = minimize.frame().origin.x - close_frame.origin.x;
+            // Before AppKit has laid the buttons out they share one place.
+            let native = (spacing > 0.0).then_some((close_frame.origin.y, spacing));
+            if native.is_some() {
+                let inset = TRAFFIC_LIGHTS_LEFT
+                    + 2.0 * spacing
+                    + close_frame.size.width
+                    + TRAFFIC_LIGHTS_MENU_GAP;
+                TRAFFIC_LIGHTS_INSET.store(inset.to_bits(), Ordering::Relaxed);
+            }
+            cell.set(native);
+            native
+        })
+    });
+    let Some((button_y, spacing)) = native else {
+        return;
+    };
+    // The buttons sit at `button_y` above their row's bottom edge, which
+    // follows the container's, so the container's height sets how far down
+    // they sit. Size it so the buttons' centre lands on the header's centre.
+    let mut title_bar_frame = lights.title_bar.frame();
+    title_bar_frame.size.height =
+        (DESKTOP_TITLEBAR_HEIGHT + close_frame.size.height) / 2.0 + button_y;
+    title_bar_frame.origin.y = lights.window.frame().size.height - title_bar_frame.size.height;
+    PLACING_TRAFFIC_LIGHTS.with(|placing| placing.set(true));
+    lights.title_bar.setFrame(title_bar_frame);
+    // Both coordinates are set, so a button AppKit moved on its own, in either
+    // direction, comes back in line with the others.
+    for (index, button) in [close, minimize, zoom].iter().enumerate() {
+        let mut origin = button.frame().origin;
+        origin.x = TRAFFIC_LIGHTS_LEFT + index as f64 * spacing;
+        origin.y = button_y;
+        button.setFrameOrigin(origin);
+    }
+    PLACING_TRAFFIC_LIGHTS.with(|placing| placing.set(false));
+}
+
+/// A registration with the notification center, which keeps it until it is
+/// removed.
+#[cfg(target_os = "macos")]
+type NotificationObserver =
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>;
+
+/// Calls `on_notification` on the main thread each time `object` posts `name`,
+/// until the returned observer is removed from the default center.
+#[cfg(target_os = "macos")]
+fn observe_notification(
+    name: &objc2_foundation::NSNotificationName,
+    object: &objc2::runtime::AnyObject,
+    on_notification: impl Fn() + 'static,
+) -> NotificationObserver {
+    use block2::RcBlock;
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+
+    let block =
+        RcBlock::new(move |_notification: std::ptr::NonNull<NSNotification>| on_notification());
+    // SAFETY: the observed object is a live view or the window, and the
+    // notification is posted on the main thread with no queue. Callers
+    // remove the observer before a view it watches goes away.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(name),
+            Some(object),
+            None,
+            &block,
+        )
+    }
+}
+
+/// Watches the frames of the title bar, the button row and each button, so
+/// the buttons go back the moment AppKit moves them. During a live resize
+/// AppKit lays the title bar out again on every frame; a frame-change
+/// notification arrives while it is still laying out, before anything is
+/// drawn, so the buttons never show in the corner. Does nothing when these
+/// views are already watched.
+#[cfg(target_os = "macos")]
+fn observe_traffic_light_frames(window: &tauri::Window) {
+    use objc2_app_kit::NSViewFrameDidChangeNotification;
+
+    let Some(lights) = TrafficLights::of(window) else {
+        return;
+    };
+    let views: (*const objc2_app_kit::NSView, *const objc2_app_kit::NSButton) =
+        (&*lights.title_bar, &*lights.buttons[0]);
+    if OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.get() == views) {
+        return;
+    }
+    OBSERVED_TRAFFIC_LIGHTS.with(|observed| observed.set(views));
+    let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+    let previous = TRAFFIC_LIGHT_FRAME_OBSERVERS.with(|observers| observers.take());
+    for (view, observer) in previous {
+        // SAFETY: the observer came from this center's block registration,
+        // and its view is still held, so it is removed before the view can go.
+        unsafe { center.removeObserver(observer.as_ref()) };
+        drop(view);
+    }
+    // SAFETY: AppKit's notification names are immutable constants.
+    let frame_changed = unsafe { NSViewFrameDidChangeNotification };
+    let [close, minimize, zoom] = &lights.buttons;
+    for view in [
+        &*lights.title_bar,
+        &*lights.row,
+        &**close,
+        &**minimize,
+        &**zoom,
+    ] {
+        view.setPostsFrameChangedNotifications(true);
+        let window = window.clone();
+        let observer = observe_notification(frame_changed, view, move || {
+            if !PLACING_TRAFFIC_LIGHTS.with(std::cell::Cell::get) {
+                place_traffic_lights(&window);
+            }
+        });
+        let view = objc2::Message::retain(view);
+        TRAFFIC_LIGHT_FRAME_OBSERVERS
+            .with(|observers| observers.borrow_mut().push((view, observer)));
+    }
+}
+
+/// Keeps the traffic lights centred in the workspace header for the life of
+/// the window. Besides the frame observers, each step of a resize, its end
+/// and leaving full screen place the buttons again: during a live resize
+/// AppKit can move the full-screen button once more without a frame
+/// notification. The end of a resize and leaving full screen also watch the
+/// title bar's views anew in case AppKit replaced them. Entering and leaving
+/// full screen tell the workspace page, which no longer leaves room for the
+/// buttons while they are hidden.
+#[cfg(target_os = "macos")]
+fn keep_traffic_lights_placed(window: &tauri::Window) {
+    use objc2_app_kit::{
+        NSWindowDidEndLiveResizeNotification, NSWindowDidExitFullScreenNotification,
+        NSWindowDidResizeNotification, NSWindowWillEnterFullScreenNotification,
+        NSWindowWillExitFullScreenNotification,
+    };
+
+    let Some(lights) = TrafficLights::of(window) else {
+        return;
+    };
+    place_traffic_lights(window);
+    observe_traffic_light_frames(window);
+    // SAFETY: AppKit's notification names are immutable constants.
+    let (resized, resize_ended, full_screen_ended, entering, leaving) = unsafe {
+        (
+            NSWindowDidResizeNotification,
+            NSWindowDidEndLiveResizeNotification,
+            NSWindowDidExitFullScreenNotification,
+            NSWindowWillEnterFullScreenNotification,
+            NSWindowWillExitFullScreenNotification,
+        )
+    };
+    // These watch the window, which lives as long as the app, so they are
+    // never removed.
+    let placing = window.clone();
+    std::mem::forget(observe_notification(resized, &lights.window, move || {
+        place_traffic_lights(&placing);
+    }));
+    let resizing = window.clone();
+    std::mem::forget(observe_notification(
+        resize_ended,
+        &lights.window,
+        move || {
+            place_traffic_lights(&resizing);
+            observe_traffic_light_frames(&resizing);
+        },
+    ));
+    let leaving_full_screen = window.clone();
+    std::mem::forget(observe_notification(
+        full_screen_ended,
+        &lights.window,
+        move || {
+            place_traffic_lights(&leaving_full_screen);
+            observe_traffic_light_frames(&leaving_full_screen);
+            // A page that loaded during the exit marked itself full screen.
+            show_workspace_full_screen(leaving_full_screen.app_handle(), false);
+        },
+    ));
+    for (name, full_screen) in [(entering, true), (leaving, false)] {
+        let app = window.app_handle().clone();
+        std::mem::forget(observe_notification(name, &lights.window, move || {
+            show_workspace_full_screen(&app, full_screen);
+        }));
+    }
+}
+
+/// Marks the workspace page as full screen or not. Its title bar row then
+/// drops, or keeps, the room it leaves for the traffic lights.
+fn show_workspace_full_screen<R: Runtime>(app: &AppHandle<R>, full_screen: bool) {
+    if let Some(workspace) = app.get_webview(WORKSPACE_WEBVIEW_LABEL) {
+        let _ = workspace.eval(format!(
+            "document.documentElement.toggleAttribute('data-worktable-desktop-full-screen', {full_screen})"
+        ));
+    }
 }
 
 fn build_window(app: &mut tauri::App) -> Result<(), String> {
@@ -8348,7 +8643,7 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
         .get_window(WINDOW_LABEL)
         .ok_or_else(|| "failed to resolve the desktop window".to_string())?;
     #[cfg(target_os = "macos")]
-    align_macos_traffic_lights(&window)?;
+    keep_traffic_lights_placed(&window);
 
     let resize_app = app.handle().clone();
     window.on_window_event(move |event| match event {

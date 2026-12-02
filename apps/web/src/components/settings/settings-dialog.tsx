@@ -90,7 +90,9 @@ export function SettingsDialog({
           rail column run edge to edge; each pane brings its own padding (the
           drawer keeps its built-in inset on mobile). The larger md: bounds
           match ResponsiveDialog's desktop breakpoint. */}
-      <ResponsiveDialogContent className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(800px,90dvh)] md:w-[calc(100%-3rem)] md:max-w-5xl">
+      <ResponsiveDialogContent
+        data-perf="settings-dialog"
+        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(800px,90dvh)] md:w-[calc(100%-3rem)] md:max-w-5xl">
         {/* Mounted only while open, so per-session state (update engagement, a
             one-time connection token) is fresh each open — a past update's
             terminal marker can't leak in. Visited sections stay mounted while the
@@ -264,7 +266,11 @@ function SettingsPanel({
   if (!active && !visited) return null
   const Section = section.component
   return (
-    <div data-settings-section={section.id} hidden={!active}>
+    <div
+      data-settings-section={section.id}
+      data-perf="settings-section"
+      hidden={!active}
+    >
       <SectionActiveContext.Provider value={active}>
         <Suspense
           fallback={
@@ -383,6 +389,7 @@ function SettingsNavRail({
                     }}
                     type="button"
                     aria-pressed={isActive}
+                    data-perf="settings-tab"
                     onClick={() => onSelect(section.id)}
                     className={cn(
                       "relative flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors duration-180",
@@ -482,6 +489,7 @@ function SettingsTabsMobile({
               }}
               type="button"
               aria-pressed={isActive}
+              data-perf="settings-tab"
               onClick={() => onSelect(section.id)}
               className={cn(
                 "relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-sm whitespace-nowrap transition-colors duration-180",

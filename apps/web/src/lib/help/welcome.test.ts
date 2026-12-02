@@ -24,6 +24,9 @@ it("opens on its own once per person: owners during setup, people joining in the
   expect(welcomesOnItsOwn({ ...base, role: "owner", where: "app" })).toBe(false)
   expect(welcomesOnItsOwn({ ...base, role: "member", where: "app" })).toBe(true)
   expect(welcomesOnItsOwn({ ...base, role: "member", where: "setup" })).toBe(false)
+  // Admins joined too: they never set the Worktable up.
+  expect(welcomesOnItsOwn({ ...base, role: "admin", where: "app" })).toBe(true)
+  expect(welcomeRole("admin")).toBe("joiner")
   // Seen it, or help is off: never on its own.
   expect(welcomesOnItsOwn({ ...base, welcomed: true, role: "owner", where: "setup" })).toBe(false)
   expect(welcomesOnItsOwn({ ...base, enabled: false, role: "member", where: "app" })).toBe(false)

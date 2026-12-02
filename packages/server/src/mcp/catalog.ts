@@ -1055,7 +1055,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_state: (tool) => ({
     ...tool,
     description:
-      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
+      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. Without spaceId: your Worktables, each with its handle and Spaces; name a Space in one as spaceId@handle. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
     inputSchema: z.strictObject(without(tool.inputSchema.shape, "index")),
     runs: [["worktable_discover", "state"]],
     route: (args) => step("worktable_discover", "state", without(args, "index")),
@@ -1079,6 +1079,24 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .describe(
           "Present when the Worktable has used 80% or more of its storage limit. At the limit its oldest history is removed to make room, and writes that still don't fit are refused."
         ),
+      worktables: z
+        .array(
+          z.object({
+            handle: z.string(),
+            name: z.string(),
+            kind: z.enum(["personal", "team"]),
+            isDefault: z.boolean().describe("Your Default Worktable: where new work goes when you don't name a Worktable."),
+            access: z
+              .enum(["edit", "read-reply", "read-only", "custom"])
+              .describe(
+                "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
+              ),
+            spaces: z.array(z.object({ id: z.string(), name: z.string() })),
+            available: z.boolean().optional().describe("False when it can't be reached right now."),
+          })
+        )
+        .optional()
+        .describe("Without spaceId: the Worktables you reach. Name a Space in one as spaceId@handle."),
     },
   }),
   // Contents: a text file of any size reads a page of lines at a time,
@@ -1355,6 +1373,19 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .optional()
         .describe("With toSpaceId: share links that work at the new place, and those that ended (they opened Records, or their maker can't open the new Space)."),
     },
+  }),
+  // Skills: a new skill belongs to the Space whose work it guides, with its
+  // Doc written there; the Worktable's library is for work across Spaces.
+  worktable_skills_write: (tool) => ({
+    ...tool,
+    description:
+      "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, keep following the live version. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      library: (tool.inputSchema.shape.library as z.ZodType).describe(
+        "To add: space for work in the Doc's Space, worktable only for work that spans Spaces, or agent for only you. To update or remove, picks between skills that share a name."
+      ),
+    }),
   }),
   worktable_threads_read: (tool) => ({
     ...tool,

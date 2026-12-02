@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createWorktableMcpServer } from "./mcp/server.ts"
-import { setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import {
   OPERATION_DEFINITIONS,
   type OperationId,
@@ -342,7 +342,7 @@ describe("consolidated MCP registry", () => {
       arguments: { spaceId: "s", docPath: "d", content: "# D" },
     })
     expect(denied.isError).toBe(true)
-    expect(JSON.stringify(denied.content)).toContain("needs Edit workspace access")
+    expect(JSON.stringify(denied.content)).toContain("needs Edit access")
   })
 
   it("uses strict action schemas and the public HTML vocabulary", () => {
@@ -406,7 +406,8 @@ describe("released tool surface", () => {
     const manifest = join(root, "worktable.workspace.json")
     setWorkspaceRootOverride(root)
     try {
-      writeFileSync(manifest, JSON.stringify({ name: "Studio Notes" }))
+      const real = ensureWorkspaceManifest()
+      writeFileSync(manifest, JSON.stringify({ ...real, name: "Studio Notes" }))
       const instructions = async (surface?: "preview") => {
         const server = createWorktableMcpServer({ version: "test", surface })
         const client = new Client({ name: "instructions-test", version: "1" })
@@ -424,14 +425,14 @@ describe("released tool surface", () => {
       )
       expect(await instructions()).toContain("Studio Notes")
       // A rename shows on the next connection.
-      writeFileSync(manifest, JSON.stringify({ name: "Field Notes" }))
+      writeFileSync(manifest, JSON.stringify({ ...real, name: "Field Notes" }))
       utimesSync(manifest, new Date(), new Date(Date.now() + 5_000))
       expect(await instructions("preview")).toContain('"Field Notes"')
       // On a team Worktable the owner's name for it doesn't reach members'
       // agents as instructions.
       writeFileSync(
         manifest,
-        JSON.stringify({ name: "Field Notes", teamAccessRequired: true })
+        JSON.stringify({ ...real, name: "Field Notes", teamAccessRequired: true })
       )
       utimesSync(manifest, new Date(), new Date(Date.now() + 10_000))
       expect(await instructions("preview")).not.toContain("Field Notes")
@@ -452,7 +453,8 @@ describe("released tool surface", () => {
     // full; a file's versions say when older ones were removed at the limit.
     // A Record read gives its history, an update archives and says what it
     // changed, and delete says where a Record is archived instead. A file
-    // update can move one file to another Space.
+    // update can move one file to another Space. A proposed skill goes in
+    // the Space whose work it guides.
     // Every other tool is listed the same on both.
     const waiting = [
       "worktable_state",
@@ -464,17 +466,20 @@ describe("released tool surface", () => {
       "worktable_records_query",
       "worktable_records_update",
       "worktable_delete",
+      "worktable_skills_write",
     ]
     const storageNotes: Record<string, string> = {
       worktable_state: "storage",
       worktable_files_read: "pruned",
     }
+    // Every preview result names its Worktable.
     const withoutStorageNotes = (tool: (typeof released)[number]) => {
       const field = storageNotes[tool.name]
-      if (!field) return tool
       const properties = {
         ...((tool.outputSchema?.properties ?? {}) as Record<string, unknown>),
       }
+      delete properties["worktable"]
+      if (!field) return tool.outputSchema ? { ...tool, outputSchema: { ...tool.outputSchema, properties } } : tool
       delete properties[field]
       return {
         ...tool,
@@ -488,6 +493,9 @@ describe("released tool surface", () => {
     const settled = (tools: typeof released) =>
       tools.filter((tool) => !waiting.includes(tool.name)).map(withoutStorageNotes)
     expect(settled(preview)).toEqual(settled(released))
+    for (const tool of preview.filter((listed) => listed.name.startsWith("worktable_")))
+      expect(tool.outputSchema?.properties).toHaveProperty("worktable")
+    for (const tool of released) expect(tool.outputSchema?.properties ?? {}).not.toHaveProperty("worktable")
     for (const [name, field] of Object.entries(storageNotes)) {
       const tool = preview.find((listed) => listed.name === name)!
       expect(tool.outputSchema?.properties).toHaveProperty(field)

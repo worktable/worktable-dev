@@ -1,10 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import type { DocumentListItem } from "@worktable/types"
+import { HttpError } from "./http"
 import {
   destinationFolders,
   folderSegment,
   followMove,
   pathInFolder,
+  takenNameError,
 } from "./move-item"
 import { spaceDocumentTrees } from "./space-document-tree"
 
@@ -70,5 +72,40 @@ describe("Move destinations", () => {
     expect(followMove("cafe\u0301/menu", "caf\u00e9", "notes/caf\u00e9")).toBe(
       "notes/caf\u00e9/menu"
     )
+  })
+})
+
+describe("a taken name", () => {
+  it("says when what holds the name is archived, since it's out of sight", () => {
+    const taken = (message: string) =>
+      takenNameError(new HttpError(409, null, message), "skills/desk", "doc")
+    expect(taken("Target path already exists: skills/desk")).toBe(
+      "A doc named desk already exists here."
+    )
+    expect(
+      taken(
+        "Target path already exists: skills/desk. An archived document has it; restore or delete that one first."
+      )
+    ).toBe("An archived doc named desk is already here.")
+    expect(taken("Document not found")).toBeNull()
+    // A folder's move can clash on a Doc inside it: that Doc is named.
+    expect(
+      takenNameError(
+        new HttpError(
+          409,
+          null,
+          "Target path already exists: plans/desk. An archived document has it; restore or delete that one first."
+        ),
+        "plans",
+        "folder"
+      )
+    ).toBe("An archived doc named desk is already here.")
+    expect(
+      takenNameError(
+        new HttpError(409, null, "Target path already exists: plans/desk"),
+        "plans",
+        "folder"
+      )
+    ).toBe("A doc named desk already exists here.")
   })
 })

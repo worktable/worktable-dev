@@ -142,7 +142,7 @@ describe("agent document lifetimes over MCP", () => {
     await connect(["docs:write"])
     const denied = await tool("worktable_spaces_update", { spaceId: id, pins: [] })
     expect(denied.ok).toBe(false)
-    expect(denied.text).toContain("needs Edit workspace access")
+    expect(denied.text).toContain("needs Edit access")
     await connect()
     const mismatch = await tool("worktable_spaces_update", { spaceId: id, pins: [], startHere: [{ path: "missing.md" }] })
     expect(mismatch.ok).toBe(false)
@@ -476,7 +476,7 @@ describe("agent document lifetimes over MCP", () => {
     })
     expect(readOnly.ok).toBe(false)
     expect(readOnly.text).toContain(
-      "needs Edit workspace access, which this agent doesn't have here. Turn on Edit workspace for this agent in Settings → Agents."
+      "needs Edit access, which this agent doesn't have here. Its owner can change its access in Settings → Agents."
     )
 
     await connect(["search:read", "docs:read"])
@@ -497,7 +497,7 @@ describe("agent document lifetimes over MCP", () => {
         [field]: [],
       })
       expect(denied.ok).toBe(false)
-      expect(denied.text).toContain("needs Edit workspace access")
+      expect(denied.text).toContain("needs Edit access")
     }
     const renamed = await tool("worktable_spaces", {
       action: "update",

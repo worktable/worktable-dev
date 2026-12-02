@@ -2,6 +2,7 @@ import { commentAccess } from "./team-policy.ts"
 import { noteCommentActivity } from "./activity-log.ts"
 import type { AnnotationWriteGuard } from "./annotation-origin.ts"
 import { nanoid } from "nanoid"
+import { handleIdsEnabled, newWorktableId } from "./worktable-handle.ts"
 import { NON_ENGAGING_ACTORS, noteDocumentActivity } from "./document-activity.ts"
 import { analyzeDocumentPath, newPathRefusal } from "./document-path.ts"
 import { lstat, opendir } from "node:fs/promises"
@@ -238,7 +239,7 @@ function newAnnotation(
 ): DocumentAnnotationV2 {
   const now = new Date().toISOString()
   return {
-    id: `ann_${nanoid(12)}`,
+    id: newWorktableId("ann", nanoid(12)),
     spaceId,
     target: {
       type: "document",
@@ -645,7 +646,7 @@ export async function replyDocumentAnnotation(options: {
   const result = await withDocPathLock(options.spaceId, async () => {
     const found = await findAnnotation(options.spaceId, options.annotationId)
     const now = new Date().toISOString()
-    const replyId = `msg_${nanoid(12)}`
+    const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12))
     const requests = requestsAfterReply(
       found.annotation.requests ?? [],
       options.replier,

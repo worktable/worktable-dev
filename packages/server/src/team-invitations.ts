@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import type { InvitationEmailStatus } from "@worktable/hosted-contract"
 import type { TeamMember } from "@worktable/types"
 import {
@@ -210,7 +211,7 @@ export function applyInvitationStartSpace(
       .get(invitation.inviterId, invitation.organizationId)
     if (!inviter) return
     const manages =
-      inviter.role === "owner" ||
+      managesTeam(inviter.role) ||
       db
         .query<{ access: string }, [string, string, string]>(
           "SELECT access FROM wt_space_grants WHERE worktable_id = ? AND space_id = ? AND subject_type = 'member' AND subject_id = ?"

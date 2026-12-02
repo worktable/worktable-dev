@@ -271,13 +271,45 @@ export function signInAgentName(principalId: string, clientName: string) {
 
 /**
  * The client id inside a Cloud or Worktable Link sign-in's principal,
- * `oauth:<client id>:<account>`. Null for any other principal.
+ * `oauth:<client id>:<account>`. A coding agent that signed in at its own
+ * install address adds `:i:<install>`, and Cloud ends it with `:w:<Worktable>`
+ * or `:d:<destination>` when it reaches a linked Worktable. Null for any other
+ * principal.
  */
 export function clientIdForSignInPrincipal(principalId: string): string | null {
   if (!principalId.startsWith("oauth:")) return null
-  const rest = principalId.slice("oauth:".length)
+  const rest = principalId
+    .slice("oauth:".length)
+    .replace(/:[wd]:[^:]+$/, "")
+    .replace(/:i:[^:]+$/, "")
   const end = rest.lastIndexOf(":")
   return end > 0 ? rest.slice(0, end) : null
+}
+
+/** The install a sign-in's principal names (`…:i:<install>`), or null. */
+export function installForSignInPrincipal(principalId: string): string | null {
+  if (!principalId.startsWith("oauth:")) return null
+  return (
+    /:i:([^:]+)$/.exec(principalId.replace(/:[wd]:[^:]+$/, ""))?.[1] ?? null
+  )
+}
+
+/** Platforms whose signed client is one program on one computer. */
+const INSTALL_PLATFORMS: readonly AgentPlatformId[] = [
+  // Codex's signed client id; Codex CLI and the desktop app share it.
+  "chatgpt-desktop",
+  "claude-code",
+  "hermes",
+]
+
+/**
+ * Whether a signed client id is a coding agent that becomes one member per
+ * install when it signs in at an install address. Chat apps (ChatGPT, Claude,
+ * Grok) and clients without a signed metadata URL stay one member per person.
+ */
+export function installAllowed(clientId: string | null | undefined): boolean {
+  const platform = platformForClientMetadata(clientId)
+  return platform !== null && INSTALL_PLATFORMS.includes(platform)
 }
 
 /** Own entries only: a client named like `constructor` is no platform. */
@@ -361,4 +393,66 @@ export function platformForName(
     if (slug === id || slug.startsWith(`${id}-`)) found = id
   }
   return found ?? "other"
+}
+
+/**
+ * Names MCP clients give themselves in `clientInfo` that don't say their
+ * platform the way `platformForName` reads it. Keys are lowercase.
+ */
+const MCP_CLIENT_INFO_NAMES: Record<string, AgentPlatformId> = {
+  // Claude's connectors, Claude Desktop's included.
+  "claude-ai": "claude",
+  "openai-mcp": "chatgpt",
+  "codex-mcp-client": "codex",
+  "cursor-vscode": "cursor",
+  "visual studio code": "vscode",
+  "visual studio code - insiders": "vscode",
+  // Worktable's own clients: the Claude Desktop extension's bridge and the
+  // OpenClaw plugin.
+  "worktable-claude-desktop": "claude-desktop",
+  "@worktable/openclaw": "openclaw",
+}
+
+/**
+ * The platform an MCP client's self-reported `clientInfo.name` points to, or
+ * `other`. Self-reported, so it is a hint, never proof.
+ */
+export function platformForMcpClientName(
+  name: string | null | undefined
+): AgentPlatformId {
+  const key = name?.trim().toLowerCase()
+  if (!key) return "other"
+  return Object.hasOwn(MCP_CLIENT_INFO_NAMES, key)
+    ? MCP_CLIENT_INFO_NAMES[key]!
+    : platformForName(key)
+}
+
+/**
+ * Platforms that are one product's own surfaces: a grant or config they share
+ * is the same app, not a copy. ChatGPT's desktop app shares its MCP servers
+ * with Codex CLI; Claude Desktop's connectors are Claude's.
+ */
+const PLATFORM_FAMILIES: Partial<Record<AgentPlatformId, string>> = {
+  chatgpt: "chatgpt",
+  "chatgpt-desktop": "chatgpt",
+  codex: "chatgpt",
+  claude: "claude",
+  "claude-desktop": "claude",
+}
+
+/**
+ * Whether two client names are surely two different programs: both name a
+ * platform Worktable knows, from different families. An unknown name, a new
+ * version, or another surface of the same chat app never is.
+ */
+export function isStrongClientMismatch(a: string, b: string): boolean {
+  const first = familyOf(a)
+  const second = familyOf(b)
+  return first !== null && second !== null && first !== second
+}
+
+function familyOf(name: string): string | null {
+  const platform = platformForMcpClientName(name)
+  if (platform === "other") return null
+  return PLATFORM_FAMILIES[platform] ?? platform
 }

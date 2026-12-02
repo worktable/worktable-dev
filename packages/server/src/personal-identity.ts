@@ -1,4 +1,5 @@
 import type { Context } from "hono"
+import type { TeamRole } from "@worktable/types"
 import { adoptSignInPhoto, participantPhotoHash } from "./participant-photos.ts"
 import { authRequired, canManageUserSettings } from "./auth.ts"
 import { isHosted } from "./hosted.ts"
@@ -30,7 +31,7 @@ export interface PersonSummary {
   /** Their participant id where they have one, which Threads also show. */
   id: string
   name: string
-  role: "owner" | "member"
+  role: TeamRole
   /** How Activity names them as its actor, so it can say "You". */
   activityId: string
   /** How this person signs out here, or null when there is no session. */

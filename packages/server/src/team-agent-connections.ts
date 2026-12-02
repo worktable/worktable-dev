@@ -1,22 +1,26 @@
+import { managesTeam } from "@worktable/types"
 import { APIError } from "better-auth/api"
 import {
-  accessFromScopes,
+  accessForScopes,
   agentConnectionPlatform,
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
+  installForSignInPrincipal,
   isAgentPlatformId,
-  scopesForAccess,
-  type AgentAccess,
+  scopesForGroups,
   type AgentConnection,
+  type AgentPermissionGroup,
   type DirectAgentLabel,
 } from "@worktable/types"
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import {
   bindTeamAgentCredential,
+  changesOnlyAccess,
   createTeamAgent,
   currentRequestIdentity,
   listTeamAgents,
+  requireTeamAgentAccessManager,
   requireTeamAgentAdministrator,
   requireTeamHuman,
   resolveTeamAgentCredential,
@@ -34,6 +38,7 @@ import { participantsByKey, resolveParticipant } from "./participant-store.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { teamDatabasePath } from "./team-database.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
+import { findTeamMemberById } from "./team-members.ts"
 
 function credentialAgentId(key: string): string | null {
   const worktable = currentTeamWorktable()!
@@ -76,11 +81,14 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         space_ids: string | null
         mode: "on-demand" | "always-on"
         icon: string | null
+        machine: string | null
+        install_id: string | null
       },
       [string]
     >(
-      `SELECT a.*, e.user_id AS owner_user_id FROM wt_agents a
+      `SELECT a.*, e.user_id AS owner_user_id, i.machine AS machine, i.id AS install_id FROM wt_agents a
        LEFT JOIN wt_enrollments e ON e.id = a.member_id AND e.worktable_id = a.worktable_id
+       LEFT JOIN wt_agent_installs i ON i.agent_id = a.id AND i.worktable_id = a.worktable_id
        WHERE a.worktable_id = ? ORDER BY a.name, a.id`
     )
     .all(worktable.id)
@@ -120,18 +128,29 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         >("SELECT credential_key, active FROM wt_agent_credentials WHERE agent_id = ? AND (credential_key LIKE 'oauth:%' OR credential_key LIKE 'workos-agent:%') ORDER BY credential_key LIKE 'oauth:%' DESC, active DESC LIMIT 1")
         .get(row.id)
       const signIn = resource?.credential_key.startsWith("oauth:") ?? false
+      const canManage = Boolean(
+        row.active === 1 &&
+        member &&
+        (row.ownership === "personal"
+          ? row.member_id === member.id
+          : managesTeam(member.role))
+      )
       const retiredOnly = Boolean(resource) && !signIn && !credentials.length
       const rawScopes = [
         ...new Set(credentials.flatMap((token) => token.scopes)),
       ]
       const scopes: string[] = teamScopeCeiling(row.scope_ceiling) ?? rawScopes
-      // A sign-in's signed client id says which app it is; a token's label does.
+      // A sign-in's signed client id says which app it is; a token's label
+      // does, and so does the app chosen for an agent's own address, since
+      // Codex shares its signed client with ChatGPT Desktop.
       const target = {
         kind: "mcp-client" as const,
         clientId:
+          (row.install_id ? clientIdForAgentLabel(row.platform) : null) ??
           (resource && signIn
             ? clientIdForSignInPrincipal(resource.credential_key)
-            : null) ?? clientIdForAgentLabel(row.platform),
+            : null) ??
+          clientIdForAgentLabel(row.platform),
       }
       return {
         id: row.id,
@@ -144,14 +163,15 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         icon: row.icon,
         ownership: row.ownership,
         memberId: row.member_id,
+        ownerName:
+          row.ownership === "personal" && row.member_id
+            ? (findTeamMemberById(row.member_id)?.name ?? null)
+            : null,
         spaceIds: row.space_ids === null ? null : JSON.parse(row.space_ids),
-        canManage: Boolean(
-          row.active === 1 &&
-          member &&
-          (row.ownership === "personal"
-            ? row.member_id === member.id
-            : member.role === "owner")
-        ),
+        canManage,
+        canManageAccess:
+          canManage ||
+          Boolean(row.active === 1 && member && managesTeam(member.role)),
         authKind: signIn
           ? "oauth"
           : retiredOnly
@@ -164,11 +184,11 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
           row.ownership === "personal" &&
           row.owner_user_id === member?.userId
         ),
-        access: accessFromScopes(scopes),
+        access: accessForScopes(scopes),
         target,
         mode: row.mode,
         participant: participants.get(row.participant_key) ?? null,
-        machine: null,
+        machine: row.machine,
         scopes,
         connectedAt: credentials[0]?.createdAt ?? null,
         lastSeenAt: credentials.at(-1)?.lastUsedAt ?? null,
@@ -181,11 +201,12 @@ export async function createTeamAgentConnection(input: {
   label: DirectAgentLabel | null
   displayName?: string
   icon?: string | null
-  access: AgentAccess
+  /** What its credential and ceiling grant. */
+  scopes: string[]
 }): Promise<{ token: string; connection: AgentConnection }> {
   const identity = currentRequestIdentity()!
   const member = requireTeamHuman(identity)
-  const scopes = scopesForAccess(input.access)
+  const { scopes } = input
   if (!scopes.length)
     throw new APIError("BAD_REQUEST", {
       message: "Choose at least one kind of access",
@@ -233,7 +254,7 @@ export async function createTeamAgentConnection(input: {
           {
             ...(input.displayName ? { name: input.displayName } : {}),
             ...(input.icon !== undefined ? { icon: input.icon } : {}),
-            scopeCeiling: scopesForAccess(input.access),
+            scopeCeiling: scopes,
           },
           identity
         )
@@ -259,12 +280,14 @@ export async function updateTeamAgentConnection(
   changes: {
     displayName?: string
     icon?: string | null
-    access?: AgentAccess
+    groups?: AgentPermissionGroup[]
     spaceIds?: string[] | null
   }
 ): Promise<AgentConnection | null> {
   const identity = currentRequestIdentity()!
-  requireTeamAgentAdministrator(id, identity)
+  // Owners and admins set any agent's access; the rest stays with its owner.
+  if (changesOnlyAccess(changes)) requireTeamAgentAccessManager(id, identity)
+  else requireTeamAgentAdministrator(id, identity)
   const tokens = (await listTokens()).filter(
     (token) =>
       token.workspace === getWorkspaceRoot() &&
@@ -274,9 +297,9 @@ export async function updateTeamAgentConnection(
   const previousScopes: Array<{ id: string; scopes: string[] }> = []
   let agent: ReturnType<typeof updateTeamAgent>
   try {
-    if (changes.access)
+    if (changes.groups)
       for (const token of tokens) {
-        if (await setTokenScopes(token.id, scopesForAccess(changes.access)))
+        if (await setTokenScopes(token.id, scopesForGroups(changes.groups)))
           previousScopes.push({ id: token.id, scopes: token.scopes })
       }
     agent = updateTeamAgent(
@@ -287,8 +310,8 @@ export async function updateTeamAgentConnection(
         ...(changes.spaceIds !== undefined
           ? { spaceIds: changes.spaceIds }
           : {}),
-        ...(changes.access
-          ? { scopeCeiling: scopesForAccess(changes.access) }
+        ...(changes.groups
+          ? { scopeCeiling: scopesForGroups(changes.groups) }
           : {}),
       },
       identity
@@ -335,7 +358,11 @@ export function disconnectTeamAgentConnection(id: string): boolean {
   return true
 }
 
-/** The Cloud sign-ins a disconnect ended, for the gateway to revoke. */
+/**
+ * The Cloud sign-ins a disconnect ended, for the gateway to revoke. An agent
+ * at its own install address isn't one: its WorkOS consent is shared by every
+ * install of that app, so disconnecting it here ends only this one.
+ */
 export function disconnectedSignIns(id: string): string[] {
   if (!currentTeamWorktable()) return []
   return requireTeamDatabase()
@@ -344,4 +371,5 @@ export function disconnectedSignIns(id: string): string[] {
     )
     .all(id)
     .map((row) => row.credential_key)
+    .filter((key) => !installForSignInPrincipal(key))
 }

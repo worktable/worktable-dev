@@ -31,6 +31,7 @@ import { skillsBrief } from "../skill-notices.ts"
 import { declaresSkills } from "../mcp/skills-extension.ts"
 import { CLIENT_CAPABILITIES_META_KEY } from "@modelcontextprotocol/server"
 import { DEFAULT_AGENT_PRINCIPAL } from "../mcp/helpers.ts"
+import { noteMcpClients } from "../mcp-client-sightings.ts"
 
 // ============================================================
 // Server factory — creates a fresh server per request (stateless)
@@ -66,7 +67,7 @@ async function connectionSkills(
 function remoteMcpServerOptions(
   request: Request,
   identity: TokenIdentity,
-  urlOrigin: string
+  urlOrigin: string | undefined
 ): WorktableMcpServerOptions {
   return {
     version: "0.0.1",
@@ -188,6 +189,11 @@ export interface RemoteMcpRequestOptions {
    * reports the request's calls and saves, and Cloud sends them.
    */
   analytics?: AnalyticsGrant
+  /**
+   * Served inside the caller's process, with no HTTP server behind it: no
+   * file links, as from a stdio server (mcp/in-process.ts).
+   */
+  inProcess?: boolean
 }
 
 /** Tells the Cloud gateway which call it answered, for its request counts. */
@@ -231,12 +237,14 @@ export async function handleRemoteMcpRequest(
     : mcpAnalyticsContext(request, identity)
   if (modern) {
     const messages = (Array.isArray(modern.body) ? modern.body : [modern.body]) as JsonRpcMessage[]
+    // Not awaited: it never delays or fails the request.
+    void noteMcpClients(identity, messages)
     const brief = await connectionSkills(identity, messages)
     const response = await withAnalyticsContext(analytics, () =>
       runWithTeamIdentity(identity, () =>
         handleModernMcpRequest(request, modern.body, {
           server: {
-            ...remoteMcpServerOptions(request, identity, origin),
+            ...remoteMcpServerOptions(request, identity, options.inProcess ? undefined : origin),
             skillsBrief: brief,
             skillsExtension: offersSkills(messages, true),
           },
@@ -295,8 +303,10 @@ export async function handleRemoteMcpRequest(
     // would refuse calls Worktable documents.
     maxRequestBodySize: 128 * 1024 * 1024,
   })
+  // Not awaited: it never delays or fails the request.
+  if (request.method === "POST") void noteMcpClients(identity, await messagesOf())
   const server = createWorktableMcpServer({
-    ...remoteMcpServerOptions(request, identity, origin),
+    ...remoteMcpServerOptions(request, identity, options.inProcess ? undefined : origin),
     skillsBrief: request.method === "POST" ? await connectionSkills(identity, await messagesOf()) : null,
     skillsExtension: request.method !== "POST" || offersSkills(await messagesOf(), false),
   })

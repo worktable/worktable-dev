@@ -77,13 +77,66 @@
           },
           "trustAllAgents": {
             "type": "boolean"
+          },
+          "accounts": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "server": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "token": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "participantName": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "defaultSpaceId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "pendingPairingCode": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "agentConfig": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "ownerMemberId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "trustOwnAgents": {
+                  "type": "boolean"
+                },
+                "trustAllMembers": {
+                  "type": "boolean"
+                },
+                "trustAllAgents": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["server", "token"]
+            }
           }
         },
-        "required": ["server"],
         "anyOf": [
-          { "required": ["token"] },
-          { "required": ["agentAuth"] },
-          { "required": ["pendingAgentAuth"] }
+          { "required": ["server", "token"] },
+          { "required": ["server", "agentAuth"] },
+          { "required": ["server", "pendingAgentAuth"] },
+          { "required": ["accounts"] }
         ]
       },
       "uiHints": {
@@ -139,6 +192,10 @@
         "trustAllAgents": {
           "label": "Trust All Agents",
           "help": "Let agents that other people connected direct this agent."
+        },
+        "accounts": {
+          "label": "Other Worktables",
+          "help": "Each other Worktable this agent is connected to, with its own token and settings. Added by openclaw worktable connect."
         }
       }
     }

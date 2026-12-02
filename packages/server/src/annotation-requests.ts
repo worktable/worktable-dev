@@ -10,12 +10,32 @@
 
 import { createHash } from "node:crypto"
 import { nanoid } from "nanoid"
-import type { AnnotationRecipient, AnnotationRequest } from "@worktable/types"
+import {
+  annotationSentTo,
+  type Annotation,
+  type AnnotationRecipient,
+  type AnnotationRequest,
+} from "@worktable/types"
 
 /** Whoever is replying, as a Threads participant. */
 export interface CommentReplier {
   participantId: string
   kind: "human" | "agent" | "system"
+}
+
+/**
+ * Whether a comment was sent to a participant: addressed to them, or sent to
+ * them in a batch.
+ */
+export function commentSentTo(
+  annotation: Pick<Annotation, "requests" | "metadata">,
+  participantId: string
+): boolean {
+  return (
+    (annotation.requests ?? []).some(
+      (request) => request.to.id === participantId
+    ) || annotationSentTo(annotation)?.to.id === participantId
+  )
 }
 
 /** A short hash of the words that asked, to tell later edits apart. */

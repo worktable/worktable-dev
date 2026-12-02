@@ -4,6 +4,7 @@ import { z } from "zod"
 import { GrokBotEmailAddress } from "@worktable/hosted-contract"
 import { GROK_BOT_SHORTCUT_MESSAGE, isGrokBotShortcut } from "@worktable/types"
 import { listAgentConnections } from "../agent-connection-store.ts"
+import { hasScope } from "../token-store.ts"
 import { visibleGrokBotCandidates } from "../grok-bot-connections.ts"
 import {
   GrokBotConfigurationError,
@@ -73,15 +74,14 @@ grokBotRouter.put("/:id/configuration", async (c) => {
   const candidate = candidates.find(
     (candidate) => candidate.id === c.req.param("id")
   )!
-  if (
-    connections.find(
-      (connection) => connection.participant?.id === candidate.participantId
-    )?.access?.threads === false
+  const agent = connections.find(
+    (connection) => connection.participant?.id === candidate.participantId
   )
+  if (agent && !hasScope(agent.scopes, "threads:write"))
     return c.json(
       {
         error:
-          "Enable Threads access for this agent before connecting Grok Bot",
+          "Give this agent Edit or Read and Reply access before connecting Grok Bot",
         code: "BAD_REQUEST",
       },
       400

@@ -161,6 +161,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  // A test that moved the clock and failed leaves it moved.
+  setSystemTime()
   await client?.close()
   client = null
   setWorkspaceRootOverride(null)
@@ -476,6 +478,13 @@ describe("workspace activity", () => {
 
   it("says when an agent changes an HTML Doc someone else made", async () => {
     const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Board</h1></body></html>`
+    // The agent's two edits must be more than an edit session apart and on
+    // one UTC day to read as one line, so the clock starts at 10:00 UTC: the
+    // last one past, today's or yesterday's.
+    const start = new Date()
+    start.setUTCHours(10, 0, 0, 0)
+    if (start.getTime() > Date.now()) start.setUTCDate(start.getUTCDate() - 1)
+    setSystemTime(start)
     await runAsActivityActor(ownerIdentity().principal, () =>
       createHtmlDocument({
         spaceId: "company",
@@ -491,14 +500,15 @@ describe("workspace activity", () => {
       (await request<ActivityPage>("/api/activity?spaceId=company")).entries.map(
         (entry) => [entry.action, entry.actor.kind, entry.actor.name ?? null]
       )
-    // A new name only goes another way than a change to the page.
+    // A minute on, a new name only goes another way than a change to the page.
+    setSystemTime(new Date(start.getTime() + 60_000))
     await agentTool("worktable_html_write", { action: "rename", spaceId: "company", htmlId: "board", name: "Hiring board" })
     expect(await lines()).toEqual([
       ["doc.edited", "agent", "Codex"],
       ["doc.created", "person", "Owner"],
     ])
-    // Later, the agent changes the page itself.
-    setSystemTime(new Date(Date.now() + 60 * 60_000))
+    // An hour later, the agent changes the page itself.
+    setSystemTime(new Date(start.getTime() + 61 * 60_000))
     const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
     await agentTool("worktable_html_write", {
       action: "update",

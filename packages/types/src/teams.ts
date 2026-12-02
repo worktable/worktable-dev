@@ -1,4 +1,17 @@
-export type TeamRole = "owner" | "member"
+export type TeamRole = "owner" | "admin" | "member"
+
+export function isTeamRole(value: unknown): value is TeamRole {
+  return value === "owner" || value === "admin" || value === "member"
+}
+
+/**
+ * Owners and admins manage people, agents and every Space. Only owners pay,
+ * delete the Worktable, and choose who the owners are.
+ */
+export function managesTeam(role: string | null | undefined): boolean {
+  return role === "owner" || role === "admin"
+}
+
 export type SpaceVisibility = "shared" | "restricted"
 export type SpaceAccessLevel = "read" | "edit" | "manage"
 /** Team-agent access to threads that belong to the Worktable, not a Space. */

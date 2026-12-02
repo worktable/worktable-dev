@@ -10,6 +10,14 @@ import {
   sameAddress,
   type WorktableAccess,
 } from "./access.js"
+import {
+  accountSection,
+  channelSection,
+  DEFAULT_ACCOUNT_ID,
+  listAccountIds,
+  mcpServerName,
+  withAccountSection,
+} from "./accounts.js"
 import type {
   WorktableChannelAccount,
   WorktableClient,
@@ -18,22 +26,15 @@ import type {
 
 const CHANNEL_ID = "worktable"
 
-function channelSection(cfg: OpenClawConfig): Record<string, unknown> {
-  return (
-    ((cfg.channels as Record<string, unknown> | undefined)?.[CHANNEL_ID] as
-      | Record<string, unknown>
-      | undefined) ?? {}
-  )
-}
-
 export function resolveWorktableAccount(
   cfg: OpenClawConfig,
   accountId?: string | null
 ): WorktableChannelAccount {
-  const section = channelSection(cfg)
+  const id = accountId ?? DEFAULT_ACCOUNT_ID
+  const section = accountSection(channelSection(cfg), id)
   const token = typeof section.token === "string" ? section.token : ""
   return {
-    accountId: accountId ?? "default",
+    accountId: id,
     enabled: section.enabled !== false,
     server: typeof section.server === "string" ? section.server : "",
     token,
@@ -59,7 +60,17 @@ export function resolveWorktableAccount(
     trustOwnAgents: section.trustOwnAgents !== false,
     trustAllMembers: section.trustAllMembers === true,
     trustAllAgents: section.trustAllAgents === true,
+    mcpServer: mcpServerName(id),
   }
+}
+
+/** Every Worktable this OpenClaw is connected to, enabled and with a token. */
+export function connectedWorktableAccounts(
+  cfg: OpenClawConfig
+): WorktableChannelAccount[] {
+  return listAccountIds(channelSection(cfg))
+    .map((id) => resolveWorktableAccount(cfg, id))
+    .filter((account) => account.enabled && accountIsConfigured(account))
 }
 
 /** Who this connection takes direction from, as its settings stand. */
@@ -227,6 +238,15 @@ export function pairingCompletionOnce(
   }
 }
 
+/** Settings a running account reads from storage, or not at all. */
+const NOOP_SETTINGS = [
+  "pendingPairingCode",
+  "agentConfig",
+  "trustOwnAgents",
+  "trustAllMembers",
+  "trustAllAgents",
+]
+
 const base = createChannelPluginBase<WorktableChannelAccount>({
   id: CHANNEL_ID,
   meta: {
@@ -244,8 +264,8 @@ const base = createChannelPluginBase<WorktableChannelAccount>({
     blockStreaming: false,
   },
   config: {
-    listAccountIds: () => ["default"],
-    defaultAccountId: () => "default",
+    listAccountIds: (cfg) => listAccountIds(channelSection(cfg)),
+    defaultAccountId: () => DEFAULT_ACCOUNT_ID,
     resolveAccount: resolveWorktableAccount,
     inspectAccount(cfg, accountId) {
       const account = resolveWorktableAccount(cfg, accountId)
@@ -267,8 +287,13 @@ const base = createChannelPluginBase<WorktableChannelAccount>({
       account.needsReconnect ? reconnectMessage(account) : "not configured",
   },
   setup: {
-    applyAccountConfig({ cfg, input }) {
-      const section = { ...channelSection(cfg) }
+    // Another Worktable is added beside the flat section, which stays the
+    // default account; hosts that know this don't move it into `accounts`.
+    ...({ configPromotion: "preserve-root" } as object),
+    applyAccountConfig({ cfg, accountId, input }) {
+      const id = accountId || DEFAULT_ACCOUNT_ID
+      const channel = channelSection(cfg)
+      const section = { ...accountSection(channel, id) }
       const server = input.url ?? input.baseUrl
       // A token given by hand names no approver. The one on record stays only
       // for the same Worktable address.
@@ -288,13 +313,13 @@ const base = createChannelPluginBase<WorktableChannelAccount>({
       delete section.trustAllAgents
       const channels = {
         ...(cfg.channels as Record<string, unknown> | undefined),
-        [CHANNEL_ID]: {
+        [CHANNEL_ID]: withAccountSection(channel, id, {
           ...section,
           ...access,
           enabled: true,
           server,
           token: input.token,
-        },
+        }),
       }
       return { ...cfg, channels } as OpenClawConfig
     },
@@ -317,13 +342,14 @@ export const worktableChannel = createChatChannelPlugin({
       // it. Nothing reads the code after that, and replacing the plugin for
       // that write left the channel stopped until the Gateway restarted.
       // The trust settings are read from storage for every message instead.
-      noopPrefixes: [
-        `channels.${CHANNEL_ID}.pendingPairingCode`,
-        `channels.${CHANNEL_ID}.agentConfig`,
-        `channels.${CHANNEL_ID}.trustOwnAgents`,
-        `channels.${CHANNEL_ID}.trustAllMembers`,
-        `channels.${CHANNEL_ID}.trustAllAgents`,
-      ],
+      noopPrefixes: NOOP_SETTINGS.flatMap((key) => [
+        `channels.${CHANNEL_ID}.${key}`,
+        `channels.${CHANNEL_ID}.accounts.*.${key}`,
+      ]),
+      // A Worktable connected or changed restarts only its own account: each
+      // reads its own settings and never another's. Hosts before 2026.10
+      // restart the channel.
+      ...({ accountScopedRestart: true } as object),
     },
     gateway: {
       async startAccount(ctx) {
@@ -338,17 +364,34 @@ export const worktableChannel = createChatChannelPlugin({
           { OpenClawAgentDispatcher },
           { WorktableConnector },
           { createOpenClawReplyOutbox },
+          { keepToolsOnConnection },
+          { startLibrary },
         ] = await Promise.all([
           import("./openclaw-dispatcher.js"),
           import("./connector.js"),
           import("./reply-outbox.js"),
+          import("./own-connection.js"),
+          import("./library.js"),
         ])
+        // The agent's Worktable tools act as this connection's member; a
+        // check that fails waits for the next start.
+        void keepToolsOnConnection({
+          cfg: ctx.cfg,
+          account: ctx.account,
+          connections: connectedWorktableAccounts(ctx.cfg),
+          log: ctx.log,
+        }).catch((error: unknown) => {
+          ctx.log?.warn?.(
+            `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
+          )
+        })
         const completePairing = pairingCompletionOnce(
           ctx.account.pendingPairingCode,
           async (pairingCode) => {
             const { resumePendingPairingCompletion } =
               await import("./pairing.js")
             await resumePendingPairingCompletion({
+              accountId: ctx.accountId,
               origin: ctx.account.server,
               pairingCode,
               token: ctx.account.token,
@@ -362,7 +405,7 @@ export const worktableChannel = createChatChannelPlugin({
           isOnePersonWorktable: () =>
             isOnePersonWorktable(ctx.account.server, ctx.account.token),
           name: ctx.account.participantName,
-          replyOutbox: createOpenClawReplyOutbox(),
+          replyOutbox: createOpenClawReplyOutbox(undefined, ctx.accountId),
           accountId: ctx.accountId,
           worktableOrigin: ctx.account.server,
           logger: ctx.log,
@@ -398,9 +441,14 @@ export const worktableChannel = createChatChannelPlugin({
           connected: false,
           statusState: "connecting",
         })
+        // This Worktable's Library skills among OpenClaw's, while it runs.
+        const library = startLibrary(ctx.account, () =>
+          worktableClient(ctx.account)
+        )
         try {
           await connector.run(ctx.abortSignal)
         } finally {
+          library.stop()
           ctx.setStatus({
             ...ctx.getStatus(),
             running: false,

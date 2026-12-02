@@ -45,13 +45,26 @@ function storageKey(worktableId: string): string {
     : `worktable-recent-opens:${worktableId}`
 }
 
+/**
+ * Whether two opens are the same page. A skill's address names its library
+ * too, so a skill put in another library is the same skill by its id.
+ */
+function sameOpen(a: RecentOpen, b: RecentOpen): boolean {
+  if (a.path === b.path) return true
+  return (
+    a.role === "skill" &&
+    b.role === "skill" &&
+    a.path.split("/").at(-1) === b.path.split("/").at(-1)
+  )
+}
+
 /** `opens` with `open` first, once, and no longer than the limit. */
 export function withRecentOpen(
   opens: readonly RecentOpen[],
   open: RecentOpen,
   limit = RECENT_OPENS_LIMIT
 ): RecentOpen[] {
-  return [open, ...opens.filter((other) => other.path !== open.path)].slice(
+  return [open, ...opens.filter((other) => !sameOpen(other, open))].slice(
     0,
     limit
   )
@@ -104,7 +117,7 @@ export function withOpenInPlace(
   opens: readonly RecentOpen[],
   open: RecentOpen
 ): RecentOpen[] {
-  const at = opens.findIndex((other) => other.path === open.path)
+  const at = opens.findIndex((other) => sameOpen(other, open))
   if (at === -1) return withRecentOpen(opens, open)
   return opens.map((other, index) => (index === at ? open : other))
 }
@@ -131,7 +144,8 @@ export function withMovedOpens(
   opens: readonly RecentOpen[],
   spaceId: string,
   from: string,
-  to: string
+  to: string,
+  toSpaceId: string = spaceId
 ): RecentOpen[] {
   const fromKey = documentPathKey(from)
   const moved = opens.map((open) => {
@@ -149,7 +163,7 @@ export function withMovedOpens(
     const below = path.split("/").slice(from.split("/").length)
     const next = [to, ...below].join("/")
     const encoded = next.split("/").map(encodeURIComponent).join("/")
-    return { ...open, path: `/spaces/${spaceId}/${match[2]}/${encoded}` }
+    return { ...open, path: `/spaces/${toSpaceId}/${match[2]}/${encoded}` }
   })
   const seen = new Set<string>()
   return moved.filter((open) => {
@@ -164,10 +178,11 @@ export function moveRecentOpens(
   worktableId: string,
   spaceId: string,
   from: string,
-  to: string
+  to: string,
+  toSpaceId: string = spaceId
 ): void {
   const opens = readRecentOpens(worktableId)
-  const next = withMovedOpens(opens, spaceId, from, to)
+  const next = withMovedOpens(opens, spaceId, from, to, toSpaceId)
   if (next.length === opens.length && next.every((open, i) => open === opens[i])) {
     return
   }

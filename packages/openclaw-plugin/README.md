@@ -54,6 +54,26 @@ version from Worktable with the `worktable_skills_read` tool, so the agent
 follows the current one. The Gateway checks Worktable for changes every 15
 minutes and rewrites the pointers.
 
+### Several Worktables
+
+One OpenClaw can be in several Worktables at once, for example yours and your
+team's. Run connect again with the other Worktable's address. It is added
+beside the first, never in its place:
+
+- The agent is a separate member in each Worktable, with its own token and
+  its own rule for who can direct it.
+- Each Worktable's messages are answered in that Worktable, in conversations
+  of their own.
+- The first Worktable's tools are under `worktable`. Each other one's are under
+  `worktable-` and its name, for example `worktable-acme-team`, the name
+  Worktable gives it in coding agents too.
+- Each Worktable's Library skills are listed with its name added, for example
+  `release-checklist-acme-team`.
+
+Connecting again to a Worktable this OpenClaw already has updates that
+connection. To leave a Worktable, disconnect the agent in its **Settings →
+Agents**, then remove its account from OpenClaw's configuration.
+
 ### Guidance comes from the Worktable you connect
 
 The included skills are short too. When the agent uses one, it reads that
@@ -160,19 +180,45 @@ Worktable Cloud (`app.worktable.cloud`), and never a plain-HTTP address for an
 HTTPS one.
 
 - The token, the approving member's ID and the three trust settings are under
-  `channels.worktable` in OpenClaw's configuration.
+  `channels.worktable` in OpenClaw's configuration. Each other Worktable has
+  its own under `channels.worktable.accounts.<name>`.
 - The Worktable's MCP address and the same token are under
-  `mcp.servers.worktable`, and the folder of Library skill pointers is added to
+  `mcp.servers.worktable` (`mcp.servers.worktable-<name>` for another
+  Worktable), and the folder of Library skill pointers is added to
   `skills.load.extraDirs`. For a connection made with 0.0.21 or earlier, the
   plugin adds both when the Gateway starts, once, and records that in
   `channels.worktable.agentConfig`.
 - The Library skill pointers are in `plugins/worktable/library/` under
-  OpenClaw's state directory. They hold each skill's name and when to use it,
+  OpenClaw's state directory, and in `library-<name>/` for another Worktable. They hold each skill's name and when to use it,
   never its text.
 - The installation ID and any replies not yet posted are in
   `plugins/worktable/` under OpenClaw's state directory.
 - Delivered messages are recorded in OpenClaw's plugin state so a restart does
   not handle them twice.
+
+### The agent's tools use only this connection
+
+Each time the Gateway starts the channel, the plugin makes sure the agent's
+Worktable tools act under its own name:
+
+- In the Codex settings OpenClaw keeps for each agent
+  (`agents/<agent>/agent/codex-home/config.toml` under OpenClaw's state
+  directory), it sets `[apps.<id>] enabled = false` for Worktable's app, so
+  Codex signed in to a ChatGPT account doesn't hand the agent that account's
+  Worktable. It also removes every server there that reaches one of the
+  agent's Worktables with a token other than that Worktable's own connection,
+  and every server named `worktable` or `worktable-…`. OpenClaw already gives
+  Codex each connection's server. A file it can't
+  change without touching anything else stays as it is, and the Gateway log
+  says what to change by hand. An agent set to share your own Codex settings
+  (`appServer.homeScope: "user"`) is left alone.
+- If a Worktable's own server (`mcp.servers.worktable`, or
+  `worktable-<name>`) has a token other than its connection's, it asks that
+  Worktable who each token posts as (`GET /api/threads/participants/self`).
+  When they differ, it puts the connection's token back. It never changes
+  another Worktable's server.
+
+Each change is one line in the Gateway log. Nothing is posted to Worktable.
 
 ## Security
 

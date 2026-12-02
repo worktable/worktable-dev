@@ -41,6 +41,7 @@ import {
   type WorkspaceImportJob,
 } from "@/lib/workspace-transfer-api"
 import { humanBytes } from "@/lib/bytes"
+import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 
 const EXPORT_OPTIONS: Array<{
   value: string
@@ -68,10 +69,13 @@ function historySummary(job: WorkspaceImportJob): string {
 }
 
 export function PortabilitySection() {
+  // Importing replaces the whole Worktable, so admins only export.
+  const imports =
+    useDeploymentInfo().data?.capabilities.workspaceImport !== false
   return (
     <Card className="gap-3 px-4">
       <ExportControls />
-      <ImportControls />
+      {imports ? <ImportControls /> : null}
       <WorkspaceClearControls />
     </Card>
   )

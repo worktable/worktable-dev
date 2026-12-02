@@ -19,7 +19,8 @@ To set up one client, run `worktable mcp setup <client>` with `claude-code`,
 `codex`, `cursor`, `vscode`, `copilot`, `antigravity`, `devin`, `junie`,
 `opencode`, `kilo`, `pi`, `droid`, `cline`, `amp`, `zed`, `warp`, or `kiro`.
 For Goose, use the
-configuration from `worktable mcp print-config goose`.
+configuration from `worktable mcp print-config goose`. Each agent gets its own
+key, so it shows in Worktable under its own name.
 
 For an agent on another computer, choose it under **Connect App** and copy its
 command, or run `worktable agent invite` on the Worktable host. The command
@@ -45,12 +46,41 @@ sign in, for example when an agent runs it, it prints that step too. The
 command needs Node.js 18 or later, or Bun; without either, it connects Claude
 Code and Codex only.
 
+Whichever way you connect Claude Code or Codex, Worktable turns off the
+Worktable connection it gets from your claude.ai or ChatGPT account, so the
+agent works only as itself. In Codex that is `enabled = false` for Worktable's
+app under `[apps]` in `config.toml`; in Claude Code, a `deniedMcpServers` entry
+for `claude.ai Worktable` in its user `settings.json`. Your other apps and
+connectors stay on. `worktable mcp remove` turns back on what setup turned
+off, once the agent has no Worktable left, whichever Worktable on this computer
+turned it off.
+
+Agents an earlier version connected get the same when Worktable first starts
+after an update: their own key, and the account's Worktable turned off. Entries
+you added yourself are left as they are.
+
+### Several Worktables
+
+A coding agent can work in several Worktables at once, such as your own and
+your team's. In each one it is a separate member with the same name, and in
+the agent each has its own entry:
+
+- The first Worktable an agent connects is `worktable`.
+- Each other one is named after its Worktable, such as `worktable-acme`. Its
+  tools carry that name, so a request about Acme's work goes to Acme.
+- Connecting a Worktable the agent already has updates its own entry. An
+  entry belongs to the Worktable whose address it calls.
+
+Connecting never replaces another Worktable's entry. `worktable mcp remove`
+removes only this Worktable's, and leaves the others.
+
 For any other MCP agent, choose **Other**. On Cloud, add the address to your
 agent and sign in. On local or self-hosted Worktable, run the command shown,
 or create an access token under **Other Ways** and copy it while it is shown.
 
 Once an agent connects, the same card shows its name and access. Change them
-there, or later with **Edit** under **Connected Agents**.
+there, or later under **Agents**: its access on its row, and its name by
+selecting it.
 
 ### OpenCode and Kilo
 
@@ -91,8 +121,7 @@ On local or self-hosted Worktable, choose the app and run the command shown:
 
 Then start a new session, or reload VS Code. If the Worktable plugin for Cloud
 is already installed in Copilot CLI, its Cloud server takes the place of this
-connection: run `copilot plugin uninstall worktable`, then the command again
-with `--replace`.
+connection: run `copilot plugin uninstall worktable`, then the command again.
 
 ### Devin and Junie
 
@@ -410,12 +439,8 @@ then add the official Worktable app in ChatGPT or Claude. Turning Link on there
 makes the app work in this Worktable: one already connected moves here, and the
 next one added starts here.
 
-The setup shows where ChatGPT, Claude or Grok works now. When it works in
-another Worktable, **Move Here** moves it to this one after asking: it stops
-working in the other Worktable, including any auto-reply there. Its row under
-**Connected Agents** says the same. **Change** in its **Edit** opens Cloud's
-[Apps page](https://app.worktable.cloud/gateway/worktables/apps), which moves
-an app to any of your Worktables.
+To move ChatGPT, Claude or Grok to another of your Worktables, use Cloud's
+[Apps page](https://app.worktable.cloud/gateway/worktables/apps).
 
 ChatGPT answers comments and messages on its own once it works in this
 Worktable and you paste the prompt from **Copy Prompt** into a Work chat, on
@@ -465,15 +490,25 @@ intended workspace and Spaces. A conversation-only agent may not be able to
 call it; send it a test message instead.
 
 On local and self-hosted Worktable, choose an agent's access when you connect
-it: **Threads**, **Read workspace**, and **Edit workspace**. All three are on
-by default, and always-on agents always keep Threads. Reconnecting the same app
-or client counts as the same agent, and its access applies to every token it
-holds. Select **Edit** on a connected agent to rename it, change its icon, or
-change its access. Its name is also its name in threads.
+it:
 
-To disconnect, remove the client configuration and revoke its token or
-connection in **Settings → Agents**. Removing the configuration alone does not
-revoke access. Disconnect apps connected through Worktable Link in Cloud with
+- **Edit** (the default): read, change Docs, Records and files, and reply in
+  threads and comments.
+- **Read and Reply**: read, take part in threads, and reply to comments sent to
+  it. It can't start, change or resolve comments.
+- **Read Only**: read, including threads, without replying.
+
+Always-on agents can't be Read Only, since replying is how they answer. An
+agent connected with other access shows **Custom** and keeps it until you pick
+a level. Reconnecting the same app or client counts as the same agent, and its
+access applies to every token it holds. **Settings → Agents** lists each agent
+with its access, which you can change there. Select an agent's name to rename
+it or change its icon. Its name is also its name in threads. On a Team, owners
+and admins set any agent's access and remove it; members manage their own.
+
+To disconnect, remove the client configuration and remove the agent in
+**Settings → Agents**. Removing the configuration alone does not revoke
+access. Disconnect apps connected through Worktable Link in Cloud with
 **Manage**. Signing out of Cloud in the browser does not disconnect agents.
 
 Install optional [skills](/agents/skills/) after verifying the connection.

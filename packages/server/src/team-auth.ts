@@ -19,10 +19,10 @@ import {
 } from "./team-database.ts"
 import {
   findTeamMember,
-  isTeamRole,
   recordTeamEnrollment,
   retireTeamEnrollment,
 } from "./team-members.ts"
+import { isTeamRole } from "@worktable/types"
 import { isHosted } from "./hosted.ts"
 import { applyInvitationStartSpace } from "./team-invitations.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -88,6 +88,13 @@ function teamAuthOptions(origin: string) {
         roles: {
           owner: administrativeAccess.newRole({
             organization: ["update", "delete"],
+            member: ["create", "update", "delete"],
+            invitation: ["create", "cancel"],
+          }),
+          // Everything an owner may do here except delete the organization;
+          // changing owners is also refused for anyone who isn't one.
+          admin: administrativeAccess.newRole({
+            organization: ["update"],
             member: ["create", "update", "delete"],
             invitation: ["create", "cancel"],
           }),

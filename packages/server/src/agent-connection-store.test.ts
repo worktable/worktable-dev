@@ -11,7 +11,10 @@ import {
   updateAgentConnection,
   upsertAgentConnection,
 } from "./agent-connection-store.ts"
-import { DEFAULT_AGENT_TOKEN_SCOPES } from "@worktable/types"
+import {
+  DEFAULT_AGENT_TOKEN_SCOPES,
+  permissionGroupsForLevel,
+} from "@worktable/types"
 import { resolveParticipant } from "./participant-store.ts"
 import {
   cachedParticipantPresentations,
@@ -50,11 +53,11 @@ describe("semantic agent connections", () => {
   it("keeps unnamed manual clients separate when their access is edited", async () => {
     const first = await createAgentCredential({
       label: null,
-      access: { threads: true, read: false, edit: false },
+      groups: ["conversations"],
     })
     const second = await createAgentCredential({
       label: null,
-      access: { threads: true, read: true, edit: true },
+      groups: permissionGroupsForLevel("edit"),
     })
     expect(first.connection.id).not.toBe(second.connection.id)
     expect(first.connection.participant?.id).not.toBe(
@@ -67,7 +70,7 @@ describe("semantic agent connections", () => {
     ).toHaveLength(2)
     await updateAgentConnection(second.connection.id, {
       displayName: "Research",
-      access: { threads: true, read: true, edit: false },
+      groups: permissionGroupsForLevel("read-reply"),
     })
     expect((await verifyToken(first.token))?.scopes).not.toContain("docs:read")
     await disconnectAgentConnection(second.connection.id)
@@ -104,14 +107,14 @@ describe("semantic agent connections", () => {
       platform: "grok-bot",
       mode: "always-on",
     })
-    const access = { threads: false, read: true, edit: true }
-    await expect(updateAgentConnection(id, { access })).rejects.toThrow(
-      "An always-on agent needs threads"
+    const groups = permissionGroupsForLevel("read-only")
+    await expect(updateAgentConnection(id, { groups })).rejects.toThrow(
+      "An always-on agent needs to reply"
     )
     expect((await verifyToken(credential.token))?.scopes).toEqual(["*"])
     await removeGrokBot("fixture-grok")
-    expect((await updateAgentConnection(id, { access }))?.access?.threads).toBe(
-      false
+    expect((await updateAgentConnection(id, { groups }))?.access).toBe(
+      "read-only"
     )
   })
 
@@ -331,7 +334,7 @@ describe("semantic agent connections", () => {
     // Setting it up again re-issues its credential; it stays the same agent,
     // with the access its owner chose.
     await updateAgentConnection(codex.id, {
-      access: { threads: true, read: true, edit: false },
+      groups: permissionGroupsForLevel("read-reply"),
     })
     expect(await recipients()).toContain("Desk Codex")
     const reissued = await rotateAgentCredential({
@@ -346,7 +349,7 @@ describe("semantic agent connections", () => {
     ).toMatchObject({
       displayName: "Desk Codex",
       icon: "terminal",
-      access: { threads: true, read: true, edit: false },
+      access: "read-reply",
     })
     const rotatedDirectory = await listThreadParticipantsForDisplay()
     for (const credential of [desktop, reissued]) {

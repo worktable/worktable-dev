@@ -6,6 +6,8 @@ For a substantial feature, link the discussion that agreed its scope.
 ## Verification
 
 Describe the relevant checks and the runtime behavior you exercised.
+If this makes something slower on purpose, add a `perf-change` block and
+label (see scripts/perf/README.md).
 Use synthetic examples. Remove credentials, private workspace content, and
 personal information from the diff, screenshots, logs, and attachments.
 

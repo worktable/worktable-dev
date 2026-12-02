@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -21,7 +21,13 @@ import {
   verifyToken,
   type RequestPrincipal,
 } from "./token-store.ts"
-import { setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
+import { worktableLabel } from "./worktable-handle.ts"
+import {
+  isStrongClientMismatch,
+  mcpClientsForCredential,
+  resetMcpClientSightingsForTests,
+} from "./mcp-client-sightings.ts"
 
 // The local MCP bridge (stdio forwarding, Claude Desktop) reaches this
 // stateless route over HTTP. These tests drive the route the way the bridge
@@ -142,6 +148,7 @@ beforeEach(async () => {
   appDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-app-"))
   setWorkspaceRootOverride(workspaceDir)
   setAppDirOverride(appDir)
+  ensureWorkspaceManifest()
   const now = new Date().toISOString()
   await writeSpace({
     type: "worktable.space",
@@ -576,6 +583,42 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     await drainActivity()
   })
 
+  it("waits on a Space named with this Worktable's handle, and refuses another's", async () => {
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const { handle } = worktableLabel()!
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (spaceId: string) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, scope: { spaceId } } },
+        { token, capabilities: tasks }
+      )
+    const started = await wait(`connected-agents@${handle}`)
+    expect(started.reply.result).toMatchObject({ resultType: "task", status: "working" })
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Arrived while waiting.",
+      author: { type: "user", id: "user", name: "Karo" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const polled = (
+      await modernPost("tasks/get", { taskId: started.reply.result?.taskId }, { token, capabilities: tasks })
+    ).reply.result as { status: string }
+    expect(polled.status).toBe("completed")
+    const refused = (await wait("connected-agents@k7q2m9xd")).reply.result as {
+      isError?: boolean
+      content: Array<{ text: string }>
+    }
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toContain("wrong_worktable")
+    await drainActivity()
+  })
+
   it("offers events to subscribe to with the released tools", async () => {
     process.env["WORKTABLE_MCP_MODERN"] = "1"
     const { token } = await createToken({ scopes: ["*"], agent: "chatgpt" })
@@ -611,5 +654,101 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
       expect(status).toBe(400)
       expect(reply.error?.code).toBe(-32000)
     }
+  })
+})
+
+// Each MCP client names itself when it connects. Worktable keeps, per agent
+// credential, the first client and each one since, so work done through a
+// copied key can later be shown under the program that did it.
+
+async function initializeAs(token: string, clientInfo: Record<string, unknown>) {
+  const app = new Hono()
+  app.route("/mcp", mcpRouter)
+  const response = await app.fetch(
+    new Request("http://127.0.0.1/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+      }),
+    })
+  )
+  expect(response.status).toBe(200)
+}
+
+describe("Programs that use an agent's credential", () => {
+  it("keeps the first client and each one since, writing only on a change", async () => {
+    const cursor = await createToken({ scopes: ["*"], agent: "cursor" })
+    const other = await createToken({ scopes: ["*"], agent: "claude-code" })
+    await initializeAs(cursor.token, { name: "cursor-vscode", version: "1.2" })
+    await initializeAs(other.token, { name: "claude-code", version: "2.0" })
+    // The key copied into OpenClaw's config.
+    await initializeAs(cursor.token, { name: "@worktable/openclaw", version: "0.0.20" })
+
+    const record = await mcpClientsForCredential(cursor.metadata.principal.id)
+    expect(record?.first).toMatchObject({ name: "cursor-vscode", version: "1.2", platform: "cursor" })
+    expect(record?.clients.map((client) => client.platform)).toEqual(["cursor", "openclaw"])
+    expect(isStrongClientMismatch(record!.first.name, record!.clients[1]!.name)).toBe(true)
+    expect((await mcpClientsForCredential(other.metadata.principal.id))?.clients).toHaveLength(1)
+
+    // The same client again changes nothing, so nothing is written.
+    const file = join(appDir, "mcp-clients.json")
+    const before = await stat(file)
+    await initializeAs(cursor.token, { name: "cursor-vscode", version: "1.2" })
+    await mcpClientsForCredential(cursor.metadata.principal.id)
+    expect((await stat(file)).ino).toBe(before.ino)
+
+    // A 2026-07-28 client names itself in every request's _meta.
+    process.env["WORKTABLE_MCP_MODERN"] = "1"
+    await modernPost("tools/list", {}, { token: other.token })
+    expect(
+      (await mcpClientsForCredential(other.metadata.principal.id))?.clients.map((client) => client.name)
+    ).toEqual(["claude-code", "modern"])
+
+    // A write that fails isn't taken as recorded, and what was saved stays:
+    // the next request retries.
+    const late = await createToken({ scopes: ["*"], agent: "codex" })
+    const blocked = `${file}.tmp-${process.pid}`
+    await mkdir(blocked)
+    await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
+    expect(await mcpClientsForCredential(late.metadata.principal.id)).toBeNull()
+    await rm(blocked, { recursive: true })
+    await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
+    expect((await mcpClientsForCredential(cursor.metadata.principal.id))?.clients).toHaveLength(2)
+    expect((await mcpClientsForCredential(late.metadata.principal.id))?.first.name).toBe("codex-mcp-client")
+  })
+
+  it("drops a malformed entry it finds on disk and keeps recording", async () => {
+    const cursor = await createToken({ scopes: ["*"], agent: "cursor" })
+    const credential = cursor.metadata.principal.id
+    await writeFile(
+      join(appDir, "mcp-clients.json"),
+      JSON.stringify({
+        type: "worktable.mcp-clients",
+        version: 1,
+        credentials: { [credential]: "not a list", other: [{ name: 1 }] },
+      })
+    )
+    resetMcpClientSightingsForTests()
+    await initializeAs(cursor.token, { name: "cursor-vscode", version: "1.2" })
+    expect((await mcpClientsForCredential(credential))?.first.name).toBe("cursor-vscode")
+    expect(await mcpClientsForCredential("other")).toBeNull()
+  })
+
+  it("calls only two known, unrelated programs a strong mismatch", () => {
+    expect(isStrongClientMismatch("claude-code", "codex-mcp-client")).toBe(true)
+    // A name Worktable doesn't know, or its own bridge, says nothing.
+    expect(isStrongClientMismatch("my-agent", "cursor-vscode")).toBe(false)
+    expect(isStrongClientMismatch("worktable-cli-bridge", "claude-code")).toBe(false)
+    // One chat app's own surfaces under one grant.
+    expect(isStrongClientMismatch("openai-mcp", "codex-mcp-client")).toBe(false)
+    expect(isStrongClientMismatch("claude-ai", "worktable-claude-desktop")).toBe(false)
   })
 })

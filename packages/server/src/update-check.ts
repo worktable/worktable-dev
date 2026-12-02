@@ -420,7 +420,7 @@ async function fetchChannelTarget(
   }
   if (!response.ok) return { ok: false, failure: "http" }
   try {
-    const target = resolveChannelTarget(await response.json(), channel)
+    const target = resolveChannelTarget(await response.json(), channel, process.platform)
     return target
       ? { ok: true, target }
       : { ok: false, failure: "invalid-manifest" }

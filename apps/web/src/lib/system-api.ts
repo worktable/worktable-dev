@@ -143,6 +143,8 @@ export interface DeploymentInfo {
     workspaceUrl: boolean
     workspaceClear?: boolean
     workspacePortability: boolean
+    /** Replacing the whole Worktable from a package; Teams keep it to owners. */
+    workspaceImport?: boolean
     editorSettings: boolean
     historySettings: boolean
     softwareUpdates: boolean
@@ -201,6 +203,11 @@ export interface ConnectionInfo {
    * command runs. Null for builds that aren't a release; older servers omit it.
    */
   connectorRelease?: string | null
+  /**
+   * True when Cloud gives each coding agent its own address, made when its
+   * command is shown, so each install is its own agent.
+   */
+  installAddresses?: boolean
 }
 
 /**

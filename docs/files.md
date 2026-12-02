@@ -242,18 +242,25 @@ the new Space, since each names its Space and path. Open comment requests
 stay open in Pending through the move. The old
 Space keeps a forward at its old path (`doc-departures.json`), read only when
 a lookup there misses: the old address leads to the Doc for someone who can
-read the new Space, and is plain not found for anyone else. The path stays
-reserved for the Doc for 30 days. Folders, archived Docs, Docs with sub-Docs
-or files under them, and HTML Docs that use Records don't move between Spaces
-yet. Share links that open Records end, as do links whose maker can't open the
-new Space.
+read the new Space, and is plain not found for anyone else. For 30 days no
+other Doc moved from a Space takes the path; a new Doc made there does, and
+the forward stops applying there, as a name freed by a move within a Space is
+free at once. Folders, archived Docs (their archive is kept in their Space),
+Docs with sub-Docs or files under them, and HTML Docs that use Records don't
+move between Spaces yet. Share links that open Records end, as do links whose
+maker can't open the new Space.
+
+A move or rename onto a path another document holds is refused, and the
+refusal says when that document is archived, since an archived one is out of
+sight.
 
 **Why:** comments, links and history belong to the thing, not to its current
 name.
 
 **Enforced in:** `document-inventory.ts`, `document-lifecycle-journal.ts`,
 `document-write-service.ts`, `deleted-items.ts`, `document-space-move.ts` and
-`document-space-move-records.ts` (between Spaces), `doc-departures.ts`.
+`document-space-move-records.ts` (between Spaces), `doc-departures.ts`,
+`document-occupant.ts` (what holds a path, and whether it's archived).
 
 **Proved by:**
 
@@ -270,7 +277,8 @@ name.
 - `routes-documents.test.ts` "takes its history, comments and share links
   along, and forwards its old address": a Doc moved to another Space keeps its
   id, versions, comment and view link, its old address names where it went,
-  and it moves back.
+  and it moves back; an archived Doc stays, and a refusal names an archived
+  Doc that holds the path.
 - `document-lifecycle-journal.test.ts` "moves a document to another Space all
   or nothing, whichever step a crash interrupts".
 
@@ -283,8 +291,6 @@ name.
   Doc, and the Doc's own links and images into the old Space, stop resolving;
   the move reports them, up to ten of each. Older versions that showed files
   from the old Space don't show them.
-- A new Doc made at a departed path takes it, and the forward no longer
-  applies there; only another Doc moved from a Space is held off for 30 days.
 
 ## Knowing what a file is
 

@@ -354,6 +354,16 @@ jobs:
           node-version: 24.22.3
       - name: Require every selected job
         run: bun scripts/testing/source-verification.ts
+      # After two nights in a row in which the speed nightly measured
+      # nothing, only changes to the speed harness merge
+      # (scripts/perf/nightly-check.ts).
+      - name: Speed nightly
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: bun scripts/perf/nightly-check.ts
       - name: Download selected lane evidence
         if: always() && needs.plan.outputs.required == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -444,6 +454,11 @@ jobs:
           esac
           tag="v${version%%+*}"
           (cd dist/lab-releases && sha256sum -c checksums.txt)
+          # A Mac CLI reaches beta only signed, with a Desktop beta build.
+          if compgen -G "dist/lab-releases/worktable-darwin-*" > /dev/null; then
+            echo "::error::Beta builds must not carry an unsigned Mac CLI" >&2
+            exit 1
+          fi
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" dist/lab-releases/* \
               --repo "$GITHUB_REPOSITORY" \

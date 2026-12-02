@@ -24,15 +24,16 @@ import { basename } from "node:path"
 import { Hono, type Context } from "hono"
 import { requestSource } from "../request-source.ts"
 import {
-  type AgentAccess,
   type AgentConnectionTarget,
   AGENT_PLATFORMS,
   type AgentPlatformId,
   CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
   DEFAULT_AGENT_TOKEN_SCOPES,
+  permissionGroupsForLevel,
   platformForClient,
-  scopesForAccess,
+  requestedGroups,
+  scopesForGroups,
 } from "@worktable/types"
 import { ownerIdentity, requireAgentManager } from "../auth.ts"
 import {
@@ -75,7 +76,7 @@ import {
   type ConnectionRequestTarget,
 } from "../connection-request-store.ts";
 import { readSpace } from "../store.ts";
-import { getWorkspaceRoot } from "../workspace.ts";
+import { ensureWorkspaceManifest, getWorkspaceRoot } from "../workspace.ts";
 import { hostedAgentBase, isHosted } from "../hosted.ts";
 import { resolveOrigin } from "./system.ts";
 
@@ -229,16 +230,9 @@ async function defaultAgentName(
   }
 }
 
-function parseAccess(value: unknown): AgentAccess | undefined | false {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const access = value as Record<string, unknown>;
-  return typeof access.threads === "boolean" &&
-    typeof access.read === "boolean" &&
-    typeof access.edit === "boolean"
-    ? { threads: access.threads, read: access.read, edit: access.edit }
-    : false;
-}
+const BAD_ACCESS = "level must be edit, read-reply or read-only";
+const ALWAYS_ON_NEEDS_REPLIES =
+  "an always-on agent needs to reply: that is how it answers what's sent to it";
 
 /**
  * Where an agent reaches this Worktable. On Cloud that is the workspace's
@@ -291,11 +285,13 @@ ownerSurface.post("/", async (c) => {
     displayName?: unknown;
     scopes?: unknown;
     target?: unknown;
+    level?: unknown;
     access?: unknown;
     icon?: unknown;
   } | null;
 
-  const access = parseAccess(body?.access);
+  // A level, or checkboxes from a Cloud before levels.
+  const groups = requestedGroups(body?.level, body?.access);
   // An icon chosen before the agent connects; it applies to the new agent.
   if (
     body?.icon !== undefined &&
@@ -310,16 +306,10 @@ ownerSurface.post("/", async (c) => {
     );
   }
   const icon = typeof body?.icon === "string" ? { icon: body.icon } : {};
-  if (access === false) {
-    return c.json(
-      {
-        error: "access must have boolean threads, read, and edit",
-        code: "BAD_REQUEST",
-      },
-      400
-    );
+  if (groups === null) {
+    return c.json({ error: BAD_ACCESS, code: "BAD_REQUEST" }, 400);
   }
-  if (access && body?.scopes !== undefined) {
+  if (groups && body?.scopes !== undefined) {
     return c.json(
       {
         error: "access and scopes cannot both be supplied",
@@ -367,12 +357,9 @@ ownerSurface.post("/", async (c) => {
         400
       );
     }
-    if (access && !access.threads) {
+    if (groups && !groups.includes("conversations")) {
       return c.json(
-        {
-          error: "an always-on agent needs threads: that is how it receives messages",
-          code: "BAD_REQUEST",
-        },
+        { error: ALWAYS_ON_NEEDS_REPLIES, code: "BAD_REQUEST" },
         400
       );
     }
@@ -408,9 +395,9 @@ ownerSurface.post("/", async (c) => {
   }
 
   let scopes = target
-    ? scopesForAccess(access || DEFAULT_AGENT_ACCESS)
-    : access
-      ? scopesForAccess(access)
+    ? scopesForGroups(groups ?? permissionGroupsForLevel(DEFAULT_ACCESS_LEVEL))
+    : groups
+      ? scopesForGroups(groups)
       : [...DEFAULT_AGENT_TOKEN_SCOPES];
   if (scopes.length === 0) {
     return c.json(
@@ -556,7 +543,13 @@ pairingRouter.post("/target", async (c) => {
       result.reason === "not_found" ? 404 : 410
     );
   }
-  return c.json({ client: result.client });
+  // Where the code connects and the Worktable's name, so the connector can
+  // give it its own entry in each client before the code is used.
+  return c.json({
+    client: result.client,
+    mcpUrl: result.mcpUrl,
+    name: ensureWorkspaceManifest().name,
+  });
 });
 
 // POST /api/pairing/redeem — the connector trades the code for the endpoint
@@ -1170,7 +1163,7 @@ pairingRouter.post("/requests/poll", async (c) => {
                 displayName: approval.displayName,
                 ...icon,
               },
-        scopes: scopesForAccess(approval.access),
+        scopes: scopesForGroups(approval.groups),
         mcpUrl,
       });
       if (teamsEnabled()) {
@@ -1225,6 +1218,7 @@ ownerSurface.post("/requests/:code/approve", async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     displayName?: unknown;
     icon?: unknown;
+    level?: unknown;
     access?: unknown;
   } | null;
   const displayName =
@@ -1239,34 +1233,23 @@ ownerSurface.post("/requests/:code/approve", async (c) => {
   ) {
     return c.json({ error: "icon must be an icon name or null", code: "BAD_REQUEST" }, 400);
   }
-  const access = parseAccess(body?.access);
-  if (!access) {
-    return c.json(
-      {
-        error: "access must have boolean threads, read, and edit",
-        code: "BAD_REQUEST",
-      },
-      400
-    );
-  }
-  if (scopesForAccess(access).length === 0) {
-    return c.json({ error: "choose at least one kind of access", code: "BAD_REQUEST" }, 400);
+  // A level, or checkboxes from a Cloud before levels.
+  const groups = requestedGroups(body?.level, body?.access);
+  if (!groups) {
+    return c.json({ error: BAD_ACCESS, code: "BAD_REQUEST" }, 400);
   }
   const pending = await getConnectionRequest(c.req.param("code"));
-  if (pending?.target.kind === "agent-adapter" && !access.threads) {
-    return c.json(
-      {
-        error: "an always-on agent needs threads: that is how it receives messages",
-        code: "BAD_REQUEST",
-      },
-      400
-    );
+  if (
+    pending?.target.kind === "agent-adapter" &&
+    !groups.includes("conversations")
+  ) {
+    return c.json({ error: ALWAYS_ON_NEEDS_REPLIES, code: "BAD_REQUEST" }, 400);
   }
   const settled = await settleConnectionRequest(c.req.param("code"), {
     ...(teamsEnabled() ? { teamMemberId: requireTeamHuman(c.get("identity")).id } : {}),
     displayName,
     icon: typeof body?.icon === "string" ? body.icon : null,
-    access,
+    groups,
   });
   if (!settled) {
     return c.json(

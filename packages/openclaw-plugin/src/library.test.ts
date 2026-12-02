@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { LibrarySkillFolder, librarySkillsFrom } from "./library.js"
+import { LibrarySkillFolder, librarySkillsFrom, startLibrary } from "./library.js"
 
 const folders: string[] = []
 afterEach(async () => {
@@ -56,5 +56,34 @@ describe("the team's Library skills as OpenClaw skills", () => {
 
     expect(await skills.refresh()).toBe(true)
     expect(await readdir(folder)).toEqual([])
+  })
+
+  it("keeps another Worktable's skills in its own folder, named for it and read through its own server", async () => {
+    const root = await mkdtemp(join(tmpdir(), "worktable-library-"))
+    folders.push(root)
+    let closed = 0
+    const library = startLibrary(
+      { accountId: "acme-team", mcpServer: "worktable-acme-team" },
+      async () => ({
+        librarySkills: async () => ({
+          skills: [{ name: "release-checklist", description: "Use when shipping a release." }],
+        }),
+        close: async () => {
+          closed += 1
+        },
+      }),
+      { OPENCLAW_STATE_DIR: root }
+    )
+    library.stop()
+    // One refresh run to the end, rather than waiting on the background one.
+    expect(await library.refresh()).toBe(true)
+    expect(closed).toBeGreaterThan(0)
+    const folder = join(root, "plugins", "worktable", "library-acme-team")
+    const file = join(folder, "release-checklist-acme-team", "SKILL.md")
+    const listed = await readFile(file, "utf8")
+    expect(listed).toContain("name: release-checklist-acme-team")
+    expect(listed).toContain(
+      'worktable_skills_read tool of the worktable-acme-team server (name: "release-checklist")'
+    )
   })
 })

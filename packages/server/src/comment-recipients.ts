@@ -9,14 +9,39 @@
 import type { AnnotationRecipient } from "@worktable/types"
 import { resolveParticipant } from "./participant-store.ts"
 import { listThreadParticipants } from "./thread-service.ts"
-import type { TokenIdentity } from "./token-store.ts"
-import type { CommentReplier } from "./annotation-requests.ts"
+import { hasScope, type TokenIdentity } from "./token-store.ts"
+import { commentSentTo, type CommentReplier } from "./annotation-requests.ts"
+import { readAnnotation } from "./annotation-store.ts"
 
 /** At most this many recipients on one comment or reply. */
 export const MAX_COMMENT_RECIPIENTS = 10
 
 export class CommentRecipientError extends Error {
   readonly code = "COMMENT_RECIPIENT"
+}
+
+export class CommentReplyRefusedError extends Error {
+  readonly code = "NOT_SENT_TO_YOU"
+  constructor() {
+    super("This agent can reply only to comments sent to it.")
+  }
+}
+
+/**
+ * Refuse a reply the caller may not make. A caller who may change comments
+ * replies to any; one who may only reply (Read and Reply), only to a comment
+ * sent to them.
+ */
+export async function assertMayReply(
+  identity: Pick<TokenIdentity, "scopes">,
+  spaceId: string,
+  annotationId: string,
+  replier: CommentReplier
+): Promise<void> {
+  if (hasScope(identity.scopes, "annotations:write")) return
+  const annotation = await readAnnotation(spaceId, annotationId)
+  if (!commentSentTo(annotation, replier.participantId))
+    throw new CommentReplyRefusedError()
 }
 
 type CommenterIdentity = Pick<

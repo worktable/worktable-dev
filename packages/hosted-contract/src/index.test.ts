@@ -23,6 +23,8 @@ import {
   HOSTED_OAUTH_SCOPES,
   MCP_RESOURCE_PATH,
   hostedOAuthPrincipalId,
+  installForAudience,
+  installResourceUrl,
   sameAuthorizationServerIssuer,
   tenantResourceUrl,
   TenantProvisionInput,
@@ -97,6 +99,29 @@ describe("hosted OAuth connection contract", () => {
     expect(hostedOAuthPrincipalId("client_1", "user_1")).toBe(
       "oauth:client_1:user_1"
     )
+    // A coding agent at its own address is one member per install; a chat
+    // app there keeps its one principal.
+    const codex = "https://chatgpt.com/oauth/codex/client.json"
+    const chatgpt = "https://chatgpt.com/oauth/app_1/client.json"
+    const resource = "https://cloud.example/api/mcp/w/wt_1"
+    const install = installForAudience(
+      installResourceUrl(resource, "abcdefghijklmnop"),
+      resource
+    )
+    expect(install).toBe("abcdefghijklmnop")
+    expect(hostedOAuthPrincipalId(codex, "user_1", install)).toBe(
+      `oauth:${codex}:user_1:i:abcdefghijklmnop`
+    )
+    expect(hostedOAuthPrincipalId(chatgpt, "user_1", install)).toBe(
+      `oauth:${chatgpt}:user_1`
+    )
+    for (const audience of [
+      resource,
+      `${resource}/i/short`,
+      `${resource}/i/abcdefghijklmnop/extra`,
+      "https://cloud.example/api/mcp/w/wt_2/i/abcdefghijklmnop",
+    ])
+      expect(installForAudience(audience, resource)).toBeNull()
     expect(HOSTED_OAUTH_PERMISSION_GROUPS).toEqual([
       "workspace-read",
       "workspace-write",

@@ -43,7 +43,7 @@ Records a page reads only when its link shows them; see
 
 ## Owner controls
 
-Owners manage sharing in **Settings → Sharing**:
+Owners and admins manage sharing in **Settings → Sharing**:
 
 - **Pause all links** stops every link until you turn it off.
 - Choose who can share, which Spaces can be shared, whether every link needs a

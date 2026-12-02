@@ -23,7 +23,7 @@ export function BillingBanner() {
   // Read once a page; the banner doesn't need to appear mid-visit.
   const [now] = useState(() => Date.now())
   if (!plan || plan.access !== "grace" || !plan.graceEndsAt) return null
-  const owner = person?.role !== "member"
+  const owner = (person?.role ?? "owner") === "owner"
   if (!owner && now < plan.graceEndsAt - MEMBER_GRACE_NOTICE_MS)
     return null
   const date = day.format(plan.graceEndsAt)

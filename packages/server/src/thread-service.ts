@@ -4,6 +4,7 @@ import { grokBotPolicy, observeGrokBotCandidate, readGrokBots } from "./grok-bot
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
+import { anyLocalSpaceLimits, localKeyReaches } from "./local-agent-spaces.ts"
 import { agentWorktableThreadAccess, canAccessSpace, canAccessWorktableThreads, resolveTeamAgentCredential, TeamAccessError, teamAgentForParticipantKey, teamAgentHasSpaceAccess, teamScopeCeiling } from "./team-policy.ts"
 import { currentActivityActor, recordActivity } from "./activity-log.ts"
 import { deliveryConnectedBy, type ConnectedBy } from "./agent-owner.ts"
@@ -252,6 +253,40 @@ function otherParticipant(
   return others[0]
 }
 
+/**
+ * Without Teams, every participant may be addressed, except an agent its
+ * owner kept out of this Space: it could never claim what is sent.
+ */
+async function assertLocalRecipientsReach(
+  location: Extract<ThreadLocation, { kind: "space" }>,
+  recipient: ParticipantRef | undefined,
+  input: Pick<PostThreadInput, "notifyIdentityIds" | "responseIdentityId">,
+  thread?: ThreadReadResult["thread"]
+): Promise<void> {
+  const outside = new Map<string, string>()
+  for (const [key, participant] of await participantsByKey())
+    if (!localKeyReaches(key, location))
+      outside.set(defaultConversationIdentityId(participant.id), participant.id)
+  if (outside.size === 0) return
+  const outsideIds = new Set(outside.values())
+  const participantFor = (id: string) =>
+    thread?.identities.find((identity) => identity.id === id)?.memberId ??
+    outside.get(id) ??
+    id
+  const addressed = [
+    ...(recipient ? [recipient.id] : []),
+    ...[
+      ...(input.notifyIdentityIds ?? []),
+      ...(input.responseIdentityId ? [input.responseIdentityId] : []),
+    ].map(participantFor),
+  ]
+  if (addressed.some((id) => outsideIds.has(id)))
+    throw new ThreadError(
+      "FORBIDDEN",
+      "Choose a recipient who can read and reply in this location"
+    )
+}
+
 async function assertCurrentThreadRecipients(
   location: ThreadLocation,
   actorId: string,
@@ -262,7 +297,11 @@ async function assertCurrentThreadRecipients(
   >,
   thread?: ThreadReadResult["thread"]
 ): Promise<void> {
-  if (!currentTeamWorktable()) return
+  if (!currentTeamWorktable()) {
+    if (location.kind === "space" && anyLocalSpaceLimits())
+      await assertLocalRecipientsReach(location, recipient, input, thread)
+    return
+  }
   const available = await listThreadParticipants(undefined, location, false)
   const eligible = new Set([
     actorId,
@@ -1024,6 +1063,11 @@ export async function listThreadParticipants(
   const withoutThreads = new Set(
     [...readsThreads].flatMap(([id, reads]) => (reads ? [] : [id]))
   )
+  // An agent its owner kept out of this Space can't answer here.
+  if (location?.kind === "space" && anyLocalSpaceLimits()) {
+    for (const [key, participant] of participants)
+      if (!localKeyReaches(key, location)) withoutThreads.add(participant.id)
+  }
   return bindings
     .map((binding) => binding.participant)
     .filter(

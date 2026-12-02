@@ -5,6 +5,7 @@ import {
   AGENT_PERMISSION_GROUP_SCOPES,
   type AgentPermissionGroup,
 } from "@worktable/types/agent-connections"
+import { installAllowed } from "@worktable/types/agent-platforms"
 
 export * from "@worktable/types/analytics"
 /** Gateway-owned context; it conveys no authorization to product APIs. */
@@ -631,6 +632,7 @@ export function authorizationServerMetadataCandidates(
  */
 export const HOSTED_AGENT_SCOPES = [
   "annotations:read",
+  "annotations:reply",
   "annotations:write",
   "documents:read",
   "documents:write",
@@ -683,13 +685,49 @@ export const HOSTED_OAUTH_SCOPES = scopesForHostedPermissionGroups(
   HOSTED_OAUTH_PERMISSION_GROUPS
 )
 
-/** Stable OAuth principal key shared by gateway attribution and revocation. */
+/**
+ * Stable OAuth principal key shared by gateway attribution and revocation. A
+ * coding agent that signed in at its own install address (the token's
+ * audience ends `/i/<install>`) is one member per install, so its key ends
+ * `:i:<install>`; any other client keeps the key it has at the shared
+ * addresses. Cloud adds `:w:`/`:d:` after this for linked Worktables.
+ */
 export function hostedOAuthPrincipalId(
   clientId: string,
-  ownerSubject: string
+  ownerSubject: string,
+  install?: string | null
 ): string {
-  return `oauth:${clientId}:${ownerSubject}`
+  return `oauth:${clientId}:${ownerSubject}${install && installAllowed(clientId) ? `:i:${install}` : ""}`
 }
+
+/** An install id, as Worktable's Add step makes it. */
+export const INSTALL_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/
+
+/** A coding agent's own MCP address on a Worktable: its resource plus `/i/<install>`. */
+export function installResourceUrl(resource: string, install: string): string {
+  return `${resource.replace(/\/+$/, "")}/i/${encodeURIComponent(install)}`
+}
+
+/**
+ * The install a token's audience names when it is `resource` plus
+ * `/i/<install>`, or null.
+ */
+export function installForAudience(
+  audience: unknown,
+  resource: string
+): string | null {
+  const prefix = `${resource.replace(/\/+$/, "")}/i/`
+  if (typeof audience !== "string" || !audience.startsWith(prefix)) return null
+  const install = audience.slice(prefix.length)
+  return INSTALL_ID_PATTERN.test(install) ? install : null
+}
+
+/**
+ * The computer a coding agent was set up on, which the connector writes into
+ * the agent's own MCP config for an install address. Not a credential: it only
+ * names the machine beside the agent.
+ */
+export const INSTALL_MACHINE_HEADER = "x-worktable-machine"
 
 // Fixed image contract — the layout baked into deploy/sprite (PR #100).
 // Per-tenant values are the inputs below; these are constant across the fleet.
@@ -1078,7 +1116,8 @@ export const TeamDirectorySnapshot = z
             subject: z.string().min(1).max(128),
             memberId: z.string().min(1).max(128),
             actorId: z.string().min(1).max(128),
-            role: z.enum(["owner", "member"]),
+            /** `admin` only when the reader's credential asks (`admins: true`). */
+            role: z.enum(["owner", "admin", "member"]),
           })
           .strict()
       )

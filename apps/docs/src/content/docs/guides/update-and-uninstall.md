@@ -65,8 +65,9 @@ worktable update --channel stable   # return to stable releases
 
 Beta builds come from every change to the
 [public source](https://github.com/worktable/worktable-dev), are versioned like
-`0.1.24-dev.131+8737f53`, and are published for Linux x64. They are tested but
-not released, so expect rough edges. On beta you get the newest beta or stable
+`0.1.24-dev.131+8737f53`, and are published for Linux x64. On a Mac, beta
+updates come less often, signed along with each Desktop beta. They are
+tested but not released, so expect rough edges. On beta you get the newest beta or stable
 release, whichever is newer. After switching back, you keep your beta until a
 newer stable release ships.
 

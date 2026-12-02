@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { withAdmittedRoom } from "./storage-limit.ts"
-import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace } from "./team-policy.ts";
+import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace, readableSpaceIds } from "./team-policy.ts";
 import {
   copyFile,
   mkdir,
@@ -55,6 +55,7 @@ import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
+import { newWorktableId } from "./worktable-handle.ts"
 
 export type ThreadErrorCode =
   | "THREAD_NOT_FOUND"
@@ -499,9 +500,13 @@ export async function scanAllThreadDigests(
   const scans = await Promise.all(
     locations.map((location) => scanThreadDigests(location))
   )
-  // A team member's scan covers only the Spaces they can read, so it keeps
-  // other members' cached directories unless the directory is gone.
-  const partial = Boolean(currentRequestIdentity() && teamsEnabled())
+  // A team member's scan, or that of an agent kept to some Spaces, covers
+  // only the Spaces they can read, so it keeps others' cached directories
+  // unless the directory is gone.
+  const identity = currentRequestIdentity()
+  const partial = Boolean(
+    identity && (teamsEnabled() || readableSpaceIds(identity) !== null)
+  )
   const scanned = new Set(locations.map((location) => threadsDir(location)))
   for (const dir of threadFiles.keys()) {
     if (!scanned.has(dir) && (!partial || !existsSync(dir))) {
@@ -562,14 +567,12 @@ async function threadFileExists(
   }
 }
 
-export async function findThread(
-  threadId: string,
-  preferredLocation?: ThreadLocation | string
-): Promise<Thread> {
-  if (preferredLocation) return readThread(preferredLocation, threadId)
-  let match: Thread | undefined
-  // A stat per location finds the file; only a Space that has it is checked
-  // the way listSpaces would, and only its thread file is read.
+/**
+ * The locations the caller may read that hold a thread: a stat per location
+ * finds the file, and only a Space that has it is checked the way
+ * listSpaces would. No thread file is read.
+ */
+async function threadLocationsOf(threadId: string): Promise<ThreadLocation[]> {
   let spaceIds: string[] = []
   try {
     spaceIds = (await readdir(getSpacesBaseDir(), { withFileTypes: true }))
@@ -596,7 +599,21 @@ export async function findThread(
     }
     locations.push(location)
   }
-  for (const location of locations) {
+  return locations
+}
+
+/** Whether the caller may read a thread with this id here, without reading it. */
+export async function threadExists(threadId: string): Promise<boolean> {
+  return (await threadLocationsOf(threadId)).length > 0
+}
+
+export async function findThread(
+  threadId: string,
+  preferredLocation?: ThreadLocation | string
+): Promise<Thread> {
+  if (preferredLocation) return readThread(preferredLocation, threadId)
+  let match: Thread | undefined
+  for (const location of await threadLocationsOf(threadId)) {
     try {
       const candidate = await readThread(location, threadId)
       if (match) {
@@ -730,6 +747,7 @@ function resolvedIntent(
     (identityId) => identityId !== responseIdentityId
   )
   if (requireActive) {
+    assertNotAskingItsAuthor(thread.identities, responseIdentityId, input.author.id)
     const memberIds = new Set(thread.members.map((member) => member.id))
     for (const identityId of [
       ...requestedNotifyIdentityIds,
@@ -767,6 +785,26 @@ function resolvedIntent(
     authorIdentityId: authorIdentity.id,
     notifyIdentityIds,
     ...(responseIdentityId ? { responseIdentityId } : {}),
+  }
+}
+
+/**
+ * A member never asks itself for a reply. Every surface of a shared sign-in
+ * is one member, so a request "to ChatGPT" from ChatGPT would wake whichever
+ * surface answers first, not the agent the author meant.
+ */
+function assertNotAskingItsAuthor(
+  identities: Thread["identities"],
+  responseIdentityId: string | undefined,
+  authorMemberId: string
+): void {
+  if (!responseIdentityId) return
+  const target = identities.find((identity) => identity.id === responseIdentityId)
+  if (target?.memberId === authorMemberId) {
+    throw new ThreadError(
+      "FORBIDDEN",
+      "A message cannot ask its own author for a reply. Address the member who should answer."
+    )
   }
 }
 
@@ -1008,7 +1046,7 @@ export async function createThread(
     const now = new Date().toISOString()
     let threadId: string
     while (true) {
-      threadId = `thr_${nanoid(16)}`
+      threadId = newWorktableId("thr", nanoid(16))
       try {
         await findThread(threadId)
       } catch (error) {
@@ -1083,6 +1121,7 @@ export async function createThread(
         ? undefined
         : (input.responseIdentityId ??
           ((input.expectsReply ?? true) ? recipientIdentity?.id : undefined))
+    assertNotAskingItsAuthor(identities, responseIdentityId, input.author.id)
     const notifyIdentityIds = [
       ...new Set(input.notifyIdentityIds ?? []),
     ].filter((identityId) => identityId !== responseIdentityId)
@@ -1098,7 +1137,7 @@ export async function createThread(
       }
     }
     const message: ThreadMessage = {
-      id: `msg_${nanoid(16)}`,
+      id: newWorktableId("msg", nanoid(16)),
       sequence: 1,
       authorIdentityId: authorIdentity.id,
       authorMemberId: input.author.id,
@@ -1230,7 +1269,7 @@ export async function appendThreadMessage(
           : [...thread.messages].reverse().find(waitsOnAuthor)?.id)
     const replyTargetId = namedTargetId ?? answeredId
     const message: ThreadMessage = {
-      id: `msg_${nanoid(16)}`,
+      id: newWorktableId("msg", nanoid(16)),
       sequence: thread.messages.length + 1,
       authorIdentityId: intent.authorIdentityId,
       authorMemberId: input.author.id,

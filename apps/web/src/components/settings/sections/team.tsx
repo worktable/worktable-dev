@@ -1,22 +1,20 @@
-import { useState, lazy, Suspense, type ReactNode } from "react"
-import { ChevronDown, Mail, Trash2 } from "lucide-react"
+import { useState, lazy, Suspense } from "react"
+import { Mail } from "lucide-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { Input } from "@worktable/ui/components/input"
 import { Card } from "@worktable/ui/components/card"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import { toast } from "@worktable/ui/components/sonner"
 import { SettingsGroup } from "../settings-group"
 import { LinkToSend } from "../link-to-send"
+import { PersonRow, RemoveButton, RowLabel, RowSelect } from "../row-parts"
 import { copyText } from "@/lib/clipboard"
 import { PlanFullNotice } from "@/components/billing/plan-full-notice"
 import { roomFor, useCloudPlan } from "@/lib/cloud-plan"
@@ -51,7 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@worktable/ui/components/select"
-import type { TeamAgent, TeamMember } from "@worktable/types"
+import { managesTeam, type TeamAgent, type TeamMember } from "@worktable/types"
 
 const TeamAgentConnectPanel = lazy(() =>
   import("./agents").then((module) => ({
@@ -82,7 +80,7 @@ export function TeamSection() {
   if (!team.data.enabled) return <EnableTeams />
   return (
     <TeamMembers
-      owner={team.data.member?.role === "owner"}
+      viewerRole={team.data.member?.role}
       operator={team.data.operator}
       selfId={team.data.member?.id}
       cloud={deployment.data?.mode === "cloud"}
@@ -162,22 +160,27 @@ function EnableTeams() {
 const SHOW_TEAM_AGENTS = false
 
 const ROLES: Array<{ value: TeamMember["role"]; label: string; detail: string }> = [
-  { value: "owner", label: "Owner", detail: "Manages people, the plan and every Space" },
+  { value: "owner", label: "Owner", detail: "Manages the plan, people and every Space" },
+  { value: "admin", label: "Admin", detail: "Manages people, agents and every Space" },
   { value: "member", label: "Member", detail: "Works in the Spaces shared with them" },
 ]
 
 function TeamMembers({
-  owner,
+  viewerRole,
   operator,
   selfId,
   cloud,
 }: {
-  owner: boolean
+  viewerRole?: TeamMember["role"]
   operator: boolean
   selfId?: string
   cloud: boolean
 }) {
   const client = useQueryClient()
+  // Admins manage everyone but the owners; owners alone reset passwords.
+  const owner = viewerRole === "owner"
+  const manager = managesTeam(viewerRole)
+  const roles = owner ? ROLES : ROLES.filter((option) => option.value !== "owner")
   // People's photos ride along with the summary, under their actor too.
   const presentations = useWorkspace().data?.presentations
   const [email, setEmail] = useState("")
@@ -348,7 +351,10 @@ function TeamMembers({
             <ul className="-mx-1 flex flex-col">
               {members.data?.map((member) => {
                 const self = member.id === selfId
-                const label = member.role === "owner" ? "Owner" : "Member"
+                const label =
+                  ROLES.find((option) => option.value === member.role)?.label ?? "Member"
+                const manages =
+                  manager && !self && (owner || member.role !== "owner")
                 // Operators grant and withdraw operating whatever their role.
                 const operatorItem =
                   !cloud && operator ? (
@@ -383,7 +389,7 @@ function TeamMembers({
                     }
                     detail={`${member.email}${!cloud && member.operator ? " · Operates this computer" : ""}`}
                     status={
-                      owner && !self ? (
+                      manages ? (
                         <RowSelect label={label} aria={`Role for ${member.name}`} disabled={role.isPending}>
                           <DropdownMenuRadioGroup
                             value={member.role}
@@ -392,7 +398,7 @@ function TeamMembers({
                                 role.mutate({ id: member.id, value: next as TeamMember["role"] })
                             }}
                           >
-                            {ROLES.map((option) => (
+                            {roles.map((option) => (
                               <DropdownMenuRadioItem
                                 key={option.value}
                                 value={option.value}
@@ -405,10 +411,10 @@ function TeamMembers({
                               </DropdownMenuRadioItem>
                             ))}
                           </DropdownMenuRadioGroup>
-                          {!cloud && (operator || member.role !== "owner") ? (
+                          {!cloud && (operator || (owner && member.role !== "owner")) ? (
                             <DropdownMenuSeparator />
                           ) : null}
-                          {!cloud && member.role !== "owner" ? (
+                          {!cloud && owner && member.role !== "owner" ? (
                             <DropdownMenuItem
                               onClick={() => reset.mutate({ name: member.name, memberId: member.id })}
                             >
@@ -430,7 +436,7 @@ function TeamMembers({
                       )
                     }
                     action={
-                      owner && !self ? (
+                      manages ? (
                         <RemoveButton
                           label={`Remove ${member.name}`}
                           onClick={() => setRemoving(member)}
@@ -503,8 +509,8 @@ function TeamMembers({
       </section>
       <SettingsGroup title="Space access">
         <p className="text-sm text-muted-foreground">
-          Owners can access every Space. Manage sharing for the Spaces you
-          administer.
+          Owners and admins can access every Space. Manage sharing for the
+          Spaces you administer.
         </p>
         {spaces.data
           ?.filter((space) => space.permissions?.manage)
@@ -517,7 +523,7 @@ function TeamMembers({
               {space.name}
             </Button>
           ))}
-        {owner && (
+        {manager && (
           <Button
             variant="ghost"
             onClick={async () => {
@@ -547,7 +553,7 @@ function TeamMembers({
           />
         )}
       </SettingsGroup>
-      <TeamAgents owner={owner} canRegister={SHOW_TEAM_AGENTS} />
+      <TeamAgents manages={manager} canRegister={SHOW_TEAM_AGENTS} />
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error.message}
@@ -571,104 +577,11 @@ function TeamMembers({
   )
 }
 
-/**
- * One person or invitation. Role or status and the remove button sit in
- * fixed columns, so they line up down the list.
- */
-function PersonRow({
-  avatar,
-  name,
-  detail,
-  status,
-  action,
-}: {
-  avatar: ReactNode
-  name: ReactNode
-  detail: string
-  status: ReactNode
-  action: ReactNode
-}) {
-  return (
-    <li className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_7rem_2rem] items-center gap-3 px-1 py-2">
-      {avatar}
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-        <p className="truncate text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <div className="flex">{status}</div>
-      <div className="flex justify-end">{action}</div>
-    </li>
-  )
-}
-
-/** A role or status that opens choices; its text starts where a plain label's does. */
-function RowSelect({
-  label,
-  aria,
-  disabled,
-  children,
-}: {
-  label: string
-  aria: string
-  disabled?: boolean
-  children: ReactNode
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            aria-label={aria}
-            className="w-full justify-between px-2 font-normal text-muted-foreground"
-          />
-        }
-      >
-        {label}
-        <ChevronDown className="size-3.5" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        {children}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function RowLabel({ children }: { children: ReactNode }) {
-  return <span className="px-2 text-sm text-muted-foreground">{children}</span>
-}
-
-function RemoveButton({
-  label,
-  disabled,
-  onClick,
-}: {
-  label: string
-  disabled?: boolean
-  onClick: () => void
-}) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      className="text-muted-foreground hover:text-destructive"
-      onClick={onClick}
-    >
-      <Trash2 className="size-4" />
-    </Button>
-  )
-}
-
 function TeamAgents({
-  owner,
+  manages,
   canRegister,
 }: {
-  owner: boolean
+  manages: boolean
   canRegister: boolean
 }) {
   const client = useQueryClient()
@@ -714,14 +627,14 @@ function TeamAgents({
           className="flex items-center justify-between gap-3"
         >
           <span className="text-sm">{agent.name}</span>
-          {owner && (
+          {manages && (
             <WorktableThreadsSelect
               agent={agent}
               onChange={(value) => threads.mutate({ id: agent.id, value })}
               disabled={threads.isPending}
             />
           )}
-          {owner && (
+          {manages && (
             <Button
               variant="outline"
               size="sm"
@@ -734,7 +647,7 @@ function TeamAgents({
           )}
         </div>
       ))}
-      {owner && canRegister && (
+      {manages && canRegister && (
         <form
           className="flex gap-2"
           onSubmit={(event) => {
@@ -786,7 +699,7 @@ const WORKTABLE_THREAD_LABELS: Record<TeamAgent["worktableThreads"], string> = {
   edit: "Read and post",
 }
 
-/** Threads outside every Space; team agents get them only when an owner chooses. */
+/** Threads outside every Space; team agents get them only when an owner or admin chooses. */
 function WorktableThreadsSelect({
   agent,
   disabled,

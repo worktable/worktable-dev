@@ -147,6 +147,8 @@ export {
   type PairingSessionView,
 } from "./pairing-store.ts"
 export { getServerSettings } from "./settings-store.ts"
+export { configuredMcpSurface } from "./mcp/surface.ts"
+export { currentWorktable } from "./worktable-handle.ts"
 export { asHttpOrigin } from "./public-origin.ts"
 export {
   createWorkspaceExport,

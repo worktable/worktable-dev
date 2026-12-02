@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
+import { permissionGroupsForLevel } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   prepareWorkspaceTarget,
@@ -96,13 +97,13 @@ it("keeps separate manual Team agents independent when access changes", async ()
   const first = await runWithTeamIdentity(owner, () =>
     createAgentCredential({
       label: null,
-      access: { threads: true, read: false, edit: false },
+      groups: ["conversations"],
     })
   )
   const second = await runWithTeamIdentity(owner, () =>
     createAgentCredential({
       label: null,
-      access: { threads: true, read: true, edit: true },
+      groups: permissionGroupsForLevel("edit"),
     })
   )
   expect(first.connection.id).not.toBe(second.connection.id)
@@ -111,7 +112,7 @@ it("keeps separate manual Team agents independent when access changes", async ()
   )
   await runWithTeamIdentity(owner, () =>
     updateAgentConnection(second.connection.id, {
-      access: { threads: true, read: true, edit: false },
+      groups: permissionGroupsForLevel("read-reply"),
     })
   )
   expect((await verifyToken(first.token))?.scopes).not.toContain("docs:read")

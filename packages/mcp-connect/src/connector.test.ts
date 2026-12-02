@@ -74,7 +74,14 @@ function fakeHost(options: FakeHostOptions = {}): {
         const path = new URL(url).pathname
         requests.push({ path, body })
         if (path === "/api/pairing/target") {
-          return { status: 200, json: { client: options.client ?? "codex" } }
+          return {
+            status: 200,
+            json: {
+              client: options.client ?? "codex",
+              mcpUrl: "https://worktable.example/mcp",
+              name: "Acme",
+            },
+          }
         }
         if (path === "/api/pairing/redeem") {
           const status = options.redeemStatus ?? 200
@@ -176,6 +183,19 @@ describe("connector transaction model", () => {
       "  Note: Start a new Codex session to load Worktable.",
     ])
 
+    // The entry an earlier version wrote, with the ChatGPT account's
+    // Worktable app still on: running again turns it off without --replace.
+    expect(config).toContain("enabled = false")
+    writeFileSync(configPath, config.slice(0, config.indexOf("\n[apps.")))
+    expect(
+      await runConnector(cloud, captureIo().io, {
+        ...host.dependencies,
+        setUpSkills,
+        signInClient: async () => "no-terminal",
+      })
+    ).toBe(0)
+    expect(readFileSync(configPath, "utf8")).toBe(config)
+
     // Run again, as someone does when they aren't sure it worked. Without a
     // terminal to sign in on, it says how to finish.
     const again = captureIo()
@@ -193,7 +213,7 @@ describe("connector transaction model", () => {
       "    Note: Start a new Codex session to load Worktable."
     )
     expect(again.stderr).toEqual([])
-    expect(skillCalls).toHaveLength(2)
+    expect(skillCalls).toHaveLength(3)
 
     // With several agents, sign-ins run one at a time. Ctrl+C in one stops
     // the rest, and each still gets the step that finishes it.
@@ -217,59 +237,53 @@ describe("connector transaction model", () => {
     }
     expect(attempted).toEqual(["codex"])
     // Several agents at once get the connection only, as with a pairing code.
-    expect(skillCalls).toHaveLength(2)
+    expect(skillCalls).toHaveLength(3)
     const steps = stopped.stdout.join("\n")
     expect(steps).toContain("Signing in didn't finish.")
     expect(steps).toContain("Codex CLI: ")
     expect(steps).toContain("opencode: ")
   })
 
-  it("asks before pointing a client at a different Worktable", async () => {
-    writeFileSync(
-      configPath,
-      '[mcp_servers.worktable]\nurl = "https://other.example/mcp"\n'
-    )
-    const output = captureIo()
-    expect(
-      await runConnector(
-        [
-          "--oauth",
-          "--server",
-          "https://app.worktable.cloud",
-          "--client",
-          "codex",
-        ],
-        output.io,
-        { ...fakeHost().dependencies, signInClient: async () => "no-terminal" }
-      )
-    ).toBe(1)
-    expect(output.stderr.join("\n")).toContain(
-      "already connects to Worktable at https://other.example/mcp"
-    )
-    expect(readFileSync(configPath, "utf8")).toContain("other.example")
-
-    // The same address set up differently, here turned off, isn't done:
-    // it asks too, and --replace writes the entry the command makes.
-    writeFileSync(
-      configPath,
-      '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp"\nenabled = false\n'
-    )
+  it("adds another Worktable beside the first under its own name, and updates only its own entry", async () => {
+    const first = '[mcp_servers.worktable]\nurl = "https://other.example/mcp"\n'
+    writeFileSync(configPath, first)
     const cloud = [
       "--oauth",
       "--server",
       "https://app.worktable.cloud",
+      "--mcp-url",
+      "https://app.worktable.cloud/api/mcp/w/team_one",
+      "--name",
+      "Acme Team",
       "--client",
       "codex",
     ]
-    const dependencies = {
+    const signIns: unknown[][] = []
+    const dependencies: Partial<ConnectorDependencies> = {
       ...fakeHost().dependencies,
-      signInClient: async () => "no-terminal" as const,
+      signInClient: async (...args) => {
+        signIns.push([args[0], args[2]])
+        return "no-terminal"
+      },
     }
-    expect(await runConnector(cloud, captureIo().io, dependencies)).toBe(1)
-    expect(
-      await runConnector([...cloud, "--replace"], captureIo().io, dependencies)
-    ).toBe(0)
-    expect(readFileSync(configPath, "utf8")).not.toContain("enabled")
+    const output = captureIo()
+    expect(await runConnector(cloud, output.io, dependencies)).toBe(0)
+    const named =
+      '[mcp_servers.worktable-acme-team]\nurl = "https://app.worktable.cloud/api/mcp/w/team_one"\n'
+    const app = "[apps.asdk_app_6ac4b8759d30819186ae134d52d04610]\nenabled = false\n"
+    expect(readFileSync(configPath, "utf8")).toBe(`${first}\n${named}\n${app}`)
+    // The person sees which entry it is, and signs that one in.
+    expect(output.stdout).toContain(`  Codex CLI: configured as worktable-acme-team (${configPath})`)
+    expect(signIns).toEqual([["codex", "worktable-acme-team"]])
+    // Worded by whether this machine has the codex command; either names the entry.
+    expect(output.stdout.join("\n")).toMatch(
+      /Run: codex mcp login worktable-acme-team|sign in to worktable-acme-team/
+    )
+
+    // The same Worktable again finds its own entry, set up differently here.
+    writeFileSync(configPath, `${first}\n${named}enabled = false\n${app}`)
+    expect(await runConnector(cloud, captureIo().io, dependencies)).toBe(0)
+    expect(readFileSync(configPath, "utf8")).toBe(`${first}\n${named}${app}`)
   })
 
   it("preserves a selected Cloud Worktable and rejects a resource on another server before touching configs", async () => {
@@ -310,6 +324,30 @@ describe("connector transaction model", () => {
       )
     ).toBe(2)
     expect(readFileSync(configPath, "utf8")).toBe(config)
+
+    // An agent's own address names this computer in each request, so
+    // Worktable shows the agent with the machine it was set up on.
+    expect(
+      await runConnector(
+        [
+          "--oauth",
+          "--server",
+          "https://app.worktable.cloud",
+          "--mcp-url",
+          "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop",
+          "--client",
+          "codex",
+        ],
+        output.io,
+        { ...host.dependencies, signInClient: async () => "no-terminal" }
+      )
+    ).toBe(0)
+    // It takes the place of this Worktable's entry rather than adding one.
+    const installed = readFileSync(configPath, "utf8")
+    expect(installed).toContain(
+      '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp/w/team_one/i/abcdefghijklmnop"\nhttp_headers = { X-Worktable-Machine = "test-agent" }\n'
+    )
+    expect(installed).not.toContain("api/mcp/w/team_one\"")
   })
 
   it("writes a real client config and retries only idempotent completion", async () => {
@@ -370,7 +408,8 @@ describe("connector transaction model", () => {
     writeFileSync(
       opencodePath,
       JSON.stringify({
-        mcp: { other, worktable: { type: "remote", url: "https://old.example/mcp", enabled: true } },
+        // This Worktable's entry, where an earlier version wrote it.
+        mcp: { other, worktable: { type: "remote", url: "https://worktable.example/mcp", enabled: true } },
         skills: ["./team-skills"],
       })
     )
@@ -390,7 +429,7 @@ describe("connector transaction model", () => {
           },
         }),
     }
-    const command = ["PAIR-CODE", "--server", "https://worktable.example", "--client", "opencode", "--replace"]
+    const command = ["PAIR-CODE", "--server", "https://worktable.example", "--client", "opencode"]
     try {
       for (const run of [1, 2]) {
         const output = captureIo()
@@ -513,25 +552,31 @@ describe("connector transaction model", () => {
     expect(output.stdout.at(-1)).toBe("  Note: Start a new Antigravity conversation to load Worktable.")
   })
 
-  it("preflights conflicts before redeeming or changing bytes", async () => {
+  it("gives a paired Worktable its own entry beside another, and a new code for it updates that one", async () => {
     const original =
       '[mcp_servers.worktable]\nurl = "https://old.example/mcp"\n'
     writeFileSync(configPath, original)
-    const host = fakeHost()
-    const output = captureIo()
-
-    expect(
-      await runConnector(
-        ["PAIR-CODE", "--server", "https://worktable.example"],
-        output.io,
-        host.dependencies
+    for (const run of [1, 2]) {
+      const host = fakeHost()
+      const output = captureIo()
+      expect(
+        await runConnector(
+          ["PAIR-CODE", "--server", "https://worktable.example"],
+          output.io,
+          host.dependencies
+        )
+      ).toBe(0)
+      expect(output.stdout).toContain(
+        `  Codex CLI: configured as worktable-acme (${configPath})`
       )
-    ).toBe(1)
-    expect(readFileSync(configPath, "utf8")).toBe(original)
-    expect(
-      host.requests.some((request) => request.path.endsWith("/redeem"))
-    ).toBe(false)
-    expect(output.stderr.join("\n")).toContain("--replace")
+      const config = readFileSync(configPath, "utf8")
+      expect(config.startsWith(original)).toBe(true)
+      expect(config.match(/\[mcp_servers\.worktable-acme\]/g)).toHaveLength(1)
+      expect(config).toContain(
+        '[mcp_servers.worktable-acme]\nurl = "https://worktable.example/mcp"\nhttp_headers = { Authorization = "Bearer wt_replacement" }\n'
+      )
+      expect(run).toBeGreaterThan(0)
+    }
   })
 
   it("restores exact client bytes and confirms revocation after verification fails", async () => {

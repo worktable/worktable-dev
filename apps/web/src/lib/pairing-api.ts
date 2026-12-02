@@ -1,4 +1,5 @@
-import type { AgentAccess } from "@worktable/types"
+import type { AccessLevel } from "@worktable/types"
+import { accessRequest } from "./agent-connections-api"
 import { fetchJSON } from "./http.ts"
 
 // Client for the /api/pairing surface backing the Settings "Connect remote
@@ -103,14 +104,18 @@ export function createPairing(
         target: Extract<PairingTarget, { kind: "agent-adapter" }>
       }
   ) & {
-    /** What the agent may do; Worktable grants all of it when omitted. */
-    access?: AgentAccess
+    /** What the agent may do; Edit when omitted. */
+    access?: AccessLevel
     agentId?: string
   }
 ): Promise<PairingCreated> {
+  const { access, ...rest } = input
   return fetchJSON<PairingCreated>("/api/pairing", {
     method: "POST",
-    body: JSON.stringify(input),
+    body: JSON.stringify({
+      ...rest,
+      ...(access ? accessRequest(access) : {}),
+    }),
   })
 }
 
@@ -138,11 +143,15 @@ export function getConnectionRequest(
 
 export function approveConnectionRequest(
   code: string,
-  approval: { displayName: string; icon: string | null; access: AgentAccess }
+  approval: { displayName: string; icon: string | null; access: AccessLevel }
 ): Promise<{ ok: true }> {
+  const { access, ...rest } = approval
   return fetchJSON(
     `/api/pairing/requests/${encodeURIComponent(code)}/approve`,
-    { method: "POST", body: JSON.stringify(approval) }
+    {
+      method: "POST",
+      body: JSON.stringify({ ...rest, ...accessRequest(access) }),
+    }
   )
 }
 

@@ -145,7 +145,7 @@ export type RedeemResult =
   | { ok: false; reason: RedeemFailureReason };
 
 export type PairingTargetResult =
-  | { ok: true; client: string | null; target: PairingTarget }
+  | { ok: true; client: string | null; target: PairingTarget; mcpUrl: string }
   | { ok: false; reason: RedeemFailureReason };
 
 export type ProgressResult =
@@ -361,6 +361,7 @@ export async function getPairingTarget(
     ok: true,
     client: session.requestedClient,
     target: session.target,
+    mcpUrl: session.mcpUrl,
   };
 }
 

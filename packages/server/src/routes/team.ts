@@ -13,6 +13,7 @@ import { ENV } from "@worktable/hosted-contract"
 import { acceptCloudTeamInvitation } from "../team-cloud.ts"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
+import { managesTeam } from "@worktable/types"
 import { activateLocalTeams } from "../team-activation.ts"
 import {
   changeTeamMembership,
@@ -31,7 +32,7 @@ import {
   getSpaceAccessPolicy,
   listTeamAgents,
   requireTeamHuman,
-  requireTeamOwner,
+  requireTeamManager,
   setSpaceAccessPolicy,
   teamMemberForIdentity,
   requireTeamAgentAdministrator,
@@ -176,10 +177,11 @@ teamRouter.use("*", async (c, next) => {
 teamRouter.get("/members", (c) => c.json({ members: listTeamMembers() }))
 teamRouter.patch("/members/:id", async (c) => {
   const body = z
-    .object({ role: z.enum(["owner", "member"]) })
+    .object({ role: z.enum(["owner", "admin", "member"]) })
     .strict()
     .safeParse(await c.req.json().catch(() => null))
-  if (!body.success) return c.json({ error: "Choose owner or member" }, 400)
+  if (!body.success)
+    return c.json({ error: "Choose owner, admin or member" }, 400)
   const target = findTeamMemberById(c.req.param("id"))
   if (target)
     assertPayerKeepsOwnership(
@@ -259,7 +261,7 @@ teamRouter.get("/invitations", async (c) => {
     email: invitationEmailConfigured(),
     invitations: invitations
       .filter(
-        (item) => member.role === "owner" || item.inviterId === member.userId
+        (item) => managesTeam(member.role) || item.inviterId === member.userId
       )
       .map((item) => {
         const extra = details.get(item.id)
@@ -364,7 +366,7 @@ teamRouter.post("/invitations/:id/email", async (c) => {
   if (
     !invitation ||
     invitation.status !== "pending" ||
-    (member.role !== "owner" && invitation.inviterId !== member.userId)
+    (!managesTeam(member.role) && invitation.inviterId !== member.userId)
   )
     return c.json({ error: "Invitation not found" }, 404)
   if (!(new Date(invitation.expiresAt).getTime() > Date.now()))
@@ -396,7 +398,7 @@ teamRouter.delete("/invitations/:id", async (c) => {
   const invitation = invitations.find((item) => item.id === c.req.param("id"))
   if (
     !invitation ||
-    (member.role !== "owner" && invitation.inviterId !== member.userId)
+    (!managesTeam(member.role) && invitation.inviterId !== member.userId)
   )
     return c.json({ error: "Invitation not found" }, 404)
   await auth.api.cancelInvitation({
@@ -421,7 +423,7 @@ teamRouter.put("/spaces/:spaceId", async (c) => {
   return c.json({ spaceId, ...parsed.data })
 })
 teamRouter.post("/spaces/share", async (c) => {
-  requireTeamOwner(c.get("identity"))
+  requireTeamManager(c.get("identity"))
   const parsed = z
     .object({ spaceIds: z.array(z.string().min(1)).min(1).max(1000) })
     .strict()

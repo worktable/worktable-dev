@@ -10,7 +10,9 @@ import {
   ToolArgumentError,
   routeCatalogCall,
 } from "./mcp/catalog.ts"
+import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
+import { worktableLabel } from "./worktable-handle.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import { readWidgetDocument } from "./widget-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -484,5 +486,43 @@ describe("the preview tools", () => {
     const put = await call("worktable_records_update", { ...at, recordId: "r2", data: { title: "r2" }, archived: true })
     expect(put).toMatchObject({ archived: true, changed: [] })
     expect(put).not.toHaveProperty("unchanged")
+  })
+
+  it("name the Worktable a result came from and take a Space by its handle", async () => {
+    const here = worktableLabel()!
+    const made = await client!.callTool({ name: "worktable_spaces_write", arguments: { name: "Plans" } })
+    // In both forms: the result's worktable, and a line of its text.
+    expect(made.structuredContent).toMatchObject({ worktable: here })
+    const lines = (made.content as Array<{ text?: string }>).map((item) => item.text ?? "")
+    expect(lines).toContain(`From the Worktable "${here.name}" (@${here.handle}).`)
+    const { spaceId } = made.structuredContent as { spaceId: string }
+
+    // Its own handle is this Worktable; another is refused before anything is written.
+    await call("worktable_docs_write", { spaceId: `${spaceId}@${here.handle}`, docPath: "plan", content: "# Plan\n\nShip it.", lifetime: "durable" })
+    expect(await call("worktable_docs_read", { spaceId, docPath: "plan" })).toMatchObject({ content: expect.stringContaining("Ship it.") })
+    const other = here.handle === "k7q2m9xd" ? "k7q2m9xe" : "k7q2m9xd"
+    const refused = await client!.callTool({
+      name: "worktable_docs_write",
+      arguments: { spaceId: `${spaceId}@${other}`, docPath: "elsewhere", content: "# Elsewhere", lifetime: "durable" },
+    })
+    expect(refused.isError).toBe(true)
+    expect(JSON.parse((refused.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ code: "wrong_worktable", worktable: here })
+    await expect(call("worktable_docs_read", { spaceId, docPath: "elsewhere" })).rejects.toThrow()
+
+    // The Worktable's own list, with its handle and Spaces. This test agent holds
+    // "*", which is no level.
+    const state = await call("worktable_state", {})
+    expect(state.worktables).toEqual([
+      { ...here, kind: "personal", isDefault: true, access: "custom", spaces: [{ id: spaceId, name: "Plans" }] },
+    ])
+
+    // search and fetch keep OpenAI's shapes: the handle rides in the id and fetch's metadata.
+    const found = (await call("search", { query: "Ship" })).results as Array<{ id: string }>
+    const target = decodeCompanyKnowledgeId(found[0]!.id)
+    expect(target).toMatchObject({ spaceId, w: here.handle })
+    expect(await call("fetch", { id: found[0]!.id })).toMatchObject({ metadata: { worktable: here } })
+    const foreign = await client!.callTool({ name: "fetch", arguments: { id: encodeCompanyKnowledgeId({ ...target, w: other }) } })
+    expect(foreign.isError).toBe(true)
+    expect(JSON.stringify(foreign.content)).toContain("wrong_worktable")
   })
 })

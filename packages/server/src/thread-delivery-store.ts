@@ -9,6 +9,7 @@ import { readFileFingerprint } from "./file-fingerprint.ts"
 import { notifyWorkspaceChange, onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 import { grokBotPolicy } from "./grok-bot-store.ts"
+import { newWorktableId } from "./worktable-handle.ts"
 
 type InternalDeliveryState =
   | "queued"
@@ -408,6 +409,18 @@ function replyLease(
     )
   }
   return record
+}
+
+/** Where a delivery lease handed out here belongs, and to whom; undefined once released. */
+export async function deliveryLeaseHolder(
+  leaseId: string
+): Promise<{ location: ThreadLocation; participantId: string } | undefined> {
+  const delivery = (await readDeliveryState()).deliveries.find(
+    (candidate) => candidate.leaseId === leaseId
+  )
+  return delivery
+    ? { location: delivery.location, participantId: delivery.participantId }
+    : undefined
 }
 
 export async function requireThreadDeliveryLease(
@@ -1259,7 +1272,7 @@ export async function claimThreadDelivery(
         : undefined
     if (candidate) {
       candidate.state = "leased"
-      candidate.leaseId = `lease_${randomBytes(18).toString("base64url")}`
+      candidate.leaseId = newWorktableId("lease", randomBytes(18).toString("base64url"))
       candidate.leaseExpiresAt = new Date(nowMs + LEASE_MS).toISOString()
       if (policy) {
         candidate.managedBy = "grok-bot"

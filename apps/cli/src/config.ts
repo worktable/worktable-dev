@@ -79,8 +79,24 @@ export interface WorktableConfig {
   };
   mcp: {
     endpoint: string;
-    clients: Partial<Record<McpClientId, { desired: boolean; state: McpClientState }>>;
+    clients: Partial<Record<McpClientId, McpClientRecord>>;
   };
+}
+
+export interface McpClientRecord {
+  desired: boolean;
+  state: McpClientState;
+  /**
+   * The server entry this Worktable has in the client: `worktable`, or
+   * `worktable-<name>` when the client had another Worktable first. Absent
+   * on a client an earlier version set up, which used `worktable`.
+   */
+  entry?: string;
+  /**
+   * What an earlier version turned off in this client. It now lives in the
+   * machine's record (./turned-off.ts), which this moves to when read.
+   */
+  turnedOff?: string[];
 }
 
 /**
@@ -533,5 +549,17 @@ export function setClientState(
   desired: boolean,
   state: McpClientState
 ): void {
-  config.mcp.clients[clientId] = { desired, state };
+  const record = desired ? config.mcp.clients[clientId] : undefined;
+  config.mcp.clients[clientId] = {
+    desired,
+    state,
+    ...(record?.entry ? { entry: record.entry } : {}),
+    ...(record?.turnedOff?.length ? { turnedOff: record.turnedOff } : {}),
+  };
+}
+
+/** Remember which entry this Worktable has in a client. */
+export function noteEntry(config: WorktableConfig, clientId: McpClientId, entry: string | undefined): void {
+  const record = config.mcp.clients[clientId];
+  if (record && entry) record.entry = entry;
 }

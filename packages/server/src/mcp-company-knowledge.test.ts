@@ -255,7 +255,7 @@ describe("ChatGPT Company Knowledge tools", () => {
 
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result.content)).toContain(
-      "fetch needs Read workspace access"
+      "fetch needs Read Only access"
     )
     expect(result._meta?.["mcp/www_authenticate"]).toBeUndefined()
 
@@ -270,7 +270,7 @@ describe("ChatGPT Company Knowledge tools", () => {
       },
     })
     expect(common.isError).toBe(true)
-    expect(JSON.stringify(common.content)).toContain("Read workspace")
+    expect(JSON.stringify(common.content)).toContain("Read Only")
   })
 
   it("round-trips Unicode paths and rejects malformed or unsafe ids", () => {

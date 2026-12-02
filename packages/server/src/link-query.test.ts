@@ -204,19 +204,20 @@ const SCOPE_EXPORTS = {
   checks: [
     "canAccessSpace", "assertSpaceAccess", "canAccessWorktableThreads", "assertWorktableThreadAccess", "readableSpaceIds",
     "canCreateTeamSpace", "teamMemberForIdentity", "teamAgentForIdentity", "teamAgentForParticipantKey", "assertCurrentTeamIdentity", "requireTeamHuman",
-    "requireTeamOwner", "teamAgentHasSpaceAccess", "agentWorktableThreadAccess", "resolveTeamAgentCredential", "currentRequestIdentity",
+    "requireTeamOwner", "requireTeamManager", "teamAgentHasSpaceAccess", "agentWorktableThreadAccess", "resolveTeamAgentCredential", "currentRequestIdentity",
   ],
   // Acts for an identity, or takes one on; must refuse inside the scope.
   actions: [
     "runWithTeamIdentity", "registerTeamSpace", "getSpaceAccessPolicy", "setSpaceAccessPolicy", "createTeamAgent", "listTeamAgents",
-    "bindTeamAgentCredential", "requireTeamAgentAdministrator", "updateTeamAgent", "teamAgentForCredentialAdministration", "reconnectCloudPersonalAgent",
+    "bindTeamAgentCredential", "requireTeamAgentAdministrator", "requireTeamAgentAccessManager", "updateTeamAgent", "teamAgentForCredentialAdministration", "reconnectCloudPersonalAgent",
   ],
   // Grant no access: the scope itself, trusted work that keeps the scope,
   // lifecycle maintenance no request identity reaches, commentAccess, which
-  // only names the level assertSpaceAccess then checks, and teamScopeCeiling,
-  // which only reads a stored ceiling.
+  // only names the level assertSpaceAccess then checks, teamScopeCeiling,
+  // which only reads a stored ceiling, and changesOnlyAccess, which only
+  // reads a change.
   other: [
-    "TeamAccessError", "commentAccess", "teamScopeCeiling", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
+    "TeamAccessError", "commentAccess", "teamScopeCeiling", "changesOnlyAccess", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
     "resetTeamSpacePoliciesAfterContentReplacement", "prepareTeamSpacePolicyResetForMissingRootRecovery",
     "finalizePendingTeamSpacePolicyReset", "retireTeamSpacePolicy",
   ],
@@ -262,6 +263,7 @@ function checkProbes(identities: Record<string, TokenIdentity | undefined>, agen
       [`assertCurrentTeamIdentity ${as}`, () => (p.assertCurrentTeamIdentity(who), true)],
       [`requireTeamHuman ${as}`, () => p.requireTeamHuman(who)],
       [`requireTeamOwner ${as}`, () => p.requireTeamOwner(who)],
+      [`requireTeamManager ${as}`, () => p.requireTeamManager(who)],
       [`resolveTeamAgentCredential ${as}`, () => p.resolveTeamAgentCredential(who)],
     );
   }
@@ -279,6 +281,7 @@ function actionProbes(owner: TokenIdentity, agentId: string): Probe[] {
     ["listTeamAgents", () => p.listTeamAgents(owner)],
     ["bindTeamAgentCredential", () => (p.bindTeamAgentCredential(agentId, "local-token:probe", owner), true)],
     ["requireTeamAgentAdministrator", () => p.requireTeamAgentAdministrator(agentId, owner)],
+    ["requireTeamAgentAccessManager", () => p.requireTeamAgentAccessManager(agentId, owner)],
     ["updateTeamAgent", () => p.updateTeamAgent(agentId, { name: "Renamed" }, owner)],
     ["teamAgentForCredentialAdministration", () => p.teamAgentForCredentialAdministration("local-token:agent", owner)],
     ["reconnectCloudPersonalAgent", () => (p.reconnectCloudPersonalAgent(agentId, owner), true)],

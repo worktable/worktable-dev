@@ -9,23 +9,25 @@ import { createHash, randomUUID } from "node:crypto"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type {
-  AgentAccess,
   AgentConnection,
   AgentConnectionTarget,
+  AgentPermissionGroup,
   AgentPlatformId,
   DirectAgentLabel,
   ParticipantRef,
 } from "@worktable/types"
 import {
-  accessFromScopes,
+  accessForScopes,
   AGENT_PLATFORMS,
   agentConnectionPlatform,
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
   platformForAdapter,
+  DEFAULT_ACCESS_LEVEL,
+  permissionGroupsForLevel,
   platformForClient,
-  scopesForAccess,
+  scopesForGroups,
 } from "@worktable/types"
 import { ensureAppDir } from "./app-storage.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -49,6 +51,10 @@ import { getWorkspaceRoot } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { readGrokBots } from "./grok-bot-store.ts"
+import {
+  localSpaceLimit,
+  noteAgentConnectionsWritten,
+} from "./local-agent-spaces.ts"
 
 interface StoredAgentConnection {
   id: string
@@ -69,6 +75,13 @@ interface StoredAgentConnection {
    * label's newest active credential when setup issues a new one.
    */
   agentLabel?: string
+  /**
+   * The only Spaces its owner lets it work in; absent means every Space.
+   * Kept when it reconnects or its credential rotates.
+   */
+  spaceIds?: string[]
+  /** Its participant key, recorded with `spaceIds` so policy finds the limit. */
+  participantKey?: string
 }
 
 /**
@@ -85,6 +98,8 @@ interface StoredSignInPresentation {
    * it only keeps the agent out of thread recipients.
    */
   threads?: boolean
+  /** The only Spaces its owner lets it work in here; absent means every Space. */
+  spaceIds?: string[]
 }
 
 /**
@@ -99,6 +114,8 @@ interface StoredLinkedApp {
   participantKey: string
   platform: AgentPlatformId
   connectedAt: string
+  /** The only Spaces its owner lets it work in here; absent means every Space. */
+  spaceIds?: string[]
 }
 
 interface AgentConnectionFile {
@@ -161,6 +178,7 @@ async function saveFile(file: AgentConnectionFile): Promise<void> {
   await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, "utf8")
   await chmod(tmp, 0o600)
   await rename(tmp, path)
+  noteAgentConnectionsWritten()
 }
 
 async function notifyThreadParticipantsChanged(): Promise<void> {
@@ -281,6 +299,9 @@ export async function upsertAgentConnection(input: {
           ? undefined
           : existing.credentialId
       existing.credentialId = input.credentialId
+      // Its limit follows it to the new credential.
+      if (existing.spaceIds)
+        existing.participantKey = participantKey(incomingToken)
       await saveFile(file)
       if (replacedCredentialId) await revokeToken(replacedCredentialId)
       if (participantsChanged) await notifyThreadParticipantsChanged()
@@ -463,7 +484,7 @@ function publicConnection(
         : AGENT_PLATFORMS[platform].name),
     platform,
     icon: stored.icon ?? null,
-    access: accessFromScopes(token.scopes),
+    access: accessForScopes(token.scopes),
     target: stored.target,
     mode: stored.mode,
     participant,
@@ -472,6 +493,7 @@ function publicConnection(
     scopes: token.scopes,
     lastSeenAt: token.lastUsedAt,
     permissionGroups: null,
+    spaceIds: stored.spaceIds ?? null,
   }
 }
 
@@ -588,10 +610,7 @@ function linkedAppConnection(
   }
   const displayName = participant?.name ?? app.displayName
   return {
-    id: `acn_link_${createHash("sha256")
-      .update(`${app.workspace}\0${app.principalId}`)
-      .digest("base64url")
-      .slice(0, 20)}`,
+    id: linkedAppId(app),
     authKind: "oauth",
     displayName,
     platform: agentConnectionPlatform({
@@ -611,6 +630,7 @@ function linkedAppConnection(
       linkedAppsSeen.get(`${app.workspace}\0${app.principalId}`) ??
       app.connectedAt,
     permissionGroups: null,
+    spaceIds: app.spaceIds ?? null,
     // No access to change here (`access` is null), but a Grok Bot's local
     // routine stays editable.
     link: { manageUrl },
@@ -746,13 +766,23 @@ export async function createAgentCredential(input: {
   label: DirectAgentLabel | null
   displayName?: string
   icon?: string | null
-  access: AgentAccess
+  /**
+   * The permission groups chosen: a level's, or checkboxes from a Cloud
+   * before levels. Absent, an app connected before keeps its access, and a
+   * new one gets Edit.
+   */
+  groups?: AgentPermissionGroup[]
 }): Promise<{ token: string; connection: AgentConnection }> {
-  const scopes = scopesForAccess(input.access)
+  const existing =
+    !input.groups && input.label ? await findAppAgent(input.label) : null
+  const groups =
+    input.groups ??
+    (existing ? undefined : permissionGroupsForLevel(DEFAULT_ACCESS_LEVEL))
+  const scopes = groups ? scopesForGroups(groups) : existing!.scopes
   if (scopes.length === 0) {
     throw new AgentConnectionUpdateError("Choose at least one kind of access")
   }
-  if (teamsEnabled()) return createTeamAgentConnection(input)
+  if (teamsEnabled()) return createTeamAgentConnection({ ...input, scopes })
   const { token, metadata } = await createToken({
     agent: input.label ?? `manual@${randomUUID()}`,
     scopes,
@@ -782,7 +812,7 @@ export async function createAgentCredential(input: {
     const connection = await updateAgentConnection(
       labeledConnectionId(getWorkspaceRoot(), input.label),
       {
-        access: input.access,
+        ...(groups ? { groups } : {}),
         ...(input.displayName ? { displayName: input.displayName } : {}),
         ...(input.icon !== undefined ? { icon: input.icon } : {}),
       }
@@ -798,48 +828,126 @@ export async function createAgentCredential(input: {
 
 export class AgentConnectionUpdateError extends Error {}
 
+/** Why an always-on agent can't be Read Only: replying is how it answers what's sent to it. */
+export const ALWAYS_ON_NEEDS_REPLIES =
+  "An always-on agent needs to reply: that is how it answers what's sent to it"
+
+/**
+ * The Spaces an owner chose for an agent, once each, all of them Spaces this
+ * Worktable has. Null keeps every Space.
+ */
+async function chosenSpaceIds(
+  spaceIds: string[] | null
+): Promise<string[] | null> {
+  if (spaceIds === null) return null
+  const known = new Set((await listSpaces()).map((space) => space.id))
+  const unknown = spaceIds.find((id) => !known.has(id))
+  if (unknown !== undefined)
+    throw new AgentConnectionUpdateError(`No Space has the id ${unknown}`)
+  return [...new Set(spaceIds)]
+}
+
+function applySpaceIds(
+  record: { spaceIds?: string[] },
+  spaceIds: string[] | null
+): void {
+  if (spaceIds === null) delete record.spaceIds
+  else record.spaceIds = spaceIds
+}
+
+function linkedAppId(app: StoredLinkedApp): string {
+  return `acn_link_${createHash("sha256")
+    .update(`${app.workspace}\0${app.principalId}`)
+    .digest("base64url")
+    .slice(0, 20)}`
+}
+
+/**
+ * The Spaces an app through Link may work in here. Cloud holds its name and
+ * access, so that is all that changes here.
+ */
+async function updateLinkedAppSpaces(
+  id: string,
+  spaceIds: string[] | null
+): Promise<boolean> {
+  return serialized(async () => {
+    const file = await loadFile()
+    const workspace = getWorkspaceRoot()
+    const app = (file.linkedApps ?? []).find(
+      (candidate) =>
+        candidate.workspace === workspace && linkedAppId(candidate) === id
+    )
+    if (!app) return false
+    applySpaceIds(app, spaceIds)
+    await saveFile(file)
+    return true
+  })
+}
+
 /**
  * The owner's changes to an agent: its name (also its name in threads), its
- * icon, and its access. Returns the updated agent, or null if it is gone.
+ * icon, its access, and the Spaces it may work in (null for every Space).
+ * Returns the updated agent, or null if it is gone.
  */
 export async function updateAgentConnection(
   id: string,
   changes: {
     displayName?: string
     icon?: string | null
-    access?: AgentAccess
+    /** The permission groups chosen: a level's, or checkboxes from a Cloud before levels. */
+    groups?: AgentPermissionGroup[]
     spaceIds?: string[] | null
   }
 ): Promise<AgentConnection | null> {
+  const receives = changes.groups?.includes("conversations")
   if (
-    changes.access?.threads === false &&
+    receives === false &&
     (await listAgentConnections()).find((connection) => connection.id === id)
       ?.mode === "always-on"
   ) {
-    throw new AgentConnectionUpdateError(
-      "An always-on agent needs threads: that is how it receives messages"
-    )
+    throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
   }
   if (teamsEnabled()) {
     // The same rules as a one-person Worktable, checked before the team store
     // applies anything.
-    if (changes.access) {
+    if (changes.groups) {
       const mode = requireTeamDatabase()
         .query<
           { mode: string },
           [string]
         >("SELECT mode FROM wt_agents WHERE id = ?")
         .get(id)?.mode
-      if (mode === "always-on" && !changes.access.threads)
-        throw new AgentConnectionUpdateError(
-          "An always-on agent needs threads: that is how it receives messages"
-        )
-      if (scopesForAccess(changes.access).length === 0)
+      if (mode === "always-on" && !receives)
+        throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
+      if (scopesForGroups(changes.groups).length === 0)
         throw new AgentConnectionUpdateError(
           "Choose at least one kind of access"
         )
     }
     return updateTeamAgentConnection(id, changes)
+  }
+  const spaceIds =
+    changes.spaceIds === undefined
+      ? undefined
+      : await chosenSpaceIds(changes.spaceIds)
+  if (id.startsWith("acn_link_")) {
+    // An app through Link: Cloud holds its name and access.
+    if (
+      changes.displayName !== undefined ||
+      changes.icon !== undefined ||
+      changes.groups
+    )
+      throw new AgentConnectionUpdateError(
+        "Change this app's name and access in Worktable Cloud"
+      )
+    if (spaceIds !== undefined && !(await updateLinkedAppSpaces(id, spaceIds)))
+      return null
+    await notifyThreadParticipantsChanged()
+    return (
+      (await listAgentConnections()).find(
+        (connection) => connection.id === id
+      ) ?? null
+    )
   }
   const token = await serialized(async () => {
     const [file, tokens] = await Promise.all([loadFile(), listTokens()])
@@ -866,13 +974,11 @@ export async function updateAgentConnection(
         candidate.revokedAt === null
     )
     if (!token) return null
-    if (changes.access) {
-      if (connection.mode === "always-on" && !changes.access.threads) {
-        throw new AgentConnectionUpdateError(
-          "An always-on agent needs threads: that is how it receives messages"
-        )
+    if (changes.groups) {
+      if (connection.mode === "always-on" && !receives) {
+        throw new AgentConnectionUpdateError(ALWAYS_ON_NEEDS_REPLIES)
       }
-      const scopes = scopesForAccess(changes.access)
+      const scopes = scopesForGroups(changes.groups)
       if (scopes.length === 0) {
         throw new AgentConnectionUpdateError(
           "Choose at least one kind of access"
@@ -897,6 +1003,11 @@ export async function updateAgentConnection(
     }
     if (changes.displayName !== undefined) {
       connection.displayName = changes.displayName
+    }
+    if (spaceIds !== undefined) {
+      applySpaceIds(connection, spaceIds)
+      if (spaceIds === null) delete connection.participantKey
+      else connection.participantKey = participantKey(token)
     }
     try {
       await saveFile(file)
@@ -946,8 +1057,13 @@ export async function updateSignInAgent(
     icon?: string | null
     platform?: AgentPlatformId
     threads?: boolean
+    spaceIds?: string[] | null
   }
 ): Promise<void> {
+  const spaceIds =
+    changes.spaceIds === undefined
+      ? undefined
+      : await chosenSpaceIds(changes.spaceIds)
   if (
     changes.threads === false &&
     (await readGrokBots()).some(
@@ -971,6 +1087,7 @@ export async function updateSignInAgent(
     else if (changes.icon !== undefined) record.icon = changes.icon
     if (changes.threads === true) delete record.threads
     else if (changes.threads === false) record.threads = false
+    if (spaceIds !== undefined) applySpaceIds(record, spaceIds)
     await saveFile(file)
   })
   if (changes.displayName !== undefined) {
@@ -988,6 +1105,64 @@ export async function updateSignInAgent(
     )
   }
   await notifyThreadParticipantsChanged()
+}
+
+/**
+ * A limited agent made a Space: it may work in what it made. Nobody else
+ * limited gains it. Returns whether a limit took it, so a creation that
+ * fails can take it back.
+ */
+export async function addCreatedSpaceToAgentLimit(
+  identity: TokenIdentity,
+  spaceId: string
+): Promise<boolean> {
+  if (teamsEnabled() || !localSpaceLimit(identity)) return false
+  const key = participantKey(identity)
+  const principalId = identity.principal.id
+  return serialized(async () => {
+    const file = await loadFile()
+    const workspace = getWorkspaceRoot()
+    const records: Array<{ spaceIds?: string[] }> = [
+      ...file.connections.filter(
+        (record) =>
+          record.workspace === workspace && record.participantKey === key
+      ),
+      ...(file.linkedApps ?? []).filter(
+        (app) =>
+          app.workspace === workspace &&
+          (app.participantKey === key || app.principalId === principalId)
+      ),
+      ...(file.signIns ?? []).filter(
+        (signIn) => signIn.principalId === principalId
+      ),
+    ].filter((record) => record.spaceIds && !record.spaceIds.includes(spaceId))
+    if (records.length === 0) return false
+    for (const record of records) record.spaceIds = [...record.spaceIds!, spaceId]
+    await saveFile(file)
+    return true
+  })
+}
+
+/**
+ * A Space is gone: no limit names it, so a later Space with the same id
+ * starts with no agent limited to it.
+ */
+export async function removeSpaceFromAgentLimits(spaceId: string): Promise<void> {
+  const names = (record: { spaceIds?: string[] }) =>
+    record.spaceIds?.includes(spaceId) === true
+  await serialized(async () => {
+    const file = await loadFile()
+    const workspace = getWorkspaceRoot()
+    const records = [
+      ...file.connections.filter((record) => record.workspace === workspace),
+      ...(file.linkedApps ?? []).filter((app) => app.workspace === workspace),
+      ...(file.signIns ?? []),
+    ].filter(names)
+    if (records.length === 0) return
+    for (const record of records)
+      record.spaceIds = record.spaceIds!.filter((id) => id !== spaceId)
+    await saveFile(file)
+  })
 }
 
 /**

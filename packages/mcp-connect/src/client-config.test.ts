@@ -18,12 +18,14 @@ import {
   codexPath,
   detectClient,
   installClient,
+  namedEntry,
   preflightClient,
   readCodexAuth,
   readCodexConfigError,
   readCodexUrl,
   removeCodex,
   restoreClientConfig,
+  turnOnAccountWorktable,
   validateClientConfigSnapshot,
 } from "./client-config.ts";
 import { parse as parseJsonc } from "jsonc-parser";
@@ -67,7 +69,9 @@ function installFakeClaude(root: string, scope: "Local" | "Project" | "User" | n
     : `printf '%s\\n' 'No MCP server named "worktable".' >&2\nexit 1`;
   writeFileSync(
     executable,
-    `#!/bin/sh\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\nexit 2\n`
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$CLAUDE_CONFIG_DIR/argv.log"\nif [ "$1" = "mcp" ] && [ "$2" = "get" ] && [ "$3" = "worktable" ]; then\n  ${response.replace(/\n/g, "\n  ")}\nfi\n` +
+      // Adding writes the user's servers, as Claude Code does.
+      `if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then\n  printf '{"mcpServers":{"worktable":{}}}\\n' > "$CLAUDE_CONFIG_DIR/.claude.json"\n  exit 0\nfi\nexit 2\n`
   );
   chmodSync(executable, 0o755);
   process.env["WORKTABLE_CLAUDE_COMMAND"] = executable;
@@ -223,7 +227,7 @@ describe("installClient", () => {
       "{",
       '  "theme": "One Dark", // keep me',
       '  "context_servers": {',
-      '    "worktable": { "url": "https://old.test/mcp" },',
+      '    "worktable": { "url": "https://wt.example.com/mcp" },',
       '    "other": { "url": "http://other" },',
       "  },",
       "}",
@@ -231,15 +235,14 @@ describe("installClient", () => {
     ].join("\n");
     writeFileSync(path, settings);
 
-    // The connector reads it as the client does, and finds the old entry.
-    const blocked = preflightClient("zed", { replace: false });
-    expect(blocked.message).toContain("Worktable at https://old.test/mcp");
+    // The connector reads it as the client does, and finds this Worktable's entry.
+    expect(preflightClient("zed", { replace: false, target: TARGET }).entry).toBe("worktable");
     expect(installClient("zed", TARGET).ok).toBe(true);
 
     const text = readFileSync(path, "utf8");
     expect(text).toStartWith("// Zed settings\n{\n  \"theme\": \"One Dark\", // keep me\n");
     expect(text).toContain('"other": { "url": "http://other" }');
-    expect(text).not.toContain("old.test");
+    expect(text.match(/"worktable"/g)).toHaveLength(1);
     expect(text).toContain('"Authorization": "Bearer wt_x_y"');
 
     // Amp keeps its servers under one dotted key in a new file.
@@ -261,29 +264,137 @@ describe("installClient", () => {
     expect(outcome.message).toContain("not valid JSON");
     expect(readFileSync(path)).toEqual(corrupt);
   });
+
+  it("treats the same tokenless entry as done, but not when a key is still to come", () => {
+    useTempRuntime();
+    const endpoint = "http://127.0.0.1:7999/mcp";
+    expect(installClient("cursor", { endpoint }).ok).toBe(true);
+
+    expect(preflightClient("cursor", { replace: false, target: { endpoint } }).unchanged).toBe(true);
+    // Pairing redeems its key after preflight: the entry still needs it.
+    const pairing = preflightClient("cursor", {
+      replace: false,
+      target: { endpoint, tokenPending: true },
+    });
+    expect(pairing.ok).toBe(true);
+    expect(pairing.unchanged).toBeUndefined();
+    expect(pairing.keepEntry).toBeUndefined();
+  });
+});
+
+const PRODUCTION_APP = "asdk_app_6ac4b8759d30819186ae134d52d04610";
+const STAGING_APP = "asdk_app_6adc980e36f881919f2c957e7780cdfd";
+
+describe("the account's Worktable in a coding agent", () => {
+  it("turns the ChatGPT account's Worktable off in Codex, and back on only what it turned off", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "[apps.someone_elses_app]\nenabled = false\n");
+
+    const outcome = installClient("codex", TARGET);
+    expect(outcome.turnedOff).toEqual([PRODUCTION_APP]);
+    const text = readFileSync(path, "utf8");
+    expect(text).toContain(`[apps.${PRODUCTION_APP}]\nenabled = false`);
+    expect(text).not.toContain(STAGING_APP);
+    expect(readCodexConfigError(path)).toBeUndefined();
+
+    turnOnAccountWorktable("codex", outcome.turnedOff!);
+    const restored = readFileSync(path, "utf8");
+    expect(restored).not.toContain(PRODUCTION_APP);
+    expect(restored).toContain("[apps.someone_elses_app]\nenabled = false");
+    expect(readCodexUrl(path)).toBe(TARGET.endpoint);
+
+    // A staging Worktable turns off staging's app too, even one the person turned on.
+    writeFileSync(path, `[apps.${STAGING_APP}]\nenabled = true\n`);
+    const staging = installClient("codex", { endpoint: "https://staging.app.worktable.cloud/api/mcp/w/abc" });
+    expect(staging.turnedOff).toEqual([PRODUCTION_APP, STAGING_APP]);
+    expect(readFileSync(path, "utf8")).toContain(`[apps.${STAGING_APP}]\nenabled = false`);
+    // Running again finds nothing more to turn off.
+    expect(installClient("codex", { endpoint: "https://staging.app.worktable.cloud/api/mcp/w/abc" }).turnedOff).toBeUndefined();
+  });
+
+  it("denies only the claude.ai Worktable connector, and a failed setup restores both of Claude Code's files", () => {
+    const root = useTempRuntime();
+    installFakeClaude(root, null);
+    const settings = join(root, "settings.json");
+    const original = Buffer.from(
+      JSON.stringify({ permissions: { allow: ["Bash(ls)"] }, deniedMcpServers: [{ serverName: "mine" }] }, null, 2) +
+        "\n"
+    );
+    writeFileSync(settings, original);
+
+    const checked = preflightClient("claude-code", { replace: false });
+    expect(checked.ok).toBe(true);
+    const outcome = installClient("claude-code", TARGET);
+    expect(outcome.ok).toBe(true);
+    expect(outcome.turnedOff).toEqual(["claude.ai Worktable"]);
+    const written = JSON.parse(readFileSync(settings, "utf8"));
+    expect(written.permissions).toEqual({ allow: ["Bash(ls)"] });
+    expect(written.deniedMcpServers).toEqual([{ serverName: "mine" }, { serverName: "claude.ai Worktable" }]);
+    // The key reaches Claude Code's config, never its command line.
+    expect(JSON.parse(readFileSync(join(root, ".claude.json"), "utf8")).mcpServers.worktable.headers).toEqual({
+      Authorization: `Bearer ${TARGET.token}`,
+    });
+    expect(readFileSync(join(root, "argv.log"), "utf8")).not.toContain(TARGET.token);
+    expect(statSync(join(root, ".claude.json")).mode & 0o777).toBe(0o600);
+
+    expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
+    expect(restoreClientConfig(checked.snapshot!).ok).toBe(true);
+    expect(readFileSync(settings)).toEqual(original);
+    expect(existsSync(join(root, ".claude.json"))).toBe(false);
+
+    // Disconnecting takes away Worktable's entry and leaves the person's.
+    installClient("claude-code", TARGET);
+    turnOnAccountWorktable("claude-code", ["claude.ai Worktable"]);
+    expect(JSON.parse(readFileSync(settings, "utf8")).deniedMcpServers).toEqual([{ serverName: "mine" }]);
+  });
+
+  it("blocks Claude Code when its settings aren't JSON, leaving them as they are", () => {
+    const root = useTempRuntime();
+    installFakeClaude(root, null);
+    const settings = join(root, "settings.json");
+    writeFileSync(settings, "{nope");
+
+    const checked = preflightClient("claude-code", { replace: false });
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("is not valid JSON");
+    expect(readFileSync(settings, "utf8")).toBe("{nope");
+  });
 });
 
 describe("connector config transaction", () => {
-  it("blocks an existing Worktable entry unless replacement is explicit", () => {
+  it("gives another Worktable its own entry, and finds a Worktable's own entry again by its address", () => {
     useTempRuntime();
     const path = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      JSON.stringify({
-        mcpServers: { worktable: { url: "https://old.test/mcp" } },
-      })
-    );
+    const first = { url: "https://old.test/mcp" };
+    // Someone's own server already has the name this Worktable would take.
+    const theirs = { url: "https://theirs.test/mcp" };
+    writeFileSync(path, JSON.stringify({ mcpServers: { worktable: first, "worktable-acme": theirs } }));
+    const acme = { ...TARGET, name: "Acme" };
 
-    const blocked = preflightClient("cursor", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-    expect(blocked.message).toContain("--replace");
+    const added = preflightClient("cursor", { replace: false, target: acme });
+    expect(added).toMatchObject({ ok: true, existing: false, entry: "worktable-acme-2" });
+    expect(installClient("cursor", acme, { entry: added.entry! })).toMatchObject({ ok: true, entry: "worktable-acme-2" });
+    expect(JSON.parse(readFileSync(path, "utf8")).mcpServers).toEqual({
+      worktable: first,
+      "worktable-acme": theirs,
+      "worktable-acme-2": { url: TARGET.endpoint, headers: { Authorization: "Bearer wt_x_y" } },
+    });
 
-    const allowed = preflightClient("cursor", { replace: true });
-    expect(allowed.ok).toBe(true);
-    expect(allowed.existing).toBe(true);
-    expect(allowed.snapshot?.contents).toEqual(readFileSync(path));
+    // Renamed since, it is still the same Worktable.
+    expect(preflightClient("cursor", { replace: false, target: { ...TARGET, name: "Renamed" } })).toMatchObject({
+      existing: true,
+      entry: "worktable-acme-2",
+    });
+  });
+
+  it("names an entry after its Worktable in a short, plain form", () => {
+    expect(namedEntry("Café Équipe")).toBe("worktable-cafe-equipe");
+    expect(namedEntry("Worktable Team")).toBe("worktable-team");
+    expect(namedEntry("A very long Worktable name that keeps going")).toBe("worktable-a-very-long-worktable-na");
+    expect(namedEntry("!!!")).toBeUndefined();
   });
 
   it("counts an OpenCode entry an earlier version wrote directly under mcp", () => {
@@ -295,9 +406,9 @@ describe("connector config transaction", () => {
       JSON.stringify({ mcp: { worktable: { type: "remote", url: "https://old.test/mcp", enabled: true } } })
     );
 
-    const blocked = preflightClient("opencode", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.message).toContain("Worktable at https://old.test/mcp");
+    expect(preflightClient("opencode", { replace: false, target: { ...TARGET, name: "Acme" } }).entry).toBe(
+      "worktable-acme"
+    );
   });
 
   it("blocks a higher-priority Claude scope even when replacing the user entry", () => {
@@ -335,13 +446,9 @@ describe("connector config transaction", () => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '[profile]\r\nmodel = "o4"\r\n\r\n[mcp_servers.worktable]\r\nurl = "https://old.test/mcp"\r\n');
 
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
-    expect(allowed.ok).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(allowed).toMatchObject({ ok: true, existing: true });
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
     const written = readFileSync(path, "utf8");
     expect(written.match(/\[mcp_servers\.worktable\]/g)).toHaveLength(1);
     expect(written).toContain(`url = "${TARGET.endpoint}"`);
@@ -358,14 +465,10 @@ describe("connector config transaction", () => {
 
     expect(readCodexUrl(path)).toBe("https://old.test/mcp");
     expect(readCodexAuth(path)).toBe(true);
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
     expect(allowed.ok).toBe(true);
     expect(allowed.existing).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
     const written = readFileSync(path, "utf8");
     expect(written).not.toContain('[mcp_servers."worktable"]');
     expect(written.match(/\[mcp_servers\.worktable\]/g)).toHaveLength(1);
@@ -400,10 +503,16 @@ describe("connector config transaction", () => {
     expect(error).not.toContain("new_secret");
     expect(error).not.toContain("old_secret");
 
-    const installed = installClient("codex", TARGET, {
-      replace: true,
-      existing: true,
+    // Reconnecting the same address finds that entry even though Codex can't
+    // parse the file, rather than adding a second one beside it.
+    const reconnect = preflightClient("codex", {
+      replace: false,
+      target: { endpoint: "https://old.test/mcp", tokenPending: true },
     });
+    expect(reconnect.ok).toBe(true);
+    expect(reconnect.entry).toBe("worktable");
+
+    const installed = installClient("codex", TARGET, { entry: "worktable" });
     expect(installed.ok).toBe(true);
     expect(readCodexConfigError(path)).toBeUndefined();
     expect(readCodexUrl(path)).toBe(TARGET.endpoint);
@@ -427,14 +536,10 @@ describe("connector config transaction", () => {
 
     expect(readCodexUrl(path)).toBe("https://old.test/mcp");
     expect(readCodexAuth(path)).toBe(true);
-    const blocked = preflightClient("codex", { replace: false });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.existing).toBe(true);
-
     const allowed = preflightClient("codex", { replace: true });
     expect(allowed.ok).toBe(true);
     expect(allowed.existing).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(false);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(false);
     expect(() => removeCodex(path)).toThrow(/outside a removable TOML table/);
     expect(readFileSync(path, "utf8")).toBe(original);
   });
@@ -484,7 +589,7 @@ describe("connector config transaction", () => {
 
     expect(readCodexConfigError(path)).toBeUndefined();
     expect(readCodexAuth(path)).toBe(true);
-    expect(installClient("codex", TARGET, { replace: true, existing: true }).ok).toBe(true);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
 
     const written = readFileSync(path, "utf8");
     expect(readCodexConfigError(path)).toBeUndefined();

@@ -246,7 +246,7 @@ function RootShell({ children }: { children: ReactNode }) {
               body { margin: 0; overflow: hidden; }
               body.loaded { overflow: auto; }
               #worktable-opening-preview:not(:empty) { position: fixed; inset: calc(3rem + env(safe-area-inset-top, 0px)) 0 0; z-index: 10000; background: var(--background); }
-              @media (min-width: 768px) { #worktable-opening-preview:not(:empty) { left: var(--worktable-opening-sidebar, 288px); } }
+              @media (min-width: 768px) { #worktable-opening-preview:not(:empty) { left: var(--worktable-opening-sidebar, 320px); } }
               .initial-loader {
                 display: flex;
                 align-items: center;
@@ -412,6 +412,7 @@ function MobileSidebarToggle({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       aria-label={label}
       title={label}
+      data-perf="sidebar-toggle"
       className="relative size-8 shrink-0 text-muted-foreground hover:text-foreground"
     >
       <PanelRight className="size-4" />
@@ -447,6 +448,7 @@ function SearchButton() {
       size="icon"
       onClick={openSearch}
       aria-label="Search"
+      data-perf="header-search"
       className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
     >
       <Search className="size-4" />
@@ -656,7 +658,7 @@ function RootLayout() {
   // Desktop sidebar drag-resize; width persists across sessions.
   const sidebarResize = useResizable({
     edge: "right",
-    defaultSize: 288,
+    defaultSize: 320,
     minSize: 220,
     maxSize: 480,
     storageKey: "worktable-sidebar-width",
@@ -732,7 +734,7 @@ function RootLayout() {
   // Setup is the owner's; people who join skip it.
   if (
     workspace?.onboarding?.status === "pending" &&
-    workspace.person?.role !== "member"
+    (workspace.person?.role ?? "owner") === "owner"
   ) {
     return (
       <>
@@ -752,6 +754,7 @@ function RootLayout() {
         <ScreenViews settingsOpen={settingsOpen} />
         <div
           data-worktable-app-shell
+          data-perf="app-shell"
           data-worktable-sidebar-open={sidebarOpen ? "true" : "false"}
           className="relative flex h-dvh overflow-hidden bg-background text-foreground antialiased"
           style={

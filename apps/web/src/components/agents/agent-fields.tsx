@@ -1,6 +1,7 @@
 import { useId } from "react"
 import {
   AGENT_PLATFORMS,
+  type AccessLevel,
   type AgentAccess,
   type AgentPlatformId,
 } from "@worktable/types"
@@ -12,7 +13,7 @@ import {
   type IconSearchMark,
 } from "@/components/icon-search-grid"
 import { AGENT_LOGO_CHOICES } from "@/lib/agent-logo-choices"
-import { AgentAccessFields } from "./agent-access-fields"
+import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar, agentLogoUrl } from "./agent-avatar"
 
 const LOGO_MARKS: IconSearchMark[] = AGENT_LOGO_CHOICES.map((logo) => ({
@@ -22,7 +23,7 @@ const LOGO_MARKS: IconSearchMark[] = AGENT_LOGO_CHOICES.map((logo) => ({
   node: <AgentAvatar name={logo.name} icon={logo.key} className="size-6" />,
 }))
 
-/** An agent's name, icon, and access, as its owner sets them. */
+/** An agent's name, icon and, when asked for, access, as its owner sets them. */
 export function AgentFields({
   platform,
   name,
@@ -39,9 +40,9 @@ export function AgentFields({
   onNameChange: (name: string) => void
   icon: string | null
   onIconChange: (icon: string | null) => void
-  access: AgentAccess | null
-  onAccessChange: (access: AgentAccess) => void
-  alwaysOn: boolean
+  access?: AgentAccess | null
+  onAccessChange?: (level: AccessLevel) => void
+  alwaysOn?: boolean
   autoFocus?: boolean
 }) {
   const id = useId()
@@ -95,8 +96,8 @@ export function AgentFields({
           }
         />
       </div>
-      {access ? (
-        <AgentAccessFields
+      {access && onAccessChange ? (
+        <AccessMenu
           value={access}
           onChange={onAccessChange}
           alwaysOn={alwaysOn}

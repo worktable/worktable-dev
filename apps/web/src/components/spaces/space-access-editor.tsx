@@ -1,3 +1,4 @@
+import { managesTeam } from "@worktable/types"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type {
@@ -143,7 +144,7 @@ export function SpaceAccessEditor({
             <HelpIcon entry="spaceAccess" label="About Who Can See It" />
           </div>
           <ResponsiveDialogDescription>
-            Owners can always read and administer this Space.
+            Owners and admins can always read and administer this Space.
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody className="flex flex-col gap-4">
@@ -182,7 +183,7 @@ export function SpaceAccessEditor({
                   </SelectContent>
                 </Select>
                 {members.data
-                  ?.filter((member) => member.role !== "owner")
+                  ?.filter((member) => !managesTeam(member.role))
                   .map((member) => (
                     <div key={member.id} className="flex items-center gap-3">
                       <span className="min-w-0 flex-1 truncate text-sm">

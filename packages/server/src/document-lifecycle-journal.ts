@@ -110,6 +110,10 @@ import {
   newPathRefusal,
   remapDocumentPathPrefix,
 } from "./document-path.ts"
+import {
+  documentEntryIsArchived,
+  occupiedPathMessage,
+} from "./document-occupant.ts"
 import { sourceIsDocSync } from "./doc-source-kind.ts"
 import {
   BUILTIN_DOCUMENT_FORMATS,
@@ -3064,7 +3068,7 @@ async function prepareExactRename(
   })
   if (destinationClaim) {
     throw new DocumentLifecyclePreconditionError(
-      `Target path already exists: ${to}`
+      await occupiedPathMessage(spaceId, to, destinationClaim)
     )
   }
   const binding = workspaceBinding()
@@ -11747,7 +11751,7 @@ async function prepareSpaceMove(input: {
       "This document can't move to another Space yet"
     )
   }
-  if (source.handle.archived) {
+  if (await documentEntryIsArchived(fromSpaceId, source)) {
     throw new DocumentLifecyclePreconditionError(
       "Restore this document before moving it to another Space"
     )
@@ -11781,7 +11785,7 @@ async function prepareSpaceMove(input: {
       "Target document path is not portable"
     )
   }
-  const taken = toCatalog.entries.some((entry) => {
+  const taken = toCatalog.entries.find((entry) => {
     const key =
       entry.kind === "conflict"
         ? entry.pathKey
@@ -11789,7 +11793,9 @@ async function prepareSpaceMove(input: {
     return key === toKey
   })
   if (taken) {
-    throw new DocumentLifecyclePreconditionError(`Target path already exists: ${to}`)
+    throw new DocumentLifecyclePreconditionError(
+      await occupiedPathMessage(toSpaceId, to, taken)
+    )
   }
   const aliased = reservedByAliasIn(toCatalog.aliases, to)
   if (aliased) {

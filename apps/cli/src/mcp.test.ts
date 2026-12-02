@@ -194,7 +194,8 @@ describe("MCP adapters", () => {
       service: { host: "127.0.0.1", port: 7434, startAtLogin: true },
       mcp: { endpoint: "http://127.0.0.1:7434/mcp", clients: {} },
     });
-    setClientState(config, "cursor", true, "pending");
+    // Set up by an earlier version, which named every entry `worktable`.
+    setClientState(config, "cursor", true, "configured");
     writeConfig(config);
     const cursorConfig = join(root, ".cursor", "mcp.json");
     mkdirSync(join(root, ".cursor"), { recursive: true });

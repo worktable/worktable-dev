@@ -119,7 +119,7 @@ let drawingPreviewMetafile: Bun.BuildMetafile | undefined
 async function buildExecutable(
   target: ReleaseTarget,
   outfile: string,
-  entrypoint = join(root, "apps", "cli", "src", "index.ts"),
+  entrypoint = join(root, "apps", "cli", "src", "main.ts"),
   label = target.artifact
 ): Promise<void> {
   const compileStarted = performance.now()

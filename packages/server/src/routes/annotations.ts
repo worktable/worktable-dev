@@ -20,7 +20,9 @@ import { readThreadActivities, type ThreadActivityLookup } from "../thread-deliv
 import { passageAuthorForTarget } from "../passage-author.ts";
 import {
   CommentRecipientError,
+  CommentReplyRefusedError,
   MAX_COMMENT_RECIPIENTS,
+  assertMayReply,
   commentRecipients,
   commentReplier,
 } from "../comment-recipients.ts";
@@ -193,7 +195,8 @@ annotationsRouter.get("/", requireScope("annotations:read"), async (c) => {
 });
 
 // People comment and reply on what they can read; changing or resolving a
-// comment needs edit access.
+// comment needs edit access. An agent that may only reply answers comments
+// sent to it.
 annotationsRouter.post("/", requireScope("annotations:write", commentAccess), async (c) => {
   const spaceId = c.req.param("spaceId") ?? "";
   const body = await c.req.json().catch(() => null);
@@ -255,16 +258,23 @@ annotationsRouter.patch("/:annotationId", requireScope("annotations:write"), asy
   return c.json({ ok: true, annotation: shown(c, annotation) });
 });
 
-annotationsRouter.post("/:annotationId/replies", requireScope("annotations:write", commentAccess), async (c) => {
+annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply", commentAccess), async (c) => {
   const spaceId = c.req.param("spaceId") ?? "";
   const annotationId = c.req.param("annotationId") ?? "";
   const body = await c.req.json().catch(() => null);
   const parsed = ReplySchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
+  const replier = await commentReplier(c.get("identity"));
+  try {
+    await assertMayReply(c.get("identity"), spaceId, annotationId, replier);
+  } catch (error) {
+    if (error instanceof CommentReplyRefusedError) return c.json({ error: error.message, code: error.code }, 403);
+    throw error;
+  }
   const to = await recipientsFor(c, spaceId, parsed.data.to);
   if (to instanceof Response) return to;
   const result = await replyAnnotation(spaceId, annotationId, parsed.data.body, annotationAuthor(c, parsed.data.author), {
-    replier: await commentReplier(c.get("identity")),
+    replier,
     to,
     byPerson: byPerson(c),
   });

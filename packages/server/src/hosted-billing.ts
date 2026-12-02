@@ -18,6 +18,7 @@ import {
 import { listTeamMembers } from "./team-members.ts"
 import { setPlanStorageLimit } from "./storage-limit.ts"
 import { TeamAccessError } from "./team-policy.ts"
+import type { TeamRole } from "@worktable/types"
 
 /**
  * The plan the gateway says this Worktable is on. Null off Cloud, and on any
@@ -148,7 +149,7 @@ export function memberIsPayer(
 /** The payer stays an owner until billing is handed over. */
 export function assertPayerKeepsOwnership(
   userId: string,
-  role: "owner" | "member" | null,
+  role: TeamRole | null,
   billing: TenantBilling | null
 ): void {
   if (role === "owner" || !memberIsPayer(userId, billing)) return

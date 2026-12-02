@@ -119,6 +119,7 @@ export const KNOWN_SCOPES = [
   "records:read",
   "records:write",
   "annotations:read",
+  "annotations:reply",
   "annotations:write",
   "threads:read",
   "threads:write",
@@ -151,6 +152,27 @@ export function hasScope(granted: string[], required: string): boolean {
     }
   }
   return false
+}
+
+/**
+ * Scopes whose authority another scope includes: changing comments includes
+ * replying to those sent to you.
+ */
+const INCLUDED_IN: Readonly<Record<string, string>> = {
+  "annotations:reply": "annotations:write",
+}
+
+/**
+ * Whether the granted scopes allow what a request requires: the scope
+ * itself, or one that includes it. Checks only; scope lists that are stored or
+ * compared keep using hasScope, so they never gain an implied scope.
+ */
+export function allowsScope(granted: string[], required: string): boolean {
+  const including = INCLUDED_IN[required]
+  return (
+    hasScope(granted, required) ||
+    (including !== undefined && hasScope(granted, including))
+  )
 }
 
 // ============================================================

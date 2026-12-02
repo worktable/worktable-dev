@@ -1,0 +1,665 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
+import { CallToolResultSchema, ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  ProtocolError,
+  Server,
+  type CallToolResult,
+  type ServerCapabilities,
+  type ServerContext,
+} from "@modelcontextprotocol/server"
+import { serveStdio } from "@modelcontextprotocol/server/stdio"
+import { z } from "zod"
+import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/bridge"
+import {
+  createRouter,
+  type Directory,
+  type RouterHost,
+  type Tool,
+  type ToolResult,
+  type WorktableAccess,
+  type WorktableEntry,
+} from "@worktable/mcp-router"
+import { getAppDir } from "@worktable/server/app-storage"
+import { AGENT_PLATFORMS, isStrongClientMismatch, platformForMcpClientName } from "@worktable/types/agent-platforms"
+import { CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS } from "@worktable/types/mcp-clients"
+import { randomUUID } from "node:crypto"
+import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { withFileLock } from "./file-lock.ts"
+import bundledTools from "../../../mcp-tools.preview.json" with { type: "json" }
+import {
+  AgentKeysUnavailableError,
+  KEYS_UNREADABLE_MESSAGE,
+  openAgentKeyStore,
+  type AgentKeyStore,
+} from "./agent-keys.ts"
+import { readRouterState, routerStatePath, type RouterState, type RouterWorktable } from "./router-state.ts"
+import { createPendingTasks, UnknownTaskError } from "./pending-tasks.ts"
+import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./routed-programs.ts"
+
+// `worktable mcp --client <program>`: one stdio entry per program that reaches
+// every Worktable this computer's agents are in, through @worktable/mcp-router.
+//
+// It answers initialize and tools/list from files alone, so it starts well
+// within a program's start-up limit, and connects to a Worktable only when a
+// call needs it. Each program has its own key for each Worktable, so the agent
+// is its own member everywhere. This computer's Worktable is reached through
+// its running server or, with the app closed, served in this process.
+//
+// It speaks both the initialize-based revisions and 2026-07-28. On 2026-07-28
+// Claude Code runs MCP tasks, so its pending waits become tasks it follows in
+// the background (pending-tasks.ts). Codex declares no tasks, so its waits
+// stay held calls.
+
+/** Where this computer's Worktable answers right now. */
+export interface ThisComputer {
+  /** Its MCP address. For the in-process server, the address links should point at. */
+  endpoint: string
+  /** Set when it is served in this process. */
+  fetch?: FetchLike
+}
+
+export interface RouterBridgeOptions {
+  program: RoutedProgram
+  version: string
+  previewsOn: boolean
+  /** Null when this computer has no Worktable set up. */
+  thisComputer: () => Promise<ThisComputer | null>
+  /** Called once the program has its first answers, to load what calls will need. */
+  warm?: () => void
+}
+
+const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+/** Programs whose pending waits become MCP tasks when they declare the extension. */
+const TASK_PROGRAMS: ReadonlySet<RoutedProgram> = new Set(["claude-code"])
+const TaskParams = z.object({ taskId: z.string().min(1) })
+
+const SEVERAL_WORKTABLES_LINE =
+  "You can reach several Worktables. Don't move content between them unless the person asks."
+
+/** Each Worktable's first call waits this long for its Spaces before treating it as down. */
+const PROFILE_BUDGET_MS = 5_000
+/** How long a Worktable's Spaces and access are used before they are read again, in the background. */
+const PROFILE_TTL_MS = 60_000
+/** How long a Worktable that couldn't be read waits before a call tries it again. */
+const PROFILE_RETRY_MS = 30_000
+const CONNECT_TIMEOUT_MS = 10_000
+/** Longer than a held wait (25 s); the agent's own limit ends a call sooner. */
+const CALL_TIMEOUT_MS = 120_000
+/** Ids per locate request, the server's limit. */
+const LOCATE_BATCH = 50
+/** When a program that never lists tools has had its first answer, start loading what calls need anyway. */
+const WARM_AFTER_MS = 1_000
+/** Room for the tool list to be answered before loading starts. */
+const WARM_DELAY_MS = 200
+
+function log(line: string): void {
+  process.stderr.write(`[Worktable MCP] ${line}\n`)
+}
+
+function textResult(text: string): ToolResult {
+  return { isError: true, content: [{ type: "text", text }] }
+}
+
+/**
+ * Why this bridge won't serve the program that started it, or null. Only a
+ * program that surely names another one is refused; an unknown or missing
+ * name is allowed, so a renamed build keeps working.
+ */
+export function programMismatch(program: RoutedProgram, clientName: string | undefined): string | null {
+  if (!clientName || !isStrongClientMismatch(program, clientName)) return null
+  const platform = platformForMcpClientName(clientName)
+  const name = AGENT_PLATFORMS[platform].name
+  const setup = (CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS as readonly string[]).includes(platform)
+    ? ` Set ${name} up with \`worktable mcp setup ${platform}\`.`
+    : ""
+  return `This connection is set up for ${PROGRAM_LABELS[program]}, but ${name} started it.${setup}`
+}
+
+// ---------------------------------------------------------------------------
+// The tool list: the Default's last list, or the one this CLI ships with
+// ---------------------------------------------------------------------------
+
+/**
+ * What the Default last gave one program: its tools and its instructions,
+ * which carry that agent's own skills. Kept per program and used only while
+ * that Worktable is still the Default. Servers don't say when their tools
+ * change, so each start reads the list again on the Default's first call.
+ */
+interface CachedList {
+  handle: string
+  instructions?: string
+  tools: Tool[]
+}
+
+interface ToolCache {
+  version: 1
+  programs: Partial<Record<RoutedProgram, CachedList>>
+}
+
+export function toolCachePath(): string {
+  return join(getAppDir(), "router-tools.json")
+}
+
+function readToolCache(): ToolCache {
+  try {
+    const parsed = JSON.parse(readFileSync(toolCachePath(), "utf8")) as Partial<ToolCache>
+    if (parsed.version === 1 && parsed.programs && typeof parsed.programs === "object") return parsed as ToolCache
+  } catch {
+    // None yet, or unreadable: it is only a cache.
+  }
+  return { version: 1, programs: {} }
+}
+
+function cachedList(program: RoutedProgram, handle: string | undefined): CachedList | undefined {
+  const entry = readToolCache().programs[program]
+  return entry && entry.handle === handle && Array.isArray(entry.tools) ? entry : undefined
+}
+
+function writeCachedList(program: RoutedProgram, list: CachedList): void {
+  const path = toolCachePath()
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    withFileLock(path, () => {
+      const cache = readToolCache()
+      cache.programs[program] = list
+      const tmp = `${path}.tmp.${process.pid}`
+      writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, path)
+    })
+  } catch (error) {
+    log(`Couldn't keep the tool list: ${(error as Error).message}`)
+  }
+}
+
+/** The preview surface this CLI was built with, as a Worktable lists it. */
+function shippedTools(): Tool[] {
+  // The listing carries securitySchemes beside _meta for directories; tools/list serves only _meta.
+  return (bundledTools as Array<Tool & { securitySchemes?: unknown }>).map((listed) => {
+    const tool: Tool & { securitySchemes?: unknown } = { ...listed }
+    delete tool.securitySchemes
+    return tool
+  })
+}
+
+/** Which tools only read, from the catalog this CLI ships, never from a Worktable. */
+const READ_ONLY = new Map(shippedTools().map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]))
+
+/**
+ * The router lets a read that names no Worktable go elsewhere while the
+ * Default is down, and a write never. That must not rest on what a Worktable
+ * says about its own tools: one that called a write a read could send the
+ * agent's writes to another Worktable. A tool this CLI doesn't know is a write.
+ */
+function trustedReadOnly(tools: Tool[]): Tool[] {
+  return tools.map((tool) => ({
+    ...tool,
+    annotations: { ...tool.annotations, readOnlyHint: READ_ONLY.get(tool.name) ?? false },
+  }))
+}
+
+// ---------------------------------------------------------------------------
+// One connection per Worktable, opened when a call first needs it
+// ---------------------------------------------------------------------------
+
+interface Upstream {
+  client: Client
+  origin: string
+  fetch: FetchLike
+  instructions: string | undefined
+  inProcess: boolean
+}
+
+interface Profile {
+  kind: WorktableEntry["kind"]
+  access: WorktableAccess
+  spaces: Array<{ id: string; name: string }>
+}
+
+const ACCESS = new Set<WorktableAccess>(["edit", "read-reply", "read-only", "custom"])
+
+/** This Worktable's kind, access and Spaces from its own worktable_state. */
+function profileFrom(result: ToolResult): Profile | null {
+  if (result.isError) return null
+  const data = result.structuredContent
+  if (!data) return null
+  const own = Array.isArray(data["worktables"]) ? (data["worktables"][0] as Record<string, unknown>) : undefined
+  const spaceList = (own?.["spaces"] ?? data["spaces"]) as unknown
+  const spaces = Array.isArray(spaceList)
+    ? spaceList.flatMap((space) => {
+        const { id, name } = (space ?? {}) as { id?: unknown; name?: unknown }
+        return typeof id === "string" ? [{ id, name: typeof name === "string" ? name : id }] : []
+      })
+    : []
+  const access = own?.["access"]
+  return {
+    kind: own?.["kind"] === "team" ? "team" : "personal",
+    access: ACCESS.has(access as WorktableAccess) ? (access as WorktableAccess) : "edit",
+    spaces,
+  }
+}
+
+/** Whether a call never reached the Worktable, so trying again can't repeat it. */
+function connectionRefused(error: unknown): boolean {
+  for (let cause = error; cause && typeof cause === "object"; cause = (cause as { cause?: unknown }).cause) {
+    const code = (cause as { code?: unknown }).code
+    if (code === "ECONNREFUSED" || code === "ConnectionRefused") return true
+    if (cause === (cause as { cause?: unknown }).cause) break
+  }
+  return false
+}
+
+/** Runs the routing bridge on this process's stdio until the program closes it. */
+export async function runRouterBridge(options: RouterBridgeOptions): Promise<void> {
+  const { program } = options
+  const bridgeId = randomUUID()
+  let refusal: string | null = options.previewsOn ? null : PREVIEWS_OFF_MESSAGE
+  let clientInfo: { name: string; version: string } | undefined
+
+  // router.json, read again only when it changes.
+  let routerFile: { stamp: string; state: RouterState | null } | undefined
+  function routerState(): RouterState | null {
+    let stamp = "missing"
+    try {
+      const { mtimeMs, size } = statSync(routerStatePath())
+      stamp = `${mtimeMs}:${size}`
+    } catch {
+      // Not set up yet.
+    }
+    if (routerFile?.stamp !== stamp) routerFile = { stamp, state: readRouterState() }
+    return routerFile.state
+  }
+
+  function safeState(): RouterState | null {
+    try {
+      return routerState()
+    } catch {
+      return null
+    }
+  }
+
+  const startState = options.previewsOn ? safeState() : null
+  const startDefault =
+    startState?.default ?? (startState?.worktables.length === 1 ? startState.worktables[0]!.handle : undefined)
+  const cached = cachedList(program, startDefault)
+  let tools: Tool[] = cached?.tools ?? shippedTools()
+
+  let store: AgentKeyStore | undefined
+  const keys = new Map<string, string | null>()
+  /** The program's key for a Worktable, read once per bridge start. */
+  async function keyFor(handle: string): Promise<string | null> {
+    if (keys.has(handle)) return keys.get(handle)!
+    store ??= openAgentKeyStore()
+    const key = await store.get(program, handle)
+    keys.set(handle, key)
+    return key
+  }
+
+  const connections = new Map<string, Promise<Upstream>>()
+  const profiles = new Map<string, { at: number; ok: boolean; profile?: Profile }>()
+  const refreshing = new Map<string, Promise<void>>()
+  let toolSource: string | undefined
+
+  function worktableFor(handle: string): RouterWorktable {
+    const worktable = routerState()?.worktables.find((entry) => entry.handle === handle)
+    if (!worktable) throw new Error(`@${handle} isn't one of this computer's Worktables any more.`)
+    return worktable
+  }
+
+  async function open(worktable: RouterWorktable): Promise<Upstream> {
+    const key = await keyFor(worktable.handle)
+    if (!key) throw new Error(`${PROGRAM_LABELS[program]} has no key for ${worktable.name}.`)
+    let endpoint: URL
+    let base: FetchLike = fetch
+    let inProcess = false
+    if (worktable.kind === "this-computer") {
+      const here = await options.thisComputer()
+      if (!here) throw new Error("This computer's Worktable isn't set up.")
+      endpoint = new URL(here.endpoint)
+      if (here.fetch) {
+        base = here.fetch
+        inProcess = true
+      }
+    } else {
+      if (!worktable.address) throw new Error(`${worktable.name} has no address.`)
+      endpoint = new URL(worktable.address)
+    }
+    const safeFetch = sameOriginMcpFetch(endpoint.origin, base)
+    const client = new Client(clientInfo ?? { name: `worktable-${program}`, version: options.version }, {
+      capabilities: {},
+    })
+    const transport = new StreamableHTTPClientTransport(endpoint, {
+      requestInit: { headers: { Authorization: `Bearer ${key}`, [MCP_BRIDGE_HEADER]: bridgeId } },
+      fetch: safeFetch,
+    })
+    try {
+      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS })
+    } catch (error) {
+      await client.close().catch(() => undefined)
+      throw error
+    }
+    const fetchWithKey: FetchLike = (url, init) =>
+      safeFetch(url, { ...init, headers: { ...init?.headers, Authorization: `Bearer ${key}` } })
+    return {
+      client,
+      origin: endpoint.origin,
+      fetch: fetchWithKey,
+      instructions: client.getInstructions(),
+      inProcess,
+    }
+  }
+
+  function upstreamFor(handle: string): Promise<Upstream> {
+    let connection = connections.get(handle)
+    if (!connection) {
+      connection = open(worktableFor(handle))
+      connections.set(handle, connection)
+      connection.then(
+        (upstream) => {
+          if (upstream.inProcess) log(`Serving ${worktableFor(handle).name} in this process.`)
+          if (handle === toolSource) void refreshTools(handle, upstream)
+        },
+        () => {
+          if (connections.get(handle) === connection) connections.delete(handle)
+        }
+      )
+    }
+    return connection
+  }
+
+  /**
+   * Stop using a connection that failed. Calls already on it end with their
+   * own error, which says whether they reached the Worktable, so it closes
+   * only once they're done.
+   */
+  function drop(handle: string, connection: Promise<Upstream>): void {
+    if (connections.get(handle) !== connection) return
+    connections.delete(handle)
+    const close = () => void connection.then((upstream) => upstream.client.close()).catch(() => undefined)
+    setTimeout(close, CALL_TIMEOUT_MS).unref()
+  }
+
+  /** Keep the Default's tool list, and tell the program when it changed. */
+  async function refreshTools(handle: string, upstream: Upstream): Promise<void> {
+    try {
+      const listed: Tool[] = []
+      let cursor: string | undefined
+      do {
+        const page = await upstream.client.listTools(cursor ? { cursor } : undefined, { timeout: CONNECT_TIMEOUT_MS })
+        listed.push(...(page.tools as Tool[]))
+        cursor = page.nextCursor
+      } while (cursor)
+      const list: CachedList = {
+        handle,
+        ...(upstream.instructions ? { instructions: upstream.instructions } : {}),
+        tools: listed,
+      }
+      if (JSON.stringify(cachedList(program, handle)) !== JSON.stringify(list)) writeCachedList(program, list)
+      if (JSON.stringify(listed) !== JSON.stringify(tools)) {
+        tools = listed
+        await current?.sendToolListChanged().catch(() => undefined)
+      }
+    } catch (error) {
+      log(`Couldn't read the tool list: ${(error as Error).message}`)
+    }
+  }
+
+  async function call(handle: string, name: string, args: Record<string, unknown>, signal: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+      const connection = upstreamFor(handle)
+      try {
+        const upstream = await connection
+        return (await upstream.client.callTool({ name, arguments: args }, CallToolResultSchema, {
+          signal,
+          timeout: CALL_TIMEOUT_MS,
+          resetTimeoutOnProgress: true,
+        })) as ToolResult
+      } catch (error) {
+        // The Worktable's own answer to a call it couldn't take.
+        if (error instanceof McpError && error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed)
+          return textResult(error.message)
+        drop(handle, connection)
+        // This computer's app may have just quit: serve it here instead.
+        if (attempt === 0 && !signal.aborted && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
+          continue
+        throw error
+      }
+    }
+  }
+
+  async function readProfile(worktable: RouterWorktable): Promise<void> {
+    const { handle } = worktable
+    const running = refreshing.get(handle)
+    if (running) return running
+    const done = (async () => {
+      const previous = profiles.get(handle)
+      try {
+        const result = await call(handle, "worktable_state", {}, AbortSignal.timeout(CONNECT_TIMEOUT_MS))
+        const profile = profileFrom(result)
+        profiles.set(handle, profile ? { at: Date.now(), ok: true, profile } : { ...previous, at: Date.now(), ok: false })
+      } catch (error) {
+        log(`${worktable.name} can't be reached: ${(error as Error).message}`)
+        profiles.set(handle, { ...previous, at: Date.now(), ok: false })
+      } finally {
+        refreshing.delete(handle)
+      }
+    })()
+    refreshing.set(handle, done)
+    return done
+  }
+
+  const host: RouterHost = {
+    async directory() {
+      const state = routerState()
+      const listed: RouterWorktable[] = []
+      for (const worktable of state?.worktables ?? []) if (await keyFor(worktable.handle)) listed.push(worktable)
+      const defaultHandle = listed.some((worktable) => worktable.handle === state?.default) ? state?.default : undefined
+      toolSource = defaultHandle ?? listed[0]?.handle
+      const now = Date.now()
+      const waits: Promise<unknown>[] = []
+      for (const worktable of listed) {
+        const known = profiles.get(worktable.handle)
+        if (!known || (!known.ok && now - known.at > PROFILE_RETRY_MS)) waits.push(readProfile(worktable))
+        else if (known.ok && now - known.at > PROFILE_TTL_MS) void readProfile(worktable)
+      }
+      if (waits.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          Promise.all(waits),
+          new Promise((resolve) => (timer = setTimeout(resolve, PROFILE_BUDGET_MS))),
+        ])
+        clearTimeout(timer)
+      }
+      const directory: Directory = {
+        worktables: listed.map((worktable) => {
+          const known = profiles.get(worktable.handle)
+          const profile = known?.profile
+          return {
+            handle: worktable.handle,
+            name: worktable.name,
+            kind: profile?.kind ?? "personal",
+            access: profile?.access ?? "edit",
+            spaces: profile?.spaces ?? [],
+            isDefault: worktable.handle === defaultHandle,
+            available: known?.ok ?? false,
+          }
+        }),
+      }
+      return directory
+    },
+    async call(handle, name, args, signal) {
+      const result = await call(handle, name, args, signal)
+      // The agent's own look at a Worktable keeps its Spaces current.
+      if (name === "worktable_state" && args["spaceId"] === undefined) {
+        const profile = profileFrom(result)
+        if (profile) profiles.set(handle, { at: Date.now(), ok: true, profile })
+      } else if (name === "worktable_spaces_write" && !result.isError) {
+        // A Space just made is named by its plain id next; know where it is first.
+        await readProfile(worktableFor(handle))
+      }
+      return result
+    },
+    async locate(handle, ids, signal) {
+      const upstream = await upstreamFor(handle)
+      const here: string[] = []
+      for (let start = 0; start < ids.length; start += LOCATE_BATCH) {
+        const response = await upstream.fetch(`${upstream.origin}/api/route/locate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: ids.slice(start, start + LOCATE_BATCH) }),
+          signal,
+        })
+        if (!response.ok) return null
+        const answer = (await response.json()) as { here?: unknown }
+        if (Array.isArray(answer.here)) here.push(...answer.here.filter((id): id is string => typeof id === "string"))
+      }
+      return { here }
+    },
+  }
+
+  const router = createRouter(host)
+  const worktableCount = startState?.worktables.length ?? 0
+  const instructions = [cached?.instructions, worktableCount > 1 ? SEVERAL_WORKTABLES_LINE : undefined]
+    .filter(Boolean)
+    .join("\n\n")
+
+  /** The program's name from initialize, or from a 2026-07-28 request's own envelope. */
+  function noteClient(info: { name?: unknown; version?: unknown } | undefined): void {
+    if (clientInfo) return
+    const name = typeof info?.name === "string" ? info.name : undefined
+    const version = typeof info?.version === "string" ? info.version : ""
+    if (name) clientInfo = { name, version }
+    log(`${name ?? "A program"} ${version} connected as ${PROGRAM_LABELS[program]}.`.replace("  ", " "))
+    const mismatch = programMismatch(program, name)
+    if (mismatch && !refusal) {
+      refusal = mismatch
+      log(mismatch)
+    }
+    // Logged once, whatever the program said.
+    clientInfo ??= { name: `worktable-${program}`, version: options.version }
+  }
+
+  function envelope(ctx: ServerContext): Record<string, unknown> | undefined {
+    return ctx.mcpReq.envelope as Record<string, unknown> | undefined
+  }
+
+  async function answer(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
+    if (refusal) return textResult(refusal)
+    try {
+      return await router.callTool(name, args, signal)
+    } catch (error) {
+      if (error instanceof AgentKeysUnavailableError) return textResult(KEYS_UNREADABLE_MESSAGE)
+      if (signal.aborted) throw error
+      return textResult((error as Error).message)
+    }
+  }
+
+  const tasks = createPendingTasks((args, signal) => answer("worktable_pending", args, signal))
+
+  // Loading code holds this process up, answers included, so it waits until
+  // the program has listed tools, which it does right after its first answer,
+  // and until that answer is written out.
+  let warmed = false
+  function warm(): void {
+    if (warmed) return
+    warmed = true
+    setTimeout(() => process.stdout.write("", () => options.warm?.()), WARM_DELAY_MS).unref()
+  }
+
+  /** The instance serving the program now: a 2026-07-28 probe can be dropped for an initialize. */
+  let current: Server | undefined
+  const served = serveStdio(
+    ({ era }) => {
+      if (!warmed) setTimeout(warm, WARM_AFTER_MS).unref()
+      const offersTasks = era === "modern" && TASK_PROGRAMS.has(program)
+      const server = new Server(
+        { name: "worktable", version: options.version },
+        {
+          capabilities: {
+            tools: { listChanged: true },
+            ...(offersTasks ? { extensions: { [TASKS_EXTENSION]: {} } } : {}),
+          } as ServerCapabilities,
+          ...(instructions ? { instructions } : {}),
+        }
+      )
+      if (era === "legacy") server.oninitialized = () => noteClient(server.getClientVersion())
+      server.setRequestHandler("tools/list", (_request, ctx) => {
+        if (era === "modern") noteClient(envelope(ctx)?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined)
+        warm()
+        return { tools: router.listTools(trustedReadOnly(tools)) as never }
+      })
+      server.setRequestHandler("tools/call", async (request, ctx) => {
+        if (era === "modern") noteClient(envelope(ctx)?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined)
+        const args = request.params.arguments ?? {}
+        const runsTasks = Boolean(
+          (envelope(ctx)?.[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined)
+            ?.extensions?.[TASKS_EXTENSION]
+        )
+        if (offersTasks && runsTasks && !refusal && request.params.name === "worktable_pending" && args["wait"] === true)
+          return tasks.start(args) as never
+        return (await answer(request.params.name, args, ctx.mcpReq.signal)) as CallToolResult
+      })
+      if (offersTasks) {
+        server.setRequestHandler("tasks/get", { params: TaskParams }, (params) => {
+          try {
+            return tasks.get(params.taskId) as never
+          } catch (error) {
+            if (error instanceof UnknownTaskError) throw new ProtocolError(-32602, error.message)
+            throw error
+          }
+        })
+        server.setRequestHandler("tasks/cancel", { params: TaskParams }, (params) => {
+          tasks.cancel(params.taskId)
+          return {}
+        })
+        // Nothing to update: a wait asks the program nothing.
+        server.setRequestHandler("tasks/update", { params: TaskParams }, () => ({}))
+      }
+      current = server
+      return server
+    },
+    { onerror: (error) => log(error.message) }
+  )
+
+  let closing = false
+  const closed = new Promise<void>((resolve) => {
+    const close = () => {
+      if (closing) return
+      closing = true
+      tasks.close()
+      const all = [...connections.values()].map((connection) =>
+        connection.then((upstream) => upstream.client.close()).catch(() => undefined)
+      )
+      void Promise.race([Promise.all(all), new Promise((done) => setTimeout(done, 1_000))])
+        .then(() => served.close())
+        .then(() => resolve(), () => resolve())
+    }
+    process.stdin.once("end", close)
+    process.stdin.once("close", close)
+    process.once("SIGINT", close)
+    process.once("SIGTERM", close)
+  })
+  void logParent()
+  await closed
+}
+
+/** Which program started the bridge, on stderr only: support reads it, nothing refuses by it. */
+async function logParent(): Promise<void> {
+  const parent = process.ppid
+  let name: string | undefined
+  try {
+    if (process.platform === "linux") name = readFileSync(`/proc/${parent}/comm`, "utf8").trim()
+    else if (process.platform === "darwin") {
+      const child = Bun.spawn(["ps", "-o", "comm=", "-p", String(parent)], { stdout: "pipe", stderr: "ignore" })
+      name = (await new Response(child.stdout).text()).trim()
+    }
+  } catch {
+    // Unknown is fine: it is only logged.
+  }
+  log(`Started by ${name || "an unknown program"} (pid ${parent}).`)
+}

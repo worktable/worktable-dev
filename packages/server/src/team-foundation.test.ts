@@ -22,8 +22,10 @@ import { documentsRouter } from "./routes/documents.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
   defaultConversationIdentityId,
+  permissionGroupsForLevel,
+  scopesForLevel,
   type DocumentId,
   type SharingPolicy,
 } from "@worktable/types"
@@ -724,6 +726,15 @@ describe("team foundation", () => {
     expect(canAccessSpace("original", "edit", bob)).toBe(true)
     expect(canAccessSpace("original", "manage", alice)).toBe(false)
     expect(() => requireTeamHuman(alice)).toThrow()
+    // A member changes only their own agent's access, and removes only it.
+    const accessPatches: Array<{ scopeCeiling?: string[]; active?: false }> = [
+      { scopeCeiling: ["docs:read"] },
+      { active: false },
+    ]
+    for (const patch of accessPatches)
+      expect(() => updateTeamAgent(aliceAgent.id, patch, member)).toThrow(
+        "You cannot administer this agent"
+      )
     updateTeamAgent(bobAgent.id, { spaceIds: [] }, member)
     expect(canAccessSpace("original", "read", bob)).toBe(false)
     expect(canCreateTeamSpace(bob)).toBe(false)
@@ -752,7 +763,7 @@ describe("team foundation", () => {
       runWithTeamIdentity(member, () =>
         createTeamAgentConnection({
           label: "chatgpt-desktop",
-          access: { threads: false, read: false, edit: false },
+          scopes: [],
         })
       )
     ).rejects.toThrow("at least one")
@@ -763,7 +774,7 @@ describe("team foundation", () => {
       createTeamAgentConnection({
         label: "chatgpt-desktop",
         displayName: "Bob Assistant",
-        access: { ...DEFAULT_AGENT_ACCESS, edit: false },
+        scopes: scopesForLevel("read-reply"),
       })
     )
     const content = new Hono()
@@ -786,14 +797,14 @@ describe("team foundation", () => {
     await expect(
       runWithTeamIdentity(member, () =>
         updateAgentConnection(first.connection.id, {
-          access: { threads: false, read: false, edit: false },
+          groups: [],
         })
       )
     ).rejects.toThrow("at least one")
     const edited = await runWithTeamIdentity(member, () =>
       updateTeamAgentConnection(first.connection.id, {
         displayName: "Bob Research",
-        access: DEFAULT_AGENT_ACCESS,
+        groups: permissionGroupsForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect((await write()).status).toBe(201)
@@ -802,7 +813,7 @@ describe("team foundation", () => {
     const reconnect = await runWithTeamIdentity(member, () =>
       createTeamAgentConnection({
         label: "chatgpt-desktop",
-        access: DEFAULT_AGENT_ACCESS,
+        scopes: scopesForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect(reconnect.connection.id).toBe(first.connection.id)
@@ -811,7 +822,7 @@ describe("team foundation", () => {
     const otherMember = await runWithTeamIdentity(owner, () =>
       createTeamAgentConnection({
         label: "chatgpt-desktop",
-        access: DEFAULT_AGENT_ACCESS,
+        scopes: scopesForLevel(DEFAULT_ACCESS_LEVEL),
       })
     )
     expect(otherMember.connection.id).not.toBe(first.connection.id)
@@ -979,6 +990,158 @@ describe("team foundation", () => {
       if (hosted === undefined) delete process.env["WORKTABLE_HOSTED"]
       else process.env["WORKTABLE_HOSTED"] = hosted
     }
+  })
+
+  test("an admin manages people, agents and every Space, but never billing, replacing the Worktable or its owners", async () => {
+    const { auth, owner, ownerHeaders, member: bob, bobHeaders } = await setup()
+    const invitation = await auth.api.createInvitation({
+      headers: ownerHeaders,
+      body: {
+        organizationId: currentTeamWorktable()!.organizationId,
+        email: "carol@example.test",
+        role: "member",
+      },
+    })
+    const carol = await auth.api.signUpEmail({
+      body: { name: "Carol", email: "carol@example.test", password },
+      returnHeaders: true,
+    })
+    await auth.api.acceptInvitation({
+      headers: sessionHeaders(carol.headers),
+      body: { invitationId: invitation.id },
+    })
+    const carolId = findTeamMember(carol.response.user.id)!.id
+    const aliceId = owner.team!.memberId!
+    const bobId = bob.team!.memberId!
+    const app = new Hono()
+    app.onError(
+      (error) =>
+        new Response(error.message, {
+          status: error instanceof TeamAccessError ? 403 : 500,
+        })
+    )
+    app.use("/api/*", trustedLocalIdentity())
+    app.route("/api/team", teamRouter)
+    app.route("/api/workspace", workspaceRouter)
+    app.route("/api/system", systemRouter)
+    const as = (session: Headers, init: RequestInit = {}) => ({
+      ...init,
+      headers: new Headers({
+        Cookie: session.get("Cookie")!,
+        "Content-Type": "application/json",
+      }),
+    })
+    const setRole = async (session: Headers, id: string, role: string | null) =>
+      (
+        await app.request(
+          `${origin}/api/team/members/${id}`,
+          as(session, {
+            method: role ? "PATCH" : "DELETE",
+            ...(role ? { body: JSON.stringify({ role }) } : {}),
+          })
+        )
+      ).status
+    const roleOf = (id: string) => findTeamMemberById(id)?.role
+
+    // Only an owner makes an admin, and the last owner stays one.
+    expect(await setRole(bobHeaders, bobId, "admin")).toBe(403)
+    expect(await setRole(ownerHeaders, aliceId, "admin")).toBe(403)
+    expect(roleOf(aliceId)).toBe("owner")
+    expect(await setRole(ownerHeaders, bobId, "admin")).toBe(200)
+    expect(roleOf(bobId)).toBe("admin")
+
+    // An admin manages the other people, but not the owners.
+    expect(await setRole(bobHeaders, carolId, "admin")).toBe(200)
+    expect(await setRole(bobHeaders, carolId, "member")).toBe(200)
+    expect(await setRole(bobHeaders, carolId, "owner")).toBe(403)
+    expect(await setRole(bobHeaders, aliceId, "member")).toBe(403)
+    expect(await setRole(bobHeaders, aliceId, null)).toBe(403)
+    expect(roleOf(aliceId)).toBe("owner")
+    expect(roleOf(carolId)).toBe("member")
+
+    // Every Space, and every agent, as an owner has them.
+    expect(canAccessSpace("original", "manage", bob)).toBe(true)
+    const ownersAgent = createTeamAgent(
+      { name: "Shared Codex", platform: "codex", ownership: "team" },
+      owner
+    )
+    expect(
+      updateTeamAgent(ownersAgent.id, { worktableThreads: "read" }, bob)
+        .worktableThreads
+    ).toBe("read")
+    createTeamAgent(
+      { name: "Admin Codex", platform: "codex", ownership: "team" },
+      bob
+    )
+    // Someone's own agent too, for its access and removal. Its name, icon
+    // and Spaces stay with the person whose agent it is.
+    const alicesOwn = createTeamAgent(
+      { name: "Alice Claude", platform: "claude-code", ownership: "personal" },
+      owner
+    )
+    const listed = async () =>
+      (await runWithTeamIdentity(bob, listTeamAgentConnections)).find(
+        (connection) => connection.id === alicesOwn.id
+      )
+    expect(await listed()).toMatchObject({
+      ownerName: "Alice",
+      canManage: false,
+      canManageAccess: true,
+    })
+    expect(
+      updateTeamAgent(alicesOwn.id, { scopeCeiling: ["docs:read"] }, bob)
+        .scopeCeiling
+    ).toEqual(["docs:read"])
+    expect(() =>
+      updateTeamAgent(alicesOwn.id, { name: "Bob's now" }, bob)
+    ).toThrow("You cannot administer this agent")
+    updateTeamAgent(alicesOwn.id, { active: false }, bob)
+    expect(await listed()).toBeUndefined()
+
+    // Billing, clearing and replacing the Worktable stay with the owners.
+    const capabilities = async (session: Headers) =>
+      (
+        (await (
+          await app.request(`${origin}/api/system/deployment`, as(session))
+        ).json()) as DeploymentInfo
+      ).capabilities
+    expect(await capabilities(bobHeaders)).toMatchObject({
+      workspacePortability: true,
+      workspaceImport: false,
+      workspaceClear: false,
+    })
+    expect(await capabilities(ownerHeaders)).toMatchObject({
+      workspaceImport: true,
+      workspaceClear: true,
+    })
+    expect(
+      (
+        await app.request(
+          `${origin}/api/workspace/clear`,
+          as(bobHeaders, { method: "POST" })
+        )
+      ).status
+    ).toBe(403)
+    const cloud = new Hono()
+    cloud.use("*", async (c, next) => {
+      c.set("identity", bob)
+      await next()
+    })
+    cloud.route("/api/system", systemRouter)
+    const hosted = process.env["WORKTABLE_HOSTED"]
+    process.env["WORKTABLE_HOSTED"] = "1"
+    try {
+      const response = await cloud.request("/api/system/deployment")
+      expect(
+        ((await response.json()) as DeploymentInfo).capabilities.cloudAccount
+      ).toBe(false)
+    } finally {
+      if (hosted === undefined) delete process.env["WORKTABLE_HOSTED"]
+      else process.env["WORKTABLE_HOSTED"] = hosted
+    }
+
+    expect(await setRole(bobHeaders, carolId, null)).toBe(200)
+    expect(roleOf(carolId)).toBeUndefined()
   })
 
   test("the owner policy decides who makes and keeps share links, and agents reach neither links nor policy", async () => {
@@ -2982,6 +3145,27 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       expect(
         snapshot.members.map((entry: { subject: string }) => entry.subject)
       ).toEqual(["user_alice"])
+      // Cloud sees an admin only when it asks for them; an older reader
+      // would refuse the role, so it is told "member".
+      const db = requireTeamDatabase()
+      db.query("UPDATE member SET role = 'admin'").run()
+      try {
+        for (const [claims, role] of [
+          [{}, "member"],
+          [{ admins: true }, "admin"],
+        ] as const)
+          expect(
+            (
+              await (
+                await serveTeamDirectory(
+                  await request("worktable-directory+jwt", claims)
+                )
+              ).json()
+            ).members[0].role
+          ).toBe(role)
+      } finally {
+        db.query("UPDATE member SET role = 'owner'").run()
+      }
       writeWorkspaceManifest({
         ...ensureWorkspaceManifest(),
         name: "Renamed cloud team",

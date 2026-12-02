@@ -157,7 +157,7 @@
   {
     "name": "worktable_state",
     "title": "Read Worktable state",
-    "description": "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
+    "description": "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. Without spaceId: your Worktables, each with its handle and Spaces; name a Space in one as spaceId@handle. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: Docs a person approved for agents to follow. When the Worktable is close to its storage limit, it says so.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -482,9 +482,95 @@
           ],
           "additionalProperties": false
         },
+        "worktables": {
+          "description": "Without spaceId: the Worktables you reach. Name a Space in one as spaceId@handle.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "personal",
+                  "team"
+                ]
+              },
+              "isDefault": {
+                "type": "boolean",
+                "description": "Your Default Worktable: where new work goes when you don't name a Worktable."
+              },
+              "access": {
+                "type": "string",
+                "enum": [
+                  "edit",
+                  "read-reply",
+                  "read-only",
+                  "custom"
+                ],
+                "description": "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
+              },
+              "spaces": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "available": {
+                "description": "False when it can't be reached right now.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "handle",
+              "name",
+              "kind",
+              "isDefault",
+              "access",
+              "spaces"
+            ],
+            "additionalProperties": false
+          }
+        },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -849,6 +935,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1100,6 +1204,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "required": [
@@ -1354,6 +1476,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2014,6 +2154,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2898,6 +3056,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "required": [
@@ -3275,6 +3451,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3682,6 +3876,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4006,6 +4218,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4470,6 +4700,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5052,6 +5300,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5842,6 +6108,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -6882,6 +7166,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -8356,6 +8658,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -8790,6 +9110,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -9448,6 +9786,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -9710,6 +10066,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -10012,6 +10386,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "required": [
@@ -10358,6 +10750,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -11105,6 +11515,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -12067,6 +12495,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -12534,6 +12980,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "required": [
@@ -12927,6 +13391,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -13278,6 +13760,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -13867,6 +14367,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14099,6 +14617,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14196,6 +14732,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14292,6 +14846,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14456,6 +15028,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14493,7 +15083,7 @@
   {
     "name": "worktable_skills_write",
     "title": "Propose a Worktable skill change",
-    "description": "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, keep following the live version. With spaceId, path, library and description, propose adding that Doc as a skill. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
+    "description": "Propose a change to your team's Library. Nothing changes until a person approves it in Worktable; until then, keep following the live version. To add a skill, write its Doc in the Space whose work it guides, then pass spaceId, path, library and description. With name, propose its Doc's current content as the skill's next version; with remove, propose removing it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -14514,7 +15104,7 @@
           "maxLength": 4096
         },
         "library": {
-          "description": "To add: worktable for every agent, space for agents that can work in the Doc's Space, or agent for only you. To update or remove, picks between skills that share a name.",
+          "description": "To add: space for work in the Doc's Space, worktable only for work that spans Spaces, or agent for only you. To update or remove, picks between skills that share a name.",
           "type": "string",
           "enum": [
             "worktable",
@@ -14578,6 +15168,24 @@
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
           "type": "string"
+        },
+        "worktable": {
+          "type": "object",
+          "properties": {
+            "handle": {
+              "type": "string",
+              "description": "Name a Space in this Worktable as spaceId@handle."
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle",
+            "name"
+          ],
+          "additionalProperties": false,
+          "description": "The Worktable this result came from."
         }
       },
       "required": [

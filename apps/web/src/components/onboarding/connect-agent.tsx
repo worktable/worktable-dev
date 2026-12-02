@@ -28,10 +28,12 @@ import { ChevronRight, Loader2, Plug } from "lucide-react"
 import {
   AGENT_PLATFORMS,
   agentConnectionOnCodexHost,
-  DEFAULT_AGENT_ACCESS,
+  DEFAULT_ACCESS_LEVEL,
+  isAccessLevel,
   IN_APP_SIGN_IN,
   platformForClient,
   signsInInApp,
+  type AccessLevel,
   type AgentAccess,
   type AgentConnection,
   type DirectAgentLabel,
@@ -47,10 +49,7 @@ import { Input } from "@worktable/ui/components/input"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
 
-import {
-  AccessPills,
-  AgentAccessFields,
-} from "@/components/agents/agent-access-fields"
+import { AccessMenu } from "@/components/agents/agent-access-fields"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AutoReplySetting } from "@/components/agents/auto-reply"
 import {
@@ -65,10 +64,10 @@ import {
   ExternalButton,
   StatusLine,
 } from "@/components/agents/setup-parts"
-import { MoveHereButton } from "@/components/agents/works-in"
 import {
   agentConnectionPlatform,
   connectAgentApp,
+  createInstallAddress,
   getAppAgent,
   listAgentConnections,
   saveAgentChanges,
@@ -79,7 +78,6 @@ import {
   useAppChoices,
   useConnectionApp,
   worksElsewhere,
-  worktableLabel,
   type AppChoice,
   type AppFamily,
 } from "@/lib/app-choices"
@@ -261,7 +259,7 @@ function PairingPanel({
   const pairing = pairings[key]
   // Where another agent is added, its access is chosen before the command is
   // made; a new choice makes a new command.
-  const [access, setAccess] = useState(DEFAULT_AGENT_ACCESS)
+  const [access, setAccess] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
   const agent = way.kind === "always-on" ? ALWAYS_ON[way.adapter] : null
   const client = way.kind === "pairing" ? way.client : null
   const create = useMutation({
@@ -362,7 +360,7 @@ function PairingPanel({
       </Instruction>
       {another ? (
         <div className="mb-3">
-          <AccessPills
+          <AccessMenu
             value={access}
             alwaysOn={Boolean(agent)}
             // Once its code is used, the command's access is settled.
@@ -474,15 +472,17 @@ function TokenPanel({
   const name =
     existing.data?.connection?.displayName ??
     (label ? AGENT_PLATFORMS[platformForClient(label)].name : agentName(app))
-  const [chosenAccess, setAccess] = useState<AgentAccess | null>(null)
-  const access =
-    chosenAccess ?? existing.data?.connection?.access ?? DEFAULT_AGENT_ACCESS
+  const [chosenAccess, setAccess] = useState<AccessLevel | null>(null)
+  // An app connected before starts from its access; Custom stays unless a
+  // level is picked.
+  const access: AgentAccess =
+    chosenAccess ?? existing.data?.connection?.access ?? DEFAULT_ACCESS_LEVEL
   const mint = useMutation({
     mutationFn: () =>
       connectAgentApp({
         client: label,
         displayName: name,
-        access,
+        ...(isAccessLevel(access) ? { access } : {}),
       }),
     onSuccess: ({ token: value, connection: agent }) => {
       const id = tokenId(value)
@@ -532,7 +532,7 @@ function TokenPanel({
       )}
       {another && !token ? (
         <div className="mb-3">
-          <AccessPills
+          <AccessMenu
             value={access}
             disabled={mint.isPending}
             onChange={setAccess}
@@ -737,10 +737,45 @@ function CloudStatus(props: PanelProps) {
   return <StatusLine waiting>Waiting for {waitingFor(app)}</StatusLine>
 }
 
+/**
+ * A coding agent's own address on Cloud, made once when its command is shown,
+ * so each install signs in as its own agent. Null where Cloud has none.
+ */
+function useInstallAddress(app: AgentApp, way: Way, connection: ConnectionInfo) {
+  const platform =
+    connection.installAddresses &&
+    way.kind === "cloud-command" &&
+    (way.client === "codex" || way.client === "claude-code")
+      ? way.client
+      : null
+  const create = useMutation({
+    mutationFn: () => createInstallAddress({ platform: platform!, name: app.name }),
+  })
+  // One address per command: a render before the mutation reports pending
+  // must not make another.
+  const requested = useRef(false)
+  useEffect(() => {
+    if (!platform || requested.current) return
+    requested.current = true
+    create.mutate()
+  }, [platform, create])
+  if (!platform) return null
+  return {
+    mcpUrl: create.data?.mcpUrl ?? null,
+    failed: create.isError,
+    retry: () => create.mutate(),
+  }
+}
+
 /** On Cloud, agents sign in with the Worktable's address or the plugin. */
 function SignInPanel(props: PanelProps) {
   const { app, way, connection } = props
-  const { step, value, open } = cloudStep(app, way, connection)
+  const install = useInstallAddress(app, way, connection)
+  const { step, value, open } = cloudStep(
+    app,
+    way,
+    install?.mcpUrl ? { ...connection, remoteMcpUrl: install.mcpUrl } : connection
+  )
   const { skills } = way
   // An address brings no skills, so they are a step of their own. The
   // installer's comes first: this card settles once the agent signs in.
@@ -757,7 +792,19 @@ function SignInPanel(props: PanelProps) {
         {step}
         {skills.via === "files" ? null : back}
       </Instruction>
-      <CommandBlock value={value} />
+      <CommandBlock value={value} pending={Boolean(install && !install.mcpUrl)} />
+      {install?.failed ? (
+        <Callout variant="danger" className="mt-3">
+          Couldn’t make the command.{" "}
+          <button
+            type="button"
+            className="font-medium underline underline-offset-2"
+            onClick={install.retry}
+          >
+            Try again
+          </button>
+        </Callout>
+      ) : null}
       {open ? (
         <div className="mt-3">
           <ExternalButton href={open.href}>{open.label}</ExternalButton>
@@ -885,21 +932,14 @@ function usesSharedAddress(way: Way): boolean {
   )
 }
 
-/**
- * Where the app will work, and how it gets there. On Cloud, an app that
- * Cloud knows says which Worktable it works in, with Move Here when that's
- * another one.
- */
+/** Where the app will work, and how it gets there. */
 function Destination({
   way,
   place,
-  known,
   sharedHere,
 }: {
   way: Way
   place: Place
-  /** Where Cloud says the app works, when it can say. */
-  known: AppChoice | undefined
   sharedHere: boolean
 }) {
   const workspace = useWorkspace()
@@ -914,19 +954,12 @@ function Destination({
         : place === "computer"
           ? "On this computer"
           : "Connects directly"
-  const elsewhere =
-    known?.worktable && !known.worktable.here ? known.worktable : null
   // Off Cloud, Link sends the app here. On Cloud, a way with this
   // Worktable's own address works here, and a plugin wherever Cloud sends it.
   const worksHere = place !== "cloud" || !usesSharedAddress(way) || sharedHere
   return (
     <p className="text-xs leading-5 text-muted-foreground">
-      {elsewhere ? (
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>Works in {worktableLabel(elsewhere)}</span>
-          {known ? <MoveHereButton app={known} /> : null}
-        </span>
-      ) : worksHere && name ? (
+      {worksHere && name ? (
         <>
           Works in <span className="text-foreground">{name}</span>
           {/* On a phone the route takes its own line, with no dot to strand. */}
@@ -1128,7 +1161,7 @@ function ConnectedPanel({
         </div>
       )}
       {editable && shownAccess ? (
-        <AgentAccessFields
+        <AccessMenu
           value={shownAccess}
           alwaysOn={connection.mode === "always-on"}
           disabled={save.isPending}
@@ -1217,7 +1250,6 @@ function SetupCard({
           <Destination
             way={ways.best}
             place={place}
-            known={known}
             sharedHere={sharedHere}
           />
         </div>

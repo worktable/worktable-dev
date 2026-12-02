@@ -2,10 +2,9 @@ import { randomUUID } from "node:crypto"
 import { hostedOAuthPrincipalId } from "@worktable/hosted-contract"
 import {
   agentConnectionPlatform,
-  DEFAULT_AGENT_ACCESS,
   isAgentPlatformId,
   isDirectAgentLabel,
-  type AgentAccess,
+  requestedGroups,
   type AgentConnection,
   type AgentPlatformId,
 } from "@worktable/types"
@@ -21,6 +20,12 @@ import {
   updateSignInAgent,
 } from "../agent-connection-store.ts"
 import { isHosted } from "../hosted.ts"
+import { hasScope } from "../token-store.ts"
+import {
+  createCloudInstall,
+  installAddressesOffered,
+  isInstallAgentPlatform,
+} from "../cloud-installs.ts"
 import { disconnectedSignIns } from "../team-agent-connections.ts"
 import { getOwnerSubject } from "../oauth-jwt.ts"
 import { withAutoReply } from "../auto-reply.ts"
@@ -81,23 +86,20 @@ agentConnectionsRouter.delete("/:id", async (c) => {
 
 const ICON_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-function parseAccess(value: unknown): AgentAccess | undefined | false {
-  if (value === undefined) return undefined
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const access = value as Record<string, unknown>
-  return typeof access["threads"] === "boolean" &&
-    typeof access["read"] === "boolean" &&
-    typeof access["edit"] === "boolean"
-    ? {
-        threads: access["threads"],
-        read: access["read"],
-        edit: access["edit"],
-      }
-    : false
-}
+const BAD_ACCESS = "level must be edit, read-reply or read-only"
 
 function badRequest(error: string) {
   return { error, code: "BAD_REQUEST" }
+}
+
+/** Space ids, null for every Space, undefined when not given; false when malformed. */
+function parseSpaceIds(value: unknown): string[] | null | undefined | false {
+  if (value === undefined || value === null) return value
+  return Array.isArray(value) &&
+    value.length <= 1000 &&
+    value.every((id) => typeof id === "string" && id.length > 0)
+    ? (value as string[])
+    : false
 }
 
 // The agent an app already is, so connecting it again starts from its name
@@ -126,6 +128,7 @@ agentConnectionsRouter.post("/", async (c) => {
     client?: unknown
     displayName?: unknown
     icon?: unknown
+    level?: unknown
     access?: unknown
   } | null
   if (!body) return c.json(badRequest("Expected a JSON object"), 400)
@@ -150,17 +153,12 @@ agentConnectionsRouter.post("/", async (c) => {
   ) {
     return c.json(badRequest("icon must be an icon name or null"), 400)
   }
-  const access = parseAccess(body.access)
-  if (access === false) {
-    return c.json(
-      badRequest("access must have boolean threads, read, and edit"),
-      400
-    )
-  }
+  const groups = requestedGroups(body.level, body.access)
+  if (groups === null) return c.json(badRequest(BAD_ACCESS), 400)
   try {
     const created = await createAgentCredential({
       label: body.client,
-      access: access ?? DEFAULT_AGENT_ACCESS,
+      ...(groups ? { groups } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
       ...(body.icon !== undefined ? { icon: body.icon as string | null } : {}),
     })
@@ -173,11 +171,40 @@ agentConnectionsRouter.post("/", async (c) => {
   }
 })
 
+// A coding agent's own address on Cloud, for the command Settings shows. The
+// agent that first signs in there becomes this member's, with this name.
+agentConnectionsRouter.post("/installs", async (c) => {
+  if (!installAddressesOffered())
+    return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
+  const body = (await c.req.json().catch(() => null)) as {
+    platform?: unknown
+    name?: unknown
+  } | null
+  if (!body || !isInstallAgentPlatform(body.platform))
+    return c.json(badRequest("platform must be codex, claude-code or hermes"), 400)
+  const name =
+    body.name === undefined
+      ? undefined
+      : typeof body.name === "string"
+        ? body.name.trim()
+        : ""
+  if (name !== undefined && (!name || name.length > 100))
+    return c.json(badRequest("name must be 1 to 100 characters"), 400)
+  return c.json(
+    createCloudInstall(
+      { platform: body.platform, ...(name ? { name } : {}) },
+      c.get("identity")
+    ),
+    201
+  )
+})
+
 // The owner renames an agent, changes its icon, or changes its access.
 agentConnectionsRouter.patch("/:id", async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     displayName?: unknown
     icon?: unknown
+    level?: unknown
     access?: unknown
     spaceIds?: unknown
   } | null
@@ -199,30 +226,18 @@ agentConnectionsRouter.patch("/:id", async (c) => {
   ) {
     return c.json(badRequest("icon must be an icon name or null"), 400)
   }
-  const access = parseAccess(body.access)
-  if (access === false) {
-    return c.json(
-      badRequest("access must have boolean threads, read, and edit"),
-      400
-    )
-  }
-  if (
-    body.spaceIds !== undefined &&
-    body.spaceIds !== null &&
-    (!Array.isArray(body.spaceIds) ||
-      body.spaceIds.length > 1000 ||
-      body.spaceIds.some((id) => typeof id !== "string" || !id))
-  ) {
+  const groups = requestedGroups(body.level, body.access)
+  if (groups === null) return c.json(badRequest(BAD_ACCESS), 400)
+  const spaceIds = parseSpaceIds(body.spaceIds)
+  if (spaceIds === false) {
     return c.json(badRequest("spaceIds must be Space identifiers or null"), 400)
   }
   try {
     const connection = await updateAgentConnection(c.req.param("id"), {
       ...(displayName !== undefined ? { displayName } : {}),
       ...(body.icon !== undefined ? { icon: body.icon as string | null } : {}),
-      ...(access ? { access } : {}),
-      ...(body.spaceIds !== undefined
-        ? { spaceIds: body.spaceIds as string[] | null }
-        : {}),
+      ...(groups ? { groups } : {}),
+      ...(spaceIds !== undefined ? { spaceIds } : {}),
     })
     if (!connection) {
       return c.json(
@@ -242,8 +257,8 @@ agentConnectionsRouter.patch("/:id", async (c) => {
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/
 
 // On Cloud, the owner's name, icon, and platform for a sign-in agent such as
-// Claude or ChatGPT. Cloud keeps its access and grant; this workspace keeps
-// how it appears in threads.
+// Claude or ChatGPT, and the Spaces it may work in. Cloud keeps its access
+// and grant; this workspace keeps how it appears in threads and where it works.
 agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
   const owner = getOwnerSubject()
   const clientId = c.req.param("clientId")
@@ -255,10 +270,15 @@ agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
     icon?: unknown
     platform?: unknown
     threads?: unknown
+    spaceIds?: unknown
   } | null
   if (!body) return c.json(badRequest("Expected a JSON object"), 400)
   if (body.threads !== undefined && typeof body.threads !== "boolean") {
     return c.json(badRequest("threads must be true or false"), 400)
+  }
+  const spaceIds = parseSpaceIds(body.spaceIds)
+  if (spaceIds === false) {
+    return c.json(badRequest("spaceIds must be Space identifiers or null"), 400)
   }
   const displayName =
     body.displayName === undefined
@@ -289,6 +309,7 @@ agentConnectionsRouter.put("/sign-ins/:clientId", async (c) => {
         ? { platform: body.platform as AgentPlatformId }
         : {}),
       ...(typeof body.threads === "boolean" ? { threads: body.threads } : {}),
+      ...(spaceIds !== undefined ? { spaceIds } : {}),
     })
   } catch (error) {
     if (error instanceof AgentConnectionUpdateError)
@@ -326,8 +347,11 @@ async function claudeAgent(
   if (!connection.participant)
     return c.json(badRequest("Use Worktable from Claude once first."), 400)
   // The test is a thread, and so is most of what Claude answers.
-  if (!removing && connection.access?.threads === false)
-    return c.json(badRequest("Turn on Threads access for Claude first."), 400)
+  if (!removing && !hasScope(connection.scopes, "threads:write"))
+    return c.json(
+      badRequest("Give Claude Edit or Read and Reply access first."),
+      400
+    )
   return { connection, participantId: connection.participant.id }
 }
 

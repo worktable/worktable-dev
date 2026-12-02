@@ -53,6 +53,7 @@ import {
 } from "./pending-list.ts"
 import { listWaitingCommentsV2 } from "./document-annotation-service.ts"
 import type { PassageAuthor } from "./passage-author.ts"
+import { handleIdsEnabled, newWorktableId } from "./worktable-handle.ts";
 
 const ANNOTATION_FILE_TYPE = "worktable.annotations" as const;
 const DEFAULT_AUTHOR: AnnotationAuthor = { type: "agent", id: "worktable", name: "Worktable" }
@@ -372,7 +373,7 @@ async function createAnnotationRecord(spaceId: string, input: CreateAnnotationIn
     }
     const now = new Date().toISOString();
     const annotation: Annotation = {
-      id: `ann_${nanoid(12)}`,
+      id: newWorktableId("ann", nanoid(12)),
       spaceId,
       target: input.target,
       category: input.category,
@@ -413,7 +414,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
   return withAnnotationStoreLock(spaceId, async () => {
     const found = await findAnnotation(spaceId, annotationId);
   const now = new Date().toISOString();
-  const replyId = `msg_${nanoid(12)}`;
+  const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12));
   const requests = requestsAfterReply(found.annotation.requests ?? [], options.replier, replyId, now, options.to, options.byPerson ? body : undefined);
   const annotation: Annotation = {
     ...found.annotation,

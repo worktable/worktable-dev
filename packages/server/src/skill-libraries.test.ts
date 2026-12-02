@@ -24,9 +24,12 @@ import {
   REMOVED_SKILL_NOTE,
   SKILLS_NEVER_AUTHORIZE,
   readSkillForAgent,
+  skillReaderFor,
   skillsForAgent,
   type SkillReader,
 } from "./skill-libraries.ts"
+import { listAgentConnections, updateAgentConnection } from "./agent-connection-store.ts"
+import { createToken, verifyToken } from "./token-store.ts"
 import { LIBRARY_FOR_AGENTS, SESSION_GAP_MS, skillChangeNotice } from "./skill-notices.ts"
 import { markdownToBlocks } from "./markdown.ts"
 import { readPersonSetup } from "./personal-navigation-store.ts"
@@ -278,6 +281,30 @@ describe("skill libraries", () => {
     ])
   })
 
+  it("lists every readable Space's skills in a Space's state on the preview tools, that Space's first", async () => {
+    await addRelease()
+    await addRelease({ kind: "space" })
+    await rest("POST", "/api/library", {
+      spaceId: "private",
+      path: "pay-runbook",
+      description: "Use when running payroll.",
+      library: { kind: "space" },
+    })
+    const listed = async (surface: "released" | "preview") =>
+      ((await call(await connect(surface), "worktable_state", { spaceId: "private" })).skills as Array<{
+        name: string
+        library: string
+      }>).map((skill) => `${skill.library}/${skill.name}`)
+    // Released: that Space's and the Worktable's only, by name.
+    expect(await listed("released")).toEqual(["Space: Private/pay-runbook", "Worktable/release-checklist"])
+    // Preview: Ops's too, after the Space's own and the Worktable's.
+    expect(await listed("preview")).toEqual([
+      "Space: Private/pay-runbook",
+      "Worktable/release-checklist",
+      "Space: Ops/release-checklist",
+    ])
+  })
+
   it("turns an agent's changes into proposals that do nothing until a person approves", async () => {
     const agent = await connect()
     const proposed = await call(agent, "worktable_skills_write", {
@@ -296,6 +323,7 @@ describe("skill libraries", () => {
       expect.objectContaining({
         kind: "skillProposal",
         skillName: "release-checklist",
+        library: "space",
         libraryLabel: "Space: Ops",
         agentName: "Helper",
         change: "add",
@@ -403,6 +431,26 @@ describe("skill libraries", () => {
     expect(read.content).not.toContain("Announce")
     expect((await rest("PATCH", `/api/library/${id}`, { name: "Not A Name" })).status).toBe(400)
     expect((await rest("PATCH", `/api/library/${id}`, { name: "x" }, helperIdentity)).status).toBe(403)
+
+    // Put in its Doc's Space's library, agents get the same approved text from there.
+    const moved = await rest("PATCH", `/api/library/${id}`, { library: { kind: "space" } })
+    expect(moved.body.entry).toMatchObject({ library: { kind: "space", spaceId: "ops" } })
+    const fromSpace = await call(agent, "worktable_skills_read", { name: "release-steps" })
+    expect(fromSpace).toMatchObject({ library: "Space: Ops", description: "Use before tagging a release." })
+    expect(fromSpace.content).not.toContain("Announce")
+    expect(
+      (await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } }, helperIdentity)).status
+    ).toBe(403)
+    // A library that already has a skill by that name refuses it.
+    await writeDoc("ops", "release-steps", RELEASE)
+    const clash = await rest<{ entry: { id: string } }>("POST", "/api/library", {
+      spaceId: "ops",
+      path: "release-steps",
+      description: "Use it.",
+      library: { kind: "worktable" },
+    })
+    expect((await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } })).status).toBe(409)
+    await rest("DELETE", `/api/library/${clash.body.entry.id}`)
 
     // A removed skill goes back as it was.
     await rest("DELETE", `/api/library/${id}`)
@@ -632,6 +680,13 @@ describe("skill libraries", () => {
     )
     expect(await notices()).toBeUndefined()
 
+    // So is a new library the agent still follows the skill in.
+    await rest("PATCH", `/api/library/${entry.id}`, { library: { kind: "space" } })
+    expect(await notices()).toBe(
+      "Your team's Library changed: updated release-checklist. worktable_skills_read returns the current ones."
+    )
+    expect(await notices()).toBeUndefined()
+
     // After a break, the next call starts a session and names the skills
     // again, even when that call is a search.
     setSystemTime(new Date(Date.now() + SESSION_GAP_MS + 1000))
@@ -653,21 +708,24 @@ describe("skill libraries", () => {
 
   it("tells an agent when a skill it saw stops applying to it", async () => {
     await addRelease({ kind: "space" })
-    let canRead = true
-    const reader: SkillReader = {
-      participantId: "ptc_lapse_test",
-      displayName: "Helper",
-      actorId: "agent:lapse",
-      scopes: ["*"],
-      canAccess: () => canRead,
-    }
-    expect(await skillChangeNotice(reader, "documents.read")).toContain("Skills in it that apply to you: release-checklist")
-    // It loses access to the skill's Space.
-    canRead = false
-    expect(await skillChangeNotice(reader, "documents.read")).toBe(
+    // An agent connected with its own credential, as setup makes one.
+    const { token } = await createToken({ agent: "managed:codex", scopes: ["*"] })
+    const identity = (await verifyToken(token))!
+    await resolveParticipant(identity)
+    const reader = skillReaderFor(identity)
+    const notice = () => runWithTeamIdentity(identity, () => skillChangeNotice(reader, "documents.read"))
+    expect(await notice()).toContain("Skills in it that apply to you: release-checklist")
+    // Its owner keeps it out of the skill's Space.
+    const codex = (await listAgentConnections()).find((connection) => connection.target.kind === "mcp-client" && connection.target.clientId === "codex")!
+    await updateAgentConnection(codex.id, { spaceIds: ["private"] })
+    expect(await notice()).toBe(
       "Your team's Library changed: release-checklist no longer applies to you. worktable_skills_read returns the current ones."
     )
-    expect(await skillChangeNotice(reader, "documents.read")).toBeNull()
+    expect(await notice()).toBeNull()
+    // The owner sees who a Worktable skill from Ops reaches without Ops.
+    expect((await rest("GET", "/api/library/outside?spaceId=ops&kind=worktable")).body).toEqual({
+      agents: [codex.displayName],
+    })
   })
 
   it("gives a connecting agent its skills first in the connection's instructions", async () => {

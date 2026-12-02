@@ -43,6 +43,20 @@ describe("recent opens", () => {
       "The Plan",
       "notes",
     ])
+    // A skill put in another library is the same skill at a new address.
+    const skill = (library: string, at: number) => ({
+      path: `/library/${library}/skl_release`,
+      title: "Release checklist",
+      role: "skill" as const,
+      at,
+    })
+    recordRecentOpen("wt", skill("worktable", 4))
+    recordRecentOpen("wt", skill("space:ops", 5))
+    expect(readRecentOpens("wt").map((open) => open.path)).toEqual([
+      "/library/space:ops/skl_release",
+      "/spaces/hub/documents/plan",
+      "/spaces/hub/documents/notes",
+    ])
   })
 
   it("leaves a page opened from Recent where it was, until something else opens", () => {
@@ -126,6 +140,11 @@ describe("recent opens after a move", () => {
         "notes/caf\u00e9"
       ).map((open) => open.path)
     ).toEqual([`/spaces/hub/documents/notes/${encodeURIComponent("caf\u00e9")}/menu`])
+    // Moved to another Space, it's listed there.
+    expect(
+      withMovedOpens([doc("skills/desk", 1)], "hub", "skills/desk", "skills/desk", "work")
+        .map((open) => open.path)
+    ).toEqual(["/spaces/work/documents/skills/desk"])
     // Moving it back where an older entry already is keeps one, in its place.
     expect(
       withMovedOpens(

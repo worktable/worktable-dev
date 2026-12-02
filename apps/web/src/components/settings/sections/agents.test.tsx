@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { AccessTokensGroup, ConnectedAgentsGroup } from "./agents"
+import { AccessTokensGroup, AgentsGroup } from "./agents"
 
-test("connected identity and Edit, which holds Disconnect, remain available when OAuth inventory is unavailable", () => {
+test("each agent lists its identity, access and Remove, also when the OAuth inventory is unavailable", () => {
   for (const unavailableAuthKinds of [[], ["oauth"]]) {
     const client = new QueryClient()
     client.setQueryData(["system", "connection"], {
@@ -33,7 +33,7 @@ test("connected identity and Edit, which holds Disconnect, remain available when
           autoReply: { kind: "called", state: "on" },
         },
         // Left from WorkOS Agent Registration, which is retired: it still
-        // lists, answers nothing, and Edit holds its Disconnect.
+        // lists, answers nothing, and can be removed.
         {
           id: "agent:retired",
           authKind: "agent-registration",
@@ -68,7 +68,7 @@ test("connected identity and Edit, which holds Disconnect, remain available when
             manageUrl: "https://cloud.example/linked/agents?destinationId=d",
           },
         },
-        // A Grok Bot through Link keeps its local routine's Edit.
+        // A Grok Bot through Link keeps its local routine.
         {
           id: "acn_link_grok",
           authKind: "oauth",
@@ -99,26 +99,13 @@ test("connected identity and Edit, which holds Disconnect, remain available when
         },
       ],
     })
-    // Grok works in another of the person's Worktables.
-    client.setQueryData(["app-choices"], {
-      apps: [
-        {
-          clientId: "grok-app",
-          name: "Grok",
-          family: "grok",
-          changeUrl: "https://cloud.example/gateway/worktables/app?app=grok",
-          worktable: { id: "wt_studio", name: "Studio", here: false },
-        },
-      ],
-      appsUrl: "https://cloud.example/gateway/worktables/apps",
-    })
     try {
       const html = renderToStaticMarkup(
         <QueryClientProvider client={client}>
-          <ConnectedAgentsGroup />
+          <AgentsGroup />
         </QueryClientProvider>
       )
-      for (const label of ["OpenClaw", "Atlas", "studio-mac", "Harbor"])
+      for (const label of ["Atlas", "studio-mac", "Harbor"])
         expect(html).toContain(label)
       // OpenClaw and the ready Grok Bot answer on their own; ChatGPT doesn't.
       expect(html.split('aria-label="Auto-reply on"').length - 1).toBe(2)
@@ -126,17 +113,84 @@ test("connected identity and Edit, which holds Disconnect, remain available when
         unavailableAuthKinds.length > 0
       )
       expect(html).toContain("Worktable Link")
-      // Where Grok's requests go outweighs its local routine status.
-      expect(html).toContain("Works in Studio")
-      // Disconnect lives in Edit. Link apps open it too, where Manage in
-      // Cloud replaces Disconnect, since Cloud holds their sign-in.
-      expect(html).not.toContain(">Disconnect<")
-      expect(html).not.toContain(">Manage<")
-      // OpenClaw, the retired Harbor, ChatGPT through Link, and Grok Bot.
-      expect(html.split(">Edit<").length - 1).toBe(4)
+      // Each name opens the agent: OpenClaw, the retired Harbor, ChatGPT
+      // through Link, and Grok Bot.
+      for (const name of ["Atlas", "Harbor", "ChatGPT", "Grok Bot"])
+        expect(html).toContain(`>${name}</button>`)
+      // Cloud holds a Link app's sign-in, so only the others have Remove.
+      for (const name of ["Atlas", "Harbor"])
+        expect(html).toContain(`aria-label="Remove ${name}"`)
+      expect(html.split('aria-label="Remove ').length - 1).toBe(2)
     } finally {
       client.clear()
     }
+  }
+})
+
+test("on a Team, a row says whose agent it is, and its access changes only where the viewer manages it", () => {
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+  const agent = {
+    authKind: "local-token",
+    target: { kind: "mcp-client", clientId: "codex" },
+    platform: "codex",
+    icon: null,
+    mode: "on-demand",
+    participant: null,
+    scopes: [],
+    connectedAt: null,
+    lastSeenAt: null,
+    permissionGroups: null,
+    ownership: "personal",
+  }
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      // Another member's agent, for an admin: its access and Remove, not its name.
+      {
+        ...agent,
+        id: "agent:priya",
+        displayName: "Codex",
+        machine: "a-build-server-with-a-long-name",
+        memberId: "member:priya",
+        ownerName: "Priya",
+        access: "custom",
+        canManage: false,
+        canManageAccess: true,
+      },
+      // For a member, someone else's agent is a plain label.
+      {
+        ...agent,
+        id: "agent:jon",
+        displayName: "Claude Code",
+        machine: null,
+        memberId: "member:jon",
+        ownerName: "Jon",
+        access: "read-reply",
+        canManage: false,
+        canManageAccess: false,
+      },
+    ],
+  })
+  try {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <AgentsGroup />
+      </QueryClientProvider>
+    )
+    for (const text of ["Priya", "Jon", "a-build-server-with-a-long-name"])
+      expect(html).toContain(text)
+    // Custom stays Custom until a level is picked.
+    expect(html).toContain('aria-label="Access for Codex"')
+    expect(html).toContain(">Custom<")
+    expect(html).toContain('aria-label="Remove Codex"')
+    expect(html).toContain(">Read and Reply</span>")
+    expect(html).not.toContain('aria-label="Access for Claude Code"')
+    expect(html).not.toContain('aria-label="Remove Claude Code"')
+    // Neither name opens: both belong to someone else.
+    for (const name of ["Codex", "Claude Code"])
+      expect(html).not.toContain(`>${name}</button>`)
+  } finally {
+    client.clear()
   }
 })
 

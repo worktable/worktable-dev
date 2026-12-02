@@ -8,6 +8,7 @@ import {
   GETTING_STARTED_SETTING,
   GETTING_STARTED_SPACE_ID,
 } from "@worktable/types/setup"
+import type { TeamRole } from "@worktable/types"
 import type { SpaceView, WorkspaceInfo } from "./api"
 import { fetchJSON } from "./http.ts"
 import { queryKeys, workspaceQueryOptions } from "./queries"
@@ -56,7 +57,7 @@ const AGENT_INSTRUCTIONS: ChecklistItem = {
  * before the step existed isn't reopened for it.
  */
 export function checklistFor(
-  role: "owner" | "member",
+  role: TeamRole,
   options: {
     canInvite: boolean
     joinedSpaceName?: string
@@ -70,7 +71,8 @@ export function checklistFor(
     firstTask.at < AGENT_INSTRUCTIONS_ADDED_AT
       ? []
       : [AGENT_INSTRUCTIONS]
-  if (role === "member") {
+  // Admins joined, like members; only the owner set the Worktable up.
+  if (role !== "owner") {
     return [
       {
         id: "connect-agent",

@@ -1,6 +1,6 @@
 [package]
 name = "worktable-desktop"
-version = "0.1.52"
+version = "0.1.53"
 description = "Native Tauri host for Worktable Desktop"
 authors = ["Worktable contributors"]
 edition = "2021"
@@ -38,7 +38,7 @@ time = { version = "0.3.53", features = ["formatting", "parsing"] }
 block2 = "0.6"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSHTTPCookie", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDictionary", "NSHTTPCookie", "NSNotification", "NSOperation", "NSString"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["block2", "WKHTTPCookieStore", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 security-framework = "3.7.0"
 tauri-plugin-updater = "2.13.2"

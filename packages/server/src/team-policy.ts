@@ -9,6 +9,7 @@ import type {
   TeamMember,
   WorktableThreadAccess,
 } from "@worktable/types"
+import { managesTeam } from "@worktable/types"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
 import { currentScopesForStored } from "@worktable/types/agent-connections"
 import {
@@ -27,6 +28,7 @@ import {
   memberLevel,
   spaceInventory,
 } from "./team-access.ts"
+import { localSpaceLimit } from "./local-agent-spaces.ts"
 
 export class TeamAccessError extends Error {
   readonly code: string
@@ -308,10 +310,19 @@ export function requireTeamHuman(identity: TokenIdentity): TeamMember {
   return member
 }
 
+/** Billing, deleting the Worktable and choosing its owners. */
 export function requireTeamOwner(identity: TokenIdentity): TeamMember {
   const member = requireTeamHuman(identity)
   if (member.role !== "owner")
     throw new TeamAccessError("A Worktable owner must perform this action")
+  return member
+}
+
+/** Everything else an owner does: people, agents and every Space. */
+export function requireTeamManager(identity: TokenIdentity): TeamMember {
+  const member = requireTeamHuman(identity)
+  if (!managesTeam(member.role))
+    throw new TeamAccessError("A Worktable owner or admin must perform this action")
   return member
 }
 
@@ -328,7 +339,7 @@ function memberHasSpaceAccess(
   spaceId: string,
   access: SpaceAccessLevel
 ): boolean {
-  if (member.role === "owner") return true
+  if (managesTeam(member.role)) return true
   return levelAtLeast(memberLevel(accessSnapshot()!, member, spaceId), access)
 }
 
@@ -340,7 +351,13 @@ export function canAccessSpace(
 ): boolean {
   const visitor = linkVisitor.getStore()
   if (visitor) return access === "read" && visitor.grantRead === spaceId
-  if (!currentTeamWorktable() || !identity) return true
+  if (!identity) return true
+  if (!currentTeamWorktable()) {
+    // Without Teams, an agent its owner limited works only in its Spaces,
+    // and never manages one.
+    const limit = localSpaceLimit(identity)
+    return !limit || (access !== "manage" && limit.has(spaceId))
+  }
   if (!isSpaceIdShape(spaceId)) return false
   if (identity.operatorVerification) return access === "read"
   const member = teamMemberForIdentity(identity)
@@ -377,7 +394,10 @@ export function agentWorktableThreadAccess(
   return agent.worktableThreads
 }
 
-/** Threads outside every Space: all members, and agents granted them. */
+/**
+ * Threads outside every Space: all members, and agents granted them. Without
+ * Teams, every agent keeps them, a limited one too.
+ */
 export function canAccessWorktableThreads(
   access: "read" | "edit" = "read",
   identity = currentRequestIdentity()
@@ -397,8 +417,12 @@ export function readableSpaceIds(
   identity = currentRequestIdentity()
 ): string[] | null {
   if (linkVisitor.getStore()) return []
-  if (!currentTeamWorktable() || !identity) return null
-  if (teamMemberForIdentity(identity)?.role === "owner") return null
+  if (!identity) return null
+  if (!currentTeamWorktable()) {
+    const limit = localSpaceLimit(identity)
+    return limit ? [...limit] : null
+  }
+  if (managesTeam(teamMemberForIdentity(identity)?.role)) return null
   return spaceInventory().ids.filter((spaceId) =>
     canAccessSpace(spaceId, "read", identity)
   )
@@ -429,6 +453,10 @@ export function assertSpaceAccess(
   if (!canAccessSpace(spaceId, access, identity)) throw new TeamAccessError()
 }
 
+/**
+ * Without Teams, any agent may create a Space; one its owner limited gets the
+ * new Space added to its list (`addCreatedSpaceToAgentLimit`).
+ */
 export function canCreateTeamSpace(
   identity = currentRequestIdentity()
 ): boolean {
@@ -637,7 +665,7 @@ export function createTeamAgent(
 ): TeamAgent {
   const member =
     input.ownership === "team"
-      ? requireTeamOwner(identity)
+      ? requireTeamManager(identity)
       : requireTeamHuman(identity)
   const worktable = currentTeamWorktable()!
   const agent: TeamAgent = {
@@ -677,7 +705,7 @@ export function listTeamAgents(identity: TokenIdentity): TeamAgent[] {
   return rows
     .filter(
       (row) =>
-        member.role === "owner" ||
+        managesTeam(member.role) ||
         row.ownership === "team" ||
         row.member_id === member.id
     )
@@ -703,7 +731,7 @@ export function bindTeamAgentCredential(
     !agent ||
     (agent.ownership === "personal"
       ? agent.member_id !== member.id
-      : member.role !== "owner")
+      : !managesTeam(member.role))
   ) {
     throw new TeamAccessError("You cannot connect this agent")
   }
@@ -794,11 +822,44 @@ export function requireTeamAgentAdministrator(
     !row ||
     (row.ownership === "personal"
       ? row.member_id !== member.id
-      : member.role !== "owner")
+      : !managesTeam(member.role))
   ) {
     throw new TeamAccessError("You cannot administer this agent")
   }
   return parseAgent(row)
+}
+
+/**
+ * Who may change an agent's access or remove it: whoever administers it, and
+ * any owner or admin, a member's own agent included. Its name, icon, Spaces
+ * and credentials stay with whoever administers it.
+ */
+export function requireTeamAgentAccessManager(
+  agentId: string,
+  identity: TokenIdentity
+): TeamAgent {
+  const member = requireTeamHuman(identity)
+  if (!managesTeam(member.role))
+    return requireTeamAgentAdministrator(agentId, identity)
+  const row = requireTeamDatabase()
+    .query<
+      AgentRow,
+      [string, string]
+    >("SELECT * FROM wt_agents WHERE worktable_id = ? AND id = ? AND active = 1")
+    .get(currentTeamWorktable()!.id, agentId)
+  if (!row) throw new TeamAccessError("You cannot administer this agent")
+  return parseAgent(row)
+}
+
+/** Whether a change touches only an agent's access, or removes it. */
+export function changesOnlyAccess(patch: object): boolean {
+  return Object.entries(patch).every(
+    ([key, value]) =>
+      value === undefined ||
+      key === "scopeCeiling" ||
+      key === "groups" ||
+      (key === "active" && value === false)
+  )
 }
 
 export function updateTeamAgent(
@@ -813,7 +874,9 @@ export function updateTeamAgent(
   },
   identity: TokenIdentity
 ): TeamAgent {
-  const agent = requireTeamAgentAdministrator(agentId, identity)
+  const agent = changesOnlyAccess(patch)
+    ? requireTeamAgentAccessManager(agentId, identity)
+    : requireTeamAgentAdministrator(agentId, identity)
   const worktable = currentTeamWorktable()!
   if (patch.spaceIds !== undefined && agent.ownership !== "personal")
     throw new TeamAccessError("Team agents use explicit Space grants")

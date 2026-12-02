@@ -24,6 +24,7 @@ import { TeamAccessError } from "./team-policy.ts"
 import { listSpaces } from "./store.ts"
 import { listAgentConnections } from "./agent-connection-store.ts"
 import { participantsByKey, participantKey } from "./participant-store.ts"
+import { localSpaceLimitForKey } from "./local-agent-spaces.ts"
 import { hasScope, listTokens, type TokenIdentity } from "./token-store.ts"
 import { isHosted } from "./hosted.ts"
 import {
@@ -151,6 +152,7 @@ export async function activateLocalTeams(
               "INSERT INTO wt_space_policy(worktable_id, space_id, visibility) VALUES (?, ?, ?)"
             ).run(worktableId, space.id, initialSpaceVisibility(space))
           // Preserve the single person's existing labelled agents and their participants.
+          const spaceIds = new Set(spaces.map((space) => space.id))
           const migrated = new Map<string, string>()
           for (const credential of credentials) {
             const key = participantKey(credential)
@@ -163,8 +165,10 @@ export async function activateLocalTeams(
                 (connection) =>
                   participant && connection.participant?.id === participant.id
               )
+              // An agent limited to some Spaces stays limited to them.
+              const limit = localSpaceLimitForKey(key)
               db.query(
-                "INSERT INTO wt_agents(id, worktable_id, actor_id, participant_key, name, platform, ownership, member_id, icon, mode) VALUES (?, ?, ?, ?, ?, ?, 'personal', ?, ?, ?)"
+                "INSERT INTO wt_agents(id, worktable_id, actor_id, participant_key, name, platform, ownership, member_id, icon, mode, space_ids) VALUES (?, ?, ?, ?, ?, ?, 'personal', ?, ?, ?, ?)"
               ).run(
                 agentId,
                 worktableId,
@@ -176,7 +180,10 @@ export async function activateLocalTeams(
                 legacy?.platform ?? credential.agent!,
                 ownerMemberId,
                 legacy?.icon ?? null,
-                legacy?.mode ?? "on-demand"
+                legacy?.mode ?? "on-demand",
+                limit
+                  ? JSON.stringify([...limit].filter((id) => spaceIds.has(id)))
+                  : null
               )
             }
             db.query(

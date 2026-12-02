@@ -42,15 +42,69 @@ describe("Worktable channel account setup", () => {
     // OpenClaw used to replace the plugin for that write, which left the
     // channel stopped until the next Gateway restart. The trust settings are
     // read from storage for every message, so they need no restart either.
-    expect(worktableChannel.reload).toEqual({
+    // The same holds for each other Worktable, and changing one restarts
+    // only that one.
+    expect(worktableChannel.reload as unknown).toEqual({
       configPrefixes: ["channels.worktable"],
       noopPrefixes: [
-        "channels.worktable.pendingPairingCode",
-        "channels.worktable.agentConfig",
-        "channels.worktable.trustOwnAgents",
-        "channels.worktable.trustAllMembers",
-        "channels.worktable.trustAllAgents",
-      ],
+        "pendingPairingCode",
+        "agentConfig",
+        "trustOwnAgents",
+        "trustAllMembers",
+        "trustAllAgents",
+      ].flatMap((key) => [
+        `channels.worktable.${key}`,
+        `channels.worktable.accounts.*.${key}`,
+      ]),
+      accountScopedRestart: true,
+    })
+  })
+
+  it("reads each other Worktable from its own settings, never the first one's", () => {
+    const cfg = {
+      channels: {
+        worktable: {
+          server: "https://personal.example.com",
+          token: "wt_personal",
+          ownerMemberId: "ptc_personal_owner",
+          trustAllMembers: true,
+          accounts: {
+            "acme-team": {
+              server: "https://acme.example.com",
+              token: "wt_acme",
+              ownerMemberId: "ptc_acme_team_owner",
+            },
+          },
+        },
+      },
+    } as unknown as OpenClawConfig
+    expect(worktableChannel.config!.listAccountIds(cfg)).toEqual(["default", "acme-team"])
+    expect(resolveWorktableAccount(cfg)).toMatchObject({
+      server: "https://personal.example.com",
+      token: "wt_personal",
+      trustAllMembers: true,
+      mcpServer: "worktable",
+    })
+    expect(resolveWorktableAccount(cfg, "acme-team")).toMatchObject({
+      accountId: "acme-team",
+      server: "https://acme.example.com",
+      token: "wt_acme",
+      ownerMemberId: "ptc_acme_team_owner",
+      trustAllMembers: false,
+      mcpServer: "worktable-acme-team",
+    })
+
+    // Setup by hand for one account leaves the other as it was.
+    const added = worktableChannel.setup!.applyAccountConfig!({
+      cfg,
+      accountId: "acme-team",
+      input: { url: "https://acme.example.com", token: "wt_acme_by_hand" },
+    } as never)
+    expect(resolveWorktableAccount(added).token).toBe("wt_personal")
+    expect(resolveWorktableAccount(added, "acme-team")).toMatchObject({
+      token: "wt_acme_by_hand",
+      // The same address keeps who it takes direction from.
+      ownerMemberId: "ptc_acme_team_owner",
     })
   })
 

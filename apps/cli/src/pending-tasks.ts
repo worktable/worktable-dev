@@ -11,7 +11,8 @@ import type { ToolResult } from "@worktable/mcp-router"
 // A Worktable marks items shown when it answers a wait, before the program
 // has collected them from the task. So a finished result is kept until the
 // program collects it, and one it never collects (it cancelled the task, or
-// left too many uncollected) is handed to its next wait instead.
+// left too many uncollected) is handed to its next wait for the same
+// Worktables and scope instead.
 
 /** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
 export const TASK_POLL_MS = 2_000
@@ -40,14 +41,33 @@ interface Task {
   updatedAt: string
   askedAt: number
   controller: AbortController
+  /** What the wait asked for, apart from where it started; a result replays only into the same. */
+  asked: string
   result?: ToolResult
   collected?: boolean
 }
 
+/** A wait's arguments without its starting position, in a stable form. */
+function askedFor(args: Record<string, unknown>): string {
+  const rest = { ...args }
+  delete rest["since"]
+  return stable(rest)
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`
+  return JSON.stringify(value) ?? "null"
+}
+
 export function createPendingTasks(round: PendingRound) {
   const tasks = new Map<string, Task>()
-  /** Results whose task went away before the program collected them; the next wait answers with them. */
-  const unclaimed: ToolResult[] = []
+  /** Results whose task went away before the program collected them; the next wait for the same answers with them. */
+  const unclaimed: Array<{ asked: string; result: ToolResult }> = []
   let next = 0
 
   function status(taskId: string, task: Task) {
@@ -66,7 +86,7 @@ export function createPendingTasks(round: PendingRound) {
     task.controller.abort()
     tasks.delete(taskId)
     if (task.result && !task.collected) {
-      unclaimed.push(task.result)
+      unclaimed.push({ asked: task.asked, result: task.result })
       if (unclaimed.length > MAX_UNCOLLECTED) unclaimed.shift()
     }
   }
@@ -103,10 +123,11 @@ export function createPendingTasks(round: PendingRound) {
       if (waiting.length >= MAX_WAITING) forget(waiting[0]![0])
       const at = new Date().toISOString()
       const taskId = `wait-${Date.now().toString(36)}-${(next++).toString(36)}`
-      const task: Task = { createdAt: at, updatedAt: at, askedAt: Date.now(), controller: new AbortController() }
+      const asked = askedFor(args)
+      const task: Task = { createdAt: at, updatedAt: at, askedAt: Date.now(), controller: new AbortController(), asked }
       tasks.set(taskId, task)
-      const left = unclaimed.shift()
-      if (left) finish(task, left)
+      const index = unclaimed.findIndex((left) => left.asked === asked)
+      if (index >= 0) finish(task, unclaimed.splice(index, 1)[0]!.result)
       else void wait(taskId, task, args).catch(() => forget(taskId))
       return { resultType: "task" as const, status: "working" as const, ...status(taskId, task) }
     },
@@ -124,7 +145,7 @@ export function createPendingTasks(round: PendingRound) {
       return { status: "completed" as const, ...status(taskId, task), result: task.result }
     },
 
-    /** tasks/cancel: stop waiting. A result not yet collected goes to the next wait. */
+    /** tasks/cancel: stop waiting. A result not yet collected goes to the next wait for the same. */
     cancel(taskId: string): void {
       forget(taskId)
     },

@@ -108,6 +108,9 @@ only you can read. Setup chooses once, and `worktable mcp status` shows which.
 No key is written into Codex's or Claude Code's config.
 
 If the keychain stops working, agents are told to run `worktable mcp repair`.
+Repair moves the keys it can still read to the private file and says so. A
+Worktable whose keys can't be read is named, with the `worktable add` command
+that connects it again.
 
 ## Removal
 

@@ -9,8 +9,9 @@ import { readRouterState, updateRouterState, type KeyStoreKind } from "./router-
 // file. The OS keychain when it works on this computer (macOS Keychain, Secret
 // Service on a Linux desktop, Windows Credential Manager); otherwise a file
 // only this user can read. Setup decides once and records the choice in
-// router.json. A store that later fails is reported, never swapped for the
-// other one: a silent switch would leave keys in the file after all.
+// router.json. A store that later fails is reported, never silently swapped
+// for the other one: only `worktable mcp repair` moves keys, and it says so
+// (key-repair.ts).
 
 export const KEY_SERVICE = "Worktable"
 

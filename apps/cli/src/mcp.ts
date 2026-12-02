@@ -78,6 +78,7 @@ import {
   type FoldPlan,
 } from "./agent-entries.ts"
 import { AgentKeysUnavailableError, openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
+import { repairKeyStore } from "./key-repair.ts"
 import {
   handleElsewhere,
   readRouterState,
@@ -1112,6 +1113,8 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   const desired = CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.filter(
     (clientId) => config.mcp.clients[clientId]?.desired
   )
+  // The bridge sends agents here when it can't read their keys.
+  await repairKeyStore({ programs: desired.filter(isRouted) })
   if (agentsGetOwnKeys(config)) {
     const repairable = desired.filter((clientId) => {
       const stored = config.mcp.clients[clientId]

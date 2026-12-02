@@ -293,6 +293,11 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   const keys = new Map<string, string | null>()
   /** The program's key for a Worktable, read once per bridge start. */
   async function keyFor(handle: string): Promise<string | null> {
+    // `worktable mcp repair` can move the keys to another store; read them from there.
+    if (store && store.kind !== safeState()?.keys) {
+      store = undefined
+      keys.clear()
+    }
     if (keys.has(handle)) return keys.get(handle)!
     store ??= openAgentKeyStore()
     const key = await store.get(program, handle)

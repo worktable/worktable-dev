@@ -81,25 +81,30 @@ export async function settleKeyStore(programs: RoutedProgram[]): Promise<void> {
   if (readRouterState()?.keys) return
   let works = true
   for (const program of programs) {
-    const target = bridgeTarget(program)
-    try {
-      const child = Bun.spawn([...selfCommand(), ...KEYS_PROBE_ARGS], {
-        env: programEnvironment(program, target),
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-      })
-      const timer = setTimeout(() => child.kill(), 15_000)
-      works = (await child.exited) === 0 && works
-      clearTimeout(timer)
-    } catch {
-      works = false
-    }
+    works = await keychainWorksFor(program)
     if (!works) break
   }
   updateRouterState((state) => {
     state.keys = works ? "keychain" : "file"
   })
+}
+
+/** Whether the keychain works for the bridge this program starts, probed in a process with its environment. */
+export async function keychainWorksFor(program: RoutedProgram): Promise<boolean> {
+  try {
+    const child = Bun.spawn([...selfCommand(), ...KEYS_PROBE_ARGS], {
+      env: programEnvironment(program, bridgeTarget(program)),
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    const timer = setTimeout(() => child.kill(), 15_000)
+    const code = await child.exited
+    clearTimeout(timer)
+    return code === 0
+  } catch {
+    return false
+  }
 }
 
 /** One Worktable an entry reached, now reached through the bridge. */

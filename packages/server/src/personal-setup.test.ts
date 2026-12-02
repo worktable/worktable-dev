@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
+import { DEFAULT_AGENT_TOKEN_SCOPES } from "@worktable/types/mcp-clients"
 import type { PersonalSetup } from "@worktable/types/setup"
 import { recordActivity, setActivityObserver } from "./activity-log.ts"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -16,6 +17,7 @@ import { parsePersonalSetup } from "./personal-setup-shape.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import { profileRouter } from "./routes/profile.ts"
 import { writeSpace } from "./store.ts"
+import { createToken } from "./token-store.ts"
 import { wsManager } from "./ws.ts"
 import { workspaceRouter } from "./routes/workspace.ts"
 import {
@@ -298,4 +300,21 @@ it("keeps a tip that comes back showing until it's closed again", async () => {
   await help({ id: "temporary-doc", event: "closed" })
   state = (await setup()).help?.["temporary-doc"]
   expect(state?.closedAt).toBeDefined()
+})
+
+it("finishes the rules step when setup adds the line, told by the agent's own key", async () => {
+  const { token } = await createToken({
+    agent: "codex",
+    scopes: [...DEFAULT_AGENT_TOKEN_SCOPES],
+  })
+  const response = await app().fetch(
+    new Request("http://localhost/api/profile/agent-rules", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  )
+  expect(response.status).toBe(200)
+  const current = await setup()
+  expect(current.items["agent-instructions"]?.at).toBeDefined()
+  expect(current.helpEvidence?.["rules-added"]?.at).toBeDefined()
 })

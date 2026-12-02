@@ -52,6 +52,7 @@ import {
   repairClients,
   setupClients,
   setupManagedClients,
+  type McpClientStatus,
 } from "./mcp.ts"
 import {
   getServiceStatus,
@@ -108,6 +109,8 @@ import {
   issueTeamPasswordReset,
   setTeamOperator,
   teamsEnabled,
+  noteAgentRulesForSetup,
+  OWNER_SETUP_KEY,
 } from "@worktable/server/runtime"
 import {
   asHttpOrigin,
@@ -148,8 +151,11 @@ import {
 } from "@worktable/server/runtime"
 import {
   formatMcpBridgeError,
+  noteAgentRulesAdded,
+  offerAgentRules,
   runConnector,
   runMcpBridge,
+  type AgentRulesOffer,
 } from "@worktable/mcp-connect"
 import {
   DEFAULT_AGENT_TOKEN_SCOPES,
@@ -249,6 +255,8 @@ interface SetupOptions {
   bind?: boolean
   ownerPassword?: string
   behindTls?: boolean
+  /** --rules or --no-rules; unset asks in an interactive setup. */
+  rules?: boolean
 }
 
 /**
@@ -4198,6 +4206,13 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
           )
           printMcpStatuses(results)
         }
+        // Unattended setup leaves agents' rules alone unless --rules says so.
+        await offerRulesHere(
+          config,
+          results,
+          opts.rules ?? (interactive ? undefined : false),
+          interactive ? askWithPrompts : undefined
+        )
       } else {
         console.log(
           style.dim(
@@ -4541,7 +4556,49 @@ function mcpClients(opts: { all?: boolean; json?: boolean }): void {
   }
 }
 
-async function mcpSetup(selection: string[]): Promise<void> {
+/** Setup's own yes-or-no question, Yes by default. */
+async function askWithPrompts(message: string): Promise<boolean | null> {
+  const prompts = await import("@clack/prompts")
+  const answer = await prompts.confirm({ message, initialValue: true })
+  return prompts.isCancel(answer) ? false : answer
+}
+
+/**
+ * Offer Worktable's line to the agents setup connected on this computer, then
+ * tell this Worktable, which finishes that step of Getting Started. A running
+ * Worktable hears it over loopback; one that isn't running reads it from its
+ * store when it starts.
+ */
+async function offerRulesHere(
+  config: WorktableConfig,
+  results: McpClientStatus[],
+  choice: boolean | undefined,
+  ask?: AgentRulesOffer["ask"]
+): Promise<void> {
+  const connected = results
+    .filter((status) => status.state === "configured")
+    .map((status) => status.id)
+  // Run by an agent or a script, nobody is there to answer.
+  if (!ask && !process.stdin.isTTY) choice ??= false
+  const withRules = await offerAgentRules(connected, {
+    ...(choice !== undefined ? { choice } : {}),
+    log: (line) => console.log(line),
+    ...(ask ? { ask } : {}),
+  })
+  // A team Worktable can't tell from here whose Getting Started it is.
+  if (withRules.length === 0 || teamsEnabled()) return
+  const { host, port } = config.service
+  if (await healthCheck(host, port)) {
+    await noteAgentRulesAdded(clientOriginFor(host, port))
+  } else {
+    await noteAgentRulesForSetup(OWNER_SETUP_KEY)
+  }
+}
+
+async function mcpSetup(
+  selection: string[],
+  opts: { rules?: boolean } = {}
+): Promise<void> {
   const clients =
     selection.length > 0
       ? parseClientSelection(selection)
@@ -4557,13 +4614,14 @@ async function mcpSetup(selection: string[]): Promise<void> {
   // The existing token remains active until all config writes have succeeded.
   const config = ensureConfig()
   applyRuntimeConfig(config)
+  let results: McpClientStatus[]
   if (!agentsGetOwnKeys(config)) {
-    setupClients(clients, false)
+    results = setupClients(clients, false)
   } else if (isLoopbackHost(config.service.host)) {
     // Only this machine reaches a local Worktable, so there is nothing more to say.
-    await setupManagedClients(clients, false)
+    results = await setupManagedClients(clients, false)
   } else {
-    const results = await setupManagedClients(clients, false)
+    results = await setupManagedClients(clients, false)
     const one = results.length === 1
     // Every connected agent gets a new token, since any of them may still hold
     // the old shared one; say so when that is more than the command named.
@@ -4578,6 +4636,12 @@ async function mcpSetup(selection: string[]): Promise<void> {
       )
     )
   }
+  // Only the agents this command named, not the others it gave new keys.
+  await offerRulesHere(
+    config,
+    results.filter((status) => clients.includes(status.id)),
+    opts.rules
+  )
 }
 
 function mcpStatus(opts: { json?: boolean }): void {
@@ -5649,6 +5713,8 @@ export function buildProgram(): Command {
     .option("--skip-mcp", "skip agent connection setup")
     .option("--no-launch", "do not launch after setup")
     .option("--mcp <ids>", "comma-separated agent client ids to connect")
+    .option("--rules", "add Worktable to each connected agent's rules")
+    .option("--no-rules", "leave each agent's rules as they are")
     .option("-w, --workspace <dir>", "workspace directory")
     .option("-H, --host <host>", "host interface to bind")
     .option("-p, --port <port>", "port to listen on", parsePortOption)
@@ -5974,6 +6040,8 @@ export function buildProgram(): Command {
       "--server <origin>",
       "Worktable origin (needed when passing a bare code)"
     )
+    .option("--rules", "add Worktable to each agent's rules without asking")
+    .option("--no-rules", "leave each agent's rules as they are")
     .action(async (code, opts) => {
       if (opts.client && opts.all) {
         throw new UsageError(
@@ -5986,6 +6054,8 @@ export function buildProgram(): Command {
         ...(opts.all ? ["--all"] : []),
         ...(opts.replace ? ["--replace"] : []),
         ...(opts.server ? ["--server", opts.server] : []),
+        ...(opts.rules === true ? ["--rules"] : []),
+        ...(opts.rules === false ? ["--no-rules"] : []),
       ]
       process.exitCode = await runConnector(argv)
     })
@@ -5997,8 +6067,10 @@ export function buildProgram(): Command {
     .command("setup", { isDefault: false })
     .description("Connect agents (auto-detects when no ids are given)")
     .argument("[clients...]", "client ids, e.g. codex cursor (or `all`)")
-    .action(async (clients) => {
-      await mcpSetup(clients)
+    .option("--rules", "add Worktable to each agent's rules without asking")
+    .option("--no-rules", "leave each agent's rules as they are")
+    .action(async (clients, opts: { rules?: boolean }) => {
+      await mcpSetup(clients, opts)
     })
   mcp
     .command("remove")

@@ -52,6 +52,8 @@ import {
   writeCodexUrl,
   writeStdioEntry,
   hasStdioEntry,
+  agentsSharingRules,
+  removeAgentRules,
 } from "@worktable/mcp-connect"
 import {
   applyRuntimeConfig,
@@ -1190,6 +1192,14 @@ export function removeClient(
     } catch {
       // A settings file that no longer reads is the person's to fix; the
       // connection itself is gone either way.
+    }
+    // Worktable's line in the agent's rules goes with its last Worktable,
+    // unless another agent that reads the same file still has one.
+    try {
+      if ([clientId, ...agentsSharingRules(clientId)].every((id) => worktableEntries(id).length === 0))
+        removeAgentRules(clientId)
+    } catch {
+      // A rules file that can't be read or written stays as it is.
     }
     setClientState(config, clientId, false, "removed")
     if (!restored && kept.length > 0) config.mcp.clients[clientId]!.turnedOff = kept

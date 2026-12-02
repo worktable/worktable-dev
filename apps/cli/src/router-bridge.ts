@@ -94,6 +94,8 @@ const CALL_TIMEOUT_MS = 120_000
 const LOCATE_BATCH = 50
 /** When a program that never lists tools has had its first answer, start loading what calls need anyway. */
 const WARM_AFTER_MS = 1_000
+/** Room for the tool list to be answered before loading starts. */
+const WARM_DELAY_MS = 200
 
 function log(line: string): void {
   process.stderr.write(`[Worktable MCP] ${line}\n`)
@@ -559,13 +561,14 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   const tasks = createPendingTasks((args, signal) => answer("worktable_pending", args, signal))
 
-  // Loading code holds this process up, so it waits until the program has
-  // listed tools, which it does right after its first answer.
+  // Loading code holds this process up, answers included, so it waits until
+  // the program has listed tools, which it does right after its first answer,
+  // and until that answer is written out.
   let warmed = false
   function warm(): void {
     if (warmed) return
     warmed = true
-    setTimeout(() => options.warm?.(), 0)
+    setTimeout(() => process.stdout.write("", () => options.warm?.()), WARM_DELAY_MS).unref()
   }
 
   /** The instance serving the program now: a 2026-07-28 probe can be dropped for an initialize. */

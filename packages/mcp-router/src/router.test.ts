@@ -38,6 +38,7 @@ class FakeWorktable {
   calls: Array<{ name: string; args: Record<string, unknown> }> = []
   threads = new Set<string>()
   private waiting = new Set<() => void>()
+  private answered: Array<() => void> = []
 
   readonly entry: WorktableEntry
   constructor(entry: WorktableEntry) {
@@ -48,6 +49,11 @@ class FakeWorktable {
     this.revision += 1
     this.items.push({ itemId, revision: this.revision, at: new Date(Date.now() + this.revision).toISOString(), shown: false })
     for (const wake of this.waiting) wake()
+  }
+
+  /** Resolves when this Worktable next sends a pending answer. */
+  nextAnswer(): Promise<void> {
+    return new Promise((resolve) => this.answered.push(resolve))
   }
 
   async call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
@@ -94,6 +100,7 @@ class FakeWorktable {
     const items = select()
     for (const item of items) item.shown = true
     if (this.answerDelay) await sleep(this.answerDelay, signal)
+    for (const done of this.answered.splice(0)) done()
     return ok({
       revision: this.revision,
       count: items.length,
@@ -101,6 +108,9 @@ class FakeWorktable {
     })
   }
 }
+
+/** One turn of the event loop, for promise chains already under way to finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -285,7 +295,8 @@ describe("a router across three Worktables", () => {
 
     // The next wait comes after the late answer did.
     await giveUpOnWait("comment-1")
-    await Bun.sleep(150)
+    await acme.nextAnswer()
+    await settle()
     const next = await call("worktable_pending", { wait: true })
     expect(items(next)).toEqual(["comment-1"])
 
@@ -302,13 +313,18 @@ describe("a router across three Worktables", () => {
   it("hands each late answer to one wait, and each item out once", async () => {
     // One Worktable whose answers the test gives, in the order the router asks.
     const asked: Array<(result: ToolResult) => void> = []
+    let wake = () => {}
     const router = createRouter({
       directory: async () => ({ worktables: [entry(ACME, "Acme", true)] }),
-      call: () => new Promise((answer) => asked.push(answer)),
+      call: () =>
+        new Promise((answer) => {
+          asked.push(answer)
+          wake()
+        }),
       locate: async () => ({ here: [] }),
     })
     const nextAsk = async () => {
-      while (asked.length === 0) await Bun.sleep(1)
+      while (asked.length === 0) await new Promise<void>((resolve) => (wake = resolve))
       return asked.shift()!
     }
     const answer = (revision: number, ...itemIds: string[]) =>
@@ -338,7 +354,7 @@ describe("a router across three Worktables", () => {
     expect(items(await third)).toEqual(["item-1"])
     // The third wait's own round saw item-1 too, and doesn't hand it out again.
     thirdHeld(answer(1, "item-1"))
-    await Bun.sleep(5)
+    await settle()
     expect(items(await wait())).toEqual(["item-2"])
     const last = wait()
     ;(await nextAsk())(answer(2))
@@ -347,7 +363,7 @@ describe("a router across three Worktables", () => {
     // A request that reopens comes back under its id at a later revision, and is new.
     const reopened = await givenUp()
     reopened(answer(3, "item-1"))
-    await Bun.sleep(5)
+    await settle()
     expect(items(await wait())).toEqual(["item-1"])
   })
 

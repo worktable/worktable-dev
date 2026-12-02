@@ -2104,10 +2104,11 @@ describe("local-authority state model and command integration", () => {
         [
           "sh",
           "-c",
-          '"$0" "$1" launch --foreground --no-browser --keep-configured-workspace --workspace "$2" --port "$3" & wait',
-          ...cliCommand(cliEntry),
+          'workspace=$1 port=$2; shift 2; "$@" launch --foreground --no-browser --keep-configured-workspace --workspace "$workspace" --port "$port" & wait',
+          "sh",
           second,
           String(secondPort),
+          ...cliCommand(cliEntry),
         ],
         {
           env: { ...environment, WORKTABLE_LOCAL_OWNER: "desktop" },

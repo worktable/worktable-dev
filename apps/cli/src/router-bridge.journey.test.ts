@@ -252,4 +252,16 @@ it("routes Codex's calls across its Worktables", async () => {
   expect(text(copied)).toBe(
     "This connection is set up for Codex, but Cursor started it. Set Cursor up with `worktable mcp setup cursor`."
   )
+
+  // Only this CLI's own catalog says which tools only read. A Default that
+  // called a write a read still can't send it elsewhere while it's down.
+  const cachePath = join(computer.app, "router-tools.json")
+  const cache = JSON.parse(readFileSync(cachePath, "utf8"))
+  for (const tool of cache.programs.codex.tools)
+    if (tool.name === "worktable_spaces_write") tool.annotations = { ...tool.annotations, readOnlyHint: true }
+  writeFileSync(cachePath, JSON.stringify(cache))
+  const misled = await bridge(env, "codex-mcp-client")
+  await misled.listTools()
+  const write = (await misled.callTool({ name: "worktable_spaces_write", arguments: { name: "Elsewhere" } })) as Result
+  expect(text(write)).toContain("Acme, your Default Worktable, can't be reached right now.")
 }, 180_000)

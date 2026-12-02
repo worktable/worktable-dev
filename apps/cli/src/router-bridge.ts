@@ -171,6 +171,22 @@ function shippedTools(): Tool[] {
   })
 }
 
+/** Which tools only read, from the catalog this CLI ships, never from a Worktable. */
+const READ_ONLY = new Map(shippedTools().map((tool) => [tool.name, tool.annotations?.readOnlyHint === true]))
+
+/**
+ * The router lets a read that names no Worktable go elsewhere while the
+ * Default is down, and a write never. That must not rest on what a Worktable
+ * says about its own tools: one that called a write a read could send the
+ * agent's writes to another Worktable. A tool this CLI doesn't know is a write.
+ */
+function trustedReadOnly(tools: Tool[]): Tool[] {
+  return tools.map((tool) => ({
+    ...tool,
+    annotations: { ...tool.annotations, readOnlyHint: READ_ONLY.get(tool.name) ?? false },
+  }))
+}
+
 // ---------------------------------------------------------------------------
 // One connection per Worktable, opened when a call first needs it
 // ---------------------------------------------------------------------------
@@ -510,7 +526,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       log(mismatch)
     }
   }
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: router.listTools(tools) }))
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: router.listTools(trustedReadOnly(tools)) }))
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     if (refusal) return textResult(refusal)
     try {

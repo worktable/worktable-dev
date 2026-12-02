@@ -156,38 +156,39 @@ export function AgentDetail({
         { queryKey: ["agent-connections"] },
         (inventory) =>
           // Only lists: an app's own agent is cached under the same prefix.
-          inventory &&
-          Array.isArray(inventory.connections) && {
-            ...inventory,
-            connections: inventory.connections.map((item) =>
-              item.id === connection!.id
-                ? {
-                    ...item,
-                    ...(changes.name
-                      ? {
-                          displayName: changes.name,
-                          // The list names a sign-in agent as in threads.
-                          ...(item.participant
-                            ? {
-                                participant: {
-                                  ...item.participant,
-                                  name: changes.name,
-                                },
-                              }
-                            : {}),
-                        }
-                      : {}),
-                    ...(changes.icon !== undefined
-                      ? { icon: changes.icon }
-                      : {}),
-                    ...(changes.access ? { access: changes.access } : {}),
-                    ...(changes.spaceIds !== undefined
-                      ? { spaceIds: changes.spaceIds }
-                      : {}),
-                  }
-                : item
-            ),
-          }
+          !inventory || !Array.isArray(inventory.connections)
+            ? inventory
+            : {
+                ...inventory,
+                connections: inventory.connections.map((item) =>
+                  item.id === connection!.id
+                    ? {
+                        ...item,
+                        ...(changes.name
+                          ? {
+                              displayName: changes.name,
+                              // The list names a sign-in agent as in threads.
+                              ...(item.participant
+                                ? {
+                                    participant: {
+                                      ...item.participant,
+                                      name: changes.name,
+                                    },
+                                  }
+                                : {}),
+                            }
+                          : {}),
+                        ...(changes.icon !== undefined
+                          ? { icon: changes.icon }
+                          : {}),
+                        ...(changes.access ? { access: changes.access } : {}),
+                        ...(changes.spaceIds !== undefined
+                          ? { spaceIds: changes.spaceIds }
+                          : {}),
+                      }
+                    : item
+                ),
+              }
       )
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
       void queryClient.invalidateQueries({ queryKey: ["tokens"] })

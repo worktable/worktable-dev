@@ -84,22 +84,32 @@ export function mergeState(result: ToolResult, directory: Directory): ToolResult
 export function mergeSearch(
   tool: string,
   results: PerWorktable<ToolResult>,
-  late: Named[]
+  late: Named[],
+  options: { maxResults?: number } = {}
 ): ToolResult | undefined {
   const ok = answered(results)
   if (ok.length === 0) return results.find((entry) => entry.result.isError)?.result
-  const list = (key: string, tag: boolean) =>
-    interleave(
+  let cut = false
+  const list = (key: string, tag: boolean, limit?: number) => {
+    const merged = interleave(
       ok.map(({ worktable, result }) => {
         const items = result.structuredContent[key]
         if (!Array.isArray(items)) return []
         return tag ? items.map((item) => tagged(item, worktable)) : items
       })
     )
-  const data: Record<string, unknown> = { results: list("results", tool !== "search") }
+    if (limit === undefined || merged.length <= limit) return merged
+    cut = true
+    return merged.slice(0, limit)
+  }
+  // The same limits one Worktable's search keeps: up to 50 by meaning,
+  // maxResults matches by exact text.
+  const data: Record<string, unknown> = {
+    results: list("results", tool !== "search", tool === "search" ? undefined : Math.min(options.maxResults ?? 50, 50)),
+  }
   if (tool !== "search") {
     const has = (key: string) => ok.some(({ result }) => result.structuredContent[key] !== undefined)
-    if (has("matches")) data["matches"] = list("matches", true)
+    if (has("matches")) data["matches"] = list("matches", true, options.maxResults)
     if (has("skipped")) data["skipped"] = ok.flatMap(({ worktable, result }) => {
       const skipped = result.structuredContent["skipped"]
       return Array.isArray(skipped) ? skipped.map((item) => tagged(item, worktable)) : []
@@ -109,7 +119,8 @@ export function mergeSearch(
         const total = result.structuredContent["total"]
         return sum + (typeof total === "number" ? total : 0)
       }, 0)
-    if (has("truncated")) data["truncated"] = ok.some(({ result }) => result.structuredContent["truncated"] === true)
+    if (has("truncated") || cut)
+      data["truncated"] = cut || ok.some(({ result }) => result.structuredContent["truncated"] === true)
     if (has("corrected"))
       data["corrected"] = [
         ...new Set(ok.flatMap(({ result }) => {
@@ -122,7 +133,15 @@ export function mergeSearch(
   }
   const notices = joinedNotices(ok.map(({ result }) => result.structuredContent["notices"]))
   if (notices) data["notices"] = notices
-  return dataResult(data, lateLine(late))
+  // A Worktable that answered with an error is named with it, so missing
+  // results never read as nothing found there.
+  const failed = results
+    .filter(({ result }) => result.isError)
+    .map(({ worktable, result }) => {
+      const reason = result.content.find((item) => item.type === "text")?.text
+      return `${describeWorktable(worktable)} couldn't search${reason ? `: ${reason}` : "."}`
+    })
+  return dataResult(data, [...lateLine(late), ...failed])
 }
 
 /**

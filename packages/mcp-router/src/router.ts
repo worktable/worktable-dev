@@ -195,11 +195,15 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       if (name === "search" && Array.isArray(items))
         for (const item of items) {
           const id = (item as { id?: unknown }).id
-          if (typeof id === "string" && !located.has(id)) remember(id, [worktable.handle])
+          // Two Worktables can return the same id; then a fetch of it asks which.
+          if (typeof id === "string")
+            remember(id, [...new Set([...(located.get(id) ?? []), worktable.handle])])
         }
     }
     return (
-      mergeSearch(name, results, late.map((handle) => entry(dir, handle))) ??
+      mergeSearch(name, results, late.map((handle) => entry(dir, handle)), {
+        maxResults: typeof args["maxResults"] === "number" ? args["maxResults"] : undefined,
+      }) ??
       errorResult(worktableUnreachable(entry(dir, handles[0]!)))
     )
   }
@@ -208,14 +212,35 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     const { since, ...rest } = args
     // A revision this router didn't hand out (say, after a restart) starts
     // afresh, which first returns whatever the agent hasn't been shown.
-    const cursor = (typeof since === "number" ? cursors.get(since) : undefined) ?? {}
-    const controller = linked(signal)
-    const settled: PerWorktable<ToolResult> = []
+    let cursor = (typeof since === "number" ? cursors.get(since) : undefined) ?? {}
+    let settled: PerWorktable<ToolResult> = []
     const hasItems = (result: ToolResult) => {
       const count = result.structuredContent?.["count"]
       return !result.isError && typeof count === "number" && count > 0
     }
-    await new Promise<void>((resolve) => {
+    // A wait is cut short once another Worktable answers, and a Worktable
+    // marks what it answers with as shown before its answer arrives. A wait
+    // without since could then lose what it marked. So a Worktable without a
+    // position is first read without waiting, a read that always completes,
+    // and waits only from the position that read gives it.
+    const fresh = args["wait"] === true ? handles.filter((handle) => cursor[handle] === undefined) : []
+    if (fresh.length > 0) {
+      const read: Record<string, unknown> = { ...rest, mode: "notices", undelivered: true }
+      delete read["wait"]
+      const first = await Promise.all(
+        fresh.map(async (handle) => ({
+          handle,
+          result: await reach(handle, "worktable_pending", read, signal),
+        }))
+      )
+      for (const { handle, result } of first) if (result) settled.push({ worktable: entry(dir, handle), result })
+      if (!settled.some(({ result }) => hasItems(result))) {
+        cursor = mergePending(settled, cursor, 0)?.cursor ?? cursor
+        settled = []
+      }
+    }
+    const controller = linked(signal)
+    if (settled.length === 0) await new Promise<void>((resolve) => {
       let left = handles.length
       for (const handle of handles) {
         const position = cursor[handle]
@@ -250,18 +275,20 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
 
   /** One Worktable at a time, until one hands over a delivery: never two leases. */
   async function claim(handles: string[], args: Record<string, unknown>, dir: Directory, signal: AbortSignal) {
-    const { waitSeconds, ...once } = args
+    // A claim without waitSeconds waits the server's longest, so the first
+    // pass asks each Worktable not to wait at all.
+    const sweep = handles.length > 1 ? { ...args, waitSeconds: 0 } : args
     let last: ToolResult | undefined
     for (const handle of handles) {
       if (!entry(dir, handle).available && handles.length > 1) continue
-      const result = await reach(handle, "worktable_delivery_claim", handles.length > 1 ? once : args, signal)
+      const result = await reach(handle, "worktable_delivery_claim", sweep, signal)
       if (!result) continue
       last = named(result, entry(dir, handle))
       if (!result.isError && result.structuredContent?.["delivery"]) return last
     }
     // Nothing waiting anywhere. A claim that asked to wait waits on the first
     // Worktable that's up, the Default if it is.
-    if (waitSeconds !== undefined && handles.length > 1) {
+    if (args["waitSeconds"] !== 0 && handles.length > 1) {
       const first = handles.find((handle) => reachable(handle) !== false)
       if (first) {
         const result = await reach(first, "worktable_delivery_claim", args, signal)

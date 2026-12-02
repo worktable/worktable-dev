@@ -4,6 +4,8 @@ import type { WorktableEntry } from "./directory.ts"
 import { createRouter, type RouterHost } from "./router.ts"
 import type { ToolResult } from "./tool.ts"
 
+// A result id as a released Worktable makes it: its target, without the Worktable.
+const SAME_ID = `wt1.${btoa(JSON.stringify({ kind: "doc", spaceId: "general", docPath: "plan" })).replace(/=+$/, "")}`
 const ANA = "k7q2m9xd"
 const ACME = "p3x8w2ra"
 const NORTHWIND = "n4w9r2tb"
@@ -27,6 +29,9 @@ interface Item {
 class FakeWorktable {
   up = true
   delay = 0
+  /** How long an answer takes to arrive after its items were marked shown. */
+  answerDelay = 0
+  searchError = false
   revision = 0
   items: Item[] = []
   deliveries: string[] = []
@@ -50,11 +55,17 @@ class FakeWorktable {
     this.calls.push({ name, args })
     if (this.delay) await sleep(this.delay, signal)
     const worktable = { handle: this.entry.handle, name: this.entry.name }
-    if (name === "worktable_search")
+    if (name === "worktable_search") {
+      if (this.searchError) return { isError: true, content: [{ type: "text", text: "Searching needs Search access." }] }
       return ok({ results: [1, 2].map((rank) => ({ spaceId: "general", type: "doc", title: `${this.entry.name} ${rank}`, score: 1 })), worktable })
+    }
+    // Released Worktables' result ids don't say where they're from.
+    if (name === "search") return ok({ results: [{ id: SAME_ID, title: this.entry.name, url: "https://example.com" }] })
     if (name === "worktable_pending") return this.pending(args, signal)
     if (name === "worktable_delivery_claim") {
       const messageId = this.deliveries.shift()
+      // Like the server, a claim without waitSeconds waits its longest for one.
+      if (!messageId && args["waitSeconds"] !== 0) await sleep(2_000, signal)
       return ok({ delivery: messageId ? { messageId, leaseId: `lease-${messageId}` } : null, worktable })
     }
     return ok({ answeredBy: this.entry.name, worktable })
@@ -63,7 +74,9 @@ class FakeWorktable {
   private async pending(args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
     const since = args["since"] as number | undefined
     const select = () =>
-      this.items.filter((item) => (since === undefined ? !item.shown : item.revision > since))
+      this.items.filter((item) =>
+        since === undefined || args["undelivered"] === true ? !item.shown : item.revision > since
+      )
     if (args["wait"] === true && select().length === 0) {
       await new Promise<void>((resolve, reject) => {
         const wake = () => {
@@ -80,6 +93,7 @@ class FakeWorktable {
     }
     const items = select()
     for (const item of items) item.shown = true
+    if (this.answerDelay) await sleep(this.answerDelay, signal)
     return ok({
       revision: this.revision,
       count: items.length,
@@ -173,6 +187,19 @@ describe("a router across three Worktables", () => {
     expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })
   })
 
+  it("keeps one search's limit and names a Worktable whose search failed", async () => {
+    const { northwind, call } = setup()
+    northwind.searchError = true
+    const result = await call("worktable_search", { query: "plan", maxResults: 3 })
+    expect(data(result)).toMatchObject({ truncated: true })
+    expect((data(result)["results"] as Array<{ title: string }>).map((item) => item.title)).toEqual([
+      "Ana's Worktable 1",
+      "Acme 1",
+      "Ana's Worktable 2",
+    ])
+    expect(text(result)).toContain(`Northwind (@${NORTHWIND}) couldn't search: Searching needs Search access.`)
+  })
+
   it("keeps reading and searching with the Default offline, and never creates without it", async () => {
     const { ana, acme, call } = setup()
     ana.up = false
@@ -220,11 +247,31 @@ describe("a router across three Worktables", () => {
     expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-ana" } })
     expect([acme.calls, northwind.calls]).toEqual([[], []])
 
+    // The Default has nothing left: the claim moves on without waiting there.
+    const started = Date.now()
     expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-acme" } })
+    expect(Date.now() - started).toBeLessThan(1_000)
     expect(northwind.calls).toEqual([])
     ana.up = false
     expect(data(await call("worktable_delivery_claim", {}))).toMatchObject({ delivery: { messageId: "msg-northwind" } })
     expect(claims()).toBe(1)
+  })
+
+  it("loses nothing a Worktable marked shown while a first wait was cut short", async () => {
+    const { acme, northwind, call } = setup()
+    acme.add("comment-acme")
+    northwind.add("comment-northwind")
+    acme.answerDelay = 100
+    const first = data(await call("worktable_pending", { wait: true }))
+    const next = data(await call("worktable_pending", { wait: true, since: first["revision"] }))
+    const seen = [first, next].flatMap((answer) => (answer["items"] as Array<{ itemId: string }> | undefined) ?? [])
+    expect(seen.map((item) => item.itemId).sort()).toEqual(["comment-acme", "comment-northwind"])
+  })
+
+  it("asks which Worktable when two returned the same result id", async () => {
+    const { call } = setup()
+    await call("search", { query: "plan" })
+    expect(error(await call("fetch", { id: SAME_ID }))).toMatchObject({ code: "ambiguous_worktable" })
   })
 
   it("finds an old thread id once and remembers where it is", async () => {

@@ -201,8 +201,14 @@ export function WorktableHeader() {
         desktop
           ? // The window buttons sit at the row's left; Desktop sets the
             // inset to clear them, and to a plain margin in full screen.
-            "relative flex h-12 shrink-0 items-center gap-1 pr-2 pl-[var(--worktable-desktop-traffic-lights-inset,80px)]"
+            "relative flex shrink-0 items-center gap-1 pr-2 pl-[var(--worktable-desktop-traffic-lights-inset,80px)]"
           : "flex h-12 shrink-0 items-center gap-1 px-2"
+      }
+      // As tall as the header Desktop draws the window buttons in.
+      style={
+        desktop
+          ? { height: "var(--worktable-desktop-titlebar-height, 48px)" }
+          : undefined
       }
       {...(desktop && { "data-tauri-drag-region": "deep" })}
     >

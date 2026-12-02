@@ -889,6 +889,20 @@ test("an agent that connects opens in the list, keeps its logo, and is renamed a
         level: "read-reply",
       })
       created = await again.json()
+      // Steps left open in another section stop checking until Agents is back.
+      const nav = settings.getByRole("navigation", { name: "Settings" })
+      const checks: string[] = []
+      const count = (request: { url(): string }) => {
+        if (new URL(request.url()).pathname.startsWith("/api/pairing/"))
+          checks.push(request.url())
+      }
+      await nav.getByRole("button", { name: "General", exact: true }).click()
+      page.on("request", count)
+      await page.waitForTimeout(4_500)
+      page.off("request", count)
+      expect(checks).toEqual([])
+      await nav.getByRole("button", { name: "Agents", exact: true }).click()
+      await expect(card).toBeVisible()
     }
     await completePairing(created.code, { client, hostname: "avatar-review" })
 

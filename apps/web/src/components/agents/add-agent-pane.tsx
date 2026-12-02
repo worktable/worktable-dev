@@ -33,12 +33,15 @@ export function AddAgentPane({
   onPendingChange,
   onBack,
   otherWays,
+  active = true,
 }: {
   onConnected: (connectionId: string | null) => void
   onPendingChange?: PendingUpdate
   /** On a phone, back to the list. */
   onBack?: () => void
   otherWays?: ReactNode
+  /** False while Settings shows another section: its steps stop checking. */
+  active?: boolean
 }) {
   const [app, setApp] = useState<AppId | null>(null)
   const [setups, setSetups] = useState<SetupRecord[]>([])
@@ -91,6 +94,7 @@ export function AddAgentPane({
         setups={setups}
         onSetupsChange={(update) => setSetups(update)}
         onPendingChange={onPendingChange}
+        active={active}
         // Settings adds another agent: its access is chosen before the
         // command, and one connected before this opened isn't this one.
         done

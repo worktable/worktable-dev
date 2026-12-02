@@ -265,6 +265,7 @@ export function AgentsSection() {
   const pane =
     showing === ADD ? (
       <AddAgentPane
+        active={sectionActive}
         onBack={back}
         onPendingChange={setPending}
         onConnected={(id) => {

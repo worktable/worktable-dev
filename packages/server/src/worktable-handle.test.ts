@@ -24,6 +24,7 @@ describe("Worktable handles", () => {
 
   afterEach(async () => {
     delete process.env["WORKTABLE_HANDLE_IDS"]
+    delete process.env["WORKTABLE_MCP_PREVIEW"]
     setWorkspaceRootOverride(null)
     await rm(root, { recursive: true, force: true })
   })
@@ -35,10 +36,13 @@ describe("Worktable handles", () => {
     expect(worktableHandle("ws_other")).not.toBe(handle)
   })
 
-  it("keeps new ids in the released form until handle ids are turned on", () => {
+  it("gives new ids their Worktable's handle once agent previews are on", () => {
     expect(newWorktableId("thr", nanoid(16))).toMatch(/^thr_[A-Za-z0-9_-]{16}$/)
-
     process.env["WORKTABLE_HANDLE_IDS"] = "1"
+    expect(handleOfId(newWorktableId("thr", nanoid(16)))).toBe(worktableLabel()!.handle)
+    delete process.env["WORKTABLE_HANDLE_IDS"]
+
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
     const { handle } = worktableLabel()!
     const made = {
       thr: newWorktableId("thr", nanoid(16)),

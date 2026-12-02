@@ -67,12 +67,10 @@ beforeEach(async () => {
   })
   await resolveParticipant({ agent: "openclaw@personal", principal: atlas }, { name: "Atlas", defaultSpaceId: "general" })
   process.env["WORKTABLE_MCP_PREVIEW"] = "1"
-  process.env["WORKTABLE_HANDLE_IDS"] = "1"
 })
 
 afterEach(async () => {
   delete process.env["WORKTABLE_MCP_PREVIEW"]
-  delete process.env["WORKTABLE_HANDLE_IDS"]
   await client?.close()
   client = null
   setWorkspaceRootOverride(null)

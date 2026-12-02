@@ -1085,13 +1085,14 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
             handle: z.string(),
             name: z.string(),
             kind: z.enum(["personal", "team"]),
-            home: z.boolean().describe("Where new work goes when you don't name a Worktable."),
+            isDefault: z.boolean().describe("Your Default Worktable: where new work goes when you don't name a Worktable."),
             access: z
               .enum(["edit", "read-reply", "read-only", "custom"])
               .describe(
                 "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
               ),
             spaces: z.array(z.object({ id: z.string(), name: z.string() })),
+            available: z.boolean().optional().describe("False when it can't be reached right now."),
           })
         )
         .optional()

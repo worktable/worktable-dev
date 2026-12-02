@@ -1,0 +1,225 @@
+import { afterAll, afterEach, beforeAll, expect, it } from "bun:test"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { parse as parseToml } from "smol-toml"
+import {
+  currentWorktable,
+  ensureWorkspaceManifest,
+  getWorkspaceManifestPath,
+  listTokens,
+} from "@worktable/server/runtime"
+import { createDefaultConfig, setClientState, writeConfig } from "./config.ts"
+import { migrateOlderSetups, setupManagedClients } from "./mcp.ts"
+
+// Codex and Claude Code each had an entry for this computer's Worktable and
+// one for Acme, each with its own key, beside servers the person added. With
+// agent previews on, they fold into one entry that runs the routing bridge.
+
+const originalEnv = { ...process.env }
+const roots: string[] = []
+const ACME = { handle: "p3x8w2ra", name: "Acme" }
+let acme: ReturnType<typeof Bun.serve>
+
+/** Acme answers as a Worktable with previews on: its handle in worktable_state. */
+beforeAll(() => {
+  acme = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as { id: number; method: string }
+      const result =
+        body.method === "tools/call"
+          ? { structuredContent: { worktables: [{ handle: ACME.handle, name: ACME.name }] }, content: [] }
+          : { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "acme", version: "1" } }
+      return Response.json({ jsonrpc: "2.0", id: body.id, result })
+    },
+  })
+})
+
+afterAll(() => {
+  acme.stop(true)
+})
+
+afterEach(() => {
+  process.env = { ...originalEnv }
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+/**
+ * Stands in for the `claude` command: it reads and writes the user's servers
+ * in .claude.json as Claude Code does. FAKE_CLAUDE_FAIL_ADD makes adding fail.
+ */
+const FAKE_CLAUDE = `#!${process.execPath}
+const { readFileSync, writeFileSync, existsSync } = require("node:fs")
+const path = process.env.CLAUDE_CONFIG_DIR + "/.claude.json"
+const root = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}
+const servers = (root.mcpServers ??= {})
+const [, , group, verb, ...rest] = process.argv
+const save = () => writeFileSync(path, JSON.stringify(root, null, 2) + "\\n")
+if (group !== "mcp") process.exit(2)
+if (verb === "get") {
+  if (servers[rest[0]]) console.log("Scope: User config")
+  else { console.error('No MCP server named "' + rest[0] + '"'); process.exit(1) }
+} else if (verb === "remove") {
+  delete servers[rest[0]]; save()
+} else if (verb === "add") {
+  if (process.env.FAKE_CLAUDE_FAIL_ADD) { console.error("could not add"); process.exit(1) }
+  const args = rest.filter((arg, i) => arg !== "--scope" && rest[i - 1] !== "--scope")
+  if (args[0] === "--transport") {
+    servers[args[2]] = { type: "http", url: args[3] }
+  } else {
+    const split = args.indexOf("--")
+    const env = {}
+    const head = args.slice(0, split)
+    for (let i = 1; i < head.length; i += 2) { const [k, ...v] = head[i + 1].split("="); env[k] = v.join("=") }
+    servers[args[0]] = { type: "stdio", command: args[split + 1], args: args.slice(split + 2), env }
+  }
+  save()
+} else process.exit(2)
+`
+
+function useComputer() {
+  const root = mkdtempSync(join(tmpdir(), "wt-fold-"))
+  roots.push(root)
+  const claudeDir = join(root, "claude")
+  mkdirSync(join(root, "bin"), { recursive: true })
+  mkdirSync(claudeDir, { recursive: true })
+  mkdirSync(join(root, ".codex"), { recursive: true })
+  const claude = join(root, "bin", "claude")
+  writeFileSync(claude, FAKE_CLAUDE)
+  chmodSync(claude, 0o755)
+  Object.assign(process.env, {
+    HOME: root,
+    PATH: join(root, "bin"),
+    CLAUDE_CONFIG_DIR: claudeDir,
+    WORKTABLE_CLAUDE_COMMAND: claude,
+    WORKTABLE_APP_DIR: join(root, "app"),
+    WORKTABLE_WORKSPACE: join(root, "workspace"),
+    WORKTABLE_CODEX_CONFIG: join(root, ".codex", "config.toml"),
+    WORKTABLE_LAUNCHER: "/opt/worktable/bin/worktable",
+    WORKTABLE_MCP_PREVIEW: "1",
+  })
+  mkdirSync(join(root, "app"), { recursive: true })
+  // This computer's Worktable keeps its keys in a file; the keychain was settled before.
+  writeFileSync(join(root, "app", "router.json"), JSON.stringify({ version: 1, worktables: [], keys: "file" }))
+  writeFileSync(getWorkspaceManifestPath(), JSON.stringify({ ...ensureWorkspaceManifest(), name: "Ana" }))
+  const config = createDefaultConfig()
+  setClientState(config, "codex", true, "configured")
+  setClientState(config, "claude-code", true, "configured")
+  writeConfig(config)
+
+  const endpoint = config.mcp.endpoint
+  const acmeUrl = `http://127.0.0.1:${acme.port}/mcp`
+  const codexPath = join(root, ".codex", "config.toml")
+  writeFileSync(
+    codexPath,
+    [
+      'model = "gpt-5"',
+      "",
+      "[mcp_servers.github]",
+      'command = "github-mcp"',
+      "",
+      "[mcp_servers.worktable]",
+      `url = "${endpoint}"`,
+      'http_headers = { Authorization = "Bearer wt_here_codex" }',
+      "",
+      "[mcp_servers.worktable-acme]",
+      `url = "${acmeUrl}"`,
+      'http_headers = { Authorization = "Bearer wt_acme_codex" }',
+      "",
+      "[mcp_servers.worktable-northwind]",
+      'url = "https://northwind.worktable.cloud/mcp"',
+      "",
+    ].join("\n")
+  )
+  const claudePath = join(claudeDir, ".claude.json")
+  writeFileSync(
+    claudePath,
+    JSON.stringify({
+      mcpServers: {
+        notes: { type: "stdio", command: "notes-mcp", args: [] },
+        worktable: { type: "http", url: endpoint, headers: { Authorization: "Bearer wt_here_claude" } },
+        "worktable-acme": { type: "http", url: acmeUrl, headers: { Authorization: "Bearer wt_acme_claude" } },
+      },
+    })
+  )
+  return { root, codexPath, claudePath, acmeUrl, endpoint, here: currentWorktable()! }
+}
+
+const keysIn = (root: string) =>
+  existsSync(join(root, "app", "agent-keys.json"))
+    ? (JSON.parse(readFileSync(join(root, "app", "agent-keys.json"), "utf8")).keys as Record<string, string>)
+    : {}
+const codexServers = (path: string) =>
+  (parseToml(readFileSync(path, "utf8")) as { mcp_servers: Record<string, Record<string, unknown>> }).mcp_servers
+const claudeServers = (path: string) =>
+  (JSON.parse(readFileSync(path, "utf8")) as { mcpServers: Record<string, Record<string, unknown>> }).mcpServers
+
+it("folds each program's Worktable entries into one, keeping every key and the person's own servers", async () => {
+  const computer = useComputer()
+  const tokensBefore = await listTokens()
+
+  await migrateOlderSetups()
+
+  const codex = codexServers(computer.codexPath)
+  expect(Object.keys(codex).sort()).toEqual(["github", "worktable", "worktable-northwind"])
+  expect(codex["worktable"]).toEqual({
+    command: "/opt/worktable/bin/worktable",
+    args: ["mcp", "--client", "codex"],
+    ...(process.platform === "linux" ? { env_vars: ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] } : {}),
+  })
+  expect(readFileSync(computer.codexPath, "utf8")).toContain('model = "gpt-5"')
+  const claude = claudeServers(computer.claudePath)
+  expect(Object.keys(claude).sort()).toEqual(["notes", "worktable"])
+  expect(claude["worktable"]).toMatchObject({ type: "stdio", args: ["mcp", "--client", "claude-code"] })
+
+  // The same keys, so each program is still the same member of each Worktable.
+  const here = computer.here.handle
+  expect(keysIn(computer.root)).toEqual({
+    [`codex@${here}`]: "wt_here_codex",
+    [`codex@${ACME.handle}`]: "wt_acme_codex",
+    [`claude-code@${here}`]: "wt_here_claude",
+    [`claude-code@${ACME.handle}`]: "wt_acme_claude",
+  })
+  expect(await listTokens()).toEqual(tokensBefore)
+  const router = JSON.parse(readFileSync(join(computer.root, "app", "router.json"), "utf8"))
+  expect(router).toMatchObject({
+    default: here,
+    worktables: [
+      { handle: here, name: "Ana", kind: "this-computer" },
+      { handle: ACME.handle, name: "Acme", kind: "self-hosted", address: computer.acmeUrl },
+    ],
+  })
+
+  // With previews off, setup gives each Worktable its own entry again.
+  process.env["WORKTABLE_MCP_PREVIEW"] = "0"
+  await setupManagedClients(["codex", "claude-code"], true)
+  const unfolded = codexServers(computer.codexPath)
+  expect(Object.keys(unfolded).sort()).toEqual(["github", "worktable", "worktable-acme", "worktable-northwind"])
+  expect(unfolded["worktable"]).toMatchObject({ url: computer.endpoint })
+  expect(unfolded["worktable-acme"]).toEqual({
+    url: computer.acmeUrl,
+    http_headers: { Authorization: "Bearer wt_acme_codex" },
+  })
+  const claudeAgain = claudeServers(computer.claudePath)
+  expect(Object.keys(claudeAgain).sort()).toEqual(["notes", "worktable", "worktable-acme"])
+  expect(claudeAgain["worktable-acme"]).toMatchObject({ url: computer.acmeUrl, headers: { Authorization: "Bearer wt_acme_claude" } })
+  expect(claudeAgain["worktable"]).toMatchObject({ type: "http", url: computer.endpoint })
+})
+
+it("puts every program, key and token back when one program fails mid-fold", async () => {
+  const computer = useComputer()
+  const codexBefore = readFileSync(computer.codexPath)
+  const claudeBefore = readFileSync(computer.claudePath)
+  const routerBefore = readFileSync(join(computer.root, "app", "router.json"))
+  process.env["FAKE_CLAUDE_FAIL_ADD"] = "1"
+
+  await expect(setupManagedClients(["codex", "claude-code"], true)).rejects.toThrow(/No agents were changed/)
+
+  expect(readFileSync(computer.codexPath)).toEqual(codexBefore)
+  expect(readFileSync(computer.claudePath)).toEqual(claudeBefore)
+  expect(readFileSync(join(computer.root, "app", "router.json"))).toEqual(routerBefore)
+  expect(keysIn(computer.root)).toEqual({})
+  // The keys setup minted for the fold are revoked.
+  expect((await listTokens()).filter((token) => !token.revokedAt)).toEqual([])
+})

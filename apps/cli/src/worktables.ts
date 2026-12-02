@@ -45,7 +45,7 @@ function programsSetUp(): RoutedProgram[] {
   return ROUTED_PROGRAMS.filter((program) => clients[program]?.desired)
 }
 
-function isCloudHost(host: string): boolean {
+export function isCloudHost(host: string): boolean {
   const name = host.toLowerCase()
   return name === "worktable.cloud" || name.endsWith(".worktable.cloud")
 }
@@ -162,9 +162,15 @@ async function waitForApproval(origin: URL, request: ConnectionRequest, label: s
   }
 }
 
-async function mcpCall(mcpUrl: string, token: string, body: Record<string, unknown>): Promise<unknown> {
+async function mcpCall(
+  mcpUrl: string,
+  token: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<unknown> {
   const response = await fetch(mcpUrl, {
     method: "POST",
+    ...(signal ? { signal } : {}),
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -178,13 +184,13 @@ async function mcpCall(mcpUrl: string, token: string, body: Record<string, unkno
   return reply.result
 }
 
-interface Identity {
+export interface Identity {
   handle?: string
   name: string
 }
 
 /** The Worktable's handle and name, as its own agents see them. No handle means previews are off there. */
-async function readIdentity(mcpUrl: string, token: string): Promise<Identity> {
+export async function readIdentity(mcpUrl: string, token: string, signal?: AbortSignal): Promise<Identity> {
   await mcpCall(mcpUrl, token, {
     method: "initialize",
     params: {
@@ -192,11 +198,11 @@ async function readIdentity(mcpUrl: string, token: string): Promise<Identity> {
       capabilities: {},
       clientInfo: { name: "worktable-add", version: "1" },
     },
-  })
+  }, signal)
   const result = (await mcpCall(mcpUrl, token, {
     method: "tools/call",
     params: { name: "worktable_state", arguments: {} },
-  })) as {
+  }, signal)) as {
     isError?: boolean
     structuredContent?: unknown
     content?: Array<{ type?: string; text?: string }>

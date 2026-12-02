@@ -1231,6 +1231,133 @@ function claudeCodeScopePreflight(name: string): {
   };
 }
 
+// ---- One stdio entry: the routing bridge --------------------------------------
+//
+// With agent previews on, Codex and Claude Code reach every Worktable through
+// one `worktable mcp --client <program>` entry, which keeps the keys outside
+// their configs. Only the CLI on the same computer writes these.
+
+/** A command a program runs as one of its servers. */
+export interface StdioTarget {
+  command: string;
+  args: string[];
+  /** Variables the entry sets. */
+  env?: Record<string, string>;
+  /** Codex only: variables of its own environment it passes on, beside the few it always does. */
+  envVars?: string[];
+}
+
+/** A Worktable entry as its program stores it: an address and its key, or a command. */
+export interface WorktableEntryConfig {
+  name: string;
+  url?: string;
+  /** The key in its Authorization header. */
+  token?: string;
+  command?: string;
+  args?: string[];
+}
+
+function bearerOf(headers: unknown): string | undefined {
+  if (!isObject(headers)) return undefined;
+  const value = headers["Authorization"];
+  const match = typeof value === "string" ? /^Bearer[ \t]+(\S+)\s*$/.exec(value) : null;
+  return match?.[1];
+}
+
+/** Codex's or Claude Code's `worktable` and `worktable-…` entries, with their keys. */
+export function readWorktableEntryConfigs(id: "codex" | "claude-code"): WorktableEntryConfig[] {
+  const surface = configSurface(id)!;
+  if (!existsSync(surface.path)) return [];
+  return worktableEntries(id).map(({ name }) => {
+    const stored = storedEntry(surface, name);
+    if (!isObject(stored)) return { name };
+    const url = entryUrl(stored);
+    const token = bearerOf(stored[id === "codex" ? "http_headers" : "headers"]);
+    const command = stored["command"];
+    const args = stored["args"];
+    return {
+      name,
+      ...(url ? { url } : {}),
+      ...(token ? { token } : {}),
+      ...(typeof command === "string" ? { command } : {}),
+      ...(Array.isArray(args) && args.every((arg) => typeof arg === "string") ? { args: args as string[] } : {}),
+    };
+  });
+}
+
+/** The entry exactly as Codex or Claude Code stores this target. */
+function stdioEntry(id: "codex" | "claude-code", target: StdioTarget): Record<string, unknown> {
+  if (id === "claude-code") {
+    return { type: "stdio", command: target.command, args: target.args, env: target.env ?? {} };
+  }
+  return {
+    command: target.command,
+    args: target.args,
+    ...(target.envVars?.length ? { env_vars: target.envVars } : {}),
+    ...(target.env && Object.keys(target.env).length > 0 ? { env: target.env } : {}),
+  };
+}
+
+/** Whether the entry already runs exactly this target. */
+export function hasStdioEntry(id: "codex" | "claude-code", name: string, target: StdioTarget): boolean {
+  const surface = configSurface(id)!;
+  if (!existsSync(surface.path)) return false;
+  return sameValue(storedEntry(surface, name), stdioEntry(id, target));
+}
+
+function codexStdioBlock(name: string, target: StdioTarget): string {
+  if (!isWorktableEntry(name)) throw new Error(`"${name}" is not a Worktable entry name.`);
+  const list = (values: string[]) => `[${values.map((value) => JSON.stringify(value)).join(", ")}]`;
+  const lines = [`[mcp_servers.${name}]`, `command = ${JSON.stringify(target.command)}`, `args = ${list(target.args)}`];
+  if (target.envVars?.length) lines.push(`env_vars = ${list(target.envVars)}`);
+  const env = Object.entries(target.env ?? {});
+  if (env.length > 0) {
+    lines.push(`env = { ${env.map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(", ")} }`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Write the entry that runs this target, replacing whatever Worktable entry
+ * had the name. Throws when it can't, leaving the file as it was.
+ */
+export function writeStdioEntry(id: "codex" | "claude-code", name: string, target: StdioTarget): void {
+  if (id === "codex") {
+    const path = codexPath();
+    const block = codexStdioBlock(name, target);
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+    if (codexEntrySections(text, name).length === 0 && text && codexEntryConfig(text, name)) {
+      throw new Error(`${path} defines mcp_servers.${name} outside a replaceable TOML table; it was left unchanged.`);
+    }
+    const next = replaceCodexEntrySections(text, name, block);
+    parseCodexConfig(next);
+    writeFilePrivate(path, `${next.trimEnd()}\n`, existingMode(path));
+    return;
+  }
+  // `claude mcp add` refuses a name it has.
+  if (clientEntries(id).some((listed) => listed.name === name)) removeWorktableEntry(id, name);
+  const env = Object.entries(target.env ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+  const result = spawnSync(
+    claudeCodeCommand(),
+    ["mcp", "add", "--scope", "user", name, ...env, "--", target.command, ...target.args],
+    { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", env: spawnEnv() }
+  );
+  if (result.status !== 0) {
+    throw new Error((result.stderr ?? "").toString().trim() || `Claude Code didn't add the ${name} server.`);
+  }
+}
+
+/** Remove one of Worktable's own entries. Throws when it can't. */
+export function removeWorktableEntry(id: "codex" | "claude-code", name: string): void {
+  if (!isWorktableEntry(name)) throw new Error(`"${name}" is not a Worktable entry name.`);
+  if (id === "codex") {
+    removeCodex(codexPath(), name);
+    return;
+  }
+  const removed = claudeCodeRemoveForReplace(name);
+  if (!removed.ok) throw new Error(removed.message ?? `Claude Code didn't remove the ${name} server.`);
+}
+
 // ---- Connector transaction surface -------------------------------------------
 
 /** One file's state before a transaction, and what the transaction wrote. */

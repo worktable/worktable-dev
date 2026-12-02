@@ -6076,6 +6076,13 @@ export function buildProgram(): Command {
     .option("--client <id>", "the program this entry is for: codex or claude-code")
     .action((opts) => runRoutingBridge(opts.client))
   mcp
+    .command("keys-probe", { hidden: true })
+    .description("Exit 0 when the keychain works in this environment")
+    .action(async () => {
+      const { probeKeychain } = await import("./agent-keys.ts")
+      process.exit((await probeKeychain()) ? 0 : 1)
+    })
+  mcp
     .command("stdio", { hidden: true })
     .description("Run the MCP server over stdio (for agent hosts)")
     .action(() => runStdioMcp())

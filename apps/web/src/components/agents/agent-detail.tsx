@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check } from "lucide-react"
 import {
@@ -426,7 +426,13 @@ function AgentName({
   onSave: (name: string) => void
 }) {
   const [draft, setDraft] = useState(value)
+  // Escape leaves the field without saving what was typed.
+  const cancelled = useRef(false)
   const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false
+      return setDraft(value)
+    }
     const name = draft.trim()
     if (!name || name.length > 100) return setDraft(value)
     if (name !== value) onSave(name)
@@ -441,7 +447,9 @@ function AgentName({
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur()
         if (event.key === "Escape") {
-          setDraft(value)
+          // It cancels the rename, and leaves Settings open.
+          event.stopPropagation()
+          cancelled.current = true
           event.currentTarget.blur()
         }
       }}

@@ -941,6 +941,23 @@ test("an agent that connects opens in the list, keeps its logo, and is renamed a
     ]),
   })
 
+  // Escape leaves the name as it was, saving nothing, with Settings open.
+  let patches = 0
+  const countPatches = (request: { method(): string; url(): string }) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname.startsWith("/api/agent-connections/")
+    )
+      patches++
+  }
+  page.on("request", countPatches)
+  await name.fill("Escaped")
+  await name.press("Escape")
+  await expect(name).toHaveValue("Studio Claude")
+  await expect(settings).toBeVisible()
+  expect(patches).toBe(0)
+  page.off("request", countPatches)
+
   // A name that doesn't save goes back, and says so.
   await page.route("**/api/agent-connections/*", (route) =>
     route.request().method() === "PATCH"

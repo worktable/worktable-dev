@@ -10,6 +10,9 @@
     "./mcp": "./src/mcp/index.ts",
     "./mcp-in-process": "./src/mcp/in-process.ts",
     "./runtime": "./src/runtime.ts",
+    "./app-storage": "./src/app-storage.ts",
+    "./mcp-surface": "./src/mcp/surface.ts",
+    "./release-info": "./src/release-info.ts",
     "./preview": "./src/document-preview-browser.ts"
   },
   "scripts": {

@@ -8,9 +8,9 @@
     "wtb": "./bin/worktable.ts"
   },
   "scripts": {
-    "dev": "bun run --watch src/index.ts",
-    "build": "bun build src/index.ts --outdir dist --target bun",
-    "start": "bun run src/index.ts",
+    "dev": "bun run --watch src/main.ts",
+    "build": "bun build src/main.ts --outdir dist --target bun",
+    "start": "bun run src/main.ts",
     "test": "bun run ../../scripts/testing/run.ts required --test-path-prefix apps/cli/",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src"

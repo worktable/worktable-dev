@@ -74,6 +74,9 @@ the agent each has its own entry:
 Connecting never replaces another Worktable's entry. `worktable mcp remove`
 removes only this Worktable's, and leaves the others.
 
+With preview agent tools on, Codex and Claude Code get one entry for all of
+them instead. See [Several Worktables](/reference/cli/#several-worktables-preview).
+
 For any other MCP agent, choose **Other**. On Cloud, add the address to your
 agent and sign in. On local or self-hosted Worktable, run the command shown,
 or create an access token under **Other Ways** and copy it while it is shown.

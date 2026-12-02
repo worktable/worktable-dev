@@ -358,7 +358,10 @@ function BackToAgents({ onBack }: { onBack: () => void }) {
  */
 function toTop(node: HTMLDivElement | null) {
   let scroller = node?.parentElement ?? null
-  while (scroller && scroller.scrollHeight <= scroller.clientHeight)
+  while (
+    scroller &&
+    !/auto|scroll/.test(getComputedStyle(scroller).overflowY)
+  )
     scroller = scroller.parentElement
   if (!node || !scroller) return
   scroller.scrollTop +=

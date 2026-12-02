@@ -69,10 +69,10 @@ in Acme's **Settings → Agents** until you remove them there.
 ### The Default
 
 Agents use the Default when a request doesn't say which Worktable it's for.
-Setup makes the Worktable your agents' `worktable` entry already reached the
-Default, usually this computer's. Agents reach the others when
-you name one, or through a thread or Space that belongs to it. Search and
-waiting for work cover every Worktable.
+Setup makes this computer's Worktable the Default, or the one your agents'
+`worktable` entry already reached. Agents reach the others when you name one,
+or through a thread or Space that belongs to it. Search and waiting for work
+cover every Worktable.
 
 When the Default can't be reached, agents keep reading from your other
 Worktables. They create new content in another Worktable only when you name it.

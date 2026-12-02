@@ -7,6 +7,7 @@ import { DrawingUnsavedError } from "@/lib/drawing-drafts"
 import {
   createContext,
   lazy,
+  Suspense,
   memo,
   useCallback,
   useContext,
@@ -130,6 +131,13 @@ import {
   archiveSpace,
   restoreSpace,
 } from "@/lib/api"
+// Only Worktable Desktop has its own update control, so browsers never load
+// it. Desktop injects its bridge before any page script runs.
+const DesktopUpdateControl = lazy(() =>
+  import("@/components/sidebar/desktop-update-control").then((module) => ({
+    default: module.DesktopUpdateControl,
+  }))
+)
 // Loaded when first opened, like New Space.
 const GroupNameDialog = lazy(() =>
   import("@/components/sidebar/group-name-dialog").then((module) => ({
@@ -157,6 +165,7 @@ import { RecentOpensRecorder } from "@/components/search/recent-opens-recorder"
 import { openSettings } from "@/lib/settings-open"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
+import { mayHaveDesktopUpdates } from "@/lib/desktop-updates"
 import { SpaceContextMenuButton } from "@/components/spaces/space-context-menu"
 import {
   NewMenu,
@@ -461,7 +470,8 @@ async function atCurrentHtmlDocumentPath<T>(
 
 function SettingsButton() {
   // Passive (cache-only) signal — a dot on the entry point is the durable
-  // "an update is waiting" indicator; the one-time toast lives in the shell.
+  // "a server update is waiting" indicator; the one-time toast lives in the
+  // shell. Desktop's own update has its control just above.
   const updateAvailable = useUpdateWaiting()
   const settingsLabel = updateAvailable
     ? "Settings, update available"
@@ -3455,13 +3465,20 @@ export function AppSidebar() {
       </ScrollFadeArea>
 
       <div
-        className="flex shrink-0 items-center gap-1.5 px-3 py-2.5"
+        className="flex shrink-0 flex-col gap-1 px-3 py-2.5"
         style={{
           paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom, 0px))",
         }}
       >
-        <ProfileMenu />
-        <SettingsButton />
+        {mayHaveDesktopUpdates() ? (
+          <Suspense fallback={null}>
+            <DesktopUpdateControl />
+          </Suspense>
+        ) : null}
+        <div className="flex items-center gap-1.5">
+          <ProfileMenu />
+          <SettingsButton />
+        </div>
       </div>
 
       {/* New space dialog */}

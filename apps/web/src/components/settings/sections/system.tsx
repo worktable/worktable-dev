@@ -30,17 +30,19 @@ import { useServerSettings } from "@/hooks/use-server-settings"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
-  noteDesktopCheckRequested,
   useDesktopUpdate,
 } from "@/hooks/use-desktop-update"
 import {
-  checkDesktopUpdates,
+  changeDesktopUpdateChannel,
+  requestDesktopUpdateCheck,
+} from "@/hooks/use-desktop-update-requests"
+import { restartDesktopToUpdate } from "@/lib/desktop-update-actions"
+import {
   mayHaveDesktopUpdates,
-  restartDesktopToUpdate,
-  setDesktopUpdateChannel,
   type DesktopUpdateChannel,
   type DesktopUpdateStatus,
 } from "@/lib/desktop-updates"
+import { DesktopReleaseHighlights } from "@/components/sidebar/desktop-release-highlights"
 import { useSettingsPatch } from "../use-settings-patch"
 import { useSettingsSectionActive } from "../settings-dialog"
 
@@ -78,47 +80,40 @@ export function SystemSection() {
   const cloud = deployment?.mode === "cloud"
   const desktopUpdate = useDesktopUpdate()
 
-  if (cloud) {
-    return <AboutGroup cloud />
-  }
-
   // In Worktable Desktop the app updates itself, so its own controls replace
   // the server's. Wait for Desktop's answer rather than flash the server's,
-  // and never act on a status Desktop can no longer confirm.
+  // and never act on a status Desktop can no longer confirm: a failed read
+  // replaces whatever status it last gave.
   const inDesktop = mayHaveDesktopUpdates()
+  const desktopError =
+    inDesktop && desktopUpdate.isError ? (
+      <DesktopUpdateStatusError
+        retrying={desktopUpdate.isFetching}
+        onRetry={() => void desktopUpdate.refetch()}
+      />
+    ) : null
+
+  if (cloud) {
+    // Worktable Desktop updates itself on a Cloud page too.
+    return (
+      <div className="flex flex-col gap-6">
+        <AboutGroup cloud />
+        {desktopError ??
+          (desktopUpdate.data ? (
+            <DesktopUpdateGroups status={desktopUpdate.data} />
+          ) : null)}
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <AboutGroup />
       {deployment?.capabilities.previewStatus ? <PreviewsGroup /> : null}
-      {inDesktop && desktopUpdate.isError ? (
-        <DesktopUpdateFrame>
-          <StatusRow
-            icon={<TriangleAlert className="size-4 text-destructive" />}
-            alert
-          >
-            <span className="text-destructive">
-              Couldn’t get the update status.
-            </span>
-          </StatusRow>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void desktopUpdate.refetch()}
-              disabled={desktopUpdate.isFetching}
-            >
-              <RefreshCw className="size-4" />
-              Try again
-            </Button>
-          </div>
-        </DesktopUpdateFrame>
+      {desktopError ? (
+        desktopError
       ) : desktopUpdate.data ? (
-        <>
-          <DesktopUpdateSection status={desktopUpdate.data} />
-          {desktopUpdate.data.channel ? (
-            <DesktopChannelGroup channel={desktopUpdate.data.channel} />
-          ) : null}
-        </>
+        <DesktopUpdateGroups status={desktopUpdate.data} />
       ) : inDesktop && desktopUpdate.isPending ? null : (
         <>
           {deployment?.capabilities.softwareUpdates ? (
@@ -314,6 +309,45 @@ function formatBytes(bytes: number): string {
   return `${megabytes >= 10 ? megabytes.toFixed(0) : megabytes.toFixed(1)} MB`
 }
 
+function DesktopUpdateStatusError({
+  retrying,
+  onRetry,
+}: {
+  retrying: boolean
+  onRetry: () => void
+}) {
+  return (
+    <DesktopUpdateFrame>
+      <StatusRow
+        icon={<TriangleAlert className="size-4 text-destructive" />}
+        alert
+      >
+        <span className="text-destructive">Could not get the update status.</span>
+      </StatusRow>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          <RefreshCw className="size-4" />
+          Try again
+        </Button>
+      </div>
+    </DesktopUpdateFrame>
+  )
+}
+
+function DesktopUpdateGroups({ status }: { status: DesktopUpdateStatus }) {
+  return (
+    <>
+      <DesktopUpdateSection status={status} />
+      {status.channel ? <DesktopChannelGroup channel={status.channel} /> : null}
+    </>
+  )
+}
+
 // Desktop checks, downloads and installs on its own; this only shows where it
 // is and offers the restart. Checking here never takes over the window.
 function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
@@ -321,13 +355,21 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: DESKTOP_UPDATE_QUERY_KEY })
   const check = useMutation({
-    mutationFn: () => {
-      noteDesktopCheckRequested()
-      return checkDesktopUpdates()
-    },
+    mutationFn: () => requestDesktopUpdateCheck(queryClient),
     onSettled: refresh,
   })
-  const restart = useMutation({ mutationFn: restartDesktopToUpdate })
+  const restart = useMutation({
+    mutationFn: restartDesktopToUpdate,
+    onSettled: refresh,
+  })
+  // An action's error describes the state it failed in, not a later one.
+  const statusKey = `${status.state}:${status.lastCheck?.id ?? ""}`
+  const { reset: resetCheck } = check
+  const { reset: resetRestart } = restart
+  useEffect(() => {
+    resetCheck()
+    resetRestart()
+  }, [statusKey, resetCheck, resetRestart])
   const version = status.availableVersion
   const working =
     status.state === "checking" ||
@@ -376,6 +418,17 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
         Checking for updates…
       </StatusRow>
     )
+  } else if (status.state === "error" || status.state === "recovery") {
+    body = (
+      <StatusRow
+        icon={<TriangleAlert className="size-4 text-destructive" />}
+        alert
+      >
+        <span className="text-destructive">
+          {status.error ?? "Could not install the update."}
+        </span>
+      </StatusRow>
+    )
   } else if (lastCheck?.outcome === "failed") {
     body = (
       <StatusRow
@@ -383,7 +436,7 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
         alert
       >
         <span className="text-destructive">
-          {lastCheck.message ?? "Couldn’t check for updates."}
+          {lastCheck.message ?? "Could not check for updates."}
         </span>
       </StatusRow>
     )
@@ -405,10 +458,8 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
   return (
     <DesktopUpdateFrame version={status.currentVersion}>
       {body}
-      {status.canRestart && status.notes ? (
-        <p className="text-sm whitespace-pre-wrap text-muted-foreground">
-          {status.notes}
-        </p>
+      {status.canRestart && version ? (
+        <DesktopReleaseHighlights version={version} notes={status.notes} />
       ) : null}
       {lastCheck && !working && !status.canRestart ? (
         <p
@@ -456,16 +507,15 @@ function DesktopUpdateSection({ status }: { status: DesktopUpdateStatus }) {
 function DesktopChannelGroup({ channel }: { channel: DesktopUpdateChannel }) {
   const queryClient = useQueryClient()
   const change = useMutation({
-    mutationFn: (next: DesktopUpdateChannel) => {
-      // Desktop checks the new channel straight away.
-      noteDesktopCheckRequested()
-      return setDesktopUpdateChannel(next)
+    // Desktop checks the new channel straight away.
+    mutationFn: async (next: DesktopUpdateChannel) => {
+      await changeDesktopUpdateChannel(queryClient, next)
     },
     onError: (error) =>
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "Couldn’t change the update channel."
+          : "Could not change the update channel."
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: DESKTOP_UPDATE_QUERY_KEY }),

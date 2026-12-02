@@ -237,7 +237,12 @@ interface Paired {
   mcpUrl: string
 }
 
-/** One program's request, from approval to its key in the store. */
+/**
+ * One program's request, from approval to its key in the store. It settles on
+ * its own: a failure gives back the key Worktable minted for it and puts back
+ * whatever key this program had for that Worktable before, so another
+ * program's result, or an earlier add, is never undone by this one.
+ */
 async function pairProgram(
   origin: URL,
   program: RoutedProgram,
@@ -251,18 +256,25 @@ async function pairProgram(
     hostname: hostname().split(".")[0],
     client: program,
   })
-  let stored: string | null = null
+  let replaced: { handle: string; previous: string | null } | null = null
   try {
     const mcpUrl = sameWorktable(origin, redeemed.mcpUrl)
     const identity = await readIdentity(mcpUrl, redeemed.token)
     if (!identity.handle) throw new PreviewsOffThere(identity.name || origin.host)
+    const previous = await store.get(program, identity.handle)
+    replaced = { handle: identity.handle, previous }
     await store.set(program, identity.handle, redeemed.token)
-    stored = identity.handle
     await completePairing(origin, code, redeemed.token)
     return { program, handle: identity.handle, name: identity.name || origin.host, mcpUrl }
   } catch (error) {
-    if (stored) await store.delete(program, stored).catch(() => false)
+    // Rolling back revokes the new key, so the previous one is what still works.
     await rollBack(origin, code, `${label} wasn't added on this computer.`)
+    if (replaced) {
+      const { handle, previous } = replaced
+      await (previous ? store.set(program, handle, previous) : store.delete(program, handle)).catch(
+        () => undefined
+      )
+    }
     throw error
   }
 }
@@ -278,18 +290,28 @@ export async function addWorktable(address: string): Promise<void> {
   if (!readRouterState()?.keys) await chooseKeyStore()
   const store = openAgentKeyStore()
 
-  const requests: Array<{ program: RoutedProgram; request: ConnectionRequest }> = []
-  for (const program of programs) {
-    let request: ConnectionRequest
-    try {
-      request = await postJson<ConnectionRequest>(`${origin.origin}/api/pairing/requests`, {
+  // Each program's request stands alone: one that can't be made doesn't
+  // strand another that was.
+  const asked = await Promise.allSettled(
+    programs.map((program) =>
+      postJson<ConnectionRequest>(`${origin.origin}/api/pairing/requests`, {
         target: { kind: "mcp-client", client: program },
         hostname: hostname().split(".")[0],
       })
-    } catch (error) {
-      throw new UsageError(`Couldn't reach a Worktable at ${origin.host}: ${(error as Error).message}`)
+    )
+  )
+  const requests = programs.flatMap((program, index) => {
+    const result = asked[index]!
+    return result.status === "fulfilled" ? [{ program, request: result.value }] : []
+  })
+  const failures: string[] = []
+  asked.forEach((result, index) => {
+    if (result.status === "rejected") {
+      failures.push(`${PROGRAM_LABELS[programs[index]!]} wasn't asked: ${(result.reason as Error).message}`)
     }
-    requests.push({ program, request })
+  })
+  if (requests.length === 0) {
+    throw new UsageError(`Couldn't reach a Worktable at ${origin.host}. ${failures.join(" ")}`)
   }
   console.log(`Approve each program in ${origin.host}:`)
   for (const { program, request } of requests) {
@@ -301,31 +323,28 @@ export async function addWorktable(address: string): Promise<void> {
     requests.map(({ program, request }) => pairProgram(origin, program, request, store))
   )
   const paired = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
-  const previewsOff = results.find(
-    (result): result is PromiseRejectedResult =>
-      result.status === "rejected" && result.reason instanceof PreviewsOffThere
-  )
-  if (previewsOff) {
-    for (const done of paired) await store.delete(done.program, done.handle).catch(() => false)
-    throw new UsageError(
-      `Turn on agent previews in ${(previewsOff.reason as Error).message}'s Settings → Agents first.`
-    )
-  }
-  const handles = new Set(paired.map((done) => done.handle))
-  if (handles.size > 1) {
-    for (const done of paired) await store.delete(done.program, done.handle).catch(() => false)
-    throw new UsageError(`${origin.host} answered as more than one Worktable. Nothing was added.`)
-  }
   results.forEach((result, index) => {
-    if (result.status === "rejected") {
-      const label = PROGRAM_LABELS[requests[index]!.program]
-      console.error(`${label} wasn't added: ${(result.reason as Error).message}`)
+    if (result.status === "rejected" && !(result.reason instanceof PreviewsOffThere)) {
+      failures.push(`${PROGRAM_LABELS[requests[index]!.program]} wasn't added: ${(result.reason as Error).message}`)
     }
   })
+  for (const failure of failures) console.error(failure)
   const first = paired[0]
   if (!first) {
+    const previewsOff = results.find(
+      (result): result is PromiseRejectedResult =>
+        result.status === "rejected" && result.reason instanceof PreviewsOffThere
+    )
+    if (previewsOff) {
+      throw new UsageError(
+        `Turn on agent previews in ${(previewsOff.reason as Error).message}'s Settings → Agents first.`
+      )
+    }
     process.exitCode = 1
     return
+  }
+  if (paired.some((done) => done.handle !== first.handle)) {
+    throw new UsageError(`${origin.host} answered as more than one Worktable. Nothing was listed.`)
   }
   const state = updateRouterState((router) => {
     const entry: RouterWorktable = {
@@ -341,7 +360,7 @@ export async function addWorktable(address: string): Promise<void> {
   const who = paired.map((done) => PROGRAM_LABELS[done.program]).join(" and ")
   console.log(`Added ${first.name} for ${who}.`)
   if (!state.default) console.log(`Make it your Default with \`worktable default ${quoted(first.name)}\`.`)
-  if (paired.length < results.length) process.exitCode = 1
+  if (paired.length < programs.length) process.exitCode = 1
 }
 
 function quoted(name: string): string {

@@ -13,7 +13,7 @@ const PLACE_FOR_PLATFORM: Partial<Record<AgentPlatformId, string>> = {
 
 /** A line for the agent's own instructions, read in every conversation. */
 const AGENT_INSTRUCTIONS =
-  "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me."
+  "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me. Before a task, check whether my team has a Worktable skill for it."
 
 /** Where each agent keeps the rules it reads in every chat and project. */
 const INSTRUCTION_PLACES: { agent: string; file?: string; place?: string }[] = [

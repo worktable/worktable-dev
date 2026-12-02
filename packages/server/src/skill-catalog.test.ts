@@ -65,11 +65,11 @@ describe("GET /.well-known/skills", () => {
     tempDir = mkdtempSync(join(tmpdir(), "worktable-skill-catalog-"))
     cpSync(SKILLS, tempDir, { recursive: true })
     const before = buildSkillCatalog(tempDir).index.skills
-    const path = join(tempDir, "worktable-library", "SKILL.md")
+    const path = join(tempDir, "worktable-collaborate-threads", "SKILL.md")
     writeFileSync(path, `${readFileSync(path, "utf8")}\nOne more line.\n`)
     const after = buildSkillCatalog(tempDir).index.skills
     for (const [index, skill] of after.entries()) {
-      if (skill.name === "worktable-library")
+      if (skill.name === "worktable-collaborate-threads")
         expect(skill.version).not.toBe(before[index]!.version)
       else expect(skill.version).toBe(before[index]!.version)
     }

@@ -1,9 +1,9 @@
-import { useCallback } from "react"
 import {
   setDesktopUpdatePopoverOpen,
   useDesktopUpdateCheckRequests,
-} from "@/hooks/use-desktop-update"
+} from "@/hooks/use-desktop-update-requests"
 import { useSidebar } from "@/hooks/use-sidebar"
+import { useStableCallback } from "@/hooks/use-stable-callback"
 import { openSettings } from "@/lib/settings-open"
 
 /**
@@ -12,10 +12,12 @@ import { openSettings } from "@/lib/settings-open"
  */
 export function DesktopUpdateRequests() {
   const { open: sidebarOpen } = useSidebar()
-  const show = useCallback(() => {
+  // A request shows once its status read finishes: by then the sidebar may
+  // have opened or closed, so this reads it then.
+  const show = useStableCallback(() => {
     if (sidebarOpen) setDesktopUpdatePopoverOpen(true)
     else openSettings("system")
-  }, [sidebarOpen])
+  })
   useDesktopUpdateCheckRequests(show)
   return null
 }

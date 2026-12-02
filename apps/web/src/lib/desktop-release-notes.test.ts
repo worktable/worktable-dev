@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { shortReleaseNotes } from "./desktop-release-notes"
-import { desktopReleaseUrl } from "./desktop-updates"
+import { desktopReleaseUrl } from "./desktop-update-actions"
 
 // The shape the release feed carries: renderDesktopUpdaterNotes' plain text.
 const notes = `Fixed

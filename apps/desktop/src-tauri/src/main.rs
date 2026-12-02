@@ -1281,7 +1281,7 @@ async fn desktop_workspace_set_update_channel(
     let channel = release_channel::UpdateChannel::parse(&channel)
         .ok_or_else(|| format!("unknown release channel {channel:?}"))?;
     let check_id = if change_update_channel(&app, channel)? {
-        start_check(app, true).await.check_id()
+        start_check(app, true).await.and_then(CheckTicket::check_id)
     } else {
         None
     };
@@ -1318,10 +1318,11 @@ async fn desktop_workspace_check_for_updates(
     state: State<'_, DesktopHostState>,
 ) -> Result<WorkspaceCheckTicket, String> {
     require_update_controls_surface(&webview, &state)?;
-    let ticket = start_check(app.clone(), true).await;
-    if ticket == CheckTicket::Busy {
-        return Err(UPDATE_BUSY_MESSAGE.into());
-    }
+    let ticket = match start_check(app.clone(), true).await {
+        Some(CheckTicket::Busy) => return Err(UPDATE_BUSY_MESSAGE.into()),
+        Some(ticket) => ticket,
+        None => return Err(UPDATE_CHECK_START_FAILED_MESSAGE.into()),
+    };
     Ok(WorkspaceCheckTicket {
         check_id: ticket.check_id(),
     })
@@ -1349,17 +1350,19 @@ fn start_in_app_update_check(app: AppHandle) {
 }
 
 /// Starts a check, or joins the one running, and returns as soon as it is
-/// known which. The check itself carries on in the background.
-async fn start_check(app: AppHandle, manual: bool) -> CheckTicket {
+/// known which; the check itself carries on in the background. None when
+/// it could not even start (logged), which is not the same as busy.
+async fn start_check(app: AppHandle, manual: bool) -> Option<CheckTicket> {
     let (report, ticket) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = run_check(app, manual, Some(report)).await {
             eprintln!("[Worktable Desktop] update check failed: {error}");
         }
     });
-    // A check that failed before deciding started nothing.
-    ticket.await.unwrap_or(CheckTicket::Busy)
+    ticket.await.ok()
 }
+
+const UPDATE_CHECK_START_FAILED_MESSAGE: &str = "Could not check for updates. Try again.";
 
 const DESKTOP_UPDATE_CHECK_EVENT: &str = "worktable:desktop-update-check";
 const DESKTOP_UPDATE_SHOW_EVENT: &str = "worktable:desktop-update-show";
@@ -1522,11 +1525,16 @@ async fn check_for_updates_with_dialogs(app: AppHandle) {
     let _running = DialogCheckGuard;
     let updater_state = app.state::<DesktopUpdaterState>();
     let mut ticket = start_check(app.clone(), true).await;
-    if ticket == CheckTicket::Busy {
+    if ticket == Some(CheckTicket::Busy) {
         // An install or a channel change holds the updater; check after it.
         updater_state.operation_finished().await;
         ticket = start_check(app.clone(), true).await;
     }
+    let Some(ticket) = ticket else {
+        let dialog = update_dialog(&app, UPDATE_FAILED_TITLE, UPDATE_CHECK_START_FAILED_MESSAGE);
+        show_update_dialog(&app, dialog).await;
+        return;
+    };
     if let Some(id) = ticket.check_id() {
         updater_state.operation_finished().await;
         let Ok(status) = updater_state.snapshot() else {
@@ -1626,7 +1634,9 @@ async fn offer_restart_to_update(app: &AppHandle) {
 /// reported where the person is.
 async fn restart_to_update(app: AppHandle) {
     if let Err(error) = install_available_update(app.clone()).await {
+        // Nothing was recorded, so nothing else reports it.
         eprintln!("[Worktable Desktop] could not restart to update: {error}");
+        show_update_dialog(&app, update_dialog(&app, UPDATE_FAILED_TITLE, &error)).await;
         return;
     }
     let Ok(status) = app.state::<DesktopUpdaterState>().snapshot() else {
@@ -7421,7 +7431,18 @@ fn sync_update_menu<R: Runtime>(app: &AppHandle<R>) {
 
 async fn install_available_update(app: AppHandle) -> Result<(), String> {
     let updater_state = app.state::<DesktopUpdaterState>();
-    let _operation = updater_state.begin_operation()?;
+    // The check that made the update ready, or a channel change, may still
+    // hold the updater for a moment. Wait for it; whether the update is
+    // still ready is decided below, with the updater held.
+    let _operation = match updater_state.begin_operation() {
+        Ok(operation) => operation,
+        Err(_) => {
+            updater_state.operation_finished().await;
+            updater_state
+                .begin_operation()
+                .map_err(|_| UPDATE_BUSY_MESSAGE.to_string())?
+        }
+    };
     #[cfg(any(not(target_os = "macos"), feature = "staging"))]
     {
         let message = if cfg!(feature = "staging") {

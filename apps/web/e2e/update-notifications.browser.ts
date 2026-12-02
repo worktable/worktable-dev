@@ -191,11 +191,14 @@ test("Desktop's own update controls replace the server's, even when its status f
               __desktopChannel?: string
               __desktopStatusFails?: boolean
             }
+            // Desktop checks a new channel at once and names that check.
             if (command === "desktop_workspace_set_update_channel") {
               state.__desktopChannel = args?.channel
-              return null
+              return { checkId: 1 }
             }
-            if (command === "desktop_workspace_check_for_updates") return null
+            if (command === "desktop_workspace_check_for_updates") {
+              return { checkId: 1 }
+            }
             if (command !== "desktop_workspace_update_status") {
               throw new Error(`unexpected ${command}`)
             }
@@ -238,7 +241,7 @@ test("Desktop's own update controls replace the server's, even when its status f
   })
   const settings = page.getByRole("dialog")
   await expect(
-    settings.getByText("Couldn’t get the update status.")
+    settings.getByText("Could not get the update status.")
   ).toBeVisible()
   await expect(
     settings.getByText("Check for updates automatically")
@@ -279,7 +282,7 @@ test("Desktop's own update controls replace the server's, even when its status f
     )
   })
   await expect(
-    settings.getByText("Couldn’t get the update status.")
+    settings.getByText("Could not get the update status.")
   ).toBeVisible()
   await expect(settings.getByText("You’re on the latest version.")).toHaveCount(
     0

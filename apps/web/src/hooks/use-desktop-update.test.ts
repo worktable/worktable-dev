@@ -3,14 +3,17 @@ import { QueryClient } from "@tanstack/react-query"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
   awaitingRequestedCheck,
+  desktopUpdateRequest,
+  type DesktopUpdateRequest,
+} from "./use-desktop-update"
+import {
+  claimDesktopCheckRequest,
   closeDesktopUpdatePopover,
   describeDesktopUpdate,
-  desktopUpdateRequest,
   noteDesktopCheckRequested,
   requestDesktopUpdateCheck,
   setDesktopUpdatePopoverOpen,
-  type DesktopUpdateRequest,
-} from "./use-desktop-update"
+} from "./use-desktop-update-requests"
 import type { DesktopUpdateStatus } from "@/lib/desktop-updates"
 
 const requestedAt = 1_791_605_530_400
@@ -197,6 +200,32 @@ describe("a requested Desktop check", () => {
     expect(describeDesktopUpdate(fresh, desktopUpdateRequest())).toEqual({
       kind: "checking",
     })
+  })
+
+  it("keeps the check it started when the status can't be read", async () => {
+    desktop.__TAURI__ = {
+      core: {
+        invoke: async (command) => {
+          if (command === "desktop_workspace_check_for_updates") {
+            return { checkId: 9 }
+          }
+          throw new Error("Desktop updates are not available on this page yet")
+        },
+      },
+    }
+    await expect(
+      requestDesktopUpdateCheck(new QueryClient())
+    ).rejects.toThrow("not available")
+    // Check 9 runs anyway, so its result still shows when it lands.
+    expect(desktopUpdateRequest().checkId).toBe(9)
+  })
+
+  it("never lets an older response replace a newer request", () => {
+    const fromMenu = claimDesktopCheckRequest()
+    const fromSettings = claimDesktopCheckRequest()
+    fromSettings(8)
+    fromMenu(7)
+    expect(desktopUpdateRequest().checkId).toBe(8)
   })
 
   it("stays requested until it shows how it ended", () => {

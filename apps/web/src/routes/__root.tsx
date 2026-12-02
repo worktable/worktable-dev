@@ -82,7 +82,6 @@ import { onOpenSettings } from "@/lib/settings-open"
 import { isSearchShortcut, openSearch } from "@/lib/search-open"
 import { onOpenWelcome } from "@/lib/help/welcome-open"
 import { UpdateNudge } from "@/components/update-nudge"
-import { DesktopUpdateRequests } from "@/components/sidebar/desktop-update-requests"
 import { BillingRoot } from "@/components/billing/billing-root"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
 import { ShareDocumentAction } from "@/components/share-document-action"
@@ -125,12 +124,13 @@ import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { WelcomeHost } from "@/components/help/welcome-host"
 import { MoveHost } from "@/components/docs/move-host"
 import { RecentColumn } from "@/components/recent-column"
-// Only Worktable Desktop offers to move agents, so browsers never load it.
-// Desktop injects its bridge before any page script runs.
+// Only Worktable Desktop offers to move agents and answers its own update
+// requests, so browsers never load them. Desktop injects its bridge before
+// any page script runs.
 const inDesktop = typeof window !== "undefined" && "__TAURI__" in window
-const DesktopAgentOffer = lazy(() =>
-  import("@/components/desktop-agent-offer").then((module) => ({
-    default: module.DesktopAgentOffer,
+const DesktopHosts = lazy(() =>
+  import("@/components/desktop-hosts").then((module) => ({
+    default: module.DesktopHosts,
   }))
 )
 const Onboarding = lazy(() =>
@@ -888,10 +888,9 @@ function RootLayout() {
         <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}
         <UpdateNudge />
-        {inDesktop ? <DesktopUpdateRequests /> : null}
         {inDesktop ? (
           <Suspense fallback={null}>
-            <DesktopAgentOffer />
+            <DesktopHosts />
           </Suspense>
         ) : null}
         {workspace ? <PreloadScreensWhenIdle /> : null}

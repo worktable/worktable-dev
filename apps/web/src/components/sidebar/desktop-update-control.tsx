@@ -1,7 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
-  ArrowUpRight,
   Check,
   Loader2,
   RefreshCw,
@@ -20,19 +19,18 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
+  useDesktopUpdate,
+} from "@/hooks/use-desktop-update"
+import {
   closeDesktopUpdatePopover,
   describeDesktopUpdate,
   requestDesktopUpdateCheck,
   setDesktopUpdatePopoverOpen,
-  useDesktopUpdate,
   useDesktopUpdateRequest,
   type DesktopUpdateView,
-} from "@/hooks/use-desktop-update"
-import { shortReleaseNotes } from "@/lib/desktop-release-notes"
-import {
-  desktopReleaseUrl,
-  restartDesktopToUpdate,
-} from "@/lib/desktop-updates"
+} from "@/hooks/use-desktop-update-requests"
+import { DesktopReleaseHighlights } from "@/components/sidebar/desktop-release-highlights"
+import { restartDesktopToUpdate } from "@/lib/desktop-update-actions"
 
 /**
  * Worktable Desktop's own update, in the sidebar footer. Hidden while there
@@ -361,36 +359,5 @@ function Header({
       ) : null}
       {children}
     </PopoverHeader>
-  )
-}
-
-/** A release's first few changes, by name, and a link to all of them. */
-export function DesktopReleaseHighlights({
-  version,
-  notes,
-}: {
-  version: string
-  notes: string | null
-}) {
-  const highlights = shortReleaseNotes(notes)
-  return (
-    <>
-      {highlights.length > 0 ? (
-        <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-foreground/90">
-          {highlights.map((highlight) => (
-            <li key={highlight}>{highlight}</li>
-          ))}
-        </ul>
-      ) : null}
-      <a
-        href={desktopReleaseUrl(version)}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex items-center gap-1 self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-      >
-        What’s new
-        <ArrowUpRight aria-hidden className="size-3" />
-      </a>
-    </>
   )
 }

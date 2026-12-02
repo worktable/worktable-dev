@@ -2,6 +2,7 @@ import { useEffect } from "react"
 import { toast } from "@worktable/ui/components/sonner"
 import { useUpdateAvailability } from "@/hooks/use-update-availability"
 import { useDesktopUpdate } from "@/hooks/use-desktop-update"
+import { mayHaveDesktopUpdates } from "@/lib/desktop-updates"
 import { openSettings } from "@/lib/settings-open"
 import {
   announceUpdateWhenVisible,
@@ -19,10 +20,16 @@ export function UpdateNudge() {
   const available = useUpdateAvailability()
   const latest = available?.latest ?? null
   const fresh = available?.checkStatus === "fresh"
-  // A page Desktop updates itself never offers the server's update.
-  const desktop = useDesktopUpdate().data != null
+  // A page Desktop updates itself never offers the server's update. In
+  // Desktop, wait to hear whose page this is: a status means Desktop's own
+  // (local or Cloud), null means a self-hosted server's. Until Desktop
+  // answers, or while its status can't be read, say nothing.
+  const desktopStatus = useDesktopUpdate().data
+  const serverUpdates = !mayHaveDesktopUpdates() || desktopStatus === null
   useEffect(() => {
-    if (desktop || !latest || !fresh || seenUpdateVersion() === latest) return
+    if (!serverUpdates || !latest || !fresh || seenUpdateVersion() === latest) {
+      return
+    }
 
     return announceUpdateWhenVisible(latest, () => {
       toast.info(`Worktable ${latest} is available`, {
@@ -35,7 +42,7 @@ export function UpdateNudge() {
         },
       })
     })
-  }, [desktop, fresh, latest])
+  }, [fresh, latest, serverUpdates])
 
   return null
 }

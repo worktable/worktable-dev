@@ -30,19 +30,19 @@ import { useServerSettings } from "@/hooks/use-server-settings"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import {
   DESKTOP_UPDATE_QUERY_KEY,
-  noteDesktopCheckRequested,
-  refreshDesktopUpdate,
-  requestDesktopUpdateCheck,
   useDesktopUpdate,
 } from "@/hooks/use-desktop-update"
 import {
+  changeDesktopUpdateChannel,
+  requestDesktopUpdateCheck,
+} from "@/hooks/use-desktop-update-requests"
+import { restartDesktopToUpdate } from "@/lib/desktop-update-actions"
+import {
   mayHaveDesktopUpdates,
-  restartDesktopToUpdate,
-  setDesktopUpdateChannel,
   type DesktopUpdateChannel,
   type DesktopUpdateStatus,
 } from "@/lib/desktop-updates"
-import { DesktopReleaseHighlights } from "@/components/sidebar/desktop-update-control"
+import { DesktopReleaseHighlights } from "@/components/sidebar/desktop-release-highlights"
 import { useSettingsPatch } from "../use-settings-patch"
 import { useSettingsSectionActive } from "../settings-dialog"
 
@@ -80,48 +80,38 @@ export function SystemSection() {
   const cloud = deployment?.mode === "cloud"
   const desktopUpdate = useDesktopUpdate()
 
+  // In Worktable Desktop the app updates itself, so its own controls replace
+  // the server's. Wait for Desktop's answer rather than flash the server's,
+  // and never act on a status Desktop can no longer confirm: a failed read
+  // replaces whatever status it last gave.
+  const inDesktop = mayHaveDesktopUpdates()
+  const desktopError =
+    inDesktop && desktopUpdate.isError ? (
+      <DesktopUpdateStatusError
+        retrying={desktopUpdate.isFetching}
+        onRetry={() => void desktopUpdate.refetch()}
+      />
+    ) : null
+
   if (cloud) {
     // Worktable Desktop updates itself on a Cloud page too.
-    return desktopUpdate.data ? (
+    return (
       <div className="flex flex-col gap-6">
         <AboutGroup cloud />
-        <DesktopUpdateGroups status={desktopUpdate.data} />
+        {desktopError ??
+          (desktopUpdate.data ? (
+            <DesktopUpdateGroups status={desktopUpdate.data} />
+          ) : null)}
       </div>
-    ) : (
-      <AboutGroup cloud />
     )
   }
 
-  // In Worktable Desktop the app updates itself, so its own controls replace
-  // the server's. Wait for Desktop's answer rather than flash the server's,
-  // and never act on a status Desktop can no longer confirm.
-  const inDesktop = mayHaveDesktopUpdates()
   return (
     <div className="flex flex-col gap-6">
       <AboutGroup />
       {deployment?.capabilities.previewStatus ? <PreviewsGroup /> : null}
-      {inDesktop && desktopUpdate.isError ? (
-        <DesktopUpdateFrame>
-          <StatusRow
-            icon={<TriangleAlert className="size-4 text-destructive" />}
-            alert
-          >
-            <span className="text-destructive">
-              Could not get the update status.
-            </span>
-          </StatusRow>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void desktopUpdate.refetch()}
-              disabled={desktopUpdate.isFetching}
-            >
-              <RefreshCw className="size-4" />
-              Try again
-            </Button>
-          </div>
-        </DesktopUpdateFrame>
+      {desktopError ? (
+        desktopError
       ) : desktopUpdate.data ? (
         <DesktopUpdateGroups status={desktopUpdate.data} />
       ) : inDesktop && desktopUpdate.isPending ? null : (
@@ -319,6 +309,36 @@ function formatBytes(bytes: number): string {
   return `${megabytes >= 10 ? megabytes.toFixed(0) : megabytes.toFixed(1)} MB`
 }
 
+function DesktopUpdateStatusError({
+  retrying,
+  onRetry,
+}: {
+  retrying: boolean
+  onRetry: () => void
+}) {
+  return (
+    <DesktopUpdateFrame>
+      <StatusRow
+        icon={<TriangleAlert className="size-4 text-destructive" />}
+        alert
+      >
+        <span className="text-destructive">Could not get the update status.</span>
+      </StatusRow>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          <RefreshCw className="size-4" />
+          Try again
+        </Button>
+      </div>
+    </DesktopUpdateFrame>
+  )
+}
+
 function DesktopUpdateGroups({ status }: { status: DesktopUpdateStatus }) {
   return (
     <>
@@ -489,9 +509,7 @@ function DesktopChannelGroup({ channel }: { channel: DesktopUpdateChannel }) {
   const change = useMutation({
     // Desktop checks the new channel straight away.
     mutationFn: async (next: DesktopUpdateChannel) => {
-      const checkId = await setDesktopUpdateChannel(next)
-      await refreshDesktopUpdate(queryClient)
-      noteDesktopCheckRequested(checkId)
+      await changeDesktopUpdateChannel(queryClient, next)
     },
     onError: (error) =>
       toast.error(

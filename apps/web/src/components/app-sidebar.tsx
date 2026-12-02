@@ -7,6 +7,7 @@ import { DrawingUnsavedError } from "@/lib/drawing-drafts"
 import {
   createContext,
   lazy,
+  Suspense,
   memo,
   useCallback,
   useContext,
@@ -130,6 +131,13 @@ import {
   archiveSpace,
   restoreSpace,
 } from "@/lib/api"
+// Only Worktable Desktop has its own update control, so browsers never load
+// it. Desktop injects its bridge before any page script runs.
+const DesktopUpdateControl = lazy(() =>
+  import("@/components/sidebar/desktop-update-control").then((module) => ({
+    default: module.DesktopUpdateControl,
+  }))
+)
 // Loaded when first opened, like New Space.
 const GroupNameDialog = lazy(() =>
   import("@/components/sidebar/group-name-dialog").then((module) => ({
@@ -157,7 +165,7 @@ import { RecentOpensRecorder } from "@/components/search/recent-opens-recorder"
 import { openSettings } from "@/lib/settings-open"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
-import { DesktopUpdateControl } from "@/components/sidebar/desktop-update-control"
+import { mayHaveDesktopUpdates } from "@/lib/desktop-updates"
 import { SpaceContextMenuButton } from "@/components/spaces/space-context-menu"
 import {
   NewMenu,
@@ -3462,7 +3470,11 @@ export function AppSidebar() {
           paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom, 0px))",
         }}
       >
-        <DesktopUpdateControl />
+        {mayHaveDesktopUpdates() ? (
+          <Suspense fallback={null}>
+            <DesktopUpdateControl />
+          </Suspense>
+        ) : null}
         <div className="flex items-center gap-1.5">
           <ProfileMenu />
           <SettingsButton />

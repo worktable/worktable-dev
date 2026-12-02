@@ -44,7 +44,7 @@
     },
     "apps/desktop": {
       "name": "@worktable/desktop",
-      "version": "0.1.52",
+      "version": "0.1.53",
       "devDependencies": {
         "@playwright/test": "1.61.1",
         "@tauri-apps/cli": "2.12.4",
@@ -197,6 +197,7 @@
       "devDependencies": {
         "@eslint/js": "^9.39.5",
         "eslint": "^9.39.4",
+        "fast-check": "4.10.2",
         "typescript": "5.9.3",
         "typescript-eslint": "^8.72.2",
       },

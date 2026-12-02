@@ -366,7 +366,9 @@ function toTop(node: HTMLDivElement | null) {
     scroller = scroller.parentElement
   if (!node || !scroller) return
   scroller.scrollTop +=
-    node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    node.getBoundingClientRect().top -
+    scroller.getBoundingClientRect().top -
+    parseFloat(getComputedStyle(scroller).paddingTop)
 }
 
 function DetailPane({ children }: { children: ReactNode }) {

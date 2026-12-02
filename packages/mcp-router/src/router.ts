@@ -38,6 +38,8 @@ type PendingAnswer = { settled: PerWorktable<ToolResult>; cursor: PendingCursor 
 
 /** Answers kept for waits to come, after the agent gave up on the wait they were for. Most recent kept. */
 const LATE_KEPT = 8
+/** Items handed to the agent per Worktables and scope, so a late answer never hands one out twice. Most recent kept. */
+const DELIVERED_KEPT = 512
 
 /**
  * One router per agent connection. It keeps what it learns for its lifetime:
@@ -52,8 +54,10 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const cursors = new Map<number, PendingCursor>()
   /** Late pending answers no wait has taken yet, oldest first, by the Worktables and scope they were for. */
   const late: Array<{ key: string; settled: PerWorktable<ToolResult> }> = []
-  /** Waits in progress, by the Worktables and scope they're for: each takes a late answer it hasn't seen. */
-  const waiting = new Map<string, Set<(settled: PerWorktable<ToolResult>) => boolean>>()
+  /** Waits in progress, by the Worktables and scope they're for: each takes one late answer it hasn't seen. */
+  const waiting = new Map<string, Set<(settled: PerWorktable<ToolResult>) => "taken" | "seen" | "busy">>()
+  /** Items handed to the agent by waits, by the Worktables and scope they were for, as `handle itemId`. */
+  const delivered = new Map<string, Set<string>>()
   // Starting from the clock keeps a restarted router from taking a revision
   // its predecessor handed out for one of its own.
   let lastRevision = Date.now()
@@ -278,16 +282,48 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     return { settled, cursor }
   }
 
+  function noteDelivered(key: string, settled: PerWorktable<ToolResult>): void {
+    let ids = delivered.get(key)
+    if (!ids) delivered.set(key, (ids = new Set()))
+    for (const { worktable, result } of settled)
+      for (const id of itemIds(result)) {
+        ids.delete(`${worktable.handle} ${id}`)
+        ids.add(`${worktable.handle} ${id}`)
+      }
+    while (ids.size > DELIVERED_KEPT) ids.delete(ids.values().next().value!)
+  }
+
+  /** Answers without the items waits for the same have already handed the agent. */
+  function undelivered(key: string, settled: PerWorktable<ToolResult>): PerWorktable<ToolResult> {
+    const ids = delivered.get(key)
+    if (!ids?.size) return settled
+    return settled.map(({ worktable, result }) => {
+      const items = result.structuredContent?.["items"]
+      if (result.isError || !Array.isArray(items)) return { worktable, result }
+      const left = items.filter((item) => !ids.has(`${worktable.handle} ${itemId(item)}`))
+      if (left.length === items.length) return { worktable, result }
+      const count = result.structuredContent!["count"]
+      const structuredContent = {
+        ...result.structuredContent,
+        items: left,
+        count: typeof count === "number" ? count - (items.length - left.length) : count,
+      }
+      return { worktable, result: { ...result, structuredContent } }
+    })
+  }
+
   /**
    * What a wait found after the agent gave up on it: the Worktable marked it
    * shown when it answered, so this may be the only copy. It goes to a wait
    * for the same Worktables and scope, one in progress or else the next one.
    */
-  function keepLate(key: string, settled: PerWorktable<ToolResult>): void {
-    const takers = [...(waiting.get(key) ?? [])]
-    if (takers.some((take) => take(settled))) return
-    // A wait in progress that has already got past it needs it no more.
-    if (takers.length > 0) return
+  function keepLate(key: string, found: PerWorktable<ToolResult>): void {
+    const settled = undelivered(key, found)
+    if (!settled.some(({ result }) => hasItems(result))) return
+    const answers = [...(waiting.get(key) ?? [])].map((take) => take(settled))
+    if (answers.includes("taken")) return
+    // Waits in progress that have all got past it need it no more.
+    if (answers.length > 0 && answers.every((answer) => answer === "seen")) return
     late.push({ key, settled })
     if (late.length > LATE_KEPT) late.shift()
   }
@@ -312,10 +348,11 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     const handedOver = new Promise<PerWorktable<ToolResult>>((resolve) => (handOver = resolve))
     const take = (settled: PerWorktable<ToolResult>) => {
       const fresh = newer(settled)
-      if (handed || !fresh.some(({ result }) => hasItems(result))) return false
+      if (!fresh.some(({ result }) => hasItems(result))) return "seen" as const
+      if (handed) return "busy" as const
       handed = fresh
       handOver(fresh)
-      return true
+      return "taken" as const
     }
     let takers = waiting.get(key)
     if (!takers) waiting.set(key, (takers = new Set()))
@@ -370,12 +407,13 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       while (!answered) {
         const index = late.findIndex((kept) => kept.key === key)
         if (index < 0) break
-        const kept = newer(late.splice(index, 1)[0]!.settled)
+        const kept = newer(undelivered(key, late.splice(index, 1)[0]!.settled))
         if (kept.some(({ result }) => hasItems(result))) answered = { settled: kept, cursor }
       }
       answered ??= await heldWait(key, handles, args, cursor, newer, dir, signal)
     }
     const { settled } = answered
+    if (args["wait"] === true) noteDelivered(`${handles.join(" ")} ${stable(rest)}`, settled)
     const order = new Map(handles.map((handle, index) => [handle, index]))
     settled.sort((a, b) => order.get(a.worktable.handle)! - order.get(b.worktable.handle)!)
     const revision = lastRevision + 1
@@ -479,4 +517,14 @@ function stable(value: unknown): string {
       .map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`)
       .join(",")}}`
   return JSON.stringify(value) ?? "null"
+}
+
+function itemId(item: unknown): string | undefined {
+  const id = (item as { itemId?: unknown } | null)?.itemId
+  return typeof id === "string" ? id : undefined
+}
+
+function itemIds(result: ToolResult): string[] {
+  const items = result.structuredContent?.["items"]
+  return Array.isArray(items) ? items.flatMap((item) => itemId(item) ?? []) : []
 }

@@ -299,6 +299,53 @@ describe("a router across three Worktables", () => {
     expect(items(await call("worktable_pending", { wait: true }))).toEqual([])
   })
 
+  it("hands each late answer to one wait, and each item out once", async () => {
+    // One Worktable whose answers the test gives, in the order the router asks.
+    const asked: Array<(result: ToolResult) => void> = []
+    const router = createRouter({
+      directory: async () => ({ worktables: [entry(ACME, "Acme", true)] }),
+      call: () => new Promise((answer) => asked.push(answer)),
+      locate: async () => ({ here: [] }),
+    })
+    const nextAsk = async () => {
+      while (asked.length === 0) await Bun.sleep(1)
+      return asked.shift()!
+    }
+    const answer = (revision: number, ...itemIds: string[]) =>
+      ok({ revision, count: itemIds.length, items: itemIds.map((itemId) => ({ itemId, at: `2026-12-02T10:00:00Z` })) })
+    const items = (result: ToolResult) =>
+      ((data(result)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
+    const wait = (signal = new AbortController().signal) => router.callTool("worktable_pending", { wait: true }, signal)
+    /** A wait without since, past its first read and held, that the agent then gives up on. */
+    async function givenUp() {
+      const gaveUp = new AbortController()
+      const waiting = wait(gaveUp.signal)
+      ;(await nextAsk())(answer(0))
+      const held = await nextAsk()
+      gaveUp.abort(new Error("cancelled"))
+      await expect(waiting).rejects.toThrow("cancelled")
+      return held
+    }
+
+    const first = await givenUp()
+    const second = await givenUp()
+    const third = wait()
+    ;(await nextAsk())(answer(0))
+    const thirdHeld = await nextAsk()
+    // Both late answers land at once: the wait in progress takes one, the next wait the other.
+    first(answer(1, "item-1"))
+    second(answer(2, "item-2"))
+    expect(items(await third)).toEqual(["item-1"])
+    // The third wait's own round saw item-1 too, and doesn't hand it out again.
+    thirdHeld(answer(1, "item-1"))
+    await Bun.sleep(5)
+    expect(items(await wait())).toEqual(["item-2"])
+    const last = wait()
+    ;(await nextAsk())(answer(2))
+    ;(await nextAsk())(answer(2))
+    expect(items(await last)).toEqual([])
+  })
+
   it("asks which Worktable when two returned the same result id", async () => {
     const { call } = setup()
     await call("search", { query: "plan" })

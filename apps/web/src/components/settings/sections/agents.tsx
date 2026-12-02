@@ -129,10 +129,8 @@ export function AgentsSection() {
   const [opened, setOpened] = useState(false)
   const viewer = browserTeamMemberId()
 
-  const adding = selected === ADD
-  const hidden = adding
-    ? new Set(pending.map((item) => item.connectionId))
-    : undefined
+  // Pending agents exist only while Add Agent is open; leaving it clears them.
+  const hidden = new Set(pending.map((item) => item.connectionId))
   const entries = agentEntries(agents.data, viewer, hidden)
   // Beside the list, the first agent stands in until one is picked, and Add
   // Agent when there are none. On a phone only what was opened shows.
@@ -233,10 +231,16 @@ export function AgentsSection() {
   }
 
   const select = (key: string) => {
+    if (key !== ADD) setPending([])
     setSelected(key)
     setOpened(true)
   }
-  const back = isMobile ? () => setOpened(false) : undefined
+  const back = isMobile
+    ? () => {
+        setPending([])
+        setOpened(false)
+      }
+    : undefined
   const unavailable = (agents.data?.unavailableAuthKinds?.length ?? 0) > 0
   const list = (
     <AgentList

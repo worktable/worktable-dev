@@ -10,7 +10,6 @@
     "./mcp": "./src/mcp/index.ts",
     "./mcp-in-process": "./src/mcp/in-process.ts",
     "./runtime": "./src/runtime.ts",
-    "./local": "./src/local.ts",
     "./preview": "./src/document-preview-browser.ts"
   },
   "scripts": {

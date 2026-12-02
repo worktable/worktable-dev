@@ -119,8 +119,7 @@ let drawingPreviewMetafile: Bun.BuildMetafile | undefined
 async function buildExecutable(
   target: ReleaseTarget,
   outfile: string,
-  // The CLI's own entry starts the routing bridge without loading the rest.
-  entrypoint = join(root, "apps", "cli", "bin", "worktable.ts"),
+  entrypoint = join(root, "apps", "cli", "src", "index.ts"),
   label = target.artifact
 ): Promise<void> {
   const compileStarted = performance.now()

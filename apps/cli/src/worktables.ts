@@ -1,4 +1,4 @@
-import { configuredMcpSurface, getAppDir } from "@worktable/server/local"
+import { configuredMcpSurface, getAppDir } from "@worktable/server/runtime"
 import { existsSync } from "node:fs"
 import { hostname } from "node:os"
 import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"

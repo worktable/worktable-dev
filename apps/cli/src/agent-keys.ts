@@ -1,4 +1,4 @@
-import { getAppDir } from "@worktable/server/local"
+import { getAppDir } from "@worktable/server/runtime"
 import { isWorktableHandle } from "@worktable/mcp-router"
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"

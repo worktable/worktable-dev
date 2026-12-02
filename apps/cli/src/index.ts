@@ -5,6 +5,7 @@ import {
   linkSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -67,8 +68,7 @@ import {
   type ServiceStatus,
   uninstallService,
 } from "./service.ts"
-import { runRoutingBridge, startsRoutingBridge } from "./bridge-start.ts"
-import { inspectWorkspaceRuntime, localWorkspaceIdForPath, samePath } from "./local-worktable.ts"
+import type { ThisComputer } from "./router-bridge.ts"
 import { startServiceLogRotation } from "./service-logs.ts"
 import {
   appArmorProfileName,
@@ -210,6 +210,8 @@ import {
   defaultWorktable,
   printWorktablesStatus,
   removeWorktable,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
 } from "./worktables.ts"
 
 export const SETUP_INTERACTIVE_TERMINAL_REQUIRED_MESSAGE =
@@ -430,6 +432,20 @@ function rememberConfiguredLocalWorkspace(
 }
 
 /**
+ * The portable id of a Worktable folder: its manifest's, or the registry's
+ * when the folder cannot be read. Leases are published per id.
+ */
+function localWorkspaceIdForPath(workspacePath: string): string | null {
+  const classification = classifyWorkspaceTarget(workspacePath)
+  if (classification.outcome === "valid") return classification.manifest.id
+  try {
+    return findLocalWorkspaceByPath(workspacePath)?.workspaceId ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Whether two folders are the same Worktable: the same path, or the same
  * manifest id when both have one (a path reached through a symlink, say).
  */
@@ -437,6 +453,17 @@ function sameLocalWorktable(left: string, right: string): boolean {
   if (resolve(left) === resolve(right)) return true
   const leftId = localWorkspaceIdForPath(left)
   return leftId !== null && leftId === localWorkspaceIdForPath(right)
+}
+
+/** Inspect the host serving one Worktable folder, if one published a lease. */
+async function inspectWorkspaceRuntime(
+  workspacePath: string,
+  timeoutMs?: number
+): Promise<LocalRuntimeInspection | null> {
+  const workspaceId = localWorkspaceIdForPath(workspacePath)
+  return workspaceId
+    ? inspectLocalRuntimeDetailed(workspaceId, timeoutMs)
+    : null
 }
 
 /**
@@ -751,6 +778,17 @@ async function agentInvite(opts: { client?: string }): Promise<void> {
   console.log()
 }
 
+function samePath(left: string, right: string): boolean {
+  const canonical = (path: string) => {
+    try {
+      return realpathSync(path)
+    } catch {
+      return resolve(path)
+    }
+  }
+  return canonical(left) === canonical(right)
+}
+
 /**
  * Where a stdio MCP session should forward, if anywhere: the running local
  * server for this same workspace, proven by its runtime lease and local proof
@@ -839,6 +877,43 @@ async function runStdioMcp(): Promise<void> {
   })
   await server.connect(new StdioServerTransport())
   console.error("[Worktable MCP] server started on stdio")
+}
+
+/**
+ * `worktable mcp --client <program>`: the routing bridge on stdio, for Codex
+ * and Claude Code with agent previews on. With previews off it still starts,
+ * and every call says to turn them on, which a program shows its agent where
+ * a server that failed to start would show only that it failed.
+ */
+async function runRoutingBridge(client: string | undefined): Promise<void> {
+  if (!client || !(ROUTED_PROGRAMS as readonly string[]).includes(client)) {
+    throw new UsageError(`Use --client with ${ROUTED_PROGRAMS.join(" or ")}.`)
+  }
+  const { runRouterBridge } = await import("./router-bridge.ts")
+  let here: Promise<ThisComputer> | undefined
+  // Settled once per connection to it: the running server when one serves
+  // this workspace, else in this process. A refused connection asks again.
+  const thisComputer = async (): Promise<ThisComputer> => {
+    const config = readConfig()
+    const runtime = await inspectWorkspaceRuntime(config.workspace, 500).catch(() => null)
+    if (runtime?.endpointVerified && samePath(runtime.workspacePath, config.workspace)) {
+      return { endpoint: `${localHttpOrigin(runtime.host, runtime.port)}/mcp` }
+    }
+    here ??= (async () => {
+      applyRuntimeConfig(config)
+      const { inProcessAgentFetch } = await import("@worktable/server/mcp-in-process")
+      return { endpoint: config.mcp.endpoint, fetch: inProcessAgentFetch() }
+    })()
+    return here
+  }
+  await runRouterBridge({
+    program: client as RoutedProgram,
+    version: VERSION,
+    previewsOn: agentPreviewsOn(),
+    thisComputer,
+  })
+  // An in-process Worktable keeps timers of its own; the program is gone.
+  process.exit(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -6101,7 +6176,7 @@ function parseLinesOption(value: string): number {
 export function preprocessArgv(argv: string[]): string[] {
   if (argv.length === 1 && argv[0] === "--mcp") return ["mcp", "stdio"]
   // `mcp` defaults to status, so its one option form names the bridge.
-  if (startsRoutingBridge(argv)) {
+  if (argv[0] === "mcp" && (argv[1] === "--client" || argv[1]?.startsWith("--client="))) {
     return ["mcp", "serve", ...argv.slice(1)]
   }
   const globalPassthrough = new Set(["--help", "-h", "--version", "-V"])

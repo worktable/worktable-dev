@@ -1,4 +1,4 @@
-import { getAppDir } from "@worktable/server/local"
+import { getAppDir } from "@worktable/server/runtime"
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { withFileLock } from "./file-lock.ts"

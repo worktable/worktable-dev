@@ -121,8 +121,9 @@ export interface FoldPlan {
   folded: FoldedWorktable[]
   /** Entries left as they are, and why, when the person would want to know. */
   left: Array<{ entry: string; reason: string }>
-  /** The bridge entry is already exactly this and nothing else folds. */
-  unchanged: boolean
+  /** Every Worktable entry the program has, and the bridge entry among them. */
+  names: string[]
+  bridge?: string
 }
 
 function hostOf(url: string): string {
@@ -180,16 +181,24 @@ export async function planFold(
     })
   )
   const folded = looked.filter((worktable): worktable is FoldedWorktable => worktable !== null)
-  const bridge = entries.find((entry) => isBridgeEntry(entry, program))
-  const freed = new Set([...folded.map((worktable) => worktable.entry), ...(bridge ? [bridge.name] : [])])
-  const taken = new Set(entries.map((entry) => entry.name).filter((name) => !freed.has(name)))
-  // `worktable` unless an entry that stays has it; then the name this computer's entry had.
-  const own = folded.find((worktable) => worktable.kind === "this-computer")?.entry
-  let entry = bridge?.name ?? [DEFAULT_ENTRY, own].find((name): name is string => !!name && !taken.has(name))
+  const bridge = entries.find((entry) => isBridgeEntry(entry, program))?.name
+  const plan: FoldPlan = { program, entry: DEFAULT_ENTRY, target, folded, left, names: entries.map((entry) => entry.name), ...(bridge ? { bridge } : {}) }
+  settleBridgeEntry(plan)
+  return plan
+}
+
+/**
+ * Name the bridge entry from what folds: `worktable` unless an entry that
+ * stays has it, then the name this computer's entry had. Run it again when
+ * fewer entries fold, so an entry left as it is keeps its name.
+ */
+export function settleBridgeEntry(plan: FoldPlan): void {
+  const freed = new Set([...plan.folded.map((worktable) => worktable.entry), ...(plan.bridge ? [plan.bridge] : [])])
+  const taken = new Set(plan.names.filter((name) => !freed.has(name)))
+  const own = plan.folded.find((worktable) => worktable.kind === "this-computer")?.entry
+  let entry = plan.bridge ?? [DEFAULT_ENTRY, own].find((name): name is string => !!name && !taken.has(name))
   for (let n = 2; !entry; n++) if (!taken.has(`${DEFAULT_ENTRY}-${n}`)) entry = `${DEFAULT_ENTRY}-${n}`
-  const unchanged =
-    folded.length === 0 && bridge !== undefined && bridge.name === entry && hasStdioEntry(program, entry, target)
-  return { program, entry, target, folded, left, unchanged }
+  plan.entry = entry
 }
 
 /**

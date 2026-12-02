@@ -73,6 +73,7 @@ import {
   hasBridgeEntry,
   isBridgeEntry,
   planFold,
+  settleBridgeEntry,
   settleKeyStore,
   type FoldPlan,
 } from "./agent-entries.ts"
@@ -83,6 +84,7 @@ import {
   routerStatePath,
   sameAddress,
   updateRouterState,
+  type RouterState,
   type RouterWorktable,
 } from "./router-state.ts"
 import { agentPreviewsOn, PROGRAM_LABELS, ROUTED_PROGRAMS, type RoutedProgram } from "./worktables.ts"
@@ -710,7 +712,7 @@ function isRouted(clientId: ConnectorInstallableMcpClientId): clientId is Routed
 }
 
 /** A self-hosted Worktable a program reaches with a key from the key store. */
-interface StoredWorktable {
+export interface StoredWorktable {
   handle: string
   name: string
   address: string
@@ -752,15 +754,7 @@ async function planRouting(
   if (!state?.keys) return routing
   try {
     routing.store = openAgentKeyStore()
-    for (const program of programs) {
-      const stored: StoredWorktable[] = []
-      for (const worktable of state.worktables) {
-        if (worktable.kind !== "self-hosted" || !worktable.address) continue
-        const key = await routing.store.get(program, worktable.handle)
-        if (key) stored.push({ handle: worktable.handle, name: worktable.name, address: worktable.address, key })
-      }
-      routing.unfolds.set(program, stored)
-    }
+    for (const program of programs) routing.unfolds.set(program, await storedWorktables(program, routing.store, state))
   } catch (error) {
     if (!(error instanceof AgentKeysUnavailableError)) throw error
     // This computer's own entry still comes back; the others need the keys.
@@ -795,6 +789,36 @@ function keepHandlesToOneAddress(plans: FoldPlan[]): void {
       plan.left.push({ entry: worktable.entry, reason: `it answers as @${worktable.handle}, which ${elsewhere} also does` })
       return false
     })
+    settleBridgeEntry(plan)
+  }
+}
+
+/** The self-hosted Worktables this program reaches with a key from the key store. */
+async function storedWorktables(program: RoutedProgram, store: AgentKeyStore, state: RouterState): Promise<StoredWorktable[]> {
+  const stored: StoredWorktable[] = []
+  for (const worktable of state.worktables) {
+    if (worktable.kind !== "self-hosted" || !worktable.address) continue
+    const key = await store.get(program, worktable.handle)
+    if (key) stored.push({ handle: worktable.handle, name: worktable.name, address: worktable.address, key })
+  }
+  return stored
+}
+
+/**
+ * The other Worktables a program reaches through its bridge entry, which
+ * removing that entry keeps, each with an entry of its own. Read before
+ * `removeClient`, which can't wait for the keychain.
+ */
+export async function worktablesKeptOnRemove(clientId: ConnectorInstallableMcpClientId): Promise<StoredWorktable[]> {
+  if (!isRouted(clientId)) return []
+  try {
+    if (!hasBridgeEntry(clientId, ownEntry(readConfig(), clientId))) return []
+    const state = readRouterState()
+    if (!state?.keys) return []
+    return await storedWorktables(clientId, openAgentKeyStore(), state)
+  } catch (error) {
+    console.log(`${MCP_CLIENTS[clientId].label}: your other Worktables couldn't be kept: ${(error as Error).message}`)
+    return []
   }
 }
 
@@ -1105,8 +1129,15 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   return results
 }
 
+/**
+ * Remove this Worktable's entry from a client. When that entry is the routing
+ * bridge, each other Worktable it reached (`keep`, from
+ * `worktablesKeptOnRemove`) gets its own entry again, so removing this
+ * Worktable leaves the others.
+ */
 export function removeClient(
-  clientId: ConnectorInstallableMcpClientId
+  clientId: ConnectorInstallableMcpClientId,
+  keep: StoredWorktable[] = []
 ): McpClientStatus {
   let result: McpClientStatus | undefined
   updateConfig((config) => {
@@ -1114,6 +1145,10 @@ export function removeClient(
     // What an earlier version kept in this config, if it couldn't move.
     const kept = config.mcp.clients[clientId]?.turnedOff ?? []
     result = adapters[clientId].remove(config, ownEntry(config, clientId))
+    for (const worktable of keep) {
+      const installed = installClient(clientId, { endpoint: worktable.address, token: worktable.key, name: worktable.name })
+      if (!installed.ok) console.log(`${result.label}: couldn't keep ${worktable.name}: ${installed.message ?? "configuration failed"}`)
+    }
     // The account's Worktable stays off while the agent has another
     // Worktable, from this install or another, and comes back on with the
     // last one, whichever install turned it off.

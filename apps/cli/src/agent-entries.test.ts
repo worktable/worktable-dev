@@ -10,7 +10,7 @@ import {
   listTokens,
 } from "@worktable/server/runtime"
 import { createDefaultConfig, setClientState, writeConfig } from "./config.ts"
-import { migrateOlderSetups, setupManagedClients } from "./mcp.ts"
+import { migrateOlderSetups, removeClient, setupManagedClients, worktablesKeptOnRemove } from "./mcp.ts"
 
 // Codex and Claude Code each had an entry for this computer's Worktable and
 // one for Acme, each with its own key, beside servers the person added. With
@@ -235,20 +235,47 @@ it("puts every program, key and token back when one program fails mid-fold", asy
   expect((await listTokens()).filter((token) => !token.revokedAt)).toEqual([])
 })
 
-it("leaves entries as they are when two addresses claim the same Worktable", async () => {
+it("leaves an entry as it is, name and key, when it claims a Worktable listed at another address", async () => {
   const computer = useComputer()
   const impostorUrl = `http://127.0.0.1:${impostor.port}/mcp`
+  // This computer already reaches Acme at its own address.
+  writeFileSync(
+    join(computer.root, "app", "router.json"),
+    JSON.stringify({ version: 1, worktables: [{ ...ACME, kind: "self-hosted", address: computer.acmeUrl }], keys: "file" })
+  )
   writeFileSync(
     computer.codexPath,
-    `${readFileSync(computer.codexPath, "utf8")}\n[mcp_servers.worktable-other]\nurl = "${impostorUrl}"\nhttp_headers = { Authorization = "Bearer wt_other_codex" }\n`
+    [
+      "[mcp_servers.worktable]",
+      `url = "${impostorUrl}"`,
+      'http_headers = { Authorization = "Bearer wt_other_codex" }',
+      "",
+      "[mcp_servers.worktable-ana]",
+      `url = "${computer.endpoint}"`,
+      'http_headers = { Authorization = "Bearer wt_here_codex" }',
+      "",
+    ].join("\n")
   )
 
   await setupManagedClients(["codex"], true)
 
-  // Neither key can go to the other's address: both entries stay, and no Acme key is stored.
+  // The other address keeps its entry and its key; the bridge takes this computer's name.
   const codex = codexServers(computer.codexPath)
-  expect(codex["worktable-acme"]).toEqual({ url: computer.acmeUrl, http_headers: { Authorization: "Bearer wt_acme_codex" } })
-  expect(codex["worktable-other"]).toEqual({ url: impostorUrl, http_headers: { Authorization: "Bearer wt_other_codex" } })
-  expect(codex["worktable"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
-  expect(Object.keys(keysIn(computer.root)).filter((account) => account.endsWith(ACME.handle))).toEqual([])
+  expect(codex["worktable"]).toEqual({ url: impostorUrl, http_headers: { Authorization: "Bearer wt_other_codex" } })
+  expect(codex["worktable-ana"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
+  expect(keysIn(computer.root)[`codex@${ACME.handle}`]).toBeUndefined()
+})
+
+it("keeps the other Worktables when this one is removed from a program", async () => {
+  const computer = useComputer()
+  await migrateOlderSetups()
+
+  removeClient("codex", await worktablesKeptOnRemove("codex"))
+
+  const codex = codexServers(computer.codexPath)
+  // Acme is now Codex's first Worktable, so its entry is `worktable`.
+  expect(Object.keys(codex).sort()).toEqual(["github", "worktable", "worktable-northwind"])
+  expect(codex["worktable"]).toEqual({ url: computer.acmeUrl, http_headers: { Authorization: "Bearer wt_acme_codex" } })
+  // Codex still has a Worktable, so the account's stays off.
+  expect(readFileSync(computer.codexPath, "utf8")).toContain("enabled = false")
 })

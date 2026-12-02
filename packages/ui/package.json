@@ -56,8 +56,8 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@tailwindcss/vite": "^4.3.5",
-    "@turbo/gen": "^2.11.11",
-    "@types/node": "^25.9.9",
+    "@turbo/gen": "^2.11.13",
+    "@types/node": "^25.9.10",
     "@types/react": "^19.2.10",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.2",
@@ -67,7 +67,7 @@
     "shadcn": "4.23.0",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.2"
+    "typescript-eslint": "^8.74.0"
   },
   "exports": {
     "./globals.css": "./src/styles/globals.css",

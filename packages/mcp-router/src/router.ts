@@ -287,7 +287,17 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       if (!result.isError && result.structuredContent?.["delivery"]) return last
     }
     // Nothing waiting anywhere. A claim that asked to wait waits on the first
-    // Worktable that's up, the Default if it is.
+    // Worktable that's up, the Default if it is, and only there:
+    // - Waiting claims on several Worktables can each hand out a lease. A wait
+    //   given up when another answers may still claim on its server after the
+    //   router stopped listening, leaving a lease nobody holds: its message
+    //   is stuck until the lease runs out, and the try counts.
+    // - The only wait that wakes without claiming is worktable_pending, and
+    //   it marks what it answers as shown, which would hide it from the
+    //   agent's own pending reads.
+    // - Agents that wait for messages wait with worktable_pending, which does
+    //   listen on every Worktable. A claim is a check when asked, and the
+    //   next claim's first pass finds what arrived elsewhere meanwhile.
     if (args["waitSeconds"] !== 0 && handles.length > 1) {
       const first = handles.find((handle) => reachable(handle) !== false)
       if (first) {

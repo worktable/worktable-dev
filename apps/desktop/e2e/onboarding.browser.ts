@@ -1,5 +1,17 @@
 import { expect, test, type Page } from "@playwright/test"
 
+// The shell is served under Desktop's packaged content security policy; a
+// refused script or style would leave a screen broken in the app.
+test.afterEach(async ({ page }) => {
+  expect(
+    await page.evaluate(
+      () =>
+        (window as typeof window & { __cspViolations: string[] })
+          .__cspViolations
+    )
+  ).toEqual([])
+})
+
 interface BootstrapStatus {
   state: string
   provider?: string | null
@@ -45,6 +57,11 @@ async function installTauriBoundary(
   await page.addInitScript(
     ({ status, updaterStatus }) => {
       const calls: Array<{ command: string; args: unknown }> = []
+      const cspViolations: string[] = []
+      document.addEventListener("securitypolicyviolation", (event) => {
+        cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`)
+      })
+      const shellStateListeners: Array<() => void> = []
       let current = status
       let currentUpdater = {
         ...updaterStatus,
@@ -53,7 +70,20 @@ async function installTauriBoundary(
       }
       Object.assign(window, {
         __desktopCalls: calls,
+        __cspViolations: cspViolations,
+        // Stands in for native: replaces the bootstrap status and announces it.
+        __pushBootstrapStatus: (next: typeof status) => {
+          current = next
+          for (const listener of shellStateListeners) listener()
+        },
         __TAURI__: {
+          event: {
+            listen: async (event: string, handler: () => void) => {
+              if (event === "desktop://shell-state")
+                shellStateListeners.push(handler)
+              return () => {}
+            },
+          },
           core: {
             invoke: async (command: string, args: unknown) => {
               calls.push({ command, args })
@@ -268,7 +298,7 @@ test("can cancel an active native Cloud connection without leaving the trusted s
   await expect(page.getByText("Cloud sign-in was cancelled.")).toBeVisible()
 })
 
-test("removes a saved Cloud profile directly from the Cloud selection", async ({
+test("removes a saved Cloud profile only after confirming in the app", async ({
   page,
 }) => {
   await installTauriBoundary(page, {
@@ -279,26 +309,76 @@ test("removes a saved Cloud profile directly from the Cloud selection", async ({
     canRemoveConnection: true,
     savedConnections: [],
   })
-  page.on("dialog", (dialog) => dialog.accept())
+  // A native confirm would block the shell; it must never be used.
+  page.on("dialog", (dialog) => {
+    throw new Error(`Unexpected native dialog: ${dialog.message()}`)
+  })
   await page.goto("/")
 
-  const remove = page.getByRole("button", {
-    name: "Remove connection",
-  })
-  await expect(remove).toBeVisible()
+  const remove = page.getByRole("button", { name: "Remove connection" })
   await remove.click()
+  const confirm = page.getByRole("dialog")
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole("button", { name: "Cancel" }).click()
+  await expect(confirm).toBeHidden()
+
+  await remove.click()
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click()
 
   await expect
     .poll(async () =>
-      (await desktopCalls(page)).some(
+      (await desktopCalls(page)).filter(
         ({ command }) => command === "desktop_remove_connection"
       )
     )
-    .toBe(true)
-  expect(await desktopCalls(page)).toContainEqual({
-    command: "desktop_remove_connection",
-    args: { profileId: "cloud:user_owner" },
+    .toEqual([
+      {
+        command: "desktop_remove_connection",
+        args: { profileId: "cloud:user_owner" },
+      },
+    ])
+})
+
+test("follows native status as it is pushed, without polling", async ({
+  page,
+}) => {
+  await page.clock.install()
+  await installTauriBoundary(page, {
+    state: "startingHost",
+    provider: "local",
+    message: "Starting Worktable…",
   })
+  await page.goto("/")
+  await expect(page.getByText("Starting Worktable…")).toBeVisible()
+
+  const statusReads = async () =>
+    (await desktopCalls(page)).filter(
+      ({ command }) => command === "desktop_bootstrap_state"
+    ).length
+  const readsWhileIdle = await statusReads()
+  await page.clock.runFor(10_000)
+  expect(await statusReads()).toBe(readsWhileIdle)
+
+  await page.evaluate(() =>
+    (
+      window as typeof window & {
+        __pushBootstrapStatus: (status: unknown) => void
+      }
+    ).__pushBootstrapStatus({
+      state: "error",
+      provider: "local",
+      message: "The local Worktable service stopped unexpectedly.",
+      errorCode: "HOST_START_FAILED",
+      canRetry: true,
+    })
+  )
+  await expect(
+    page.getByRole("heading", { name: "Could not open Worktable" })
+  ).toBeVisible()
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
 })
 
 test("routes the public production Cloud origin away from self-hosted setup", async ({

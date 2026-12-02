@@ -1,16 +1,13 @@
 import { extname, join, normalize } from "node:path"
-import { SHARED_SHELL_STYLESHEETS } from "./shell-stylesheets"
 
-const uiRoot = join(import.meta.dir, "../ui")
-const repositoryRoot = join(import.meta.dir, "../../..")
+// Serves the built shell (`bun run build:shell`) under the packaged content
+// security policy, so browser tests exercise what Desktop ships.
+const shellRoot = join(import.meta.dir, "../dist/shell")
 const port = Number(process.env["WORKTABLE_DESKTOP_UI_PORT"] ?? "15321")
-const useFontshare = process.argv.includes("--fontshare")
 const config = await Bun.file(
-  join(uiRoot, "../src-tauri/tauri.conf.json")
+  join(import.meta.dir, "../src-tauri/tauri.conf.json")
 ).json()
-const contentSecurityPolicy = useFontshare
-  ? config.app.security.devCsp
-  : config.app.security.csp
+const contentSecurityPolicy: string = config.app.security.csp
 const contentTypes: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -19,6 +16,9 @@ const contentTypes: Record<string, string> = {
   ".woff2": "font/woff2",
 }
 
+if (!(await Bun.file(join(shellRoot, "index.html")).exists()))
+  throw new Error("Build the shell first: bun run build:shell")
+
 Bun.serve({
   hostname: "127.0.0.1",
   port,
@@ -26,31 +26,12 @@ Bun.serve({
     const url = new URL(request.url)
     const relative = normalize(
       decodeURIComponent(
-        url.pathname === "/"
-          ? "index.html"
-          : url.pathname === "/favicon.ico"
-            ? "worktable-icon.svg"
-            : url.pathname.slice(1)
+        url.pathname === "/" ? "index.html" : url.pathname.slice(1)
       )
     )
-    if (relative.startsWith(".."))
+    if (relative.startsWith("..") || relative.startsWith("/"))
       return new Response("Not found", { status: 404 })
-    // Development obtains the font directly from its publisher. Packaged assets
-    // continue to use the local stylesheet and offline font file.
-    if (useFontshare && relative === "fonts/general-sans.css") {
-      return new Response(
-        '@import url("https://api.fontshare.com/v2/css?f[]=general-sans@1&display=swap");\n',
-        { headers: { "Content-Type": contentTypes[".css"]! } }
-      )
-    }
-    const shared = (SHARED_SHELL_STYLESHEETS as readonly string[]).includes(
-      relative
-    )
-    const file = Bun.file(
-      shared
-        ? join(repositoryRoot, "packages/ui/src/styles", relative)
-        : join(uiRoot, relative)
-    )
+    const file = Bun.file(join(shellRoot, relative))
     if (!(await file.exists()))
       return new Response("Not found", { status: 404 })
     return new Response(file, {
@@ -63,4 +44,4 @@ Bun.serve({
   },
 })
 
-console.log(`Desktop UI test server listening on http://127.0.0.1:${port}`)
+console.log(`Desktop shell test server listening on http://127.0.0.1:${port}`)

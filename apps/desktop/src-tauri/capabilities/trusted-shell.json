@@ -31,6 +31,8 @@
     "allow-desktop-cloud-sign-out",
     "allow-desktop-cloud-end-session",
     "allow-desktop-remove-connection",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

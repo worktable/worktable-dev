@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod cloud_auth;
 mod connections;
 mod credential_store;
@@ -8,6 +9,7 @@ mod release_channel;
 mod remote_connection;
 mod updater;
 
+use appearance::{Appearance, DesktopAppearance};
 use cloud_auth::{
     CloudAuthController, CloudAuthError, CloudUser, CloudWebViewSession, WORKTABLE_CLOUD_ORIGIN,
 };
@@ -54,7 +56,7 @@ use tauri::{
         Cookie, DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder,
         WebviewWindowBuilder,
     },
-    AppHandle, Manager, Runtime, State, Webview, WebviewUrl, WindowEvent,
+    AppHandle, Emitter, EventTarget, Manager, Runtime, State, Webview, WebviewUrl, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -70,6 +72,9 @@ use updater::{now_epoch_seconds, versioned_dmg_url, DesktopUpdaterState, Desktop
 
 const TRUSTED_WEBVIEW_LABEL: &str = "trusted-shell";
 const WORKSPACE_WEBVIEW_LABEL: &str = "workspace";
+/// Pushed to the trusted shell, without a payload, when the bootstrap or
+/// updater status changes; the shell then reads both through its commands.
+const SHELL_STATE_EVENT: &str = "desktop://shell-state";
 // A WebviewWindow uses one label for both the native window and its content
 // webview. Keeping the trusted shell as that content view avoids leaving Tao's
 // cursor-owning placeholder view underneath every workspace WKWebView.
@@ -3331,6 +3336,29 @@ fn desktop_workspace_open_external(
     Ok(())
 }
 
+/// Applies the appearance the person chose in the active Worktable (light,
+/// dark or system) to the window, and keeps it for the next launch.
+#[tauri::command]
+fn desktop_workspace_set_appearance(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, DesktopHostState>,
+    appearance: String,
+) -> Result<(), String> {
+    require_active_workspace_surface(&webview, &state)?;
+    let appearance =
+        Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
+    if !app.state::<DesktopAppearance>().record(appearance)? {
+        return Ok(());
+    }
+    if let Some(window) = app.get_window(WINDOW_LABEL) {
+        window
+            .set_theme(appearance::window_theme(Some(appearance)))
+            .map_err(|error| format!("failed to apply the Desktop appearance: {error}"))?;
+    }
+    Ok(())
+}
+
 /// The Worktable menu runs on the active local page or a Worktable Cloud
 /// page. A self-hosted page is someone else's server, so it learns nothing
 /// about this Mac's Worktables and keeps Switch Worktable.
@@ -6525,6 +6553,7 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, mut status: DesktopBootstrapStatus
     if let Ok(mut current) = app.state::<DesktopHostState>().status.lock() {
         *current = status;
     }
+    notify_shell_state(app);
     sync_workspace_menu(
         app,
         change_available,
@@ -6533,6 +6562,17 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, mut status: DesktopBootstrapStatus
     );
     if let Err(error) = complete_healthy_desktop_boot(app) {
         eprintln!("[Worktable Desktop] failed to finish the healthy boot transition: {error}");
+    }
+}
+
+/// Tells the trusted shell, and only it, that its status changed.
+fn notify_shell_state<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = app.emit_to(
+        EventTarget::webview(TRUSTED_WEBVIEW_LABEL),
+        SHELL_STATE_EVENT,
+        (),
+    ) {
+        eprintln!("[Worktable Desktop] failed to notify the start-up page: {error}");
     }
 }
 
@@ -8147,7 +8187,7 @@ fn show_workspace_full_screen<R: Runtime>(app: &AppHandle<R>, full_screen: bool)
     }
 }
 
-fn build_window(app: &mut tauri::App) -> Result<(), String> {
+fn build_window(app: &mut tauri::App, appearance: Option<Appearance>) -> Result<(), String> {
     let window_builder = WebviewWindowBuilder::new(
         app,
         TRUSTED_WEBVIEW_LABEL,
@@ -8157,6 +8197,7 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
     .title("Worktable")
     .inner_size(1280.0, 820.0)
     .min_inner_size(820.0, 600.0)
+    .theme(appearance::window_theme(appearance))
     .on_page_load(|_webview, payload| {
         let stage = match payload.event() {
             PageLoadEvent::Started => "started loading",
@@ -8758,6 +8799,7 @@ fn main() {
         )
         .manage(DesktopHostState::default())
         .manage(DesktopUpdaterState::default())
+        .manage(DesktopAppearance::default())
         .menu(build_desktop_menu)
         .on_menu_event(handle_desktop_menu_event)
         .invoke_handler(tauri::generate_handler![
@@ -8784,6 +8826,7 @@ fn main() {
             desktop_workspace_check_for_updates,
             desktop_workspace_restart_to_update,
             desktop_workspace_set_update_channel,
+            desktop_workspace_set_appearance,
             desktop_select_connection_provider,
             desktop_start_cloud_connection,
             desktop_cancel_cloud_connection,
@@ -8811,12 +8854,19 @@ fn main() {
                     app.package_info().version.to_string().as_str(),
                 )
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+            let shell_handle = app.handle().clone();
+            app.state::<DesktopUpdaterState>()
+                .on_change(move || notify_shell_state(&shell_handle));
             sync_update_menu(app.handle());
+            let appearance = app
+                .state::<DesktopAppearance>()
+                .initialize(&runtime.shell_data_root);
             *app.state::<DesktopHostState>()
                 .runtime
                 .lock()
                 .map_err(|_| "desktop runtime lock is poisoned")? = Some(runtime);
-            build_window(app).map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+            build_window(app, appearance)
+                .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             if updater_surface_active(app.handle()) {
                 show_updater_surface(app.handle())
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;

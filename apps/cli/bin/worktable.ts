@@ -1,4 +1,4 @@
 #!/usr/bin/env bun
-import { runMain } from "../src/index.ts"
+import { runCli } from "../src/main.ts"
 
-void runMain()
+void runCli()

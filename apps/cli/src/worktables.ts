@@ -1,5 +1,3 @@
-import { configuredMcpSurface, getAppDir } from "@worktable/server/runtime"
-import { existsSync } from "node:fs"
 import { hostname } from "node:os"
 import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
 import { readConfig } from "./config.ts"
@@ -10,31 +8,26 @@ import {
   type RouterState,
   type RouterWorktable,
 } from "./router-state.ts"
+import {
+  agentPreviewsOn,
+  PREVIEWS_OFF_MESSAGE,
+  PROGRAM_LABELS,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
+} from "./routed-programs.ts"
 import { style, UsageError } from "./style.ts"
 
 // The Worktables this computer's agents reach besides its own: `worktable add`,
 // `default` and `remove`, and the list in `worktable mcp status`. Behind agent
 // previews until the routing bridge that uses them ships.
 
-export const PREVIEWS_OFF_MESSAGE = "Turn on agent previews in Settings → Agents first."
-
-/** The programs the routing bridge serves, each its own member of a Worktable. */
-export const ROUTED_PROGRAMS = ["codex", "claude-code"] as const
-export type RoutedProgram = (typeof ROUTED_PROGRAMS)[number]
-
-export const PROGRAM_LABELS: Record<RoutedProgram, string> = {
-  codex: "Codex",
-  "claude-code": "Claude Code",
-}
-
-/**
- * Whether agent previews are on for this computer. Before anything was set up
- * there are no settings to read, and reading them would create the app folder.
- */
-export function agentPreviewsOn(): boolean {
-  if (process.env["WORKTABLE_MCP_PREVIEW"] === undefined && !existsSync(getAppDir())) return false
-  return configuredMcpSurface() === "preview"
-}
+export {
+  agentPreviewsOn,
+  PREVIEWS_OFF_MESSAGE,
+  PROGRAM_LABELS,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
+} from "./routed-programs.ts"
 
 function requirePreviews(): void {
   if (!agentPreviewsOn()) throw new UsageError(PREVIEWS_OFF_MESSAGE)

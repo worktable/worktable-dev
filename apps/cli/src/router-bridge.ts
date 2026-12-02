@@ -23,13 +23,9 @@ import {
   type WorktableAccess,
   type WorktableEntry,
 } from "@worktable/mcp-router"
-import { getAppDir } from "@worktable/server/runtime"
-import {
-  AGENT_PLATFORMS,
-  CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS,
-  isStrongClientMismatch,
-  platformForMcpClientName,
-} from "@worktable/types"
+import { getAppDir } from "@worktable/server/app-storage"
+import { AGENT_PLATFORMS, isStrongClientMismatch, platformForMcpClientName } from "@worktable/types/agent-platforms"
+import { CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS } from "@worktable/types/mcp-clients"
 import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -43,7 +39,7 @@ import {
 } from "./agent-keys.ts"
 import { readRouterState, routerStatePath, type RouterState, type RouterWorktable } from "./router-state.ts"
 import { createPendingTasks, UnknownTaskError } from "./pending-tasks.ts"
-import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./worktables.ts"
+import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./routed-programs.ts"
 
 // `worktable mcp --client <program>`: one stdio entry per program that reaches
 // every Worktable this computer's agents are in, through @worktable/mcp-router.
@@ -73,6 +69,8 @@ export interface RouterBridgeOptions {
   previewsOn: boolean
   /** Null when this computer has no Worktable set up. */
   thisComputer: () => Promise<ThisComputer | null>
+  /** Called once the program has its first answers, to load what calls will need. */
+  warm?: () => void
 }
 
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
@@ -94,6 +92,10 @@ const CONNECT_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 120_000
 /** Ids per locate request, the server's limit. */
 const LOCATE_BATCH = 50
+/** When a program that never lists tools has had its first answer, start loading what calls need anyway. */
+const WARM_AFTER_MS = 1_000
+/** Room for the tool list to be answered before loading starts. */
+const WARM_DELAY_MS = 200
 
 function log(line: string): void {
   process.stderr.write(`[Worktable MCP] ${line}\n`)
@@ -559,10 +561,21 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   const tasks = createPendingTasks((args, signal) => answer("worktable_pending", args, signal))
 
+  // Loading code holds this process up, answers included, so it waits until
+  // the program has listed tools, which it does right after its first answer,
+  // and until that answer is written out.
+  let warmed = false
+  function warm(): void {
+    if (warmed) return
+    warmed = true
+    setTimeout(() => process.stdout.write("", () => options.warm?.()), WARM_DELAY_MS).unref()
+  }
+
   /** The instance serving the program now: a 2026-07-28 probe can be dropped for an initialize. */
   let current: Server | undefined
   const served = serveStdio(
     ({ era }) => {
+      if (!warmed) setTimeout(warm, WARM_AFTER_MS).unref()
       const offersTasks = era === "modern" && TASK_PROGRAMS.has(program)
       const server = new Server(
         { name: "worktable", version: options.version },
@@ -577,6 +590,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       if (era === "legacy") server.oninitialized = () => noteClient(server.getClientVersion())
       server.setRequestHandler("tools/list", (_request, ctx) => {
         if (era === "modern") noteClient(envelope(ctx)?.[CLIENT_INFO_META_KEY] as { name?: unknown } | undefined)
+        warm()
         return { tools: router.listTools(trustedReadOnly(tools)) as never }
       })
       server.setRequestHandler("tools/call", async (request, ctx) => {

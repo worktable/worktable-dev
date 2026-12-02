@@ -12,7 +12,7 @@ import { cliTestEnvironment } from "./cli-test-harness.ts"
 // in the bridge's process because its app isn't running. The program speaks
 // to the bridge through the MCP SDK over stdio, as Codex does.
 
-const cliEntry = join(import.meta.dir, "index.ts")
+const cliEntry = join(import.meta.dir, "main.ts")
 const root = mkdtempSync(join(tmpdir(), "wt-router-bridge-"))
 const servers = new Map<string, Subprocess>()
 const clients: Client[] = []

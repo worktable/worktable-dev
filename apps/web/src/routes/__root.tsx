@@ -819,19 +819,23 @@ function RootLayout() {
                   minHeight: "calc(3rem + env(safe-area-inset-top, 0px))",
                 }}
               >
-                {/* Desktop sidebar toggle */}
+                {/* Desktop sidebar toggle, and search while the sidebar is
+                    closed. Grouped closer than the header's gap, so the space
+                    between the two icons matches the space before the text. */}
                 {!isMobile && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={toggle}
-                    aria-label="Toggle sidebar"
-                    className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
-                  >
-                    <PanelLeft className="size-4" />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={toggle}
+                      aria-label="Toggle sidebar"
+                      className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <PanelLeft className="size-4" />
+                    </Button>
+                    <SearchButton />
+                  </div>
                 )}
-                {!isMobile && <SearchButton />}
 
                 {/* Logo icon (mobile only) */}
                 {isMobile && (

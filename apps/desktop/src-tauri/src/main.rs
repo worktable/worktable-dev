@@ -7914,7 +7914,7 @@ fn create_workspace_webview(
         console.warn('[Worktable Desktop] skipped native chrome outside the expected origin');
       } else {
       window.addEventListener('DOMContentLoaded', () => {
-        const titlebarHeight = '48px';
+        const titlebarHeight = '__TITLEBAR_HEIGHT__';
         const trafficLightsInset = '__TRAFFIC_LIGHTS_INSET__';
         document.documentElement.dataset.worktableDesktop = '';
         const chromeStyle = document.createElement('style');
@@ -8010,7 +8010,11 @@ fn create_workspace_webview(
             "__BOUNDARY_REPORT_MS__",
             &WORKSPACE_BOUNDARY_REPORT_MS.to_string(),
         )
-        .replace("__TRAFFIC_LIGHTS_INSET__", &traffic_lights_inset_css());
+        .replace("__TRAFFIC_LIGHTS_INSET__", &traffic_lights_inset_css())
+        .replace(
+            "__TITLEBAR_HEIGHT__",
+            &format!("{DESKTOP_TITLEBAR_HEIGHT}px"),
+        );
     let workspace_builder =
         WebviewBuilder::new(WORKSPACE_WEBVIEW_LABEL, WebviewUrl::External(initial_url))
             .initialization_script(&probe_script)
@@ -8324,13 +8328,14 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-/// Height of the header the workspace draws under the traffic lights; it
-/// matches `titlebarHeight` in the injected desktop chrome.
-#[cfg(target_os = "macos")]
-const DESKTOP_TITLEBAR_HEIGHT: f64 = 48.0;
+/// Height of the header the workspace draws under the traffic lights, set
+/// on the page as `--worktable-desktop-titlebar-height`. It is a native Mac
+/// toolbar's height, which centres the buttons as far below the window's top
+/// edge as `TRAFFIC_LIGHTS_LEFT` puts them from its left, as Finder does.
+const DESKTOP_TITLEBAR_HEIGHT: f64 = 52.0;
 /// Distance from the window's left edge to the close button.
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHTS_LEFT: f64 = 12.0;
+const TRAFFIC_LIGHTS_LEFT: f64 = 19.0;
 
 /// The window, its three buttons, the row that holds them and AppKit's title
 /// bar container around that row, when the window is live and has them.

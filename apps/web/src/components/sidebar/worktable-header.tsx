@@ -201,8 +201,14 @@ export function WorktableHeader() {
         desktop
           ? // The window buttons sit at the row's left; Desktop sets the
             // inset to clear them, and to a plain margin in full screen.
-            "relative flex h-12 shrink-0 items-center gap-1 pr-2 pl-[var(--worktable-desktop-traffic-lights-inset,80px)]"
+            "relative flex shrink-0 items-center gap-1 pr-2 pl-[var(--worktable-desktop-traffic-lights-inset,80px)]"
           : "flex h-12 shrink-0 items-center gap-1 px-2"
+      }
+      // As tall as the header Desktop draws the window buttons in.
+      style={
+        desktop
+          ? { height: "var(--worktable-desktop-titlebar-height, 48px)" }
+          : undefined
       }
       {...(desktop && { "data-tauri-drag-region": "deep" })}
     >
@@ -222,9 +228,7 @@ export function WorktableHeader() {
                 if (event.pointerType === "mouse") prepare()
               }}
               onFocus={prepare}
-              // In Desktop the menu is only as wide as the name, so the rest
-              // of the title bar row still drags the window.
-              className={`flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent ${desktop ? "" : "flex-1"}`}
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors duration-180 hover:bg-sidebar-hover has-[[data-popup-open]]:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent"
             />
           }
         >

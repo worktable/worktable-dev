@@ -122,6 +122,9 @@ export function AddAgentDialog({
             onSetupsChange={(update) => setSetups(update)}
             onPendingChange={onPendingChange}
             active={open}
+            // Settings adds another agent: its access is chosen before the
+            // command, and one connected before this opened isn't this one.
+            done
             app={otherWays ? "other" : app}
             onAppChange={setApp}
           />

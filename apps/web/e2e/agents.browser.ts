@@ -766,10 +766,8 @@ test("a one-time token made for an agent survives changing apps, its first use c
     })
   })
   let used = false
-  let tokenReads = 0
   await page.route("**/api/tokens", (route) => {
     if (route.request().method() !== "GET") return route.continue()
-    tokenReads++
     return route.fulfill({
       json: {
         tokens: [

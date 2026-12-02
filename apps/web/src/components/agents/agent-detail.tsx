@@ -46,17 +46,17 @@ export interface AgentEntry {
 }
 
 /** Who may change an agent's access or remove it; off Teams, whoever manages it. */
-export function managesAccess(connection: ListedAgentConnection): boolean {
+function managesAccess(connection: ListedAgentConnection): boolean {
   return connection.canManageAccess ?? connection.canManage !== false
 }
 
 /** Whether Remove applies: a Link app's sign-in is Cloud's. */
-export function removable(connection: ListedAgentConnection | undefined) {
+function removable(connection: ListedAgentConnection | undefined) {
   return Boolean(connection && !connection.link && managesAccess(connection))
 }
 
 /** On a Team, whose agent this is. */
-export function ownerOf(
+function ownerOf(
   connection: ListedAgentConnection,
   viewer: string | null
 ): string | undefined {

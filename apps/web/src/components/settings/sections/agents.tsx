@@ -1,5 +1,5 @@
-import { fetchJSON } from "@/lib/http"
-import { useEffect, useState } from "react"
+import { fetchJSON, HttpError } from "@/lib/http"
+import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "@worktable/ui/components/sonner"
@@ -140,27 +140,30 @@ export function AgentsSection() {
     ? new Set(pending.map((item) => item.connectionId))
     : undefined
   const entries = agentEntries(agents.data, viewer, hidden)
-  const current =
-    entries.find((entry) => entry.key === selected) ?? entries[0] ?? null
+  // On a phone only the agent opened shows; beside the list, the first
+  // stands in until one is picked.
+  const chosen = entries.find((entry) => entry.key === selected) ?? null
+  const current = isMobile ? chosen : (chosen ?? entries[0] ?? null)
+  const shown = useRef<string | null>(null)
+  useEffect(() => {
+    shown.current = current?.key ?? null
+  })
 
   const disconnect = useMutation({
     mutationFn: async (connection: ListedAgentConnection) => {
       const inventory = agents.data
-      const clientId =
-        connection.authKind === "oauth" &&
-        connection.target.kind === "mcp-client"
-          ? connection.target.clientId
-          : null
-      const grok = inventory?.grokBots?.find(
-        (entry) =>
-          (connection.participant &&
-            entry.participantId === connection.participant.id) ||
-          (clientId && entry.connectionId.startsWith(`oauth:${clientId}:`))
+      const others = inventory?.connections ?? []
+      const grok = routineOf(
+        connection,
+        others,
+        inventory?.grokBots ?? [],
+        (bot) => bot.connectionId
       )
-      const candidate = inventory?.grokBotCandidates?.find(
-        (entry) =>
-          entry.participantId === connection.participant?.id ||
-          (clientId && entry.id.startsWith(`oauth:${clientId}:`))
+      const candidate = routineOf(
+        connection,
+        others,
+        inventory?.grokBotCandidates ?? [],
+        (item) => item.id
       )
       const grokId = grok?.connectionId ?? candidate?.id
       const result = await disconnectAgentConnection(connection)
@@ -184,11 +187,13 @@ export function AgentsSection() {
       return result
     },
     onSuccess: (_result, connection) => {
-      // The next agent down takes its place.
-      const at = entries.findIndex((entry) => entry.connection === connection)
-      const next = entries[at + 1] ?? entries[at - 1]
-      setSelected(next?.key ?? null)
-      setOpened(false)
+      // The next agent down takes its place, unless another is open by now.
+      if (shown.current === connection.id) {
+        const at = entries.findIndex((entry) => entry.key === connection.id)
+        const next = entries[at + 1] ?? entries[at - 1]
+        setSelected(next?.key ?? null)
+        setOpened(false)
+      }
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
       void queryClient.invalidateQueries({ queryKey: ["tokens"] })
     },
@@ -235,7 +240,14 @@ export function AgentsSection() {
     <AgentList
       entries={entries}
       loading={agents.isLoading}
-      failed={agents.isError}
+      // Agents read before stay listed if a later read fails.
+      failed={
+        agents.isError && !agents.data
+          ? agents.error instanceof HttpError && agents.error.status === 403
+            ? "Owner access required."
+            : "Couldn’t load the agents."
+          : null
+      }
       selected={isMobile ? null : (current?.key ?? null)}
       onSelect={select}
       onAdd={() => add()}
@@ -321,8 +333,10 @@ export function AgentsSection() {
         onConnected={(id) => {
           setAdding(null)
           setPending([])
-          setSelected(id)
-          setOpened(true)
+          if (id) {
+            setSelected(id)
+            setOpened(true)
+          }
           void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
         }}
         onPendingChange={setPending}
@@ -396,14 +410,7 @@ function agentEntries(
   const grokBots = inventory.grokBots ?? []
   const candidates = inventory.grokBotCandidates ?? []
   const botFor = (connection: AgentConnection) =>
-    grokBots.find(
-      (bot) =>
-        bot.participantId === connection.participant?.id ||
-        (connection.authKind === "oauth" &&
-          connection.target.kind === "mcp-client" &&
-          connection.target.clientId &&
-          bot.connectionId.startsWith(`oauth:${connection.target.clientId}:`))
-    )
+    routineOf(connection, connections, grokBots, (bot) => bot.connectionId)
   const yours = (connection: AgentConnection) =>
     viewer !== null && connection.memberId === viewer ? 0 : 1
   const entries: AgentEntry[] = [...connections]
@@ -435,6 +442,40 @@ function agentEntries(
   return entries
 }
 
+/**
+ * The Grok Bot routine an agent runs: its own participant's, else the one
+ * routine at its sign-in's address that no other agent claims.
+ */
+function routineOf<T extends { participantId: string }>(
+  connection: AgentConnection,
+  connections: AgentConnection[],
+  routines: T[],
+  idOf: (routine: T) => string
+): T | undefined {
+  const own = connection.participant
+    ? routines.find(
+        (routine) => routine.participantId === connection.participant!.id
+      )
+    : undefined
+  if (own) return own
+  const clientId =
+    connection.authKind === "oauth" && connection.target.kind === "mcp-client"
+      ? connection.target.clientId
+      : null
+  if (!clientId) return undefined
+  const claimed = new Set(
+    connections.flatMap((other) =>
+      other !== connection && other.participant ? [other.participant.id] : []
+    )
+  )
+  const matches = routines.filter(
+    (routine) =>
+      idOf(routine).startsWith(`oauth:${clientId}:`) &&
+      !claimed.has(routine.participantId)
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 /** Past this many agents the list gets a search box. */
 const SEARCH_FROM = 9
 
@@ -455,7 +496,8 @@ function AgentList({
 }: {
   entries: AgentEntry[]
   loading: boolean
-  failed: boolean
+  /** Why the agents couldn't be read, when none were. */
+  failed: string | null
   selected: string | null
   onSelect: (key: string) => void
   onAdd: () => void
@@ -487,7 +529,8 @@ function AgentList({
 
   return (
     <>
-      {entries.length >= SEARCH_FROM ? (
+      {/* While it filters, it stays, even if the list has shrunk since. */}
+      {entries.length >= SEARCH_FROM || query ? (
         <div className="border-b border-border/60 p-2.5">
           <Input
             type="search"
@@ -523,9 +566,7 @@ function AgentList({
             Loading agents…
           </p>
         ) : failed ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            Owner access required.
-          </p>
+          <p className="px-4 py-3 text-sm text-muted-foreground">{failed}</p>
         ) : entries.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">
             No agents yet.

@@ -247,6 +247,18 @@ export function AutoReplySetting({
 }) {
   const autoReply = connection.autoReply
   if (!autoReply) return null
+  const help = (
+    <HelpIcon
+      entry="agentReplies"
+      label="About Agent Replies"
+      line={agentReplyLine(connection.displayName, autoReply.kind)}
+      fallback={
+        <InfoTip label="About auto-reply">
+          <About connection={connection} />
+        </InfoTip>
+      }
+    />
+  )
   const canTurnOn =
     !elsewhere &&
     autoReply.state === "off" &&
@@ -258,24 +270,16 @@ export function AutoReplySetting({
         !plain && "rounded-xl border border-border px-3.5 py-3"
       )}
     >
-      <div className="min-w-0 flex-1">
-        <div
-          className={cn(
-            "flex items-center gap-1.5 text-sm font-medium",
-            plain && "sr-only"
-          )}
-        >
-          Auto-reply
-          <HelpIcon
-            entry="agentReplies"
-            label="About Agent Replies"
-            line={agentReplyLine(connection.displayName, autoReply.kind)}
-            fallback={
-              <InfoTip label="About auto-reply">
-                <About connection={connection} />
-              </InfoTip>
-            }
-          />
+      <div
+        className={cn(
+          "min-w-0 flex-1",
+          // A heading beside it names it; its help stays by the state.
+          plain && "flex items-center gap-1.5"
+        )}
+      >
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          <span className={plain ? "sr-only" : undefined}>Auto-reply</span>
+          {plain ? null : help}
         </div>
         <p
           className={cn(
@@ -287,6 +291,7 @@ export function AutoReplySetting({
         >
           {canTurnOn ? pasteLine(connection) : stateLine(autoReply)}
         </p>
+        {plain ? help : null}
       </div>
       {canTurnOn && <CopyPrompt />}
       {autoReply.kind === "task" && (

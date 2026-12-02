@@ -161,7 +161,20 @@ export function AgentDetail({
               item.id === connection!.id
                 ? {
                     ...item,
-                    ...(changes.name ? { displayName: changes.name } : {}),
+                    ...(changes.name
+                      ? {
+                          displayName: changes.name,
+                          // The list names a sign-in agent as in threads.
+                          ...(item.participant
+                            ? {
+                                participant: {
+                                  ...item.participant,
+                                  name: changes.name,
+                                },
+                              }
+                            : {}),
+                        }
+                      : {}),
                     ...(changes.icon !== undefined
                       ? { icon: changes.icon }
                       : {}),
@@ -206,6 +219,8 @@ export function AgentDetail({
           entry={entry}
           icon={pending?.icon !== undefined ? pending.icon : connection?.icon}
           editable={identityEditable}
+          // One change at a time: each save sends the name and icon together.
+          disabled={save.isPending}
           onChange={(icon) => save.mutate({ icon })}
         />
         <div className="min-w-0 flex-1">
@@ -213,6 +228,7 @@ export function AgentDetail({
             <AgentName
               key={`${connection.id}:${connection.displayName}:${failures}`}
               value={pending?.name ?? connection.displayName}
+              disabled={save.isPending}
               onSave={(name) => save.mutate({ name })}
             />
           ) : (
@@ -363,11 +379,13 @@ function AgentIcon({
   entry,
   icon,
   editable,
+  disabled,
   onChange,
 }: {
   entry: AgentEntry
   icon: string | null | undefined
   editable: boolean
+  disabled: boolean
   onChange: (icon: string | null) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -390,6 +408,7 @@ function AgentIcon({
               type="button"
               aria-label="Change Icon"
               title="Change Icon"
+              disabled={disabled}
               className="shrink-0 rounded-full outline-none hover:ring-2 hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           }
@@ -420,9 +439,11 @@ function AgentIcon({
 /** Its name, renamed in place: Enter or leaving the field saves. */
 function AgentName({
   value,
+  disabled,
   onSave,
 }: {
   value: string
+  disabled: boolean
   onSave: (name: string) => void
 }) {
   const [draft, setDraft] = useState(value)
@@ -441,6 +462,7 @@ function AgentName({
     <input
       aria-label="Name"
       value={draft}
+      disabled={disabled}
       maxLength={100}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}

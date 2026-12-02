@@ -46,7 +46,8 @@ export function AddAgentDialog({
   onOpenChange: (open: boolean) => void
   /** An app already picked, such as from the empty list. */
   initialApp?: AppId | null
-  onConnected: (connectionId: string) => void
+  /** The agent that connected, or null when it isn't listed here yet. */
+  onConnected: (connectionId: string | null) => void
   onPendingChange?: PendingUpdate
 }) {
   const [app, setApp] = useState<AppId | null>(initialApp)
@@ -68,16 +69,21 @@ export function AddAgentDialog({
     enabled: open,
   })
 
+  // An agent that connected closes the window and opens in the list. Grok
+  // Bot stays for its reply test. A Link app this page couldn't find yet
+  // still closes it; the list shows it once it reaches this Worktable.
   const arrived = setups.find(
-    (setup) => setup.connectionId && setup.source !== "app:grok-bot"
-  )?.connectionId
+    (setup) => setup.verified && setup.source !== "app:grok-bot"
+  )
+  const arrivedSetup = arrived?.id ?? null
+  const arrivedAgent = arrived?.connectionId ?? null
   const handOver = useRef(onConnected)
   useEffect(() => {
     handOver.current = onConnected
   })
   useEffect(() => {
-    if (open && arrived) handOver.current(arrived)
-  }, [open, arrived])
+    if (open && arrivedSetup) handOver.current(arrivedAgent)
+  }, [open, arrivedSetup, arrivedAgent])
 
   const name = AGENT_APPS.find((item) => item.id === app)?.name
   const title = otherWays

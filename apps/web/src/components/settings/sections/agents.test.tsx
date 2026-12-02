@@ -92,8 +92,18 @@ test("each agent is a row, and the first opens beside the list with its access, 
     try {
       const html = render(client)
       // Each agent is one button: its name, computer and access.
-      for (const name of ["Atlas", "Harbor", "ChatGPT", "Scout"])
-        expect(html).toMatch(new RegExp(`data-agent-row[^>]*>.*?${name}`))
+      const rows = html
+        .split("<button")
+        .filter((part) => part.includes("data-agent-row"))
+        .map((part) => part.slice(0, part.indexOf("</button>")))
+      expect(rows).toHaveLength(4)
+      for (const [index, name] of [
+        "Atlas",
+        "Harbor",
+        "ChatGPT",
+        "Scout",
+      ].entries())
+        expect(rows[index]).toContain(`>${name}</span>`)
       expect(html).toContain("studio-mac")
       expect(html).toContain("Worktable Link")
       expect(html).toContain(">Custom<")

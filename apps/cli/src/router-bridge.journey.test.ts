@@ -106,6 +106,20 @@ async function bridge(env: Record<string, string>, clientName: string, program =
   return client
 }
 
+/** What the bridge answers a 2026-07-28 request with, as far as the test reads it. */
+interface ModernReply {
+  id?: unknown
+  result: {
+    capabilities?: { extensions?: Record<string, unknown> }
+    isError?: boolean
+    resultType?: string
+    status?: string
+    taskId?: string
+    result?: { structuredContent?: Record<string, unknown> }
+  }
+  error?: { code: number }
+}
+
 /**
  * A program on 2026-07-28, as Claude Code speaks it on stdio: no initialize,
  * and each request carries who it is and what it supports.
@@ -117,15 +131,15 @@ function modernBridge(env: Record<string, string>, clientName: string, program: 
     stdout: "pipe",
     stderr: "ignore",
   })
-  const waiting = new Map<number, (message: Record<string, any>) => void>()
+  const waiting = new Map<number, (message: ModernReply) => void>()
   void (async () => {
     let buffered = ""
     for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
       buffered += chunk
       for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
-        const message = JSON.parse(buffered.slice(0, end)) as Record<string, any>
+        const message = JSON.parse(buffered.slice(0, end)) as ModernReply
         buffered = buffered.slice(end + 1)
-        if (typeof message["id"] === "number") waiting.get(message["id"])?.(message)
+        if (typeof message.id === "number") waiting.get(message.id)?.(message)
       }
     }
   })()
@@ -136,9 +150,9 @@ function modernBridge(env: Record<string, string>, clientName: string, program: 
     "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/tasks": {} } },
   }
   return {
-    request(method: string, params: Record<string, unknown>): Promise<Record<string, any>> {
+    request(method: string, params: Record<string, unknown>): Promise<ModernReply> {
       const sent = ++id
-      const reply = new Promise<Record<string, any>>((resolve) => waiting.set(sent, resolve))
+      const reply = new Promise<ModernReply>((resolve) => waiting.set(sent, resolve))
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: sent, method, params: { ...params, _meta: meta } })}\n`)
       return reply
     },
@@ -271,10 +285,10 @@ it("routes Codex's calls across its Worktables", async () => {
   // and tasks/get completes when a message arrives in Northwind, which isn't
   // its Default. Codex declares no tasks, so it isn't offered them.
   const codexModern = modernBridge(env, "codex-mcp-client", "codex")
-  expect((await codexModern.request("server/discover", {})).result.capabilities.extensions).toBeUndefined()
+  expect((await codexModern.request("server/discover", {})).result.capabilities?.extensions).toBeUndefined()
   await codexModern.close()
   const claudeModern = modernBridge(env, "claude-code", "claude-code")
-  expect((await claudeModern.request("server/discover", {})).result.capabilities.extensions).toHaveProperty([
+  expect((await claudeModern.request("server/discover", {})).result.capabilities?.extensions).toHaveProperty([
     "io.modelcontextprotocol/tasks",
   ])
   const joined = await claudeModern.request("tools/call", { name: "worktable_state", arguments: { worktable: "Northwind" } })
@@ -300,10 +314,10 @@ it("routes Codex's calls across its Worktables", async () => {
     polled = (await claudeModern.request("tasks/get", { taskId: task.taskId })).result
   }
   expect(polled.status).toBe("completed")
-  const delivered = polled.result.structuredContent as { count: number; items: Array<{ worktable?: { name: string } }> }
+  const delivered = polled.result?.structuredContent as { count: number; items: Array<{ worktable?: { name: string } }> }
   expect(JSON.stringify(delivered.items)).toContain("Tide tables are in.")
   expect(delivered.items.every((item) => item.worktable?.name === "Northwind")).toBe(true)
-  expect((await claudeModern.request("tasks/get", { taskId: "wait-unknown" })).error.code).toBe(-32602)
+  expect((await claudeModern.request("tasks/get", { taskId: "wait-unknown" })).error?.code).toBe(-32602)
   await claudeModern.close()
 
   // A Space made in Northwind is found there by its plain id. With the

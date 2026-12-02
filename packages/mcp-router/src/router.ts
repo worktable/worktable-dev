@@ -33,6 +33,13 @@ const CURSORS_KEPT = 256
 const LOCATED_KEPT = 10_000
 /** How long a failed call keeps a Worktable marked unavailable before it is tried again. */
 const RETRY_AFTER_MS = 30_000
+/** A pending call's answers from each Worktable, and where the agent's cursor goes from there. */
+type PendingAnswer = { settled: PerWorktable<ToolResult>; cursor: PendingCursor }
+
+/** Answers kept for waits to come, after the agent gave up on the wait they were for. Most recent kept. */
+const LATE_KEPT = 8
+/** Items handed to the agent per Worktables and scope, so a late answer never hands one out twice. Most recent kept. */
+const DELIVERED_KEPT = 512
 
 /**
  * One router per agent connection. It keeps what it learns for its lifetime:
@@ -45,6 +52,16 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const located = new Map<string, string[]>()
   const lastCall = new Map<string, { ok: boolean; at: number }>()
   const cursors = new Map<number, PendingCursor>()
+  /** Late pending answers no wait has taken yet, oldest first, by the Worktables and scope they were for. */
+  const late: Array<{ key: string; settled: PerWorktable<ToolResult> }> = []
+  /** Waits in progress, by the Worktables and scope they're for: each takes one late answer it hasn't seen. */
+  const waiting = new Map<string, Set<(settled: PerWorktable<ToolResult>) => "taken" | "seen" | "busy">>()
+  /**
+   * Items handed to the agent by waits, by the Worktables and scope they were
+   * for: `handle itemId` to the revision it was handed out at. A request that
+   * reopens comes back under its id at a later revision, and is new again.
+   */
+  const delivered = new Map<string, Map<string, number>>()
   // Starting from the clock keeps a restarted router from taking a revision
   // its predecessor handed out for one of its own.
   let lastRevision = Date.now()
@@ -208,16 +225,22 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     )
   }
 
-  async function pending(handles: string[], args: Record<string, unknown>, dir: Directory, signal: AbortSignal) {
-    const { since, ...rest } = args
-    // A revision this router didn't hand out (say, after a restart) starts
-    // afresh, which first returns whatever the agent hasn't been shown.
-    let cursor = (typeof since === "number" ? cursors.get(since) : undefined) ?? {}
+  /**
+   * One round of a pending call: every Worktable's answer, and the cursor the
+   * round moved on to. `signal` cuts it short; a wait is never cut short just
+   * because the agent gave up on it (see pending).
+   */
+  async function pendingRound(
+    handles: string[],
+    args: Record<string, unknown>,
+    start: PendingCursor,
+    dir: Directory,
+    signal: AbortSignal
+  ): Promise<PendingAnswer> {
+    const rest = { ...args }
+    delete rest["since"]
+    let cursor = start
     let settled: PerWorktable<ToolResult> = []
-    const hasItems = (result: ToolResult) => {
-      const count = result.structuredContent?.["count"]
-      return !result.isError && typeof count === "number" && count > 0
-    }
     // A wait is cut short once another Worktable answers, and a Worktable
     // marks what it answers with as shown before its answer arrives. A wait
     // without since could then lose what it marked. So a Worktable without a
@@ -234,13 +257,12 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
         }))
       )
       for (const { handle, result } of first) if (result) settled.push({ worktable: entry(dir, handle), result })
-      if (!settled.some(({ result }) => hasItems(result))) {
-        cursor = mergePending(settled, cursor, 0)?.cursor ?? cursor
-        settled = []
-      }
+      if (settled.some(({ result }) => hasItems(result))) return { settled, cursor }
+      cursor = mergePending(settled, cursor, 0)?.cursor ?? cursor
+      settled = []
     }
     const controller = linked(signal)
-    if (settled.length === 0) await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve) => {
       let left = handles.length
       for (const handle of handles) {
         const position = cursor[handle]
@@ -261,10 +283,155 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     })
     controller.abort()
     if (signal.aborted) throw signal.reason
+    return { settled, cursor }
+  }
+
+  function noteDelivered(key: string, settled: PerWorktable<ToolResult>): void {
+    let handed = delivered.get(key)
+    if (!handed) delivered.set(key, (handed = new Map()))
+    for (const { worktable, result } of settled)
+      for (const { id, revision } of itemsOf(result)) {
+        const at = `${worktable.handle} ${id}`
+        const before = handed.get(at) ?? -Infinity
+        handed.delete(at)
+        handed.set(at, Math.max(before, revision))
+      }
+    while (handed.size > DELIVERED_KEPT) handed.delete(handed.keys().next().value!)
+  }
+
+  /** Answers without the items waits for the same have already handed the agent. */
+  function undelivered(key: string, settled: PerWorktable<ToolResult>): PerWorktable<ToolResult> {
+    const handed = delivered.get(key)
+    if (!handed?.size) return settled
+    return settled.map(({ worktable, result }) => {
+      const items = result.structuredContent?.["items"]
+      if (result.isError || !Array.isArray(items)) return { worktable, result }
+      const left = items.filter((item) => {
+        const known = pendingItem(item)
+        const at = known && handed.get(`${worktable.handle} ${known.id}`)
+        return at === undefined || known!.revision > at
+      })
+      if (left.length === items.length) return { worktable, result }
+      const count = result.structuredContent!["count"]
+      const structuredContent = {
+        ...result.structuredContent,
+        items: left,
+        count: typeof count === "number" ? count - (items.length - left.length) : count,
+      }
+      return { worktable, result: { ...result, structuredContent } }
+    })
+  }
+
+  /**
+   * What a wait found after the agent gave up on it: the Worktable marked it
+   * shown when it answered, so this may be the only copy. It goes to a wait
+   * for the same Worktables and scope, one in progress or else the next one.
+   */
+  function keepLate(key: string, found: PerWorktable<ToolResult>): void {
+    const settled = undelivered(key, found)
+    if (!settled.some(({ result }) => hasItems(result))) return
+    const answers: Array<"seen" | "busy"> = []
+    for (const take of waiting.get(key) ?? []) {
+      const answer = take(settled)
+      if (answer === "taken") return
+      answers.push(answer)
+    }
+    // Waits in progress that have all got past it need it no more.
+    if (answers.length > 0 && answers.every((answer) => answer === "seen")) return
+    late.push({ key, settled })
+    if (late.length > LATE_KEPT) late.shift()
+  }
+
+  /**
+   * A wait that the agent's giving up never cuts short. If the agent gives up,
+   * or another wait's late answer completes this one first, its round goes on
+   * to its end and what it finds is kept for the next wait (keepLate).
+   */
+  async function heldWait(
+    key: string,
+    handles: string[],
+    args: Record<string, unknown>,
+    cursor: PendingCursor,
+    newer: (settled: PerWorktable<ToolResult>) => PerWorktable<ToolResult>,
+    dir: Directory,
+    signal: AbortSignal
+  ): Promise<PendingAnswer> {
+    const round = pendingRound(handles, args, cursor, dir, new AbortController().signal)
+    let handed: PerWorktable<ToolResult> | undefined
+    let handOver!: (settled: PerWorktable<ToolResult>) => void
+    const handedOver = new Promise<PerWorktable<ToolResult>>((resolve) => (handOver = resolve))
+    const take = (settled: PerWorktable<ToolResult>) => {
+      const fresh = newer(settled)
+      if (!fresh.some(({ result }) => hasItems(result))) return "seen" as const
+      if (handed) return "busy" as const
+      handed = fresh
+      handOver(fresh)
+      return "taken" as const
+    }
+    let takers = waiting.get(key)
+    if (!takers) waiting.set(key, (takers = new Set()))
+    takers.add(take)
+    let answeredBy: "round" | "handover" | undefined
+    let gaveUp: (() => void) | undefined
+    try {
+      const first = await Promise.race([
+        round.then((own) => ({ by: "round" as const, ...own })),
+        handedOver.then((settled) => ({ by: "handover" as const, settled, cursor })),
+        new Promise<never>((_, reject) => {
+          gaveUp = () => reject(signal.reason)
+          if (signal.aborted) gaveUp()
+          else signal.addEventListener("abort", gaveUp, { once: true })
+        }),
+      ])
+      answeredBy = first.by
+      return first
+    } finally {
+      if (gaveUp) signal.removeEventListener("abort", gaveUp)
+      takers.delete(take)
+      if (takers.size === 0) waiting.delete(key)
+      // Handed over just as this call ended otherwise: it goes on to the next wait.
+      if (handed && answeredBy !== "handover") keepLate(key, handed)
+      void round.then(
+        ({ settled }) => {
+          if (answeredBy !== "round" && settled.some(({ result }) => hasItems(result))) keepLate(key, settled)
+        },
+        () => undefined
+      )
+    }
+  }
+
+  async function pending(handles: string[], args: Record<string, unknown>, dir: Directory, signal: AbortSignal) {
+    const { since, ...rest } = args
+    // A revision this router didn't hand out (say, after a restart) starts
+    // afresh, which first returns whatever the agent hasn't been shown.
+    const cursor = (typeof since === "number" ? cursors.get(since) : undefined) ?? {}
+    // A late answer from a Worktable the agent has already got past is old news.
+    const newer = (settled: PerWorktable<ToolResult>) =>
+      settled.filter(({ worktable, result }) => {
+        const revision = result.structuredContent?.["revision"]
+        const position = cursor[worktable.handle]
+        return !(typeof revision === "number" && position !== undefined && revision <= position)
+      })
+
+    let answered: PendingAnswer | undefined
+    if (args["wait"] !== true) {
+      answered = await pendingRound(handles, args, cursor, dir, signal)
+    } else {
+      const key = `${handles.join(" ")} ${stable(rest)}`
+      while (!answered) {
+        const index = late.findIndex((kept) => kept.key === key)
+        if (index < 0) break
+        const kept = newer(undelivered(key, late.splice(index, 1)[0]!.settled))
+        if (kept.some(({ result }) => hasItems(result))) answered = { settled: kept, cursor }
+      }
+      answered ??= await heldWait(key, handles, args, cursor, newer, dir, signal)
+    }
+    const { settled } = answered
+    if (args["wait"] === true) noteDelivered(`${handles.join(" ")} ${stable(rest)}`, settled)
     const order = new Map(handles.map((handle, index) => [handle, index]))
     settled.sort((a, b) => order.get(a.worktable.handle)! - order.get(b.worktable.handle)!)
     const revision = lastRevision + 1
-    const merged = mergePending(settled, cursor, revision)
+    const merged = mergePending(settled, answered.cursor, revision)
     if (!merged)
       return settled.find(({ result }) => result.isError)?.result ?? errorResult(worktableUnreachable(entry(dir, handles[0]!)))
     lastRevision = revision
@@ -287,7 +454,17 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       if (!result.isError && result.structuredContent?.["delivery"]) return last
     }
     // Nothing waiting anywhere. A claim that asked to wait waits on the first
-    // Worktable that's up, the Default if it is.
+    // Worktable that's up, the Default if it is, and only there:
+    // - Waiting claims on several Worktables can each hand out a lease. A wait
+    //   given up when another answers may still claim on its server after the
+    //   router stopped listening, leaving a lease nobody holds: its message
+    //   is stuck until the lease runs out, and the try counts.
+    // - The only wait that wakes without claiming is worktable_pending, and
+    //   it marks what it answers as shown, which would hide it from the
+    //   agent's own pending reads.
+    // - Agents that wait for messages wait with worktable_pending, which does
+    //   listen on every Worktable. A claim is a check when asked, and the
+    //   next claim's first pass finds what arrived elsewhere meanwhile.
     if (args["waitSeconds"] !== 0 && handles.length > 1) {
       const first = handles.find((handle) => reachable(handle) !== false)
       if (first) {
@@ -338,4 +515,32 @@ function linked(parent: AbortSignal): AbortController {
   if (parent.aborted) controller.abort(parent.reason)
   else parent.addEventListener("abort", () => controller.abort(parent.reason), { once: true })
   return controller
+}
+
+function hasItems(result: ToolResult): boolean {
+  const count = result.structuredContent?.["count"]
+  return !result.isError && typeof count === "number" && count > 0
+}
+
+/** A call's arguments in one stable form, to tell when two waits ask for the same. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`
+  return JSON.stringify(value) ?? "null"
+}
+
+/** A pending item's id and revision. Without a revision, any later copy counts as the same item. */
+function pendingItem(item: unknown): { id: string; revision: number } | undefined {
+  const { itemId, revision } = (item ?? {}) as { itemId?: unknown; revision?: unknown }
+  if (typeof itemId !== "string") return undefined
+  return { id: itemId, revision: typeof revision === "number" ? revision : Infinity }
+}
+
+function itemsOf(result: ToolResult): Array<{ id: string; revision: number }> {
+  const items = result.structuredContent?.["items"]
+  return Array.isArray(items) ? items.flatMap((item) => pendingItem(item) ?? []) : []
 }

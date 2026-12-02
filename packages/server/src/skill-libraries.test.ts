@@ -743,13 +743,14 @@ describe("skill libraries", () => {
       )
       return client.getInstructions() ?? ""
     }
-    expect(await instructions()).not.toContain("approved skills")
+    expect(await instructions()).not.toContain("your team's skills")
 
     await addRelease()
     const brief = await instructions()
-    // The whole rule leads: some apps show only the first 300 or so characters.
-    expect(brief).toStartWith("Before any task, check your team's approved skills")
-    expect(brief.indexOf("follow it.")).toBeLessThan(300)
+    // The rule leads: some apps show only the first 300 or so characters.
+    expect(brief).toStartWith("Before a task, check whether one of your team's skills")
+    expect(brief.indexOf("say which skill you used")).toBeLessThan(300)
+    expect(brief).not.toContain("over your own approach")
     expect(brief).toContain("- release-checklist: Use when shipping a release.")
 
     // A local connection's tools act as the default agent, and so does its

@@ -38,6 +38,7 @@ class FakeWorktable {
   calls: Array<{ name: string; args: Record<string, unknown> }> = []
   threads = new Set<string>()
   private waiting = new Set<() => void>()
+  private answered: Array<() => void> = []
 
   readonly entry: WorktableEntry
   constructor(entry: WorktableEntry) {
@@ -48,6 +49,11 @@ class FakeWorktable {
     this.revision += 1
     this.items.push({ itemId, revision: this.revision, at: new Date(Date.now() + this.revision).toISOString(), shown: false })
     for (const wake of this.waiting) wake()
+  }
+
+  /** Resolves when this Worktable next sends a pending answer. */
+  nextAnswer(): Promise<void> {
+    return new Promise((resolve) => this.answered.push(resolve))
   }
 
   async call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
@@ -94,6 +100,7 @@ class FakeWorktable {
     const items = select()
     for (const item of items) item.shown = true
     if (this.answerDelay) await sleep(this.answerDelay, signal)
+    for (const done of this.answered.splice(0)) done()
     return ok({
       revision: this.revision,
       count: items.length,
@@ -101,6 +108,9 @@ class FakeWorktable {
     })
   }
 }
+
+/** One turn of the event loop, for promise chains already under way to finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -158,8 +168,8 @@ function setup(options: { searchBudgetMs?: number } = {}) {
     { name: "worktable_docs_read", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
     { name: "worktable_docs_write", inputSchema: { type: "object" } },
   ])
-  const call = (name: string, args: Record<string, unknown> = {}) =>
-    router.callTool(name, args, new AbortController().signal)
+  const call = (name: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) =>
+    router.callTool(name, args, signal)
   return { ...worktables, call, claims: () => mostClaimsAtOnce, locates }
 }
 
@@ -266,6 +276,95 @@ describe("a router across three Worktables", () => {
     const next = data(await call("worktable_pending", { wait: true, since: first["revision"] }))
     const seen = [first, next].flatMap((answer) => (answer["items"] as Array<{ itemId: string }> | undefined) ?? [])
     expect(seen.map((item) => item.itemId).sort()).toEqual(["comment-acme", "comment-northwind"])
+  })
+
+  it("keeps what a wait the agent gave up on found, for its next wait", async () => {
+    const { acme, call } = setup()
+    // Each answer arrives 100 ms after Acme marked its items shown.
+    acme.answerDelay = 100
+    const items = (answer: ToolResult) => ((data(answer)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
+    // Codex waits without since, and gives up on a held call when its own limit comes.
+    async function giveUpOnWait(itemId: string) {
+      const gaveUp = new AbortController()
+      const waiting = call("worktable_pending", { wait: true }, gaveUp.signal)
+      // The router's first read takes 100 ms; then it waits, and the item is marked when it comes.
+      setTimeout(() => acme.add(itemId), 150)
+      setTimeout(() => gaveUp.abort(new Error("cancelled")), 200)
+      await expect(waiting).rejects.toThrow("cancelled")
+    }
+
+    // The next wait comes after the late answer did.
+    await giveUpOnWait("comment-1")
+    await acme.nextAnswer()
+    await settle()
+    const next = await call("worktable_pending", { wait: true })
+    expect(items(next)).toEqual(["comment-1"])
+
+    // The next wait is already waiting when it comes.
+    await giveUpOnWait("comment-2")
+    const started = Date.now()
+    expect(items(await call("worktable_pending", { wait: true }))).toEqual(["comment-2"])
+    expect(Date.now() - started).toBeLessThan(250)
+
+    // Each was handed over once.
+    expect(items(await call("worktable_pending", { wait: true }))).toEqual([])
+  })
+
+  it("hands each late answer to one wait, and each item out once", async () => {
+    // One Worktable whose answers the test gives, in the order the router asks.
+    const asked: Array<(result: ToolResult) => void> = []
+    let wake = () => {}
+    const router = createRouter({
+      directory: async () => ({ worktables: [entry(ACME, "Acme", true)] }),
+      call: () =>
+        new Promise((answer) => {
+          asked.push(answer)
+          wake()
+        }),
+      locate: async () => ({ here: [] }),
+    })
+    const nextAsk = async () => {
+      while (asked.length === 0) await new Promise<void>((resolve) => (wake = resolve))
+      return asked.shift()!
+    }
+    const answer = (revision: number, ...itemIds: string[]) =>
+      ok({ revision, count: itemIds.length, items: itemIds.map((itemId) => ({ itemId, revision, at: `2026-12-02T10:00:00Z` })) })
+    const items = (result: ToolResult) =>
+      ((data(result)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
+    const wait = (signal = new AbortController().signal) => router.callTool("worktable_pending", { wait: true }, signal)
+    /** A wait without since, past its first read and held, that the agent then gives up on. */
+    async function givenUp() {
+      const gaveUp = new AbortController()
+      const waiting = wait(gaveUp.signal)
+      ;(await nextAsk())(answer(0))
+      const held = await nextAsk()
+      gaveUp.abort(new Error("cancelled"))
+      await expect(waiting).rejects.toThrow("cancelled")
+      return held
+    }
+
+    const first = await givenUp()
+    const second = await givenUp()
+    const third = wait()
+    ;(await nextAsk())(answer(0))
+    const thirdHeld = await nextAsk()
+    // Both late answers land at once: the wait in progress takes one, the next wait the other.
+    first(answer(1, "item-1"))
+    second(answer(2, "item-2"))
+    expect(items(await third)).toEqual(["item-1"])
+    // The third wait's own round saw item-1 too, and doesn't hand it out again.
+    thirdHeld(answer(1, "item-1"))
+    await settle()
+    expect(items(await wait())).toEqual(["item-2"])
+    const last = wait()
+    ;(await nextAsk())(answer(2))
+    ;(await nextAsk())(answer(2))
+    expect(items(await last)).toEqual([])
+    // A request that reopens comes back under its id at a later revision, and is new.
+    const reopened = await givenUp()
+    reopened(answer(3, "item-1"))
+    await settle()
+    expect(items(await wait())).toEqual(["item-1"])
   })
 
   it("asks which Worktable when two returned the same result id", async () => {

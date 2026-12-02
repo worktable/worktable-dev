@@ -6,6 +6,9 @@ import { ensureAppDir } from "./app-storage.ts"
 import { logError } from "./debug-log.ts"
 import type { TokenIdentity } from "./token-store.ts"
 
+// Whether two names are surely two programs; the routing bridge asks it too.
+export { isStrongClientMismatch } from "@worktable/types"
+
 // ============================================================
 // Which programs use each agent credential
 // ============================================================
@@ -289,36 +292,6 @@ export async function mcpClientsForCredential(
     platform: platformForMcpClientName(client.name),
   }))
   return { first: clients[0]!, clients }
-}
-
-/**
- * Platforms that are one product's own surfaces: a grant or config they share
- * is the same app, not a copy. ChatGPT's desktop app shares its MCP servers
- * with Codex CLI; Claude Desktop's connectors are Claude's.
- */
-const PLATFORM_FAMILIES: Partial<Record<AgentPlatformId, string>> = {
-  chatgpt: "chatgpt",
-  "chatgpt-desktop": "chatgpt",
-  codex: "chatgpt",
-  claude: "claude",
-  "claude-desktop": "claude",
-}
-
-/**
- * Whether two client names are surely two different programs: both name a
- * platform Worktable knows, from different families. An unknown name, a new
- * version, or another surface of the same chat app never is.
- */
-export function isStrongClientMismatch(a: string, b: string): boolean {
-  const first = familyOf(a)
-  const second = familyOf(b)
-  return first !== null && second !== null && first !== second
-}
-
-function familyOf(name: string): string | null {
-  const platform = platformForMcpClientName(name)
-  if (platform === "other") return null
-  return PLATFORM_FAMILIES[platform] ?? platform
 }
 
 /** Forget the in-memory state, for tests that switch app directories. */

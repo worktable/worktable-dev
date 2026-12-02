@@ -47,6 +47,8 @@ import {
   agentsGetOwnKeys,
   connectedAgentsHoldKeys,
   removeClient,
+  type StoredWorktable,
+  worktablesKeptOnRemove,
   repairClients,
   setupClients,
   setupManagedClients,
@@ -66,6 +68,7 @@ import {
   type ServiceStatus,
   uninstallService,
 } from "./service.ts"
+import type { ThisComputer } from "./router-bridge.ts"
 import { startServiceLogRotation } from "./service-logs.ts"
 import {
   appArmorProfileName,
@@ -872,6 +875,41 @@ async function runStdioMcp(): Promise<void> {
   })
   await server.connect(new StdioServerTransport())
   console.error("[Worktable MCP] server started on stdio")
+}
+
+let thisComputerInProcess: Promise<ThisComputer> | undefined
+
+/**
+ * Where this computer's Worktable answers the routing bridge (mcp-client.ts):
+ * the running server when one serves this workspace, else in this process.
+ * The bridge asks once per connection to it, and again after a refused one.
+ */
+export async function thisComputerForBridge(): Promise<ThisComputer> {
+  const config = readConfig()
+  const running = await runningServerMcpEndpoint(config)
+  if (running) return { endpoint: running }
+  thisComputerInProcess ??= (async () => {
+    applyRuntimeConfig(config)
+    const { inProcessAgentFetch } = await import("@worktable/server/mcp-in-process")
+    return { endpoint: config.mcp.endpoint, fetch: inProcessAgentFetch() }
+  })()
+  return thisComputerInProcess
+}
+
+/**
+ * Load what serving this computer's Worktable to the bridge will need, without
+ * serving it: the in-process server's code too while the app is closed.
+ */
+export async function prepareThisComputerForBridge(): Promise<void> {
+  if (!(await runningServerMcpEndpoint(readConfig()))) await import("@worktable/server/mcp-in-process")
+}
+
+/** The running server's MCP address when one serves this workspace. */
+async function runningServerMcpEndpoint(config: WorktableConfig): Promise<string | null> {
+  const runtime = await inspectWorkspaceRuntime(config.workspace, 500).catch(() => null)
+  return runtime?.endpointVerified && samePath(runtime.workspacePath, config.workspace)
+    ? `${localHttpOrigin(runtime.host, runtime.port)}/mcp`
+    : null
 }
 
 // ---------------------------------------------------------------------------
@@ -4141,7 +4179,7 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
       const explicitSelection = !yes || Boolean(selectedFromFlag)
       if (explicitSelection) {
         for (const clientId of clientsToDeselect(config, selectedClients)) {
-          removeClient(clientId)
+          removeClient(clientId, await worktablesKeptOnRemove(clientId))
         }
       }
       if (selectedClients.length > 0) {
@@ -4554,8 +4592,9 @@ function mcpStatus(opts: { json?: boolean }): void {
   printWorktablesStatus()
 }
 
-function mcpRemove(clientId: string): void {
-  const result = removeClient(assertConnectorInstallableClient(clientId))
+async function mcpRemove(clientId: string): Promise<void> {
+  const id = assertConnectorInstallableClient(clientId)
+  const result = removeClient(id, await worktablesKeptOnRemove(id))
   console.log(`${result.label}: removed`)
 }
 
@@ -5331,6 +5370,11 @@ async function commandUninstall(opts: {
       }
     }
 
+    // Each agent's other Worktables keep their own entries; their keys are
+    // read now, before the app folder that may hold them goes.
+    const keptOnRemove = new Map<ConnectorInstallableMcpClientId, StoredWorktable[]>()
+    for (const id of configuredClients) keptOnRemove.set(id, await worktablesKeptOnRemove(id))
+
     // Validate and recover every skill projection before the first destructive
     // uninstall step, then retain the shared lifecycle lock through all cleanup.
     const uninstallCompleted = withPreparedSkillProjectionsDuringUninstall(
@@ -5346,7 +5390,7 @@ async function commandUninstall(opts: {
         //    rest of teardown.
         for (const id of configuredClients) {
           try {
-            removeClient(id)
+            removeClient(id, keptOnRemove.get(id))
           } catch {
             // ignore — leave a stale agent entry rather than halt the uninstall.
           }
@@ -5960,7 +6004,9 @@ export function buildProgram(): Command {
     .command("remove")
     .description("Disconnect an agent")
     .argument("<client>", "client id")
-    .action((client) => mcpRemove(client))
+    .action(async (client) => {
+      await mcpRemove(client)
+    })
   mcp
     .command("clients")
     .description("List supported agent clients")
@@ -6029,6 +6075,21 @@ export function buildProgram(): Command {
     )
     .action(async (opts) => {
       await mcpBridge(opts)
+    })
+  mcp
+    .command("serve", { hidden: true })
+    .description("Reach every Worktable this computer's agents are in, over stdio")
+    .option("--client <id>", "the program this entry is for: codex or claude-code")
+    .action(async (opts) => {
+      const { runRoutingBridge } = await import("./mcp-client.ts")
+      await runRoutingBridge(opts.client)
+    })
+  mcp
+    .command("keys-probe", { hidden: true })
+    .description("Exit 0 when the keychain works in this environment")
+    .action(async () => {
+      const { probeKeychain } = await import("./agent-keys.ts")
+      process.exit((await probeKeychain()) ? 0 : 1)
     })
   mcp
     .command("stdio", { hidden: true })
@@ -6106,12 +6167,17 @@ function parseLinesOption(value: string): number {
 /**
  * Normalize argv before Commander sees it:
  *  - bare `worktable --mcp` is the published MCP stdio spawn contract → `mcp stdio`.
+ *  - `worktable mcp --client <id>` is the routing bridge → hidden `mcp serve`.
  *  - a bare invocation or one that starts with an option (other than the global
  *    --help/--version) defaults to `launch`, preserving `worktable` and
  *    `worktable --port 7000` while keeping clean "unknown command" errors.
  */
 export function preprocessArgv(argv: string[]): string[] {
   if (argv.length === 1 && argv[0] === "--mcp") return ["mcp", "stdio"]
+  // `mcp` defaults to status, so its one option form names the bridge.
+  if (argv[0] === "mcp" && (argv[1] === "--client" || argv[1]?.startsWith("--client="))) {
+    return ["mcp", "serve", ...argv.slice(1)]
+  }
   const globalPassthrough = new Set(["--help", "-h", "--version", "-V"])
   const first = argv[0]
   if (
@@ -6167,7 +6233,7 @@ function reportFatal(message: string): void {
   }
 }
 
-/** Entry point shared by bin/worktable.ts and direct `bun run src/index.ts`. */
+/** Every command but the routing bridge (main.ts), and direct `bun run src/index.ts`. */
 export async function runMain(): Promise<void> {
   try {
     await main()

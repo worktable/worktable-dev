@@ -74,15 +74,18 @@ the agent each has its own entry:
 Connecting never replaces another Worktable's entry. `worktable mcp remove`
 removes only this Worktable's, and leaves the others.
 
-For any other MCP agent, choose **Other** under **Other Ways to Connect** in **Add Agent**. On
-Cloud, add the address to your agent and sign in. On local or self-hosted
-Worktable, run the command shown, or create an access token under **Other
-Ways** and copy it while it is shown. The same page has the plugin, the skills
-and this Worktable's MCP address for setting up by hand.
+With preview agent tools on, Codex and Claude Code get one entry for all of
+them instead. See [Several Worktables](/reference/cli/#several-worktables-preview).
 
-Once an agent connects, Add Agent closes and the agent opens in
-**Settings → Agents**, where its name, icon, access and Spaces save as you
-change them.
+For any other MCP agent, choose **Other** under **Other Ways to Connect** in
+**Add Agent**. On Cloud, add the address to your agent and sign in. On local or
+self-hosted Worktable, run the command shown, or create an access token under
+**Other Ways** and copy it while it is shown. **Other Ways to Connect** also
+has the plugin, the skills and this Worktable's MCP address for setting up by
+hand.
+
+Once an agent connects, it opens in **Settings → Agents**, where its name,
+icon, access and Spaces save as you change them.
 
 ### OpenCode and Kilo
 

@@ -16,7 +16,7 @@ import {
   parseMcpBridgeEndpoint,
   sameOriginMcpFetch,
 } from "./bridge-policy.ts"
-export { McpBridgeError, type McpBridgeErrorCode } from "./bridge-policy.ts"
+export { McpBridgeError, sameOriginMcpFetch, type McpBridgeErrorCode } from "./bridge-policy.ts"
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 

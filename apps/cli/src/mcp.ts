@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   antigravityEntry,
@@ -37,7 +37,9 @@ import {
   readCodexUrl,
   readJsonAuth,
   readJsonUrl,
+  readWorktableEntryConfigs,
   removeCodex,
+  removeWorktableEntry,
   removeJsonUrl,
   restoreClientConfig,
   setupJsonUrl,
@@ -48,6 +50,8 @@ import {
   validateClientConfigSnapshot,
   worktableEntries,
   writeCodexUrl,
+  writeStdioEntry,
+  hasStdioEntry,
 } from "@worktable/mcp-connect"
 import {
   applyRuntimeConfig,
@@ -65,7 +69,29 @@ import {
 import { UsageError } from "./style.ts"
 import { adoptTurnedOff, forgetTurnedOff, rememberTurnedOff, turnedOffIn } from "./turned-off.ts"
 import {
+  foldWanted,
+  hasBridgeEntry,
+  isBridgeEntry,
+  planFold,
+  settleBridgeEntry,
+  settleKeyStore,
+  type FoldPlan,
+} from "./agent-entries.ts"
+import { AgentKeysUnavailableError, openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
+import { repairKeyStore } from "./key-repair.ts"
+import {
+  handleElsewhere,
+  readRouterState,
+  routerStatePath,
+  sameAddress,
+  updateRouterState,
+  type RouterState,
+  type RouterWorktable,
+} from "./router-state.ts"
+import { agentPreviewsOn, PROGRAM_LABELS, ROUTED_PROGRAMS, type RoutedProgram } from "./worktables.ts"
+import {
   createToken,
+  currentWorktable,
   getAppDir,
   teamsEnabled,
   currentAgentScopes,
@@ -359,6 +385,10 @@ const codexAdapter: Adapter = {
   detect: () => commandExists("codex") || existsSync(codexPath()),
   status: (config, entry = ownEntry(config, "codex")) => {
     const configError = readCodexConfigError()
+    // The routing bridge's entry has no address: it reaches this Worktable through the bridge.
+    if (!configError && hasBridgeEntry("codex", entry)) {
+      return baseStatus(CLIENTS.codex, config, entry, config.mcp.endpoint, codexPath())
+    }
     return baseStatus(
       CLIENTS.codex,
       config,
@@ -590,7 +620,8 @@ function managedTransactionClients(
 
 async function rollbackManagedClientTransaction(
   snapshots: ClientConfigSnapshot[],
-  candidateTokenIds: string[]
+  candidateTokenIds: string[],
+  undoKeys: () => Promise<string[]>
 ): Promise<string[]> {
   const errors: string[] = []
   for (const snapshot of [...snapshots].reverse()) {
@@ -608,6 +639,8 @@ async function rollbackManagedClientTransaction(
       )
     }
   }
+  // A key the key store still holds may be the new one, so it stays valid.
+  if (errors.length === 0) errors.push(...(await undoKeys()))
   if (errors.length === 0) {
     for (const candidateTokenId of candidateTokenIds) {
       if (!(await revokeToken(candidateTokenId))) {
@@ -627,11 +660,13 @@ async function rollbackManagedClientTransaction(
 async function abortManagedClientTransaction(
   err: unknown,
   snapshots: ClientConfigSnapshot[],
-  candidateTokenIds: string[]
+  candidateTokenIds: string[],
+  undoKeys: () => Promise<string[]> = async () => []
 ): Promise<never> {
   const rollbackErrors = await rollbackManagedClientTransaction(
     snapshots,
-    candidateTokenIds
+    candidateTokenIds,
+    undoKeys
   )
   const reason = (err as Error).message
   // Only a complete undo leaves every agent as it was. Otherwise some agent
@@ -673,18 +708,232 @@ export async function setupManagedClients(
   return results
 }
 
+function isRouted(clientId: ConnectorInstallableMcpClientId): clientId is RoutedProgram {
+  return (ROUTED_PROGRAMS as readonly string[]).includes(clientId)
+}
+
+/** A self-hosted Worktable a program reaches with a key from the key store. */
+export interface StoredWorktable {
+  handle: string
+  name: string
+  address: string
+  key: string
+}
+
 /**
- * Write each client's entry with a new key of its own and turn the account's
+ * How Codex and Claude Code reach their Worktables after this transaction.
+ * With agent previews on, each gets one entry that runs the routing bridge
+ * (`folds`). With them off, each Worktable the bridge reached gets its own
+ * entry again, with the key from the key store (`unfolds`).
+ */
+interface Routing {
+  here: { endpoint: string; handle: string; name: string }
+  store?: AgentKeyStore
+  folds: Map<RoutedProgram, FoldPlan>
+  unfolds: Map<RoutedProgram, StoredWorktable[]>
+}
+
+async function planRouting(
+  config: WorktableConfig,
+  clientIds: ConnectorInstallableMcpClientId[]
+): Promise<Routing | null> {
+  const programs = clientIds.filter(isRouted)
+  const worktable = programs.length > 0 ? currentWorktable() : null
+  // Before this computer's Worktable first started there is nothing to route to.
+  if (!worktable) return null
+  const here = { endpoint: config.mcp.endpoint, handle: worktable.handle, name: worktable.name }
+  const routing: Routing = { here, folds: new Map(), unfolds: new Map() }
+  if (agentPreviewsOn()) {
+    await settleKeyStore(programs)
+    routing.store = openAgentKeyStore()
+    const plans = await Promise.all(programs.map((program) => planFold(program, here)))
+    keepHandlesToOneAddress(plans)
+    for (const plan of plans) routing.folds.set(plan.program, plan)
+    return routing
+  }
+  const state = readRouterState()
+  if (!state?.keys) return routing
+  try {
+    routing.store = openAgentKeyStore()
+    for (const program of programs) routing.unfolds.set(program, await storedWorktables(program, routing.store, state))
+  } catch (error) {
+    if (!(error instanceof AgentKeysUnavailableError)) throw error
+    // This computer's own entry still comes back; the others need the keys.
+    console.log(`Your other Worktables weren't connected again: ${error.message}`)
+    delete routing.store
+    routing.unfolds.clear()
+  }
+  return routing
+}
+
+/**
+ * A Worktable names its own handle, so two addresses can claim the same one,
+ * and a key stored for a handle goes to the address router.json lists for it.
+ * An entry that claims a handle another address already has, here or in
+ * router.json, is left as it is, so no key is sent where it didn't come from.
+ */
+function keepHandlesToOneAddress(plans: FoldPlan[]): void {
+  const state = readRouterState()
+  const claims = new Map<string, string[]>()
+  for (const plan of plans) {
+    for (const worktable of plan.folded) {
+      if (worktable.kind !== "self-hosted" || !worktable.address) continue
+      claims.set(worktable.handle, [...(claims.get(worktable.handle) ?? []), worktable.address])
+    }
+  }
+  for (const plan of plans) {
+    plan.folded = plan.folded.filter((worktable) => {
+      if (worktable.kind !== "self-hosted" || !worktable.address) return true
+      // The address router.json lists decides; otherwise any two claims conflict.
+      const listed = state?.worktables.some((known) => known.handle === worktable.handle)
+      const others = (claims.get(worktable.handle) ?? []).filter((address) => !sameAddress(address, worktable.address!))
+      const elsewhere = listed ? handleElsewhere(state, worktable.handle, worktable.address) : others[0]
+      if (!elsewhere) return true
+      plan.left.push({ entry: worktable.entry, reason: `it answers as @${worktable.handle}, which ${elsewhere} also does` })
+      return false
+    })
+    settleBridgeEntry(plan)
+  }
+}
+
+/** The self-hosted Worktables this program reaches with a key from the key store. */
+async function storedWorktables(program: RoutedProgram, store: AgentKeyStore, state: RouterState): Promise<StoredWorktable[]> {
+  const stored: StoredWorktable[] = []
+  for (const worktable of state.worktables) {
+    if (worktable.kind !== "self-hosted" || !worktable.address) continue
+    const key = await store.get(program, worktable.handle)
+    if (key) stored.push({ handle: worktable.handle, name: worktable.name, address: worktable.address, key })
+  }
+  return stored
+}
+
+/**
+ * The other Worktables a program reaches through its bridge entry, which
+ * removing that entry keeps, each with an entry of its own. Read before
+ * `removeClient`, which can't wait for the keychain.
+ */
+export async function worktablesKeptOnRemove(clientId: ConnectorInstallableMcpClientId): Promise<StoredWorktable[]> {
+  if (!isRouted(clientId)) return []
+  try {
+    if (!hasBridgeEntry(clientId, ownEntry(readConfig(), clientId))) return []
+    const state = readRouterState()
+    if (!state?.keys) return []
+    return await storedWorktables(clientId, openAgentKeyStore(), state)
+  } catch (error) {
+    // Removing the bridge without them would disconnect the others too.
+    throw new UsageError(
+      `${MCP_CLIENTS[clientId].label} wasn't changed: Worktable couldn't read the keys for your other Worktables (${(error as Error).message}).`
+    )
+  }
+}
+
+/** The key this program already has for this computer's Worktable, if it is kept. */
+async function keptKey(routing: Routing | null, clientId: ConnectorInstallableMcpClientId): Promise<string | undefined> {
+  if (!routing || !isRouted(clientId)) return undefined
+  const inEntry = routing.folds.get(clientId)?.folded.find((worktable) => worktable.kind === "this-computer")?.key
+  if (inEntry) return inEntry
+  return (await routing.store?.get(clientId, routing.here.handle).catch(() => null)) ?? undefined
+}
+
+/** Replace the program's entries with the one that runs the bridge. Returns what it turned off. */
+function writeFold(plan: FoldPlan, endpoint: string): string[] {
+  for (const worktable of plan.folded) {
+    if (worktable.entry !== plan.entry) removeWorktableEntry(plan.program, worktable.entry)
+  }
+  if (!hasStdioEntry(plan.program, plan.entry, plan.target)) writeStdioEntry(plan.program, plan.entry, plan.target)
+  return turnOffAccountWorktable(plan.program, endpoint)
+}
+
+/** Give each Worktable the bridge reached its own entry again, beside this computer's. */
+function writeUnfold(program: RoutedProgram, entry: string, stored: StoredWorktable[]): string[] {
+  for (const listed of readWorktableEntryConfigs(program)) {
+    if (listed.name !== entry && isBridgeEntry(listed, program)) removeWorktableEntry(program, listed.name)
+  }
+  const turnedOff: string[] = []
+  for (const worktable of stored) {
+    const installed = installClient(program, { endpoint: worktable.address, token: worktable.key, name: worktable.name })
+    if (!installed.ok) throw new Error(`${worktable.name}: ${installed.message ?? "configuration failed"}`)
+    turnedOff.push(...(installed.turnedOff ?? []))
+  }
+  return turnedOff
+}
+
+/** router.json as it was, to put back. */
+function readRouterFile(): string | null {
+  try {
+    return readFileSync(routerStatePath(), "utf8")
+  } catch {
+    return null
+  }
+}
+
+function restoreRouterFile(text: string | null): void {
+  const path = routerStatePath()
+  if (text === null) {
+    rmSync(path, { force: true })
+    return
+  }
+  const tmp = `${path}.tmp.${process.pid}`
+  writeFileSync(tmp, text, { mode: 0o600 })
+  chmodSync(tmp, 0o600)
+  renameSync(tmp, path)
+}
+
+/** List this computer's Worktable and the folded ones in router.json. */
+function recordFolds(routing: Routing): void {
+  updateRouterState((state) => {
+    const upsert = (worktable: RouterWorktable) => {
+      const index = state.worktables.findIndex((listed) => listed.handle === worktable.handle)
+      if (index === -1) state.worktables.push(worktable)
+      else state.worktables[index] = worktable
+    }
+    // A workspace switch leaves this computer with another Worktable.
+    state.worktables = state.worktables.filter(
+      (listed) => listed.kind !== "this-computer" || listed.handle === routing.here.handle
+    )
+    upsert({ handle: routing.here.handle, name: routing.here.name, kind: "this-computer" })
+    const folded = [...routing.folds.values()].flatMap((plan) => plan.folded)
+    for (const worktable of folded) {
+      if (worktable.kind === "self-hosted" && worktable.address) {
+        upsert({ handle: worktable.handle, name: worktable.name, kind: "self-hosted", address: worktable.address })
+      }
+    }
+    if (!state.worktables.some((listed) => listed.handle === state.default)) {
+      // The Worktable that had the `worktable` entry stays the one agents
+      // reach first, when every program had the same one there. The Default
+      // is shared, so otherwise it is this computer's.
+      const first = [...routing.folds.values()].map(
+        (plan) => plan.folded.find((worktable) => worktable.entry === DEFAULT_ENTRY)?.handle
+      )
+      state.default = first.every((handle) => handle && handle === first[0]) ? first[0]! : routing.here.handle
+    }
+  })
+}
+
+/**
+ * Write each client's entry with a key of its own and turn the account's
  * Worktable off in it, as one transaction: when any client fails, every one
- * is put back as it was and the new keys are revoked. `retireAgentLabels`
- * names older shared keys the new ones replace.
+ * is put back as it was, new keys are revoked and keys moved into the key
+ * store are taken out again. `retireAgentLabels` names older shared keys the
+ * new ones replace. With `keepKeys`, a program keeps the key it already has
+ * for this computer's Worktable instead of getting a new one.
+ *
+ * With agent previews on, Codex and Claude Code get one entry that runs the
+ * routing bridge, and their keys go to the key store: the folded entries'
+ * keys as they are, and this computer's. With previews off, they get one
+ * entry per Worktable again.
  */
 async function giveClientsOwnKeys(
   config: WorktableConfig,
   clientIds: ConnectorInstallableMcpClientId[],
-  entries: string[],
-  retireAgentLabels: string[]
+  requestedEntries: string[],
+  retireAgentLabels: string[],
+  options: { keepKeys?: boolean } = {}
 ): Promise<void> {
+  const routing = await planRouting(config, clientIds)
+  const foldOf = (clientId: ConnectorInstallableMcpClientId) =>
+    isRouted(clientId) ? routing?.folds.get(clientId) : undefined
+  const entries = clientIds.map((clientId, index) => foldOf(clientId)?.entry ?? requestedEntries[index]!)
   const preflights = clientIds.map((clientId, index) =>
     preflightClient(clientId, { replace: true, entry: entries[index]! })
   )
@@ -697,11 +946,20 @@ async function giveClientsOwnKeys(
 
   const snapshots = preflights.map((outcome) => outcome.snapshot!)
   const turnedOff = new Map<ConnectorInstallableMcpClientId, string[]>()
-  const candidates: Array<Awaited<ReturnType<typeof createToken>>> = []
+  const kept = new Map<ConnectorInstallableMcpClientId, string>()
+  if (options.keepKeys) {
+    for (const clientId of clientIds) {
+      const key = await keptKey(routing, clientId)
+      if (key) kept.set(clientId, key)
+    }
+  }
+  const minted = new Map<ConnectorInstallableMcpClientId, Awaited<ReturnType<typeof createToken>>>()
   try {
     for (const clientId of clientIds) {
+      if (kept.has(clientId)) continue
       const agent = managedClientAgentLabel(clientId)
-      candidates.push(
+      minted.set(
+        clientId,
         await createToken({
           // Setting a client up again keeps the access its owner chose.
           scopes: (await currentAgentScopes(agent)) ?? MANAGED_TOKEN_SCOPES,
@@ -710,14 +968,56 @@ async function giveClientsOwnKeys(
       )
     }
   } catch (error) {
-    for (const candidate of candidates) {
+    for (const candidate of minted.values()) {
       await revokeToken(candidate.metadata.id).catch(() => false)
     }
     throw error
   }
-  const candidateTokenIds = candidates.map((candidate) => candidate.metadata.id)
+  const candidateTokenIds = [...minted.values()].map((candidate) => candidate.metadata.id)
+  const keyOf = (clientId: ConnectorInstallableMcpClientId) => kept.get(clientId) ?? minted.get(clientId)!.token
+
+  // Keys moved into the key store, with what each replaced, to put back.
+  const stored: Array<{ program: RoutedProgram; handle: string; previous: string | null }> = []
+  const routerBefore = routing && routing.folds.size > 0 ? readRouterFile() : undefined
+  const undoKeys = async (): Promise<string[]> => {
+    const errors: string[] = []
+    for (const { program, handle, previous } of stored.reverse()) {
+      try {
+        if (previous) await routing!.store!.set(program, handle, previous)
+        else await routing!.store!.delete(program, handle)
+      } catch (error) {
+        errors.push(`could not take ${PROGRAM_LABELS[program]}'s key for @${handle} out of the key store: ${(error as Error).message}`)
+      }
+    }
+    if (routerBefore !== undefined) {
+      try {
+        restoreRouterFile(routerBefore)
+      } catch (error) {
+        errors.push(`could not put router.json back: ${(error as Error).message}`)
+      }
+    }
+    return errors
+  }
 
   try {
+    if (routing && routing.folds.size > 0) {
+      const store = routing.store!
+      for (const [program, plan] of routing.folds) {
+        const keys = new Map<string, string>([[routing.here.handle, keyOf(program)]])
+        for (const worktable of plan.folded) {
+          if (worktable.kind === "self-hosted" && worktable.key && !keys.has(worktable.handle)) {
+            keys.set(worktable.handle, worktable.key)
+          }
+        }
+        for (const [handle, key] of keys) {
+          const previous = await store.get(program, handle)
+          stored.push({ program, handle, previous })
+          await store.set(program, handle, key)
+        }
+      }
+      recordFolds(routing)
+    }
+
     for (let index = 0; index < clientIds.length; index++) {
       const clientId = clientIds[index]!
       const snapshot = snapshots[index]!
@@ -728,30 +1028,49 @@ async function giveClientsOwnKeys(
         )
       }
 
-      const installed = installClient(
-        clientId,
-        { endpoint: config.mcp.endpoint, token: candidates[index]!.token },
-        { entry: entries[index]! }
-      )
+      let failure: string | undefined
+      const plan = foldOf(clientId)
+      if (plan) {
+        try {
+          turnedOff.set(clientId, writeFold(plan, config.mcp.endpoint))
+        } catch (error) {
+          failure = (error as Error).message
+        }
+      } else {
+        const installed = installClient(
+          clientId,
+          { endpoint: config.mcp.endpoint, token: keyOf(clientId) },
+          { entry: entries[index]! }
+        )
+        if (!installed.ok) failure = installed.message ?? "configuration failed"
+        else {
+          const off = [...(installed.turnedOff ?? [])]
+          const unfold = isRouted(clientId) ? routing?.unfolds.get(clientId) : undefined
+          if (unfold) {
+            try {
+              off.push(...writeUnfold(clientId as RoutedProgram, entries[index]!, unfold))
+            } catch (error) {
+              failure = (error as Error).message
+            }
+          }
+          if (off.length > 0) turnedOff.set(clientId, [...new Set(off)])
+        }
+      }
       const captured = captureClientConfigMutation(snapshot)
       if (!captured.ok) {
         throw new Error(
           `${MCP_CLIENTS[clientId].label}: ${captured.message ?? "could not capture rollback state"}`
         )
       }
-      if (!installed.ok) {
-        throw new Error(
-          `${MCP_CLIENTS[clientId].label}: ${installed.message ?? "configuration failed"}`
-        )
-      }
-      if (installed.turnedOff) turnedOff.set(clientId, installed.turnedOff)
+      if (failure) throw new Error(`${MCP_CLIENTS[clientId].label}: ${failure}`)
     }
   } catch (err) {
-    return abortManagedClientTransaction(err, snapshots, candidateTokenIds)
+    return abortManagedClientTransaction(err, snapshots, candidateTokenIds, undoKeys)
   }
 
   try {
     if (
+      candidateTokenIds.length > 0 &&
       !(await finalizeAgentTokenRotations(candidateTokenIds, {
         retireAgentLabels,
       }))
@@ -759,7 +1078,7 @@ async function giveClientsOwnKeys(
       throw new Error("could not finalize the replacement managed credentials")
     }
   } catch (err) {
-    return abortManagedClientTransaction(err, snapshots, candidateTokenIds)
+    return abortManagedClientTransaction(err, snapshots, candidateTokenIds, undoKeys)
   }
 
   try {
@@ -775,6 +1094,11 @@ async function giveClientsOwnKeys(
       `Your agents were updated, but Worktable could not save their status: ${(err as Error).message}. The new tokens are active; do not restore the old ones.`
     )
   }
+  for (const plan of routing?.folds.values() ?? []) {
+    for (const { entry, reason } of plan.left) {
+      console.log(`${PROGRAM_LABELS[plan.program]}: left ${entry} as it is: ${reason}.`)
+    }
+  }
 }
 
 export async function repairClients(): Promise<McpClientStatus[]> {
@@ -789,6 +1113,8 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   const desired = CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.filter(
     (clientId) => config.mcp.clients[clientId]?.desired
   )
+  // The bridge sends agents here when it can't read their keys.
+  await repairKeyStore({ programs: desired.filter(isRouted) })
   if (agentsGetOwnKeys(config)) {
     const repairable = desired.filter((clientId) => {
       const stored = config.mcp.clients[clientId]
@@ -815,15 +1141,42 @@ export async function repairClients(): Promise<McpClientStatus[]> {
   return results
 }
 
+/**
+ * Remove this Worktable's entry from a client. When that entry is the routing
+ * bridge, each other Worktable it reached (`keep`, from
+ * `worktablesKeptOnRemove`) gets its own entry again, so removing this
+ * Worktable leaves the others.
+ */
 export function removeClient(
-  clientId: ConnectorInstallableMcpClientId
+  clientId: ConnectorInstallableMcpClientId,
+  keep: StoredWorktable[] = []
 ): McpClientStatus {
   let result: McpClientStatus | undefined
   updateConfig((config) => {
     adoptTurnedOff(config)
     // What an earlier version kept in this config, if it couldn't move.
     const kept = config.mcp.clients[clientId]?.turnedOff ?? []
-    result = adapters[clientId].remove(config, ownEntry(config, clientId))
+    const entry = ownEntry(config, clientId)
+    const label = MCP_CLIENTS[clientId].label
+    // Removing the bridge and writing the others' entries is one change: if
+    // any of them can't be written, the bridge is put back.
+    const snapshot = keep.length > 0 ? preflightClient(clientId, { replace: true, entry }) : undefined
+    if (snapshot && (!snapshot.ok || !snapshot.snapshot)) {
+      throw new UsageError(`${label} wasn't changed: ${snapshot.message ?? "its config couldn't be checked"}`)
+    }
+    result = adapters[clientId].remove(config, entry)
+    const failed = keep.flatMap((worktable) => {
+      const installed = installClient(clientId, { endpoint: worktable.address, token: worktable.key, name: worktable.name })
+      return installed.ok ? [] : [`${worktable.name}: ${installed.message ?? "configuration failed"}`]
+    })
+    if (failed.length > 0) {
+      const restored = captureClientConfigMutation(snapshot!.snapshot!).ok && restoreClientConfig(snapshot!.snapshot!).ok
+      throw new UsageError(
+        restored
+          ? `${label} wasn't removed, so it still reaches your other Worktables: ${failed.join("; ")}`
+          : `${label} was removed, but its other Worktables couldn't all be connected again: ${failed.join("; ")}. Run \`worktable mcp setup\`.`
+      )
+    }
     // The account's Worktable stays off while the agent has another
     // Worktable, from this install or another, and comes back on with the
     // last one, whichever install turned it off.
@@ -899,10 +1252,26 @@ export async function migrateOlderSetups(): Promise<void> {
   // A team Worktable connects agents from Settings, so they keep their
   // entries; the account's Worktable still goes off.
   const mintKeys = !teamsEnabled()
+  const previewsOn = agentPreviewsOn()
   for (const clientId of CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS) {
     const label = MCP_CLIENTS[clientId].label
     try {
       const older = olderSetupEntry(config, clientId)
+      const record = config.mcp.clients[clientId]
+      const setUp = Boolean(older) || (record?.desired && (record.state === "configured" || record.state === "drift"))
+      // Codex and Claude Code reach every Worktable through one entry with
+      // previews on, and through one entry per Worktable with them off.
+      if (mintKeys && setUp && isRouted(clientId) && currentWorktable()) {
+        if (previewsOn ? foldWanted(clientId, config.mcp.endpoint) : hasBridgeEntry(clientId)) {
+          await giveClientsOwnKeys(config, [clientId], [older?.entry ?? ownEntry(config, clientId)], [], { keepKeys: true })
+          console.log(
+            previewsOn
+              ? `${label}: now reaches your Worktables through one entry.`
+              : `${label}: has one entry for each Worktable again.`
+          )
+          continue
+        }
+      }
       if (!older) continue
       if (older.keyless && mintKeys) {
         await giveClientsOwnKeys(config, [clientId], [older.entry], [])

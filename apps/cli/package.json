@@ -8,9 +8,9 @@
     "wtb": "./bin/worktable.ts"
   },
   "scripts": {
-    "dev": "bun run --watch src/index.ts",
-    "build": "bun build src/index.ts --outdir dist --target bun",
-    "start": "bun run src/index.ts",
+    "dev": "bun run --watch src/main.ts",
+    "build": "bun build src/main.ts --outdir dist --target bun",
+    "start": "bun run src/main.ts",
     "test": "bun run ../../scripts/testing/run.ts required --test-path-prefix apps/cli/",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src"
@@ -20,11 +20,13 @@
     "@clack/prompts": "^1.5.1",
     "@commander-js/extra-typings": "^15.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "@worktable/mcp-connect": "workspace:*",
     "@worktable/mcp-router": "workspace:*",
     "@worktable/server": "workspace:*",
     "@worktable/types": "workspace:*",
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@worktable/config-typescript": "workspace:*",

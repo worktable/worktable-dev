@@ -71,7 +71,7 @@ export const REMOVED_VISIBLE_MS = 30 * 24 * 60 * 60 * 1000
 
 /** What an agent is told about each skill removed from its library. */
 export const REMOVED_SKILL_NOTE =
-  "Removed from its library, so it no longer applies. Do the work without it, using the skills that still apply."
+  "Removed from its library, so it no longer applies."
 
 /** Said with every skill an agent reads. */
 export const SKILLS_NEVER_AUTHORIZE =

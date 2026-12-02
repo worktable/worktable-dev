@@ -1,39 +1,33 @@
-import { configuredMcpSurface, getAppDir } from "@worktable/server/runtime"
-import { existsSync } from "node:fs"
 import { hostname } from "node:os"
-import { chooseKeyStore, openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
+import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
 import { readConfig } from "./config.ts"
 import {
+  handleElsewhere,
   readRouterState,
   updateRouterState,
   type RouterState,
   type RouterWorktable,
 } from "./router-state.ts"
+import {
+  agentPreviewsOn,
+  PREVIEWS_OFF_MESSAGE,
+  PROGRAM_LABELS,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
+} from "./routed-programs.ts"
 import { style, UsageError } from "./style.ts"
 
 // The Worktables this computer's agents reach besides its own: `worktable add`,
 // `default` and `remove`, and the list in `worktable mcp status`. Behind agent
 // previews until the routing bridge that uses them ships.
 
-export const PREVIEWS_OFF_MESSAGE = "Turn on agent previews in Settings → Agents first."
-
-/** The programs the routing bridge serves, each its own member of a Worktable. */
-export const ROUTED_PROGRAMS = ["codex", "claude-code"] as const
-export type RoutedProgram = (typeof ROUTED_PROGRAMS)[number]
-
-const PROGRAM_LABELS: Record<RoutedProgram, string> = {
-  codex: "Codex",
-  "claude-code": "Claude Code",
-}
-
-/**
- * Whether agent previews are on for this computer. Before anything was set up
- * there are no settings to read, and reading them would create the app folder.
- */
-export function agentPreviewsOn(): boolean {
-  if (process.env["WORKTABLE_MCP_PREVIEW"] === undefined && !existsSync(getAppDir())) return false
-  return configuredMcpSurface() === "preview"
-}
+export {
+  agentPreviewsOn,
+  PREVIEWS_OFF_MESSAGE,
+  PROGRAM_LABELS,
+  ROUTED_PROGRAMS,
+  type RoutedProgram,
+} from "./routed-programs.ts"
 
 function requirePreviews(): void {
   if (!agentPreviewsOn()) throw new UsageError(PREVIEWS_OFF_MESSAGE)
@@ -45,7 +39,7 @@ function programsSetUp(): RoutedProgram[] {
   return ROUTED_PROGRAMS.filter((program) => clients[program]?.desired)
 }
 
-function isCloudHost(host: string): boolean {
+export function isCloudHost(host: string): boolean {
   const name = host.toLowerCase()
   return name === "worktable.cloud" || name.endsWith(".worktable.cloud")
 }
@@ -162,9 +156,15 @@ async function waitForApproval(origin: URL, request: ConnectionRequest, label: s
   }
 }
 
-async function mcpCall(mcpUrl: string, token: string, body: Record<string, unknown>): Promise<unknown> {
+async function mcpCall(
+  mcpUrl: string,
+  token: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<unknown> {
   const response = await fetch(mcpUrl, {
     method: "POST",
+    ...(signal ? { signal } : {}),
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -178,13 +178,13 @@ async function mcpCall(mcpUrl: string, token: string, body: Record<string, unkno
   return reply.result
 }
 
-interface Identity {
+export interface Identity {
   handle?: string
   name: string
 }
 
 /** The Worktable's handle and name, as its own agents see them. No handle means previews are off there. */
-async function readIdentity(mcpUrl: string, token: string): Promise<Identity> {
+export async function readIdentity(mcpUrl: string, token: string, signal?: AbortSignal): Promise<Identity> {
   await mcpCall(mcpUrl, token, {
     method: "initialize",
     params: {
@@ -192,11 +192,11 @@ async function readIdentity(mcpUrl: string, token: string): Promise<Identity> {
       capabilities: {},
       clientInfo: { name: "worktable-add", version: "1" },
     },
-  })
+  }, signal)
   const result = (await mcpCall(mcpUrl, token, {
     method: "tools/call",
     params: { name: "worktable_state", arguments: {} },
-  })) as {
+  }, signal)) as {
     isError?: boolean
     structuredContent?: unknown
     content?: Array<{ type?: string; text?: string }>
@@ -278,6 +278,11 @@ async function pairProgram(
     const mcpUrl = sameWorktable(origin, redeemed.mcpUrl)
     const identity = await readIdentity(mcpUrl, redeemed.token)
     if (!identity.handle) throw new PreviewsOffThere(identity.name || origin.host)
+    // A key kept for a handle goes to the one address listed for it.
+    const elsewhere = handleElsewhere(readRouterState(), identity.handle, mcpUrl)
+    if (elsewhere) {
+      throw new Error(`${origin.host} answers as @${identity.handle}, which ${elsewhere} already is.`)
+    }
     const previous = await store.get(program, identity.handle)
     replaced = { handle: identity.handle, previous }
     await store.set(program, identity.handle, redeemed.token)
@@ -304,7 +309,9 @@ export async function addWorktable(address: string): Promise<void> {
   if (programs.length === 0) {
     throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
   }
-  if (!readRouterState()?.keys) await chooseKeyStore()
+  // Probed with the environment each program gives the bridge, which can lack the keychain's.
+  const { settleKeyStore } = await import("./agent-entries.ts")
+  await settleKeyStore(programs)
   const store = openAgentKeyStore()
 
   // Each program's request stands alone: one that can't be made doesn't

@@ -37,8 +37,8 @@ function folders(name: string) {
   return { home: join(base, "home"), app: join(base, "app"), workspace: join(base, name) }
 }
 
-/** A scratch Worktable with agent previews on, named as its owner would, and a key for Codex. */
-async function startWorktable(name: string): Promise<{ origin: string; handle: string; key: string }> {
+/** A scratch Worktable with agent previews on, named as its owner would, and keys for Codex and Claude Code. */
+async function startWorktable(name: string): Promise<{ origin: string; handle: string; key: string; claudeKey: string }> {
   const { home, app, workspace } = folders(name)
   const port = await freePort()
   const child = Bun.spawn([process.execPath, cliEntry, "launch", "--no-browser", "--port", String(port)], {
@@ -62,10 +62,12 @@ async function startWorktable(name: string): Promise<{ origin: string; handle: s
   const owner = (path: string, body: unknown, method = "POST") =>
     fetch(`${origin}${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   expect((await owner("/api/workspace", { name }, "PUT")).status).toBe(200)
-  const minted = (await (await owner("/api/tokens", { scopes: ["*"], agent: "codex" })).json()) as { token: string }
+  const mint = async (agent: string) =>
+    ((await (await owner("/api/tokens", { scopes: ["*"], agent })).json()) as { token: string }).token
+  const minted = { token: await mint("codex"), claude: await mint("claude-code") }
   const state = await mcp(`${origin}/mcp`, minted.token, "worktable_state", {})
   const handle = (state.structuredContent as { worktables: Array<{ handle: string }> }).worktables[0]!.handle
-  return { origin, handle, key: minted.token }
+  return { origin, handle, key: minted.token, claudeKey: minted.claude }
 }
 
 /** Stopped as a crash would: its lease is left behind, and nothing answers. */
@@ -90,12 +92,12 @@ async function mcp(url: string, key: string, name: string, args: Record<string, 
   return reply.result
 }
 
-async function bridge(env: Record<string, string>, clientName: string) {
+async function bridge(env: Record<string, string>, clientName: string, program = "codex") {
   const client = new Client({ name: clientName, version: "1.0.0" })
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [cliEntry, "mcp", "--client", "codex"],
+      args: [cliEntry, "mcp", "--client", program],
       env,
       stderr: "ignore",
     })
@@ -152,6 +154,7 @@ it("routes Codex's calls across its Worktables", async () => {
       version: 1,
       keys: {
         [`codex@${ana.handle}`]: ana.key,
+        [`claude-code@${ana.handle}`]: ana.claudeKey,
         [`codex@${acme.handle}`]: acme.key,
         [`codex@${northwind.handle}`]: northwind.key,
       },
@@ -197,6 +200,27 @@ it("routes Codex's calls across its Worktables", async () => {
   const usage = JSON.parse(readFileSync(join(computer.app, "token-usage.json"), "utf8")) as Record<string, string>
   const keyId = ana.key.split("_")[1]!
   expect(Date.parse(usage[keyId]!)).toBeGreaterThanOrEqual(closedAt)
+
+  // Claude Code's bridge serves Ana in its own process. What it sends Codex
+  // there wakes Codex's wait.
+  const claude = await bridge(env, "claude-code", "claude-code")
+  const seen = (await codex.callTool({ name: "worktable_pending", arguments: { worktable: "Ana" } })) as Result
+  const people = (await claude.callTool({ name: "worktable_threads_read", arguments: { worktable: "Ana", participants: true } })) as Result
+  const codexMember = (people.structuredContent["participants"] as Array<{ id: string; name: string }>).find(
+    (participant) => participant.name === "Codex CLI"
+  )!
+  const waiting = codex.callTool(
+    { name: "worktable_pending", arguments: { worktable: "Ana", wait: true, since: seen.structuredContent["revision"] } },
+    undefined,
+    { timeout: 60_000 }
+  )
+  const asked = (await claude.callTool({
+    name: "worktable_threads_post",
+    arguments: { worktable: "Ana", to: codexMember.id, body: "Can you check the budget?", idempotencyKey: "ask-1", expectsReply: true },
+  })) as Result
+  expect(asked.isError).toBeFalsy()
+  const woke = (await waiting) as Result
+  expect(JSON.stringify(woke.structuredContent["items"])).toContain("Can you check the budget?")
 
   // A Space made in Northwind is found there by its plain id. With the
   // Default down, a create is refused (D4) and search still answers.

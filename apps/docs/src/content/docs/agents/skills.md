@@ -12,7 +12,7 @@ skills does not connect an agent.
 | Skill | Purpose |
 | --- | --- |
 | [Set up Worktable](/agents/setup/) | Install or connect Worktable for a user and verify access. |
-| [Check the Library](/agents/library-check/) | Follow your team's approved skills before other work. |
+| [Check the Library](/agents/library-check/) | Check whether your team has a skill for the task, and use it. |
 | [Find context](/agents/find-context/) | Retrieve sources and answer without changing the workspace. |
 | [Edit documents](/agents/writing-docs/) | Create and revise prose while preserving existing work. |
 | [Build HTML](/agents/building-widgets/) | Build and verify interactive HTML docs. |

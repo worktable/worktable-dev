@@ -283,8 +283,8 @@ describe("Worktable's skills for a connected coding agent", () => {
             [
               "Available skills",
               "",
-              "  /worktable-library [user,model] (~/.agents/skills/worktable-library) - Check the Library",
-              ...plugins.map((name) => `  /${name}:worktable-library [user,model] (plugin) - Check the Library`),
+              "  /worktable-find-and-synthesize-context [user,model] (~/.agents/skills/worktable-find-and-synthesize-context) - Find context",
+              ...plugins.map((name) => `  /${name}:worktable-find-and-synthesize-context [user,model] (plugin) - Find context`),
             ].join("\n")
           )
         if (!signedIn)

@@ -319,7 +319,30 @@ export function RecordDetailBody({
     </Collapsible>
   ) : null
 
-  const provenanceContent = (
+  // What changed, and what it replaced: read when it is opened.
+  const historyList = historyOpen ? (
+    <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} />
+  ) : null
+
+  // On the full page History takes the main column's width, as its own card;
+  // in the side panel it opens under Record information.
+  const historyCard = (
+    <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
+      <Card className="gap-0 py-0">
+        <CollapsibleTrigger className="flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-3 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
+          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">History</span>
+          <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <CardContent className="border-t border-border/60 px-4 pt-2 pb-4 text-sm text-muted-foreground">
+            {historyList}
+          </CardContent>
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
+  )
+
+  const provenance = (withHistory: boolean) => (
     <Card className="gap-0 bg-surface-inset py-0">
       <CardContent className="space-y-3 px-4 py-4 text-xs text-muted-foreground">
         <div className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -328,20 +351,17 @@ export function RecordDetailBody({
         </div>
         <ProvenanceRow label="Created" by={recordActorName(record.createdBy, actors)} at={record.createdAt} />
         <ProvenanceRow label="Updated" by={recordActorName(record.updatedBy ?? record.createdBy, actors)} at={record.updatedAt} />
-        {/* What changed, and what it replaced: read when it is opened. */}
-        <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
-          <CollapsibleTrigger className="-mx-2 flex h-7 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 text-left text-foreground/80 outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
-            History
-            <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="border-t border-border/60 pt-2">
-              {historyOpen && (
-                <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} />
-              )}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+        {withHistory && (
+          <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
+            <CollapsibleTrigger className="-mx-2 flex h-7 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 text-left text-foreground/80 outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
+              History
+              <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <div className="border-t border-border/60 pt-2">{historyList}</div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
       </CardContent>
     </Card>
   )
@@ -382,11 +402,12 @@ export function RecordDetailBody({
               {archiveNotice}
               {narrativeContent}
               {sourcesContent}
+              {historyCard}
             </div>
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
               {propertiesContent}
               {moreContent}
-              {provenanceContent}
+              {provenance(false)}
             </aside>
           </div>
         ) : (
@@ -394,7 +415,8 @@ export function RecordDetailBody({
             {archiveNotice}
             {propertiesContent}
             {moreContent}
-            {provenanceContent}
+            {provenance(false)}
+            {historyCard}
           </div>
         )}
       </div>
@@ -411,7 +433,7 @@ export function RecordDetailBody({
           {propertiesContent}
           {sourcesContent}
           {moreContent}
-          {provenanceContent}
+          {provenance(true)}
           {!narrativeContent && !propertiesContent && !sourcesContent && moreCount === 0 && <p className="text-sm text-muted-foreground">No fields.</p>}
         </div>
       </div>

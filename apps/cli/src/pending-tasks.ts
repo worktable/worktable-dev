@@ -6,18 +6,23 @@ import type { ToolResult } from "@worktable/mcp-router"
 // bridge keeps waiting through the router meanwhile: each round is one held
 // wait on every Worktable, which returns when any of them has items, or empty
 // after the server's 25 s limit, when the next round starts from where the
-// last one got to. Positions move only as the router hands items out, so a
-// result the program never collects comes back on its next wait from the
-// same `since`.
+// last one got to.
+//
+// A Worktable marks items shown when it answers a wait, before the program
+// has collected them from the task. So a finished result is kept until the
+// program collects it, and one it never collects (it cancelled the task, or
+// left too many uncollected) is handed to its next wait instead.
 
 /** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
 export const TASK_POLL_MS = 2_000
-/** A task the program stopped asking about is dropped after this long. */
+/** A waiting task the program stopped asking about is dropped after this long. */
 const ABANDONED_MS = 60_000
-/** How long a finished task is kept for a program that asks again. */
-const FINISHED_KEPT_MS = 5 * 60_000
+/** How long a collected result is kept for a program that asks again. */
+const COLLECTED_KEPT_MS = 5 * 60_000
 /** Waits held at once; a new one beyond this stops the oldest. */
 const MAX_WAITING = 8
+/** Finished results kept for the program, collected or not. */
+const MAX_UNCOLLECTED = 8
 /** A round that comes back empty sooner than this waits before the next, so a Worktable that doesn't hold waits isn't asked in a loop. */
 const MIN_ROUND_MS = 1_000
 
@@ -36,10 +41,13 @@ interface Task {
   askedAt: number
   controller: AbortController
   result?: ToolResult
+  collected?: boolean
 }
 
 export function createPendingTasks(round: PendingRound) {
   const tasks = new Map<string, Task>()
+  /** Results whose task went away before the program collected them; the next wait answers with them. */
+  const unclaimed: ToolResult[] = []
   let next = 0
 
   function status(taskId: string, task: Task) {
@@ -57,6 +65,17 @@ export function createPendingTasks(round: PendingRound) {
     if (!task) return
     task.controller.abort()
     tasks.delete(taskId)
+    if (task.result && !task.collected) {
+      unclaimed.push(task.result)
+      if (unclaimed.length > MAX_UNCOLLECTED) unclaimed.shift()
+    }
+  }
+
+  function finish(task: Task, result: ToolResult): void {
+    task.result = result
+    task.updatedAt = new Date().toISOString()
+    const uncollected = [...tasks].filter(([, other]) => other.result && !other.collected)
+    if (uncollected.length > MAX_UNCOLLECTED) forget(uncollected[0]![0])
   }
 
   async function wait(taskId: string, task: Task, args: Record<string, unknown>): Promise<void> {
@@ -68,12 +87,7 @@ export function createPendingTasks(round: PendingRound) {
       if (signal.aborted) return
       const data = result.structuredContent
       const count = data?.["count"]
-      if (result.isError || typeof count !== "number" || count > 0) {
-        task.result = result
-        task.updatedAt = new Date().toISOString()
-        setTimeout(() => forget(taskId), FINISHED_KEPT_MS).unref()
-        return
-      }
+      if (result.isError || typeof count !== "number" || count > 0) return finish(task, result)
       if (Date.now() - task.askedAt > ABANDONED_MS) return forget(taskId)
       if (typeof data?.["revision"] === "number") since = data["revision"]
       const left = MIN_ROUND_MS - (Date.now() - started)
@@ -91,7 +105,9 @@ export function createPendingTasks(round: PendingRound) {
       const taskId = `wait-${Date.now().toString(36)}-${(next++).toString(36)}`
       const task: Task = { createdAt: at, updatedAt: at, askedAt: Date.now(), controller: new AbortController() }
       tasks.set(taskId, task)
-      void wait(taskId, task, args).catch(() => forget(taskId))
+      const left = unclaimed.shift()
+      if (left) finish(task, left)
+      else void wait(taskId, task, args).catch(() => forget(taskId))
       return { resultType: "task" as const, status: "working" as const, ...status(taskId, task) }
     },
 
@@ -100,12 +116,15 @@ export function createPendingTasks(round: PendingRound) {
       const task = tasks.get(taskId)
       if (!task) throw new UnknownTaskError()
       task.askedAt = Date.now()
-      return task.result
-        ? { status: "completed" as const, ...status(taskId, task), result: task.result }
-        : { status: "working" as const, ...status(taskId, task) }
+      if (!task.result) return { status: "working" as const, ...status(taskId, task) }
+      if (!task.collected) {
+        task.collected = true
+        setTimeout(() => forget(taskId), COLLECTED_KEPT_MS).unref()
+      }
+      return { status: "completed" as const, ...status(taskId, task), result: task.result }
     },
 
-    /** tasks/cancel: stop waiting. A finished one is dropped; its items come back on a wait from the same `since`. */
+    /** tasks/cancel: stop waiting. A result not yet collected goes to the next wait. */
     cancel(taskId: string): void {
       forget(taskId)
     },

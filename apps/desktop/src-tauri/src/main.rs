@@ -7429,8 +7429,33 @@ fn sync_update_menu<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Set while a restart to update is under way, from the moment it is asked
+/// for until its install ends.
+static RESTART_TO_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Clears `RESTART_TO_UPDATE_RUNNING` when the restart that set it ends.
+struct RestartToUpdateRun;
+
+impl Drop for RestartToUpdateRun {
+    fn drop(&mut self) {
+        RESTART_TO_UPDATE_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
 async fn install_available_update(app: AppHandle) -> Result<(), String> {
     let updater_state = app.state::<DesktopUpdaterState>();
+    // A second restart, from the menu and the sidebar at once, joins the one
+    // under way: its outcome is this one's too. Running a second install
+    // would find the update already taken and replace the first one's error
+    // with "no longer ready".
+    if RESTART_TO_UPDATE_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        updater_state.operation_finished().await;
+        return Ok(());
+    }
+    let _restart = RestartToUpdateRun;
     // The check that made the update ready, or a channel change, may still
     // hold the updater for a moment. Wait for it; whether the update is
     // still ready is decided below, with the updater held.

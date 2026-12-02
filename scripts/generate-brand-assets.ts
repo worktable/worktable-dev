@@ -68,6 +68,13 @@ export const generatedBrandTextOutputs = new Map<string, string>([
     "assets/brand/worktable-wordmark-blue.svg",
     renderBlueVariant("assets/brand/worktable-wordmark.svg"),
   ],
+  // Stable addresses for directory listings, which can't follow the hashed
+  // asset names the sites build.
+  [
+    "apps/docs/public/brand/worktable-wordmark-blue.svg",
+    renderBlueVariant("assets/brand/worktable-wordmark.svg"),
+  ],
+  ["apps/docs/public/brand/worktable-icon.svg", filledIconSvg],
   ...targets.favicons.map((path): [string, string] => [path, filledIconSvg]),
 ])
 

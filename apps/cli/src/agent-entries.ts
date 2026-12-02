@@ -6,7 +6,7 @@ import {
   type WorktableEntryConfig,
 } from "@worktable/mcp-connect"
 import { isAbsolute, resolve } from "node:path"
-import { readRouterState, updateRouterState } from "./router-state.ts"
+import { readRouterState, sameAddress, updateRouterState } from "./router-state.ts"
 import { isCloudHost, readIdentity, type RoutedProgram } from "./worktables.ts"
 
 // With agent previews on, Codex and Claude Code each get one `worktable`
@@ -125,17 +125,6 @@ export interface FoldPlan {
   unchanged: boolean
 }
 
-function sameAddress(left: string, right: string): boolean {
-  const normal = (value: string) => {
-    try {
-      return new URL(value).href.replace(/\/+$/, "")
-    } catch {
-      return value.replace(/\/+$/, "")
-    }
-  }
-  return normal(left) === normal(right)
-}
-
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname
@@ -171,8 +160,10 @@ export async function planFold(
           left.push({ entry: entry.name, reason: `turn on agent previews in ${identity.name || hostOf(entry.url)} first` })
           return null
         }
+        // This computer's Worktable is reached here, never at an address that claims to be it.
         if (identity.handle === here.handle) {
-          return { entry: entry.name, handle: here.handle, name: here.name, kind: "this-computer", key: entry.token }
+          left.push({ entry: entry.name, reason: `${hostOf(entry.url)} answers as this computer's Worktable` })
+          return null
         }
         return {
           entry: entry.name,

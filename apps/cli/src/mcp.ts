@@ -77,7 +77,14 @@ import {
   type FoldPlan,
 } from "./agent-entries.ts"
 import { AgentKeysUnavailableError, openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
-import { readRouterState, routerStatePath, updateRouterState, type RouterWorktable } from "./router-state.ts"
+import {
+  handleElsewhere,
+  readRouterState,
+  routerStatePath,
+  sameAddress,
+  updateRouterState,
+  type RouterWorktable,
+} from "./router-state.ts"
 import { agentPreviewsOn, PROGRAM_LABELS, ROUTED_PROGRAMS, type RoutedProgram } from "./worktables.ts"
 import {
   createToken,
@@ -737,6 +744,7 @@ async function planRouting(
     await settleKeyStore(programs)
     routing.store = openAgentKeyStore()
     const plans = await Promise.all(programs.map((program) => planFold(program, here)))
+    keepHandlesToOneAddress(plans)
     for (const plan of plans) routing.folds.set(plan.program, plan)
     return routing
   }
@@ -761,6 +769,33 @@ async function planRouting(
     routing.unfolds.clear()
   }
   return routing
+}
+
+/**
+ * A Worktable names its own handle, so two addresses can claim the same one,
+ * and a key stored for a handle goes to the address router.json lists for it.
+ * An entry that claims a handle another address already has, here or in
+ * router.json, is left as it is, so no key is sent where it didn't come from.
+ */
+function keepHandlesToOneAddress(plans: FoldPlan[]): void {
+  const state = readRouterState()
+  const claims = new Map<string, string[]>()
+  for (const plan of plans) {
+    for (const worktable of plan.folded) {
+      if (worktable.kind !== "self-hosted" || !worktable.address) continue
+      claims.set(worktable.handle, [...(claims.get(worktable.handle) ?? []), worktable.address])
+    }
+  }
+  for (const plan of plans) {
+    plan.folded = plan.folded.filter((worktable) => {
+      if (worktable.kind !== "self-hosted" || !worktable.address) return true
+      const others = (claims.get(worktable.handle) ?? []).filter((address) => !sameAddress(address, worktable.address!))
+      const elsewhere = handleElsewhere(state, worktable.handle, worktable.address) ?? others[0]
+      if (!elsewhere) return true
+      plan.left.push({ entry: worktable.entry, reason: `it answers as @${worktable.handle}, which ${elsewhere} also does` })
+      return false
+    })
+  }
 }
 
 /** The key this program already has for this computer's Worktable, if it is kept. */

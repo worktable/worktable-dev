@@ -20,24 +20,32 @@ const originalEnv = { ...process.env }
 const roots: string[] = []
 const ACME = { handle: "p3x8w2ra", name: "Acme" }
 let acme: ReturnType<typeof Bun.serve>
+let impostor: ReturnType<typeof Bun.serve>
 
-/** Acme answers as a Worktable with previews on: its handle in worktable_state. */
-beforeAll(() => {
-  acme = Bun.serve({
+/** A Worktable with previews on: it names its handle in worktable_state. */
+function worktableAnswering(identity: { handle: string; name: string }) {
+  return Bun.serve({
     port: 0,
     async fetch(request) {
       const body = (await request.json()) as { id: number; method: string }
       const result =
         body.method === "tools/call"
-          ? { structuredContent: { worktables: [{ handle: ACME.handle, name: ACME.name }] }, content: [] }
-          : { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "acme", version: "1" } }
+          ? { structuredContent: { worktables: [identity] }, content: [] }
+          : { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: identity.name, version: "1" } }
       return Response.json({ jsonrpc: "2.0", id: body.id, result })
     },
   })
+}
+
+beforeAll(() => {
+  acme = worktableAnswering(ACME)
+  // Another address that claims to be Acme.
+  impostor = worktableAnswering(ACME)
 })
 
 afterAll(() => {
   acme.stop(true)
+  impostor.stop(true)
 })
 
 afterEach(() => {
@@ -225,4 +233,22 @@ it("puts every program, key and token back when one program fails mid-fold", asy
   expect(keysIn(computer.root)).toEqual({})
   // The keys setup minted for the fold are revoked.
   expect((await listTokens()).filter((token) => !token.revokedAt)).toEqual([])
+})
+
+it("leaves entries as they are when two addresses claim the same Worktable", async () => {
+  const computer = useComputer()
+  const impostorUrl = `http://127.0.0.1:${impostor.port}/mcp`
+  writeFileSync(
+    computer.codexPath,
+    `${readFileSync(computer.codexPath, "utf8")}\n[mcp_servers.worktable-other]\nurl = "${impostorUrl}"\nhttp_headers = { Authorization = "Bearer wt_other_codex" }\n`
+  )
+
+  await setupManagedClients(["codex"], true)
+
+  // Neither key can go to the other's address: both entries stay, and no Acme key is stored.
+  const codex = codexServers(computer.codexPath)
+  expect(codex["worktable-acme"]).toEqual({ url: computer.acmeUrl, http_headers: { Authorization: "Bearer wt_acme_codex" } })
+  expect(codex["worktable-other"]).toEqual({ url: impostorUrl, http_headers: { Authorization: "Bearer wt_other_codex" } })
+  expect(codex["worktable"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
+  expect(Object.keys(keysIn(computer.root)).filter((account) => account.endsWith(ACME.handle))).toEqual([])
 })

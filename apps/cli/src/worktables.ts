@@ -4,6 +4,7 @@ import { hostname } from "node:os"
 import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
 import { readConfig } from "./config.ts"
 import {
+  handleElsewhere,
   readRouterState,
   updateRouterState,
   type RouterState,
@@ -284,6 +285,11 @@ async function pairProgram(
     const mcpUrl = sameWorktable(origin, redeemed.mcpUrl)
     const identity = await readIdentity(mcpUrl, redeemed.token)
     if (!identity.handle) throw new PreviewsOffThere(identity.name || origin.host)
+    // A key kept for a handle goes to the one address listed for it.
+    const elsewhere = handleElsewhere(readRouterState(), identity.handle, mcpUrl)
+    if (elsewhere) {
+      throw new Error(`${origin.host} answers as @${identity.handle}, which ${elsewhere} already is.`)
+    }
     const previous = await store.get(program, identity.handle)
     replaced = { handle: identity.handle, previous }
     await store.set(program, identity.handle, redeemed.token)

@@ -198,6 +198,9 @@ test("a connected Grok account stays editable while another account is added", a
     .getByRole("button", { name: "Refresh connections", exact: true })
     .click()
   await adding.getByLabel("Bot name", { exact: true }).fill("Orbit")
+  // On a computer Grok Bot is notified by webhook unless Email is picked.
+  await adding.getByRole("combobox", { name: "Notify Grok using" }).click()
+  await page.getByRole("option", { name: /^Email/ }).click()
   await adding
     .getByLabel("Bot email address", { exact: true })
     .fill("orbit@mail.grokbot.com")

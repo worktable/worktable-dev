@@ -87,7 +87,9 @@ export function DesktopUpdateControl() {
     <Popover
       open={open}
       onOpenChange={(next) =>
-        next ? setDesktopUpdatePopoverOpen(true) : closeDesktopUpdatePopover(status)
+        next
+          ? setDesktopUpdatePopoverOpen(true)
+          : closeDesktopUpdatePopover(status)
       }
     >
       <PopoverTrigger
@@ -112,7 +114,9 @@ export function DesktopUpdateControl() {
         align="start"
         sideOffset={6}
         initialFocus={actionRef}
-        className="w-72 gap-3 p-3"
+        // As wide as the update row it opens from, so it lines up with the
+        // sidebar whatever its width.
+        className="w-(--anchor-width) gap-3 p-3"
       >
         <PopoverBody
           view={shown}
@@ -158,7 +162,9 @@ function ControlIcon({ view }: { view: DesktopUpdateView }) {
       return <Check className={cn(className, "text-sidebar-foreground/50")} />
     case "failed":
       return (
-        <TriangleAlert className={cn(className, "text-sidebar-foreground/50")} />
+        <TriangleAlert
+          className={cn(className, "text-sidebar-foreground/50")}
+        />
       )
     default:
       return (
@@ -241,11 +247,20 @@ function PopoverBody({
     case "checking":
       return <Header title="Checking for updates…" />
     case "current":
-      return <Header title="You’re up to date" detail={`Worktable ${view.version}`} />
+      return (
+        <Header
+          title="You’re up to date"
+          detail={`Worktable ${view.version}`}
+        />
+      )
     case "downloading":
       return (
         <Header
-          title={view.version ? `Downloading Worktable ${view.version}` : "Downloading update"}
+          title={
+            view.version
+              ? `Downloading Worktable ${view.version}`
+              : "Downloading update"
+          }
           detail={view.percent === null ? null : `${view.percent}%`}
         >
           <div className="h-1 w-full overflow-hidden rounded-full bg-surface-inset">
@@ -254,7 +269,11 @@ function PopoverBody({
                 "h-full rounded-full bg-primary transition-[width] duration-300",
                 view.percent === null && "w-1/4 animate-pulse"
               )}
-              style={view.percent === null ? undefined : { width: `${view.percent}%` }}
+              style={
+                view.percent === null
+                  ? undefined
+                  : { width: `${view.percent}%` }
+              }
             />
           </div>
         </Header>
@@ -262,7 +281,11 @@ function PopoverBody({
     case "installing":
       return (
         <Header
-          title={view.version ? `Installing Worktable ${view.version}…` : "Installing update…"}
+          title={
+            view.version
+              ? `Installing Worktable ${view.version}…`
+              : "Installing update…"
+          }
           detail="Worktable restarts when it finishes."
         />
       )
@@ -321,7 +344,11 @@ function ReadyBody({
     <>
       <Header
         title={`Worktable ${view.version} is ready`}
-        detail={view.installsOnQuit ? "Restart now, or it updates when you quit." : null}
+        detail={
+          view.installsOnQuit
+            ? "Restart now, or it updates when you quit."
+            : null
+        }
       />
       <DesktopReleaseHighlights version={view.version} notes={notes} />
       {actionError ? (

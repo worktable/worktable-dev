@@ -155,7 +155,9 @@ export function AgentDetail({
       queryClient.setQueriesData<ListedAgentInventory>(
         { queryKey: ["agent-connections"] },
         (inventory) =>
-          inventory && {
+          // Only lists: an app's own agent is cached under the same prefix.
+          inventory &&
+          Array.isArray(inventory.connections) && {
             ...inventory,
             connections: inventory.connections.map((item) =>
               item.id === connection!.id
@@ -224,7 +226,8 @@ export function AgentDetail({
           onChange={(icon) => save.mutate({ icon })}
         />
         <div className="min-w-0 flex-1">
-          {identityEditable && connection ? (
+          {/* Grok Bot's name is set with its routine below, one editor. */}
+          {identityEditable && connection && !grok ? (
             <AgentName
               key={`${connection.id}:${connection.displayName}:${failures}`}
               value={pending?.name ?? connection.displayName}

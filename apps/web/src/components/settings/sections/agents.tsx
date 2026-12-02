@@ -272,7 +272,7 @@ export function AgentsSection() {
         setOpened(false)
       }}
     />
-  ) : agents.isSuccess ? (
+  ) : agents.isSuccess && entries.length === 0 ? (
     <FirstAgent onPick={(app) => add(app)} />
   ) : null
 

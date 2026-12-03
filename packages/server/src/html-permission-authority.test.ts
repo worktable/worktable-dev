@@ -212,6 +212,20 @@ describe("who may grant an HTML Doc its permissions", () => {
     const edited = await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- edit -->` });
     expect(edited.status).toBe(403);
     expect(edited.json.missingScope).toBe("records:read");
+
+    // A restore keeps the edits a person allowed since, so its restorer must hold them too.
+    caller = ownerIdentity();
+    const source = async () =>
+      ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "board", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    expect((await req("PUT", "/api/spaces/meta/widgets/board", {
+      name: "Board", html: `${html}<!-- person -->`, permissions: { records: { tasks: { read: true, update: true } } }, expectedRevision: await source(),
+    })).status).toBe(200);
+    const versions = (await req("GET", "/api/spaces/meta/widgets/board/versions")).json.versions as Array<{ id: string; operation: string }>;
+    const first = versions.find((version) => version.operation === "create")!;
+    caller = agent(["widgets:write", "records:read"]);
+    const restored = await req("POST", `/api/spaces/meta/widgets/board/versions/${first.id}/restore`, { expectedRevision: await source() });
+    expect(restored.status).toBe(403);
+    expect(restored.json.missingScope).toBe("records:write");
   });
 
 

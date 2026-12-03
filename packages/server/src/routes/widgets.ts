@@ -31,7 +31,7 @@ import { HtmlDocumentWriteError, updateHtmlDocumentLocked } from "../html-docume
 import { DocEditError } from "../markdown-edit.ts";
 import { pathIsHidden } from "../document-format-registry.ts";
 import { HIDDEN_NAME_MESSAGE } from "../document-path.ts";
-import { authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, pageAccessWarnings } from "../html-permission-authority.ts";
+import { assertWriterHolds, authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, pageAccessWarnings } from "../html-permission-authority.ts";
 import { answerPageAccess, editActionsOf, noteTriedSite, PageAccessAnswerError, siteOf, withoutNetworkAsk, type PageAccessAnswer } from "../html-page-access.ts";
 import { hasScope, type TokenIdentity } from "../token-store.ts";
 import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts";
@@ -87,6 +87,18 @@ function grantedPermissions(
   const identity = c.get("identity") as TokenIdentity | undefined;
   try {
     return authorizeHtmlPermissions({ requested, existing, person: isPersonWriter(identity), identity, scopes: identity?.scopes ?? [], ...(html !== undefined ? { html } : {}) });
+  } catch (error) {
+    if (!(error instanceof HtmlPermissionError)) throw error;
+    return c.json({ error: error.message, code: "FORBIDDEN", missingScope: error.missingScope }, 403);
+  }
+}
+
+/** A 403 when the page would keep Record access its restorer doesn't hold. */
+function assertRestorerHolds(c: Context, permissions: WidgetFile["permissions"]): Response | null {
+  const identity = c.get("identity") as TokenIdentity | undefined;
+  try {
+    assertWriterHolds(permissions, identity?.scopes ?? []);
+    return null;
   } catch (error) {
     if (!(error instanceof HtmlPermissionError)) throw error;
     return c.json({ error: error.message, code: "FORBIDDEN", missingScope: error.missingScope }, 403);
@@ -1008,13 +1020,18 @@ async function handleRestoreVersion(c: Context, spaceId: string, widgetId: strin
     if (granted && !existing) delete existingWithoutDescription.requests;
     // The restorer's authority, as any writer's, decides Space images.
     delete existingWithoutDescription.spaceImages;
+    const permissions = existing
+      ? restoredPermissions(granted?.permissions ?? restored.widget.permissions, existing.permissions)
+      : (granted?.permissions ?? restored.widget.permissions);
+    // The edits a restore keeps come from the page as it is now, so the
+    // restorer must hold them too, as any writer of the page must.
+    const kept = assertRestorerHolds(c, permissions);
+    if (kept) return { kind: "denied" as const, response: kept };
     const widget = {
       ...existingWithoutDescription,
       name: restored.widget.name,
       ...(restored.widget.description !== undefined ? { description: restored.widget.description } : {}),
-      permissions: existing
-        ? restoredPermissions(granted?.permissions ?? restored.widget.permissions, existing.permissions)
-        : (granted?.permissions ?? restored.widget.permissions),
+      permissions,
       ...(!existing && granted?.requests ? { requests: granted.requests } : {}),
       ...(granted?.spaceImages ? { spaceImages: true as const } : {}),
       metadata: restored.widget.metadata,

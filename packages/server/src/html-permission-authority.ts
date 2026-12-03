@@ -43,6 +43,25 @@ export class HtmlPermissionError extends Error {
 }
 
 /**
+ * A writer can leave a page with only the Record access it holds itself.
+ * Throws when the page would read or edit Records its writer can't.
+ */
+export function assertWriterHolds(permissions: Permissions | undefined, scopes: readonly string[]): void {
+  for (const [collectionId, grant] of Object.entries(permissions?.records ?? {})) {
+    for (const action of RECORD_ACTIONS) {
+      if (!grant[action]) continue
+      const scope = action === "read" ? "records:read" : "records:write"
+      if (hasScope(scopes, scope)) continue
+      const collection = collectionId === "*" ? "every collection" : `"${collectionId}"`
+      throw new HtmlPermissionError(
+        `Nothing was written: the HTML Doc would ${action === "read" ? "read" : action} Records in ${collection} (permissions.records.${collectionId}.${action}), which needs ${scope}. This connection does not have it, so the Doc cannot have it either.`,
+        scope
+      )
+    }
+  }
+}
+
+/**
  * The permissions and requests a write saves. `requested` is what the write
  * sets, or undefined to keep the Doc's current permissions; `html` is the
  * page it saves, when it changes the page. Throws HtmlPermissionError when
@@ -70,18 +89,7 @@ export function authorizeHtmlPermissions(input: {
   // the Space's files itself.
   const spaceImages = person || hasScope(scopes, "documents:read")
   const permissions = requested ?? existing?.permissions
-  for (const [collectionId, grant] of Object.entries(permissions?.records ?? {})) {
-    for (const action of RECORD_ACTIONS) {
-      if (!grant[action]) continue
-      const scope = action === "read" ? "records:read" : "records:write"
-      if (hasScope(scopes, scope)) continue
-      const collection = collectionId === "*" ? "every collection" : `"${collectionId}"`
-      throw new HtmlPermissionError(
-        `Nothing was written: the HTML Doc would ${action === "read" ? "read" : action} Records in ${collection} (permissions.records.${collectionId}.${action}), which needs ${scope}. This connection does not have it, so the Doc cannot have it either.`,
-        scope
-      )
-    }
-  }
+  assertWriterHolds(permissions, scopes)
   if (person) {
     // A person's own choice settles any open request; sites the page names
     // are still asked, so they show up to be allowed.

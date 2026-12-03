@@ -1611,10 +1611,16 @@ export function AgentConnectOptions({
     connection: info,
     connected: setupOf(card!),
     onConnected: (setup) => {
-      if (cloud && rulesTicked.current.has(card!.id))
-        void saveHelp(queryClient, { evidence: "rules-added" })
-          .then(() => saveSetup(queryClient, { done: "agent-instructions" }))
-          .catch(() => undefined)
+      // Each saves on its own, so one failing doesn't stop the other. If
+      // both fail, I Added It after connecting still finishes the step.
+      if (cloud && rulesTicked.current.has(card!.id)) {
+        void saveHelp(queryClient, { evidence: "rules-added" }).catch(
+          () => undefined
+        )
+        void saveSetup(queryClient, { done: "agent-instructions" }).catch(
+          () => undefined
+        )
+      }
       onSetupsChange((current) => [
         ...current.filter((item) => item.id !== setup.id),
         setup,

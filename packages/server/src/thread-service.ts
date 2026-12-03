@@ -114,6 +114,7 @@ import {
 } from "./agent-connection-store.ts"
 import {
   claimReply,
+  holdsReply,
   reportReply,
   type ClaimedReply,
   type ClaimedReplyWithContext,
@@ -595,6 +596,8 @@ export async function postThreadMessageWithStored(
       if (
         !responseTo &&
         input.inReplyTo &&
+        // A Grok Bot answering a reply it holds names that hold instead.
+        !holdsReply(actor.id, input.inReplyTo, input.deliveryLeaseId) &&
         (await requiresManagedDeliveryLease({
           participantId: actor.id,
           messageId: input.inReplyTo,

@@ -735,10 +735,35 @@ describe("Grok Bot", () => {
       await updateGrokBot(connection, { enabled: false })
       expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toBeNull()
       await updateGrokBot((await readGrokBots())[0]!, { enabled: true })
-      expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toMatchObject({
-        kind: "reply",
-        answers: done.messageId,
+      const reply = (await claimNextDelivery(grok, 0, 2, { replies: true })) as {
+        kind: string
+        messageId: string
+        leaseId: string
+        answers: string
+      }
+      expect(reply).toMatchObject({ kind: "reply", answers: done.messageId })
+      // Grok answers the reply under its hold, which asks nothing back.
+      const answer = postThreadMessage(grok, {
+        location: claim.location,
+        threadId: task.threadId,
+        inReplyTo: reply.messageId,
+        deliveryLeaseId: reply.leaseId,
+        responseIdentityId: null,
+        body: "You're welcome.",
+        idempotencyKey: `grok-reply:${reply.messageId}`,
       })
+      await expect(answer).resolves.toMatchObject({ threadId: task.threadId })
+      // Without the hold, the same answer is refused, as before.
+      await expect(
+        postThreadMessage(grok, {
+          location: claim.location,
+          threadId: task.threadId,
+          inReplyTo: reply.messageId,
+          responseIdentityId: null,
+          body: "Again.",
+          idempotencyKey: "grok-reply-unheld",
+        })
+      ).rejects.toMatchObject({ code: "LEASE_LOST" })
     } finally {
       if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = preview

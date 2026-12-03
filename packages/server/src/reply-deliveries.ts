@@ -48,14 +48,38 @@ const holdsByLease = new Map<string, Hold>()
  */
 const takers = new Set<string>()
 
-/** When the soonest hold on this agent's replies runs out, if any is held. */
+/**
+ * When the soonest live hold on this agent's replies runs out, if any is
+ * held. Holds already run out are let go here: nothing else may report them.
+ */
 export function nextReplyHoldExpiry(participantId: string): number | undefined {
+  const now = Date.now()
   let soonest: number | undefined
-  for (const hold of holdsByItem.values()) {
+  for (const hold of [...holdsByItem.values()]) {
     if (hold.participantId !== participantId) continue
+    if (hold.expiresAt <= now) {
+      release(hold)
+      continue
+    }
     if (soonest === undefined || hold.expiresAt < soonest) soonest = hold.expiresAt
   }
   return soonest
+}
+
+/** Whether this lease still holds this reply for this agent. */
+export function holdsReply(
+  participantId: string,
+  messageId: string,
+  leaseId: string | undefined
+): boolean {
+  if (!leaseId || !isReplyLease(leaseId)) return false
+  const hold = holdsByLease.get(leaseId)
+  return (
+    hold !== undefined &&
+    hold.participantId === participantId &&
+    hold.messageId === messageId &&
+    hold.expiresAt > Date.now()
+  )
 }
 
 export function takesReplies(participantId: string): boolean {
@@ -68,11 +92,14 @@ export function takesReplies(participantId: string): boolean {
  */
 export async function waitingReplies(
   participantId: string,
-  reaches: (location: ThreadLocation) => boolean
+  reaches: (location: ThreadLocation) => boolean,
+  /** Whether its runtime claims comments, which comment replies come with. */
+  comments: boolean
 ): Promise<number> {
   const now = Date.now()
   return (await pendingFor(participantId)).filter((entry) => {
     if (!isReply(entry)) return false
+    if (entry.source.kind === "commentReply" && !comments) return false
     const held = holdsByItem.get(entry.itemId)
     if (held && held.expiresAt > now) return false
     const location: ThreadLocation =

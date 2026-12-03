@@ -135,13 +135,16 @@ export function startGrokBotRuntime(
       )
       // A reply rings Grok only once its routine claims replies.
       const replies = takesReplies(connection.participantId)
-        ? await waitingReplies(connection.participantId, (location) =>
-            !team
-              ? localKeyReaches(connection.participantKey, location)
-              : Boolean(hasThreads) &&
-                (location.kind === "space"
-                  ? teamAgentHasSpaceAccess(agent!, location.spaceId, "edit")
-                  : agentWorktableThreadAccess(agent!) === "edit")
+        ? await waitingReplies(
+            connection.participantId,
+            (location) =>
+              !team
+                ? localKeyReaches(connection.participantKey, location)
+                : Boolean(hasThreads) &&
+                  (location.kind === "space"
+                    ? teamAgentHasSpaceAccess(agent!, location.spaceId, "edit")
+                    : agentWorktableThreadAccess(agent!) === "edit"),
+            comments
           )
         : 0
       // A claimed reply that is never handled goes out again when its hold

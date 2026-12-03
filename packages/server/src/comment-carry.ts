@@ -15,6 +15,7 @@ import {
   passageSelector,
   textEdit,
   type Annotation,
+  type PassageAfterEdit,
   type AnnotationTarget,
   type PassageSelector,
 } from "@worktable/types"
@@ -103,7 +104,56 @@ export function carriedTargets(
   const was = readingOf(before)
   const now = readingOf(after)
   if (!was || !now || was.text === now.text) return moves
-  const edit = textEdit(was.text, now.text)
+  let wholeEdit: ReturnType<typeof textEdit> | undefined
+  const blockEdits = new Map<string, ReturnType<typeof textEdit>>()
+  /**
+   * Where an edit put a passage. One within a block that is still there is
+   * carried by that block's own edit: its id says which block it is, however
+   * many others read the same.
+   */
+  const blockText = (reading: Reading, span: Span) =>
+    reading.text.slice(span.start, span.end)
+  const carry = (found: Span): PassageAfterEdit => {
+    const id = blockAt(was, found.start)
+    const from = id === undefined ? undefined : was.blocks.get(id)
+    const to = id === undefined ? undefined : now.blocks.get(id)
+    if (id !== undefined && from && to && found.end <= from.end) {
+      let edit = blockEdits.get(id)
+      if (!edit) {
+        edit = textEdit(blockText(was, from), blockText(now, to))
+        blockEdits.set(id, edit)
+      }
+      const carried = edit.passage(
+        found.start - from.start,
+        found.end - from.start
+      )
+      return carried.state === "removed"
+        ? carried
+        : {
+            ...carried,
+            start: carried.start + to.start,
+            end: carried.end + to.start,
+          }
+    }
+    const carried = (wholeEdit ??= textEdit(was.text, now.text)).passage(
+      found.start,
+      found.end
+    )
+    if (carried.state === "removed") return carried
+    // Landed in another block that is still there, on words that block
+    // already had: those are its own, and this passage's block went.
+    const landed = blockAt(now, carried.start)
+    const there = landed === undefined ? undefined : was.blocks.get(landed)
+    const here = landed === undefined ? undefined : now.blocks.get(landed)
+    if (landed !== undefined && landed !== id && there && here) {
+      const back = textEdit(
+        blockText(now, here),
+        blockText(was, there)
+      ).passage(carried.start - here.start, carried.end - here.start)
+      if (back.state === "same") return { state: "removed" }
+    }
+    return carried
+  }
   for (const annotation of annotations) {
     const target = annotation.target
     if (
@@ -131,7 +181,7 @@ export function carriedTargets(
     const blockId = "blockId" in target ? target.blockId : undefined
     const found = find(was, selector, blockId)
     if (!found) continue
-    const carried = edit.passage(found.start, found.end)
+    const carried = carry(found)
     if (carried.state === "removed") {
       // Kept as it was, so it still shows the words it was about; marked
       // so that the same words elsewhere never take it.

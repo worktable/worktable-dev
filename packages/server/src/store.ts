@@ -2077,12 +2077,19 @@ export async function recordPendingDocVersion(
 export async function publishManagedDocGenerationProjection(
   spaceId: string,
   docPath: string,
-  input: Omit<DocProvenance, "contentHash"> & { contentChanged: boolean }
+  input: Omit<DocProvenance, "contentHash"> & {
+    contentChanged: boolean;
+    /** The source the generation replaced, when the writer read it. */
+    before?: Uint8Array;
+  }
 ): Promise<void> {
   const after = await readDoc(spaceId, docPath);
   if (after.error || after.data === null) {
     throw new Error(after.error ?? `Doc not found: ${docPath}`);
   }
+  const previous = input.contentChanged
+    ? await getDocProvenance(spaceId, docPath)
+    : undefined;
   await updateDocProvenance(spaceId, docPath, {
     updatedAt: input.updatedAt,
     updatedBy: input.updatedBy,
@@ -2092,6 +2099,16 @@ export async function publishManagedDocGenerationProjection(
   });
   if (!input.contentChanged) return;
   notifyDocContentChanged(spaceId, docPath);
+  // What was there before: the source the writer replaced, or else the
+  // version it replaced.
+  carryCommentsThrough(
+    spaceId,
+    docPath,
+    input.before ? docReadFromSource(input.before, after.storedAs) : null,
+    after,
+    previous,
+    input
+  );
   if (Array.isArray(after.data)) {
     const { yjsManager } = await import("./yjs-manager.ts");
     await yjsManager.replaceContent(spaceId, docPath, after.data);
@@ -2247,6 +2264,24 @@ async function recordDocVersion(
   return provenance;
 }
 
+/** A Doc's content from its source bytes, as readDoc reads them. */
+function docReadFromSource(
+  bytes: Uint8Array,
+  storedAs: DocReadResult["storedAs"]
+): DocReadResult | null {
+  const text = Buffer.from(bytes).toString("utf8");
+  if (storedAs === "md")
+    return { data: text, format: "markdown", storedAs: "md", error: null };
+  try {
+    const blocks: unknown = JSON.parse(text);
+    return Array.isArray(blocks)
+      ? { data: blocks, format: "blocknote", storedAs: "json", error: null }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Moves the Doc's open comments to where a recorded change put their text.
  * Without the content it replaced, as for a change found on disk, the version
@@ -2258,7 +2293,7 @@ function carryCommentsThrough(
   before: DocReadResult | null,
   after: DocReadResult,
   previous: DocProvenance | undefined,
-  provenance: DocProvenance
+  provenance: Pick<DocProvenance, "versionId">
 ): void {
   if (after.error || after.data === null) return;
   carryComments(spaceId, docPath, async () => {
@@ -3923,6 +3958,8 @@ async function writeDocUnlocked(
         : null;
     if (continued) {
       provenance = continued;
+      // A session's saves record no version; their comments still follow.
+      carryCommentsThrough(spaceId, docPath, before, after, undefined, continued);
     } else if (options?.recordVersion !== false) {
       provenance = await recordDocVersion(spaceId, docPath, before, after, {
         updatedBy: options?.updatedBy ?? "unknown",

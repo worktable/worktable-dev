@@ -9,6 +9,10 @@ import {
   readAnnotation,
 } from "./annotation-store.ts"
 import { commentsCarried } from "./comment-carry.ts"
+import {
+  readRegisteredDocumentSource,
+  replaceRegisteredDocument,
+} from "./document-write-service.ts"
 import { recordExternalDocChange, writeDoc, writeSpace } from "./store.ts"
 import {
   ensureWorkspaceManifest,
@@ -174,6 +178,71 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
       expect((context.block as { id: string }).id).toBe("fresh-2")
     })
 
+    it("tells blocks that read the same apart by which of them is still there", async () => {
+      await writeDoc("space", "same", [
+        paragraph("a", "Same words."),
+        paragraph("b", "Same words."),
+      ])
+      const on = async (blockId: string) =>
+        (
+          await createAnnotation("space", {
+            target: {
+              type: "block",
+              docPath: "same",
+              blockId,
+              quote: "Same words",
+            },
+            category: "comment",
+            body: `On ${blockId}`,
+          })
+        ).annotation.id
+      const onA = await on("a")
+      const onB = await on("b")
+      await edit("same", [paragraph("b", "Same words.")])
+      expect((await readAnnotation("space", onA)).target).toMatchObject({
+        removed: true,
+      })
+      const kept = (await readAnnotation("space", onB)).target
+      expect(kept).toMatchObject({ blockId: "b", quote: "Same words" })
+      expect(kept).not.toHaveProperty("removed")
+    })
+
+    it("follows the saves of an editing session, which may record no version", async () => {
+      const session = {
+        updatedBy: "person",
+        source: "browser",
+        continueSession: true,
+      }
+      await writeDoc("space", "notes", [paragraph("plan", "We launch soon.")])
+      await writeDoc(
+        "space",
+        "notes",
+        [paragraph("plan", "We launch in March.")],
+        session
+      )
+      const { annotation } = await createAnnotation("space", {
+        target: {
+          type: "block",
+          docPath: "notes",
+          blockId: "plan",
+          quote: "March",
+        },
+        category: "comment",
+        body: "Sure?",
+      })
+      const saved = await writeDoc(
+        "space",
+        "notes",
+        [paragraph("plan", "We launch in April.")],
+        session
+      )
+      expect(saved.ok).toBe(true)
+      await commentsCarried("space")
+      expect(
+        (await readAnnotation("space", annotation.id)).target
+      ).toMatchObject({ quote: "April" })
+    })
+
     it("follows a change made to the file on disk", async () => {
       await writeDoc(
         "space",
@@ -207,3 +276,72 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
     })
   })
 }
+
+describe("comments follow a document replaced through the documents API", () => {
+  let root: string
+  let appDir: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "worktable-comment-carry-v2-"))
+    appDir = await mkdtemp(join(tmpdir(), "worktable-comment-carry-v2-app-"))
+    setWorkspaceRootOverride(root)
+    setAppDirOverride(appDir)
+    ensureWorkspaceManifest()
+    const now = new Date().toISOString()
+    await writeSpace({
+      type: "worktable.space",
+      version: 1,
+      id: "space",
+      name: "Space",
+      createdAt: now,
+      updatedAt: now,
+      createdBy: "test",
+      settings: {},
+    })
+  })
+
+  afterEach(async () => {
+    await commentsCarried("space")
+    setWorkspaceRootOverride(null)
+    setAppDirOverride(null)
+    await rm(root, { recursive: true, force: true })
+    await rm(appDir, { recursive: true, force: true })
+  })
+
+  it("carries a comment through the replacement", async () => {
+    await writeDoc(
+      "space",
+      "pricing",
+      prices("We charge per month. Refunds within 30 days.")
+    )
+    const { annotation } = await createAnnotation("space", {
+      target: {
+        type: "doc",
+        docPath: "pricing",
+        quote: "Refunds within 30 days",
+      },
+      category: "comment",
+      body: "Which plans?",
+    })
+    const read = await readRegisteredDocumentSource({
+      spaceId: "space",
+      path: "pricing",
+    })
+    await replaceRegisteredDocument({
+      spaceId: "space",
+      path: "pricing",
+      bytes: new TextEncoder().encode(
+        prices("We charge per month. Refunds within 14 days.")
+      ),
+      expectedRevision: read.sourceRevision,
+      updatedBy: "test",
+      source: "test",
+    })
+    await commentsCarried("space")
+    expect((await readAnnotation("space", annotation.id)).target).toMatchObject(
+      {
+        quote: "Refunds within 14 days",
+      }
+    )
+  })
+})

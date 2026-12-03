@@ -9,6 +9,12 @@
 export type PassageAfterEdit =
   | { state: "same" | "edited"; start: number; end: number }
   | { state: "removed" }
+  /**
+   * Part of a rewrite much larger than itself: a comparison word by word
+   * says little about where it went. [start, end) is the new text that
+   * replaced it, to look for its words in.
+   */
+  | { state: "rewritten"; start: number; end: number }
 
 /** Old text [from, to) became new text [at, until). */
 interface Change {
@@ -17,6 +23,12 @@ interface Change {
   at: number
   until: number
 }
+
+/**
+ * A change larger than twice a passage and this many characters more is a
+ * rewrite around it, rather than an edit of it.
+ */
+const REWRITE_MARGIN = 64
 
 /** Past this many token edits, the middle of a change counts as one rewrite. */
 const MAX_EDIT_DISTANCE = 1000
@@ -155,7 +167,31 @@ function changes(before: string, after: string): Change[] {
     open.until = Math.max(open.until, y)
   }
   if (open) found.push(open)
-  return found
+  return joinRewrites(found)
+}
+
+/**
+ * Changes close together are one rewrite: a few words that happen to read
+ * the same between two changes, each larger than them, join them, as a
+ * rewritten paragraph keeps its "the" and "and". Joined changes are larger,
+ * so a whole rewrite joins up.
+ */
+function joinRewrites(found: Change[]): Change[] {
+  const size = (change: Change) =>
+    Math.max(change.to - change.from, change.until - change.at)
+  const joined: Change[] = []
+  for (const change of found) {
+    let next = change
+    while (joined.length > 0) {
+      const last = joined[joined.length - 1]!
+      const between = next.from - last.to
+      if (between > size(last) || between > size(next)) break
+      joined.pop()
+      next = { from: last.from, to: next.to, at: last.at, until: next.until }
+    }
+    joined.push(next)
+  }
+  return joined
 }
 
 /** Where a place in the old text is in the new one. */
@@ -184,8 +220,8 @@ function moved(
  * the old text into the new. Untouched, a passage moves with the text around
  * it. Edited, it covers what is there now, including a rewrite of just its
  * own words. Removed, when its words went and nothing was written in their
- * place, or only as part of a larger rewrite: then the comment is no longer
- * about any text in particular.
+ * place. Rewritten, when it was part of a much larger rewrite: the caller
+ * looks for it again in the text that replaced it.
  */
 export function textEdit(
   before: string,
@@ -204,6 +240,22 @@ export function textEdit(
           state: "same",
           start: moved(all, start, "start"),
           end: moved(all, end, "end"),
+        }
+      }
+      // Within a large rewrite, the words that line up are as likely
+      // another sentence's as its own.
+      const limit = 2 * (end - start) + REWRITE_MARGIN
+      if (
+        touching.some(
+          (change) =>
+            change.until > change.at &&
+            Math.max(change.to - change.from, change.until - change.at) > limit
+        )
+      ) {
+        return {
+          state: "rewritten",
+          start: Math.min(...touching.map((change) => change.at)),
+          end: Math.max(...touching.map((change) => change.until)),
         }
       }
       const within = touching.find(

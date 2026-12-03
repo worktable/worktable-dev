@@ -132,11 +132,40 @@ export function carriedTargets(
    */
   const blockText = (reading: Reading, span: Span) =>
     reading.text.slice(span.start, span.end)
+  /**
+   * What the comparison can't settle on its own. Part of a much larger
+   * rewrite, the words that line up are as likely another sentence's: the
+   * passage is looked for in the whole Doc as a reader would, and is
+   * removed only if it isn't there. Removed, its words may have moved with
+   * the text around them, as when a section is moved: there, with that
+   * text, it follows them; the same words elsewhere don't take it.
+   */
+  type Settled = Exclude<PassageAfterEdit, { state: "rewritten" }>
+  const settle = (
+    carried: PassageAfterEdit,
+    selector: PassageSelector
+  ): Settled => {
+    if (carried.state !== "rewritten" && carried.state !== "removed")
+      return carried
+    const found = findPassage(now.text, selector, undefined, {
+      strict: carried.state === "removed",
+    })
+    return found
+      ? { state: "edited", start: found.start, end: found.end }
+      : { state: "removed" }
+  }
   /** Where the whole Doc's edit puts a passage. */
-  const acrossDoc = (found: Span, id: string | undefined): PassageAfterEdit => {
-    const carried = (wholeEdit ??= textEdit(was.text, now.text)).passage(
-      found.start,
-      found.end
+  const acrossDoc = (
+    found: Span,
+    id: string | undefined,
+    selector: PassageSelector
+  ): Settled => {
+    const carried = settle(
+      (wholeEdit ??= textEdit(was.text, now.text)).passage(
+        found.start,
+        found.end
+      ),
+      selector
     )
     if (carried.state === "removed") return carried
     // Landed in another block that is still there, on words that block
@@ -153,12 +182,12 @@ export function carriedTargets(
     }
     return carried
   }
-  const carry = (found: Span): PassageAfterEdit => {
+  const carry = (found: Span, selector: PassageSelector): Settled => {
     const id = blockAt(was, found.start)
     const from = id === undefined ? undefined : was.blocks.get(id)
     const to = id === undefined ? undefined : now.blocks.get(id)
     if (id === undefined || !from || !to || found.end > from.end)
-      return acrossDoc(found, id)
+      return acrossDoc(found, id, selector)
     let edit = blockEdits.get(id)
     if (!edit) {
       edit = textEdit(blockText(was, from), blockText(now, to))
@@ -168,19 +197,21 @@ export function carriedTargets(
       found.start - from.start,
       found.end - from.start
     )
-    const local: PassageAfterEdit =
+    const local = settle(
       inBlock.state === "removed"
         ? inBlock
         : {
             ...inBlock,
             start: inBlock.start + to.start,
             end: inBlock.end + to.start,
-          }
+          },
+      selector
+    )
     if (local.state === "same") return local
     // Words that left the block may have gone on into a new one, as when a
     // paragraph is split: the whole Doc's edit, which sees them there, says
     // so, and is taken when it keeps the passage in this block or a new one.
-    const whole = acrossDoc(found, id)
+    const whole = acrossDoc(found, id, selector)
     if (whole.state === "removed") return local
     const landed = blockAt(now, whole.start)
     return landed === id || (landed !== undefined && !was.blocks.has(landed))
@@ -215,7 +246,7 @@ export function carriedTargets(
     const blockId = "blockId" in target ? target.blockId : undefined
     const found = find(was, selector, blockId)
     if (!found) continue
-    const carried = carry(found)
+    const carried = carry(found, selector)
     if (carried.state === "removed") {
       // Kept as it was, so it still shows the words it was about; marked
       // so that the same words elsewhere never take it.

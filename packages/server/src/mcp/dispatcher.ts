@@ -2337,16 +2337,22 @@ async function _dispatchOperationInner(
       if (changedSince !== undefined && Array.isArray(result.records)) {
         const names = await agentNamesByPrincipal().catch(() => new Map<string, string>())
         const changes: Record<string, { changes: RecordChange[]; total: number }> = {}
+        // One budget for every Record's changes, as a history read has: past
+        // it a Record keeps its total, and its history read says the rest.
+        let bytes = 0
         for (const record of result.records) {
           const kept = await changesAfter(spaceId, collectionId, record.id, changedSince, CHANGED_SINCE_PER_RECORD)
-          changes[record.id] = {
-            total: kept.total,
-            changes: kept.changes.map((change) =>
-              change.by.kind === "agent" && names.has(change.by.id)
-                ? { ...change, by: { ...change.by, name: names.get(change.by.id)! } }
-                : change
-            ),
+          const shown: RecordChange[] = []
+          for (const kept1 of kept.changes) {
+            const change =
+              kept1.by.kind === "agent" && names.has(kept1.by.id)
+                ? { ...kept1, by: { ...kept1.by, name: names.get(kept1.by.id)! } }
+                : kept1
+            bytes += Buffer.byteLength(JSON.stringify(change))
+            if (bytes > RECORD_HISTORY_PAGE_BYTES) break
+            shown.push(change)
           }
+          changes[record.id] = { total: kept.total, changes: shown }
         }
         ;(result as typeof result & { changes?: typeof changes }).changes = changes
       }

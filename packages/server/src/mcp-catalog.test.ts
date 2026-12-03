@@ -551,6 +551,17 @@ describe("the preview tools", () => {
     // It composes with a filter, and asks for a collection, not one Record.
     expect(((await call("worktable_records_query", { ...at, changedSince: since, where: { status: "skipped" } })).records as Array<{ id: string }>).map((record) => record.id)).toEqual(["r2"])
     await expect(call("worktable_records_query", { ...at, recordId: "r1", changedSince: since })).rejects.toThrow("changedSince queries a collection")
+
+    // Large changes share one budget: past it a Record keeps its total and says no more.
+    const large = "word ".repeat(9000)
+    for (const recordId of ["r1", "r2", "r3"]) {
+      await updateRecord(spaceId as string, "replies", recordId, { data: { title: `${recordId} ${large}` }, updatedBy: "user" })
+    }
+    const big = (await call("worktable_records_query", { ...at, changedSince: since, select: ["status"] })).changes as Record<string, { changes: unknown[]; total: number }>
+    expect(JSON.stringify(big).length).toBeLessThan(80 * 1024)
+    const counted = Object.values(big)
+    expect(counted.reduce((n, entry) => n + entry.total, 0)).toBe(5)
+    expect(counted.some((entry) => entry.changes.length < entry.total)).toBe(true)
   })
 
   it("name the Worktable a result came from and take a Space by its handle", async () => {

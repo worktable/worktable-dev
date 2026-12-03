@@ -185,7 +185,10 @@ function withReactionsOn(annotation: Annotation, messageId: string | undefined, 
  * and a failure goes back to what the server confirmed, never to a state
  * another reaction only showed.
  */
-const reactionTracks = new Map<string, { newest: number; inFlight: number; confirmed: Reaction[] | undefined }>();
+const reactionTracks = new Map<
+  string,
+  { newest: number; inFlight: number; confirmed: Reaction[] | undefined; newestFailed: boolean }
+>();
 let reactionCount = 0;
 
 export function useCommentReaction(spaceId: string) {
@@ -203,9 +206,10 @@ export function useCommentReaction(spaceId: string) {
       reactToAnnotation(spaceId, input.annotationId, { emoji: input.emoji, remove: input.remove, ...(input.messageId ? { messageId: input.messageId } : {}) }),
     onMutate: async (input) => {
       const key = `${input.annotationId}:${input.messageId ?? ""}`;
-      const track = reactionTracks.get(key) ?? { newest: 0, inFlight: 0, confirmed: input.previous };
+      const track = reactionTracks.get(key) ?? { newest: 0, inFlight: 0, confirmed: input.previous, newestFailed: false };
       const sent = ++reactionCount;
       track.newest = sent;
+      track.newestFailed = false;
       track.inFlight += 1;
       reactionTracks.set(key, track);
       await queryClient.cancelQueries({ queryKey: ["annotations", spaceId] });
@@ -216,16 +220,18 @@ export function useCommentReaction(spaceId: string) {
     onError: (_error, input, context) => {
       const track = context && reactionTracks.get(context.key);
       if (!track || track.newest !== context.sent) return;
+      track.newestFailed = true;
       patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) =>
         withReactionsOn(annotation, input.messageId, track.confirmed)
       );
     },
-    // A later reaction's answer holds this one's too.
+    // A later reaction's answer holds this one's too; once the newest has
+    // failed, an earlier one that succeeds is what the server holds.
     onSuccess: (result, input, context) => {
       const track = context && reactionTracks.get(context.key);
       if (!track) return;
       track.confirmed = reactionsOn(result.annotation, input.messageId);
-      if (track.newest !== context.sent) return;
+      if (track.newest !== context.sent && !track.newestFailed) return;
       patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) =>
         withReactionsOn(annotation, input.messageId, track.confirmed)
       );

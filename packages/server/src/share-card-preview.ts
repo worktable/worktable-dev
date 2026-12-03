@@ -307,7 +307,9 @@ async function renderShareCardOnPage(
     pending++
     lastActivity = Date.now()
     try {
-      return await broker(data)
+      const reply = await broker(data)
+      if (reply.status === 429 || reply.status >= 500) brokerFailed = true
+      return reply
     } catch {
       brokerFailed = true
       return fail(503, "LINK_BUSY", "Try again in a moment.")

@@ -22,6 +22,8 @@ import { renameDocAndSync } from "./doc-rename.ts"
 import { ownerIdentity } from "./auth.ts"
 import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
 import { gatewayAdmits } from "./hosted.ts"
+import { linkBudgets } from "./link-budget.ts"
+import { linkGrantOf } from "./link-grant.ts"
 import { publicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
@@ -202,9 +204,9 @@ afterEach(async () => {
   closeShareLinkStores()
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
+
   process.env = { ...originalEnv }
   await Promise.all([
-
     rm(appDir, { recursive: true, force: true }),
     rm(workspaceDir, { recursive: true, force: true }),
   ])
@@ -598,6 +600,7 @@ describe("Cloud document share HTTP boundary", () => {
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
     ])
     let captures = 0
+    let requestRecords = true
     const mainFrame = {}
     const poolWithFrame = new PreviewBrowserPool({
       launch: async () => ({
@@ -607,29 +610,53 @@ describe("Cloud document share HTTP boundary", () => {
             routeWebSocket: async () => {},
             addInitScript: async () => {},
             on: () => {},
-            newPage: async () => ({
-              setDefaultTimeout: () => {},
-              setDefaultNavigationTimeout: () => {},
-              on: () => {},
-              setViewportSize: async () => {},
-              emulateMedia: async () => {},
-              exposeBinding: async () => {},
-              route: async () => {},
-              goto: async () => {},
-              mainFrame: () => mainFrame,
-              frames: () => [
-                {
-                  parentFrame: () => mainFrame,
-                  waitForLoadState: async () => {},
-                  evaluate: async () => {},
+            newPage: async () => {
+              let request:
+                | ((
+                    source: { frame: object },
+                    message: unknown
+                  ) => Promise<unknown>)
+                | undefined
+              return {
+                setDefaultTimeout: () => {},
+                setDefaultNavigationTimeout: () => {},
+                on: () => {},
+                setViewportSize: async () => {},
+                emulateMedia: async () => {},
+                exposeBinding: async (
+                  _name: string,
+                  binding: typeof request
+                ) => {
+                  request = binding
                 },
-              ],
-              screenshot: async () => {
-                captures += 1
-                return fakePng
-              },
-              close: async () => {},
-            }),
+                route: async () => {},
+                goto: async () => {
+                  if (requestRecords) {
+                    await request?.(
+                      { frame: mainFrame },
+                      {
+                        type: "request",
+                        path: "/link/records/tasks/query",
+                        method: "POST",
+                      }
+                    )
+                  }
+                },
+                mainFrame: () => mainFrame,
+                frames: () => [
+                  {
+                    parentFrame: () => mainFrame,
+                    waitForLoadState: async () => {},
+                    evaluate: async () => {},
+                  },
+                ],
+                screenshot: async () => {
+                  captures += 1
+                  return fakePng
+                },
+                close: async () => {},
+              }
+            },
             close: async () => {},
           }),
           close: async () => {},
@@ -640,6 +667,12 @@ describe("Cloud document share HTTP boundary", () => {
     })
     try {
       await runWithPreviewBrowserPool(poolWithFrame, async () => {
+        const { limits } = linkGrantOf({ kind: "html", grant: null })!
+        linkBudgets.take(htmlLink.link.id, limits.rowsPerHour, limits)
+        const limited = await publicRequest(previewTicket, "/public/share/card")
+        expect(limited.status).toBe(503)
+        expect(captures).toBe(0)
+        requestRecords = false
         const first = await publicRequest(previewTicket, "/public/share/card")
         expect(first.status).toBe(200)
         expect(first.headers.get("Content-Type")).toBe("image/png")

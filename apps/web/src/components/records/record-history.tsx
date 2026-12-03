@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import type {
   DocumentListItem,
@@ -26,7 +26,6 @@ import {
   type RecordFieldColumn,
 } from "@/lib/records"
 import { readRecordHistory } from "@/lib/records-api"
-import { RelativeTime } from "@/lib/time"
 import { humanizeSegment } from "@/lib/tree"
 import { groupByDay } from "@/lib/activity-format"
 import {
@@ -163,7 +162,6 @@ function ValueChange({
   spaceId,
   expanded,
   onPick,
-  stack = false,
 }: {
   label: ReactNode
   column: RecordFieldColumn
@@ -172,12 +170,9 @@ function ValueChange({
   expanded?: ExpandedRecords
   /** Shows only this field's changes. */
   onPick?: () => void
-  /** On a narrow screen, the field's name above its change. */
-  stack?: boolean
 }) {
-  const row = stack
-    ? "grid items-start gap-1 sm:grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] sm:gap-3"
-    : "grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3"
+  // The field's name above its change, as the record's own fields read.
+  const row = "grid min-w-0 gap-1"
   const filled = (side: unknown) => side !== undefined && side !== null && side !== ""
   const had = change.beforeTooLarge === true || filled(change.before)
   const has = change.afterTooLarge === true || filled(change.after)
@@ -209,7 +204,7 @@ function ValueChange({
   ) {
     return (
       <div className={row}>
-        <dt className="truncate text-muted-foreground">{name}</dt>
+        <dt className="truncate text-xs text-muted-foreground">{name}</dt>
         <dd className="min-w-0">
           <TextChange
             before={had ? (change.before as string) : undefined}
@@ -240,7 +235,7 @@ function ValueChange({
     )
   return (
     <div className={row}>
-      <dt className="truncate text-muted-foreground">{name}</dt>
+      <dt className="truncate text-xs text-muted-foreground">{name}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-foreground/90">
         {had && (
           <span className="min-w-0 text-muted-foreground line-through decoration-muted-foreground">
@@ -268,9 +263,13 @@ function ValueChange({
   )
 }
 
+/** Changes shown at first, and how many more each Show Older adds. */
+const SHOWN = 20
+
 /**
- * A record's changes, newest first: who changed what, and what it replaced.
- * Read when it is shown, and again only after the record changes.
+ * A record's changes, newest first, the way Activity reads: by day, each with
+ * its time, who made it on the line joining them, and the change itself. Read
+ * when it first scrolls into view, and again only after the record changes.
  */
 export function RecordHistory({
   spaceId,
@@ -278,7 +277,7 @@ export function RecordHistory({
   record,
   expanded,
   documents,
-  layout = "panel",
+  onSeen,
 }: {
   spaceId: string
   schema: RecordCollectionSchema | undefined
@@ -286,12 +285,27 @@ export function RecordHistory({
   expanded?: ExpandedRecords
   /** The Space's documents, to name a page a change was made through. */
   documents?: readonly DocumentListItem[]
-  /** On a full page the changes read as Activity does: by day, on a timeline. */
-  layout?: "panel" | "page"
+  /** Called once, when History first comes into view. */
+  onSeen?: () => void
 }) {
   const nameOf = useActorName()
   // One field's changes only, picked from the menu or a field's name.
   const [only, setOnly] = useState<string | null>(null)
+  const [limit, setLimit] = useState(SHOWN)
+  const [seen, setSeen] = useState(false)
+  const section = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const element = section.current
+    if (!element || seen) return
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      watch.disconnect()
+      setSeen(true)
+      onSeen?.()
+    })
+    watch.observe(element)
+    return () => watch.disconnect()
+  }, [seen, onSeen])
   const { data, isPending, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useInfiniteQuery({
       queryKey: [
@@ -310,24 +324,13 @@ export function RecordHistory({
           : undefined,
       // History for one state of the record never changes.
       staleTime: Number.POSITIVE_INFINITY,
+      enabled: seen,
     })
   const changes = useMemo(
     () => data?.pages.flatMap((page) => page.changes) ?? [],
     [data]
   )
   const paths = useMemo(() => documentPaths(changes, schema), [changes, schema])
-  if (isPending) {
-    return (
-      <div aria-hidden className="space-y-2 pt-1">
-        <div className="h-3 w-2/3 rounded bg-surface-inset" />
-        <div className="h-3 w-1/2 rounded bg-surface-inset" />
-      </div>
-    )
-  }
-  // Changes already shown stay when older ones fail to load: Show Older
-  // asks for them again.
-  if (!data) return <p>Couldn’t load the history.</p>
-  if (changes.length === 0) return <p>No changes kept yet.</p>
   const rowsOf = (change: RecordChange) => [
     ...Object.entries(change.fields ?? {}).map(([key, value]) => {
       const column = columnFor(key, schema)
@@ -347,8 +350,8 @@ export function RecordHistory({
   const touched = new Map<string, { name: string; count: number }>()
   for (const change of changes) {
     for (const row of rowsOf(change)) {
-      const seen = touched.get(row.id)
-      touched.set(row.id, { name: row.name, count: (seen?.count ?? 0) + 1 })
+      const seenRow = touched.get(row.id)
+      touched.set(row.id, { name: row.name, count: (seenRow?.count ?? 0) + 1 })
     }
   }
   const picking = touched.size > 1
@@ -362,121 +365,131 @@ export function RecordHistory({
       : humanizeSegment(path.split("/").at(-1) ?? path)
   }
   // The changes shown: all of them, or those that touched the picked field.
-  const visible = changes.flatMap((change) => {
+  const matching = changes.flatMap((change) => {
     const all = rowsOf(change)
     const rows = field === null ? all : all.filter((row) => row.id === field)
-    return field !== null && rows.length === 0 ? [] : [{ change, rows }]
+    return field !== null && rows.length === 0 ? [] : [{ at: change.at, change, rows }]
   })
-  const who = (change: RecordChange) => (
-    <>
-      <span className="font-medium text-foreground">{nameOf(change.by)}</span>
-      {change.page && <> on {pageTitle(change.page)}</>}
-      {change.kind !== "changed" && field === null && (
-        <> · {KIND_WORDS[change.kind]}</>
-      )}
-    </>
-  )
-  const what = (change: RecordChange, rows: ReturnType<typeof rowsOf>) => (
-    <>
-      {change.reason && field === null && <p>{change.reason}</p>}
-      {rows.length > 0 && (
-        <dl className="space-y-1.5">
-          {rows.map((row) => (
-            <ValueChange
-              key={row.id}
-              label={row.label}
-              column={row.column}
-              change={row.value}
-              spaceId={spaceId}
-              expanded={expanded}
-              onPick={picking && field === null ? () => setOnly(row.id) : undefined}
-              stack={layout === "page"}
-            />
-          ))}
-        </dl>
-      )}
-    </>
-  )
-  const older = hasNextPage && (
-    <Button
-      variant="ghost"
-      size="xs"
-      disabled={isFetchingNextPage}
-      onClick={() => void fetchNextPage()}
+  const visible = matching.slice(0, limit)
+  const more = matching.length > limit || hasNextPage
+  const showOlder = () => {
+    setLimit(limit + SHOWN)
+    if (matching.length <= limit + SHOWN && hasNextPage) void fetchNextPage()
+  }
+  const picker = picking && (
+    <Select
+      value={field ?? "all"}
+      onValueChange={(next) => setOnly(next === "all" || next === null ? null : String(next))}
     >
-      Show Older
-    </Button>
+      <SelectTrigger
+        aria-label="Field"
+        className="-mr-2 h-7 w-auto gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:text-foreground"
+      >
+        <SelectValue>{field === null ? "All Fields" : touched.get(field)?.name}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="all">All Fields</SelectItem>
+        {[...touched].map(([id, { name, count }]) => (
+          <SelectItem key={id} value={id}>
+            <span className="flex w-full items-baseline justify-between gap-4">
+              <span className="truncate">{name}</span>
+              <span className="text-muted-foreground tabular-nums">{count}</span>
+            </span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
-  const list =
-    layout === "page" ? (
-      <div>
-        {groupByDay(visible.map(({ change, rows }) => ({ at: change.at, change, rows }))).map((group) => (
-          <section key={group.label} aria-label={group.label}>
-            <h3 className="mt-6 mb-1 flex items-center gap-3 text-xs font-semibold text-foreground after:h-px after:flex-1 after:bg-border">
-              {group.label}
-            </h3>
-            <ActivityList>
-              {group.items.map(({ change, rows }, index) => (
-                <ActivityTimelineEntry
-                  key={change.id}
-                  at={change.at}
-                  actor={change.by}
-                  last={index === group.items.length - 1}
-                >
-                  <p className="break-words">{who(change)}</p>
-                  <div className="mt-1.5 space-y-2">{what(change, rows)}</div>
-                </ActivityTimelineEntry>
-              ))}
-            </ActivityList>
-          </section>
-        ))}
-        {older && <div className="mt-6">{older}</div>}
-      </div>
-    ) : (
-      <ol className="divide-y divide-border/60">
-        {visible.map(({ change, rows }) => (
-          <li key={change.id} className="space-y-2 py-3 first:pt-1 last:pb-0">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0">{who(change)}</span>
-              <RelativeTime iso={change.at} />
-            </div>
-            {what(change, rows)}
-          </li>
-        ))}
-        {older && <li className="pt-2">{older}</li>}
-      </ol>
-    )
-  const shown = (
+  const body = isPending ? (
+    <div aria-hidden className="space-y-4 pt-4">
+      {[0, 1, 2].map((index) => (
+        <div key={index} className="flex gap-3">
+          <div className="h-3 w-15 shrink-0 animate-pulse rounded bg-muted" />
+          <div className="size-6 shrink-0 animate-pulse rounded-full bg-muted" />
+          <div className="h-9 flex-1 animate-pulse rounded-md bg-muted" />
+        </div>
+      ))}
+    </div>
+  ) : !data ? (
+    // Changes already shown stay when older ones fail to load: Show Older
+    // asks for them again.
+    <p className="pt-3 text-sm text-muted-foreground">Couldn’t load the history.</p>
+  ) : changes.length === 0 ? (
+    <p className="pt-3 text-sm text-muted-foreground">No changes yet.</p>
+  ) : (
     <>
-      {picking && (
-        <Select
-          value={field ?? "all"}
-          onValueChange={(next) => setOnly(next === "all" || next === null ? null : String(next))}
-        >
-          <SelectTrigger aria-label="Field" className="mt-1 mb-1 h-7 w-auto max-w-full text-xs">
-            <SelectValue>{field === null ? "All Fields" : touched.get(field)?.name}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Fields</SelectItem>
-            {[...touched].map(([id, { name, count }]) => (
-              <SelectItem key={id} value={id}>
-                <span className="flex w-full items-baseline justify-between gap-4">
-                  <span className="truncate">{name}</span>
-                  <span className="text-muted-foreground tabular-nums">{count}</span>
-                </span>
-              </SelectItem>
+      {groupByDay(visible).map((group) => (
+        <section key={group.label} aria-label={group.label}>
+          <h3 className="mt-6 mb-1 flex items-center gap-3 text-xs font-semibold text-foreground after:h-px after:flex-1 after:bg-border">
+            {group.label}
+          </h3>
+          <ActivityList>
+            {group.items.map(({ change, rows }, index) => (
+              <ActivityTimelineEntry
+                key={change.id}
+                at={change.at}
+                actor={change.by}
+                last={index === group.items.length - 1}
+              >
+                <p className="break-words">
+                  <span className="font-medium text-foreground">{nameOf(change.by)}</span>
+                  {change.page && <> on {pageTitle(change.page)}</>}
+                  {change.kind !== "changed" && field === null && (
+                    <> · {KIND_WORDS[change.kind]}</>
+                  )}
+                </p>
+                {change.reason && field === null && (
+                  <p className="mt-1.5 break-words text-foreground/90">{change.reason}</p>
+                )}
+                {rows.length > 0 && (
+                  <dl className="mt-2 space-y-3">
+                    {rows.map((row) => (
+                      <ValueChange
+                        key={row.id}
+                        label={row.label}
+                        column={row.column}
+                        change={row.value}
+                        spaceId={spaceId}
+                        expanded={expanded}
+                        onPick={picking && field === null ? () => setOnly(row.id) : undefined}
+                      />
+                    ))}
+                  </dl>
+                )}
+              </ActivityTimelineEntry>
             ))}
-          </SelectContent>
-        </Select>
+          </ActivityList>
+        </section>
+      ))}
+      {more && (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="mt-4"
+          disabled={isFetchingNextPage}
+          onClick={showOlder}
+        >
+          Show Older
+        </Button>
       )}
-      {list}
     </>
+  )
+  const content = (
+    <section ref={section} aria-label="History">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[11px] font-medium uppercase tracking-[0.11em] text-muted-foreground">
+          History
+        </h2>
+        {picker}
+      </div>
+      {body}
+    </section>
   )
   return paths.length > 0 ? (
     <DocumentReferenceScope spaceId={spaceId} paths={paths}>
-      {shown}
+      {content}
     </DocumentReferenceScope>
   ) : (
-    shown
+    content
   )
 }

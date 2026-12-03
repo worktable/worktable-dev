@@ -1,5 +1,5 @@
 import { useSpace } from "@/lib/queries"
-import { useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Hash, Info, Loader2, Maximize2, MoreVertical, ExternalLink, RotateCcw, SearchX, Trash, X } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -215,7 +215,9 @@ export function RecordDetailBody({
   onClose: () => void
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
+  // Set once History comes into view, so the pages it names are looked up.
+  const [historySeen, setHistorySeen] = useState(false)
+  const seeHistory = useCallback(() => setHistorySeen(true), [])
   const scrollRef = useScrollFade<HTMLDivElement>()
   const sections = recordDetailSections(schema, record)
   const archived = Boolean(record.archive)
@@ -226,8 +228,8 @@ export function RecordDetailBody({
   const writtenByHtmlDoc = [record.createdBy, record.updatedBy].some((actor) => actor?.startsWith("widget:"))
   const { data: documents } = useQuery({
     ...documentsQueryOptions(spaceId),
-    // An open history may name a page an earlier change was made through.
-    enabled: writtenByHtmlDoc || historyOpen,
+    // History, once in view, may name a page an earlier change was made through.
+    enabled: writtenByHtmlDoc || historySeen,
     refetchOnMount: (query) => query.state.isInvalidated,
   })
   const actors = { agents: agentData?.agents, documents }
@@ -319,33 +321,15 @@ export function RecordDetailBody({
     </Collapsible>
   ) : null
 
-  // What changed, and what it replaced: read when it is opened.
-  const historyList = historyOpen ? (
-    <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} />
-  ) : null
-
-  // On the full page History reads as Activity does, across the main column;
-  // in the side panel it opens under Record information.
-  const historySection = (
-    <section aria-label="History">
-      <button
-        type="button"
-        aria-expanded={historyOpen}
-        onClick={() => setHistoryOpen(!historyOpen)}
-        className="flex items-center gap-2 rounded-md text-sm font-semibold text-foreground outline-none hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        History
-        <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
-      </button>
-      {historyOpen && (
-        <div className="mt-2">
-          <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} layout="page" />
-        </div>
-      )}
-    </section>
+  // What changed, and what it replaced: the record's last section, read when
+  // it comes into view, the same on the full page and in the side panel.
+  const historyContent = (
+    <div className="border-t border-border/60 pt-6">
+      <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} onSeen={seeHistory} />
+    </div>
   )
 
-  const provenance = (withHistory: boolean) => (
+  const provenanceContent = (
     <Card className="gap-0 bg-surface-inset py-0">
       <CardContent className="space-y-3 px-4 py-4 text-xs text-muted-foreground">
         <div className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -354,17 +338,6 @@ export function RecordDetailBody({
         </div>
         <ProvenanceRow label="Created" by={recordActorName(record.createdBy, actors)} at={record.createdAt} />
         <ProvenanceRow label="Updated" by={recordActorName(record.updatedBy ?? record.createdBy, actors)} at={record.updatedAt} />
-        {withHistory && (
-          <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
-            <CollapsibleTrigger className="-mx-2 flex h-7 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 text-left text-foreground/80 outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
-              History
-              <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div className="border-t border-border/60 pt-2">{historyList}</div>
-            </CollapsibleContent>
-          </Collapsible>
-        )}
       </CardContent>
     </Card>
   )
@@ -405,12 +378,12 @@ export function RecordDetailBody({
               {archiveNotice}
               {narrativeContent}
               {sourcesContent}
-              {historySection}
+              {historyContent}
             </div>
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
               {propertiesContent}
               {moreContent}
-              {provenance(false)}
+              {provenanceContent}
             </aside>
           </div>
         ) : (
@@ -418,8 +391,8 @@ export function RecordDetailBody({
             {archiveNotice}
             {propertiesContent}
             {moreContent}
-            {provenance(false)}
-            {historySection}
+            {provenanceContent}
+            {historyContent}
           </div>
         )}
       </div>
@@ -436,7 +409,8 @@ export function RecordDetailBody({
           {propertiesContent}
           {sourcesContent}
           {moreContent}
-          {provenance(true)}
+          {provenanceContent}
+          {historyContent}
           {!narrativeContent && !propertiesContent && !sourcesContent && moreCount === 0 && <p className="text-sm text-muted-foreground">No fields.</p>}
         </div>
       </div>

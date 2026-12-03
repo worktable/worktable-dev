@@ -608,9 +608,44 @@ describe("thread MCP operations", () => {
       if (raw.isError) throw new Error(JSON.stringify(raw.content))
       const claimed = raw.structuredContent as { delivery: Record<string, unknown> }
       expect(claimed.delivery).toMatchObject({ kind: "reply", answers: asked.messageId, excerpt: "Yes, shipped." })
+      // The released surface cannot mutate a live preview reply lease.
+      const leaseArgs = {
+        messageId: claimed.delivery.messageId,
+        leaseId: claimed.delivery.leaseId,
+      }
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: { ...leaseArgs, status: "accepted" },
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: { ...leaseArgs, status: "progress", phase: "working" },
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: {
+              ...leaseArgs,
+              status: "failed",
+              retryable: false,
+              code: "TEST",
+              message: "should fail",
+            },
+          })
+        ).isError
+      ).toBe(true)
       const handled = await runtime.callTool({
         name: "worktable_delivery_report",
-        arguments: { messageId: claimed.delivery.messageId, leaseId: claimed.delivery.leaseId, status: "handled" },
+        arguments: { ...leaseArgs, status: "handled" },
       })
       expect(handled.structuredContent).toMatchObject({ reply: { status: "handled" } })
       expect(((await claim(runtime, { replies: true })).structuredContent as { delivery: unknown }).delivery).toBeNull()

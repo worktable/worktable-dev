@@ -99,6 +99,8 @@ export interface ThreadActivityChangeEvent {
   messageId: string
   participantId: string
   identityId?: string
+  /** Internal reply-delivery change: wakes runtimes without thread UI activity. */
+  reply?: boolean
 }
 
 export interface ParticipantsChangeEvent {

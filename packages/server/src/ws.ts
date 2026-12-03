@@ -115,6 +115,7 @@ export class WsManager {
       this.broadcastAll({ type: "spaces_changed" })
     }
 
+    if (event.type === "threadActivity" && event.reply) return
     if (
       event.type === "thread" ||
       event.type === "threadCollectionReconcile" ||

@@ -899,9 +899,13 @@ const ClaimedReplySchema = z.looseObject({
   createdAt: z.string(),
 })
 
-/** The claim's delivery on the preview surface: a message, or a reply. */
+/** The claim's delivery on the preview surface: a message, a comment batch, or a reply. */
 export const ClaimedDeliveryOrReplySchema = z
-  .union([ClaimedDeliverySchema, ClaimedReplySchema])
+  .union([
+    ClaimedDeliverySchema,
+    ClaimedCommentsOutput.shape.delivery,
+    ClaimedReplySchema,
+  ])
   .nullable()
   .optional()
 

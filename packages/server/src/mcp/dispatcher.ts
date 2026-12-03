@@ -1,4 +1,3 @@
-import { isReplyLease, reportReply } from "../reply-deliveries.ts"
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
 import { accessForScopes } from "@worktable/types"
 import { teamsEnabled } from "../team-database.ts"
@@ -121,7 +120,7 @@ import { logError } from "../debug-log.ts"
 import type { WidgetValidationIssue } from "../widget-authoring.ts"
 import {
   authorizeHtmlPermissions,
-  NETWORK_REQUEST_WARNING,
+  pageAccessWarnings,
 } from "../html-permission-authority.ts"
 import {
   CanonicalIdSchema,
@@ -364,18 +363,16 @@ import {
   isGettingStartedSpaceId,
 } from "../getting-started.ts"
 import {
-  acceptDelivery,
   assignResponseRequest,
   claimNextDelivery,
   replyToCommentBatch,
-  failDelivery,
+  reportDeliveryStatus,
   listThreadParticipants,
   isSummaryArchived,
   listThreadSummaries,
   postThreadMessage,
   renameThreadTitle,
   reactToMessage,
-  progressDelivery,
   readThreadMessages,
   readThreadMessage,
   waitForThreadReply,
@@ -1197,15 +1194,6 @@ const REPLIES_GUIDE = `## Replies and reactions
 
 When someone replies to you, you're woken. To acknowledge, react. Reply only when you have something to say: your reply wakes whoever you answer.`
 
-/** A report on a reply a runtime holds, by the agent it is for. */
-async function reportHeldReply(
-  identity: Parameters<typeof resolveParticipant>[0],
-  input: Parameters<typeof reportReply>[1]
-) {
-  const { participant } = await resolveParticipant(identity)
-  return reportReply(participant.id, input)
-}
-
 /** Refused on the released surface, which does not list it. */
 const NOT_RELEASED = "This Worktable doesn't offer that yet."
 
@@ -1478,38 +1466,35 @@ async function _dispatchOperationInner(
     case "thread_delivery.handled": {
       if (context.surface !== "preview") throw new Error(NOT_RELEASED)
       const parsed = AcceptThreadDeliveryInput.parse(args)
-      return { reply: await reportHeldReply(identity, { ...parsed, status: "handled" }) }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "handled",
+        allowReply: true,
+      })
     }
     case "thread_delivery.accept": {
       const parsed = AcceptThreadDeliveryInput.parse(args)
-      if (isReplyLease(parsed.leaseId)) {
-        return { reply: await reportHeldReply(identity, { ...parsed, status: "accepted" }) }
-      }
-      return {
-        activity: await acceptDelivery(
-          identity,
-          parsed.messageId,
-          parsed.leaseId
-        ),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "accepted",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.progress": {
       const parsed = ProgressThreadDeliveryInput.parse(args)
-      if (isReplyLease(parsed.leaseId)) {
-        return { reply: await reportHeldReply(identity, { ...parsed, status: "progress" }) }
-      }
-      return {
-        activity: await progressDelivery(identity, parsed),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "progress",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.fail": {
       const parsed = FailThreadDeliveryInput.parse(args)
-      if (isReplyLease(parsed.leaseId)) {
-        return { reply: await reportHeldReply(identity, { ...parsed, status: "failed" }) }
-      }
-      return {
-        activity: await failDelivery(identity, parsed),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "failed",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.reply": {
       const parsed = ReplyThreadDeliveryInput.parse(args)
@@ -2292,7 +2277,7 @@ async function _dispatchOperationInner(
             revision,
             ...download,
             html: data.html,
-            warnings: validateWidgetHtml(data.html, data.widget.permissions),
+            warnings: validateWidgetHtml(data.html, data.widget.permissions, data.widget.requests),
           }
         })
       })
@@ -2826,6 +2811,7 @@ async function _dispatchOperationInner(
         person: false,
         identity,
         scopes: identity.scopes,
+        ...(typeof html === "string" ? { html } : {}),
       })
       const permissions = granted.permissions
       const explicitId = args["id"] as string | undefined
@@ -2852,11 +2838,11 @@ async function _dispatchOperationInner(
         })
       }
       if (typeof html !== "string") throw new Error("A new HTML Doc needs html.")
-      const warnings = validateWidgetHtml(html, permissions)
+      const warnings = validateWidgetHtml(html, permissions, granted.requests)
       const blockingIssue = getBlockingWidgetIssue(warnings)
       if (blockingIssue)
         throw new Error(`${blockingIssue.code}: ${blockingIssue.message}`)
-      if (granted?.requests?.network) warnings.push(NETWORK_REQUEST_WARNING)
+      warnings.push(...pageAccessWarnings(granted))
       let previewSnapshot: HtmlPreviewSnapshot | undefined
       let previewError: unknown
       const captureSaved = async (saved: {

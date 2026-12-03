@@ -58,13 +58,15 @@ onWorkspaceChange(async (event) => {
       // membership or recipient set to target at the inbox layer.
     }
   } else if (event.type === "threadActivity") {
-    const location = threadEventLocation(event)
-    wake(
-      threadWaiters,
-      threadRevisions,
-      `${threadLocationKey(location)}\0${event.threadId}`
-    )
-    wake(threadWaiters, threadRevisions, event.threadId)
+    if (!event.reply) {
+      const location = threadEventLocation(event)
+      wake(
+        threadWaiters,
+        threadRevisions,
+        `${threadLocationKey(location)}\0${event.threadId}`
+      )
+      wake(threadWaiters, threadRevisions, event.threadId)
+    }
     wake(inboxWaiters, inboxRevisions, event.participantId)
   }
 })

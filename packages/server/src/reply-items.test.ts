@@ -14,8 +14,14 @@ import { markOpened } from "./pending-read.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
 import { threadsRouter } from "./routes/threads.ts"
 import { writeDoc, writeSpace } from "./store.ts"
-import { claimNextDelivery, postThreadMessage, reactToMessage } from "./thread-service.ts"
-import { reportReply } from "./reply-deliveries.ts"
+import {
+  assignResponseRequest,
+  claimNextDelivery,
+  postThreadMessage,
+  reactToMessage,
+  reportDeliveryStatus,
+} from "./thread-service.ts"
+import { takesReplies } from "./thread-delivery-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -184,6 +190,44 @@ describe("a reply tells whoever wrote the message it answers", () => {
     expect((await pendingFor(participant.id)).map((entry) => entry.kind)).toEqual(["threadRequest"])
   })
 
+  it("delivers an assignment added to a reply that was already handled", async () => {
+    const note = await postThreadMessage(atlas, {
+      ...where,
+      to: "Finn",
+      body: "The draft is up.",
+      idempotencyKey: "draft",
+      expectsReply: false,
+    })
+    const feedback = await postThreadMessage(finn, {
+      ...where,
+      threadId: note.threadId,
+      body: "Can you check the heading?",
+      idempotencyKey: "heading",
+      expectsReply: false,
+    })
+    const reply = await claimNextDelivery(atlas, 0, 2, { replies: true })
+    if (!reply || !("kind" in reply) || reply.kind !== "reply" || !("identityId" in reply))
+      throw new Error("Expected a thread reply")
+    await reportDeliveryStatus(atlas, {
+      messageId: reply.messageId,
+      leaseId: reply.leaseId,
+      status: "handled",
+    })
+
+    await assignResponseRequest(finn, {
+      ...where,
+      threadId: note.threadId,
+      messageId: feedback.messageId,
+      identityId: reply.identityId,
+    })
+    const assignment = await claimNextDelivery(atlas, 0, 2, { replies: true })
+    expect(assignment).toMatchObject({
+      messageId: feedback.messageId,
+      message: { responseRequest: { status: "open" } },
+    })
+    expect(assignment).not.toHaveProperty("kind", "reply")
+  })
+
   it("tells nobody on the released surface, and follows the preview being turned off and on", async () => {
     const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
     const thanks = await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
@@ -261,12 +305,83 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // Held: a second runtime of the same agent gets nothing meanwhile.
     expect(await claimNextDelivery(atlas, 0, 2, { replies: true })).toBeNull()
     const reply = claimed as { messageId: string; leaseId: string }
-    const { participant } = await resolveParticipant(atlas)
-    expect(reportReply(participant.id, { ...reply, status: "accepted" }).status).toBe("held")
+    expect(
+      await reportDeliveryStatus(atlas, { ...reply, status: "accepted" })
+    ).toEqual({ reply: { messageId: reply.messageId, status: "held" } })
+    // Reading the thread mid-turn must not settle a reply while its lease is active.
+    await markOpened(atlas, {
+      kind: "thread",
+      threadId: asked.threadId,
+      messageIds: [reply.messageId],
+    })
+    expect(await replies(atlas)).toHaveLength(1)
+    // A retryable failure releases the reply so another claim gets it again.
+    expect(
+      await reportDeliveryStatus(atlas, {
+        ...reply,
+        status: "failed",
+        retryable: true,
+        code: "TRANSIENT",
+        message: "Try again",
+      })
+    ).toEqual({ reply: { messageId: reply.messageId, status: "released" } })
+    const reclaimed = (await claimNextDelivery(atlas, 0, 2, {
+      replies: true,
+    })) as { messageId: string; leaseId: string }
+    expect(reclaimed.messageId).toBe(reply.messageId)
+    expect(reclaimed.leaseId).not.toBe(reply.leaseId)
     // A quiet turn ends it: the reply is handled without a word.
-    expect(reportReply(participant.id, { ...reply, status: "handled" }).status).toBe("handled")
+    expect(
+      await reportDeliveryStatus(atlas, { ...reclaimed, status: "handled" })
+    ).toEqual({ reply: { messageId: reclaimed.messageId, status: "handled" } })
     expect(await replies(atlas)).toEqual([])
     expect(await claimNextDelivery(atlas, 0, 2, { replies: true })).toBeNull()
-    expect(() => reportReply(participant.id, { ...reply, status: "handled" })).toThrow()
+    await expect(
+      reportDeliveryStatus(atlas, { ...reclaimed, status: "handled" })
+    ).rejects.toThrow()
+    // Reply opt-in is persisted in the delivery store across cold reads.
+    const { participant } = await resolveParticipant(atlas)
+    const prevModel = process.env.WORKTABLE_MODEL
+    process.env.WORKTABLE_MODEL = "0"
+    try {
+      expect(await takesReplies(participant.id)).toBe(true)
+    } finally {
+      if (prevModel === undefined) delete process.env.WORKTABLE_MODEL
+      else process.env.WORKTABLE_MODEL = prevModel
+    }
+  })
+
+  it("lets a runtime report handled after reacting to a claimed reply, once", async () => {
+    const asked = await postThreadMessage(atlas, {
+      ...where,
+      to: "Finn",
+      body: "Shipped?",
+      idempotencyKey: "react-handoff",
+      expectsReply: false,
+    })
+    const answer = await postThreadMessage(finn, {
+      ...where,
+      threadId: asked.threadId,
+      body: "Shipped.",
+      idempotencyKey: "react-answer",
+      expectsReply: false,
+    })
+    const claimed = (await claimNextDelivery(atlas, 0, 2, {
+      replies: true,
+    })) as { messageId: string; leaseId: string }
+    expect(claimed.messageId).toBe(answer.messageId)
+    await reactToMessage(atlas, {
+      ...where,
+      threadId: asked.threadId,
+      messageId: answer.messageId,
+      emoji: "👍",
+    })
+    expect(await replies(atlas)).toEqual([])
+    expect(
+      await reportDeliveryStatus(atlas, { ...claimed, status: "handled" })
+    ).toEqual({ reply: { messageId: claimed.messageId, status: "handled" } })
+    await expect(
+      reportDeliveryStatus(atlas, { ...claimed, status: "handled" })
+    ).rejects.toThrow()
   })
 })

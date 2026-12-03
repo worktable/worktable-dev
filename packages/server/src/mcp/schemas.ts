@@ -848,7 +848,7 @@ export const ClaimThreadDeliveryInput = z.object({
     .boolean()
     .optional()
     .describe(
-      "Also claim replies to your messages and comments, as kind reply, after anything that asks you. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything."
+      "Also claim replies to your thread messages as kind reply, after anything that asks you. Claiming replies to your comments requires both comments: true and replies: true. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything."
     ),
 })
 
@@ -1451,12 +1451,12 @@ export const HtmlWriteInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     HtmlCreateAction.extend({
       permissions: WidgetPermissionsInput.optional().describe(
-        "Optional HTML doc bridge permissions. Include per-collection record access for every worktable.records call the HTML doc makes; you can grant only Record access this connection has. network=true asks for outbound https requests, which stay blocked until a person allows them in Worktable."
+        "Optional HTML doc bridge permissions. Include per-collection record access for every worktable.records call the HTML doc makes, naming each collection; you can grant only Record access this connection has. Reading works at once. Create, update and delete wait until a person allows them on the page in Worktable. Worktable finds the websites the page reaches and asks a person for each; network isn't needed."
       ),
     }),
     HtmlUpdateAction.extend({
       permissions: WidgetPermissionsInput.optional().describe(
-        "Optional HTML doc bridge permissions. Omit to keep current permissions; either way they must stay within the Record access this connection has. Every update turns network access off until a person allows it again."
+        "Optional HTML doc bridge permissions. Omit to keep current permissions; either way they must stay within the Record access this connection has. New create, update or delete access waits until a person allows it; what a person allowed holds through your edits."
       ),
     }),
     ...HtmlLifecycleActions,

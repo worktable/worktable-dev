@@ -13,7 +13,7 @@ import type { WidgetFile } from "@worktable/types"
 import { htmlSourceRevision } from "./document-content-revision.ts"
 import {
   authorizeHtmlPermissions,
-  NETWORK_REQUEST_WARNING,
+  pageAccessWarnings,
 } from "./html-permission-authority.ts"
 import { applyTextEdits, DocEditError, type TextEdit } from "./markdown-edit.ts"
 import type { TokenIdentity } from "./token-store.ts"
@@ -141,8 +141,19 @@ export async function updateHtmlDocumentLocked(
   const html =
     input.html ??
     (input.edits ? applyHtmlEdits(current.html, input.edits) : current.html)
-  const permissions = granted.permissions ?? existing.permissions
-  const warnings = validateWidgetHtml(html, permissions)
+  // What the page may use once it is saved, with the sites its new code names.
+  const final = html === current.html
+    ? granted
+    : authorizeHtmlPermissions({
+        requested: input.permissions,
+        existing,
+        person: input.writer.person,
+        identity: input.writer.identity,
+        scopes: input.writer.scopes,
+        html,
+      })
+  const permissions = final.permissions ?? existing.permissions
+  const warnings = validateWidgetHtml(html, permissions, final.requests)
   const blocking = getBlockingWidgetIssue(warnings)
   if (blocking) {
     throw new HtmlDocumentWriteError("invalid", `${blocking.code}: ${blocking.message}`, {
@@ -150,7 +161,7 @@ export async function updateHtmlDocumentLocked(
       warnings,
     })
   }
-  if (granted.requests?.network) warnings.push(NETWORK_REQUEST_WARNING)
+  warnings.push(...pageAccessWarnings(final))
 
   const widget = buildWidgetFile({
     id: htmlId,
@@ -159,8 +170,8 @@ export async function updateHtmlDocumentLocked(
     updatedBy: input.writer.updatedBy,
     metadata: input.metadata,
     permissions,
-    requests: granted.requests ?? null,
-    spaceImages: granted.spaceImages,
+    requests: final.requests ?? null,
+    spaceImages: final.spaceImages,
     existing,
   })
   if (html === current.html && sameProperties(widget, existing)) {

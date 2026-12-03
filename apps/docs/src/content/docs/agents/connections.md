@@ -62,6 +62,8 @@ it reads in every session. With the line there, the agent saves your work in
 Worktable without being asked. Yes is the default. Pass `--rules` to add it
 without the question, or `--no-rules` to skip it. When nobody can answer, such
 as when an agent runs the command, setup adds it only with `--rules`.
+The commands in **Settings → Agents** and onboarding include `--rules` while
+**Add to … Rules** is ticked.
 
 | Agent | Rules file |
 | --- | --- |

@@ -472,9 +472,18 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
   await expect(
     claudeCode.getByText("Works in Cloud workspace", { exact: false })
   ).toBeVisible()
+  const cloudCommand = `curl -fsSL '${new URL(mcpUrl).origin}/connect.sh?release=v0.1.52' | sh -s -- --oauth --server ${new URL(mcpUrl).origin} --mcp-url '${mcpUrl}' --client claude-code`
+  // Adding Worktable to the agent's rules is ticked; unticked, the command
+  // leaves them alone.
   await expect(claudeCode.locator("code").first()).toHaveText(
-    `curl -fsSL '${new URL(mcpUrl).origin}/connect.sh?release=v0.1.52' | sh -s -- --oauth --server ${new URL(mcpUrl).origin} --mcp-url '${mcpUrl}' --client claude-code`
+    `${cloudCommand} --rules`
   )
+  const rules = claudeCode.getByRole("checkbox", {
+    name: "Add to Claude Code’s Rules",
+  })
+  await rules.click()
+  await expect(claudeCode.locator("code").first()).toHaveText(cloudCommand)
+  await rules.click()
   await claudeCode.getByRole("button", { name: "Other Ways" }).click()
   await expect(
     claudeCode.getByText("claude plugin install worktable@worktable")
@@ -499,10 +508,17 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
   ).toHaveCount(0)
 
   // An agent already connected when the step opened isn't new, while one
-  // that signed in since is recognized when its app is chosen.
+  // that signed in since is recognized when its app is chosen. Its command
+  // added Worktable to its rules, which finishes that step of Getting Started.
+  const rulesAdded = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname.endsWith("/api/profile/help") &&
+      request.postDataJSON()?.evidence === "rules-added"
+  )
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
   const codex = await pickApp(page, "Codex")
   await expect(codex.getByRole("img", { name: "Connected" })).toBeVisible()
+  await rulesAdded
   await expect(codex.getByLabel("Name", { exact: true })).toHaveValue("Codex")
   await expect(
     page.getByRole("button", { name: "Continue", exact: true })
@@ -576,7 +592,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
   await expect(claudeCode.getByText("On this computer")).toBeVisible()
   await expect(
     claudeCode.getByText(
-      /\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code$/
+      /\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code --rules$/
     )
   ).toBeVisible()
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
@@ -584,7 +600,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     pickApp(page, "Codex").then(() => {})
   )
   const codex = page.getByRole("region", { name: "Connect Codex" })
-  await expect(codex.getByText(/--client codex$/)).toBeVisible()
+  await expect(codex.getByText(/--client codex --rules$/)).toBeVisible()
   const codexToken = await completePairing(cliPairing, {
     hostname: "browser-devbox",
     client: "codex",

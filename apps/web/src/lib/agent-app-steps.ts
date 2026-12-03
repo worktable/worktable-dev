@@ -20,6 +20,11 @@ import type {
   AgentPlatformId,
   ConnectorInstallableMcpClientId,
 } from "@worktable/types"
+import {
+  AGENT_RULES_FILES,
+  AGENT_RULES_FLAG,
+  hasAgentRulesFile,
+} from "@worktable/types/agent-rules"
 import { cloudConnectorCommand } from "./always-on-agents"
 import type { ConnectionInfo } from "./system-api"
 import { isLoopbackHost } from "./worktable-menu"
@@ -424,13 +429,31 @@ export function skillsCommand(target: "claude" | "agents"): string {
  */
 export function connectCommand(
   way: Extract<Way, { kind: "pairing" | "cloud-command" }>,
-  to:
+  to: (
     | { connectScript: string; code: string }
     | { mcpUrl: string; release: string | null | undefined }
+  ) & {
+    /** Add Worktable's line to each agent's own rules without asking. */
+    rules?: boolean
+  }
 ): string {
-  return "code" in to
-    ? `curl -fsSL ${to.connectScript} | sh -s -- ${to.code}${way.client ? ` --client ${way.client}` : ""}`
-    : cloudConnectorCommand(to.mcpUrl, way.client ?? "auto", to.release)
+  const command =
+    "code" in to
+      ? `curl -fsSL ${to.connectScript} | sh -s -- ${to.code}${way.client ? ` --client ${way.client}` : ""}`
+      : cloudConnectorCommand(to.mcpUrl, way.client ?? "auto", to.release)
+  return to.rules ? `${command} ${AGENT_RULES_FLAG}` : command
+}
+
+/**
+ * Where a connect command can add Worktable's line to the agent's own rules:
+ * the file it reads, "every" for a command that finds the agents itself, or
+ * null for an agent without one, such as Cursor.
+ */
+export function rulesFileOf(
+  way: Extract<Way, { kind: "pairing" | "cloud-command" }>
+): string | "every" | null {
+  if (!way.client) return "every"
+  return hasAgentRulesFile(way.client) ? AGENT_RULES_FILES[way.client] : null
 }
 
 export const PLUGIN_REPOSITORY = "https://github.com/worktable/worktable-plugin"

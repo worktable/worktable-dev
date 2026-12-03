@@ -27,8 +27,10 @@ import { Badge } from "@worktable/ui/components/badge"
 import { Callout } from "@worktable/ui/components/callout"
 import { Card, CardContent } from "@worktable/ui/components/card"
 import { SettingRow } from "@worktable/ui/components/setting-row"
+import { Skeleton } from "@worktable/ui/components/skeleton"
 import { Switch } from "@worktable/ui/components/switch"
 import { useServerSettings } from "@/hooks/use-server-settings"
+import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useSettingsPatch } from "../use-settings-patch"
 import { Checkbox } from "@worktable/ui/components/checkbox"
@@ -114,12 +116,14 @@ export function AgentsSection() {
     enabled: sectionActive,
     staleTime: 30_000,
   })
-  // The one list this section reads.
-  const cloud = connectionQuery.data?.mcpAuthMode === "oauth"
+  // The one list this section reads. Settings already knows whether this is
+  // Cloud, so the list starts beside the connection read, not after it.
+  const deployment = useDeploymentInfo()
+  const cloud = deployment.data?.mode === "cloud"
   const agents = useQuery({
     queryKey: ["agent-connections", cloud],
     queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
-    enabled: sectionActive && connectionQuery.isFetched,
+    enabled: sectionActive && deployment.isSuccess,
   })
   // An agent Add Agent made before it connected waits there, not here.
   const [pending, setPending] = useState<PendingAgent[]>([])
@@ -222,14 +226,6 @@ export function AgentsSection() {
     )
   }
 
-  if (connectionQuery.isLoading || !connectionQuery.data) {
-    return (
-      <p className="text-sm text-muted-foreground" role="status">
-        Checking how agents connect…
-      </p>
-    )
-  }
-
   const select = (key: string) => {
     if (key !== ADD) setPending([])
     setSelected(key)
@@ -245,7 +241,7 @@ export function AgentsSection() {
   const list = (
     <AgentList
       entries={entries}
-      loading={agents.isLoading}
+      loading={agents.isPending}
       // Agents read before stay listed if a later read fails.
       failed={
         agents.isError && !agents.data
@@ -262,8 +258,11 @@ export function AgentsSection() {
       phone={isMobile}
     />
   )
+  // The pane waits for both reads, in the shape of an agent's page.
   const pane =
-    showing === ADD ? (
+    !connectionQuery.data || (agents.isPending && !isMobile) ? (
+      <PaneSkeleton />
+    ) : showing === ADD ? (
       <AddAgentPane
         active={sectionActive}
         onBack={back}
@@ -552,9 +551,7 @@ function AgentList({
         )}
       >
         {loading ? (
-          <p className="px-2 py-1 text-sm text-muted-foreground">
-            Loading agents…
-          </p>
+          <ListSkeleton />
         ) : failed ? (
           <p className="px-2 py-1 text-sm text-muted-foreground">{failed}</p>
         ) : entries.length === 0 ? (
@@ -601,6 +598,53 @@ function AgentList({
             onSelect={() => onSelect(ADVANCED)}
           />
         ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** Agents on their way: rows in the shape and height of agent rows. */
+function ListSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading agents"
+      className="flex flex-col gap-0.5"
+    >
+      {Array.from({ length: 4 }, (_, index) => (
+        <div key={index} className="flex min-h-14 items-center gap-3 px-2 py-2">
+          <Skeleton className="size-9 shrink-0 rounded-full" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3.5 w-28" />
+            <Skeleton className="h-3 w-16" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** An agent's page on its way: its header, Name and Access rows. */
+function PaneSkeleton() {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col">
+      <div className="flex flex-col gap-2 pb-4">
+        <Skeleton className="h-5 w-36" />
+        <Skeleton className="h-4 w-64 max-w-full" />
+      </div>
+      <div className="flex flex-col gap-2 border-t border-border/60 py-3">
+        <Skeleton className="h-4 w-12" />
+        <div className="flex max-w-xl items-center gap-3">
+          <Skeleton className="size-9 shrink-0 rounded-full" />
+          <Skeleton className="h-10 flex-1 rounded-lg" />
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-4 border-t border-border/60 py-4">
+        <div className="flex flex-col gap-1.5">
+          <Skeleton className="h-4 w-14" />
+          <Skeleton className="h-4 w-36" />
+        </div>
+        <Skeleton className="h-10 w-44 rounded-lg" />
       </div>
     </div>
   )
@@ -1047,13 +1091,15 @@ export function AccessTokensGroup({ children }: { children?: ReactNode } = {}) {
       ),
   })
 
-  const summary = tokensQuery.isLoading
-    ? "Loading…"
-    : tokensQuery.isError
-      ? "Owner access required"
-      : active.length === 0
-        ? "No active tokens"
-        : `${active.length} active ${active.length === 1 ? "token" : "tokens"}`
+  const summary = tokensQuery.isLoading ? (
+    <Skeleton className="my-[3px] h-3.5 w-28" />
+  ) : tokensQuery.isError ? (
+    "Owner access required"
+  ) : active.length === 0 ? (
+    "No active tokens"
+  ) : (
+    `${active.length} active ${active.length === 1 ? "token" : "tokens"}`
+  )
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby="advanced-title">
@@ -1094,9 +1140,21 @@ export function AccessTokensGroup({ children }: { children?: ReactNode } = {}) {
           <CollapsibleContent keepMounted>
             <CardContent className="border-t border-border/60 py-4">
               {tokensQuery.isLoading ? (
-                <p className="text-sm text-muted-foreground">
-                  Loading access tokens…
-                </p>
+                <div
+                  role="status"
+                  aria-label="Loading access tokens"
+                  className="flex flex-col gap-4"
+                >
+                  {Array.from({ length: 2 }, (_, index) => (
+                    <div key={index} className="flex items-center gap-3">
+                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                        <Skeleton className="h-4 w-40" />
+                        <Skeleton className="h-3 w-56 max-w-full" />
+                      </div>
+                      <Skeleton className="h-8 w-20" />
+                    </div>
+                  ))}
+                </div>
               ) : tokensQuery.isError ? (
                 <p className="text-sm text-muted-foreground">
                   Connection management requires owner access.
@@ -1596,9 +1654,14 @@ export function TeamAgentConnectPanel({ agentId }: { agentId: string }) {
   })
   if (connection.isPending)
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading connection…
-      </p>
+      <div
+        role="status"
+        aria-label="Loading connection"
+        className="flex flex-col gap-2"
+      >
+        <Skeleton className="h-4 w-48" />
+        <Skeleton className="h-10 w-full rounded-xl" />
+      </div>
     )
   if (connection.isError)
     return (

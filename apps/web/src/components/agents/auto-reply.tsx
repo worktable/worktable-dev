@@ -272,8 +272,10 @@ export function AutoReplySetting({
       }
     />
   )
+  // Only whoever runs the agent can paste the prompt into it.
   const canTurnOn =
     !elsewhere &&
+    connection.canManage !== false &&
     autoReply.state === "off" &&
     (autoReply.kind === "chat" || autoReply.kind === "session")
   // Beside its heading, the prompt itself shows, to read and copy.

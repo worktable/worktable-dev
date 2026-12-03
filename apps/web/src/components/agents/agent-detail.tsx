@@ -640,6 +640,7 @@ function AutoReplySection({
   // Whether the app works elsewhere matters only while auto-reply can be
   // turned on here, so only then is Cloud asked.
   const canTurnOn =
+    connection.canManage !== false &&
     autoReply.state === "off" &&
     (autoReply.kind === "chat" || autoReply.kind === "session")
   const app = useConnectionApp(connection, canTurnOn)

@@ -23,7 +23,6 @@ const agent = {
   permissionGroups: null,
 }
 
-/** The Access dropdown's trigger, in a settings row. */
 /** The agent's name field, in its Name row. */
 function nameField(html: string): string {
   const at = html.indexOf('aria-label="Name"')
@@ -32,6 +31,7 @@ function nameField(html: string): string {
   return html.slice(start, html.indexOf(">", start))
 }
 
+/** The Access dropdown's trigger, in a settings row. */
 function accessMenu(html: string): string {
   const at = html.indexOf('aria-label="Access"')
   expect(at).toBeGreaterThan(-1)
@@ -171,6 +171,7 @@ test("on a Team, an admin sets a member's agent's access and removes it, and onl
         ownerName: "Priya",
         access: "custom",
         spaceIds: ["sales"],
+        autoReply: { kind: "session", state: "off" },
         canManage: false,
         canManageAccess: true,
       },
@@ -200,6 +201,9 @@ test("on a Team, an admin sets a member's agent's access and removes it, and onl
     expect(html).not.toContain('aria-label="Change Icon"')
     expect(html).toContain("Sales")
     expect(html).toContain("Only Priya can change this.")
+    // Only Priya can paste the auto-reply prompt into her agent.
+    expect(html).not.toContain("Watch Worktable for comments")
+    expect(html).toMatch(/>Off</)
   } finally {
     client.clear()
   }
@@ -245,7 +249,13 @@ test("agents are listed by when they were last seen, and with none, Add Agent op
     connections: [
       { ...agent, id: "a", displayName: "Never Seen", connectedAt: at(20) },
       { ...agent, id: "b", displayName: "Seen Early", lastSeenAt: at(2) },
-      { ...agent, id: "c", displayName: "Seen Late", lastSeenAt: at(28) },
+      {
+        ...agent,
+        id: "c",
+        displayName: "Seen Late",
+        lastSeenAt: at(28),
+        autoReply: { kind: "session", state: "off" },
+      },
       {
         ...agent,
         id: "d",
@@ -255,7 +265,13 @@ test("agents are listed by when they were last seen, and with none, Add Agent op
     ].map((item) => ({ access: "edit", ...item })),
   })
   try {
-    const rows = render(client)
+    const html = render(client)
+    // The agent opened first shows the auto-reply prompt to paste, in full.
+    expect(html).toContain(
+      "Watch Worktable for comments and messages sent to you"
+    )
+    expect(html).toContain("Paste it into Codex CLI’s chat.")
+    const rows = html
       .split("<button")
       .filter((part) => part.includes("data-agent-row"))
       .map((part) => part.slice(0, part.indexOf("</button>")))

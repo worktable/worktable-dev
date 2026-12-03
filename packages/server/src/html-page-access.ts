@@ -94,6 +94,7 @@ function cleanRequests(requests: Requests): Requests | undefined {
   return {
     ...(requests.network ? { network: true as const } : {}),
     ...(requests.by ? { by: requests.by } : {}),
+    ...(requests.at ? { at: requests.at } : {}),
     ...(records ? { records } : {}),
     ...(sites ? { sites } : {}),
   }
@@ -180,7 +181,11 @@ export function applyAgentAsk(input: {
   // An older open request for any website gives way to named sites.
   if (html !== undefined) delete pending.network
 
-  if (by && (Object.keys(asked.records).length > 0 || asked.sites.length > 0)) pending.by = by
+  if (Object.keys(asked.records).length > 0 || asked.sites.length > 0) {
+    if (by) pending.by = by
+    // When the oldest ask still waiting opened, for whoever lists them.
+    if (!pending.at || !hadAsks(existing?.requests)) pending.at = new Date().toISOString()
+  }
 
   return {
     permissions: {
@@ -294,7 +299,15 @@ export function noteTriedSite(
   if ((widget.requests?.sites ?? []).includes(site)) return null
   if (decided(widget.access?.sites?.[site]?.state)) return null
   if ((widget.requests?.sites?.length ?? 0) >= 50) return null
-  return { ...(widget.requests ?? {}), sites: [...(widget.requests?.sites ?? []), site].sort() }
+  return {
+    ...(widget.requests ?? {}),
+    sites: [...(widget.requests?.sites ?? []), site].sort(),
+    ...(hadAsks(widget.requests) && widget.requests?.at ? {} : { at: new Date().toISOString() }),
+  }
+}
+
+function hadAsks(requests: WidgetFile["requests"] | undefined): boolean {
+  return Boolean(requests?.network || Object.keys(requests?.records ?? {}).length > 0 || (requests?.sites?.length ?? 0) > 0)
 }
 
 /**
@@ -337,7 +350,12 @@ export function pageAccessSummary(
   }
   if (widget.permissions.network) uses.push({ kind: "network", on: true })
   const asks = asksRecords.length > 0 || asksSites.length > 0
-    ? { ...(widget.requests?.by ? { by: widget.requests.by } : {}), records: asksRecords, sites: asksSites }
+    ? {
+        ...(widget.requests?.by ? { by: widget.requests.by } : {}),
+        ...(widget.requests?.at ? { at: widget.requests.at } : {}),
+        records: asksRecords,
+        sites: asksSites,
+      }
     : undefined
   if (!asks && uses.length === 0) return null
   return { ...(asks ? { asks } : {}), uses }

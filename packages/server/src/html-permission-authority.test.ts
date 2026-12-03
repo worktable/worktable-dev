@@ -95,7 +95,7 @@ describe("who may grant an HTML Doc its permissions", () => {
     // Reading works at once; the edit and the site the code names wait.
     expect((await req("POST", "/api/spaces/meta/widgets/board/records/tasks/query", {})).status).toBe(200);
     expect((await pageUpdate()).json.code).toBe("NEEDS_APPROVAL");
-    expect((await page()).pageAccess.asks).toEqual({ by: "Claude Code", records: [{ collection: "tasks", name: "tasks", actions: ["update"] }], sites: ["example.com"] });
+    expect((await page()).pageAccess.asks).toEqual({ by: "Claude Code", at: expect.any(String), records: [{ collection: "tasks", name: "tasks", actions: ["update"] }], sites: ["example.com"] });
     expect(await csp()).not.toContain("example.com");
 
     // Only a person answers.

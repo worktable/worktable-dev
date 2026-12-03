@@ -401,6 +401,8 @@ export const PageAccessSummarySchema = z.object({
   asks: z
     .object({
       by: z.string().optional(),
+      /** When the oldest ask still waiting opened. */
+      at: z.string().optional(),
       records: z.array(z.object({ collection: z.string(), name: z.string(), actions: z.array(PageEditActionSchema).min(1) })),
       sites: z.array(z.string()),
     })

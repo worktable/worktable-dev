@@ -158,6 +158,8 @@ export const WidgetFileSchema = z.object({
       records: z.record(z.string(), z.array(PageEditActionSchema).min(1)).optional(),
       /** Sites the page uses that wait on a person. */
       sites: z.array(PageSiteSchema).max(50).optional(),
+      /** When the oldest ask still waiting opened. */
+      at: IsoTimestampSchema.optional(),
     })
     .optional(),
   /**

@@ -273,7 +273,7 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
         "# Colors\n\nThe theme is cobalt amber.\n",
         "# Colors\n\nThe theme is silver maple.\n"
       )
-      noteCommentMade("space", "colors")
+      noteCommentMade("space", "colors", "a comment made elsewhere")
       carryComments(
         "space",
         "colors",
@@ -514,15 +514,30 @@ describe("carrying comments, edge cases", () => {
   })
 
   it("leaves a comment made after a change to the changes after it", () => {
-    const comment = {
-      ...passage("late", { type: "block", blockId: "b", quote: "Repeat" }),
-      createdAt: "2026-12-03T10:00:01.000Z",
-    } as Annotation
+    const comment = passage("late", {
+      type: "block",
+      blockId: "b",
+      quote: "Repeat",
+    })
     const moves = carriedTargets(
       [comment],
       [paragraph("a", "Repeat")],
       [paragraph("a", "Repeat"), paragraph("b", "Repeat")],
-      "2026-12-03T10:00:00.000Z"
+      new Set(["late"])
+    )
+    expect(moves.size).toBe(0)
+  })
+
+  it("leaves a comment on a block a change made to the changes after it", () => {
+    const comment = passage("new", {
+      type: "block",
+      blockId: "b",
+      quote: "Repeat",
+    })
+    const moves = carriedTargets(
+      [comment],
+      [paragraph("a", "Repeat")],
+      [paragraph("a", "Repeat"), paragraph("b", "Repeat")]
     )
     expect(moves.size).toBe(0)
   })

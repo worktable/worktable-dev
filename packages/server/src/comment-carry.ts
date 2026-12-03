@@ -127,10 +127,10 @@ export function carriedTargets(
   before: unknown,
   after: unknown,
   /**
-   * When the change was made. A comment made since was made on its text,
-   * or later text: this change doesn't move it.
+   * Comments made since the change: made on its text or later text, so
+   * this change doesn't move them.
    */
-  changedAt?: string
+  madeSince: ReadonlySet<string> = new Set()
 ): Map<string, AnnotationTarget> {
   const moves = new Map<string, AnnotationTarget>()
   const was = readingOf(before)
@@ -262,7 +262,7 @@ export function carriedTargets(
 
   for (const annotation of annotations) {
     const target = annotation.target
-    if (changedAt !== undefined && annotation.createdAt > changedAt) continue
+    if (madeSince.has(annotation.id)) continue
     if (
       annotation.status === "resolved" ||
       (target.type !== "doc" &&
@@ -292,6 +292,8 @@ export function carriedTargets(
       continue
     }
     const blockId = "blockId" in target ? target.blockId : undefined
+    // On a block this change made: the comment is on its new text.
+    if (blockId && !was.blocks.has(blockId) && now.blocks.has(blockId)) continue
     const found = find(was, selector, blockId, rewordedSearches-- > 0)
     if (!found) continue
     const carried = carry(found, selector)
@@ -337,7 +339,10 @@ export function carriedTargets(
 const queues = new Map<string, Promise<void>>()
 
 /** Changes of a Doc waiting their turn: later ones join the first. */
-const waiting = new Map<string, { after: unknown; at: string }>()
+const waiting = new Map<string, { after: unknown }>()
+
+/** Comments made on a Doc since each of its changes not yet carried. */
+const madeSince = new Map<string, Set<Set<string>>>()
 
 /** Whole-Doc searches for reworded passages in one change. */
 const MAX_REWORDED_SEARCHES = 32
@@ -362,26 +367,35 @@ export function carryComments(
   after: unknown
 ): void {
   const key = `${spaceId}\u0000${docPath}`
-  const at = new Date().toISOString()
   const pending = waiting.get(key)
   if (pending) {
     pending.after = after
-    pending.at = at
     return
   }
-  const change = { after, at }
+  const change = { after }
   waiting.set(key, change)
+  // Comments made from here on are left to later changes.
+  const made = new Set<string>()
+  const open = madeSince.get(key) ?? new Set<Set<string>>()
+  open.add(made)
+  madeSince.set(key, open)
   const previous = queues.get(spaceId) ?? Promise.resolve()
   const next = previous.then(() => {
     waiting.delete(key)
     return runWithoutTeamIdentity(() =>
-      carry(spaceId, docPath, before, change.after, change.at)
-    ).catch((error: unknown) => {
-      console.warn(
-        `[comments] could not carry comments through an edit of ${logDocument(spaceId, docPath)}:`,
-        logError(error)
-      )
-    })
+      carry(spaceId, docPath, before, change.after, made)
+    )
+      .catch((error: unknown) => {
+        console.warn(
+          `[comments] could not carry comments through an edit of ${logDocument(spaceId, docPath)}:`,
+          logError(error)
+        )
+      })
+      .finally(() => {
+        open.delete(made)
+        if (open.size === 0 && madeSince.get(key) === open)
+          madeSince.delete(key)
+      })
   })
   queues.set(spaceId, next)
   void next.finally(() => {
@@ -393,8 +407,14 @@ export function carryComments(
  * A comment was made on a Doc: changes after it carry on from the text it
  * was made on, so a change still waiting takes no later ones into it.
  */
-export function noteCommentMade(spaceId: string, docPath: string): void {
-  waiting.delete(`${spaceId}\u0000${docPath}`)
+export function noteCommentMade(
+  spaceId: string,
+  docPath: string,
+  annotationId: string
+): void {
+  const key = `${spaceId}\u0000${docPath}`
+  waiting.delete(key)
+  for (const made of madeSince.get(key) ?? []) made.add(annotationId)
 }
 
 /** Settles once every edit so far has carried its comments; for tests and shutdown. */
@@ -407,7 +427,7 @@ async function carry(
   docPath: string,
   before: unknown,
   after: unknown,
-  changedAt: string
+  made: ReadonlySet<string>
 ): Promise<void> {
   const open: Annotation[] = []
   for (let offset: number | undefined = 0; offset !== undefined;) {
@@ -423,7 +443,7 @@ async function carry(
     (annotation) => "quote" in annotation.target && annotation.target.quote
   )
   if (passages.length === 0 || passages.length > MAX_CARRIED) return
-  const moves = carriedTargets(passages, before, after, changedAt)
+  const moves = carriedTargets(passages, before, after, made)
   if (moves.size === 0) return
   for (const annotation of await retargetDocComments(spaceId, docPath, moves)) {
     // Without the comment: where it went is the Doc's text, which not

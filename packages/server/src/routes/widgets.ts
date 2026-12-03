@@ -670,12 +670,16 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
   const parsed = PatchWidgetSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
   const identity = c.get("identity") as TokenIdentity | undefined;
-  if (parsed.data.access || parsed.data.triedSite) return handlePageAccess(c, spaceId, widgetId, parsed.data, identity);
-  if (parsed.data.allowNetwork !== undefined && !isPersonWriter(identity)) {
-    return c.json({ error: "Only a person can allow an HTML doc network access", code: "FORBIDDEN" }, 403);
+  // An answer about what a page can use, or a site it tried, comes on its
+  // own, so none of a request's other changes is silently left out.
+  const { access, triedSite, allowNetwork, name, description, metadata } = parsed.data;
+  const accessParts = [access, triedSite, allowNetwork].filter((part) => part !== undefined).length;
+  if (accessParts > 1 || (accessParts === 1 && (name !== undefined || description !== undefined || metadata !== undefined))) {
+    return c.json({ error: "Send a page's access answer on its own, without other changes", code: "VALIDATION_ERROR" }, 400);
   }
-  if (parsed.data.allowNetwork !== undefined && (parsed.data.name !== undefined || parsed.data.description !== undefined || parsed.data.metadata !== undefined)) {
-    return c.json({ error: "Answer a page's website access on its own, without other changes", code: "VALIDATION_ERROR" }, 400);
+  if (access || triedSite) return handlePageAccess(c, spaceId, widgetId, parsed.data, identity);
+  if (allowNetwork !== undefined && !isPersonWriter(identity)) {
+    return c.json({ error: "Only a person can allow an HTML doc network access", code: "FORBIDDEN" }, 403);
   }
   if (parsed.data.allowNetwork === false) {
     // Deny the older "any website" request, or switch it off.

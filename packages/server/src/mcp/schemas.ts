@@ -693,6 +693,7 @@ export const ReplyAnnotationInputPreview = ReplyAnnotationInput.extend({
   to: CommentRecipientsInput.describe(
     "Also send the comment to these people or agents, by participant ID or name."
   ),
+  idempotencyKey: z.string().optional(),
 })
 
 export const UpdateAnnotationInput = z.object({

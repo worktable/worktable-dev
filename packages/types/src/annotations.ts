@@ -99,6 +99,7 @@ export const AnnotationMessageSchema = z.object({
   author: AnnotationAuthorSchema,
   body: z.string(),
   createdAt: z.string(),
+  idempotencyKey: z.string().optional(),
 });
 
 export const AnnotationRequestStatusSchema = z.enum(["open", "replied", "withdrawn"]);

@@ -3348,6 +3348,9 @@ async function _dispatchOperationInner(
     }
     case "annotations.reply": {
       const parsed = ReplyAnnotationInputPreview.parse(args)
+      if (parsed.idempotencyKey !== undefined && context.surface !== "preview") {
+        throw new Error('Unrecognized key: "idempotencyKey"')
+      }
       const replier = await commentReplier(identity)
       await assertMayReply(
         identity,
@@ -3367,17 +3370,22 @@ async function _dispatchOperationInner(
             parsed.spaceId,
             (parsed as { to?: string[] }).to
           ),
+          ...(context.surface === "preview" && parsed.idempotencyKey
+            ? { idempotencyKey: parsed.idempotencyKey }
+            : {}),
         }
       )
-      wsManager.broadcast(parsed.spaceId, {
-        type: "annotation_update",
-        spaceId: parsed.spaceId,
-        data: {
-          annotationId: result.annotation.id,
-          annotation: result.annotation,
-          event: "replied",
-        },
-      })
+      if (result.created) {
+        wsManager.broadcast(parsed.spaceId, {
+          type: "annotation_update",
+          spaceId: parsed.spaceId,
+          data: {
+            annotationId: result.annotation.id,
+            annotation: result.annotation,
+            event: "replied",
+          },
+        })
+      }
       return {
         ok: true,
         replyId: result.replyId,

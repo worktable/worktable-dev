@@ -746,9 +746,11 @@ const PublicAnnotationSchema = AnnotationSchema.extend({
   target: PublicAnnotationTargetSchema,
   author: AnnotationAuthorSchema.loose(),
   thread: z.array(
-    AnnotationMessageSchema.extend({
-      author: AnnotationAuthorSchema.loose(),
-    }).loose()
+    AnnotationMessageSchema.omit({ idempotencyKey: true })
+      .extend({
+        author: AnnotationAuthorSchema.loose(),
+      })
+      .loose()
   ),
 })
   .loose()

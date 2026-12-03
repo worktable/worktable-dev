@@ -163,6 +163,7 @@ function ValueChange({
   spaceId,
   expanded,
   onPick,
+  stack = false,
 }: {
   label: ReactNode
   column: RecordFieldColumn
@@ -171,7 +172,12 @@ function ValueChange({
   expanded?: ExpandedRecords
   /** Shows only this field's changes. */
   onPick?: () => void
+  /** On a narrow screen, the field's name above its change. */
+  stack?: boolean
 }) {
+  const row = stack
+    ? "grid items-start gap-1 sm:grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] sm:gap-3"
+    : "grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3"
   const filled = (side: unknown) => side !== undefined && side !== null && side !== ""
   const had = change.beforeTooLarge === true || filled(change.before)
   const has = change.afterTooLarge === true || filled(change.after)
@@ -202,7 +208,7 @@ function ValueChange({
     (had || has)
   ) {
     return (
-      <div className="grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3">
+      <div className={row}>
         <dt className="truncate text-muted-foreground">{name}</dt>
         <dd className="min-w-0">
           <TextChange
@@ -233,7 +239,7 @@ function ValueChange({
       />
     )
   return (
-    <div className="grid grid-cols-[minmax(6.5rem,0.38fr)_minmax(0,1fr)] items-start gap-3">
+    <div className={row}>
       <dt className="truncate text-muted-foreground">{name}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-1.5 text-foreground/90">
         {had && (
@@ -384,6 +390,7 @@ export function RecordHistory({
               spaceId={spaceId}
               expanded={expanded}
               onPick={picking && field === null ? () => setOnly(row.id) : undefined}
+              stack={layout === "page"}
             />
           ))}
         </dl>

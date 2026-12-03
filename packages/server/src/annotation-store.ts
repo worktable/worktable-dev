@@ -20,6 +20,7 @@ import type {
 import { AnnotationFileSchema, WidgetIdSchema, annotationTextRemoved, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
 import { getSpacesBaseDir, readDoc } from "./store.ts";
 import { readWidget, readWidgetHtml } from "./widget-store.ts";
+import { noteCommentMade } from "./comment-carry.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
 import { hasScope } from "./token-store.ts";
 import { locateMarkdownPassage, markdownPassageLines, markdownReadingText } from "./markdown-passage.ts";
@@ -642,6 +643,8 @@ export async function createAnnotation(spaceId: string, input: CreateAnnotationI
     { ...input, target: await withPassageContext(spaceId, input.target) },
     beforeWrite
   )
+  // Edits after it carry it from the text it was made on.
+  if (result.created && "docPath" in result.annotation.target) noteCommentMade(spaceId, result.annotation.target.docPath)
   if (result.created && (input.author ?? DEFAULT_AUTHOR).type !== "system") {
     await noteAnnotationActivity(spaceId, result.annotation, commentAccess())
     const path = annotatedDocumentPath(result.annotation)

@@ -9,7 +9,13 @@ import {
   getAnnotationContext,
   readAnnotation,
 } from "./annotation-store.ts"
-import { commentsCarried } from "./comment-carry.ts"
+import type { Annotation } from "@worktable/types"
+import {
+  carriedTargets,
+  carryComments,
+  commentsCarried,
+  noteCommentMade,
+} from "./comment-carry.ts"
 import {
   readRegisteredDocumentSource,
   replaceRegisteredDocument,
@@ -247,6 +253,41 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
       })
     })
 
+    it("carries a comment made between two saves that waited together", async () => {
+      await writeDoc(
+        "space",
+        "colors",
+        "# Colors\n\nThe theme is silver maple.\n"
+      )
+      const { annotation } = await createAnnotation("space", {
+        target: { type: "doc", docPath: "colors", quote: "silver maple" },
+        category: "comment",
+        body: "Warmer?",
+      })
+      await commentsCarried("space")
+      // As though the first save were still waiting its turn when the
+      // comment was made on the text it wrote.
+      carryComments(
+        "space",
+        "colors",
+        "# Colors\n\nThe theme is cobalt amber.\n",
+        "# Colors\n\nThe theme is silver maple.\n"
+      )
+      noteCommentMade("space", "colors")
+      carryComments(
+        "space",
+        "colors",
+        "# Colors\n\nThe theme is silver maple.\n",
+        "# Colors\n\nThe theme is velvet orchid.\n"
+      )
+      await commentsCarried("space")
+      expect(
+        (await readAnnotation("space", annotation.id)).target
+      ).toMatchObject({
+        quote: "velvet orchid",
+      })
+    })
+
     it("follows the saves of an editing session, which may record no version", async () => {
       const session = {
         updatedBy: "person",
@@ -382,6 +423,64 @@ describe("comments follow a document replaced through the documents API", () => 
       {
         quote: "Refunds within 14 days",
       }
+    )
+  })
+})
+
+describe("carrying comments, edge cases", () => {
+  const passage = (id: string, target: Record<string, unknown>) =>
+    ({
+      id,
+      status: "open",
+      target: { docPath: "d", ...target },
+    }) as unknown as Annotation
+
+  it("keeps a passage between two large rewrites where it is", () => {
+    const prose = (word: string) =>
+      Array.from({ length: 700 }, (_, n) => `${word}${n}`).join(" ")
+    const before = `# Plan\n\n${prose("old")}\n\nThe launch stays in March.\n\n${prose("was")}\n`
+    const after = `# Plan\n\n${prose("new")}\n\nThe launch stays in March.\n\n${prose("now")}\n`
+    const moves = carriedTargets(
+      [
+        passage("a", {
+          type: "doc",
+          quote: "launch stays in March",
+          prefix: "The ",
+          suffix: ".",
+        }),
+      ],
+      before,
+      after
+    )
+    expect(moves.get("a")).toBeUndefined()
+  })
+
+  it("keeps a comment whose block went off the same words in another block", () => {
+    const blocks = (...ids: string[]) =>
+      ids.map((id) => paragraph(id, "Repeat"))
+    const moves = carriedTargets(
+      [
+        passage("a", {
+          type: "block",
+          blockId: "a",
+          quote: "Repeat",
+          prefix: "",
+          suffix: "\nRepeat",
+        }),
+      ],
+      blocks("a", "b"),
+      blocks("b", "c")
+    )
+    expect(moves.get("a")).toMatchObject({ removed: true })
+    // Nor does one marked removed come back on another block's words.
+    const removed = passage("r", {
+      type: "block",
+      blockId: "a",
+      quote: "Repeat",
+      removed: true,
+    })
+    expect(carriedTargets([removed], blocks("a", "b"), blocks("b")).size).toBe(
+      0
     )
   })
 })

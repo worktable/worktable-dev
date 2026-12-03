@@ -122,7 +122,16 @@ export function carriedTargets(
   const moves = new Map<string, AnnotationTarget>()
   const was = readingOf(before)
   const now = readingOf(after)
-  if (!was || !now || was.text === now.text) return moves
+  if (!was || !now) return moves
+  if (
+    was.text === now.text &&
+    was.blocks.size === now.blocks.size &&
+    [...was.blocks].every(([id, span]) => {
+      const there = now.blocks.get(id)
+      return there?.start === span.start && there.end === span.end
+    })
+  )
+    return moves
   let wholeEdit: ReturnType<typeof textEdit> | undefined
   const blockEdits = new Map<string, ReturnType<typeof textEdit>>()
   /**
@@ -233,8 +242,14 @@ export function carriedTargets(
     if (target.removed) {
       // Its words back with the same text around them, as after an undo:
       // it is about them again.
+      // A block comment only in its own block, while that is there.
+      const block =
+        "blockId" in target && target.blockId
+          ? now.blocks.get(target.blockId)
+          : undefined
+      if ("blockId" in target && target.blockId && !block) continue
       if (
-        findPassage(now.text, selector, undefined, { strict: true })?.match ===
+        findPassage(now.text, selector, block, { strict: true })?.match ===
         "exact"
       ) {
         const restored: PassageTarget = { ...target }
@@ -303,8 +318,8 @@ const MAX_CARRIED = 500
 export function carryComments(
   spaceId: string,
   docPath: string,
-  /** The content the change replaced, read only when there are comments. */
-  before: () => Promise<unknown>,
+  /** The content the change replaced. */
+  before: unknown,
   after: unknown
 ): void {
   const key = `${spaceId}\u0000${docPath}`
@@ -333,6 +348,14 @@ export function carryComments(
   })
 }
 
+/**
+ * A comment was made on a Doc: changes after it carry on from the text it
+ * was made on, so a change still waiting takes no later ones into it.
+ */
+export function noteCommentMade(spaceId: string, docPath: string): void {
+  waiting.delete(`${spaceId}\u0000${docPath}`)
+}
+
 /** Settles once every edit so far has carried its comments; for tests and shutdown. */
 export function commentsCarried(spaceId: string): Promise<void> {
   return queues.get(spaceId) ?? Promise.resolve()
@@ -341,7 +364,7 @@ export function commentsCarried(spaceId: string): Promise<void> {
 async function carry(
   spaceId: string,
   docPath: string,
-  before: () => Promise<unknown>,
+  before: unknown,
   after: unknown
 ): Promise<void> {
   const open: Annotation[] = []
@@ -358,9 +381,7 @@ async function carry(
     (annotation) => "quote" in annotation.target && annotation.target.quote
   )
   if (passages.length === 0 || passages.length > MAX_CARRIED) return
-  const was = await before()
-  if (was === null || was === undefined) return
-  const moves = carriedTargets(passages, was, after)
+  const moves = carriedTargets(passages, before, after)
   if (moves.size === 0) return
   for (const annotation of await retargetDocComments(spaceId, docPath, moves)) {
     // Without the comment: where it went is the Doc's text, which not

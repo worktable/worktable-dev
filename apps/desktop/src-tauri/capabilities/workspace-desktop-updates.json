@@ -1,14 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "workspace-desktop-updates",
-  "description": "Desktop update status, checks, channel and restart for the active local loopback workspace only.",
+  "description": "Desktop update status, checks, channel and restart for the active workspace page. Rust checks the page is the active connection's origin, and only a local or Worktable Cloud page may use them.",
   "local": false,
   "remote": {
-    "urls": [
-      "http://127.0.0.1:*/*",
-      "http://localhost:*/*",
-      "http://[\\:\\:1]:*/*"
-    ]
+    "urls": ["http://*:*/*", "https://*:*/*"]
   },
   "webviews": ["workspace"],
   "permissions": [

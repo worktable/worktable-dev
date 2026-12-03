@@ -1,6 +1,8 @@
-// Worktable Desktop's own updates, as seen from a local workspace page. The
-// commands exist only in Desktop and only for its active local workspace, so
-// every call resolves to null anywhere else (a browser, a remote server).
+// Worktable Desktop's own updates, as seen from a workspace page. The commands
+// exist only in Desktop and only for its active local or Worktable Cloud page,
+// so every call resolves to null anywhere else (a browser, a self-hosted
+// server, which Desktop reports in its own dialogs). A page that asks before
+// its connection is ready gets an error instead, and may ask again.
 
 export type DesktopUpdateState =
   | "idle"
@@ -16,6 +18,8 @@ export type DesktopUpdateState =
 export type DesktopUpdateChannel = "stable" | "beta"
 
 export interface DesktopUpdateCheck {
+  /** The check this came from, matching the id a request was given. */
+  id: number | null
   checkedAt: number
   outcome: "current" | "available" | "failed"
   message: string | null
@@ -29,6 +33,10 @@ export interface DesktopUpdateStatus {
   downloadedBytes: number
   totalBytes: number | null
   canRestart: boolean
+  /** Whether quitting Desktop also installs the ready update. */
+  installsOnQuit: boolean
+  /** What went wrong, while `state` is `error` or `recovery`. */
+  error: string | null
   lastCheck: DesktopUpdateCheck | null
   /** Null when this Desktop predates release channels. */
   channel: DesktopUpdateChannel | null
@@ -52,7 +60,8 @@ const STATES = new Set<DesktopUpdateState>([
 ])
 const OUTCOMES = new Set(["current", "available", "failed"])
 
-function invoke(): NativeInvoke | null {
+/** Desktop's command bridge, or null outside Desktop. */
+export function invoke(): NativeInvoke | null {
   return (
     (globalThis as typeof globalThis & DesktopGlobal).__TAURI__?.core?.invoke ??
     null
@@ -88,6 +97,7 @@ function parseCheck(value: unknown): DesktopUpdateCheck | null {
   }
   const check = value as Record<string, unknown>
   if (
+    (check.id !== undefined && typeof check.id !== "number") ||
     typeof check.checkedAt !== "number" ||
     typeof check.outcome !== "string" ||
     !OUTCOMES.has(check.outcome) ||
@@ -96,6 +106,7 @@ function parseCheck(value: unknown): DesktopUpdateCheck | null {
     throw new Error("Desktop returned an invalid update check.")
   }
   return {
+    id: (check.id as number | undefined) ?? null,
     checkedAt: check.checkedAt,
     outcome: check.outcome as DesktopUpdateCheck["outcome"],
     message: check.message,
@@ -117,6 +128,9 @@ export function parseDesktopUpdateStatus(value: unknown): DesktopUpdateStatus {
     typeof status.downloadedBytes !== "number" ||
     (status.totalBytes !== null && typeof status.totalBytes !== "number") ||
     typeof status.canRestart !== "boolean" ||
+    (status.installsOnQuit !== undefined &&
+      typeof status.installsOnQuit !== "boolean") ||
+    (status.error !== undefined && !optionalString(status.error)) ||
     (status.channel !== undefined &&
       status.channel !== "stable" &&
       status.channel !== "beta")
@@ -131,46 +145,34 @@ export function parseDesktopUpdateStatus(value: unknown): DesktopUpdateStatus {
     downloadedBytes: status.downloadedBytes,
     totalBytes: status.totalBytes as number | null,
     canRestart: status.canRestart,
+    installsOnQuit: (status.installsOnQuit as boolean | undefined) ?? false,
+    error: (status.error as string | null | undefined) ?? null,
     lastCheck: parseCheck(status.lastCheck ?? null),
     channel: (status.channel as DesktopUpdateChannel | undefined) ?? null,
   }
 }
 
-/** Desktop's update status, or null when this page is not a Desktop workspace. */
-export async function getDesktopUpdateStatus(): Promise<DesktopUpdateStatus | null> {
+/**
+ * Desktop's update status, or null when this page is not a Desktop workspace.
+ * `answering` tells Desktop the page is reading it to show Desktop's request
+ * (Check for Updates…, a failed restart), so Desktop shows no dialog.
+ */
+export async function getDesktopUpdateStatus({
+  answering = false,
+}: { answering?: boolean } = {}): Promise<DesktopUpdateStatus | null> {
   const nativeInvoke = invoke()
   if (!nativeInvoke) return null
   try {
     return parseDesktopUpdateStatus(
-      await nativeInvoke("desktop_workspace_update_status")
+      await nativeInvoke(
+        "desktop_workspace_update_status",
+        answering ? { answering } : undefined
+      )
     )
   } catch (error) {
     if (unavailableError(error)) return null
     throw new Error(messageOf(error))
   }
-}
-
-/** Starts a background check; progress arrives through the status. */
-export async function checkDesktopUpdates(): Promise<void> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_check_for_updates")
-}
-
-/** Follows `channel` from now on; Desktop checks it right away. */
-export async function setDesktopUpdateChannel(
-  channel: DesktopUpdateChannel
-): Promise<void> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_set_update_channel", { channel })
-}
-
-/** Installs the downloaded update and restarts Desktop. */
-export async function restartDesktopToUpdate(): Promise<void> {
-  const nativeInvoke = invoke()
-  if (!nativeInvoke) throw new Error("Desktop updates are unavailable here.")
-  await nativeInvoke("desktop_workspace_restart_to_update")
 }
 
 /** Whether a Desktop bridge may exist at all, without asking it. */

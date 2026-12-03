@@ -226,10 +226,12 @@ describe("desktop package contracts", () => {
         "allow-desktop-agent-skills-apply",
       ],
     })
+    // Desktop updates run from a local or Cloud page; Rust checks the page is
+    // the active connection's origin and refuses a self-hosted page.
     expect(workspaceUpdatesCapability).toMatchObject({
       identifier: "workspace-desktop-updates",
       local: false,
-      remote: workspaceAgentSkillsCapability.remote,
+      remote: { urls: ["http://*:*/*", "https://*:*/*"] },
       webviews: ["workspace"],
       permissions: [
         "allow-desktop-workspace-update-status",

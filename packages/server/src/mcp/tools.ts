@@ -407,7 +407,8 @@ export function registerTools(
                 reader,
                 last.operation.id,
                 last.operation.args,
-                last.result
+                last.result,
+                { surface }
               ),
               await skillChangeNotice(skillReaderFor(reader), last.operation.id, last.operation.args),
             ]

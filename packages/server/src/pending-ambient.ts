@@ -18,6 +18,7 @@
 // nothing waits on, it returns at once. A failure here never fails the call.
 
 import { logError } from "./debug-log.ts"
+import type { McpSurface } from "./mcp/surface.ts"
 import { cachedParticipantForKey, participantKey } from "./participant-store.ts"
 import {
   markPendingDelivered,
@@ -29,6 +30,7 @@ import {
 import {
   noticesFor,
   renderNotices,
+  renderSignal,
   type NoticeTarget,
   type PendingNotice,
 } from "./pending-notices.ts"
@@ -114,7 +116,8 @@ export async function ambientNotices(
   reader: Reader,
   operationId: string,
   args: Record<string, unknown>,
-  result?: unknown
+  result?: unknown,
+  options?: { surface?: McpSurface }
 ): Promise<string | null> {
   try {
     if (QUIET_OPERATIONS.has(operationId)) return null
@@ -123,6 +126,13 @@ export async function ambientNotices(
     const entries = pendingIfReady(participant.id)
     if (!entries?.length) return null
     const target = noticeTargetFor({ ...args, ...resolvedPath(result) })
+    // Workspace-level state has no Space to scope full notices to. On preview,
+    // carry a one-line count signal without marking anything as shown.
+    if (operationId === "workspace.state" && !target.spaceId) {
+      if (options?.surface !== "preview") return null
+      const visible = await noticesFor(entries, reader)
+      return visible.length > 0 ? renderSignal(visible.length) : null
+    }
     // The comment the call opens or answers is the thing itself, not news.
     const opened = text(args.annotationId)
     // So is the thread message the call answers. The pending list catches up

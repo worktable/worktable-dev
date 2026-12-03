@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { DocumentLifetimeSchema, WIDGET_RESERVED_SEGMENTS, WidgetIdSchema, type WidgetFile } from "@worktable/types";
+import { DocumentLifetimeSchema, PageEditActionSchema, WIDGET_RESERVED_SEGMENTS, WidgetIdSchema, type WidgetFile } from "@worktable/types";
 import { applyLifetimeOnCreate, ArchiveOnSchema, lifetimeCreateError } from "../document-lifetime.ts";
 import { readSpace, slugifyDocPath } from "../store.ts";
 import { readDocumentCatalogSnapshot } from "../document-query.ts";
@@ -140,7 +140,7 @@ const PatchWidgetSchema = z.object({
   allowNetwork: z.boolean().optional(),
   /** A person's answer about one collection the page edits, or one site it uses. */
   access: z.union([
-    z.object({ collection: z.string().min(1).max(200), allow: z.boolean() }).strict(),
+    z.object({ collection: z.string().min(1).max(200), allow: z.boolean(), actions: z.array(PageEditActionSchema).max(3).optional() }).strict(),
     z.object({ site: z.string().min(1).max(260), allow: z.boolean() }).strict(),
   ]).optional(),
   /** A site the page's frame was refused while someone had it open. */

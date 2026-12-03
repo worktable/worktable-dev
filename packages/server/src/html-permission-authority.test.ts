@@ -101,9 +101,9 @@ describe("who may grant an HTML Doc its permissions", () => {
 
     // Only a person answers.
     caller = agent(["*"]);
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(403);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(403);
     caller = ownerIdentity();
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(200);
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { site: "example.com", allow: true } })).status).toBe(200);
     expect((await pageUpdate()).status).toBe(200);
     expect(await csp()).toContain("https://example.com");
@@ -115,17 +115,21 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect(await csp()).toContain("https://example.com");
     await agentWrite({ permissions: { records: { tasks: { read: true, update: true, delete: true } } } });
     expect((await page()).pageAccess.asks.records).toEqual([{ collection: "tasks", name: "tasks", actions: ["delete"] }]);
-    // An Allow adds what was asked; an edit the page gave up stays given up.
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
+    // An Allow adds what the person was shown; an edit the page gave up, or
+    // one asked for after they looked, isn't part of it.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["delete"] } })).status).toBe(200);
     await agentWrite({ permissions: { records: { tasks: { read: true, update: true } } } });
     await agentWrite({ permissions: { records: { tasks: { read: true, create: true, update: true } } } });
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
+    const shown = (await page()).pageAccess.asks.records[0].actions;
+    await agentWrite({ permissions: { records: { tasks: { read: true, create: true, update: true, delete: true } } } });
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: shown } })).status).toBe(200);
     expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", actions: ["create", "update"], on: true }));
+    expect((await page()).pageAccess.asks.records).toEqual([{ collection: "tasks", name: "tasks", actions: ["delete"] }]);
 
     // Denied, an ask isn't asked again and the page keeps the edits it had; switched off, they stop.
     const everyEdit = { permissions: { records: { tasks: { read: true, create: true, update: true, delete: true } } } };
     await agentWrite(everyEdit);
-    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false } })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false, actions: ["delete"] } })).status).toBe(200);
     expect((await pageUpdate()).status).toBe(200);
     const again = await agentWrite(everyEdit);
     expect(again.warnings.map((warning) => warning.code)).toContain("access_turned_down");

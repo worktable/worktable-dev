@@ -213,7 +213,8 @@ export function applyAgentAsk(input: {
 
 /** What a person answers about one thing a page uses. */
 export type PageAccessAnswer =
-  | { collection: string; allow: boolean }
+  /** `actions`: the edits the person was shown, so an Allow grants no more. */
+  | { collection: string; allow: boolean; actions?: PageEditAction[] }
   | { site: string; allow: boolean }
 
 export class PageAccessAnswerError extends Error {}
@@ -239,19 +240,26 @@ export function answerPageAccess(
 
   if ("collection" in answer) {
     const id = answer.collection
-    const asked = requests.records?.[id] ?? []
+    const waiting = requests.records?.[id] ?? []
     const granted = editActionsOf(permissions.records[id])
     const before = access.records![id]
-    // Allowing a new ask adds it to what the page has; turning a collection
-    // back on restores what a person had allowed before.
-    const restored = asked.length > 0 ? [] : (before?.actions ?? [])
+    // A request's Allow and Deny name the edits it showed; the Edit Details
+    // switch names none.
+    const shown = answer.actions
+    const asked = shown ? waiting.filter((action) => shown.includes(action)) : []
+    if (shown && asked.length === 0) throw new PageAccessAnswerError("This page's request changed. Look at it again.")
+    // Edits an agent asked for after the person looked stay asked. Denying
+    // or switching off ends every ask.
+    const stillWaiting = answer.allow ? waiting.filter((action) => !asked.includes(action)) : []
+    // Turning a collection back on restores what a person had allowed before.
+    const restored = shown ? [] : (before?.actions ?? [])
     const actions = [...new Set([...asked, ...granted, ...restored])]
       .filter((action): action is PageEditAction => PAGE_EDIT_ACTIONS.includes(action))
       .sort((a, b) => PAGE_EDIT_ACTIONS.indexOf(a) - PAGE_EDIT_ACTIONS.indexOf(b))
     if (actions.length === 0) throw new PageAccessAnswerError(`This page doesn't edit ${id}.`)
-    // Denying a new ask leaves what the page already had; switching a
+    // Denying a request leaves what the page already had; switching a
     // collection off takes away all its edits.
-    const denied = !answer.allow && asked.length > 0
+    const denied = Boolean(shown) && !answer.allow
     const kept = answer.allow ? actions : denied ? granted : []
     const grant = { ...(permissions.records[id] ?? {}) }
     for (const action of PAGE_EDIT_ACTIONS) delete grant[action]
@@ -260,10 +268,11 @@ export function answerPageAccess(
     else delete permissions.records[id]
     if (requests.records) {
       const rest = { ...requests.records }
-      delete rest[id]
+      if (stillWaiting.length > 0) rest[id] = stillWaiting
+      else delete rest[id]
       requests.records = rest
     }
-    const asker = asked.length > 0 ? askedBy : before?.askedBy
+    const asker = shown ? askedBy : before?.askedBy
     access.records![id] = {
       state: answer.allow ? "allowed" : denied ? "denied" : "off",
       by: person.name,

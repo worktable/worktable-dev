@@ -12,7 +12,7 @@ import { Switch } from "@worktable/ui/components/switch"
 
 /** A person's answer about one collection a page edits, or one site it uses. */
 export type PageAccessAnswer =
-  | { collection: string; allow: boolean }
+  | { collection: string; allow: boolean; actions?: PageEditAction[] }
   | { site: string; allow: boolean }
 
 /** "edit", or "edit and delete" when the page deletes Records too. */
@@ -91,14 +91,14 @@ export function PageAccessRequests({
   return (
     <div
       role="status"
-      className="shrink-0 divide-y divide-warning/20 border-b border-warning/30 bg-warning/10 text-sm text-foreground print:hidden"
+      className="max-h-[40%] shrink-0 divide-y divide-warning/20 overflow-y-auto border-b border-warning/30 bg-warning/10 text-sm text-foreground print:hidden"
     >
       {records.map((ask) => (
         <RequestRow
           key={`records:${ask.collection}`}
           icon={recordIcon}
           text={`${who} asked to let this page ${editVerb(ask.actions)} Records in ${ask.name}.`}
-          onAnswer={(allow) => onAnswer({ collection: ask.collection, allow })}
+          onAnswer={(allow) => onAnswer({ collection: ask.collection, allow, actions: ask.actions })}
         />
       ))}
       {sites.map((site) => (

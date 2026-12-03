@@ -1,4 +1,4 @@
-import type { WidgetFile } from "@worktable/types";
+import type { PageEditAction, WidgetFile } from "@worktable/types";
 import type { DocVersionCheckpoint, DocVersionEntry } from "./docs-api.ts";
 import {
   authenticatedFetch,
@@ -73,7 +73,7 @@ export function patchWidget(spaceId: string, widgetId: string, data: {
   allowNetwork?: boolean;
   revision?: string;
   /** A person's answer about one collection the page edits, or one site it uses. */
-  access?: { collection: string; allow: boolean } | { site: string; allow: boolean };
+  access?: { collection: string; allow: boolean; actions?: PageEditAction[] } | { site: string; allow: boolean };
   /** A site the page's frame was refused while it was open. */
   triedSite?: string;
 }) {

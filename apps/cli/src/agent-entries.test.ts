@@ -262,7 +262,7 @@ it("leaves an entry as it is, name and key, when it claims a Worktable listed at
     ].join("\n")
   )
 
-  await setupManagedClients(["codex"], true)
+  await setupManagedClients(["codex", "claude-code"], true)
 
   // The other address keeps its entry and its key; the bridge takes this computer's name.
   // Claude Code's entry at Acme's listed address still folds.

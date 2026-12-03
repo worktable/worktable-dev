@@ -427,6 +427,41 @@ describe("token injection into agent configs", () => {
     ).toHaveLength(1);
   });
 
+  it("changes only the requested client when no active shared managed token exists in this workspace", async () => {
+    const root = useTempRuntime();
+    writeConfig(reachableConfig());
+    await setupManagedClients(["cursor"], true);
+    const cursorPath = join(root, ".cursor", "mcp.json");
+    const cursorBefore = readFileSync(cursorPath, "utf8");
+    const cursorTokenBefore = (await listTokens()).find(
+      (token) => token.agent === "managed:cursor" && !token.revokedAt
+    );
+    expect(cursorTokenBefore).toBeDefined();
+
+    // An active legacy shared token in a DIFFERENT workspace must not pull in cursor here.
+    const wsA = getWorkspaceRoot();
+    const wsB = join(root, "other-ws");
+    mkdirSync(wsB, { recursive: true });
+    process.env["WORKTABLE_WORKSPACE"] = wsB;
+    await rotateManagedToken();
+    process.env["WORKTABLE_WORKSPACE"] = wsA;
+
+    const results = await setupManagedClients(["codex"], true);
+    expect(results.map((result) => result.id)).toEqual(["codex"]);
+    expect(readFileSync(cursorPath, "utf8")).toBe(cursorBefore);
+
+    const activeHere = (await listTokens()).filter(
+      (token) => token.workspace === wsA && !token.revokedAt
+    );
+    expect(activeHere.map((token) => token.agent).sort()).toEqual([
+      "managed:codex",
+      "managed:cursor",
+    ]);
+    expect(
+      activeHere.find((token) => token.agent === "managed:cursor")?.id
+    ).toBe(cursorTokenBefore!.id);
+  });
+
   it("does not mint or revoke when any affected client fails preflight", async () => {
     const root = useTempRuntime();
     const config = reachableConfig();

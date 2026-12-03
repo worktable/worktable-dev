@@ -151,9 +151,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /** The file's value, or undefined when it isn't JSON (with comments). */
 function parseJsonText(text: string): unknown {
+  if (text.trim() === "") return {};
   const errors: ParseError[] = [];
   const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
-  return errors.length > 0 || text.trim() === "" ? undefined : value;
+  return errors.length > 0 ? undefined : value;
 }
 
 export function readJsonObject(path: string): Record<string, unknown> {
@@ -228,7 +229,7 @@ function writeFilePrivate(path: string, contents: string | Buffer, mode = 0o600)
 
 export function writeJsonObject(path: string, value: Record<string, unknown>): void {
   const text = existsSync(path) ? readFileSync(path, "utf8") : null;
-  const before = text === null ? undefined : parseJsonText(text);
+  const before = text !== null && text.trim() !== "" ? parseJsonText(text) : undefined;
   writeFilePrivate(
     path,
     text !== null && isObject(before)
@@ -315,7 +316,7 @@ const JSON_FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 2, eol: 
 function editableJsonText(path: string): string | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8");
-  return isObject(parseJsonText(text)) ? text : null;
+  return text.trim() !== "" && isObject(parseJsonText(text)) ? text : null;
 }
 
 /** Removes the named entries from the text, keeping everything else. */
@@ -960,8 +961,7 @@ export function claudeCodeSettingsPath(): string {
 
 /** Claude Code's settings for an edit, refusing ones Worktable can't edit safely. */
 function claudeSettingsForMutation(path: string): { text: string | null; root: Record<string, unknown> } {
-  const blank = existsSync(path) && readFileSync(path, "utf8").trim() === "";
-  const root = blank ? {} : readJsonObjectForMutation(path);
+  const root = readJsonObjectForMutation(path);
   const denied = root["deniedMcpServers"];
   if (denied !== undefined && !Array.isArray(denied)) {
     throw new Error(`${path} has a deniedMcpServers value that isn't a list; it was left unchanged.`);

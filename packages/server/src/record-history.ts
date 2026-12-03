@@ -410,6 +410,24 @@ export async function changesSince(
   return null
 }
 
+/**
+ * Up to `limit` of a Record's kept changes made after `after` (an ISO time),
+ * newest first, and how many there are in all.
+ */
+export async function changesAfter(
+  spaceId: string,
+  collectionId: string,
+  recordId: string,
+  after: string,
+  limit: number
+): Promise<{ changes: RecordChange[]; total: number }> {
+  const since = Date.parse(after)
+  const all = (await readRecordHistory(spaceId, collectionId, recordId)).filter(
+    (change) => Date.parse(change.at) > since
+  )
+  return { changes: all.slice(0, limit), total: all.length }
+}
+
 /** A deleted Record takes its history with it. Never throws. */
 export async function forgetRecordHistory(
   spaceId: string,

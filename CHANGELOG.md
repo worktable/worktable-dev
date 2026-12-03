@@ -25,6 +25,7 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent that asks about a Space gets an answer its app accepts whatever the Space holds: the Space's pins, its folders with how many files each has, and what changed last. Before, the answer listed every file twice with each Doc's headings, and past about forty Docs agents' apps refused it or cut it, so the agent never saw the pins. The file list gives 100 files a page in shorter rows, and `worktable_state` no longer has an index to ask for.
 - **Agents (preview):** With preview tools on, an agent can archive a Record instead of deleting it, and bring it back; before, it could only delete one for good. It can read a Record's history: who changed which fields, when, and what each held before. An update tells the agent which fields it changed, or that it changed nothing.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
+- **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 
 ### Changed
 

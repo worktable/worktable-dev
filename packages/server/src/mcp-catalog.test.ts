@@ -524,6 +524,46 @@ describe("the preview tools", () => {
     await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: latest })).rejects.toThrow("changed since you read it")
   })
 
+  it("tell an agent which Records changed since a time, and how", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Queue" })
+    const at = { spaceId, collectionId: "replies" }
+    await call("worktable_records_upsert_collection", {
+      ...at,
+      name: "Replies",
+      fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
+    })
+    let since = ""
+    for (const recordId of ["r1", "r2", "r3"]) {
+      const made = await call("worktable_records_create", { ...at, recordId, data: { title: recordId, status: "pending" } })
+      // The time the last of them was written: changes after it are "since".
+      since = (made.record as { updatedAt: string }).updatedAt
+    }
+    // A person decides two of them while the agent is away.
+    await updateRecord(spaceId as string, "replies", "r1", { data: { status: "approved" }, updatedBy: "user" })
+    await updateRecord(spaceId as string, "replies", "r2", { data: { status: "skipped" }, updatedBy: "user" })
+
+    const changed = await call("worktable_records_query", { ...at, changedSince: since })
+    expect((changed.records as Array<{ id: string }>).map((record) => record.id).sort()).toEqual(["r1", "r2"])
+    const changes = changed.changes as Record<string, { changes: Array<Record<string, unknown>>; total: number }>
+    expect(changes.r1).toMatchObject({ total: 1, changes: [{ kind: "changed", fields: { status: { before: "pending", after: "approved" } } }] })
+    expect(changes.r1!.changes[0]!.by).toHaveProperty("kind")
+    expect(changes.r2!.changes[0]).toMatchObject({ fields: { status: { after: "skipped" } } })
+    // It composes with a filter, and asks for a collection, not one Record.
+    expect(((await call("worktable_records_query", { ...at, changedSince: since, where: { status: "skipped" } })).records as Array<{ id: string }>).map((record) => record.id)).toEqual(["r2"])
+    await expect(call("worktable_records_query", { ...at, recordId: "r1", changedSince: since })).rejects.toThrow("changedSince queries a collection")
+
+    // Large changes share one budget: past it a Record keeps its total and says no more.
+    const large = "word ".repeat(9000)
+    for (const recordId of ["r1", "r2", "r3"]) {
+      await updateRecord(spaceId as string, "replies", recordId, { data: { title: `${recordId} ${large}` }, updatedBy: "user" })
+    }
+    const big = (await call("worktable_records_query", { ...at, changedSince: since, select: ["status"] })).changes as Record<string, { changes: unknown[]; total: number }>
+    expect(JSON.stringify(big).length).toBeLessThan(80 * 1024)
+    expect(Object.values(big).some((entry) => entry.changes.length < entry.total)).toBe(true)
+    // Once that budget is spent, no further history is read: a Record past it has no entry.
+    expect(Object.keys(big).length).toBeLessThan(3)
+  })
+
   it("name the Worktable a result came from and take a Space by its handle", async () => {
     const here = worktableLabel()!
     const made = await client!.callTool({ name: "worktable_spaces_write", arguments: { name: "Plans" } })

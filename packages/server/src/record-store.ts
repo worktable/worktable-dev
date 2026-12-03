@@ -860,6 +860,8 @@ export async function queryRecords(
     view?: RecordReadView;
     /** Give each record its revision, taken before `select` narrows it. */
     revisions?: boolean;
+    /** Only records written after this moment (an ISO time). */
+    updatedAfter?: string;
   } = {},
 ): Promise<RecordQueryResult> {
   assertSpaceAccess(spaceId, "read");
@@ -890,7 +892,9 @@ export async function queryRecords(
     };
   };
   const schema = (await readRecordCollectionSchema(spaceId, collectionId)).data;
-  const rows = await listRecords(spaceId, collectionId, { includeArchived: query.includeArchived ?? false });
+  const listed = await listRecords(spaceId, collectionId, { includeArchived: query.includeArchived ?? false });
+  const after = options.updatedAfter === undefined ? null : Date.parse(options.updatedAfter);
+  const rows = after === null || Number.isNaN(after) ? listed : listed.filter((record) => Date.parse(record.updatedAt) > after);
   try {
     // Document references compare through aliases. Load them only when this
     // collection has a document field, or the query reaches another

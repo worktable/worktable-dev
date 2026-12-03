@@ -1,6 +1,6 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AnnotationCategory, AnnotationTarget } from "@worktable/types";
-import { createAnnotation, listAnnotations, replyAnnotation, resolveAnnotation, reopenAnnotation } from "./annotations-api";
+import type { Annotation, AnnotationCategory, AnnotationTarget } from "@worktable/types";
+import { createAnnotation, listAnnotations, reactToAnnotation, replyAnnotation, resolveAnnotation, reopenAnnotation } from "./annotations-api";
 import { spaceReadMark, spaceValidatedLive, trackSpaceRead } from "./space-observation";
 
 export const annotationQueryKeys = {
@@ -142,4 +142,35 @@ export function useWidgetAnnotationMutations(spaceId: string, widgetId: string) 
   // Prefix key (no includeResolved) so both the open and include-resolved
   // widget queries invalidate after a mutation.
   return useAnnotationMutationsForKey(spaceId, ["annotations", spaceId, "@widget", widgetId]);
+}
+
+type AnnotationPage = { annotations: Annotation[]; total: number; nextOffset?: number };
+
+/** Every cached list in the Space that shows this comment, with it replaced. */
+function patchCachedComment(queryClient: ReturnType<typeof useQueryClient>, spaceId: string, annotation: Annotation) {
+  queryClient.setQueriesData<AnnotationPage>({ queryKey: ["annotations", spaceId] }, (current) =>
+    current && Array.isArray(current.annotations) && current.annotations.some((candidate) => candidate.id === annotation.id)
+      ? { ...current, annotations: current.annotations.map((candidate) => (candidate.id === annotation.id ? annotation : candidate)) }
+      : current
+  );
+}
+
+/**
+ * React to a comment or one of its replies, wherever the comment is shown.
+ * The change shows at once and then as the server saved it; nothing is read
+ * again here.
+ */
+export function useCommentReaction(spaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { annotationId: string; messageId?: string; emoji: string; remove: boolean; previous: Annotation; optimistic: Annotation }) =>
+      reactToAnnotation(spaceId, input.annotationId, { emoji: input.emoji, remove: input.remove, ...(input.messageId ? { messageId: input.messageId } : {}) }),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: ["annotations", spaceId] });
+      patchCachedComment(queryClient, spaceId, input.optimistic);
+    },
+    // The comment as it was; a later change to it arrives as its own event.
+    onError: (_error, input) => patchCachedComment(queryClient, spaceId, input.previous),
+    onSuccess: (result) => patchCachedComment(queryClient, spaceId, result.annotation),
+  });
 }

@@ -1432,7 +1432,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_delivery_claim: (tool) => ({
     ...tool,
     description:
-      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Set replies to also claim replies to your messages and comments, as kind reply. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Set replies to also claim replies to your thread messages as kind reply; set both comments and replies to claim replies to your comments too. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       replies: deliveryClaimReplies!,

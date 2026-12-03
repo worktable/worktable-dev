@@ -745,7 +745,20 @@ describe("Grok Bot", () => {
       // While Grok holds the reply, it is handed nothing else.
       await assign("Something else")
       expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toBeNull()
-      // Grok answers the reply under its hold, which asks nothing back.
+      // Unaccepted reply lease cannot post yet, same as assignments.
+      await expect(
+        postThreadMessage(grok, {
+          location: claim.location,
+          threadId: task.threadId,
+          inReplyTo: reply.messageId,
+          deliveryLeaseId: reply.leaseId,
+          responseIdentityId: null,
+          body: "Too early.",
+          idempotencyKey: "grok-reply-unaccepted",
+        })
+      ).rejects.toMatchObject({ code: "LEASE_LOST" })
+      await acceptDelivery(grok, reply.messageId, reply.leaseId)
+      // Grok answers the reply under its accepted hold, which commits atomically.
       const answer = postThreadMessage(grok, {
         location: claim.location,
         threadId: task.threadId,
@@ -767,6 +780,92 @@ describe("Grok Bot", () => {
           idempotencyKey: "grok-reply-unheld",
         })
       ).rejects.toMatchObject({ code: "LEASE_LOST" })
+    } finally {
+      if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = preview
+    }
+  })
+
+  it("blocks unverified Grok Bots from claiming replies, enforces single-flight across concurrent claims, and requeues lapsed reply leases", async () => {
+    const preview = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const connection = await configure()
+      await resolveParticipant(owner)
+      // Grok posts a message and owner replies while Grok is still unverified.
+      const initial = await postThreadMessage(grok, {
+        location: { kind: "worktable" },
+        body: "Hello from Grok",
+        idempotencyKey: "unverified-init",
+        expectsReply: false,
+      })
+      await postThreadMessage(owner, {
+        location: { kind: "worktable" },
+        threadId: initial.threadId,
+        body: "Reply before verify",
+        idempotencyKey: "unverified-reply",
+        expectsReply: false,
+        inReplyTo: initial.messageId,
+      })
+      expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toBeNull()
+
+      // Verify Grok, then verify two concurrent claims never both take replies.
+      await updateGrokBot(connection, {
+        verifiedAt: new Date().toISOString(),
+        probe: undefined,
+      })
+      const second = await postThreadMessage(grok, {
+        location: { kind: "worktable" },
+        body: "Second note",
+        idempotencyKey: "second-note",
+        expectsReply: false,
+      })
+      await postThreadMessage(owner, {
+        location: { kind: "worktable" },
+        threadId: second.threadId,
+        body: "Second reply",
+        idempotencyKey: "second-reply",
+        expectsReply: false,
+        inReplyTo: second.messageId,
+      })
+      const [firstClaim, secondClaim] = await Promise.all([
+        claimNextDelivery(grok, 0, 2, { replies: true }),
+        claimNextDelivery(grok, 0, 2, { replies: true }),
+      ])
+      const claimed = [firstClaim, secondClaim].filter(Boolean) as Array<{
+        kind: string
+        messageId: string
+        leaseId: string
+        leaseExpiresAt: string
+      }>
+      expect(claimed).toHaveLength(1)
+      expect(claimed[0]!.kind).toBe("reply")
+
+      // When a reply's lease lapses, it returns to queued instead of freezing
+      // Grok Bot with REMOTE_EXECUTION_UNCONFIRMED, and wakes Grok again even
+      // across a cold state read (persisted replyParticipants).
+      await expireGrokBotDeliveries(
+        participantId,
+        Date.parse(claimed[0]!.leaseExpiresAt) + 1
+      )
+      expect((await grokBotInventory([])).grokBots[0]?.status).toBe("ready")
+      const prevModel = process.env.WORKTABLE_MODEL
+      process.env.WORKTABLE_MODEL = "0"
+      const woken = Promise.withResolvers<void>()
+      try {
+        stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
+        await woken.promise
+        await stop()
+        stop = undefined
+      } finally {
+        if (prevModel === undefined) delete process.env.WORKTABLE_MODEL
+        else process.env.WORKTABLE_MODEL = prevModel
+      }
+      const reclaimed = await claimNextDelivery(grok, 0, 2, { replies: true })
+      expect(reclaimed).toMatchObject({
+        kind: "reply",
+        messageId: claimed[0]!.messageId,
+      })
     } finally {
       if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = preview

@@ -744,6 +744,9 @@ function threadReplyItems(digest: ThreadDigest): Derived[] {
   if (!repliesTell()) return []
   const thread = digest.summary
   return digest.replies.flatMap(({ message, memberId, identityId }): Derived[] => {
+    // A later assignment can turn a reply into a request for the same author.
+    const request = message.responseRequest
+    if (request?.identityId === identityId && request.status !== "withdrawn") return []
     const member = thread.members.find(
       (candidate) => candidate.id === message.authorMemberId
     )
@@ -986,6 +989,12 @@ export async function pendingFor(participantId: string): Promise<PendingEntry[]>
     .map((itemId) => current.entries.get(itemId)!)
     .filter((entry) => entry && stillWaiting(entry, nowMs))
     .sort((a, b) => b.revision - a.revision)
+}
+
+/** Check an indexed reply again when its runtime is about to claim it. */
+export function pendingReplyIsOpen(itemId: string): boolean {
+  const entry = state?.entries.get(itemId)
+  return !!entry && stillWaiting(entry, Date.now())
 }
 
 /** Open items a participant asked of others, newest first. */

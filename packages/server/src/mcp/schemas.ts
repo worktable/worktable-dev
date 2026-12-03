@@ -848,7 +848,7 @@ export const ClaimThreadDeliveryInput = z.object({
     .boolean()
     .optional()
     .describe(
-      "Also claim replies to your messages and comments, as kind reply, after anything that asks you. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything."
+      "Also claim replies to your thread messages as kind reply, after anything that asks you. Claiming replies to your comments requires both comments: true and replies: true. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything."
     ),
 })
 

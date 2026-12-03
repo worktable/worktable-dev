@@ -1,15 +1,11 @@
 import {
-  nextReplyHoldExpiry,
-  onReplyClaimed,
-  takesReplies,
-  waitingReplies,
-} from "./reply-deliveries.ts"
-import {
   expireGrokBotDeliveries,
   grokBotDeliveries,
   takesComments,
+  takesReplies,
 } from "./thread-delivery-store.ts"
 import { onPendingChange } from "./pending-list.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import {
   applyGrokBotIdentityDefaults,
   onGrokBotChange,
@@ -73,10 +69,11 @@ export function startGrokBotRuntime(
         await reconcileParticipantDeliveries(original.participantId, scan)
         reconciled.set(key, revision)
       }
-      await expireGrokBotDeliveries(original.participantId)
+      const now = Date.now()
+      await expireGrokBotDeliveries(original.participantId, now)
       const deliveries = await grokBotDeliveries(original.participantId)
       const active = deliveries.find((d) => isActive(d.state))
-      if (active?.leaseExpiresAt) schedule(Date.parse(active.leaseExpiresAt))
+      if (active?.leaseExpiresAt) schedule(Date.parse(active.leaseExpiresAt) + 1)
       if (!original.enabled) continue
       let connection = original
       const probe =
@@ -118,12 +115,16 @@ export function startGrokBotRuntime(
           ["threads:read", "threads:write", "threads:participate"].every(
             (scope) => hasScope(agent.scopeCeiling!, scope)
           ))
-      // A comment rings Grok only once its routine asks for comments.
+      // Comments and replies ring Grok only once its routine claims them.
       const comments = await takesComments(connection.participantId)
+      const replies =
+        configuredMcpSurface() === "preview" &&
+        (await takesReplies(connection.participantId))
       const queued = deliveries.filter(
         (d) =>
           d.state === "queued" &&
           (!d.comment || comments) &&
+          (!d.reply || (replies && (d.reply !== "comment" || comments))) &&
           (connection.verifiedAt ||
             connection.probe?.messageId === d.messageId) &&
           (!team
@@ -131,53 +132,29 @@ export function startGrokBotRuntime(
               localKeyReaches(connection.participantKey, d.location)
             : hasThreads &&
               (d.location.kind === "space"
-                ? teamAgentHasSpaceAccess(agent!, d.location.spaceId, "edit")
+                ? teamAgentHasSpaceAccess(
+                    agent!,
+                    d.location.spaceId,
+                    d.reply === "comment" ? "read" : "edit"
+                  )
                 : agentWorktableThreadAccess(agent!) === "edit"))
       )
-      // A reply rings Grok only once its routine claims replies.
-      const replies = takesReplies(connection.participantId)
-        ? await waitingReplies(
-            connection.participantId,
-            (location) =>
-              !team
-                ? localKeyReaches(connection.participantKey, location)
-                : Boolean(hasThreads) &&
-                  (location.kind === "space"
-                    ? teamAgentHasSpaceAccess(agent!, location.spaceId, "edit")
-                    : agentWorktableThreadAccess(agent!) === "edit"),
-            comments
-          )
-        : 0
-      // A claimed reply that is never handled goes out again when its hold
-      // runs out: look again then.
-      const held = takesReplies(connection.participantId)
-        ? nextReplyHoldExpiry(connection.participantId)
-        : undefined
-      if (held !== undefined && held > Date.now()) {
-        // Working on a reply: the routine answered the last wake, and needs
-        // no other until the reply is handled or its hold runs out.
-        if (connection.wake) await updateGrokBot(connection, { wake: undefined })
-        schedule(held + 1)
-        continue
-      }
-      if (!queued.length && !replies) {
+      if (!queued.length) {
         if (connection.wake)
           await updateGrokBot(connection, { wake: undefined })
         continue
       }
-      const eligible = replies
-        ? 0
-        : Math.min(
-            ...queued.map((d) =>
-              d.nextAttemptAt ? Date.parse(d.nextAttemptAt) : 0
-            )
-          )
-      if (eligible > Date.now()) {
+      const eligible = Math.min(
+        ...queued.map((d) =>
+          d.nextAttemptAt ? Date.parse(d.nextAttemptAt) : 0
+        )
+      )
+      if (eligible > now) {
         schedule(eligible)
         continue
       }
       const wake = connection.wake ?? { attempts: 0, nextAt: 0 }
-      if (wake.nextAt > Date.now()) {
+      if (wake.nextAt > now) {
         schedule(wake.nextAt)
         continue
       }
@@ -274,9 +251,7 @@ export function startGrokBotRuntime(
   }
   const offConfig = onGrokBotChange(nudge)
   const offPolicy = onTeamPolicyChange(nudge)
-  // A comment sent to Grok is work, as a thread message is.
-  // A claimed reply shows the routine answered its wake.
-  const offReplies = onReplyClaimed(nudge)
+  // A comment or reply sent to Grok is work, as a thread message is.
   const offPending = onPendingChange((change) => {
     if (
       change.type === "added" &&
@@ -304,7 +279,6 @@ export function startGrokBotRuntime(
     offConfig()
     offPolicy()
     offPending()
-    offReplies()
     offWorkspace()
     abort.abort()
     if (timer) clearTimeout(timer)

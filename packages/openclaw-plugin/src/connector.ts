@@ -340,7 +340,7 @@ function replyTurn(
     const author = turn.authors[0]?.listed?.name ?? "Someone"
     return {
       ...turn,
-      body: `${author} replied to your message in Worktable. Nothing is owed: say something only if it needs an answer.\n\n${delivery.message.body}`,
+      body: `${author} replied to your message in Worktable. Nothing is owed: answer only if it needs an answer, and otherwise reply with exactly NO_REPLY.\n\n${delivery.message.body}`,
       retain: (reply) => ({
         ...turn.retain(reply),
         responseTo: undefined,
@@ -355,7 +355,7 @@ function replyTurn(
     eventId: `${conversationId}/${delivery.messageId}`,
     threadTarget: `comments:${spaceId}/${comment.annotationId}`,
     threadId: `comments:${path}`,
-    body: `${comment.from.name} replied to you on comment ${comment.annotationId} on \`${path}\` in Space \`${spaceId}\`. Nothing is owed: say something only if it needs an answer.\n\n${comment.body}`,
+    body: `${comment.from.name} replied to you on comment ${comment.annotationId} on \`${path}\` in Space \`${spaceId}\`. Nothing is owed: answer only if it needs an answer, and otherwise reply with exactly NO_REPLY.\n\n${comment.body}`,
     authors: [
       {
         id: comment.from.id,
@@ -974,6 +974,7 @@ export class WorktableConnector {
               body: turn.body,
               sender,
               commandAuthorized: current.owner,
+              ...(delivery.kind === "reply" ? { optional: true } : {}),
             },
             {
               onWorking: () => renewLease(),
@@ -986,7 +987,8 @@ export class WorktableConnector {
           // A Gateway restart can answer before the channel hears it stop.
           if (turnAbort.signal.aborted || isGatewayRestartNotice(reply))
             throw channelStoppedError()
-          if (!reply.trim() && delivery.kind === "reply") {
+          // A reply asks nothing: no answer, or OpenClaw's silent token, ends it.
+          if (delivery.kind === "reply" && (!reply.trim() || /^no_reply$/i.test(reply.trim()))) {
             quiet = true
             return
           }

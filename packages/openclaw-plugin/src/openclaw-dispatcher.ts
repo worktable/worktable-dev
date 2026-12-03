@@ -136,6 +136,8 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
         core.channel.reply.dispatchReplyWithBufferedBlockDispatcher,
       delivery: {
         deliver: async (payload) => {
+          // An optional turn that couldn't answer has nothing to say.
+          if (input.optional && payload.isError) return
           const text = visibleText(payload)
           if (!text) return
           parts.push(text)

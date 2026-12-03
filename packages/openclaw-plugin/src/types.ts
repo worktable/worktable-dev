@@ -165,6 +165,11 @@ export interface AgentDispatchInput {
    * connected this OpenClaw gets them; anyone else is plain text to the agent.
    */
   commandAuthorized: boolean
+  /**
+   * Nothing is owed, as for a reply to the agent's own message: a turn that
+   * says nothing, or only OpenClaw's error notice, ends quietly.
+   */
+  optional?: boolean
 }
 
 export interface AgentDispatchCallbacks {

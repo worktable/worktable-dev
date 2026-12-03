@@ -64,6 +64,7 @@ async function installTauriBoundary(
         cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`)
       })
       const shellStateListeners: Array<() => void> = []
+      let failStatusReads = false
       let current = status
       let currentUpdater = {
         ...updaterStatus,
@@ -76,6 +77,11 @@ async function installTauriBoundary(
         // Stands in for native: replaces the bootstrap status and announces it.
         __pushBootstrapStatus: (next: typeof status) => {
           current = next
+          for (const listener of shellStateListeners) listener()
+        },
+        // Stands in for native status that can't be read, then announces it.
+        __failStatusReads: () => {
+          failStatusReads = true
           for (const listener of shellStateListeners) listener()
         },
         __TAURI__: {
@@ -98,7 +104,11 @@ async function installTauriBoundary(
                 return { surface: "trusted-shell", nativeCapabilities: true }
               }
               if (command === "desktop_mark_shell_ready") return
-              if (command === "desktop_bootstrap_state") return current
+              if (command === "desktop_bootstrap_state") {
+                if (failStatusReads)
+                  throw new Error("Desktop status unavailable")
+                return current
+              }
               if (command === "desktop_updater_state") return currentUpdater
               if (command === "desktop_dismiss_update") {
                 currentUpdater = {
@@ -372,6 +382,28 @@ test("removes a saved Cloud profile only after confirming in the app", async ({
         args: { profileId: "cloud:user_owner" },
       },
     ])
+
+  // On a recovery screen, status that can no longer be read keeps the same
+  // screen, provider and profile, but the screen turns into an error; the
+  // question closes rather than staying confirmable.
+  await pushBootstrapStatus({
+    ...cloudSelection,
+    state: "recovery",
+    errorCode: "AUTH_REFRESH_FAILED",
+    message: "Sign in to Worktable Cloud on this Mac.",
+    canRetry: true,
+  })
+  await page.getByRole("button", { name: "Remove Cloud connection" }).click()
+  await expect(confirm).toBeVisible()
+  await page.evaluate(() =>
+    (
+      window as typeof window & { __failStatusReads: () => void }
+    ).__failStatusReads()
+  )
+  await expect(confirm).toBeHidden()
+  await expect(
+    page.getByRole("heading", { name: "Could not open Worktable" })
+  ).toBeVisible()
 })
 
 test("follows native status as it is pushed, without polling", async ({

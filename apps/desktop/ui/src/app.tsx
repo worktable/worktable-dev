@@ -100,12 +100,14 @@ export function App() {
   const [updateError, setUpdateError] = useState("")
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   // What a confirmation acts on. When the shell shows something else, for
-  // example after Change Connection or a failure elsewhere, the question
-  // closes instead of acting on a connection no longer in view.
+  // example after Change Connection, a failure elsewhere, or status it can no
+  // longer read (the last status is kept, but the screen becomes an error),
+  // the question closes instead of acting on a connection no longer in view.
   const scope = JSON.stringify([
     view,
     bootstrap?.provider ?? null,
     bootstrap?.connectionProfileId ?? null,
+    loadError,
   ])
   if (confirmation && confirmation.scope !== scope) setConfirmation(null)
   const ask = (question: Omit<Confirmation, "scope">) =>

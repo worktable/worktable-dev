@@ -3675,9 +3675,8 @@ fn page_is_at_workspace_origin(
 }
 
 /// Applies the appearance the person chose in their Worktable (light, dark or
-/// system) to the window, then keeps it for the next launch. Saving is best
-/// effort: the window already shows the choice, and the page reports it again
-/// on its next load.
+/// system) to the window and keeps it for the next launch. A page the update
+/// screen covers has its latest report held and applied once it shows again.
 #[tauri::command]
 fn desktop_workspace_set_appearance(
     webview: Webview,
@@ -3699,23 +3698,33 @@ fn desktop_workspace_set_appearance(
     }
     let appearance =
         Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
-    // A page behind the update screen can't be what the person is choosing in.
     if updater_surface_active(&app) {
+        app.state::<DesktopAppearance>().hold(appearance);
         return Ok(());
     }
-    let desktop_appearance = app.state::<DesktopAppearance>();
-    if !desktop_appearance.set_current(appearance) {
-        return Ok(());
+    apply_appearance(&app, appearance)
+}
+
+/// Shows `appearance` in the window and saves it; whatever fails is tried
+/// again by the next report of the same appearance.
+fn apply_appearance<R: Runtime>(app: &AppHandle<R>, appearance: Appearance) -> Result<(), String> {
+    app.state::<DesktopAppearance>()
+        .apply(appearance, |theme| match app.get_window(WINDOW_LABEL) {
+            Some(window) => window.set_theme(theme).map_err(|error| error.to_string()),
+            None => Err("the Desktop window is unavailable".into()),
+        })
+}
+
+/// Applies the report a covered page made, once the update screen is gone.
+fn apply_held_appearance<R: Runtime>(app: &AppHandle<R>) {
+    if updater_surface_active(app) {
+        return;
     }
-    if let Some(window) = app.get_window(WINDOW_LABEL) {
-        window
-            .set_theme(appearance::window_theme(Some(appearance)))
-            .map_err(|error| format!("failed to apply the Desktop appearance: {error}"))?;
+    if let Some(appearance) = app.state::<DesktopAppearance>().take_held() {
+        if let Err(error) = apply_appearance(app, appearance) {
+            eprintln!("[Worktable Desktop] {error}");
+        }
     }
-    if let Err(error) = desktop_appearance.save(appearance) {
-        eprintln!("[Worktable Desktop] {error}");
-    }
-    Ok(())
 }
 
 /// What the workspace page at a URL may do with this Mac's own controls
@@ -9435,8 +9444,10 @@ fn main() {
                 )
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             let shell_handle = app.handle().clone();
-            app.state::<DesktopUpdaterState>()
-                .on_change(move || notify_shell_state(&shell_handle));
+            app.state::<DesktopUpdaterState>().on_change(move || {
+                notify_shell_state(&shell_handle);
+                apply_held_appearance(&shell_handle);
+            });
             sync_update_menu(app.handle());
             let appearance = app
                 .state::<DesktopAppearance>()

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { coalesce } from "./coalesce"
+import { createFollower } from "./follow"
 import {
   errorMessage,
   invoke,
@@ -32,9 +33,6 @@ export function useShellState() {
   }>({ bootstrap: null, updater: null })
   const [readError, setReadError] = useState<string | null>(null)
   const [listenError, setListenError] = useState<string | null>(null)
-  const unlisten = useRef<(() => void) | null>(null)
-  // Bumped on every mount and unmount.
-  const generation = useRef(0)
 
   const refresh = useMemo(
     () =>
@@ -53,45 +51,32 @@ export function useShellState() {
     []
   )
 
-  // Listens, then reads, so a change in between is not missed. A
-  // subscription that resolves after its mount ended is stopped.
-  const follow = useCallback(
-    (mine: number) =>
-      (unlisten.current
-        ? Promise.resolve()
-        : listenForShellState(() => void refresh()).then(
-            (stop) => {
-              if (generation.current !== mine) stop()
-              else unlisten.current = stop
-              setListenError(null)
-            },
-            (error: unknown) => {
-              console.error(errorMessage(error))
-              setListenError(NOT_FOLLOWING)
-            }
-          )
-      ).then(() => refresh()),
+  const follower = useMemo(
+    () =>
+      createFollower({
+        listen: () =>
+          listenForShellState(() => void refresh()).catch((error) => {
+            console.error(errorMessage(error))
+            throw error
+          }),
+        read: refresh,
+        setFollowing: (following) =>
+          setListenError(following ? null : NOT_FOLLOWING),
+      }),
     [refresh]
   )
 
   useEffect(() => {
-    generation.current += 1
-    void follow(generation.current)
-    return () => {
-      generation.current += 1
-      unlisten.current?.()
-      unlisten.current = null
-    }
-  }, [follow])
-
-  /** Listens again if that failed, then reads status again. */
-  const retry = useCallback(() => follow(generation.current), [follow])
+    void follower.start()
+    return () => follower.stop()
+  }, [follower])
 
   return {
     ...status,
     loadError: listenError ?? readError,
     refresh,
-    retry,
+    /** Subscribes again if that failed, then reads status again. */
+    retry: follower.retry,
   }
 }
 

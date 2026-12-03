@@ -33,6 +33,7 @@ function link(
     status: "active",
     tokenHint: "abcd",
     canManage: true,
+    previewImage: false,
     comments: {
       acceptComments: true,
       autoPaused: false,

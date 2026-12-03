@@ -78,6 +78,13 @@ function validShareRequest(claims: LinkedRequestClaims): boolean {
       ShareLinkToken.safeParse(claims.grant.capability).success
     )
   }
+  if (claims.path === "/public/share/card") {
+    return (
+      ["GET", "HEAD"].includes(claims.method) &&
+      claims.grant.unlock === undefined &&
+      ShareTicket.safeParse(claims.grant.capability).success
+    )
+  }
   if (
     !["/public/share", "/public/share/content"].includes(claims.path) ||
     !["GET", "HEAD"].includes(claims.method)

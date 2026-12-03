@@ -99,6 +99,7 @@ function mockLink(
     tokenHint: "abcd",
     url: index === 0 ? SHARED_URL : `${SHARED_URL.slice(0, -1)}${index}`,
     canManage: true,
+    previewImage: target.kind === "html" && body.previewImage !== false,
     comments: { ...COMMENTS },
     ...(body.grant ? { grant: body.grant as ShareLink["grant"] } : {}),
   }
@@ -111,6 +112,8 @@ function patched(link: ShareLink, body: Record<string, unknown>): ShareLink {
   if (body.expiresAt !== undefined)
     next.expiresAt = body.expiresAt as string | null
   if (body.password !== undefined) next.hasPassword = body.password !== null
+  if (typeof body.previewImage === "boolean" && next.kind === "html")
+    next.previewImage = body.previewImage
   if (body.grant !== undefined) {
     if (body.grant) next.grant = body.grant as ShareLink["grant"]
     else delete next.grant
@@ -526,15 +529,30 @@ test("shares a page that reads no Records with no live data to choose", async ({
   await expect(dialog.getByRole("button", { name: /^Live data/ })).toHaveCount(
     0
   )
+  const preview = dialog.getByRole("button", { name: /^Link preview/ })
+  await expect(preview).toContainText("On")
   await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
 
   await expect
-    .poll(() => mutations.map((mutation) => mutation.body.target))
-    .toContainEqual({
-      kind: "html",
-      spaceId: "share-browser",
-      path: "status-card",
+    .poll(() => mutations[0]?.body)
+    .toMatchObject({
+      target: { kind: "html", spaceId: "share-browser", path: "status-card" },
+      previewImage: true,
     })
+  await expect(
+    dialog.getByRole("button", { name: "Copy", exact: true })
+  ).toBeVisible()
+  await preview.click()
+  const picture = dialog.getByRole("switch", { name: "Show page picture" })
+  await expect(picture).toBeChecked()
+  await picture.click()
+  await expect
+    .poll(() => mutations[1])
+    .toMatchObject({
+      method: "PATCH",
+      body: { previewImage: false },
+    })
+  await expect(preview).toContainText("Off")
 })
 
 test("tells the sharer when visitors won't see the Records a tool reads", async ({

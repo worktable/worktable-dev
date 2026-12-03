@@ -551,6 +551,7 @@ function AgentName({
       value={draft}
       // Held while a change saves, without dimming.
       readOnly={disabled}
+      data-keeps-escape
       maxLength={100}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}

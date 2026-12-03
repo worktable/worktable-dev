@@ -93,6 +93,15 @@ export function SettingsDialog({
           nearly the window's height. */}
       <ResponsiveDialogContent
         data-perf="settings-dialog"
+        // A field that cancels its edit on Escape keeps it. The phone sheet
+        // hears Escape before the field does, so the field can't stop it.
+        onEscapeKeyDown={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest("[data-keeps-escape]")
+          )
+            event.preventDefault()
+        }}
         className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(64rem,calc(100dvh-3rem))] md:w-[calc(100%-3rem)] md:max-w-7xl"
       >
         {/* Mounted only while open, so per-session state (update engagement, a

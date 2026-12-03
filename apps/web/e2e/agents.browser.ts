@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -28,6 +28,20 @@ async function openAgents(page: Page): Promise<void> {
     .getByRole("dialog")
     .getByRole("button", { name: "Agents", exact: true })
     .click()
+}
+
+/** Cloud as the app sees it: its deployment says so, and agents sign in. */
+async function asCloud(page: Page): Promise<void> {
+  await page.route("**/api/system/deployment", async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), mode: "cloud" },
+    })
+  })
+  await page.route("**/api/system/connection", (route) =>
+    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
+  )
 }
 
 /** Add Agent, the pane beside the list that connects an agent. */
@@ -115,6 +129,41 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await harness?.stop()
+})
+
+test("the agent list starts while the connection read is still on its way, with rows and the pane shown loading", async ({
+  page,
+}) => {
+  // Hold the connection read from the moment Settings opens.
+  const held: Route[] = []
+  let holding = true
+  await page.route("**/api/system/connection", (route) =>
+    holding ? void held.push(route) : route.continue()
+  )
+  const listed = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/agent-connections"
+  )
+  await openAgents(page)
+  await listed
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const loadingPane = settings.getByRole("status", {
+    name: "Loading",
+    exact: true,
+  })
+  await expect(loadingPane).toBeVisible()
+  // The list itself is already there, ending in its pinned rows.
+  await expect(
+    settings.locator("[data-agent-row]").filter({ hasText: /^Add Agent$/ })
+  ).toBeVisible()
+  // Once the connection arrives, the pane opens beside the list.
+  holding = false
+  for (const route of held) await route.continue()
+  await expect(loadingPane).toHaveCount(0)
+  await expect(
+    addAgent(page).or(
+      settings.getByRole("textbox", { name: "Name", exact: true })
+    )
+  ).toBeVisible()
 })
 
 test("a connected Grok account stays editable while another account is added", async ({
@@ -273,12 +322,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) topLevelNavigations += 1
   })
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ ...connection, mcpAuthMode: "oauth" }),
-    })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -484,9 +528,7 @@ test("on Cloud, an agent that signs in closes Add Agent and opens, so adding aga
     permissionGroups: null,
   })
   const connections: ReturnType<typeof agent>[] = []
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({ json: { connections } })
   )

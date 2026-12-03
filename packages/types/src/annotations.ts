@@ -228,11 +228,6 @@ export type AnnotationStatus = z.infer<typeof AnnotationStatusSchema>;
 export type AnnotationAuthor = z.infer<typeof AnnotationAuthorSchema>;
 export type AnnotationTarget = z.infer<typeof AnnotationTargetSchema>;
 export type AnnotationOriginalPassage = z.infer<typeof AnnotationOriginalPassageSchema>;
-
-/** Whether an edit removed the words a comment is about. */
-export function annotationTextRemoved(target: AnnotationTarget): boolean {
-  return "removed" in target && target.removed === true;
-}
 export type AnnotationMessage = z.infer<typeof AnnotationMessageSchema>;
 export type AnnotationRecipient = z.infer<typeof AnnotationRecipientSchema>;
 export type AnnotationRequest = z.infer<typeof AnnotationRequestSchema>;

@@ -21,6 +21,14 @@ export interface PassageMatch {
   match: "exact" | "fuzzy"
 }
 
+/**
+ * Whether an edit removed the words a comment is about (its target's
+ * `removed`). Here, free of the schemas, so the editor can ask.
+ */
+export function annotationTextRemoved(target: object): boolean {
+  return "removed" in target && target.removed === true
+}
+
 /** How much text either side of a quote a selector keeps. */
 export const PASSAGE_CONTEXT_LENGTH = 32
 

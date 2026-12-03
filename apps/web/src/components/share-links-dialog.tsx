@@ -1399,7 +1399,10 @@ export function DefaultLink({
               className="min-w-0 flex-1 font-mono text-xs"
               onFocus={(event) => event.currentTarget.select()}
             />
-            <Button type="button" onClick={() => void copy(link.url!)}>
+            <Button
+              type="button"
+              onClick={() => void copy(link.url!, link.title)}
+            >
               {copied ? "Copied" : "Copy"}
             </Button>
             {onQr ? (
@@ -1540,7 +1543,9 @@ function LinkMenu({
           </DropdownMenuItem>
         ) : null}
         {link.url ? (
-          <DropdownMenuItem onClick={() => copyShareLink(link.url!)}>
+          <DropdownMenuItem
+            onClick={() => copyShareLink(link.url!, link.title)}
+          >
             <Copy className="mr-2 size-4" />
             Copy Link
           </DropdownMenuItem>

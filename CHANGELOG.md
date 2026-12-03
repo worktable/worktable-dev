@@ -11,6 +11,8 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Share links paste as the page's name:** Copy and Copy Link put the document's name on the clipboard as a link, so pasting into mail, docs and other apps that keep formatting shows the name instead of the long address. Plain text still gets the address.
+
 - **Pictures on shared HTML pages open full screen:** Someone opening a share link to an HTML Doc can click a picture to see it on its own, larger, and move through the page's pictures, as you can in Worktable.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
 - **Admins in Teams:** People in a team can be an Admin as well as an Owner or Member. Admins manage people, agents and every Space as owners do, but not billing, clearing or replacing the Worktable, password resets, or who the owners are. Choose the role from **Settings → Team**.

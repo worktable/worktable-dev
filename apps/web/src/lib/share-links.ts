@@ -6,14 +6,17 @@ import type {
   SharerPolicy,
 } from "@worktable/types"
 import { toast } from "@worktable/ui/components/sonner"
-import { copyText } from "./clipboard"
+import { copyLink } from "./clipboard"
 import { formatArchiveDate } from "./lifetime"
 
 // What the share dialog says about links, and the expiries it offers.
 
-/** Copy a link's URL from its menu, which closes as it copies. */
-export function copyShareLink(url: string): void {
-  void copyText(url).then(
+/**
+ * Copy a link's URL from its menu, which closes as it copies. With the
+ * document's name, it pastes as that name where formatting is kept.
+ */
+export function copyShareLink(url: string, title?: string | null): void {
+  void copyLink(url, title).then(
     () => toast.success("Link copied"),
     () => toast.error("Couldn’t copy the link")
   )

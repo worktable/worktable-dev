@@ -45,9 +45,28 @@ interface Reading {
   blocks: Map<string, Span>
 }
 
+/**
+ * Past this many characters, a Doc's comments are left to readers to find:
+ * reading a long Markdown Doc is its slowest part, and a save waits on it.
+ */
+const MAX_CARRIED_TEXT = 256 * 1024
+
+/** Markdown read last: one save's content is the next one's before. */
+const readMarkdown: Array<{ source: string; reading: Reading }> = []
+
 function readingOf(content: unknown): Reading | null {
-  if (typeof content === "string")
-    return { text: markdownReadingText(content).text, blocks: new Map() }
+  if (typeof content === "string") {
+    if (content.length > MAX_CARRIED_TEXT) return null
+    const known = readMarkdown.find((entry) => entry.source === content)
+    if (known) return known.reading
+    const reading = {
+      text: markdownReadingText(content).text,
+      blocks: new Map<string, Span>(),
+    }
+    readMarkdown.unshift({ source: content, reading })
+    if (readMarkdown.length > 2) readMarkdown.pop()
+    return reading
+  }
   if (!Array.isArray(content)) return null
   const blocks = new Map<string, Span>()
   const texts: string[] = []
@@ -58,7 +77,7 @@ function readingOf(content: unknown): Reading | null {
     texts.push(text)
     length += text.length + 1
   }
-  return { text: texts.join("\n"), blocks }
+  return length > MAX_CARRIED_TEXT ? null : { text: texts.join("\n"), blocks }
 }
 
 function selectorOf(target: PassageTarget): PassageSelector | null {
@@ -223,9 +242,17 @@ export function carriedTargets(
 
 const queues = new Map<string, Promise<void>>()
 
+/** Changes of a Doc waiting their turn: later ones join the first. */
+const waiting = new Map<string, { after: unknown }>()
+
+/** Past this many comments on one Doc, an edit carries none of them. */
+const MAX_CARRIED = 500
+
 /**
  * Carries a Doc's open comments through a change of its content, after the
- * write that made it, one change at a time per Space. Never fails the write.
+ * write that made it, one change at a time per Space. Changes of one Doc
+ * that wait their turn together are carried as one, from the first one's
+ * content before to the last one's after. Never fails the write.
  */
 export function carryComments(
   spaceId: string,
@@ -234,17 +261,26 @@ export function carryComments(
   before: () => Promise<unknown>,
   after: unknown
 ): void {
+  const key = `${spaceId}\u0000${docPath}`
+  const pending = waiting.get(key)
+  if (pending) {
+    pending.after = after
+    return
+  }
+  const change = { after }
+  waiting.set(key, change)
   const previous = queues.get(spaceId) ?? Promise.resolve()
-  const next = previous.then(() =>
-    runWithoutTeamIdentity(() => carry(spaceId, docPath, before, after)).catch(
-      (error: unknown) => {
-        console.warn(
-          `[comments] could not carry comments through an edit of ${logDocument(spaceId, docPath)}:`,
-          logError(error)
-        )
-      }
-    )
-  )
+  const next = previous.then(() => {
+    waiting.delete(key)
+    return runWithoutTeamIdentity(() =>
+      carry(spaceId, docPath, before, change.after)
+    ).catch((error: unknown) => {
+      console.warn(
+        `[comments] could not carry comments through an edit of ${logDocument(spaceId, docPath)}:`,
+        logError(error)
+      )
+    })
+  })
   queues.set(spaceId, next)
   void next.finally(() => {
     if (queues.get(spaceId) === next) queues.delete(spaceId)
@@ -272,21 +308,21 @@ async function carry(
     open.push(...page.annotations)
     offset = page.nextOffset
   }
-  if (
-    !open.some(
-      (annotation) => "quote" in annotation.target && annotation.target.quote
-    )
+  const passages = open.filter(
+    (annotation) => "quote" in annotation.target && annotation.target.quote
   )
-    return
+  if (passages.length === 0 || passages.length > MAX_CARRIED) return
   const was = await before()
   if (was === null || was === undefined) return
-  const moves = carriedTargets(open, was, after)
+  const moves = carriedTargets(passages, was, after)
   if (moves.size === 0) return
   for (const annotation of await retargetDocComments(spaceId, docPath, moves)) {
+    // Without the comment: where it went is the Doc's text, which not
+    // everyone who hears of comments may read. Pages read it again.
     wsManager.broadcast(spaceId, {
       type: "annotation_update",
       spaceId,
-      data: { annotationId: annotation.id, annotation, event: "updated" },
+      data: { annotationId: annotation.id, event: "updated" },
     })
   }
 }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
+  annotationForReader,
   createAnnotation,
   getAnnotationContext,
   readAnnotation,
@@ -108,6 +109,12 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
         quote: "charge yearly",
         original: { quote: "charge per month" },
       })
+      // Where it went is the Doc's text: a reader who may not read Docs
+      // sees the words it was made on.
+      const blind = annotationForReader(moved, ["annotations:read"]).target
+      expect(blind).toMatchObject({ quote: "charge per month" })
+      expect(blind).not.toHaveProperty("prefix")
+      expect(blind).not.toHaveProperty("original")
       expect(await getAnnotationContext("space", annotation.id)).toMatchObject({
         targetExists: true,
         startLine: 9,

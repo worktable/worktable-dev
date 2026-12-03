@@ -80,22 +80,27 @@ function collapse(text: string): { text: string; from: number[] } {
   return { text: chars.join(""), from }
 }
 
-function sharedEnd(a: string, b: string): number {
-  let length = 0
-  while (
-    length < a.length &&
-    length < b.length &&
-    a[a.length - 1 - length] === b[b.length - 1 - length]
-  )
-    length++
-  return length
+/** A text as passages are looked for in it, kept for the next search. */
+interface Prepared {
+  text: string
+  haystack: { text: string; from: number[] }
+  lower?: string
+  words?: Word[]
 }
 
-function sharedStart(a: string, b: string): number {
-  let length = 0
-  while (length < a.length && length < b.length && a[length] === b[length])
-    length++
-  return length
+/**
+ * The texts searched last, prepared once: a page marks every comment, and
+ * the server carries every comment through an edit, in the same text.
+ */
+const prepared: Prepared[] = []
+
+function prepare(text: string): Prepared {
+  const found = prepared.find((entry) => entry.text === text)
+  if (found) return found
+  const entry: Prepared = { text, haystack: collapse(text) }
+  prepared.unshift(entry)
+  if (prepared.length > 2) prepared.pop()
+  return entry
 }
 
 /** Lower case that keeps every character at its offset. */
@@ -138,7 +143,9 @@ function bestOccurrence(
 
 /**
  * How many characters next to a stretch of text read as the context does,
- * counted out from the stretch on each side.
+ * counted out from the stretch on each side, past spaces right beside it.
+ * `text` has its spaces collapsed. Reads the text in place: a common quote
+ * is weighed at each of its many places.
  */
 function readContext(
   text: string,
@@ -147,9 +154,27 @@ function readContext(
   prefix: string,
   suffix: string
 ): { before: number; after: number } {
-  const before = text.slice(Math.max(0, start - prefix.length - 1), start).trimEnd()
-  const after = text.slice(end, end + suffix.length + 1).trimStart()
-  return { before: sharedEnd(before, prefix), after: sharedStart(after, suffix) }
+  const low = Math.max(0, start - prefix.length - 1)
+  let at = start - 1
+  while (at >= low && text[at] === " ") at--
+  let before = 0
+  while (
+    before < prefix.length &&
+    at - before >= low &&
+    text[at - before] === prefix[prefix.length - 1 - before]
+  )
+    before++
+  const high = Math.min(text.length, end + suffix.length + 1)
+  let from = end
+  while (from < high && text[from] === " ") from++
+  let after = 0
+  while (
+    after < suffix.length &&
+    from + after < high &&
+    text[from + after] === suffix[after]
+  )
+    after++
+  return { before, after }
 }
 
 /**
@@ -194,7 +219,8 @@ export function findPassage(
 ): PassageMatch | null {
   const quote = normalizePassageText(selector.quote)
   if (!quote) return null
-  const haystack = collapse(text)
+  const search = prepare(text)
+  const haystack = search.haystack
   const prefix = normalizePassageText(selector.prefix ?? "")
   const suffix = normalizePassageText(selector.suffix ?? "")
   const window = within
@@ -207,7 +233,7 @@ export function findPassage(
   // A rewrite often only changes capitals, as when sentences are joined.
   if (at < 0)
     at = bestOccurrence(
-      lowerInPlace(haystack.text),
+      (search.lower ??= lowerInPlace(haystack.text)),
       lowerInPlace(quote),
       lowerInPlace(prefix),
       lowerInPlace(suffix),
@@ -223,12 +249,16 @@ export function findPassage(
   }
   const lead = /^[^\p{L}\p{N}]*/u.exec(quote)![0]
   const tail = /[^\p{L}\p{N}]*$/u.exec(quote)![0]
-  for (const fuzzy of findReworded(
-    haystack.text.slice(window.start, window.end),
-    quote
-  )) {
-    let start = window.start + fuzzy.start
-    let end = window.start + fuzzy.end
+  const inWindow = within
+    ? words(haystack.text.slice(window.start, window.end)).map((word) => ({
+        ...word,
+        start: word.start + window.start,
+        end: word.end + window.start,
+      }))
+    : (search.words ??= words(haystack.text))
+  for (const fuzzy of findReworded(inWindow, quote)) {
+    let start = fuzzy.start
+    let end = fuzzy.end
     // The stretch runs word to word; marks the quote begins or ends with,
     // such as its closing period, are its own when they are there too.
     if (haystack.text.slice(start - lead.length, start) === lead) start -= lead.length
@@ -280,7 +310,7 @@ function words(text: string): Word[] {
  * the passage itself, so the caller chooses among them by their context.
  */
 function findReworded(
-  text: string,
+  all: readonly Word[],
   quote: string
 ): Array<{ start: number; end: number }> {
   const wanted = words(quote)
@@ -288,7 +318,6 @@ function findReworded(
     return []
   const need = new Map<string, number>()
   for (const word of wanted) need.set(word.value, (need.get(word.value) ?? 0) + 1)
-  const all = words(text)
   const size = wanted.length
   if (all.length < size) return []
   const have = new Map<string, number>()

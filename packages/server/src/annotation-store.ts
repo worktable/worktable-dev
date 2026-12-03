@@ -866,18 +866,38 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
 /**
  * A comment as a reader may see it. What describes an element of an HTML
  * Doc's page is taken from the page: its opening tag, its attributes and its
- * place. It goes only to a reader who may read HTML Docs. The quoted text
- * stays with the comment, as a passage's does.
+ * place. It goes only to a reader who may read HTML Docs. Likewise the text
+ * around a passage, and the words edits carried it to, are the Doc's own
+ * text: a reader who may not read Docs sees only the words it was made on.
  */
 export function annotationForReader<T extends { target: AnnotationTarget }>(
   annotation: T,
   scopes: readonly string[]
 ): T {
-  const target = annotation.target;
-  if (target.type !== "widget" || !target.element || hasScope([...scopes], "widgets:read")) return annotation;
+  const target = passageTargetForReader(annotation.target, readsDocs(scopes));
+  if (target.type !== "widget" || !target.element || hasScope([...scopes], "widgets:read")) {
+    return target === annotation.target ? annotation : { ...annotation, target };
+  }
   const shown = { ...target };
   delete shown.element;
   return { ...annotation, target: shown };
+}
+
+export function readsDocs(scopes: readonly string[]): boolean {
+  return hasScope([...scopes], "docs:read") || hasScope([...scopes], "documents:read");
+}
+
+/** A passage's target for a reader who may not read Docs: see annotationForReader. */
+export function passageTargetForReader<T extends object>(target: T, docs: boolean): T {
+  if (docs || !("docPath" in target)) return target;
+  const shown = { ...target } as Record<string, unknown>;
+  if (!("prefix" in shown) && !("suffix" in shown) && !("original" in shown)) return target;
+  const original = shown["original"] as { quote?: unknown } | undefined;
+  if (typeof original?.quote === "string") shown["quote"] = original.quote;
+  delete shown["prefix"];
+  delete shown["suffix"];
+  delete shown["original"];
+  return shown as T;
 }
 
 /**

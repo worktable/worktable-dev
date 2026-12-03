@@ -4,6 +4,7 @@ import { ambientNotices } from "../pending-ambient.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillChangeNotice } from "../skill-notices.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
+import { passageTargetForReader, readsDocs } from "../annotation-store.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { McpSurface } from "./surface.ts"
 import { ok, mkAccessErr, mkErr } from "./helpers.ts"
@@ -127,7 +128,11 @@ function sameCaller(identity: {
   return full?.principal.id === identity.principal.id ? full : undefined
 }
 
-function publicizeAnnotation(annotation: unknown, readsHtml: boolean): unknown {
+function publicizeAnnotation(
+  annotation: unknown,
+  readsHtml: boolean,
+  readsDocuments: boolean
+): unknown {
   if (
     !annotation ||
     typeof annotation !== "object" ||
@@ -140,7 +145,12 @@ function publicizeAnnotation(annotation: unknown, readsHtml: boolean): unknown {
   if (!target || typeof target !== "object" || Array.isArray(target)) {
     return output
   }
-  const publicTarget = { ...(target as Record<string, unknown>) }
+  // The text around a passage, and what edits carried it to, are the
+  // Doc's own text; see annotationForReader.
+  const publicTarget = passageTargetForReader(
+    { ...(target as Record<string, unknown>) },
+    readsDocuments
+  )
   if (
     publicTarget.type === "widget" &&
     typeof publicTarget.widgetId === "string"
@@ -158,7 +168,8 @@ function publicizeAnnotation(annotation: unknown, readsHtml: boolean): unknown {
 
 function publicizeAnnotationResult(
   result: unknown,
-  readsHtml: boolean
+  readsHtml: boolean,
+  readsDocuments: boolean
 ): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return result
@@ -166,11 +177,15 @@ function publicizeAnnotationResult(
   const output = { ...(result as Record<string, unknown>) }
   if (Array.isArray(output.annotations)) {
     output.annotations = output.annotations.map((annotation) =>
-      publicizeAnnotation(annotation, readsHtml)
+      publicizeAnnotation(annotation, readsHtml, readsDocuments)
     )
   }
   if ("annotation" in output) {
-    output.annotation = publicizeAnnotation(output.annotation, readsHtml)
+    output.annotation = publicizeAnnotation(
+      output.annotation,
+      readsHtml,
+      readsDocuments
+    )
   }
   return output
 }
@@ -196,7 +211,11 @@ function publicizeResult(
   surface: McpSurface
 ): unknown {
   if (operationId.startsWith("annotations.")) {
-    return publicizeAnnotationResult(result, hasScope(scopes, "widgets:read"))
+    return publicizeAnnotationResult(
+      result,
+      hasScope(scopes, "widgets:read"),
+      readsDocs(scopes)
+    )
   }
   if (
     // The preview surface says a Space's pins once.

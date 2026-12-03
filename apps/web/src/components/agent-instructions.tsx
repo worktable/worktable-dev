@@ -1,5 +1,4 @@
 import type { AgentPlatformId } from "@worktable/types"
-import { AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
@@ -12,6 +11,9 @@ const PLACE_FOR_PLATFORM: Partial<Record<AgentPlatformId, string>> = {
   claude: "Claude", "claude-desktop": "Claude", chatgpt: "ChatGPT", "chatgpt-desktop": "ChatGPT",
 }
 
+/** A line for the agent's own instructions, read in every conversation. */
+const AGENT_INSTRUCTIONS =
+  "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me. Before a task, check whether my team has a Worktable skill for it."
 
 /** Where each agent keeps the rules it reads in every chat and project. */
 const INSTRUCTION_PLACES: { agent: string; file?: string; place?: string }[] = [
@@ -44,7 +46,7 @@ export function AgentInstructions({ platforms, actionVariant = "default" }: { pl
   return (
     <>
       <ul>
-        <Prompt text={AGENT_RULES_LINE} />
+        <Prompt text={AGENT_INSTRUCTIONS} />
       </ul>
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
         {places.map(({ agent, file, place }) => (

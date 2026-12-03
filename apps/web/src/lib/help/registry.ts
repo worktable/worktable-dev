@@ -611,7 +611,8 @@ export const NOTE_STARTERS = [
 export type NoteStarterId = (typeof NOTE_STARTERS)[number]["id"]
 
 /** The line people paste into their agent's own rules. */
-export { AGENT_RULES_LINE } from "@worktable/types/agent-rules"
+export const AGENT_RULES_LINE =
+  "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me. Before a task, check whether my team has a Worktable skill for it."
 
 /** Words around Try Next's cards on Home. */
 export const TRY_NEXT_COPY = {

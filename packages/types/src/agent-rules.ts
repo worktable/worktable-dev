@@ -3,7 +3,9 @@ import type { ConnectorInstallableMcpClientId } from "./mcp-clients"
 /**
  * The line people keep in their agent's own rules, which the agent reads in
  * every session. It is what makes an agent save work in Worktable without
- * being asked, so setup offers to add it and the web shows it to copy.
+ * being asked, so setup offers to add it and the web shows it to copy. The
+ * web keeps its own copy (help/registry.ts), so its Home doesn't load one
+ * more chunk; keep the two the same.
  */
 export const AGENT_RULES_LINE =
   "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me. Before a task, check whether my team has a Worktable skill for it."

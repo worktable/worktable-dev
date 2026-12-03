@@ -22,6 +22,8 @@ interface Change {
   to: number
   at: number
   until: number
+  /** Past the comparison's bound: what in it changed isn't known. */
+  unknown?: true
 }
 
 /**
@@ -125,6 +127,7 @@ function changes(before: string, after: string): Change[] {
         to: before.length - tail,
         at: head,
         until: after.length - tail,
+        unknown: true,
       },
     ]
   }
@@ -248,8 +251,10 @@ export function textEdit(
       if (
         touching.some(
           (change) =>
-            change.until > change.at &&
-            Math.max(change.to - change.from, change.until - change.at) > limit
+            change.unknown ||
+            (change.until > change.at &&
+              Math.max(change.to - change.from, change.until - change.at) >
+                limit)
         )
       ) {
         return {

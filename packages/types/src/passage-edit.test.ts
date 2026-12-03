@@ -109,4 +109,11 @@ describe("textEdit", () => {
     expect(found.startsWith("rewritten: new0 ")).toBe(true)
     expect(found).toContain("Tool descriptions stay short.")
   })
+
+  it("never calls a passage removed where the comparison gave up", () => {
+    const quote = "steady ".repeat(143).trim()
+    const before = "a ".repeat(251) + quote + " a".repeat(251)
+    const after = "b ".repeat(251) + quote + " b".repeat(251)
+    expect(follow(before, after, quote).startsWith("rewritten: ")).toBe(true)
+  })
 })

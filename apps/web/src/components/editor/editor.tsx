@@ -1074,6 +1074,8 @@ function MobileEditorToolbarController({
 // both find a comment's block from the same text, so badges and agent context agree.
 function blockToPlainText(content: unknown): string {
   if (typeof content === "string") return content
+  if (content && typeof content === "object" && !Array.isArray(content))
+    return tableToPlainText(content)
   if (!Array.isArray(content)) return ""
   return content
     .map((item) => {
@@ -1083,6 +1085,26 @@ function blockToPlainText(content: unknown): string {
       return blockToPlainText(record.content)
     })
     .join("")
+}
+
+// A table's cells with words, a line each, as the page reads them.
+function tableToPlainText(content: object): string {
+  const rows = (content as { rows?: unknown }).rows
+  if (!Array.isArray(rows)) return ""
+  return rows
+    .flatMap((row) => {
+      const cells = (row as { cells?: unknown } | null)?.cells
+      return Array.isArray(cells) ? (cells as unknown[]) : []
+    })
+    .map((cell) =>
+      blockToPlainText(
+        Array.isArray(cell)
+          ? cell
+          : (cell as { content?: unknown } | null)?.content
+      )
+    )
+    .filter(Boolean)
+    .join("\n")
 }
 
 // Depth-first, in reading order, as the server flattens a Doc's blocks.
@@ -1249,21 +1271,31 @@ function AnnotationBadges({
         const wholeDoc = (reading ??= readEditorText(
           container.querySelector(".bn-editor") ?? container
         ))
-        const block = textWithin(
-          wholeDoc,
-          node.querySelector(".bn-block-content") ?? node
-        )
+        const content = node.querySelector(".bn-block-content") ?? node
+        const block = textWithin(wholeDoc, content)
         for (const annotation of blockAnnotations) {
           const passage = annotationPassage(annotation)
           if (!passage) continue
           // In its block, by its words and what surrounds them. A passage
-          // that runs on into the next blocks is found in the whole Doc, but
-          // only by its surroundings: the same words alone could be anywhere.
+          // that runs on into the next blocks is found in the whole Doc by
+          // its surroundings; one kept without them (as older comments
+          // were) only where it starts in its block, since the same words
+          // alone could be anywhere.
+          const acrossBlocks = () => {
+            if (passage.prefix || passage.suffix)
+              return rangeForPassage(wholeDoc, passage)
+            if (!block) return null
+            const found = rangeForPassage(wholeDoc, passage, {
+              start: block.start,
+              end: wholeDoc.text.length,
+            })
+            return found && content.contains(found.startContainer)
+              ? found
+              : null
+          }
           const range =
             (block && rangeForPassage(wholeDoc, passage, block)) ||
-            (passage.prefix || passage.suffix
-              ? rangeForPassage(wholeDoc, passage)
-              : null)
+            acrossBlocks()
           if (range) ranges.set(annotation.id, range)
           else gone.add(annotation.id)
         }

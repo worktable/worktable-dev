@@ -199,17 +199,21 @@ export function findPassage(
       match: "exact",
     }
   }
-  const fuzzy = findReworded(haystack.text.slice(window.start, window.end), quote)
-  if (!fuzzy) return null
-  const start = window.start + fuzzy.start
-  const end = window.start + fuzzy.end
-  if (!agrees(readContext(haystack.text, start, end, prefix, suffix), prefix, suffix))
-    return null
-  return {
-    start: haystack.from[start]!,
-    end: haystack.from[end - 1]! + 1,
-    match: "fuzzy",
+  for (const fuzzy of findReworded(
+    haystack.text.slice(window.start, window.end),
+    quote
+  )) {
+    const start = window.start + fuzzy.start
+    const end = window.start + fuzzy.end
+    if (!agrees(readContext(haystack.text, start, end, prefix, suffix), prefix, suffix))
+      continue
+    return {
+      start: haystack.from[start]!,
+      end: haystack.from[end - 1]! + 1,
+      match: "fuzzy",
+    }
   }
+  return null
 }
 
 /** The first collapsed character at or after an offset into the original. */
@@ -242,18 +246,22 @@ function words(text: string): Word[] {
   return out
 }
 
-/** The window of the quote's length that shares the most of its words. */
+/**
+ * Stretches about the quote's length that keep most of its words, those
+ * keeping the most first: a similar sentence elsewhere can keep as many as
+ * the passage itself, so the caller chooses among them by their context.
+ */
 function findReworded(
   text: string,
   quote: string
-): { start: number; end: number } | null {
+): Array<{ start: number; end: number }> {
   const wanted = words(quote)
-  if (wanted.length < FUZZY_MIN_WORDS) return null
+  if (wanted.length < FUZZY_MIN_WORDS) return []
   const need = new Map<string, number>()
   for (const word of wanted) need.set(word.value, (need.get(word.value) ?? 0) + 1)
   const all = words(text)
   const size = wanted.length
-  if (all.length < size) return null
+  if (all.length < size) return []
   const have = new Map<string, number>()
   let shared = 0
   const add = (value: string) => {
@@ -266,23 +274,23 @@ function findReworded(
     have.set(value, count)
     if (count < (need.get(value) ?? 0)) shared--
   }
-  let bestAt = -1
-  let bestShared = 0
+  const windows: Array<{ at: number; shared: number }> = []
   for (let index = 0; index < all.length; index++) {
     add(all[index]!.value)
     if (index >= size) remove(all[index - size]!.value)
-    if (index >= size - 1 && shared > bestShared) {
-      bestShared = shared
-      bestAt = index - size + 1
-    }
+    if (index >= size - 1 && shared / size >= FUZZY_MIN_SHARE)
+      windows.push({ at: index - size + 1, shared })
   }
-  if (bestAt < 0 || bestShared / size < FUZZY_MIN_SHARE) return null
-  // Leave out words at either end that aren't the quote's.
-  let first = bestAt
-  let last = bestAt + size - 1
-  while (first < last && !need.has(all[first]!.value)) first++
-  while (last > first && !need.has(all[last]!.value)) last--
-  return { start: all[first]!.start, end: all[last]!.end }
+  // Most shared first; among equals, the earliest.
+  windows.sort((a, b) => b.shared - a.shared || a.at - b.at)
+  return windows.map(({ at }) => {
+    // Leave out words at either end that aren't the quote's.
+    let first = at
+    let last = at + size - 1
+    while (first < last && !need.has(all[first]!.value)) first++
+    while (last > first && !need.has(all[last]!.value)) last--
+    return { start: all[first]!.start, end: all[last]!.end }
+  })
 }
 
 /**

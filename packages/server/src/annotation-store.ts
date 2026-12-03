@@ -1,4 +1,4 @@
-import { assertSpaceAccess, commentAccess } from "./team-policy.ts";
+import { assertSpaceAccess, commentAccess, currentRequestIdentity } from "./team-policy.ts";
 import type { AnnotationWriteGuard } from "./annotation-origin.ts";
 import { noteCommentActivity } from "./activity-log.ts"
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
@@ -578,6 +578,10 @@ async function noteAnnotationActivity(spaceId: string, annotation: Annotation, a
 async function withPassageContext(spaceId: string, target: AnnotationTarget): Promise<AnnotationTarget> {
   if (target.type !== "doc" && target.type !== "block" && target.type !== "text") return target;
   if (!target.quote || target.prefix || target.suffix) return target;
+  // The comment shows its context to whoever wrote it: only to one who may
+  // read the Doc, as for readAnnotationContext.
+  const identity = currentRequestIdentity();
+  if (identity && !hasScope(identity.scopes, "docs:read") && !hasScope(identity.scopes, "documents:read")) return target;
   const doc = await readDoc(spaceId, target.docPath);
   if (doc.error || doc.data === null) return target;
   let text: string;
@@ -692,6 +696,7 @@ export async function resolveAnnotation(spaceId: string, annotationId: string, r
 
 function textFromInline(content: unknown): string {
   if (typeof content === "string") return content;
+  if (content && typeof content === "object" && !Array.isArray(content)) return textFromTable(content);
   if (!Array.isArray(content)) return "";
   return content.map((item) => {
     if (!item || typeof item !== "object") return "";
@@ -699,6 +704,24 @@ function textFromInline(content: unknown): string {
     if (typeof record.text === "string") return record.text;
     return textFromInline(record.content);
   }).join("");
+}
+
+/**
+ * A table's text: each cell with words on a line of its own, as a reader
+ * on the page sees them, so passages beside a table are found by the same
+ * text there and here. Keep in step with the editor's blockToPlainText.
+ */
+function textFromTable(content: object): string {
+  const rows = (content as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) return "";
+  return rows
+    .flatMap((row) => {
+      const cells = (row as { cells?: unknown } | null)?.cells;
+      return Array.isArray(cells) ? cells : [];
+    })
+    .map((cell) => textFromInline(Array.isArray(cell) ? cell : (cell as { content?: unknown } | null)?.content))
+    .filter(Boolean)
+    .join("\n");
 }
 
 function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unknown>; text: string }> = []): Array<{ block: Record<string, unknown>; text: string }> {

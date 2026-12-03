@@ -42,8 +42,9 @@ describe("findPassage", () => {
     const second = text.lastIndexOf("We charge per month")
     const selector = passageSelector(text, second, second + "We charge per month".length)
     expect(findPassage(text, selector)?.start).toBe(second)
+    // Reworded, it is still the one between the same text.
     const edited = text.replace("per month. Refunds", "per year. Refunds")
-    expect(findPassage(edited, selector)).toBeNull()
+    expect(findPassage(edited, selector)).toMatchObject({ start: second, match: "fuzzy" })
     const removed = text.replace("We charge per month. Refunds", "Refunds")
     expect(findPassage(removed, selector)).toBeNull()
 
@@ -62,6 +63,17 @@ describe("findPassage", () => {
     expect(
       findPassage(steps.replace(/^.*?email\./, "Step one: post the invoice."), first)
     ).toBeNull()
+  })
+
+  it("follows a lightly reworded passage past a similar sentence before it", () => {
+    const earlier = "Last year the pilot starts with four design partners in March."
+    const text = `${earlier}\nThis year the pilot starts with three design partners in March, then grows.`
+    const at = text.indexOf("the pilot starts with three")
+    const selector = passageSelector(text, at, text.indexOf(", then grows"))
+    const reworded = text.replace("three design", "four design")
+    const found = findPassage(reworded, selector)
+    expect(found?.match).toBe("fuzzy")
+    expect(found?.start).toBe(reworded.indexOf("the pilot", earlier.length))
   })
 
   it("finds a passage within one part of the text, by the context around it", () => {

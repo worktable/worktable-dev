@@ -59,6 +59,7 @@ export function CommentMessage({
     <div
       className={cn(
         "min-w-0",
+        passage && "grid gap-1.5",
         onSelectPassage &&
           "-mx-2 cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-hover has-[[data-select-passage]:focus-visible]:ring-2 has-[[data-select-passage]:focus-visible]:ring-ring"
       )}
@@ -72,20 +73,20 @@ export function CommentMessage({
         onSelectPassage()
       })}
     >
-      <div className="flex min-h-7 items-center gap-2">
+      <div className={cn("flex min-w-0 items-center gap-2", passage ? "min-h-6" : "min-h-7")}>
         <CommentAvatar author={author} />
-        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+        <span className="min-w-0 truncate text-sm/6 font-medium text-foreground">
           {authorName(author)}
         </span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           <RelativeTime iso={createdAt} />
         </span>
       </div>
-      <div className="ps-8">
+      {passage && <div className="min-w-0 ps-8">{passage}</div>}
+      <div className="min-w-0 ps-8">
         {title && (
           <h3 className="mb-1 text-sm font-medium text-foreground">{title}</h3>
         )}
-        {passage}
         <div
           // The panel's size, a step under a Thread's.
           className="[&_.typeset-thread]:[--typeset-leading:1.55] [&_.typeset-thread]:[--typeset-size:0.875rem]"

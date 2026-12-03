@@ -433,7 +433,7 @@ function ThreadRow({
     >
       <CommentAvatar author={latest.author} />
       <span className="grid min-w-0 gap-1">
-        <span className="flex min-h-6 items-center text-sm font-medium text-foreground">
+        <span className="flex min-h-6 items-center text-sm/6 font-medium text-foreground">
           <span className="truncate">{authorName(latest.author)}</span>
         </span>
         {quote ? (
@@ -556,7 +556,7 @@ function CommentThread({
           title={annotation.title}
           onSelectPassage={quote && !detached ? onSelect : undefined}
           passage={quote && (
-            <div className="mt-0.5 mb-1 flex items-start gap-2">
+            <div className="flex items-start gap-2">
               {detached ? (
                 <PassageQuote presentation="inline" removed className="min-w-0 flex-1">
                   {quote}
@@ -574,14 +574,18 @@ function CommentThread({
                 </button>
               )}
               {onOriginal && (detached || edited) && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="-mt-1.5 shrink-0 text-primary-text"
-                  onClick={onOriginal}
-                >
-                  Original
-                </Button>
+                // Reserve the button's width without letting its hit area
+                // determine the spacing below a one-line quote.
+                <div className="flex h-0 shrink-0 items-start">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="relative -top-1.5 text-primary-text"
+                    onClick={onOriginal}
+                  >
+                    Original
+                  </Button>
+                </div>
               )}
             </div>
           )}

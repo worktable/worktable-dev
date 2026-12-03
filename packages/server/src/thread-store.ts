@@ -35,6 +35,8 @@ import {
   threadLocationKey,
   uniqueConversationIdentityNames,
   upgradeThreadToV3,
+  withReaction,
+  withReactions,
 } from "@worktable/types"
 import { ensureAppDir } from "./app-storage.ts"
 import { mapWithConcurrency } from "./bounded-concurrency.ts"
@@ -1407,6 +1409,60 @@ export async function setThreadLifetime(
     [THREAD_LIFETIME_KEY]: { state, at: now },
     revision: thread.revision + 1,
   }))
+}
+
+/**
+ * Add or remove one emoji on a message. A reaction says nothing new in the
+ * conversation, so `updatedAt` and the thread's place in lists stay as they
+ * were, and nobody is asked anything. Reacting makes the reactor a member,
+ * as replying does.
+ */
+export async function reactToThreadMessage(
+  location: ThreadLocation | string,
+  threadId: string,
+  input: {
+    messageId: string
+    reactor: ParticipantRef
+    emoji: string
+    remove: boolean
+  }
+): Promise<{ thread: Thread; message: ThreadMessage }> {
+  if (input.reactor.kind === "system") {
+    throw new ThreadError("FORBIDDEN", "Only people and agents react")
+  }
+  const reactor = { ...input.reactor, kind: input.reactor.kind }
+  const thread = await persistThreadMutation(location, threadId, (stored, now) => {
+    const message = stored.messages.find(
+      (candidate) => candidate.id === input.messageId
+    )
+    if (!message) {
+      throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+    }
+    const reactions = withReaction(
+      message.reactions,
+      reactor,
+      input.emoji,
+      input.remove,
+      now
+    )
+    if (reactions === message.reactions) return stored
+    const prepared = input.remove
+      ? stored
+      : threadWithParticipants(stored, [input.reactor], now)
+    return {
+      ...prepared,
+      messages: prepared.messages.map((candidate) =>
+        candidate.id === input.messageId
+          ? withReactions(candidate, reactions)
+          : candidate
+      ),
+      revision: stored.revision + 1,
+    }
+  })
+  return {
+    thread,
+    message: thread.messages.find((candidate) => candidate.id === input.messageId)!,
+  }
 }
 
 /** A thread deleted or moved since the scan no longer needs the new name. */

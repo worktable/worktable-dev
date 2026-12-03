@@ -7,6 +7,8 @@ import {
   ThreadLifetimeStateSchema,
   type ThreadListItem,
   type ThreadLocation,
+  ReactionEmojiSchema,
+  ReactionLimitError,
   ThreadMessageIdSchema,
   ThreadTitleSchema,
   type ThreadSummary,
@@ -22,6 +24,7 @@ import {
   listThreadParticipantsForDisplay,
   listThreadSummaries,
   postThreadMessageWithStored,
+  reactToMessage,
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
@@ -48,6 +51,11 @@ const PostThreadSchema = z.object({
   responseTo: ThreadMessageIdSchema.nullable().optional(),
   expectsReply: z.boolean().optional(),
   waitSeconds: z.number().min(0).max(25).optional(),
+})
+
+const ReactSchema = z.object({
+  emoji: ReactionEmojiSchema,
+  remove: z.boolean().optional(),
 })
 
 const AssignMessageSchema = z.object({
@@ -297,6 +305,34 @@ threadsRouter.put("/:threadId/messages/:messageId/assignment", async (c) => {
       )
     )
   } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+// Reacting takes what replying takes.
+threadsRouter.post("/:threadId/messages/:messageId/reactions", async (c) => {
+  const denied = requireThreadScope(c, "threads:write")
+  if (denied) return denied
+  const parsed = ReactSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      400
+    )
+  }
+  try {
+    return c.json(
+      await reactToMessage(c.get("identity"), {
+        ...parsed.data,
+        location: routeLocation(c),
+        threadId: c.req.param("threadId"),
+        messageId: c.req.param("messageId"),
+      })
+    )
+  } catch (error) {
+    if (error instanceof ReactionLimitError) {
+      return c.json({ error: error.message, code: error.code }, 400)
+    }
     return errorResponse(c, error)
   }
 })

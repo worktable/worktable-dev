@@ -189,12 +189,49 @@ function publicizeHtmlDoc(widget: unknown): unknown {
   return htmlDoc
 }
 
+/**
+ * A thread or comment result without its messages' reactions, which only the
+ * preview surface returns. Each message keeps the rest of what it had.
+ */
+function withoutReactions(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const stripped = withoutReactions(item)
+      if (stripped !== item) changed = true
+      return stripped
+    })
+    return changed ? next : value
+  }
+  if (!value || typeof value !== "object") return value
+  const record = value as Record<string, unknown>
+  // A message, comment or reply: the only things that carry reactions.
+  const isMessage =
+    typeof record.id === "string" && typeof record.body === "string"
+  let next: Record<string, unknown> | null = null
+  for (const [key, item] of Object.entries(record)) {
+    if (key === "metadata") continue
+    const stripped =
+      key === "reactions" && isMessage ? undefined : withoutReactions(item)
+    if (stripped === item) continue
+    next ??= { ...record }
+    if (stripped === undefined) delete next[key]
+    else next[key] = stripped
+  }
+  return next ?? value
+}
+
+const CARRIES_REACTIONS = /^(threads|annotations|thread_delivery)\./
+
 function publicizeResult(
   operationId: keyof typeof OPERATION_DEFINITIONS,
   result: unknown,
   scopes: string[],
   surface: McpSurface
 ): unknown {
+  if (surface !== "preview" && CARRIES_REACTIONS.test(operationId)) {
+    result = withoutReactions(result)
+  }
   if (operationId.startsWith("annotations.")) {
     return publicizeAnnotationResult(result, hasScope(scopes, "widgets:read"))
   }

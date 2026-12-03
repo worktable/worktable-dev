@@ -1,3 +1,4 @@
+import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
 import { commentAccess } from "./team-policy.ts"
 import { noteCommentActivity } from "./activity-log.ts"
 import type { AnnotationWriteGuard } from "./annotation-origin.ts"
@@ -722,6 +723,28 @@ export async function replyDocumentAnnotation(options: {
   return { annotation: result.annotation, replyId: result.replyId, created: result.created }
 }
 
+/** Add or remove one emoji on a comment or one of its replies. */
+export async function reactDocumentAnnotation(options: {
+  spaceId: string
+  annotationId: string
+  reaction: CommentReactionInput
+}): Promise<DocumentAnnotationV2> {
+  await requireV2AnnotationWrites()
+  return withDocPathLock(options.spaceId, async () => {
+    const found = await findAnnotation(options.spaceId, options.annotationId)
+    const annotation = commentWithReaction(
+      found.annotation,
+      options.reaction,
+      new Date().toISOString()
+    )
+    if (annotation === found.annotation) return annotation
+    found.owner.annotations[found.index] = annotation
+    await writeOwner(options.spaceId, found.owner)
+    noteChanged(options.spaceId, found.owner, annotation)
+    return annotation
+  })
+}
+
 /**
  * A recipient lets go of what a comment asked them, without replying. The
  * comment is found on its own document, so nothing else in the Space is read.
@@ -984,6 +1007,16 @@ export async function replyLegacyCompatibleAnnotationV2(
     replyId: result.replyId,
     created: result.created,
   }
+}
+
+export async function reactLegacyCompatibleAnnotationV2(
+  spaceId: string,
+  annotationId: string,
+  reaction: CommentReactionInput
+): Promise<Annotation> {
+  await readLegacyCompatibleAnnotationV2(spaceId, annotationId)
+  await reactDocumentAnnotation({ spaceId, annotationId, reaction })
+  return readLegacyCompatibleAnnotationV2(spaceId, annotationId)
 }
 
 export async function resolveLegacyCompatibleAnnotationV2(

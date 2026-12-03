@@ -21,6 +21,7 @@ import {
   DocumentFormatClaimSchema,
   DocumentLifetimeInputSchema,
   DocumentPreviewOptionsSchema,
+  ReactionEmojiSchema,
   START_HERE_LIMIT,
   StartHerePinSchema,
   THREAD_IDENTITY_NAME_MAX_LENGTH,
@@ -696,6 +697,19 @@ export const ReplyAnnotationInputPreview = ReplyAnnotationInput.extend({
   idempotencyKey: z.string().optional(),
 })
 
+/** Preview: react to a comment or one of its replies. */
+export const ReactAnnotationInput = z.object({
+  spaceId: z.string(),
+  annotationId: z.string(),
+  messageId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("A reply's id; the comment itself when omitted."),
+  emoji: ReactionEmojiSchema,
+  remove: z.boolean().optional(),
+})
+
 export const UpdateAnnotationInput = z.object({
   spaceId: z.string(),
   annotationId: z.string(),
@@ -839,6 +853,22 @@ export const ThreadManagementBaseInput = z.object({
 export const AssignResponseRequestInput = ThreadManagementBaseInput.extend({
   messageId: ThreadMessageIdSchema,
   identityId: ConversationIdentityIdSchema.nullable(),
+})
+
+const ReactionFields = {
+  emoji: ReactionEmojiSchema.describe(
+    "One emoji, such as 👍. A reaction acknowledges without replying: it wakes nobody and doesn't answer a request for a reply."
+  ),
+  remove: z
+    .boolean()
+    .optional()
+    .describe("true takes your reaction with this emoji off."),
+}
+
+/** Preview: react to a thread message. */
+export const ReactThreadMessageInput = ThreadManagementBaseInput.extend({
+  messageId: ThreadMessageIdSchema,
+  ...ReactionFields,
 })
 
 export const AcceptThreadDeliveryInput = z.object({
@@ -1562,6 +1592,8 @@ export const AnnotationsWriteInputPreview = z.strictObject({
     actionSchema("reply", ReplyAnnotationInputPreview.shape),
     actionSchema("update", UpdateAnnotationInput.shape),
     actionSchema("resolve", ResolveAnnotationInput.shape),
+    // Answered on the preview surface only.
+    actionSchema("react", ReactAnnotationInput.shape),
   ]),
 })
 
@@ -1587,6 +1619,8 @@ export const ThreadsWriteInputPreview = z.strictObject({
     actionSchema("post", PostThreadInputPreview.shape),
     actionSchema("assign_response", AssignResponseRequestInput.shape),
     actionSchema("rename", RenameThreadInput.shape),
+    // Answered on the preview surface only.
+    actionSchema("react", ReactThreadMessageInput.shape),
   ]),
 })
 

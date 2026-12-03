@@ -14,12 +14,14 @@ import {
   ensureManagedToken,
   getMcpStatuses,
   printClientConfig,
+  removeClient,
   repairClients,
   rotateManagedToken,
   setupClients,
   setupManagedClients,
 } from "./mcp.ts";
 import { getWorkspaceRoot, listTokens } from "@worktable/server/runtime";
+import { addAgentRules } from "@worktable/mcp-connect";
 
 const originalEnv = { ...process.env };
 const tempRoots: string[] = [];
@@ -88,6 +90,21 @@ describe("MCP adapters", () => {
       mcpServers: Record<string, { url: string }>;
     };
     expect(parsed.mcpServers.worktable?.url).toBe("http://127.0.0.1:7480/mcp");
+  });
+
+  it("takes Worktable out of the agent's rules with its connection, and nothing else", () => {
+    const root = useTempRuntime();
+    process.env["CODEX_HOME"] = join(root, ".codex");
+    writeConfig(createDefaultConfig());
+    setupClients(["codex"], true);
+    const rules = join(root, ".codex", "AGENTS.md");
+    writeFileSync(rules, "Use tabs.\n");
+    addAgentRules("codex");
+    expect(readFileSync(rules, "utf8")).toContain("<!-- worktable:start -->");
+
+    removeClient("codex");
+
+    expect(readFileSync(rules, "utf8")).toBe("Use tabs.\n");
   });
 
   it("reports Claude Code configured after a successful stored setup", () => {

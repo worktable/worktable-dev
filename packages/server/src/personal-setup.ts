@@ -332,6 +332,15 @@ function agentIdentityId(identity: TokenIdentity | undefined): string | undefine
   return identity?.agent ?? undefined
 }
 
+/**
+ * Setup added Worktable to an agent's own rules file, which the person would
+ * otherwise copy themselves: Getting Started's step and Next Steps' card.
+ */
+export async function noteAgentRulesForSetup(key: string | null): Promise<void> {
+  await completeSetupItem(key, "agent-instructions")
+  await completeHelpEvidence(key, "rules-added")
+}
+
 /** A person paired an agent, or a member's agent first signed in. */
 export function noteAgentPairedForSetup(key: string | null): Promise<void> {
   return completeSetupItem(key, "connect-agent")

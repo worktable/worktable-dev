@@ -153,6 +153,22 @@ describe("annotation store", () => {
     expect((context.block as { id: string }).id).toBe("second");
   });
 
+  it("lets go of a comment whose sentence changed instead of moving it to a copy, even one named by its words alone", async () => {
+    await writeDoc("space", "notes", "# Notes\n\nWe charge per month.\n\nSupport: we charge per month.\n");
+    const created = await createAnnotation("space", {
+      target: { type: "doc", docPath: "notes", quote: "charge per month" },
+      category: "comment",
+      body: "Is this still true?",
+    });
+    expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({ targetExists: true, startLine: 3 });
+
+    await writeDoc("space", "notes", "# Notes\n\nWe charge per year.\n\nSupport: we charge per month.\n");
+    expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({
+      targetExists: false,
+      selectorMatch: "stale",
+    });
+  });
+
   it("moves annotation sidecars when a doc is renamed", async () => {
     await createAnnotation("space", {
       target: { type: "block", docPath: "old", blockId: "block-a" },

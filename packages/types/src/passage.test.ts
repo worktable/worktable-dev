@@ -35,4 +35,48 @@ describe("findPassage", () => {
     )
     expect(findPassage("We will decide the rollout later.", selector)).toBeNull()
   })
+
+  it("never takes the same words elsewhere for a passage that was changed or removed", () => {
+    const text =
+      "Pricing\nWe charge per month. Billing is monthly.\nSupport\nWe charge per month. Refunds within 30 days."
+    const second = text.lastIndexOf("We charge per month")
+    const selector = passageSelector(text, second, second + "We charge per month".length)
+    expect(findPassage(text, selector)?.start).toBe(second)
+    const edited = text.replace("per month. Refunds", "per year. Refunds")
+    expect(findPassage(edited, selector)).toBeNull()
+    const removed = text.replace("We charge per month. Refunds", "Refunds")
+    expect(findPassage(removed, selector)).toBeNull()
+
+    // Nor a copy that happens to end the same way.
+    const dates = "Plan\nThe launch date moves to May.\nAlso: the launch date moves to May."
+    const date = passageSelector(dates, dates.indexOf("launch"), dates.indexOf(" to May"))
+    expect(findPassage(dates.replace("The launch date moves", "We ship"), date)).toBeNull()
+    // While the passage itself keeps it when only one side changes.
+    const kept = dates.replace("Plan\n", "Plan, revised for Q3\n")
+    expect(findPassage(kept, date)?.start).toBe(kept.indexOf("launch"))
+
+    // Nor a reworded stretch that runs into the sentence beside it.
+    const steps =
+      "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."
+    const first = passageSelector(steps, 0, steps.indexOf(" Step two"))
+    expect(
+      findPassage(steps.replace(/^.*?email\./, "Step one: post the invoice."), first)
+    ).toBeNull()
+  })
+
+  it("finds a passage within one part of the text, by the context around it", () => {
+    const text = "Notes.\nShip it on Monday or ship it on Friday.\nShip it on Monday."
+    const block = { start: text.indexOf("Ship"), end: text.indexOf(".\nShip it on Monday.") + 1 }
+    const later = text.indexOf("it on Friday")
+    const selector = passageSelector(text, later, later + "it on".length)
+    expect(findPassage(text, selector, block)).toEqual({
+      start: later,
+      end: later + "it on".length,
+      match: "exact",
+    })
+    expect(findPassage(text, { quote: "Monday" }, block)?.start).toBe(text.indexOf("Monday"))
+    expect(
+      findPassage(text, { quote: "Monday" }, { start: block.end, end: text.length })?.start
+    ).toBe(text.lastIndexOf("Monday"))
+  })
 })

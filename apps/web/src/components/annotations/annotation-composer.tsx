@@ -41,6 +41,9 @@ export interface AnnotationDraft {
   blockId: string;
   blockType?: string;
   quote?: string;
+  /** The text either side of the quote, to find it again. */
+  prefix?: string;
+  suffix?: string;
   /** What the comment box opens next to: the selection, or what was pressed. */
   anchor?: Range | Element | CommentAnchor;
 }

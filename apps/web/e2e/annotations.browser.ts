@@ -170,7 +170,15 @@ for (const mobile of [true, false]) {
         {
           category: "comment",
           body: "Please clarify the wording.",
-          target: { type: "block", blockId: "selected-block", quote },
+          // With the text around it, so the same words elsewhere are
+          // never taken for it.
+          target: {
+            type: "block",
+            blockId: "selected-block",
+            quote,
+            prefix: expect.stringContaining("before the selection."),
+            suffix: expect.stringMatching(/^ before publishing\./),
+          },
         },
       ])
       await expect(composer).not.toBeVisible()
@@ -344,7 +352,7 @@ for (const mobile of [true, false]) {
   })
 }
 
-test("a rich Doc marks commented text, and a comment whose text is gone shows it in the version it was written on", async ({
+test("a rich Doc marks commented text, and a comment whose text is gone waits under Text Changed rather than move to a copy of it", async ({
   page,
 }) => {
   test.setTimeout(120_000)
@@ -354,6 +362,7 @@ test("a rich Doc marks commented text, and a comment whose text is gone shows it
   const blocks = (text: string) => [
     { type: "heading", props: { level: 1 }, content: "Rich Original" },
     { type: "paragraph", content: text },
+    { type: "paragraph", content: "Also: the launch date moves to May." },
   ]
   expect(
     (
@@ -387,7 +396,8 @@ test("a rich Doc marks commented text, and a comment whose text is gone shows it
     .poll(() => highlighted(page, "worktable-comment"))
     .toEqual(["launch date moves"])
 
-  // The sentence is rewritten; the comment waits under Text Changed.
+  // The sentence is rewritten; the comment waits under Text Changed, though
+  // the same words are still in the next paragraph.
   const { revision } = (await (
     await page.request.get(`${base}/${docPath}`)
   ).json()) as { revision: string }
@@ -400,6 +410,7 @@ test("a rich Doc marks commented text, and a comment whose text is gone shows it
     ).ok()
   ).toBe(true)
   await expect(editor).toContainText("We ship in June.")
+  await expect.poll(() => highlighted(page, "worktable-comment")).toEqual([])
   await page.getByRole("button", { name: /open comments/ }).click()
   const changed = page.getByRole("region", { name: /Text Changed/ })
   await expect(changed.getByText("Confirm with finance.")).toBeVisible({

@@ -2196,6 +2196,8 @@ function BlockNoteDocPage({
               blockId: composerDraft.blockId,
               blockType: composerDraft.blockType,
               quote: composerDraft.quote,
+              prefix: composerDraft.prefix,
+              suffix: composerDraft.suffix,
             },
             category: "comment",
             body,

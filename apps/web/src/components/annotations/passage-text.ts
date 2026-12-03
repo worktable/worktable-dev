@@ -177,12 +177,16 @@ function pointAt(
     : [node, node.data.length]
 }
 
-/** Where a passage is on screen now, if it is still there. */
+/**
+ * Where a passage is on screen now, if it is still there; `within` keeps it
+ * to one part of the text, such as its block.
+ */
 export function rangeForPassage(
   model: PassageText,
-  selector: PassageSelector
+  selector: PassageSelector,
+  within?: { start: number; end: number }
 ): Range | null {
-  const found = findPassage(model.text, selector)
+  const found = findPassage(model.text, selector, within)
   if (!found) return null
   const start = pointAt(model, found.start, "start")
   const end = pointAt(model, found.end, "end")

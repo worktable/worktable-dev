@@ -91,22 +91,28 @@ function lowerInPlace(text: string): string {
   }).join("")
 }
 
-/** The occurrence of `quote` whose surroundings best match the context. */
+/**
+ * The occurrence of `quote` whose surroundings best match the context, and
+ * only one whose surroundings agree with it: a copy of the words somewhere
+ * else is another passage. Ties go to the first.
+ */
 function bestOccurrence(
   text: string,
   quote: string,
   prefix: string,
-  suffix: string
+  suffix: string,
+  within: { start: number; end: number }
 ): number {
   let best = -1
   let bestScore = -1
-  for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
-    const before = text.slice(Math.max(0, at - prefix.length - 1), at).trimEnd()
-    const after = text
-      .slice(at + quote.length, at + quote.length + suffix.length + 1)
-      .trimStart()
-    const score = sharedEnd(before, prefix) + sharedStart(after, suffix)
-    if (score > bestScore) {
+  for (
+    let at = text.indexOf(quote, within.start);
+    at !== -1 && at + quote.length <= within.end;
+    at = text.indexOf(quote, at + 1)
+  ) {
+    const context = readContext(text, at, at + quote.length, prefix, suffix)
+    const score = context.before + context.after
+    if (agrees(context, prefix, suffix) && score > bestScore) {
       best = at
       bestScore = score
     }
@@ -115,28 +121,76 @@ function bestOccurrence(
 }
 
 /**
- * Where a passage is in `text` now. A quote that appears more than once goes
- * to the place whose surrounding text matches best. A quote that is gone
- * matches a stretch of about its length that keeps most of its words, or
- * nothing.
+ * How many characters next to a stretch of text read as the context does,
+ * counted out from the stretch on each side.
+ */
+function readContext(
+  text: string,
+  start: number,
+  end: number,
+  prefix: string,
+  suffix: string
+): { before: number; after: number } {
+  const before = text.slice(Math.max(0, start - prefix.length - 1), start).trimEnd()
+  const after = text.slice(end, end + suffix.length + 1).trimStart()
+  return { before: sharedEnd(before, prefix), after: sharedStart(after, suffix) }
+}
+
+/**
+ * Whether surroundings agree with the kept context: all of it on one side,
+ * where the other side was edited, or at least half of it. Short words and
+ * punctuation either side of a copy elsewhere are not enough. A selector
+ * kept without context, as an agent's quote alone, agrees anywhere.
+ */
+function agrees(
+  context: { before: number; after: number },
+  prefix: string,
+  suffix: string
+): boolean {
+  const total = prefix.length + suffix.length
+  if (total === 0) return true
+  return (
+    (prefix.length > 0 && context.before === prefix.length) ||
+    (suffix.length > 0 && context.after === suffix.length) ||
+    2 * (context.before + context.after) >= total
+  )
+}
+
+/**
+ * Where a passage is in `text` now. The quote must still be between text
+ * that reads like its context: when the passage itself was changed or
+ * removed, the same words elsewhere are another passage, not this one. A
+ * quote that is gone matches a stretch of about its length that keeps most
+ * of its words and its context, or nothing.
+ *
+ * `within`, offsets into `text`, keeps the passage to one part of it, such
+ * as its block; its context is still read from the text around it.
  */
 export function findPassage(
   text: string,
-  selector: PassageSelector
+  selector: PassageSelector,
+  within?: { start: number; end: number }
 ): PassageMatch | null {
   const quote = normalizePassageText(selector.quote)
   if (!quote) return null
   const haystack = collapse(text)
   const prefix = normalizePassageText(selector.prefix ?? "")
   const suffix = normalizePassageText(selector.suffix ?? "")
-  let at = bestOccurrence(haystack.text, quote, prefix, suffix)
+  const window = within
+    ? {
+        start: collapsedOffset(haystack.from, within.start),
+        end: collapsedOffset(haystack.from, within.end),
+      }
+    : { start: 0, end: haystack.text.length }
+  let at = bestOccurrence(haystack.text, quote, prefix, suffix, window)
   // A rewrite often only changes capitals, as when sentences are joined.
   if (at < 0)
     at = bestOccurrence(
       lowerInPlace(haystack.text),
       lowerInPlace(quote),
       lowerInPlace(prefix),
-      lowerInPlace(suffix)
+      lowerInPlace(suffix),
+      window
     )
   if (at >= 0) {
     return {
@@ -145,13 +199,29 @@ export function findPassage(
       match: "exact",
     }
   }
-  const fuzzy = findReworded(haystack.text, quote)
+  const fuzzy = findReworded(haystack.text.slice(window.start, window.end), quote)
   if (!fuzzy) return null
+  const start = window.start + fuzzy.start
+  const end = window.start + fuzzy.end
+  if (!agrees(readContext(haystack.text, start, end, prefix, suffix), prefix, suffix))
+    return null
   return {
-    start: haystack.from[fuzzy.start]!,
-    end: haystack.from[fuzzy.end - 1]! + 1,
+    start: haystack.from[start]!,
+    end: haystack.from[end - 1]! + 1,
     match: "fuzzy",
   }
+}
+
+/** The first collapsed character at or after an offset into the original. */
+function collapsedOffset(from: readonly number[], offset: number): number {
+  let low = 0
+  let high = from.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (from[middle]! < offset) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 interface Word {

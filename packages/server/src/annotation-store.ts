@@ -17,12 +17,12 @@ import type {
   AnnotationStatus,
   AnnotationTarget,
 } from "@worktable/types";
-import { AnnotationFileSchema, WidgetIdSchema, findPassageBlock } from "@worktable/types";
+import { AnnotationFileSchema, WidgetIdSchema, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
 import { getSpacesBaseDir, readDoc } from "./store.ts";
 import { readWidget, readWidgetHtml } from "./widget-store.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
 import { hasScope } from "./token-store.ts";
-import { locateMarkdownPassage, markdownPassageLines } from "./markdown-passage.ts";
+import { locateMarkdownPassage, markdownPassageLines, markdownReadingText } from "./markdown-passage.ts";
 import { withDocPathLock } from "./doc-path-lock.ts";
 import { assertWorkspaceAvailable } from "./workspace-safety.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
@@ -569,9 +569,43 @@ async function noteAnnotationActivity(spaceId: string, annotation: Annotation, a
   if (path) await noteDocumentActivity(spaceId, [path], { access })
 }
 
+/**
+ * A passage named by its words alone, as an agent names one, gets the text
+ * either side of where those words are now: once the Doc changes, the same
+ * words elsewhere are then never taken for it. A block's passage is looked
+ * for in its block.
+ */
+async function withPassageContext(spaceId: string, target: AnnotationTarget): Promise<AnnotationTarget> {
+  if (target.type !== "doc" && target.type !== "block" && target.type !== "text") return target;
+  if (!target.quote || target.prefix || target.suffix) return target;
+  const doc = await readDoc(spaceId, target.docPath);
+  if (doc.error || doc.data === null) return target;
+  let text: string;
+  let within: { start: number; end: number } | undefined;
+  if (typeof doc.data === "string") {
+    text = markdownReadingText(doc.data).text;
+  } else {
+    const blocks = flattenBlocks(Array.isArray(doc.data) ? doc.data : []);
+    text = blocks.map((entry) => entry.text).join("\n");
+    const index = "blockId" in target ? blocks.findIndex((entry) => entry.block.id === target.blockId) : -1;
+    if (index >= 0) {
+      const start = blocks.slice(0, index).reduce((length, entry) => length + entry.text.length + 1, 0);
+      within = { start, end: start + blocks[index]!.text.length };
+    }
+  }
+  const found = findPassage(text, { quote: target.quote }, within);
+  if (!found) return target;
+  const { prefix, suffix } = passageSelector(text, found.start, found.end);
+  return { ...target, prefix, suffix };
+}
+
 export async function createAnnotation(spaceId: string, input: CreateAnnotationInput, beforeWrite?: AnnotationWriteGuard): Promise<{ annotation: Annotation; created: boolean }> {
   assertSpaceAccess(spaceId, commentAccess());
-  const result = await createAnnotationRecord(spaceId, input, beforeWrite)
+  const result = await createAnnotationRecord(
+    spaceId,
+    { ...input, target: await withPassageContext(spaceId, input.target) },
+    beforeWrite
+  )
   if (result.created && (input.author ?? DEFAULT_AUTHOR).type !== "system") {
     await noteAnnotationActivity(spaceId, result.annotation, commentAccess())
     const path = annotatedDocumentPath(result.annotation)
@@ -677,23 +711,6 @@ function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unk
   return out;
 }
 
-// Block-level re-anchoring: when a stored blockId no longer resolves (e.g. a doc
-// was rewritten as markdown and BlockNote minted fresh block ids), locate the
-// block by its quoted text instead. Keep this normalization + first-match rule
-// identical to the client's resolver in apps/web editor.tsx so both agree.
-function normalizeQuote(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-function findBlockIndexByQuote(
-  flattened: Array<{ block: Record<string, unknown>; text: string }>,
-  quote: string | undefined
-): number {
-  const needle = quote ? normalizeQuote(quote) : "";
-  if (!needle) return -1;
-  return flattened.findIndex((entry) => normalizeQuote(entry.text).includes(needle));
-}
-
 function blockContext(
   flattened: Array<{ block: Record<string, unknown>; text: string }>,
   idx: number,
@@ -775,13 +792,15 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
   if (idx >= 0) {
     return blockContext(flattened, idx, target.docPath, "exact");
   }
-  // blockId drifted — fall back to locating the block by its stored quote.
+  // The block is gone, as when a Doc is rewritten as Markdown and its
+  // blocks get new ids: the block that holds its passage now, found as the
+  // editor finds it.
   if (quote) {
-    const fuzzyIdx = findBlockIndexByQuote(flattened, quote);
-    if (fuzzyIdx >= 0) {
-      return blockContext(flattened, fuzzyIdx, target.docPath, "fuzzy");
-    }
-    // The quote no longer appears anywhere — the anchored text is gone.
+    const passage = findPassageBlock(
+      flattened.map((entry) => entry.text),
+      { quote, prefix: target.prefix, suffix: target.suffix }
+    );
+    if (passage) return blockContext(flattened, passage.index, target.docPath, "fuzzy");
     return { targetExists: false, selectorMatch: "stale", docPath: target.docPath };
   }
   return { targetExists: false, selectorMatch: "missing", docPath: target.docPath };

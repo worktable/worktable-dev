@@ -324,7 +324,7 @@ export function RecordDetailBody({
   // What changed, and what it replaced: the record's last section, read when
   // it comes into view, the same on the full page and in the side panel.
   const historyContent = (
-    <div className="border-t border-border/60 pt-6">
+    <div className="pt-6">
       <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} onSeen={seeHistory} />
     </div>
   )

@@ -279,4 +279,22 @@ describe("OpenClaw Worktable client", () => {
       })
     ).rejects.toBe(failure)
   })
+
+  it("asks for replies until a Worktable refuses them, keeping comments", async () => {
+    const asks = { comments: true, replies: true }
+    const requests: Array<Record<string, unknown>> = []
+    const withoutReplies = async (request: Record<string, unknown>) => {
+      requests.push(request)
+      if ("replies" in request)
+        throw new Error('Invalid arguments: Unrecognized key: "replies"')
+      return { delivery: null }
+    }
+    await claimAskingForComments(withoutReplies, 0, asks)
+    await claimAskingForComments(withoutReplies, 0, asks)
+    expect(requests.map((request) => ["comments" in request, "replies" in request])).toEqual([
+      [true, true],
+      [true, false],
+      [true, false],
+    ])
+  })
 })

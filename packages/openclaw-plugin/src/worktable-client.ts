@@ -2,6 +2,7 @@ import { name as packageName, version as packageVersion } from "../package.json"
 import type {
   ClaimedWorktableComments,
   ClaimedWorktableDelivery,
+  ClaimedWorktableReply,
   WorktableClient,
   WorktableParticipant,
   WorktablePostResult,
@@ -53,37 +54,53 @@ type ThreadDeliveryCall = (
 export function claimWithThreadLocations(
   call: ThreadDeliveryCall,
   waitSeconds: number,
-  comments = false
+  comments = false,
+  replies = false
 ): Promise<Record<string, unknown>> {
   return call({
     action: "claim",
     waitSeconds,
     threadLocationVersion: 2,
     ...(comments ? { comments: true } : {}),
+    ...(replies ? { replies: true } : {}),
   })
 }
 
-/** A Worktable from before comments for runtimes refuses the option itself. */
-function refusedCommentsOption(error: unknown): boolean {
+/** A Worktable from before an option for runtimes refuses the option itself. */
+function refusedOption(error: unknown, option: string): boolean {
   const text = error instanceof Error ? error.message : String(error)
-  return /comments/.test(text) && /unrecognized|unknown|invalid/i.test(text)
+  return text.includes(option) && /unrecognized|unknown|invalid/i.test(text)
 }
 
 /**
- * Claim, asking for comments too while this Worktable takes the option. One
- * that refuses it is asked once more without, and not asked again.
+ * Claim, asking for comments and replies too while this Worktable takes the
+ * options. An option it refuses is dropped, the claim asked once more
+ * without it, and not asked again.
  */
 export async function claimAskingForComments(
   call: ThreadDeliveryCall,
   waitSeconds: number,
-  asks: { comments: boolean }
+  asks: { comments: boolean; replies?: boolean }
 ): Promise<Record<string, unknown>> {
-  try {
-    return await claimWithThreadLocations(call, waitSeconds, asks.comments)
-  } catch (error) {
-    if (!asks.comments || !refusedCommentsOption(error)) throw error
-    asks.comments = false
-    return claimWithThreadLocations(call, waitSeconds)
+  for (;;) {
+    try {
+      return await claimWithThreadLocations(
+        call,
+        waitSeconds,
+        asks.comments,
+        asks.replies === true
+      )
+    } catch (error) {
+      if (asks.replies && refusedOption(error, "replies")) {
+        asks.replies = false
+        continue
+      }
+      if (asks.comments && refusedOption(error, "comments")) {
+        asks.comments = false
+        continue
+      }
+      throw error
+    }
   }
 }
 
@@ -361,12 +378,17 @@ export class McpWorktableClient implements WorktableClient {
   }
 
   /** Whether to ask for comments: until this Worktable says it doesn't know them. */
-  readonly #asks = { comments: true }
+  readonly #asks = { comments: true, replies: true }
 
   async claim(
     waitSeconds = 25,
     signal?: AbortSignal
-  ): Promise<ClaimedWorktableDelivery | ClaimedWorktableComments | null> {
+  ): Promise<
+    | ClaimedWorktableDelivery
+    | ClaimedWorktableComments
+    | ClaimedWorktableReply
+    | null
+  > {
     const result = await claimAskingForComments(
       (request) => this.#call("worktable_thread_delivery", request, signal),
       waitSeconds,
@@ -376,6 +398,7 @@ export class McpWorktableClient implements WorktableClient {
       (result.delivery as
         | ClaimedWorktableDelivery
         | ClaimedWorktableComments
+        | ClaimedWorktableReply
         | null) ?? null
     )
   }
@@ -423,6 +446,24 @@ export class McpWorktableClient implements WorktableClient {
     body: string
   }): Promise<void> {
     await this.#call("worktable_thread_delivery", { action: "reply", ...input })
+  }
+
+  async handled(messageId: string, leaseId: string): Promise<void> {
+    await this.#call("worktable_thread_delivery", {
+      action: "handled",
+      messageId,
+      leaseId,
+    })
+  }
+
+  async react(
+    input: Parameters<WorktableClient["react"]>[0]
+  ): Promise<void> {
+    if ("threadId" in input) {
+      await this.#call("worktable_threads_write", { action: "react", ...input })
+      return
+    }
+    await this.#call("worktable_annotations_write", { action: "react", ...input })
   }
 
   async accept(messageId: string, leaseId: string): Promise<void> {

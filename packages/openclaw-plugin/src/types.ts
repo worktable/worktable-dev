@@ -95,6 +95,36 @@ export interface ClaimedWorktableDelivery {
   }
 }
 
+/**
+ * Someone replied to this agent's message or comment. It asks nothing: the
+ * agent reads it, says something only if it has something to say, and the
+ * reply is reported handled either way.
+ */
+export type ClaimedWorktableReply =
+  | (Omit<ClaimedWorktableDelivery, "kind"> & {
+      kind: "reply"
+      on: "thread"
+      /** The agent's message it answers. */
+      answers: string
+    })
+  | {
+      kind: "reply"
+      on: "comment"
+      messageId: string
+      leaseId: string
+      leaseExpiresAt: string
+      spaceId: string
+      annotationId: string
+      path: string
+      answers: string
+      comment: {
+        annotationId: string
+        body: string
+        from: WorktableParticipant & { connectedBy?: string | null }
+      }
+      connectedBy?: ClaimedWorktableDelivery["connectedBy"]
+    }
+
 export interface WorktablePostResult {
   threadId: string
   location?: WorktableThreadLocation
@@ -161,7 +191,12 @@ export interface WorktableClient {
   claim(
     waitSeconds?: number,
     signal?: AbortSignal
-  ): Promise<ClaimedWorktableDelivery | ClaimedWorktableComments | null>
+  ): Promise<
+    | ClaimedWorktableDelivery
+    | ClaimedWorktableComments
+    | ClaimedWorktableReply
+    | null
+  >
   /**
    * Reply on comments outside a lease, as when OpenClaw finishes a turn it
    * recovered after a restart: each message it sends goes on the comments
@@ -214,6 +249,13 @@ export interface WorktableClient {
     body: string
     idempotencyKey: string
   }): Promise<WorktablePostResult>
+  /** The reply was seen: ends a claimed reply, whether or not the agent said anything. */
+  handled(messageId: string, leaseId: string): Promise<void>
+  /** Add or take away this agent's emoji on a thread message, comment or reply. */
+  react(input:
+    | { location: WorktableThreadLocation; threadId: string; messageId: string; emoji: string; remove?: boolean }
+    | { spaceId: string; annotationId: string; messageId?: string; emoji: string; remove?: boolean }
+  ): Promise<void>
 }
 
 export interface WorktableChannelAccount {

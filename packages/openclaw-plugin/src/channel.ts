@@ -3,6 +3,11 @@ import {
   createChatChannelPlugin,
   type OpenClawConfig,
 } from "openclaw/plugin-sdk/channel-core"
+import {
+  jsonResult,
+  readReactionParams,
+  resolveReactionMessageId,
+} from "openclaw/plugin-sdk/channel-actions"
 import { getRuntimeConfig } from "openclaw/plugin-sdk/runtime-config-snapshot"
 import {
   accessSettingsToKeep,
@@ -247,6 +252,68 @@ const NOOP_SETTINGS = [
   "trustAllAgents",
 ]
 
+type ReactAction = Parameters<
+  NonNullable<NonNullable<Parameters<typeof createChatChannelPlugin>[0]["base"]["actions"]>["handleAction"]>
+>[0]
+
+/**
+ * React through OpenClaw's shared message tool, as on Telegram or Slack: an
+ * emoji on a Worktable thread message, comment or reply acknowledges it
+ * without a reply, and wakes nobody. The current conversation is the target
+ * unless the call names another.
+ */
+async function react(ctx: ReactAction) {
+  if (ctx.action !== "react") {
+    throw new Error(`Worktable doesn't support message action ${ctx.action}`)
+  }
+  const account = resolveWorktableAccount(ctx.cfg, ctx.accountId)
+  const { emoji, remove } = readReactionParams(ctx.params, {
+    removeErrorMessage: "Name the emoji to take off.",
+  })
+  if (!emoji) throw new Error("Name one emoji to react with.")
+  const messageId = resolveReactionMessageId({
+    args: ctx.params,
+    ...(ctx.toolContext ? { toolContext: ctx.toolContext } : {}),
+  })
+  if (messageId === undefined) throw new Error("Name the message to react to.")
+  const raw = [
+    ctx.params.target,
+    ctx.params.to,
+    ctx.toolContext?.currentMessagingTarget,
+    ctx.toolContext?.currentChannelId,
+  ].find((value): value is string => typeof value === "string" && value.length > 0)
+  const target = raw ? normalizeTarget(raw) : undefined
+  const comments = target ? resolveWorktableCommentsTarget(target) : null
+  const thread = target ? resolveWorktableThreadTarget(target) : null
+  const id = String(messageId)
+  await withClient(account, async (client) => {
+    if (comments) {
+      const annotationId = comments.annotationIds.includes(id)
+        ? id
+        : comments.annotationIds[0]!
+      await client.react({
+        spaceId: comments.spaceId,
+        annotationId,
+        ...(annotationId === id ? {} : { messageId: id }),
+        emoji,
+        remove,
+      })
+      return
+    }
+    if (!thread) throw new Error("React in a Worktable thread or on a comment.")
+    await client.react({
+      location: thread.spaceId
+        ? { kind: "space", spaceId: thread.spaceId }
+        : { kind: "worktable" },
+      threadId: thread.threadId,
+      messageId: id,
+      emoji,
+      remove,
+    })
+  })
+  return jsonResult({ ok: true, messageId: id, emoji, removed: remove })
+}
+
 const base = createChannelPluginBase<WorktableChannelAccount>({
   id: CHANNEL_ID,
   meta: {
@@ -261,6 +328,7 @@ const base = createChannelPluginBase<WorktableChannelAccount>({
     chatTypes: ["direct", "thread"],
     reply: true,
     threads: true,
+    reactions: true,
     blockStreaming: false,
   },
   config: {
@@ -334,6 +402,10 @@ const base = createChannelPluginBase<WorktableChannelAccount>({
 export const worktableChannel = createChatChannelPlugin({
   base: {
     ...base,
+    actions: {
+      describeMessageTool: () => ({ actions: ["react"] }),
+      handleAction: react,
+    },
     capabilities: base.capabilities!,
     config: base.config!,
     reload: {

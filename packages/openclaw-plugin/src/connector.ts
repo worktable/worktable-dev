@@ -10,6 +10,7 @@ import { createHash } from "node:crypto"
 import type {
   AgentDispatcher,
   ClaimedWorktableComments,
+  ClaimedWorktableReply,
   ClaimedWorktableDelivery,
   WorktableClient,
   WorktableParticipant,
@@ -319,6 +320,59 @@ function commentsTurn(delivery: ClaimedWorktableComments): DeliveryTurn {
       authorIdentityId: delivery.identityId,
       body: reply,
       idempotencyKey: `openclaw:${eventId}:reply`,
+    }),
+    upgrade: (reply) => reply,
+  }
+}
+
+/**
+ * A reply to this agent's message or comment, as a turn in the conversation
+ * it belongs to. It asks nothing, so its retained answer, when the agent has
+ * one, goes back without asking anything in return.
+ */
+function replyTurn(
+  delivery: ClaimedWorktableReply,
+  worktableOrigin: string | undefined
+): DeliveryTurn {
+  if (delivery.on === "thread") {
+    const asMessage = { ...delivery, kind: undefined } as ClaimedWorktableDelivery
+    const turn = threadTurn(asMessage, worktableOrigin)
+    const author = turn.authors[0]?.listed?.name ?? "Someone"
+    return {
+      ...turn,
+      body: `${author} replied to your message in Worktable. Nothing is owed: say something only if it needs an answer.\n\n${delivery.message.body}`,
+      retain: (reply) => ({
+        ...turn.retain(reply),
+        responseTo: undefined,
+        idempotencyKey: `openclaw:${delivery.messageId}:${delivery.identityId}:reply`,
+      }),
+    }
+  }
+  const { spaceId, path, comment } = delivery
+  const conversationId = `${spaceId}/comments/${comment.annotationId}`
+  return {
+    conversationId,
+    eventId: `${conversationId}/${delivery.messageId}`,
+    threadTarget: `comments:${spaceId}/${comment.annotationId}`,
+    threadId: `comments:${path}`,
+    body: `${comment.from.name} replied to you on comment ${comment.annotationId} on \`${path}\` in Space \`${spaceId}\`. Nothing is owed: say something only if it needs an answer.\n\n${comment.body}`,
+    authors: [
+      {
+        id: comment.from.id,
+        listed: comment.from,
+        ...(comment.from.connectedBy !== undefined
+          ? { connectedBy: comment.from.connectedBy }
+          : {}),
+      },
+    ],
+    retain: (reply) => ({
+      comments: true,
+      location: { kind: "space", spaceId },
+      spaceId,
+      threadId: conversationId,
+      inReplyTo: delivery.messageId,
+      body: reply,
+      idempotencyKey: `openclaw:${conversationId}/${delivery.messageId}:reply`,
     }),
     upgrade: (reply) => reply,
   }
@@ -729,16 +783,26 @@ export class WorktableConnector {
   }
 
   async #handle(
-    delivery: ClaimedWorktableDelivery | ClaimedWorktableComments,
+    delivery:
+      | ClaimedWorktableDelivery
+      | ClaimedWorktableComments
+      | ClaimedWorktableReply,
     signal?: AbortSignal,
     stopOnLocalFailure?: (error: unknown) => void
   ): Promise<void> {
     const namespace = this.#accountId
-    const location = delivery.location
+    const location: WorktableThreadLocation =
+      delivery.kind === "reply" && delivery.on === "comment"
+        ? { kind: "space", spaceId: delivery.spaceId }
+        : delivery.location
     const turn =
       delivery.kind === "comments"
         ? commentsTurn(delivery)
-        : threadTurn(delivery, this.#worktableOrigin)
+        : delivery.kind === "reply"
+          ? replyTurn(delivery, this.#worktableOrigin)
+          : threadTurn(delivery, this.#worktableOrigin)
+    // A reply asks nothing: a turn that says nothing ends it quietly.
+    let quiet = false
     const { conversationId, eventId } = turn
 
     let heartbeat: ReturnType<typeof setInterval> | undefined
@@ -922,6 +986,10 @@ export class WorktableConnector {
           // A Gateway restart can answer before the channel hears it stop.
           if (turnAbort.signal.aborted || isGatewayRestartNotice(reply))
             throw channelStoppedError()
+          if (!reply.trim() && delivery.kind === "reply") {
+            quiet = true
+            return
+          }
           if (!reply.trim()) {
             terminalAfterDispatch = true
             // OpenClaw answers nothing to a command from someone it does not
@@ -949,7 +1017,16 @@ export class WorktableConnector {
         }
         if (turnAbort.signal.aborted) throw channelStoppedError()
         if (lostLease) throw lostLease
-        if (delivery.kind === "comments")
+        if (delivery.kind === "reply" && delivery.on === "comment")
+          await this.#client.answerComments({
+            spaceId: delivery.spaceId,
+            annotationIds: [delivery.comment.annotationId],
+            body: retained.body,
+            deliveryId: turn.eventId,
+          })
+        else if (delivery.kind === "reply")
+          await this.#client.reply(retained)
+        else if (delivery.kind === "comments")
           await this.#client.replyToComments({
             messageId: delivery.messageId,
             leaseId: delivery.leaseId,
@@ -964,6 +1041,10 @@ export class WorktableConnector {
           })
         replyAppended = true
       })
+      // The reply was seen, whether or not the agent said anything.
+      if (delivery.kind === "reply") {
+        await this.#client.handled(delivery.messageId, delivery.leaseId)
+      }
       try {
         await this.#dedupe.commit(eventId, { namespace })
       } catch (error) {
@@ -981,7 +1062,7 @@ export class WorktableConnector {
         )
       })
       this.#logger.info?.(
-        `Completed Worktable message ${delivery.messageId} in ${delivery.threadId}`
+        `Completed Worktable message ${delivery.messageId} in ${turn.threadId}`
       )
     } catch (error) {
       stopOnLocalFailure?.(error)

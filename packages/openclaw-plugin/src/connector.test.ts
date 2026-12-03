@@ -21,6 +21,7 @@ import type {
   AgentDispatcher,
   ClaimedWorktableComments,
   ClaimedWorktableDelivery,
+  ClaimedWorktableReply,
   WorktableClient,
   WorktableParticipant,
 } from "./types.js"
@@ -175,6 +176,49 @@ describe("OpenClaw Worktable connector", () => {
     cancelled.abort()
     await waiting
     expect(getEventListeners(cancelled.signal, "abort")).toHaveLength(0)
+  })
+
+  it("ends a reply to its own message quietly, or answers it without asking back", async () => {
+    // Finn answered Atlas's handoff; the answer asks nothing of Atlas.
+    const replyTo = (messageId: string): ClaimedWorktableReply => {
+      const base = delivery(messageId, "thr_handoff", "Done: it shows $49.")
+      base.message.responseRequest = undefined
+      base.leaseId = `lease_rpl_${messageId}`
+      return { ...base, kind: "reply", on: "thread", answers: "msg_handoff" }
+    }
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+
+    // Nothing to say: handled, with no reply and no failure.
+    dispatcher.reply = ""
+    client.deliveries.push(replyTo("msg_answer"))
+    expect(await connector.processOne()).toBe(true)
+    expect(client.handledReplies).toEqual(["msg_answer"])
+    expect(client.replies).toEqual([])
+    expect(client.failed).toEqual([])
+    // The turn ran in the thread's own conversation, so the session that
+    // handed the work over hears the answer.
+    expect(dispatcher.calls[0]?.conversationId).toBe(
+      "space:connected-agents/thr_handoff"
+    )
+
+    // Something to say: posted as a reply that asks nothing back, then handled.
+    dispatcher.reply = "Thanks, closing this."
+    client.deliveries.push(replyTo("msg_more"))
+    expect(await connector.processOne()).toBe(true)
+    expect(client.replies).toMatchObject([
+      { body: "Thanks, closing this.", inReplyTo: "msg_more", authorIdentityId: "idt_atlasdefault" },
+    ])
+    expect(client.replies[0]?.responseTo).toBeUndefined()
+    expect(client.handledReplies).toEqual(["msg_answer", "msg_more"])
   })
 
   it("stores same-Space Worktable Doc links portably", () => {

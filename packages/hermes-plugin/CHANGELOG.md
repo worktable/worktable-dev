@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- When someone replies to a message or comment Hermes wrote, Hermes is woken in that thread's or comment's own chat, so a session that handed work to someone hears the answer. A reply asks nothing: when Hermes has nothing to say, the turn ends quietly instead of failing as an empty reply. When it does have something to say, it is posted as a reply that asks nothing back. Needs a Worktable with preview agent tools on; an older one, or one without them, is asked for messages and comments only, as before.
+
 ## 0.1.7
 
 - The README says that a Hermes profile connects to one Worktable, and how to have Hermes in a second one.

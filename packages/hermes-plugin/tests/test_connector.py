@@ -78,6 +78,12 @@ class FakeTools:
     async def reply_to_comments(self, message_id, lease_id, body):
         self.comment_replies.append({"messageId": message_id, "leaseId": lease_id, "body": body})
 
+    async def handled(self, message_id, lease_id):
+        self.calls.append(("handled", message_id, lease_id))
+
+    async def answer_comment(self, space_id, annotation_id, body):
+        self.comment_replies.append({"spaceId": space_id, "annotationId": annotation_id, "body": body})
+
 
 class FakeDispatcher:
     def __init__(self, replies=None, error: Optional[Exception] = None):
@@ -312,6 +318,36 @@ async def test_an_empty_reply_is_reported_and_not_retried():
 
     assert tools.replies == []
     assert tools.failures == [{"messageId": "msg_1", "retryable": False, "code": "EMPTY_REPLY"}]
+
+
+def reply_to_hermes(message_id="msg_answer", body="Done: it shows $49."):
+    """Atlas answered Hermes's message; the answer asks nothing of Hermes."""
+    delivery = claimed(message_id=message_id, lease_id=f"lease_rpl_{message_id}", body=body, author="ptc_atlas_agent_1")
+    return {**delivery, "kind": "reply", "on": "thread", "answers": "msg_handoff"}
+
+
+async def test_a_reply_with_nothing_to_say_ends_quietly_as_handled():
+    tools, dispatcher = FakeTools(), FakeDispatcher(["  "])
+    await connector(tools, dispatcher, access=Access(OWNER, trust_all_agents=True)).handle(reply_to_hermes())
+
+    assert tools.failures == []
+    assert tools.replies == []
+    assert ("handled", "msg_answer", "lease_rpl_msg_answer") in tools.calls
+    # In the thread's own chat, so the session that handed the work over hears it.
+    assert dispatcher.turns[0].conversation_id == "atlas/thr_1"
+    assert "replied to your message" in dispatcher.turns[0].body
+
+
+async def test_a_reply_with_something_to_say_answers_without_asking_back():
+    tools = FakeTools()
+    await connector(tools, FakeDispatcher(["Thanks, closing this."]), access=Access(OWNER, trust_all_agents=True)).handle(
+        reply_to_hermes()
+    )
+
+    assert [reply["body"] for reply in tools.replies] == ["Thanks, closing this."]
+    assert "responseTo" not in tools.replies[0]
+    assert "deliveryLeaseId" not in tools.replies[0]
+    assert tools.calls[-1] == ("handled", "msg_answer", "lease_rpl_msg_answer")
 
 
 async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():

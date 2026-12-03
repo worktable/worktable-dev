@@ -12,8 +12,7 @@ import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useActivity } from "@/lib/activity"
 import { clockTime, groupByDay } from "@/lib/activity-format"
 import { humanizeSegment } from "@/lib/tree"
-import { useActorName } from "@/lib/use-actor-name"
-import { useSpaces } from "@/lib/queries"
+import { useActorName, useSpaces } from "@/lib/queries"
 import { useQuery } from "@tanstack/react-query"
 import { threadsQueryOptions } from "@/lib/threads-queries"
 import { ThreadParticipantAvatar } from "@/components/threads/thread-participant-avatar"
@@ -419,6 +418,34 @@ function ActivityTime({ at }: { at?: string }) {
   )
 }
 
+/**
+ * One entry on Activity's timeline: its time, who made it on the line that
+ * joins the entries, and what it says. Record history reads the same way.
+ */
+export function ActivityTimelineEntry({
+  at,
+  actor,
+  last = false,
+  children,
+}: {
+  at?: string
+  actor: ActivityActor
+  last?: boolean
+  children: ReactNode
+}) {
+  return (
+    <ActivityRow>
+      <ActivityTime at={at} />
+      <Rail last={last}>
+        <ActorBadge actor={actor} />
+      </Rail>
+      <div className="min-w-0 flex-1 pt-0.5 text-sm leading-5 text-muted-foreground">
+        {children}
+      </div>
+    </ActivityRow>
+  )
+}
+
 export function ActivityItem({
   entry,
   spaceName,
@@ -430,34 +457,28 @@ export function ActivityItem({
   last?: boolean
 }) {
   return (
-    <ActivityRow>
-      <ActivityTime at={entry.at} />
-      <Rail last={last}>
-        <ActorBadge actor={entry.actor} />
-      </Rail>
-      <div className="min-w-0 flex-1 pt-0.5 text-sm leading-5 text-muted-foreground">
-        <p className="break-words">
-          <Sentence entry={entry} />
+    <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last}>
+      <p className="break-words">
+        <Sentence entry={entry} />
+      </p>
+      {entry.quote && entry.action.startsWith("comment.") && (
+        <Quote className="mt-1.5 line-clamp-2">
+          {entry.quote}
+        </Quote>
+      )}
+      {spaceName && (
+        <p
+          className={cn(
+            "text-xs leading-4 text-muted-foreground/70",
+            entry.quote && entry.action.startsWith("comment.")
+              ? "mt-1.5"
+              : "mt-0.5"
+          )}
+        >
+          {spaceName}
         </p>
-        {entry.quote && entry.action.startsWith("comment.") && (
-          <Quote className="mt-1.5 line-clamp-2">
-            {entry.quote}
-          </Quote>
-        )}
-        {spaceName && (
-          <p
-            className={cn(
-              "text-xs leading-4 text-muted-foreground/70",
-              entry.quote && entry.action.startsWith("comment.")
-                ? "mt-1.5"
-                : "mt-0.5"
-            )}
-          >
-            {spaceName}
-          </p>
-        )}
-      </div>
-    </ActivityRow>
+      )}
+    </ActivityTimelineEntry>
   )
 }
 

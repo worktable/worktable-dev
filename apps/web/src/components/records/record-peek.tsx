@@ -1,5 +1,5 @@
 import { useSpace } from "@/lib/queries"
-import { useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Hash, Info, Loader2, Maximize2, MoreVertical, ExternalLink, RotateCcw, SearchX, Trash, X } from "lucide-react"
 import { Link } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -43,6 +43,7 @@ import { documentsQueryOptions } from "@/lib/documents-queries"
 import { copyText } from "@/lib/clipboard"
 import { toast } from "@worktable/ui/components/sonner"
 import { FieldValue, type ExpandedRecords } from "./field-value"
+import { RecordHistory } from "./record-history"
 import { Popover, PopoverTrigger } from "@worktable/ui/components/popover"
 import { DocumentPicker, JsonEditor, MultiSelectEditor, RelationPicker, SelectEditor, TextishEditor, BooleanEditor, FieldEditorScope, FieldPopoverContent, fieldSurfaceClass, fieldSurfaceRestingClass } from "./field-editor"
 
@@ -214,6 +215,9 @@ export function RecordDetailBody({
   onClose: () => void
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
+  // Set once History comes into view, so the pages it names are looked up.
+  const [historySeen, setHistorySeen] = useState(false)
+  const seeHistory = useCallback(() => setHistorySeen(true), [])
   const scrollRef = useScrollFade<HTMLDivElement>()
   const sections = recordDetailSections(schema, record)
   const archived = Boolean(record.archive)
@@ -224,7 +228,8 @@ export function RecordDetailBody({
   const writtenByHtmlDoc = [record.createdBy, record.updatedBy].some((actor) => actor?.startsWith("widget:"))
   const { data: documents } = useQuery({
     ...documentsQueryOptions(spaceId),
-    enabled: writtenByHtmlDoc,
+    // History, once in view, may name a page an earlier change was made through.
+    enabled: writtenByHtmlDoc || historySeen,
     refetchOnMount: (query) => query.state.isInvalidated,
   })
   const actors = { agents: agentData?.agents, documents }
@@ -316,6 +321,14 @@ export function RecordDetailBody({
     </Collapsible>
   ) : null
 
+  // What changed, and what it replaced: the record's last section, read when
+  // it comes into view, the same on the full page and in the side panel.
+  const historyContent = (
+    <div className="pt-6">
+      <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} onSeen={seeHistory} />
+    </div>
+  )
+
   const provenanceContent = (
     <Card className="gap-0 bg-surface-inset py-0">
       <CardContent className="space-y-3 px-4 py-4 text-xs text-muted-foreground">
@@ -365,12 +378,16 @@ export function RecordDetailBody({
               {archiveNotice}
               {narrativeContent}
               {sourcesContent}
+              {/* Beside the side column History closes the main one; under it,
+                  where the columns stack, it comes last. */}
+              <div className="hidden lg:block">{historyContent}</div>
             </div>
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
               {propertiesContent}
               {moreContent}
               {provenanceContent}
             </aside>
+            <div className="lg:hidden">{historyContent}</div>
           </div>
         ) : (
           <div className="max-w-3xl space-y-4 px-5 pb-12 sm:px-8 lg:px-10">
@@ -378,6 +395,7 @@ export function RecordDetailBody({
             {propertiesContent}
             {moreContent}
             {provenanceContent}
+            {historyContent}
           </div>
         )}
       </div>
@@ -395,6 +413,7 @@ export function RecordDetailBody({
           {sourcesContent}
           {moreContent}
           {provenanceContent}
+          {historyContent}
           {!narrativeContent && !propertiesContent && !sourcesContent && moreCount === 0 && <p className="text-sm text-muted-foreground">No fields.</p>}
         </div>
       </div>

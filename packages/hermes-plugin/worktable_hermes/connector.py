@@ -196,6 +196,12 @@ class Connector:
                     # resumes after the restart.
                     return
                 reply = self._store.retained(event)
+                # A reply turn Hermes resumed with nothing to say was kept empty.
+                quiet = (
+                    reply is not None
+                    and deliveries.is_reply(claimed)
+                    and not (reply.get("body") or "").strip()
+                )
                 if reply is None:
                     # The turn may have waited behind another in its thread.
                     # The rule it meets is the one saved now.
@@ -205,18 +211,29 @@ class Connector:
                         await self._fail(claimed, False, refusal.code, refusal.message)
                         return
                     reply = await self._produce(claimed, conversation, event)
+                    # A reply asks nothing: a turn that says nothing ends it.
+                    quiet = reply is None
                 if stop is not None and stop.is_set():
                     return
                 if lost_lease is not None:
                     return
-                if reply.get("comments"):
+                if quiet:
+                    pass
+                elif deliveries.is_comment_reply(claimed):
+                    await self._tools.answer_comment(claimed["spaceId"], claimed["annotationId"], reply["body"])
+                elif deliveries.is_reply(claimed):
+                    await self._tools.reply(reply)
+                elif reply.get("comments"):
                     await self._tools.reply_to_comments(message_id, lease_id, reply["body"])
                 else:
                     if claimed.get("thread", {}).get("version") == 3:
                         reply = {**reply, "deliveryLeaseId": lease_id}
                     await self._tools.reply(reply)
+                if deliveries.is_reply(claimed):
+                    # Seen, whether or not Hermes said anything.
+                    await self._tools.handled(message_id, lease_id)
                 self._store.complete(conversation, event)
-            logger.info("Completed Worktable message %s in %s", message_id, claimed["threadId"])
+            logger.info("Completed Worktable message %s in %s", message_id, claimed.get("threadId") or conversation)
         except TurnError as error:
             if stop is not None and stop.is_set():
                 # Hermes resumes this turn after it restarts; the pending record
@@ -241,8 +258,25 @@ class Connector:
             if beating:
                 beating.cancel()
 
-    async def _produce(self, claimed: dict, conversation: str, event: str) -> dict:
-        if deliveries.is_comments(claimed):
+    async def _produce(self, claimed: dict, conversation: str, event: str) -> Optional[dict]:
+        if deliveries.is_reply(claimed):
+            author = deliveries.authors(claimed)[0]
+            turn = Turn(
+                conversation_id=conversation,
+                message_id=claimed["messageId"],
+                thread_id=(
+                    f"comments:{claimed['path']}" if deliveries.is_comment_reply(claimed) else claimed["threadId"]
+                ),
+                thread_title=(
+                    claimed["path"]
+                    if deliveries.is_comment_reply(claimed)
+                    else (claimed.get("thread") or {}).get("title") or "Worktable thread"
+                ),
+                body=deliveries.reply_text(claimed),
+                sender={"id": author["id"], "kind": author["kind"], "name": author["name"]},
+                group=False,
+            )
+        elif deliveries.is_comments(claimed):
             authors = deliveries.authors(claimed)
             first = authors[0]
             turn = Turn(
@@ -276,6 +310,8 @@ class Connector:
             attempt = self._store.begin(conversation, event, self._reply_shape(claimed))
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         if not body.strip():
+            if deliveries.is_reply(claimed):
+                return None
             raise TurnError("EMPTY_REPLY", "Hermes returned an empty reply", retryable=False)
         reply = self._reply(self._reply_shape(claimed), body)
         self._store.retain(event, reply)
@@ -284,6 +320,21 @@ class Connector:
     @staticmethod
     def _reply_shape(claimed: dict) -> dict:
         """What a retained reply needs, kept with the pending turn."""
+        if deliveries.is_comment_reply(claimed):
+            return {
+                "comments": True,
+                "messageId": claimed["messageId"],
+                "location": {"kind": "space", "spaceId": claimed["spaceId"]},
+            }
+        if deliveries.is_reply(claimed):
+            # Answering a reply asks nothing back.
+            return {
+                "messageId": claimed["messageId"],
+                "threadId": claimed["threadId"],
+                "identityId": claimed["identityId"],
+                "location": deliveries.location(claimed),
+                "answersReply": True,
+            }
         if deliveries.is_comments(claimed):
             return {
                 "comments": True,
@@ -305,11 +356,14 @@ class Connector:
         if shape.get("comments"):
             # Posted on the page's waiting comments under the lease it comes back with.
             return {"comments": True, "body": portable}
-        return deliveries.reply_for(
+        reply = deliveries.reply_for(
             shape,
             portable,
             f"hermes:{shape['messageId']}:{shape['identityId']}:reply",
         )
+        if shape.get("answersReply"):
+            reply.pop("responseTo", None)
+        return reply
 
     def retain_resumed_reply(self, conversation: str, body: str) -> bool:
         """Keep a reply Hermes resumed on its own, for the message's next delivery."""

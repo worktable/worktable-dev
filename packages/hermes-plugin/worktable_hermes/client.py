@@ -58,10 +58,10 @@ def parse_envelope(envelope: dict) -> dict:
     raise WorktableError("INVALID_RESULT", "Worktable returned an empty result")
 
 
-def _refused_comments_option(error: Exception) -> bool:
-    """An older Worktable rejects the claim's comments option by name."""
+def _refused_option(error: Exception, option: str) -> bool:
+    """An older Worktable rejects a claim option it doesn't know by name."""
     text = str(error)
-    return "comments" in text and re.search(r"unrecognized|unknown|invalid", text, re.IGNORECASE) is not None
+    return option in text and re.search(r"unrecognized|unknown|invalid", text, re.IGNORECASE) is not None
 
 
 class WorktableTools:
@@ -69,8 +69,9 @@ class WorktableTools:
 
     def __init__(self, call: ToolCall) -> None:
         self._call = call
-        # Ask for comments too, until a Worktable says it doesn't know them.
+        # Ask for comments and replies too, until a Worktable says it doesn't know them.
         self._asks_comments = True
+        self._asks_replies = True
 
     async def _request(self, tool: str, request: dict, timeout: float = TOOL_TIMEOUT_SECONDS) -> dict:
         return await self._call(tool, {"request": request}, timeout)
@@ -81,21 +82,42 @@ class WorktableTools:
 
     async def claim(self, wait_seconds: int = CLAIM_WAIT_SECONDS) -> Optional[dict]:
         request = {"action": "claim", "waitSeconds": wait_seconds, "threadLocationVersion": 2}
-        try:
-            result = await self._request(
-                "worktable_thread_delivery",
-                {**request, **({"comments": True} if self._asks_comments else {})},
-                timeout=wait_seconds + TOOL_TIMEOUT_SECONDS,
-            )
-        except WorktableError as error:
-            if not self._asks_comments or not _refused_comments_option(error):
+        while True:
+            try:
+                result = await self._request(
+                    "worktable_thread_delivery",
+                    {
+                        **request,
+                        **({"comments": True} if self._asks_comments else {}),
+                        **({"replies": True} if self._asks_replies else {}),
+                    },
+                    timeout=wait_seconds + TOOL_TIMEOUT_SECONDS,
+                )
+                break
+            except WorktableError as error:
+                if self._asks_replies and _refused_option(error, "replies"):
+                    self._asks_replies = False
+                    continue
+                if self._asks_comments and _refused_option(error, "comments"):
+                    self._asks_comments = False
+                    continue
                 raise
-            self._asks_comments = False
-            result = await self._request(
-                "worktable_thread_delivery", request, timeout=wait_seconds + TOOL_TIMEOUT_SECONDS
-            )
         delivery = result.get("delivery")
         return delivery if isinstance(delivery, dict) else None
+
+    async def handled(self, message_id: str, lease_id: str) -> None:
+        """A reply was seen, whether or not Hermes said anything."""
+        await self._request(
+            "worktable_thread_delivery",
+            {"action": "handled", "messageId": message_id, "leaseId": lease_id},
+        )
+
+    async def answer_comment(self, space_id: str, annotation_id: str, body: str) -> None:
+        """Reply on one comment, outside any lease."""
+        await self._request(
+            "worktable_annotations_write",
+            {"action": "reply", "spaceId": space_id, "annotationId": annotation_id, "body": body},
+        )
 
     async def reply_to_comments(self, message_id: str, lease_id: str, body: str) -> None:
         """Post a turn's answer on each comment of its page still waiting for it."""

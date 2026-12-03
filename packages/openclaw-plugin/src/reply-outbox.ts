@@ -70,9 +70,12 @@ function isRetainedReply(value: unknown): value is RetainedWorktableReply {
     (validLocation || typeof reply.spaceId === "string") &&
     typeof reply.threadId === "string" &&
     typeof reply.inReplyTo === "string" &&
-    ((typeof reply.responseTo === "string" &&
+    // An answer to a request names it; an answer to a reply asks nothing
+    // and names only who says it; one on comments names neither.
+    (((reply.responseTo === undefined || typeof reply.responseTo === "string") &&
       typeof reply.authorIdentityId === "string") ||
-      typeof reply.to === "string") &&
+      typeof reply.to === "string" ||
+      reply.comments === true) &&
     typeof reply.body === "string" &&
     typeof reply.idempotencyKey === "string"
   )

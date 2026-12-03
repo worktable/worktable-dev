@@ -1,6 +1,7 @@
 import type {
   ClaimedWorktableComments,
   ClaimedWorktableDelivery,
+  ClaimedWorktableReply,
   WorktableClient,
   WorktableParticipant,
   WorktablePostResult,
@@ -8,7 +9,12 @@ import type {
 } from "./types.js"
 
 export class FakeWorktableClient implements WorktableClient {
-  readonly deliveries: Array<ClaimedWorktableDelivery | ClaimedWorktableComments> = []
+  readonly deliveries: Array<
+    ClaimedWorktableDelivery | ClaimedWorktableComments | ClaimedWorktableReply
+  > = []
+  /** Replies reported handled, by message id. */
+  readonly handledReplies: string[] = []
+  readonly reactions: Array<Parameters<WorktableClient["react"]>[0]> = []
   readonly replies: Array<{
     location?: import("./types.js").WorktableThreadLocation
     spaceId?: string
@@ -37,6 +43,16 @@ export class FakeWorktableClient implements WorktableClient {
   threadList: WorktableThreadSummary[] = []
   #replyCounter = 0
 
+  handled(messageId: string): Promise<void> {
+    this.handledReplies.push(messageId)
+    return Promise.resolve()
+  }
+
+  react(input: Parameters<WorktableClient["react"]>[0]): Promise<void> {
+    this.reactions.push(input)
+    return Promise.resolve()
+  }
+
   close(): Promise<void> {
     return Promise.resolve()
   }
@@ -49,7 +65,12 @@ export class FakeWorktableClient implements WorktableClient {
     return Promise.resolve(this.threadList)
   }
 
-  claim(): Promise<ClaimedWorktableDelivery | ClaimedWorktableComments | null> {
+  claim(): Promise<
+    | ClaimedWorktableDelivery
+    | ClaimedWorktableComments
+    | ClaimedWorktableReply
+    | null
+  > {
     return Promise.resolve(this.deliveries.shift() ?? null)
   }
 

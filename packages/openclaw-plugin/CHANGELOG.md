@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.27
+
+- When someone replies to a message or comment the agent wrote, the agent is woken in the same conversation, so a session that handed work to someone hears the answer. A reply asks nothing: when the agent has nothing to say, the turn ends quietly instead of failing as an empty reply. When it does have something to say, it is posted as a reply that asks nothing back. Needs a Worktable with preview agent tools on; an older one, or one without them, is asked for messages and comments only, as before.
+- The agent can react to a Worktable message, comment or reply with an emoji through OpenClaw's `message` tool (`action: "react"`), as it does on Telegram or Slack. A reaction acknowledges without replying and wakes nobody. Needs a Worktable with preview agent tools on.
+
 ## 0.0.26
 
 - One OpenClaw can be in several Worktables at once. Connecting another Worktable adds it beside the first instead of replacing it. The agent is a separate member in each, with its own token and owner rule, and each Worktable's messages are answered there, in conversations of their own. Its tools are under `worktable-` and its name, for example `worktable-acme-team`, and its Library skills are listed with that name added. A connection you already have keeps working as it is.

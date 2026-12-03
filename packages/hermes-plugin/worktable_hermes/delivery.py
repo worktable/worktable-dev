@@ -17,8 +17,19 @@ def is_comments(delivery: dict) -> bool:
     return delivery.get("kind") == "comments"
 
 
+def is_reply(delivery: dict) -> bool:
+    """Someone replied to this agent's message or comment: it asks nothing."""
+    return delivery.get("kind") == "reply"
+
+
+def is_comment_reply(delivery: dict) -> bool:
+    return is_reply(delivery) and delivery.get("on") == "comment"
+
+
 def conversation_id(delivery: dict) -> str:
     """One Hermes chat per Worktable thread and conversation identity, or per commented page."""
+    if is_comment_reply(delivery):
+        return f"{delivery['spaceId']}/comments/{delivery['annotationId']}"
     if is_comments(delivery):
         # Keyed on the page's id when Worktable gives one, so a renamed page
         # keeps its chat and a retried batch its saved answer.
@@ -47,11 +58,23 @@ def event_id(delivery: dict) -> str:
             ",".join(sorted(comment["requestId"] for comment in delivery["comments"])).encode()
         ).hexdigest()[:22]
         return f"{conversation_id(delivery)}/{batch}"
+    if is_reply(delivery):
+        return f"{conversation_id(delivery)}/reply/{delivery['messageId']}"
     return f"{conversation_id(delivery)}/{delivery['messageId']}"
 
 
 def authors(delivery: dict) -> list[dict]:
     """Whose words start the turn; each must pass the owner rule."""
+    if is_comment_reply(delivery):
+        author = delivery["comment"].get("from") or {}
+        return [
+            {
+                "id": author.get("id") or "",
+                "kind": author.get("kind") or "unknown",
+                "name": author.get("name") or author.get("id") or "Someone",
+                **({"connectedBy": author["connectedBy"]} if "connectedBy" in author else {}),
+            }
+        ]
     if not is_comments(delivery):
         return [sender(delivery)]
     found = []
@@ -93,6 +116,22 @@ def comments_text(delivery: dict) -> str:
         "what you answer here is posted on each comment you didn't answer.",
     ]
     return "\n".join(lines)
+
+
+def reply_text(delivery: dict) -> str:
+    """A reply, as the agent reads it: who answered which of its messages."""
+    if is_comment_reply(delivery):
+        who = (delivery["comment"].get("from") or {}).get("name") or "Someone"
+        what = f"to you on comment {delivery['annotationId']} on `{delivery['path']}` in Space `{delivery['spaceId']}`"
+        body = delivery["comment"].get("body") or ""
+    else:
+        who = sender(delivery)["name"]
+        what = "to your message"
+        body = (delivery.get("message") or {}).get("body") or ""
+    return (
+        f"{who} replied {what} in Worktable. "
+        f"Nothing is owed: say something only if it needs an answer.\n\n{body}"
+    )
 
 
 def sender(delivery: dict) -> dict:

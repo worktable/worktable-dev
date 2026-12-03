@@ -559,9 +559,9 @@ describe("the preview tools", () => {
     }
     const big = (await call("worktable_records_query", { ...at, changedSince: since, select: ["status"] })).changes as Record<string, { changes: unknown[]; total: number }>
     expect(JSON.stringify(big).length).toBeLessThan(80 * 1024)
-    const counted = Object.values(big)
-    expect(counted.reduce((n, entry) => n + entry.total, 0)).toBe(5)
-    expect(counted.some((entry) => entry.changes.length < entry.total)).toBe(true)
+    expect(Object.values(big).some((entry) => entry.changes.length < entry.total)).toBe(true)
+    // Once that budget is spent, no further history is read: a Record past it has no entry.
+    expect(Object.keys(big).length).toBeLessThan(3)
   })
 
   it("name the Worktable a result came from and take a Space by its handle", async () => {

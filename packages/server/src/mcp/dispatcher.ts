@@ -852,6 +852,8 @@ export async function syncDocAfterToolWrite(
 
 /** Changes a changedSince query returns for each Record. */
 const CHANGED_SINCE_PER_RECORD = 10
+/** Records whose history one changedSince query reads, at most. */
+const CHANGED_SINCE_HISTORIES = 25
 
 /** The most of a Record's history one read returns, past its first change. */
 const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
@@ -2337,10 +2339,12 @@ async function _dispatchOperationInner(
       if (changedSince !== undefined && Array.isArray(result.records)) {
         const names = await agentNamesByPrincipal().catch(() => new Map<string, string>())
         const changes: Record<string, { changes: RecordChange[]; total: number }> = {}
-        // One budget for every Record's changes, as a history read has: past
-        // it a Record keeps its total, and its history read says the rest.
+        // One budget for every Record's changes, as a history read has, and a
+        // bound on how many histories one call reads: past either, the rest
+        // of the Records have no entry, and their history read says it.
         let bytes = 0
-        for (const record of result.records) {
+        for (const record of result.records.slice(0, CHANGED_SINCE_HISTORIES)) {
+          if (bytes > RECORD_HISTORY_PAGE_BYTES) break
           const kept = await changesAfter(spaceId, collectionId, record.id, changedSince, CHANGED_SINCE_PER_RECORD)
           const shown: RecordChange[] = []
           for (const kept1 of kept.changes) {

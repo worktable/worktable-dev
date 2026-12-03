@@ -383,7 +383,7 @@ export function RecordHistory({
     >
       <SelectTrigger
         aria-label="Field"
-        className="-mr-2 h-7 w-auto gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:text-foreground"
+        className="h-7 w-auto gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:text-foreground"
       >
         <SelectValue>{field === null ? "All Fields" : touched.get(field)?.name}</SelectValue>
       </SelectTrigger>

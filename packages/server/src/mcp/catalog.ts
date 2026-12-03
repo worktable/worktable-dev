@@ -1411,6 +1411,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
     }),
   }),
   // Comments: a comment's text cannot be changed after posting; reply instead.
+  // Retrying a reply with the same idempotencyKey returns the first reply.
   worktable_annotations_write: (tool) => ({
     ...tool,
     description:
@@ -1422,6 +1423,9 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .omit({ body: true })
         .strict()
         .optional(),
+      idempotencyKey: (tool.inputSchema.shape.idempotencyKey as z.ZodType).describe(
+        "Unique key so retrying a new comment or reply returns the first one instead of posting twice."
+      ),
     }),
   }),
   worktable_threads_read: (tool) => ({

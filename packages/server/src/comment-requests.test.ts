@@ -557,5 +557,113 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
         status: "resolved",
       })
     })
+
+    it("deduplicates retried comment replies by author and idempotencyKey without rerunning request bookkeeping", async () => {
+      const finnId = (await resolveParticipant(finn)).participant.id
+      const created = await post("", {
+        target: { type: "doc", docPath: "explorer" },
+        category: "comment",
+        body: "Can we trim this tier?",
+        to: [finnId],
+      })
+      expect(created.status).toBe(200)
+      const id = created.json.annotation.id
+
+      // Released surface still refuses idempotencyKey on replies rather than ignoring it.
+      const releasedServer = createWorktableMcpServer({
+        version: "test",
+        surface: "released",
+        scopes: ["*"],
+        identity: finn,
+        principal: finn.principal,
+      })
+      const releasedClient = new Client({ name: "agent", version: "1" })
+      const [rc, rs] = InMemoryTransport.createLinkedPair()
+      await Promise.all([releasedServer.connect(rs), releasedClient.connect(rc)])
+      try {
+        const refused = await releasedClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Done.",
+            idempotencyKey: "reply-key-1",
+          },
+        })
+        expect(refused.isError).toBe(true)
+        expect((await list())[0]?.thread).toHaveLength(0)
+      } finally {
+        await releasedClient.close()
+      }
+
+      // Preview surface honors idempotencyKey on replies.
+      const previewServer = createWorktableMcpServer({
+        version: "test",
+        surface: "preview",
+        scopes: ["*"],
+        identity: finn,
+        principal: finn.principal,
+      })
+      const previewClient = new Client({ name: "agent", version: "1" })
+      const [pc, ps] = InMemoryTransport.createLinkedPair()
+      await Promise.all([previewServer.connect(ps), previewClient.connect(pc)])
+      try {
+        const first = (await previewClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Trimmed it.",
+            idempotencyKey: "reply-key-1",
+          },
+        })) as { isError?: boolean; structuredContent?: { replyId?: string; annotation?: Annotation } }
+        expect(first.isError).toBeFalsy()
+        const firstReplyId = first.structuredContent?.replyId
+        expect(firstReplyId).toBeString()
+        expect(statuses(first.structuredContent!.annotation!)).toEqual([["Finn", "replied"]])
+
+        // A person replies using the SAME idempotencyKey: different author, so it posts
+        // and re-asks Finn.
+        const followUp = await post(`/${id}/replies`, {
+          body: "Also check the annual price.",
+          idempotencyKey: "reply-key-1",
+        })
+        expect(followUp.status).toBe(200)
+        expect(followUp.json.annotation.thread).toHaveLength(2)
+        expect(statuses(followUp.json.annotation)).toEqual([
+          ["Finn", "replied"],
+          ["Finn", "open"],
+        ])
+
+        // Retrying Finn's original reply with the same key returns the first replyId,
+        // does not append a duplicate, and does NOT close the new open request.
+        const retry = (await previewClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Trimmed it.",
+            idempotencyKey: "reply-key-1",
+          },
+        })) as { isError?: boolean; structuredContent?: { replyId?: string; annotation?: Annotation } }
+        expect(retry.isError).toBeFalsy()
+        expect(retry.structuredContent?.replyId).toBe(firstReplyId)
+        expect(retry.structuredContent?.annotation?.thread).toHaveLength(2)
+        expect(statuses(retry.structuredContent!.annotation!)).toEqual([
+          ["Finn", "replied"],
+          ["Finn", "open"],
+        ])
+
+        // Retrying the person's REST reply with the same key is also idempotent.
+        const restRetry = await post(`/${id}/replies`, {
+          body: "Also check the annual price.",
+          idempotencyKey: "reply-key-1",
+        })
+        expect(restRetry.status).toBe(200)
+        expect(restRetry.json.annotation.thread).toHaveLength(2)
+      } finally {
+        await previewClient.close()
+      }
+    })
   })
 }

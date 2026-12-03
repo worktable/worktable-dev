@@ -11420,6 +11420,7 @@
           }
         },
         "idempotencyKey": {
+          "description": "Unique key so retrying a new comment or reply returns the first one instead of posting twice.",
           "type": "string"
         },
         "metadata": {

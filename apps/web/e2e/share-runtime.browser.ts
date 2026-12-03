@@ -196,3 +196,63 @@ test("a live share SDK starts first in an opaque frame and uses only the visitor
   await respond(40, "Refreshed data")
   await expect(frame.locator("#subscription")).toHaveText("Refreshed data")
 })
+
+test("a visitor opens a shared page's pictures full screen, over the page", async ({
+  page,
+}) => {
+  const image = (alt: string, size: number, attributes = "") =>
+    `<img alt="${alt}" ${attributes} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size * 1.5}' height='${size}'%3E%3Crect width='100%25' height='100%25' fill='%23369'/%3E%3C/svg%3E">`
+  const html = `<!doctype html><html><head>${buildWidgetShareRuntimeScript()}<script>
+    window.keys = 0;
+    window.addEventListener('keydown', () => { window.keys++ });
+    window.addEventListener('DOMContentLoaded', () => {
+      document.querySelector('#card').addEventListener('click', () => { document.querySelector('#status').textContent = 'Card opened' });
+    });
+  </script></head><body>${image("Harbor", 120)}${image("Badge", 16)}${image("Hills", 120)}
+  <a href="#linked">${image("Linked", 120)}</a>${image("Card", 120, 'id="card" style="cursor:pointer"')}<p id="status"></p></body></html>`
+  await page.route("https://html.example.test/gallery", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      headers: {
+        "Content-Security-Policy":
+          "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; frame-ancestors https://share.example.test",
+      },
+      body: html,
+    })
+  )
+  await page.route("https://share.example.test/gallery", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><iframe title="Gallery" sandbox="allow-scripts" src="https://html.example.test/gallery" style="width:900px;height:600px"></iframe>`,
+    })
+  )
+  await page.goto("https://share.example.test/gallery")
+  const frame = page.frameLocator('iframe[title="Gallery"]')
+  const keys = () =>
+    page
+      .frames()
+      .find((candidate) => candidate !== page.mainFrame())!
+      .evaluate(() => (window as unknown as { keys: number }).keys)
+
+  await frame.getByRole("img", { name: "Harbor" }).click()
+  const harbor = frame.getByRole("dialog", { name: "Harbor" })
+  await expect(harbor).toBeVisible()
+  // The badge, the link and the page's own button are left out.
+  await expect(harbor.getByText("1 of 2")).toBeVisible()
+  await harbor.getByRole("button", { name: "Next image" }).click()
+  const hills = frame.getByRole("dialog", { name: "Hills" })
+  await expect(hills.getByText("2 of 2")).toBeVisible()
+  // Keys go to the viewer, not the page underneath.
+  const before = await keys()
+  await page.keyboard.press("ArrowLeft")
+  await expect(frame.getByRole("dialog", { name: "Harbor" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(frame.getByRole("dialog")).toHaveCount(0)
+  expect(await keys()).toBe(before)
+
+  // Pictures the page uses for something else keep their click.
+  await frame.getByRole("img", { name: "Card" }).click()
+  await expect(frame.locator("#status")).toHaveText("Card opened")
+  await frame.getByRole("img", { name: "Linked" }).click()
+  await expect(frame.getByRole("dialog")).toHaveCount(0)
+})

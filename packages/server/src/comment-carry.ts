@@ -90,17 +90,25 @@ function selectorOf(target: PassageTarget): PassageSelector | null {
  * editor does. Past its block only by the text around it, or, kept without
  * any, where it starts in its block.
  */
-function find(reading: Reading, selector: PassageSelector, blockId?: string) {
+function find(
+  reading: Reading,
+  selector: PassageSelector,
+  blockId?: string,
+  reworded = true
+) {
+  const options = { reworded }
   const block = blockId ? reading.blocks.get(blockId) : undefined
-  if (!block) return findPassage(reading.text, selector)
-  const inBlock = findPassage(reading.text, selector, block)
+  if (!block) return findPassage(reading.text, selector, undefined, options)
+  const inBlock = findPassage(reading.text, selector, block, options)
   if (inBlock) return inBlock
   if (selector.prefix || selector.suffix)
-    return findPassage(reading.text, selector)
-  const across = findPassage(reading.text, selector, {
-    start: block.start,
-    end: reading.text.length,
-  })
+    return findPassage(reading.text, selector, undefined, options)
+  const across = findPassage(
+    reading.text,
+    selector,
+    { start: block.start, end: reading.text.length },
+    options
+  )
   return across && across.start < block.end ? across : null
 }
 
@@ -133,6 +141,7 @@ export function carriedTargets(
   )
     return moves
   let wholeEdit: ReturnType<typeof textEdit> | undefined
+  let rewordedSearches = MAX_REWORDED_SEARCHES
   const blockEdits = new Map<string, ReturnType<typeof textEdit>>()
   /**
    * Where an edit put a passage. One within a block that is still there is
@@ -158,6 +167,8 @@ export function carriedTargets(
       return carried
     const found = findPassage(now.text, selector, undefined, {
       strict: carried.state === "removed",
+      // Looking for reworded text reads the whole Doc: a few per change.
+      reworded: rewordedSearches-- > 0,
     })
     return found
       ? { state: "edited", start: found.start, end: found.end }
@@ -183,11 +194,17 @@ export function carriedTargets(
     const there = landed === undefined ? undefined : was.blocks.get(landed)
     const here = landed === undefined ? undefined : now.blocks.get(landed)
     if (landed !== undefined && landed !== id && there && here) {
-      const back = textEdit(
-        blockText(now, here),
-        blockText(was, there)
-      ).passage(carried.start - here.start, carried.end - here.start)
-      if (back.state === "same") return { state: "removed" }
+      const key = `back:${landed}`
+      let back = blockEdits.get(key)
+      if (!back && blockEdits.size < MAX_BLOCK_EDITS) {
+        back = textEdit(blockText(now, here), blockText(was, there))
+        blockEdits.set(key, back)
+      }
+      if (
+        back?.passage(carried.start - here.start, carried.end - here.start)
+          .state === "same"
+      )
+        return { state: "removed" }
     }
     return carried
   }
@@ -195,9 +212,16 @@ export function carriedTargets(
     const id = blockAt(was, found.start)
     const from = id === undefined ? undefined : was.blocks.get(id)
     const to = id === undefined ? undefined : now.blocks.get(id)
-    if (id === undefined || !from || !to || found.end > from.end)
+    let edit = id === undefined ? undefined : blockEdits.get(id)
+    if (
+      id === undefined ||
+      !from ||
+      !to ||
+      found.end > from.end ||
+      // Past a few dozen blocks, one comparison of the whole Doc does.
+      (!edit && blockEdits.size >= MAX_BLOCK_EDITS)
+    )
       return acrossDoc(found, id, selector)
-    let edit = blockEdits.get(id)
     if (!edit) {
       edit = textEdit(blockText(was, from), blockText(now, to))
       blockEdits.set(id, edit)
@@ -259,7 +283,7 @@ export function carriedTargets(
       continue
     }
     const blockId = "blockId" in target ? target.blockId : undefined
-    const found = find(was, selector, blockId)
+    const found = find(was, selector, blockId, rewordedSearches-- > 0)
     if (!found) continue
     const carried = carry(found, selector)
     if (carried.state === "removed") {
@@ -277,7 +301,7 @@ export function carriedTargets(
     if (blockId !== undefined && nextBlock === undefined) continue
     // Readers find it by its words and the text either side: when they
     // still find it right where it went, word for word, it stays as it is.
-    const read = find(now, selector, nextBlock)
+    const read = find(now, selector, nextBlock, false)
     if (
       read?.match === "exact" &&
       read.start === carried.start &&
@@ -305,6 +329,12 @@ const queues = new Map<string, Promise<void>>()
 
 /** Changes of a Doc waiting their turn: later ones join the first. */
 const waiting = new Map<string, { after: unknown }>()
+
+/** Whole-Doc searches for reworded passages in one change. */
+const MAX_REWORDED_SEARCHES = 32
+
+/** Blocks compared on their own in one change; past this, the whole Doc is. */
+const MAX_BLOCK_EDITS = 16
 
 /** Past this many comments on one Doc, an edit carries none of them. */
 const MAX_CARRIED = 500

@@ -212,12 +212,16 @@ function agrees(
  * `within`, offsets into `text`, keeps the passage to one part of it, such
  * as its block; its context is still read from the text around it.
  * `strict` takes the words only where their surroundings agree too.
+ * `reworded: false` looks for the words as they are only.
  */
 export function findPassage(
   text: string,
   selector: PassageSelector,
   within?: { start: number; end: number },
-  { strict = false }: { strict?: boolean } = {}
+  {
+    strict = false,
+    reworded = true,
+  }: { strict?: boolean; reworded?: boolean } = {}
 ): PassageMatch | null {
   const quote = normalizePassageText(selector.quote)
   if (!quote) return null
@@ -249,6 +253,7 @@ export function findPassage(
       match: "exact",
     }
   }
+  if (!reworded) return null
   const lead = /^[^\p{L}\p{N}]*/u.exec(quote)![0]
   const tail = /[^\p{L}\p{N}]*$/u.exec(quote)![0]
   const inWindow = within
@@ -262,19 +267,26 @@ export function findPassage(
   // surroundings read most like its context; and only one that has a word
   // or so of it beside it, so text that merely runs on from another
   // sentence isn't taken for it.
-  let best: { start: number; end: number; shared: number; score: number } | null = null
+  let best: {
+    start: number
+    end: number
+    shared: number
+    score: number
+  } | null = null
   for (const fuzzy of findReworded(inWindow, quote)) {
     if (best && fuzzy.shared < best.shared) break
     let start = fuzzy.start
     let end = fuzzy.end
     // The stretch runs word to word; marks the quote begins or ends with,
     // such as its closing period, are its own when they are there too.
-    if (haystack.text.slice(start - lead.length, start) === lead) start -= lead.length
+    if (haystack.text.slice(start - lead.length, start) === lead)
+      start -= lead.length
     if (haystack.text.slice(end, end + tail.length) === tail) end += tail.length
     const context = readContext(haystack.text, start, end, prefix, suffix)
     if (!besideContext(context, prefix, suffix)) continue
     const score = context.before + context.after
-    if (!best || score > best.score) best = { start, end, shared: fuzzy.shared, score }
+    if (!best || score > best.score)
+      best = { start, end, shared: fuzzy.shared, score }
   }
   if (!best) return null
   return {
@@ -342,7 +354,8 @@ function findReworded(
   if (wanted.length < FUZZY_MIN_WORDS || wanted.length > FUZZY_MAX_WORDS)
     return []
   const need = new Map<string, number>()
-  for (const word of wanted) need.set(word.value, (need.get(word.value) ?? 0) + 1)
+  for (const word of wanted)
+    need.set(word.value, (need.get(word.value) ?? 0) + 1)
   const size = wanted.length
   if (all.length < size) return []
   const have = new Map<string, number>()

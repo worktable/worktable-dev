@@ -33,7 +33,12 @@ import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
 import { AgentSpaces } from "./agent-spaces"
-import { AutoReplySetting } from "./auto-reply"
+import {
+  AutoReplyHelp,
+  AutoReplySetting,
+  pasteInto,
+  pastesPrompt,
+} from "./auto-reply"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
 import { ExternalButton } from "./setup-parts"
@@ -362,11 +367,14 @@ export function AgentDetail({
 
 function DetailSection({
   title,
+  help,
   detail,
   children,
 }: {
   title: string
-  detail: string
+  /** Its help icon, beside the title. */
+  help?: ReactNode
+  detail?: string | null
   children: ReactNode
 }) {
   return (
@@ -375,8 +383,13 @@ function DetailSection({
       className="flex flex-col gap-3 border-t border-border/60 py-4"
     >
       <div className="space-y-0.5">
-        <h4 className="text-sm font-medium text-foreground">{title}</h4>
-        <p className="text-sm text-muted-foreground">{detail}</p>
+        <h4 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+          {title}
+          {help}
+        </h4>
+        {detail ? (
+          <p className="text-sm text-muted-foreground">{detail}</p>
+        ) : null}
       </div>
       <div className="min-w-0">{children}</div>
     </section>
@@ -639,17 +652,20 @@ function AutoReplySection({
   const autoReply = connection.autoReply!
   // Whether the app works elsewhere matters only while auto-reply can be
   // turned on here, so only then is Cloud asked.
-  const canTurnOn =
-    connection.canManage !== false &&
-    autoReply.state === "off" &&
-    (autoReply.kind === "chat" || autoReply.kind === "session")
-  const app = useConnectionApp(connection, canTurnOn)
+  const app = useConnectionApp(connection, pastesPrompt(connection))
+  const elsewhere = worksElsewhere(app)
   // Back to the agent once the test reaches it.
   if (settingUp && autoReply.state === "on") setSettingUp(false)
   return (
     <DetailSection
       title="Auto-reply"
-      detail="Answers messages and comments without you."
+      help={<AutoReplyHelp connection={connection} />}
+      // Where to paste its prompt, for whoever runs it.
+      detail={
+        !settingUp && pastesPrompt(connection, elsewhere)
+          ? pasteInto(connection)
+          : null
+      }
     >
       {settingUp ? (
         <div className="flex flex-col gap-3">
@@ -668,7 +684,7 @@ function AutoReplySection({
         <AutoReplySetting
           connection={connection}
           onSetUp={() => setSettingUp(true)}
-          elsewhere={worksElsewhere(app)}
+          elsewhere={elsewhere}
           plain
         />
       )}

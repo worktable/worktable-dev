@@ -174,7 +174,7 @@ export function CopyLine({
 }
 
 /** Where to paste the prompt shown in full; ChatGPT watches only from a Work chat. */
-function pasteInto(connection: AgentConnection): string {
+export function pasteInto(connection: AgentConnection): string {
   const platform = agentConnectionPlatform(connection)
   if (platform === "chatgpt") return WORK_CHAT_HINT
   return `Paste it into ${AGENT_PLATFORMS[platform].name}’s chat.`
@@ -243,6 +243,42 @@ function TaskActions({
   )
 }
 
+/**
+ * Whether its prompt is shown to paste: auto-reply is off, the app turns it
+ * on from a chat or session, and the one who runs the agent is looking.
+ */
+export function pastesPrompt(
+  connection: AgentConnection,
+  elsewhere = false
+): boolean {
+  const autoReply = connection.autoReply
+  return Boolean(
+    autoReply &&
+    !elsewhere &&
+    connection.canManage !== false &&
+    autoReply.state === "off" &&
+    (autoReply.kind === "chat" || autoReply.kind === "session")
+  )
+}
+
+/** What auto-reply means for this agent. */
+export function AutoReplyHelp({ connection }: { connection: AgentConnection }) {
+  const kind = connection.autoReply?.kind
+  if (!kind) return null
+  return (
+    <HelpIcon
+      entry="agentReplies"
+      label="About Agent Replies"
+      line={agentReplyLine(connection.displayName, kind)}
+      fallback={
+        <InfoTip label="About auto-reply">
+          <About connection={connection} />
+        </InfoTip>
+      }
+    />
+  )
+}
+
 /** The agent's auto-reply setting: its state, and how to turn it on. */
 export function AutoReplySetting({
   connection,
@@ -255,61 +291,47 @@ export function AutoReplySetting({
   onSetUp?: () => void
   /** The app works in another Worktable, so turning it on here can't work. */
   elsewhere?: boolean
-  /** Without its own box and title, where a heading already names it. */
+  /**
+   * Under a heading that names it, carries its help and says where to paste:
+   * the prompt in full, or its state.
+   */
   plain?: boolean
 }) {
   const autoReply = connection.autoReply
   if (!autoReply) return null
-  const help = (
-    <HelpIcon
-      entry="agentReplies"
-      label="About Agent Replies"
-      line={agentReplyLine(connection.displayName, autoReply.kind)}
-      fallback={
-        <InfoTip label="About auto-reply">
-          <About connection={connection} />
-        </InfoTip>
-      }
-    />
-  )
-  // Only whoever runs the agent can paste the prompt into it.
-  const canTurnOn =
-    !elsewhere &&
-    connection.canManage !== false &&
-    autoReply.state === "off" &&
-    (autoReply.kind === "chat" || autoReply.kind === "session")
-  // Beside its heading, the prompt itself shows, to read and copy.
-  if (plain && canTurnOn)
-    return (
-      <div className="flex flex-col gap-2">
-        <CopyLine text={AUTO_REPLY_PROMPT} scroll />
-        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <span>{pasteInto(connection)}</span>
-          {help}
+  const canTurnOn = pastesPrompt(connection, elsewhere)
+  const actions =
+    autoReply.kind === "task" ? (
+      <TaskActions connection={connection} onSetUp={onSetUp} />
+    ) : null
+  if (plain)
+    return canTurnOn ? (
+      <CopyLine text={AUTO_REPLY_PROMPT} scroll />
+    ) : (
+      <div className="flex items-center gap-3">
+        <p
+          className={cn(
+            "min-w-0 flex-1 text-sm",
+            autoReply.state === "attention"
+              ? "text-warning"
+              : "text-muted-foreground"
+          )}
+        >
+          {stateLine(autoReply)}
         </p>
+        {actions}
       </div>
     )
   return (
-    <div
-      className={cn(
-        "flex items-center gap-3",
-        !plain && "rounded-xl border border-border px-3.5 py-3"
-      )}
-    >
-      <div
-        className={cn(
-          "min-w-0 flex-1",
-          // A heading beside it names it; its help stays by the state.
-          plain && "flex items-center gap-1.5"
-        )}
-      >
+    <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-3">
+      <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm font-medium">
-          <span className={plain ? "sr-only" : undefined}>Auto-reply</span>
-          {plain ? null : help}
+          <span>Auto-reply</span>
+          <AutoReplyHelp connection={connection} />
         </div>
         <p
           className={cn(
-            plain ? "text-sm" : "text-xs",
+            "text-xs",
             autoReply.state === "attention"
               ? "text-warning"
               : "text-muted-foreground"
@@ -317,12 +339,9 @@ export function AutoReplySetting({
         >
           {canTurnOn ? pasteLine(connection) : stateLine(autoReply)}
         </p>
-        {plain ? help : null}
       </div>
       {canTurnOn && <CopyPrompt />}
-      {autoReply.kind === "task" && (
-        <TaskActions connection={connection} onSetUp={onSetUp} />
-      )}
+      {actions}
     </div>
   )
 }

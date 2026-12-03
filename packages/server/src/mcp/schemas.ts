@@ -694,6 +694,7 @@ export const ReplyAnnotationInputPreview = ReplyAnnotationInput.extend({
   to: CommentRecipientsInput.describe(
     "Also send the comment to these people or agents, by participant ID or name."
   ),
+  idempotencyKey: z.string().optional(),
 })
 
 /** Preview: react to a comment or one of its replies. */
@@ -949,6 +950,26 @@ export const PendingInput = z.object({
     ),
 })
 
+export const PendingHoldIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/)
+
+export const PendingInputPreview = PendingInput.extend({
+  scope: z
+    .object({
+      spaceId: z.string().min(1).max(128).optional(),
+      docPath: z.string().min(1).max(4096).optional(),
+      threadId: z.string().min(1).max(128).optional(),
+    })
+    .optional()
+    .describe("Only items in this Space, Doc (with spaceId) or thread"),
+  holdId: PendingHoldIdSchema.optional().describe(
+    "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires."
+  ),
+})
+
 export const DiscoverInput = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
@@ -960,7 +981,7 @@ export const DiscoverInput = z.strictObject({
 export const DiscoverInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
-    actionSchema("pending", PendingInput.shape),
+    actionSchema("pending", PendingInputPreview.shape),
     actionSchema("search", SearchInput.shape),
     actionSchema("space_index", SpaceIndexInput.shape),
   ]),

@@ -9,6 +9,7 @@ import { z } from "zod"
 import { FileNoHistorySchema } from "@worktable/types"
 import {
   ChatGptFileInput,
+  PendingInput,
   RECORD_HISTORY_DEFAULT,
   RECORD_HISTORY_MAX,
 } from "./schemas.ts"
@@ -331,7 +332,12 @@ const TOOLS: CatalogTool[] = [
     description:
       "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
     annotations: writes(),
-    inputSchema: flatInput([], [fieldsOf("worktable_discover", "pending")]),
+    // The released listing holds back holdId and scope length caps (PREVIEW_CHANGES).
+    inputSchema: flatInput(
+      [],
+      [without(fieldsOf("worktable_discover", "pending"), "holdId")],
+      { scope: PendingInput.shape.scope }
+    ),
     runs: [["worktable_discover", "pending"]],
     route: (args) => step("worktable_discover", "pending", args),
   },
@@ -1455,13 +1461,6 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         ? step("worktable_thread_delivery", "handled", without(args, "status"))
         : tool.route(args),
   }),
-  // Replies: a reply to the agent's message waits for it too.
-  worktable_pending: (tool) => ({
-    ...tool,
-    description:
-      "Check comments sent to you, thread messages assigned to you, and replies to your messages and comments. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo; acknowledge a reply with a reaction. Mention unrelated work to your user rather than switching tasks.",
-    outputFields: { ...tool.outputFields, items: PendingItemsWithReplies },
-  }),
   // Reactions: an agent acknowledges a message or a comment without
   // replying, which wakes nobody, and reads the reactions on each message.
   worktable_threads_update: (tool) => ({
@@ -1487,6 +1486,8 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       return step("worktable_threads_write", "react", args)
     },
   }),
+  // Comments: a comment's text cannot be changed after posting; reply instead.
+  // Retrying a reply with the same idempotencyKey returns the first reply.
   worktable_annotations_write: (tool) => ({
     ...tool,
     description:
@@ -1498,6 +1499,9 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .omit({ body: true })
         .strict()
         .optional(),
+      idempotencyKey: (tool.inputSchema.shape.idempotencyKey as z.ZodType).describe(
+        "Unique key so retrying a new comment or reply returns the first one instead of posting twice."
+      ),
       messageId: z
         .string()
         .optional()
@@ -1522,6 +1526,31 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
     ...tool,
     description: `${tool.description} The comment and each reply list their reactions.`,
   }),
+  // Pending waits: hold items for one waiting session using holdId. Replies
+  // to the agent's messages and comments wait for it too.
+  worktable_pending: (tool) => {
+    const pendingFields = fieldsOf("worktable_discover", "pending")
+    return {
+      ...tool,
+      description:
+        "Check comments sent to you, thread messages assigned to you, and replies to your messages and comments. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since and holdId to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo; acknowledge a reply with a reaction. Mention unrelated work to your user rather than switching tasks.",
+      inputSchema: z.strictObject({
+        ...tool.inputSchema.shape,
+        scope: pendingFields.scope!,
+        holdId: pendingFields.holdId!,
+      }),
+      outputFields: {
+        ...tool.outputFields,
+        items: PendingItemsWithReplies,
+        holdId: z
+          .string()
+          .optional()
+          .describe(
+            "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires."
+          ),
+      },
+    }
+  },
   worktable_threads_read: (tool) => ({
     ...tool,
     description:

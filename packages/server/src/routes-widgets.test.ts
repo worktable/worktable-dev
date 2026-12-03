@@ -266,6 +266,29 @@ describe("widget REST routes", () => {
     expect(note.json.record.revision).toBeString();
   });
 
+  it("takes the frame's key off its address before the page reads it, and names it in the handshake", async () => {
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><script>window.seenHash = location.hash</script></body></html>`;
+    await req(app, "POST", "/api/spaces/meta/widgets", { id: "keyed", name: "Keyed", html });
+    const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/keyed/content?theme=light");
+    const key = "0123456789abcdef0123456789abcdef";
+    let handshake: (data: { frameKey?: string }) => void = () => {};
+    const handshook = new Promise<{ frameKey?: string }>((resolve) => { handshake = resolve; });
+    const dom = new JSDOM(contentRes.text, {
+      url: `http://localhost/api/spaces/meta/widgets/keyed/content#wtk-${key}~3`,
+      runScripts: "dangerously",
+      beforeParse(window: Window) {
+        // The frame's parent is the app; here it is the window itself.
+        window.addEventListener("message", (event) => {
+          const data = event.data as { type?: string; frameKey?: string };
+          if (data?.type === "worktable.navigation.handshake") handshake(data);
+        });
+      },
+    } as ConstructorParameters<typeof JSDOM>[1]);
+    expect(await handshook).toEqual(expect.objectContaining({ frameKey: key }));
+    // The page sees its own place, not the key.
+    expect((dom.window as unknown as { seenHash: string }).seenHash).toBe("#3");
+  });
+
   it("reports exact missing widget permissions from runtime API failures", async () => {
     const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}</style></head><body></body></html>`;
     await req(app, "POST", "/api/spaces/meta/widgets", {

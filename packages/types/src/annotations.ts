@@ -115,6 +115,7 @@ export const AnnotationMessageSchema = z.object({
   author: AnnotationAuthorSchema,
   body: z.string(),
   createdAt: z.string(),
+  idempotencyKey: z.string().optional(),
   reactions: z.array(CommentReactionSchema).optional(),
   /** The replier, as a Threads participant, for replies written since it was kept. */
   by: z.string().min(1).optional(),

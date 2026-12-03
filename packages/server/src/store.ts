@@ -86,6 +86,7 @@ import {
   invalidateHostedDocumentSharesForSpace,
 } from "./share-lifecycle.ts";
 import { logDocument, logError } from "./debug-log.ts";
+import { carryComments } from "./comment-carry.ts";
 import { noteDeletedItems } from "./deleted-item-events.ts";
 import { noteStorageChange } from "./storage-usage.ts";
 import { withAdmittedRoom, withStorageRoom, type StorageAdmission } from "./storage-limit.ts";
@@ -2223,6 +2224,12 @@ async function recordDocVersion(
     context,
     opts?.sourceBytes?.before
   );
+  // A change found on disk comes without what it replaced: that is the
+  // version recorded last.
+  const previous =
+    before === null && opts?.operation !== "create"
+      ? await getDocProvenance(spaceId, docPath)
+      : undefined;
   const provenance = await recordDocVersionInner(
     spaceId,
     docPath,
@@ -2234,7 +2241,31 @@ async function recordDocVersion(
   if (provenance && opts?.operation !== "create" && before?.data != null) {
     noteDocumentEdited(spaceId, docPath, context?.updatedBy, context?.source);
   }
+  if (provenance && opts?.operation !== "create") {
+    carryCommentsThrough(spaceId, docPath, before, after, previous, provenance);
+  }
   return provenance;
+}
+
+/**
+ * Moves the Doc's open comments to where a recorded change put their text.
+ * Without the content it replaced, as for a change found on disk, the version
+ * recorded before it stands in.
+ */
+function carryCommentsThrough(
+  spaceId: string,
+  docPath: string,
+  before: DocReadResult | null,
+  after: DocReadResult,
+  previous: DocProvenance | undefined,
+  provenance: DocProvenance
+): void {
+  if (after.error || after.data === null) return;
+  carryComments(spaceId, docPath, async () => {
+    if (before) return before.error ? null : before.data;
+    if (!previous || previous.versionId === provenance.versionId) return null;
+    return (await getDocVersion(spaceId, docPath, previous.versionId))?.after.content ?? null;
+  }, after.data);
 }
 
 async function recordDocVersionInner(
@@ -2383,11 +2414,13 @@ export async function recordExternalDocChange(
       if (!currentHash || previous?.contentHash === currentHash) {
         return undefined;
       }
-      return recordDocVersionUnderKeyLock(spaceId, docPath, null, after, {
+      const recorded = await recordDocVersionUnderKeyLock(spaceId, docPath, null, after, {
         updatedBy: context?.updatedBy ?? "external",
         source: context?.source ?? "filesystem",
         reason: context?.reason ?? "Detected by file watcher",
       });
+      if (recorded) carryCommentsThrough(spaceId, docPath, null, after, previous, recorded);
+      return recorded;
     }
   );
   if (provenance) {

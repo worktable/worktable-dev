@@ -609,9 +609,20 @@ export const DeleteRecordInput = z.object({
 // ---- Annotation schemas ----
 
 // Canonical target union from @worktable/types (shared with the store and the
-// REST surface) — includes the doc-level `widget` target for HTML docs.
+// REST surface) — includes the doc-level `widget` target for HTML docs. The
+// words a comment was first made on, and whether an edit removed them, are the
+// server's to keep as edits move it, so agents don't name them.
+const [docTarget, blockTarget, textTarget, ...otherTargets] =
+  AnnotationTargetSchema.options
+const blockTargetInput = blockTarget.omit({ original: true, removed: true })
+const textTargetInput = textTarget.omit({ original: true, removed: true })
 // Storable subset: the store only persists doc/block/text/widget targets.
-const AnnotationTargetInput = AnnotationTargetSchema.refine(
+const AnnotationTargetInput = z.discriminatedUnion("type", [
+  docTarget.omit({ original: true, removed: true }),
+  blockTargetInput,
+  textTargetInput,
+  ...otherTargets,
+]).refine(
   (target) => ["doc", "block", "text", "widget"].includes(target.type),
   { message: "Annotation target must be doc, block, text, or widget" }
 )
@@ -1484,8 +1495,8 @@ export const ReleasedDocAnnotationTarget = z.object({
 
 const PublicAnnotationTargetInput = z.discriminatedUnion("type", [
   ReleasedDocAnnotationTarget,
-  AnnotationTargetSchema.options[1],
-  AnnotationTargetSchema.options[2],
+  blockTargetInput,
+  textTargetInput,
   z.strictObject({
     type: z.literal("html"),
     htmlId: HtmlIdInput,

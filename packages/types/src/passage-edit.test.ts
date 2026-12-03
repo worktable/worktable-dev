@@ -1,0 +1,102 @@
+import { describe, expect, it } from "bun:test"
+import { textEdit } from "./passage-edit"
+
+/** The passage after the edit, as text, or "removed". */
+function follow(
+  before: string,
+  after: string,
+  quote: string,
+  copy = 0
+): string {
+  let start = -1
+  for (let n = 0; n <= copy; n++) start = before.indexOf(quote, start + 1)
+  const found = textEdit(before, after).passage(start, start + quote.length)
+  return found.state === "removed"
+    ? "removed"
+    : after.slice(found.start, found.end)
+}
+
+describe("textEdit", () => {
+  const prices =
+    "Pricing\nWe charge per month. Billing is monthly.\nSupport\nWe charge per month. Refunds within 30 days."
+
+  it("follows the copy that was edited, whatever else reads the same", () => {
+    expect(
+      follow(
+        prices,
+        prices.replace("per month. Refunds", "per year. Refunds"),
+        "We charge per month",
+        1
+      )
+    ).toBe("We charge per year")
+    expect(
+      follow(
+        prices,
+        prices.replace(
+          "We charge per month. Billing",
+          "We bill yearly. Billing"
+        ),
+        "We charge per month",
+        1
+      )
+    ).toBe("We charge per month")
+    expect(
+      follow(
+        prices,
+        prices.replace("We charge per month. Refunds", "Refunds"),
+        "We charge per month",
+        1
+      )
+    ).toBe("removed")
+  })
+
+  it("keeps up with edit after edit, and with text added around it", () => {
+    const first =
+      "Intro. The launch happens in early March for all customers in Europe. Closing."
+    const second = first.replace("early March", "late April")
+    const third = second.replace(
+      "for all customers in Europe",
+      "for every customer worldwide"
+    )
+    const quote =
+      "The launch happens in early March for all customers in Europe."
+    expect(follow(first, second, quote)).toBe(
+      "The launch happens in late April for all customers in Europe."
+    )
+    expect(
+      follow(
+        second,
+        third,
+        "The launch happens in late April for all customers in Europe."
+      )
+    ).toBe("The launch happens in late April for every customer worldwide.")
+    expect(follow(first, `A new opening.\n${first} Then more.`, quote)).toBe(
+      quote
+    )
+  })
+
+  it("stays on a sentence rewritten in place, and lets go of words lost in a larger rewrite", () => {
+    const steps =
+      "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."
+    expect(
+      follow(
+        steps,
+        steps.replace(
+          "send the invoice to the customer by email",
+          "post the invoice"
+        ),
+        "Step one: send the invoice to the customer by email."
+      )
+    ).toBe("Step one: post the invoice.")
+    expect(
+      follow(
+        "Ship it on Monday after the review.",
+        "Ship it after we hear back from legal.",
+        "Monday"
+      )
+    ).toBe("removed")
+    expect(
+      follow("The deadline is Monday.", "The deadline is Friday.", "Monday")
+    ).toBe("Friday")
+  })
+})

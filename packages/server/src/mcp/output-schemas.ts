@@ -734,8 +734,9 @@ const RecordQueryOutputSchema = z.looseObject({
 
 const PublicAnnotationTargetSchema = z.discriminatedUnion("type", [
   ReleasedDocAnnotationTarget.loose(),
-  AnnotationTargetSchema.options[1].loose(),
-  AnnotationTargetSchema.options[2].loose(),
+  // Where edits left a comment comes back too, unlisted, as other fields do.
+  AnnotationTargetSchema.options[1].omit({ original: true, removed: true }).loose(),
+  AnnotationTargetSchema.options[2].omit({ original: true, removed: true }).loose(),
   z.looseObject({ type: z.literal("html"), htmlId: PortableHtmlIdSchema }),
   AnnotationTargetSchema.options[4].loose(),
   AnnotationTargetSchema.options[5].loose(),

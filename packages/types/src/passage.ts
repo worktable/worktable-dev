@@ -28,6 +28,13 @@ export const PASSAGE_CONTEXT_LENGTH = 32
 const FUZZY_MIN_WORDS = 4
 /** Share of the quote's words a reworded passage must still have. */
 const FUZZY_MIN_SHARE = 0.75
+/**
+ * A longer quote is a long stretch of a Doc; reworded, it is no longer
+ * looked for word by word. Keeps the search quick whatever a comment holds.
+ */
+const FUZZY_MAX_WORDS = 400
+/** Reworded stretches weighed by their context, the closest first. */
+const FUZZY_CANDIDATES = 16
 
 export function normalizePassageText(value: string): string {
   return value.replace(/\s+/g, " ").trim()
@@ -92,16 +99,16 @@ function lowerInPlace(text: string): string {
 }
 
 /**
- * The occurrence of `quote` whose surroundings best match the context, and
- * only one whose surroundings agree with it: a copy of the words somewhere
- * else is another passage. Ties go to the first.
+ * The occurrence of `quote` whose surroundings best match the context; ties
+ * go to the first. `strict` takes only one whose surroundings agree with it.
  */
 function bestOccurrence(
   text: string,
   quote: string,
   prefix: string,
   suffix: string,
-  within: { start: number; end: number }
+  within: { start: number; end: number },
+  strict: boolean
 ): number {
   let best = -1
   let bestScore = -1
@@ -112,7 +119,8 @@ function bestOccurrence(
   ) {
     const context = readContext(text, at, at + quote.length, prefix, suffix)
     const score = context.before + context.after
-    if (agrees(context, prefix, suffix) && score > bestScore) {
+    if (strict && !agrees(context, prefix, suffix)) continue
+    if (score > bestScore) {
       best = at
       bestScore = score
     }
@@ -157,19 +165,24 @@ function agrees(
 }
 
 /**
- * Where a passage is in `text` now. The quote must still be between text
- * that reads like its context: when the passage itself was changed or
- * removed, the same words elsewhere are another passage, not this one. A
- * quote that is gone matches a stretch of about its length that keeps most
- * of its words and its context, or nothing.
+ * Where a passage is in `text` now. A quote that appears more than once goes
+ * to the place whose surrounding text matches best. A quote that is gone
+ * matches a stretch of about its length that keeps most of its words and
+ * whose surroundings agree with its context, or nothing.
+ *
+ * Which copy of the words was edited can't be told from the text alone: the
+ * server follows each comment through its Doc's edits (comment-carry.ts)
+ * and keeps its context current, so the best match is the right one.
  *
  * `within`, offsets into `text`, keeps the passage to one part of it, such
  * as its block; its context is still read from the text around it.
+ * `strict` takes the words only where their surroundings agree too.
  */
 export function findPassage(
   text: string,
   selector: PassageSelector,
-  within?: { start: number; end: number }
+  within?: { start: number; end: number },
+  { strict = false }: { strict?: boolean } = {}
 ): PassageMatch | null {
   const quote = normalizePassageText(selector.quote)
   if (!quote) return null
@@ -182,7 +195,7 @@ export function findPassage(
         end: collapsedOffset(haystack.from, within.end),
       }
     : { start: 0, end: haystack.text.length }
-  let at = bestOccurrence(haystack.text, quote, prefix, suffix, window)
+  let at = bestOccurrence(haystack.text, quote, prefix, suffix, window, strict)
   // A rewrite often only changes capitals, as when sentences are joined.
   if (at < 0)
     at = bestOccurrence(
@@ -190,7 +203,8 @@ export function findPassage(
       lowerInPlace(quote),
       lowerInPlace(prefix),
       lowerInPlace(suffix),
-      window
+      window,
+      strict
     )
   if (at >= 0) {
     return {
@@ -199,12 +213,18 @@ export function findPassage(
       match: "exact",
     }
   }
+  const lead = /^[^\p{L}\p{N}]*/u.exec(quote)![0]
+  const tail = /[^\p{L}\p{N}]*$/u.exec(quote)![0]
   for (const fuzzy of findReworded(
     haystack.text.slice(window.start, window.end),
     quote
   )) {
-    const start = window.start + fuzzy.start
-    const end = window.start + fuzzy.end
+    let start = window.start + fuzzy.start
+    let end = window.start + fuzzy.end
+    // The stretch runs word to word; marks the quote begins or ends with,
+    // such as its closing period, are its own when they are there too.
+    if (haystack.text.slice(start - lead.length, start) === lead) start -= lead.length
+    if (haystack.text.slice(end, end + tail.length) === tail) end += tail.length
     if (!agrees(readContext(haystack.text, start, end, prefix, suffix), prefix, suffix))
       continue
     return {
@@ -256,7 +276,8 @@ function findReworded(
   quote: string
 ): Array<{ start: number; end: number }> {
   const wanted = words(quote)
-  if (wanted.length < FUZZY_MIN_WORDS) return []
+  if (wanted.length < FUZZY_MIN_WORDS || wanted.length > FUZZY_MAX_WORDS)
+    return []
   const need = new Map<string, number>()
   for (const word of wanted) need.set(word.value, (need.get(word.value) ?? 0) + 1)
   const all = words(text)
@@ -274,15 +295,19 @@ function findReworded(
     have.set(value, count)
     if (count < (need.get(value) ?? 0)) shared--
   }
+  // The closest few, most shared first; among equals, the earliest.
   const windows: Array<{ at: number; shared: number }> = []
   for (let index = 0; index < all.length; index++) {
     add(all[index]!.value)
     if (index >= size) remove(all[index - size]!.value)
-    if (index >= size - 1 && shared / size >= FUZZY_MIN_SHARE)
-      windows.push({ at: index - size + 1, shared })
+    if (index < size - 1 || shared / size < FUZZY_MIN_SHARE) continue
+    if (windows.length === FUZZY_CANDIDATES && shared <= windows.at(-1)!.shared)
+      continue
+    let place = windows.length
+    while (place > 0 && windows[place - 1]!.shared < shared) place--
+    windows.splice(place, 0, { at: index - size + 1, shared })
+    if (windows.length > FUZZY_CANDIDATES) windows.pop()
   }
-  // Most shared first; among equals, the earliest.
-  windows.sort((a, b) => b.shared - a.shared || a.at - b.at)
   return windows.map(({ at }) => {
     // Leave out words at either end that aren't the quote's.
     let first = at

@@ -16,9 +16,12 @@ export interface PassageText {
   starts: number[]
 }
 
-/** What the page adds around the content: controls, captions, the byline. */
+/**
+ * What the page adds around the content: controls, captions, the byline,
+ * and the name a rich Doc shows when it has no title of its own.
+ */
 const SKIP =
-  "button, svg, style, script, [aria-hidden='true'], [data-doc-byline], .worktable-code-header, .worktable-caption"
+  "button, svg, style, script, [aria-hidden='true'], [data-doc-byline], .worktable-code-header, .worktable-caption, .worktable-title-stand-in"
 
 const BLOCKS = new Set([
   "ARTICLE",

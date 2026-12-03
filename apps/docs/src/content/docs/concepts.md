@@ -103,8 +103,9 @@ See [Records](/guides/records/), the
 agent, or leave it as a note.
 
 Select text in a Doc to comment on it. In an HTML Doc, click the part you mean.
-People and agents reply and resolve comments. If the text changes, the comment
-moves to **Text Changed** and still opens the version it was written on.
+People and agents reply and resolve comments. A comment follows its text through
+edits. If the text is deleted, the comment moves to **Text Changed** and still
+opens the version it was written on.
 
 See [Annotations](/guides/annotations/) and
 [Agent Replies](#agent-replies).

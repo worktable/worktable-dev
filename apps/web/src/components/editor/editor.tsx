@@ -38,7 +38,7 @@ import { ySyncPluginKey } from "y-prosemirror"
 import { TextSelection } from "@tiptap/pm/state"
 import type { Awareness } from "y-protocols/awareness"
 import type { Annotation } from "@worktable/types"
-import { findPassageBlock } from "@worktable/types"
+import { annotationTextRemoved, findPassageBlock } from "@worktable/types"
 import { MessageSquarePlus } from "lucide-react"
 import {
   useCallback,
@@ -1200,6 +1200,8 @@ function AnnotationBadges({
       liveBlockIds: ReadonlySet<string>
     ) => {
       const target = annotation.target
+      // An edit removed its words: it is about no text now.
+      if (annotationTextRemoved(target)) return undefined
       if (
         "blockId" in target &&
         target.blockId &&

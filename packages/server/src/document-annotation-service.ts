@@ -632,6 +632,43 @@ export async function setDocumentAnnotationsMetadataV2(options: {
   })
 }
 
+/**
+ * Moves comments on one document to where an edit put their text, reading
+ * and writing its comments once. Nothing else about them changes, not even
+ * when they were last updated: the comments themselves weren't touched.
+ * Returns the comments it moved; one gone since is left out.
+ */
+export async function retargetDocumentAnnotationsV2(options: {
+  spaceId: string
+  path: string
+  targets: ReadonlyMap<string, AnnotationTarget>
+}): Promise<Annotation[]> {
+  await requireV2AnnotationWrites()
+  return useDurableDocument(options.spaceId, options.path, async (document) => {
+    const owner = await ownerForDocument(options.spaceId, document)
+    const changed: DocumentAnnotationV2[] = []
+    owner.annotations = owner.annotations.map((annotation) => {
+      const wanted = options.targets.get(annotation.id)
+      if (!wanted) return annotation
+      const target = translateLegacyDocumentAnnotationTarget(wanted, {
+        documentId: owner.document.documentId,
+        logicalPath: owner.document.path,
+      })
+      if (!target) return annotation
+      const next: DocumentAnnotationV2 = { ...annotation, target }
+      changed.push(next)
+      return next
+    })
+    if (changed.length === 0) return []
+    await writeOwner(options.spaceId, owner)
+    return changed.flatMap((annotation) => {
+      noteChanged(options.spaceId, owner, annotation)
+      const projected = legacyAnnotation(owner, annotation)
+      return projected ? [projected] : []
+    })
+  })
+}
+
 export async function replyDocumentAnnotation(options: {
   spaceId: string
   annotationId: string

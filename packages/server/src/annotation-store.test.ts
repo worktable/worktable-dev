@@ -15,6 +15,7 @@ import {
   replyAnnotation,
   resolveAnnotation,
 } from "./annotation-store.ts";
+import { commentsCarried } from "./comment-carry.ts";
 
 let dir: string;
 
@@ -155,7 +156,7 @@ describe("annotation store", () => {
     expect((context.block as { id: string }).id).toBe("second");
   });
 
-  it("lets go of a comment whose sentence changed instead of moving it to a copy, even one named by its words alone", async () => {
+  it("keeps a comment named by its words alone on its own copy when that copy changes", async () => {
     await writeDoc("space", "notes", "# Notes\n\nWe charge per month.\n\nSupport: we charge per month.\n");
     const created = await createAnnotation("space", {
       target: { type: "doc", docPath: "notes", quote: "charge per month" },
@@ -165,9 +166,11 @@ describe("annotation store", () => {
     expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({ targetExists: true, startLine: 3 });
 
     await writeDoc("space", "notes", "# Notes\n\nWe charge per year.\n\nSupport: we charge per month.\n");
+    await commentsCarried("space");
     expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({
-      targetExists: false,
-      selectorMatch: "stale",
+      targetExists: true,
+      startLine: 3,
+      excerpt: "We charge per year.",
     });
   });
 

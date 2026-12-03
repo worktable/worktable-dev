@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import {
   AnnotationFileSchema,
+  AnnotationOriginalPassageSchema,
   CanonicalIdSchema,
   compareDocumentStorageText,
   DocumentAnnotationFileV2Schema,
@@ -21,6 +22,7 @@ import {
   DocumentPortableStateManifestV2Schema,
   DocumentPortableStatePointerV2Schema,
   HtmlElementSchema,
+  type AnnotationOriginalPassage,
   type AnnotationTarget,
   type DocumentAnnotationFileV2,
   type DocumentAnnotationTargetV2,
@@ -215,7 +217,10 @@ export function translateLegacyDocumentAnnotationTarget(
       selector: {
         type: LEGACY_DOCUMENT_SELECTOR_TYPES.passage,
         version: 1,
-        data: optionalStrings(target, ["quote", "prefix", "suffix"]),
+        data: {
+          ...optionalStrings(target, ["quote", "prefix", "suffix"]),
+          ...originalOf(target),
+        },
       },
     })
   }
@@ -250,6 +255,7 @@ export function translateLegacyDocumentAnnotationTarget(
             "suffix",
             "blockTextHash",
           ]),
+          ...originalOf(target),
         },
       },
     })
@@ -270,6 +276,7 @@ export function translateLegacyDocumentAnnotationTarget(
             "prefix",
             "suffix",
           ]),
+          ...originalOf(target),
         },
       },
     })
@@ -277,8 +284,26 @@ export function translateLegacyDocumentAnnotationTarget(
   return null
 }
 
+/**
+ * The words a comment was first made on, when edits have moved it since,
+ * and whether an edit removed its words.
+ */
+function originalOf(target: AnnotationTarget): {
+  original?: AnnotationOriginalPassage
+  removed?: true
+} {
+  return {
+    ...("original" in target && target.original
+      ? { original: target.original }
+      : {}),
+    ...("removed" in target && target.removed ? { removed: true as const } : {}),
+  }
+}
+
 const BlockSelectorDataSchema = z
   .object({
+    original: AnnotationOriginalPassageSchema.optional().catch(undefined),
+    removed: z.boolean().optional().catch(undefined),
     blockId: z.string().min(1),
     blockType: z.string().optional(),
     quote: z.string().optional(),
@@ -290,6 +315,8 @@ const BlockSelectorDataSchema = z
 
 const PassageSelectorDataSchema = z
   .object({
+    original: AnnotationOriginalPassageSchema.optional().catch(undefined),
+    removed: z.boolean().optional().catch(undefined),
     quote: z.string().min(1),
     prefix: z.string().optional(),
     suffix: z.string().optional(),
@@ -305,6 +332,8 @@ const HtmlElementSelectorDataSchema = z
 
 const RangeSelectorDataSchema = z
   .object({
+    original: AnnotationOriginalPassageSchema.optional().catch(undefined),
+    removed: z.boolean().optional().catch(undefined),
     blockId: z.string().min(1),
     start: z.number().int().nonnegative().optional(),
     end: z.number().int().nonnegative().optional(),
@@ -357,8 +386,16 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
   ) {
     const data = BlockSelectorDataSchema.safeParse(target.selector.data)
     if (data.success) {
-      const { blockId, blockType, quote, prefix, suffix, blockTextHash } =
-        data.data
+      const {
+        blockId,
+        blockType,
+        quote,
+        prefix,
+        suffix,
+        blockTextHash,
+        original,
+        removed,
+      } = data.data
       return {
         kind: "resolved",
         target: {
@@ -370,6 +407,8 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
           ...(prefix !== undefined ? { prefix } : {}),
           ...(suffix !== undefined ? { suffix } : {}),
           ...(blockTextHash !== undefined ? { blockTextHash } : {}),
+          ...(original ? { original } : {}),
+          ...(removed ? { removed } : {}),
         },
       }
     }
@@ -380,7 +419,8 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
   ) {
     const data = RangeSelectorDataSchema.safeParse(target.selector.data)
     if (data.success) {
-      const { blockId, start, end, quote, prefix, suffix } = data.data
+      const { blockId, start, end, quote, prefix, suffix, original, removed } =
+        data.data
       return {
         kind: "resolved",
         target: {
@@ -392,6 +432,8 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
           ...(quote !== undefined ? { quote } : {}),
           ...(prefix !== undefined ? { prefix } : {}),
           ...(suffix !== undefined ? { suffix } : {}),
+          ...(original ? { original } : {}),
+          ...(removed ? { removed } : {}),
         },
       }
     }
@@ -402,7 +444,7 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
   ) {
     const data = PassageSelectorDataSchema.safeParse(target.selector.data)
     if (data.success) {
-      const { quote, prefix, suffix } = data.data
+      const { quote, prefix, suffix, original, removed } = data.data
       return {
         kind: "resolved",
         target: {
@@ -411,6 +453,8 @@ export function translateDocumentAnnotationTargetV2ToLegacy(
           quote,
           ...(prefix !== undefined ? { prefix } : {}),
           ...(suffix !== undefined ? { suffix } : {}),
+          ...(original ? { original } : {}),
+          ...(removed ? { removed } : {}),
         },
       }
     }

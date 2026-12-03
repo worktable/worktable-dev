@@ -37,6 +37,17 @@ export const HtmlElementSchema: z.ZodType<HtmlElement> = z.object({
   pin: z.number().min(0).max(1).optional(),
 });
 
+/**
+ * The words a comment was made on, with the text either side, once edits
+ * have moved it to other words: what was commented on, as against what is
+ * there now.
+ */
+export const AnnotationOriginalPassageSchema = z.object({
+  quote: z.string().min(1),
+  prefix: z.string().optional(),
+  suffix: z.string().optional(),
+});
+
 export const AnnotationTargetSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("doc"),
@@ -47,6 +58,9 @@ export const AnnotationTargetSchema = z.discriminatedUnion("type", [
     quote: z.string().min(1).optional(),
     prefix: z.string().optional(),
     suffix: z.string().optional(),
+    original: AnnotationOriginalPassageSchema.optional(),
+    /** An edit removed its words: it is about no text now, wherever they reappear. */
+    removed: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("block"),
@@ -57,6 +71,9 @@ export const AnnotationTargetSchema = z.discriminatedUnion("type", [
     prefix: z.string().optional(),
     suffix: z.string().optional(),
     blockTextHash: z.string().optional(),
+    original: AnnotationOriginalPassageSchema.optional(),
+    /** An edit removed its words: it is about no text now, wherever they reappear. */
+    removed: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("text"),
@@ -67,6 +84,9 @@ export const AnnotationTargetSchema = z.discriminatedUnion("type", [
     quote: z.string().optional(),
     prefix: z.string().optional(),
     suffix: z.string().optional(),
+    original: AnnotationOriginalPassageSchema.optional(),
+    /** An edit removed its words: it is about no text now, wherever they reappear. */
+    removed: z.boolean().optional(),
   }),
   z.object({
     // An HTML doc (widget), by its id (slash-joined segments, like the
@@ -207,6 +227,12 @@ export type AnnotationCategory = z.infer<typeof AnnotationCategorySchema>;
 export type AnnotationStatus = z.infer<typeof AnnotationStatusSchema>;
 export type AnnotationAuthor = z.infer<typeof AnnotationAuthorSchema>;
 export type AnnotationTarget = z.infer<typeof AnnotationTargetSchema>;
+export type AnnotationOriginalPassage = z.infer<typeof AnnotationOriginalPassageSchema>;
+
+/** Whether an edit removed the words a comment is about. */
+export function annotationTextRemoved(target: AnnotationTarget): boolean {
+  return "removed" in target && target.removed === true;
+}
 export type AnnotationMessage = z.infer<typeof AnnotationMessageSchema>;
 export type AnnotationRecipient = z.infer<typeof AnnotationRecipientSchema>;
 export type AnnotationRequest = z.infer<typeof AnnotationRequestSchema>;

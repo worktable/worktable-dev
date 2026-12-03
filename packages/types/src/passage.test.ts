@@ -36,27 +36,25 @@ describe("findPassage", () => {
     expect(findPassage("We will decide the rollout later.", selector)).toBeNull()
   })
 
-  it("never takes the same words elsewhere for a passage that was changed or removed", () => {
+  it("takes a copy of the words only where their surroundings agree, when strict", () => {
     const text =
       "Pricing\nWe charge per month. Billing is monthly.\nSupport\nWe charge per month. Refunds within 30 days."
     const second = text.lastIndexOf("We charge per month")
     const selector = passageSelector(text, second, second + "We charge per month".length)
-    expect(findPassage(text, selector)?.start).toBe(second)
-    // Reworded, it is still the one between the same text.
-    const edited = text.replace("per month. Refunds", "per year. Refunds")
-    expect(findPassage(edited, selector)).toMatchObject({ start: second, match: "fuzzy" })
+    expect(findPassage(text, selector, undefined, { strict: true })?.start).toBe(second)
     const removed = text.replace("We charge per month. Refunds", "Refunds")
-    expect(findPassage(removed, selector)).toBeNull()
-
+    expect(findPassage(removed, selector, undefined, { strict: true })).toBeNull()
     // Nor a copy that happens to end the same way.
     const dates = "Plan\nThe launch date moves to May.\nAlso: the launch date moves to May."
     const date = passageSelector(dates, dates.indexOf("launch"), dates.indexOf(" to May"))
-    expect(findPassage(dates.replace("The launch date moves", "We ship"), date)).toBeNull()
-    // While the passage itself keeps it when only one side changes.
+    const rewritten = dates.replace("The launch date moves", "We ship")
+    expect(findPassage(rewritten, date, undefined, { strict: true })).toBeNull()
+    // While the passage itself agrees when only one side changes.
     const kept = dates.replace("Plan\n", "Plan, revised for Q3\n")
-    expect(findPassage(kept, date)?.start).toBe(kept.indexOf("launch"))
+    expect(findPassage(kept, date, undefined, { strict: true })?.start).toBe(kept.indexOf("launch"))
+  })
 
-    // Nor a reworded stretch that runs into the sentence beside it.
+  it("never takes a reworded stretch that runs into the sentence beside it", () => {
     const steps =
       "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."
     const first = passageSelector(steps, 0, steps.indexOf(" Step two"))
@@ -74,6 +72,16 @@ describe("findPassage", () => {
     const found = findPassage(reworded, selector)
     expect(found?.match).toBe("fuzzy")
     expect(found?.start).toBe(reworded.indexOf("the pilot", earlier.length))
+
+    // A selection that ends with its sentence's period still has it.
+    const opening = "The pilot starts with three design partners in March. Then we expand."
+    const sentence = passageSelector(opening, 0, opening.indexOf(" Then"))
+    const lightly = opening.replace("three", "four")
+    expect(findPassage(lightly, sentence)).toEqual({
+      start: 0,
+      end: lightly.indexOf(" Then"),
+      match: "fuzzy",
+    })
   })
 
   it("finds a passage within one part of the text, by the context around it", () => {

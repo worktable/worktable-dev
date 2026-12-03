@@ -17,7 +17,7 @@ import type {
   AnnotationStatus,
   AnnotationTarget,
 } from "@worktable/types";
-import { AnnotationFileSchema, WidgetIdSchema, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
+import { AnnotationFileSchema, WidgetIdSchema, annotationTextRemoved, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
 import { getSpacesBaseDir, readDoc } from "./store.ts";
 import { readWidget, readWidgetHtml } from "./widget-store.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
@@ -39,6 +39,7 @@ import {
   readLegacyCompatibleAnnotationV2,
   replyLegacyCompatibleAnnotationV2,
   resolveLegacyCompatibleAnnotationV2,
+  retargetDocumentAnnotationsV2,
   setDocumentAnnotationsMetadataV2,
   updateLegacyCompatibleAnnotationV2,
 } from "./document-annotation-service.ts"
@@ -461,6 +462,37 @@ export async function updateAnnotation(spaceId: string, annotationId: string, pa
  * Merge the same metadata into several comments on one Doc or HTML Doc,
  * reading and writing its comments once.
  */
+/**
+ * Moves comments on one Doc to where an edit put their text; see
+ * comment-carry.ts. Returns the comments it moved.
+ */
+export async function retargetDocComments(
+  spaceId: string,
+  docPath: string,
+  targets: ReadonlyMap<string, AnnotationTarget>
+): Promise<Annotation[]> {
+  assertSpaceAccess(spaceId, commentAccess());
+  if (await usesDocumentDataV2()) {
+    return retargetDocumentAnnotationsV2({ spaceId, path: docPath, targets });
+  }
+  return withAnnotationStoreLock(spaceId, async () => {
+    const key: AnnotationKey = { root: "docs", key: sanitizeDocPath(docPath) };
+    const file = await readAnnotationFile(spaceId, key);
+    const changed: Annotation[] = [];
+    file.annotations = file.annotations.map((annotation) => {
+      const target = targets.get(annotation.id);
+      if (!target) return annotation;
+      const next: Annotation = { ...annotation, target };
+      changed.push(next);
+      return next;
+    });
+    if (changed.length === 0) return [];
+    await writeAnnotationFile(spaceId, key, file);
+    for (const annotation of changed) noteLegacyComment(spaceId, annotation);
+    return changed;
+  });
+}
+
 export async function setDocumentCommentsMetadata(
   spaceId: string,
   target: AnnotationTarget,
@@ -724,7 +756,7 @@ function textFromTable(content: object): string {
     .join("\n");
 }
 
-function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unknown>; text: string }> = []): Array<{ block: Record<string, unknown>; text: string }> {
+export function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unknown>; text: string }> = []): Array<{ block: Record<string, unknown>; text: string }> {
   for (const block of blocks) {
     if (!block || typeof block !== "object") continue;
     const record = block as Record<string, unknown>;
@@ -777,6 +809,8 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
     return { targetExists: true, selectorMatch: "exact", excerpt };
   }
   if (!("docPath" in target)) return { targetExists: true, selectorMatch: "exact" };
+  // An edit removed its words: the same words elsewhere aren't it.
+  if (annotationTextRemoved(target)) return { targetExists: false, selectorMatch: "stale", docPath: target.docPath };
   const doc = await readDoc(spaceId, target.docPath);
   if (doc.error || doc.data === null) return { targetExists: false, selectorMatch: "missing", docPath: target.docPath };
   const quote = "quote" in target ? target.quote : undefined;

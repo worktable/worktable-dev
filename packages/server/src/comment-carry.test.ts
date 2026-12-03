@@ -483,4 +483,47 @@ describe("carrying comments, edge cases", () => {
       0
     )
   })
+  it("never moves a comment off a deleted block onto another, past the bound on comparisons", () => {
+    // Enough other commented blocks change first to use up the bound.
+    const others = Array.from({ length: 20 }, (_, n) => n)
+    const before = [
+      ...others.map((n) => paragraph(`x${n}`, `Note ${n} reads one way.`)),
+      paragraph("a", "Repeat"),
+      paragraph("b", "Repeat"),
+    ]
+    const after = [
+      ...others.map((n) => paragraph(`x${n}`, `Note ${n} reads another way.`)),
+      paragraph("b", "Repeat"),
+      paragraph("c", "Repeat"),
+    ]
+    const moves = carriedTargets(
+      [
+        ...others.map((n) =>
+          passage(`n${n}`, {
+            type: "block",
+            blockId: `x${n}`,
+            quote: "reads one way",
+          })
+        ),
+        passage("a", { type: "block", blockId: "a", quote: "Repeat" }),
+      ],
+      before,
+      after
+    )
+    expect(moves.get("a")).toMatchObject({ removed: true })
+  })
+
+  it("leaves a comment made after a change to the changes after it", () => {
+    const comment = {
+      ...passage("late", { type: "block", blockId: "b", quote: "Repeat" }),
+      createdAt: "2026-12-03T10:00:01.000Z",
+    } as Annotation
+    const moves = carriedTargets(
+      [comment],
+      [paragraph("a", "Repeat")],
+      [paragraph("a", "Repeat"), paragraph("b", "Repeat")],
+      "2026-12-03T10:00:00.000Z"
+    )
+    expect(moves.size).toBe(0)
+  })
 })

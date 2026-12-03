@@ -125,7 +125,12 @@ const sameWords = (a: string, b: string) =>
 export function carriedTargets(
   annotations: readonly Annotation[],
   before: unknown,
-  after: unknown
+  after: unknown,
+  /**
+   * When the change was made. A comment made since was made on its text,
+   * or later text: this change doesn't move it.
+   */
+  changedAt?: string
 ): Map<string, AnnotationTarget> {
   const moves = new Map<string, AnnotationTarget>()
   const was = readingOf(before)
@@ -200,8 +205,11 @@ export function carriedTargets(
         back = textEdit(blockText(now, here), blockText(was, there))
         blockEdits.set(key, back)
       }
+      // Past the bound it can't be told: rather removed than on another
+      // block's words.
       if (
-        back?.passage(carried.start - here.start, carried.end - here.start)
+        !back ||
+        back.passage(carried.start - here.start, carried.end - here.start)
           .state === "same"
       )
         return { state: "removed" }
@@ -254,6 +262,7 @@ export function carriedTargets(
 
   for (const annotation of annotations) {
     const target = annotation.target
+    if (changedAt !== undefined && annotation.createdAt > changedAt) continue
     if (
       annotation.status === "resolved" ||
       (target.type !== "doc" &&
@@ -328,7 +337,7 @@ export function carriedTargets(
 const queues = new Map<string, Promise<void>>()
 
 /** Changes of a Doc waiting their turn: later ones join the first. */
-const waiting = new Map<string, { after: unknown }>()
+const waiting = new Map<string, { after: unknown; at: string }>()
 
 /** Whole-Doc searches for reworded passages in one change. */
 const MAX_REWORDED_SEARCHES = 32
@@ -353,18 +362,20 @@ export function carryComments(
   after: unknown
 ): void {
   const key = `${spaceId}\u0000${docPath}`
+  const at = new Date().toISOString()
   const pending = waiting.get(key)
   if (pending) {
     pending.after = after
+    pending.at = at
     return
   }
-  const change = { after }
+  const change = { after, at }
   waiting.set(key, change)
   const previous = queues.get(spaceId) ?? Promise.resolve()
   const next = previous.then(() => {
     waiting.delete(key)
     return runWithoutTeamIdentity(() =>
-      carry(spaceId, docPath, before, change.after)
+      carry(spaceId, docPath, before, change.after, change.at)
     ).catch((error: unknown) => {
       console.warn(
         `[comments] could not carry comments through an edit of ${logDocument(spaceId, docPath)}:`,
@@ -395,7 +406,8 @@ async function carry(
   spaceId: string,
   docPath: string,
   before: unknown,
-  after: unknown
+  after: unknown,
+  changedAt: string
 ): Promise<void> {
   const open: Annotation[] = []
   for (let offset: number | undefined = 0; offset !== undefined;) {
@@ -411,7 +423,7 @@ async function carry(
     (annotation) => "quote" in annotation.target && annotation.target.quote
   )
   if (passages.length === 0 || passages.length > MAX_CARRIED) return
-  const moves = carriedTargets(passages, before, after)
+  const moves = carriedTargets(passages, before, after, changedAt)
   if (moves.size === 0) return
   for (const annotation of await retargetDocComments(spaceId, docPath, moves)) {
     // Without the comment: where it went is the Doc's text, which not

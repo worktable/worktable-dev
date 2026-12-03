@@ -33,12 +33,8 @@ import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
 import { AgentSpaces } from "./agent-spaces"
-import {
-  AutoReplyHelp,
-  AutoReplySetting,
-  pasteInto,
-  pastesPrompt,
-} from "./auto-reply"
+import { AutoReplyHelp, AutoReplySetting } from "./auto-reply"
+import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
 import { ExternalButton } from "./setup-parts"

@@ -15,14 +15,11 @@ import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
 import { removeCloudTask } from "@/lib/agent-connections-api"
 import { agentReplyLine } from "@/lib/help/agent-reply-line"
+import { pastesPrompt } from "./auto-reply-paste"
 
 /** What a person pastes into their agent to turn auto-reply on. */
 export const AUTO_REPLY_PROMPT =
   "Watch Worktable for comments and messages sent to you, and reply to each one there, following the Worktable skill."
-
-/** Where ChatGPT's account app can watch Worktable, as OpenAI offers events. */
-export const WORK_CHAT_HINT =
-  "Paste it into a Work chat on chatgpt.com, or in the desktop app with Work and Cloud selected."
 
 const DOT_LABEL = {
   on: "Auto-reply on",
@@ -173,13 +170,6 @@ export function CopyLine({
   )
 }
 
-/** Where to paste the prompt shown in full; ChatGPT watches only from a Work chat. */
-export function pasteInto(connection: AgentConnection): string {
-  const platform = agentConnectionPlatform(connection)
-  if (platform === "chatgpt") return WORK_CHAT_HINT
-  return `Paste it into ${AGENT_PLATFORMS[platform].name}’s chat.`
-}
-
 /** Where to paste the prompt; ChatGPT watches only from a Work chat. */
 function pasteLine(connection: AgentConnection): string {
   const platform = agentConnectionPlatform(connection)
@@ -240,24 +230,6 @@ function TaskActions({
         </Button>
       )}
     </>
-  )
-}
-
-/**
- * Whether its prompt is shown to paste: auto-reply is off, the app turns it
- * on from a chat or session, and the one who runs the agent is looking.
- */
-export function pastesPrompt(
-  connection: AgentConnection,
-  elsewhere = false
-): boolean {
-  const autoReply = connection.autoReply
-  return Boolean(
-    autoReply &&
-    !elsewhere &&
-    connection.canManage !== false &&
-    autoReply.state === "off" &&
-    (autoReply.kind === "chat" || autoReply.kind === "session")
   )
 }
 

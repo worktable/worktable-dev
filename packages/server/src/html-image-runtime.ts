@@ -103,7 +103,7 @@ function showImages(images,index){
   const icon=function(d){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+d+'"/></svg>'};
   root.innerHTML='<style>${VIEWER_CSS}</style><div class="viewer" role="dialog" aria-modal="true" tabindex="-1"><header><h2></h2><span class="nav"><button type="button" class="previous" aria-label="Previous image" title="Previous image">'+icon('m15 18-6-6 6-6')+'</button><button type="button" class="next" aria-label="Next image" title="Next image">'+icon('m9 18 6-6-6-6')+'</button><span class="count" aria-live="polite"></span></span><button type="button" class="close" aria-label="Close" title="Close">'+icon('M18 6 6 18M6 6l12 12')+'</button></header><div class="stage"><img></div></div>';
   const part=function(selector){return root.querySelector(selector)};
-  const dialog=part('.viewer'),title=part('h2'),count=part('.count'),previous=part('.previous'),next=part('.next'),stage=part('.stage'),picture=part('img');
+  const dialog=part('.viewer'),title=part('h2'),count=part('.count'),previous=part('.previous'),next=part('.next'),shut=part('.close'),stage=part('.stage'),picture=part('img');
   part('.nav').hidden=images.length<2;
   const page=document.documentElement,overflow=page.style.overflow;
   function larger(){return picture.naturalWidth>picture.clientWidth+1||picture.naturalHeight>picture.clientHeight+1}
@@ -138,11 +138,18 @@ function showImages(images,index){
   });
   previous.addEventListener('click',function(){if(index>0)show(index-1)});
   next.addEventListener('click',function(){if(index<images.length-1)show(index+1)});
-  part('.close').addEventListener('click',close);
+  shut.addEventListener('click',close);
   viewerKeys=function(event){
     event.stopImmediatePropagation();
     if(event.metaKey||event.ctrlKey||event.altKey)return;
-    if(event.key==='Escape')close();
+    // Tab goes round the viewer's buttons: past the last one, focus would
+    // leave the page's frame, out of the viewer's reach.
+    if(event.key==='Tab'){
+      const controls=(images.length>1?[previous,next,shut]:[shut]).filter(function(control){return !control.disabled});
+      const at=controls.indexOf(root.activeElement);
+      controls[event.shiftKey?(at<=0?controls.length-1:at-1):(at+1)%controls.length].focus();
+    }
+    else if(event.key==='Escape')close();
     else if(event.key==='ArrowLeft'&&index>0)show(index-1);
     else if(event.key==='ArrowRight'&&index<images.length-1)show(index+1);
     else return;

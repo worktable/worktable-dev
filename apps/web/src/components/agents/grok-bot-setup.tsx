@@ -31,6 +31,7 @@ import { fetchJSON } from "@/lib/http"
 import { GROK_BOT_STATUS_LABELS } from "@/lib/grok-bot-status"
 import type { ConnectionInfo } from "@/lib/system-api"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { StepSkeleton } from "./setup-parts"
 import { SetupStep } from "./setup-step"
 
 const WorktableLinkSetup = lazy(() =>
@@ -127,12 +128,7 @@ export function GrokBotSetupPanel({
     )
       setStep(null)
   }
-  if (inventory.isPending)
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Checking connections…
-      </p>
-    )
+  if (inventory.isPending) return <StepSkeleton label="Checking connections" />
   if (inventory.isError)
     return (
       <Callout variant="danger">
@@ -213,14 +209,7 @@ export function GrokBotSetupPanel({
                 {linkSetup ? (
                   <>
                     <Suspense
-                      fallback={
-                        <p
-                          role="status"
-                          className="text-sm text-muted-foreground"
-                        >
-                          Loading Worktable Link…
-                        </p>
-                      }
+                      fallback={<StepSkeleton label="Loading Worktable Link" />}
                     >
                       <WorktableLinkSetup active={open} />
                     </Suspense>

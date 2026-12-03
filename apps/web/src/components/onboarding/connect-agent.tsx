@@ -26,7 +26,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query"
-import { ChevronRight, Loader2, Plug } from "lucide-react"
+import { ChevronRight, Plug } from "lucide-react"
 import {
   AGENT_PLATFORMS,
   agentConnectionOnCodexHost,
@@ -62,10 +62,12 @@ import {
 } from "@/components/agents/chat-app-ways"
 import { GrokBotSetupPanel } from "@/components/agents/grok-bot-setup"
 import {
+  AppPickerSkeleton,
   CommandBlock,
   ConnectedMark,
   ExternalButton,
   StatusLine,
+  StepSkeleton,
 } from "@/components/agents/setup-parts"
 import {
   agentConnectionPlatform,
@@ -1404,12 +1406,7 @@ export function AppPicker({
     queryFn: getConnection,
     staleTime: 30_000,
   })
-  if (!connection.data)
-    return (
-      <div className="flex justify-center py-4">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    )
+  if (!connection.data) return <AppPickerSkeleton />
   const every = appsFor(placeOf(connection.data, thisPage()))
   const apps = every.filter((app) => app.group !== "other")
   const other = every.find((app) => app.group === "other")
@@ -1567,11 +1564,7 @@ export function AgentConnectOptions({
     setBaseline(new Set(loaded.map((item) => item.id)))
 
   if (connection.isPending || (cloud && connections.isPending)) {
-    return (
-      <div className="flex justify-center py-4">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    )
+    return <StepSkeleton label="Loading" />
   }
   if (connection.isError || (cloud && connections.isError)) {
     return (

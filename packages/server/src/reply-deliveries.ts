@@ -95,6 +95,26 @@ export interface ClaimedReply {
   createdAt: string
 }
 
+/** A reply with what a runtime needs to run a turn for it. */
+export type ClaimedReplyWithContext = ClaimedReply & {
+  /** Who connected the agent, and the reply's author when an agent. */
+  connectedBy: unknown
+} & (
+    | {
+        /** The agent's identity that wrote the answered message. */
+        identityId: string
+        thread: unknown
+        message: unknown
+      }
+    | {
+        comment: {
+          annotationId: string
+          body: string
+          from: { id: string; kind: "human" | "agent"; name: string; connectedBy?: unknown }
+        }
+      }
+  )
+
 export function isReplyLease(leaseId: string): boolean {
   return leaseId.startsWith(LEASE_PREFIX)
 }

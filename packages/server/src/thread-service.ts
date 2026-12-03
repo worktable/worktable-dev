@@ -111,7 +111,12 @@ import {
   listAgentConnections,
   signInPresentations,
 } from "./agent-connection-store.ts"
-import { claimReply, type ClaimedReply } from "./reply-deliveries.ts"
+import {
+  claimReply,
+  reportReply,
+  type ClaimedReply,
+  type ClaimedReplyWithContext,
+} from "./reply-deliveries.ts"
 import {
   inboxSignalRevision,
   signalInbox,
@@ -1881,8 +1886,79 @@ export interface ClaimedCommentDelivery
 
 type ClaimedThreadMessage = Exclude<
   Awaited<ReturnType<typeof claimNextDelivery>>,
-  ClaimedCommentDelivery | ClaimedReply | null
+  ClaimedCommentDelivery | ClaimedReplyWithContext | null
 >
+
+/**
+ * A reply as a runtime needs it to run a turn: for a thread, the thread and
+ * the reply as a thread message's delivery has them; for a comment, the reply
+ * and who wrote it. Both say who connected the agents, for the owner rule.
+ * Null when the reply is no longer there.
+ */
+async function replyWithContext(
+  reply: ClaimedReply,
+  participantId: string
+): Promise<ClaimedReplyWithContext | null> {
+  try {
+    if (reply.on === "thread") {
+      const thread = await readThread(reply.location!, reply.threadId!)
+      const message = thread.messages.find(
+        (candidate) => candidate.id === reply.messageId
+      )
+      const answered = thread.messages.find(
+        (candidate) => candidate.id === reply.answers
+      )
+      if (!message || !answered) return null
+      const author = thread.members.find(
+        (candidate) => candidate.id === message.authorMemberId
+      )
+      const connectedBy = await deliveryConnectedBy(
+        participantId,
+        author?.kind === "agent" ? author.id : null
+      )
+      return {
+        ...reply,
+        threadId: thread.id,
+        // The agent's identity that wrote the answered message.
+        identityId: answered.authorIdentityId,
+        thread,
+        message,
+        connectedBy,
+      }
+    }
+    const annotation = await readAnnotation(reply.spaceId!, reply.annotationId!)
+    const message = annotation.thread.find(
+      (candidate) => candidate.id === reply.messageId
+    )
+    if (!message) return null
+    const from = await commentWriterParticipant(message)
+    if (!from) return null
+    const connectedBy = await deliveryConnectedBy(
+      participantId,
+      from.kind === "agent" ? from.id : null
+    )
+    return {
+      ...reply,
+      comment: {
+        annotationId: annotation.id,
+        body: message.body,
+        from: {
+          ...from,
+          ...(from.kind === "agent" ? { connectedBy: connectedBy.author } : {}),
+        },
+      },
+      connectedBy,
+    }
+  } catch (error) {
+    if (
+      commentMissing(error) ||
+      (error instanceof ThreadError &&
+        (error.code === "THREAD_NOT_FOUND" || error.code === "THREAD_SPACE_MISMATCH"))
+    )
+      return null
+    throw error
+  }
+}
 
 /** A thread message for this identity, never a comment. */
 export async function claimNextThreadDelivery(
@@ -1904,7 +1980,7 @@ export async function claimNextDelivery(
   supportedThreadLocationVersion?: 2,
   options: { comments?: boolean; replies?: boolean } = {}
 ): Promise<
-  | ClaimedReply
+  | ClaimedReplyWithContext
   | ClaimedCommentDelivery
   | (ClaimedDelivery & {
       thread: ThreadReadResult["thread"]
@@ -2071,7 +2147,18 @@ export async function claimNextDelivery(
           canAccessSpace(source.spaceId, "read")
         )
       })
-      if (reply) return reply
+      if (reply) {
+        const full = await replyWithContext(reply, participant.id)
+        if (full) return full
+        // Gone since it was listed: let it go, and look again.
+        reportReply(participant.id, {
+          messageId: reply.messageId,
+          leaseId: reply.leaseId,
+          status: "failed",
+          retryable: false,
+        })
+        continue
+      }
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) return null

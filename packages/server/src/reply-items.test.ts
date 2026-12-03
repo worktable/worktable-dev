@@ -246,7 +246,18 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // Without asking for replies, a runtime is handed nothing.
     expect(await claimNextDelivery(atlas, 0, 2)).toBeNull()
     const claimed = await claimNextDelivery(atlas, 0, 2, { replies: true })
-    expect(claimed).toMatchObject({ kind: "reply", on: "thread", threadId: asked.threadId, answers: asked.messageId, excerpt: "Checked: it shows $49." })
+    // With what a runtime needs for its turn: the thread, the reply, and the
+    // identity that wrote what it answers.
+    expect(claimed).toMatchObject({
+      kind: "reply",
+      on: "thread",
+      threadId: asked.threadId,
+      answers: asked.messageId,
+      excerpt: "Checked: it shows $49.",
+      message: { body: "Checked: it shows $49." },
+      thread: { id: asked.threadId },
+      connectedBy: { onePerson: true },
+    })
     // Held: a second runtime of the same agent gets nothing meanwhile.
     expect(await claimNextDelivery(atlas, 0, 2, { replies: true })).toBeNull()
     const reply = claimed as { messageId: string; leaseId: string }

@@ -179,6 +179,14 @@ function withReactionsOn(annotation: Annotation, messageId: string | undefined, 
 }
 
 /**
+ * The newest reaction sent for each comment message, so only its answer is
+ * applied: the server saves reactions in the order they arrive, but their
+ * answers can come back in any order.
+ */
+const newestReaction = new Map<string, number>();
+let reactionCount = 0;
+
+/**
  * React to a comment or one of its replies, wherever the comment is shown.
  * The change shows at once and then as the server saved it; only that
  * message's reactions change, so a reply or resolution that arrived
@@ -200,8 +208,11 @@ export function useCommentReaction(spaceId: string) {
     }) =>
       reactToAnnotation(spaceId, input.annotationId, { emoji: input.emoji, remove: input.remove, ...(input.messageId ? { messageId: input.messageId } : {}) }),
     onMutate: async (input) => {
+      const sent = ++reactionCount;
+      newestReaction.set(`${input.annotationId}:${input.messageId ?? ""}`, sent);
       await queryClient.cancelQueries({ queryKey: ["annotations", spaceId] });
       patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) => withReactionsOn(annotation, input.messageId, input.optimistic));
+      return { sent };
     },
     // Only this reaction goes back: the viewer's emoji as it was before.
     onError: (_error, input) =>
@@ -212,9 +223,12 @@ export function useCommentReaction(spaceId: string) {
         const restored = before ? [...kept, before] : kept;
         return withReactionsOn(annotation, input.messageId, restored.length ? restored : undefined);
       }),
-    onSuccess: (result, input) =>
+    // A later reaction's answer holds this one's too.
+    onSuccess: (result, input, context) => {
+      if (newestReaction.get(`${input.annotationId}:${input.messageId ?? ""}`) !== context?.sent) return;
       patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) =>
         withReactionsOn(annotation, input.messageId, reactionsOn(result.annotation, input.messageId))
-      ),
+      );
+    },
   });
 }

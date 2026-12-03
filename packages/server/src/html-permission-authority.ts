@@ -9,7 +9,7 @@
 // uses wait for a person (html-page-access.ts).
 
 import type { WidgetFile } from "@worktable/types"
-import { applyAgentAsk, editActionsOf, sitesInHtml, type AgentAsk } from "./html-page-access.ts"
+import { applyAgentAsk, editActionsOf, MAX_SITES, sitesInHtml, type AgentAsk } from "./html-page-access.ts"
 import { DEFAULT_AGENT_PRINCIPAL } from "./mcp/helpers.ts"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
 import type { WidgetValidationIssue } from "./widget-authoring.ts"
@@ -85,9 +85,12 @@ export function authorizeHtmlPermissions(input: {
   if (person) {
     // A person's own choice settles any open request; sites the page names
     // are still asked, so they show up to be allowed.
-    const sites = html === undefined ? [] : sitesInHtml(html).filter((site) => !(permissions?.sites ?? []).includes(site))
+    const answered = existing?.access?.sites ?? {}
+    const sites = html === undefined
+      ? []
+      : sitesInHtml(html).filter((site) => !(permissions?.sites ?? []).includes(site) && !answered[site])
     const kept = requested === undefined && !permissions?.network ? existing?.requests : undefined
-    const merged = [...new Set([...(kept?.sites ?? []), ...sites])].sort()
+    const merged = [...new Set([...(kept?.sites ?? []), ...sites])].slice(0, MAX_SITES).sort()
     return {
       permissions,
       requests: kept || merged.length > 0 ? { ...(kept ?? {}), ...(merged.length > 0 ? { sites: merged } : {}) } : undefined,

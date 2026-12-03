@@ -674,6 +674,9 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
   if (parsed.data.allowNetwork !== undefined && !isPersonWriter(identity)) {
     return c.json({ error: "Only a person can allow an HTML doc network access", code: "FORBIDDEN" }, 403);
   }
+  if (parsed.data.allowNetwork !== undefined && (parsed.data.name !== undefined || parsed.data.description !== undefined || parsed.data.metadata !== undefined)) {
+    return c.json({ error: "Answer a page's website access on its own, without other changes", code: "VALIDATION_ERROR" }, 400);
+  }
   if (parsed.data.allowNetwork === false) {
     // Deny the older "any website" request, or switch it off.
     const outcome = await withWidgetWriteLock(spaceId, widgetId, async () => {
@@ -704,6 +707,8 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
       // The person allowed the code they saw, not whatever an agent wrote since.
       const document = (await readWidgetDocument(spaceId, widgetId)).data;
       if (!document || (await htmlContentRevisionOf(spaceId, widgetId, document, { lockHeld: true })) !== parsed.data.revision) return { changed: true as const };
+      // Someone may have answered it already, here or in another tab.
+      if (!document.widget.requests?.network) return { changed: true as const };
       current = document.widget;
     }
     const result = await updateWidgetMetadata(spaceId, widgetId, {
@@ -757,7 +762,7 @@ async function handlePageAccess(
       try {
         next = answerPageAccess(current, input.access, { name: identity?.principal.displayName?.trim() || "Owner" });
       } catch (error) {
-        if (error instanceof PageAccessAnswerError) return { status: 400 as const, error: error.message };
+        if (error instanceof PageAccessAnswerError) return { status: 409 as const, error: error.message };
         throw error;
       }
     } else {
@@ -773,7 +778,7 @@ async function handlePageAccess(
     result.release?.();
     return result.data ? { status: 200 as const, data: result.data, changed: true } : { status: 400 as const, error: result.error ?? "Update failed" };
   });
-  if (!("data" in outcome) || !outcome.data) return c.json({ error: outcome.error, code: outcome.status === 404 ? "NOT_FOUND" : "VALIDATION_ERROR" }, outcome.status);
+  if (!("data" in outcome) || !outcome.data) return c.json({ error: outcome.error, code: outcome.status === 404 ? "NOT_FOUND" : outcome.status === 409 ? "ACCESS_CHANGED" : "VALIDATION_ERROR" }, outcome.status);
   if (outcome.changed) wsManager.broadcast(spaceId, { type: "widget_update", spaceId, widgetId, data: outcome.data });
   return c.json({ widget: outcome.data });
 }
@@ -920,12 +925,16 @@ async function handleGetVersionContent(c: Context, spaceId: string, widgetId: st
 
 /** A restored version's reading, with the edits and sites the page has now. */
 function restoredPermissions(version: WidgetFile["permissions"], now: WidgetFile["permissions"]): WidgetFile["permissions"] {
+  // A collection without its own entry follows "*", so each side is read
+  // the way the page uses it, and every collection either names gets an entry.
+  const effective = (permissions: WidgetFile["permissions"], id: string) => permissions.records[id] ?? permissions.records["*"];
   const records: WidgetFile["permissions"]["records"] = {};
   for (const id of new Set([...Object.keys(version.records), ...Object.keys(now.records)])) {
     const grant: WidgetFile["permissions"]["records"][string] = {};
-    if (version.records[id]?.read) grant.read = true;
-    for (const action of editActionsOf(now.records[id])) grant[action] = true;
-    if (Object.keys(grant).length > 0) records[id] = grant;
+    const read = effective(version, id)?.read;
+    if (read !== undefined || id === "*") grant.read = read === true;
+    for (const action of editActionsOf(effective(now, id))) grant[action] = true;
+    records[id] = grant;
   }
   return { ...version, records, network: now.network, ...(now.sites ? { sites: now.sites } : { sites: undefined }) };
 }

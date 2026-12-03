@@ -925,6 +925,13 @@ function WidgetDetailPage({
       await patchWidget(spaceId, widgetId, { access })
       await recheckPage()
     } catch (err) {
+      // The page may have asked for something else since; show what it asks now.
+      await recheckPage()
+      const reason = err instanceof HttpError && err.status === 409 ? (err.body as { error?: unknown } | null)?.error : null
+      if (typeof reason === "string" && reason) {
+        toast.error(reason)
+        return
+      }
       console.error("Failed to answer HTML doc access:", err)
       toast.error("Could not save that. Try again.")
     }

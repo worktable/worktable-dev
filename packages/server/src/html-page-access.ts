@@ -49,7 +49,7 @@ export function siteOf(address: string): string | null {
   return PageSiteSchema.safeParse(site).success ? site : null
 }
 
-const SCRIPT_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi
+const SCRIPT_RE = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi
 const ADDRESS_RE = /["'`]((?:https?|wss?):\/\/[^"'`\s<>\\]+)["'`]/gi
 const SITES_FOUND_MAX = 50
 
@@ -76,7 +76,7 @@ export function siteSources(sites: readonly string[]): string[] {
 }
 
 /** The most sites a page asks for at once, as its file allows. */
-const MAX_SITES = 50
+export const MAX_SITES = 50
 
 function decided(state: PageAccessDecision["state"] | undefined): boolean {
   return state === "denied" || state === "off"
@@ -154,7 +154,8 @@ export function applyAgentAsk(input: {
     for (const [collectionId, grant] of Object.entries(requested.records ?? {})) {
       const have = new Set(editActionsOf(current?.records?.[collectionId]))
       const keep: Permissions["records"][string] = {}
-      if (grant.read) keep.read = true
+      // An explicit "no" stays, so a "*" grant doesn't read it.
+      if (grant.read !== undefined) keep.read = grant.read
       const wanted = editActionsOf(grant)
       const waiting: PageEditAction[] = []
       for (const action of wanted) {
@@ -196,7 +197,7 @@ export function applyAgentAsk(input: {
   if (Object.keys(asked.records).length > 0 || asked.sites.length > 0) {
     if (by) pending.by = by
     // When the oldest ask still waiting opened, for whoever lists them.
-    if (!pending.at || !hadAsks(existing?.requests)) pending.at = new Date().toISOString()
+    if (!pending.at || !askSurvives(existing?.requests, pending)) pending.at = new Date().toISOString()
   }
 
   return {
@@ -289,6 +290,9 @@ export function answerPageAccess(
     const allowed = new Set(permissions.sites ?? [])
     const before = access.sites![site]
     if (!asked && !allowed.has(site) && !before) throw new PageAccessAnswerError(`This page doesn't use ${site}.`)
+    if (answer.allow && !allowed.has(site) && allowed.size >= MAX_SITES) {
+      throw new PageAccessAnswerError(`A page can use ${MAX_SITES} sites at most. Turn one off first.`)
+    }
     if (answer.allow) allowed.add(site)
     else allowed.delete(site)
     permissions.sites = [...allowed].sort()
@@ -333,6 +337,15 @@ export function noteTriedSite(
     sites: [...(widget.requests?.sites ?? []), site].sort(),
     ...(hadAsks(widget.requests) && widget.requests?.at ? {} : { at: new Date().toISOString() }),
   }
+}
+
+/** Whether an ask that was waiting before still waits. */
+function askSurvives(before: Requests | undefined, after: Requests): boolean {
+  if (before?.network && after.network) return true
+  if ((before?.sites ?? []).some((site) => (after.sites ?? []).includes(site))) return true
+  return Object.entries(before?.records ?? {}).some(([id, actions]) =>
+    actions.some((action) => (after.records?.[id] ?? []).includes(action))
+  )
 }
 
 function hadAsks(requests: WidgetFile["requests"] | undefined): boolean {

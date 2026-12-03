@@ -143,6 +143,9 @@ describe("who may grant an HTML Doc its permissions", () => {
     // A site the open page tried becomes a request, by its name only.
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { triedSite: "api.github.com" })).status).toBe(200);
     expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
+    // A person's own save doesn't ask again for a site someone turned off.
+    expect((await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- person -->`, expectedRevision: await sourceRevision() })).status).toBe(200);
+    expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
   }, 60_000);
 
   it("refuses an agent's page that would edit every collection", async () => {
@@ -176,6 +179,9 @@ describe("who may grant an HTML Doc its permissions", () => {
     const oldPage = async () => (await req("GET", "/api/spaces/meta/documents/page?path=old")).json.page;
     expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(200);
     expect((await oldPage()).pageAccess.asks.records).toEqual([expect.objectContaining({ collection: "tasks", actions: ["update"] })]);
+    // An Allow from a page that was already answered, as from a second tab, doesn't count.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: false })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(409);
   }, 30_000);
 
   it("counts people by how they signed in, not by a token's label", () => {

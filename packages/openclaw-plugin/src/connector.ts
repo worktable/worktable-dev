@@ -346,6 +346,8 @@ function replyTurn(
         responseTo: undefined,
         idempotencyKey: `openclaw:${delivery.messageId}:${delivery.identityId}:reply`,
       }),
+      // A retained answer recovered later still asks nothing back.
+      upgrade: (reply) => ({ ...turn.upgrade(reply), responseTo: undefined }),
     }
   }
   const { spaceId, path, comment } = delivery

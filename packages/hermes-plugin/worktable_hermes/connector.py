@@ -196,7 +196,12 @@ class Connector:
                     # resumes after the restart.
                     return
                 reply = self._store.retained(event)
-                quiet = False
+                # A reply turn Hermes resumed with nothing to say was kept empty.
+                quiet = (
+                    reply is not None
+                    and deliveries.is_reply(claimed)
+                    and not (reply.get("body") or "").strip()
+                )
                 if reply is None:
                     # The turn may have waited behind another in its thread.
                     # The rule it meets is the one saved now.

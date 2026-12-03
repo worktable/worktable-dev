@@ -276,6 +276,9 @@ async function react(ctx: ReactAction) {
     ...(ctx.toolContext ? { toolContext: ctx.toolContext } : {}),
   })
   if (messageId === undefined) throw new Error("Name the message to react to.")
+  // OpenClaw names an inbound message by its conversation and, on a retry,
+  // the attempt: Worktable's own id is the last one in it.
+  const worktableIds = String(messageId).match(/(?:msg|ann)_[A-Za-z0-9_-]+/g)
   const raw = [
     ctx.params.target,
     ctx.params.to,
@@ -285,7 +288,7 @@ async function react(ctx: ReactAction) {
   const target = raw ? normalizeTarget(raw) : undefined
   const comments = target ? resolveWorktableCommentsTarget(target) : null
   const thread = target ? resolveWorktableThreadTarget(target) : null
-  const id = String(messageId)
+  const id = worktableIds?.at(-1) ?? String(messageId)
   await withClient(account, async (client) => {
     if (comments) {
       const annotationId = comments.annotationIds.includes(id)

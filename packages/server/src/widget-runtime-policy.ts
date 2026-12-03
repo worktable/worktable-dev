@@ -1,7 +1,18 @@
 import type { WidgetFile } from "@worktable/types"
+import { siteSources } from "./html-page-access.ts"
 import { queryTargetCollections } from "./record-store.ts"
 
-export function buildWidgetCsp(network: boolean, fontOrigin?: string): string {
+/**
+ * The frame's policy. `network` is what the page may reach besides
+ * Worktable: any website (the older answer), the sites a person allowed, or
+ * nothing.
+ */
+export function buildWidgetCsp(network: boolean | readonly string[], fontOrigin?: string): string {
+  const reach = network === true
+    ? " ws: wss: https:"
+    : Array.isArray(network) && network.length > 0
+      ? ` ${siteSources(network).join(" ")}`
+      : ""
   return [
     // allow-modals lets a page open the print dialog for itself. allow-forms
     // lets a form reach the page's submit handler; form-action 'none' below
@@ -12,7 +23,7 @@ export function buildWidgetCsp(network: boolean, fontOrigin?: string): string {
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
     `font-src data:${fontOrigin ? ` ${new URL("/worktable-preview/fonts/", fontOrigin).href}` : ""}`,
-    network ? "connect-src 'self' ws: wss: https:" : "connect-src 'self'",
+    `connect-src 'self'${reach}`,
     "frame-ancestors 'self'",
     "base-uri 'none'",
     "form-action 'none'",

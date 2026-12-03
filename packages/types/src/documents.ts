@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ActivityActorSchema } from "./activity"
 import { DocumentSharingSummarySchema } from "./sharing"
-import { IsoTimestampSchema } from "./widgets"
+import { IsoTimestampSchema, PageAccessDecisionSchema, PageEditActionSchema } from "./widgets"
 
 export const DOCUMENT_ARCHIVE_REASON_MAX_LENGTH = 500
 
@@ -370,7 +370,47 @@ export const DocumentPageSchema = z.object({
   networkRequested: z.literal(true).optional(),
   /** The name of the agent that asked, when known. */
   networkRequestedBy: z.string().optional(),
+  /** An HTML Doc's edits to Records and the sites it uses: what waits, and what people answered. */
+  pageAccess: z.lazy(() => PageAccessSummarySchema).optional(),
 })
+
+/** One collection an HTML Doc edits, or one site it uses, and whether it may. */
+export const PageUseSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("records"),
+    collection: z.string(),
+    /** The collection's name, or its id when it has none. */
+    name: z.string(),
+    actions: z.array(PageEditActionSchema).min(1),
+    on: z.boolean(),
+    decision: PageAccessDecisionSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal("site"),
+    site: z.string(),
+    on: z.boolean(),
+    decision: PageAccessDecisionSchema.optional(),
+  }),
+  /** Any website: an older answer, kept for the code a person saw. */
+  z.object({ kind: z.literal("network"), on: z.literal(true) }),
+])
+export type PageUse = z.infer<typeof PageUseSchema>
+
+export const PageAccessSummarySchema = z.object({
+  /** What waits on a person, and who asked. */
+  asks: z
+    .object({
+      by: z.string().optional(),
+      /** When the oldest ask still waiting opened. */
+      at: z.string().optional(),
+      records: z.array(z.object({ collection: z.string(), name: z.string(), actions: z.array(PageEditActionSchema).min(1) })),
+      sites: z.array(z.string()),
+    })
+    .optional(),
+  /** What the page edits or reaches, on or off, for Edit Details. */
+  uses: z.array(PageUseSchema),
+})
+export type PageAccessSummary = z.infer<typeof PageAccessSummarySchema>
 
 export const DocumentPageResultSchema = z.discriminatedUnion("kind", [
   DocumentPageSchema,

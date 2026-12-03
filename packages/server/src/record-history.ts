@@ -47,6 +47,7 @@ import {
   type RecordValueChange,
 } from "@worktable/types"
 import { actorFromAttribution } from "./activity-log.ts"
+import { recordRevision } from "./record-revision.ts"
 import { atomicWriteText } from "./atomic-file.ts"
 import { logError } from "./debug-log.ts"
 import {
@@ -318,6 +319,10 @@ export async function noteRecordChange(
       ...(fields ? { fields } : {}),
       ...(metadata ? { metadata } : {}),
       ...(note.reason ? { reason: note.reason.slice(0, MAX_REASON_CHARS) } : {}),
+      // The state it found and the one it left, so a reader's revision can be
+      // followed through the changes to now.
+      ...(before ? { from: recordRevision(before) } : {}),
+      revision: recordRevision(after),
     })
     const text = line(change)
     if (Buffer.byteLength(text) > MAX_CHANGE_BYTES) return
@@ -379,31 +384,28 @@ export async function readRecordHistory(
 }
 
 /**
- * A short name for the state a Record is in, which an agent sends back with
- * an update to say what it read. Every write through Worktable gives the
- * Record a new updatedAt, and each kept change carries the updatedAt it
- * wrote, so the state read can be found again in the history.
- */
-export function recordRevision(record: Pick<RecordFile, "updatedAt">): string {
-  const at = Date.parse(record.updatedAt)
-  return Number.isFinite(at) ? `r${at.toString(36)}` : `r-${record.updatedAt}`
-}
-
-/**
  * The changes kept since the Record was in the state `revision` names, newest
- * first. Null when the history doesn't reach that state: it is older than the
- * history kept, or the Record changed some other way, such as on disk.
+ * first, when they lead without a gap from that state to `current`, the
+ * state stored now. Null when they don't: the history doesn't reach that
+ * state, or the Record changed some way that kept no change, such as on disk
+ * or at the storage limit, so what changed can't be said.
  */
 export async function changesSince(
   spaceId: string,
   collectionId: string,
   recordId: string,
-  revision: string
+  revision: string,
+  current: string
 ): Promise<RecordChange[] | null> {
   const since: RecordChange[] = []
+  let expect = current
   for (const change of await readRecordHistory(spaceId, collectionId, recordId)) {
-    if (recordRevision({ updatedAt: change.at }) === revision) return since
+    // Each change left the state the next one found, back to the one read.
+    if (change.revision !== expect) return null
     since.push(change)
+    if (change.from === revision) return since
+    if (!change.from) return null
+    expect = change.from
   }
   return null
 }

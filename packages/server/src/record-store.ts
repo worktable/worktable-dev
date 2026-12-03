@@ -11,7 +11,8 @@ import { CanonicalIdSchema, isReservedRecordFieldKey, normalizeRecordFieldType, 
 import { readDocAliases, resolveDocAliasIn } from "./doc-aliases.ts";
 import { compareFieldValues, compareForOrder, fieldValue, isMissing, recordMatchesSearch, RecordQueryShapeError, referencedCollections, runQueryV2 } from "./record-query.ts";
 import { notifyRecordChanged } from "./record-events.ts";
-import { changesSince, forgetRecordHistory, noteRecordChange, readRecordHistory, recordRevision } from "./record-history.ts";
+import { changesSince, forgetRecordHistory, noteRecordChange, readRecordHistory } from "./record-history.ts";
+import { recordRevision } from "./record-revision.ts";
 import { agentNamesByPrincipal } from "./agent-connection-store.ts";
 import { recordIndex, recordIndexEnabled } from "./record-index.ts";
 import { atomicWriteText, deduplicateSlug, ensureSpaceDirectories, getSpacesBaseDir, slugify, withStoreWriteLock } from "./store.ts";
@@ -857,6 +858,8 @@ export async function queryRecords(
     groupEachValue?: boolean;
     /** Limit the query to what a reader from outside the Space may see. */
     view?: RecordReadView;
+    /** Give each record its revision, taken before `select` narrows it. */
+    revisions?: boolean;
   } = {},
 ): Promise<RecordQueryResult> {
   assertSpaceAccess(spaceId, "read");
@@ -915,6 +918,7 @@ export async function queryRecords(
       {
         ...(aliases ? { resolveDocumentPath: (path: string) => resolveDocAliasIn(aliases, path) ?? path } : {}),
         groupEachValue: options.groupEachValue,
+        revisions: options.revisions,
       },
     );
     return withProjectionWarnings(result, [collectionId, ...referencedCollections(query, schema?.fields)]);
@@ -1328,9 +1332,10 @@ async function staleWrite(
   collectionId: string,
   recordId: string,
   revision: string,
+  current: string,
   keys: { data: string[]; metadata: string[] }
 ): Promise<string | null> {
-  const since = await changesSince(spaceId, collectionId, recordId, revision);
+  const since = await changesSince(spaceId, collectionId, recordId, revision, current);
   if (since === null) return RECORD_CHANGED_UNSEEN;
   const names = await agentNamesByPrincipal().catch(() => new Map<string, string>());
   const lines: string[] = [];
@@ -1392,8 +1397,9 @@ async function updateRecordInner(spaceId: string, collectionId: string, recordId
     // `ifRevision`: the record as the caller read it. A change since to a
     // field this update writes refuses it; a change to any other field
     // doesn't. Checked under the record's lock, against what is stored now.
-    if (patch.ifRevision !== undefined && recordRevision(existing) !== patch.ifRevision) {
-      const stale = await staleWrite(spaceId, collectionId, recordId, patch.ifRevision, {
+    const current = patch.ifRevision === undefined ? undefined : recordRevision(existing);
+    if (patch.ifRevision !== undefined && current !== patch.ifRevision) {
+      const stale = await staleWrite(spaceId, collectionId, recordId, patch.ifRevision, current!, {
         data: Object.keys(patch.data ?? {}),
         metadata: Object.keys(patch.metadata ?? {}),
       });

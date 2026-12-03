@@ -341,7 +341,7 @@ import {
   ProposeSkillInput,
 } from "./schemas.ts"
 import { orientItems, SPACE_ORIENT_HINT, type OrientItem } from "./space-orientation.ts"
-import { recordRevision } from "../record-history.ts"
+import { recordRevision } from "../record-revision.ts"
 
 import { ensureParticipant, resolveParticipant } from "../participant-store.ts"
 import { listSkills } from "../skill-notices.ts"
@@ -886,7 +886,7 @@ function recordWriteOutcome(
 }
 
 /** A Record with the revision an update of it sends back (preview surface). */
-function withRevision<T extends { updatedAt: string }>(record: T): T & { revision: string } {
+function withRevision<T extends Parameters<typeof recordRevision>[0]>(record: T): T & { revision: string } {
   return { ...record, revision: recordRevision(record) }
 }
 
@@ -2316,7 +2316,8 @@ async function _dispatchOperationInner(
         spaceId,
         collectionId,
         pageByDefault ? { ...args, limit: MCP_DEFAULT_RECORD_PAGE } : args,
-        { groupEachValue: true }
+        // Each record's revision is held on the preview surface.
+        { groupEachValue: true, revisions: context.surface === "preview" }
       )
       const warnings = [...(result.warnings ?? [])]
       if (pageByDefault && result.nextCursor) {
@@ -2330,12 +2331,7 @@ async function _dispatchOperationInner(
           `${diagnostics.length} record file(s) in this collection are unreadable and excluded from results. Files: ${diagnostics.map((d) => d.file).join(", ")}`
         )
       }
-      // Each Record's revision is held on the preview surface.
-      const shown =
-        context.surface === "preview" && Array.isArray(result.records)
-          ? { ...result, records: result.records.map(withRevision) }
-          : result
-      return warnings.length > 0 ? { ...shown, warnings } : shown
+      return warnings.length > 0 ? { ...result, warnings } : result
     }
     case "records.read": {
       const spaceId = args["spaceId"] as string

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -516,6 +516,12 @@ describe("the preview tools", () => {
     await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" } })).rejects.toThrow("pass its revision")
     // A revision this Record never had is refused too.
     await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: "r0" })).rejects.toThrow("changed since you read it")
+
+    // A change made on disk keeps no history, so a write from before it is refused.
+    const latest = ((await call("worktable_records_query", { ...at, recordId: "r1" })).record as { revision: string }).revision
+    const file = join(root, "spaces", spaceId as string, "records", "replies", "r1.yaml")
+    await writeFile(file, (await readFile(file, "utf8")).replace("skipped", "approved"))
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: latest })).rejects.toThrow("changed since you read it")
   })
 
   it("name the Worktable a result came from and take a Space by its handle", async () => {

@@ -532,12 +532,12 @@ describe("the preview tools", () => {
       name: "Replies",
       fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
     })
+    let since = ""
     for (const recordId of ["r1", "r2", "r3"]) {
-      await call("worktable_records_create", { ...at, recordId, data: { title: recordId, status: "pending" } })
+      const made = await call("worktable_records_create", { ...at, recordId, data: { title: recordId, status: "pending" } })
+      // The time the last of them was written: changes after it are "since".
+      since = (made.record as { updatedAt: string }).updatedAt
     }
-    await new Promise((done) => setTimeout(done, 5))
-    const since = new Date().toISOString()
-    await new Promise((done) => setTimeout(done, 5))
     // A person decides two of them while the agent is away.
     await updateRecord(spaceId as string, "replies", "r1", { data: { status: "approved" }, updatedBy: "user" })
     await updateRecord(spaceId as string, "replies", "r2", { data: { status: "skipped" }, updatedBy: "user" })

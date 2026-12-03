@@ -71,7 +71,7 @@ import {
 import type { ViewerImage } from "@/components/viewer/image-viewer"
 import { frameImages } from "@/lib/frame-images"
 import { Toaster, toast } from "@worktable/ui/components/sonner"
-import { PageAccessList, PageAccessRequests, type PageAccessAnswer } from "@/components/html-page-access"
+import { PageAccessRequests, type PageAccessAnswer } from "@/components/html-page-access"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -106,6 +106,13 @@ import type {
   PageUse,
   WidgetFile,
 } from "@worktable/types"
+
+// Edit Details' list of what a page can use loads when the dialog opens.
+const PageAccessList = lazy(() =>
+  import("@/components/html-page-access-list").then((module) => ({
+    default: module.PageAccessList,
+  }))
+)
 
 // The image viewer loads when the page first opens an image.
 const ImageViewer = lazy(() =>
@@ -1591,7 +1598,11 @@ function WidgetRenameDialog({
           widgetId={widgetId}
           onRename={onRename}
           onClose={onClose}
-          access={<PageAccessList uses={uses} onAnswer={onAccess} onNetwork={onNetwork} />}
+          access={
+            <Suspense fallback={null}>
+              <PageAccessList uses={uses} onAnswer={onAccess} onNetwork={onNetwork} />
+            </Suspense>
+          }
         />
       </ResponsiveDialogContent>
     </ResponsiveDialog>

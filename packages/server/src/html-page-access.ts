@@ -106,7 +106,8 @@ function cleanRequests(requests: Requests): Requests | undefined {
 /** The page's asks once the older "any website" request is answered. */
 export function withoutNetworkAsk(requests: Requests | undefined): Requests | undefined {
   if (!requests) return undefined
-  const { network: _answered, ...rest } = requests
+  const rest = { ...requests }
+  delete rest.network
   return cleanRequests(rest)
 }
 

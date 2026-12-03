@@ -3655,6 +3655,38 @@ fn desktop_workspace_open_external(
     Ok(())
 }
 
+/// The workspace webview showing the current connection's origin, whether or
+/// not the connection is ready yet. A self-hosted page signs in before Desktop
+/// marks it ready, and an appearance it reports then must still apply. Only
+/// for commands that touch nothing but the window.
+fn require_connection_origin_surface(
+    webview: &Webview,
+    state: &DesktopHostState,
+) -> Result<(), String> {
+    if webview.label() != WORKSPACE_WEBVIEW_LABEL {
+        return Err(format!(
+            "native workspace command denied for webview '{}'",
+            webview.label()
+        ));
+    }
+    let expected_origin = state
+        .status
+        .lock()
+        .map_err(|_| "desktop status lock is poisoned".to_string())?
+        .origin
+        .clone()
+        .and_then(|origin| origin.parse::<tauri::Url>().ok())
+        .ok_or_else(|| "the Desktop connection origin is unavailable".to_string())?;
+    let current_url = webview
+        .url()
+        .map_err(|_| "the Desktop workspace URL is unavailable".to_string())?;
+    if same_workspace_origin(&current_url, &expected_origin) {
+        Ok(())
+    } else {
+        Err("native workspace command requires the Desktop connection's origin".into())
+    }
+}
+
 /// Applies the appearance the person chose in the active Worktable (light,
 /// dark or system) to the window, and keeps it for the next launch.
 #[tauri::command]
@@ -3664,7 +3696,7 @@ fn desktop_workspace_set_appearance(
     state: State<'_, DesktopHostState>,
     appearance: String,
 ) -> Result<(), String> {
-    require_active_workspace_surface(&webview, &state)?;
+    require_connection_origin_surface(&webview, &state)?;
     let appearance =
         Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
     if !app.state::<DesktopAppearance>().record(appearance)? {

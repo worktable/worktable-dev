@@ -301,14 +301,15 @@ test("can cancel an active native Cloud connection without leaving the trusted s
 test("removes a saved Cloud profile only after confirming in the app", async ({
   page,
 }) => {
-  await installTauriBoundary(page, {
+  const cloudSelection = {
     state: "needsSelection",
     provider: "cloud",
     message: "Sign in to reopen this workspace.",
     connectionProfileId: "cloud:user_owner",
     canRemoveConnection: true,
     savedConnections: [],
-  })
+  }
+  await installTauriBoundary(page, cloudSelection)
   // A native confirm would block the shell; it must never be used.
   page.on("dialog", (dialog) => {
     throw new Error(`Unexpected native dialog: ${dialog.message()}`)
@@ -321,6 +322,27 @@ test("removes a saved Cloud profile only after confirming in the app", async ({
   await expect(confirm).toBeVisible()
   await confirm.getByRole("button", { name: "Cancel" }).click()
   await expect(confirm).toBeHidden()
+
+  // A question asked about one state closes when native moves on.
+  await remove.click()
+  await expect(confirm).toBeVisible()
+  const pushBootstrapStatus = (status: unknown) =>
+    page.evaluate(
+      (next) =>
+        (
+          window as typeof window & {
+            __pushBootstrapStatus: (status: unknown) => void
+          }
+        ).__pushBootstrapStatus(next),
+      status
+    )
+  await pushBootstrapStatus({
+    state: "restoringCloud",
+    provider: "cloud",
+    message: "Opening Worktable Cloud…",
+  })
+  await expect(confirm).toBeHidden()
+  await pushBootstrapStatus(cloudSelection)
 
   await remove.click()
   await page

@@ -8,9 +8,20 @@ const enter = {
   replace: "animate-in fade-in-0 duration-150",
 } as const
 
-/** The window: a drag strip beside the traffic lights over a scrolling page. */
-export function Frame({ children }: { children: ReactNode }) {
-  const scrollRef = useScrollFade<HTMLElement>()
+/**
+ * The window: a drag strip beside the traffic lights over a scrolling page.
+ * Each screen gets its own scroller, so it starts at the top and its edge
+ * fades are measured for its own content.
+ */
+export function Frame({
+  screen,
+  children,
+  overlay,
+}: {
+  screen: string
+  children: ReactNode
+  overlay?: ReactNode
+}) {
   return (
     <>
       <div
@@ -18,10 +29,18 @@ export function Frame({ children }: { children: ReactNode }) {
         aria-hidden="true"
         className="fixed inset-x-0 top-0 left-24 z-[1000] h-7 select-none"
       />
-      <main ref={scrollRef} className="scroll-fade h-full overflow-auto">
-        {children}
-      </main>
+      <Scroller key={screen}>{children}</Scroller>
+      {overlay}
     </>
+  )
+}
+
+function Scroller({ children }: { children: ReactNode }) {
+  const scrollRef = useScrollFade<HTMLElement>()
+  return (
+    <main ref={scrollRef} className="scroll-fade h-full overflow-auto">
+      {children}
+    </main>
   )
 }
 

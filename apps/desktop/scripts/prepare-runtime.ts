@@ -225,8 +225,6 @@ writeNativeNotices(
   }
 )
 
-// The trusted shell paints with the same theme, backdrop, and control finishes
-// as the web app; copy them rather than maintaining shell-specific versions.
 copyFileSync(
   join(repoRoot, "apps", "web", "public", "pwa-512x512.png"),
   join(generatedRoot, "icon.png")

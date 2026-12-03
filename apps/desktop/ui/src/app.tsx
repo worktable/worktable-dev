@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ConfirmationDialog, type Confirmation } from "./components"
 import {
   ADDRESS_INPUT_ID,
@@ -122,6 +122,8 @@ export function App() {
       setOpenFeedback(NO_FEEDBACK)
     }
     setMoreOpen(false)
+    // A question asked about the previous state no longer applies.
+    setConfirmation(null)
     setSeen({ key: stateKey, state: bootstrap?.state })
   }
 
@@ -505,26 +507,35 @@ export function App() {
         message={loadError || recoveryFeedback || bootstrap?.message || ""}
         path={loadError ? "" : path}
         plan={
-          bootstrap && !loadError
-            ? recoveryPlan(bootstrap)
-            : { primary: null, secondary: [], utilities: [] }
+          loadError
+            ? { primary: "retry", secondary: [], utilities: [] }
+            : bootstrap
+              ? recoveryPlan(bootstrap)
+              : { primary: null, secondary: [], utilities: [] }
         }
         busy={busy}
         direction={direction}
         moreOpen={moreOpen}
         onMoreOpenChange={setMoreOpen}
-        onAction={(action) => void recoveryAction(action)}
+        // Status native could not report is read again, not acted on.
+        onAction={(action) =>
+          void (loadError ? runAction(refresh) : recoveryAction(action))
+        }
       />
     )
   }
 
   return (
-    <Frame>
-      <Fragment key={view}>{screen()}</Fragment>
-      <ConfirmationDialog
-        confirmation={confirmation}
-        onClose={() => setConfirmation(null)}
-      />
+    <Frame
+      screen={view}
+      overlay={
+        <ConfirmationDialog
+          confirmation={confirmation}
+          onClose={() => setConfirmation(null)}
+        />
+      }
+    >
+      {screen()}
     </Frame>
   )
 }

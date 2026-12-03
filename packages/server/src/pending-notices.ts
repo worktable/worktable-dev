@@ -267,7 +267,9 @@ export async function noticesFor(
         threadTitle: label(source.threadTitle, TITLE_LIMIT),
         messageId: source.messageId,
         from,
-        personWords: source.from.kind === "person",
+        // A reply is never quoted unasked, as with comment replies.
+        personWords:
+          source.kind === "threadRequest" && source.from.kind === "person",
         personPassage: false,
         excerpt: source.excerpt,
         onTopic: target.threadId === source.threadId,

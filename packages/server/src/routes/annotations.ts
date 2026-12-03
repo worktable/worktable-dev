@@ -81,6 +81,7 @@ const ReplySchema = z.object({
   body: z.string().min(1),
   author: AnnotationAuthorSchema.optional(),
   to: z.array(z.string().min(1)).max(MAX_COMMENT_RECIPIENTS).optional(),
+  idempotencyKey: z.string().optional(),
   /** The newest message from someone else the person saw when they sent. */
   answering: z.string().min(1).optional(),
 });
@@ -289,9 +290,12 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
     replier,
     to,
     byPerson: byPerson(c),
+    idempotencyKey: parsed.data.idempotencyKey,
     ...(parsed.data.answering ? { answering: parsed.data.answering } : {}),
   });
-  broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
+  if (result.created) {
+    broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
+  }
   return c.json({ ok: true, replyId: result.replyId, annotation: shown(c, result.annotation) });
 });
 

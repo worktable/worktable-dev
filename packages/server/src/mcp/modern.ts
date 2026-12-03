@@ -1,3 +1,6 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { chmod, link, readFile, rename, unlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import {
   CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
@@ -13,16 +16,23 @@ import type {
   JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { PendingInput } from "./schemas.ts"
+import { ensureAppDir } from "../app-storage.ts"
+import { PendingHoldIdSchema, PendingInput, PendingInputPreview } from "./schemas.ts"
 import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
 import {
+  isPendingHeldByOther,
   pendingIfReady,
   pendingRevision,
+  releasePendingHoldsByNonce,
   type PendingEntry,
 } from "../pending-list.ts"
-import { noteWaiting, waitSince } from "../pending-wait.ts"
+import {
+  newPendingHoldId,
+  noteWaiting,
+  waitSince,
+} from "../pending-wait.ts"
 import { ownSpaceId, WrongWorktableError } from "../worktable-handle.ts"
 import {
   EventsError,
@@ -140,7 +150,9 @@ function createModernServer(exchange: ModernMcpExchange): Server {
     relay(exchange, request, ctx)
   )
   server.setRequestHandler("tools/call", (request, ctx) => {
-    const wait = runsTasks(ctx) ? pendingWait(request) : undefined
+    const wait = runsTasks(ctx)
+      ? pendingWait(request, exchange.server.surface)
+      : undefined
     return wait
       ? (startPendingWait(exchange, request, wait, ctx) as never)
       : relay(exchange, request, ctx)
@@ -148,9 +160,9 @@ function createModernServer(exchange: ModernMcpExchange): Server {
   server.setRequestHandler("tasks/get", { params: TaskParams }, (params, ctx) =>
     pendingWaitTask(exchange, params.taskId, ctx)
   )
-  // A wait holds nothing on the server, so there is nothing to stop or
-  // answer: the client just stops asking.
-  server.setRequestHandler("tasks/cancel", { params: TaskParams }, () => ({}))
+  server.setRequestHandler("tasks/cancel", { params: TaskParams }, (params) =>
+    cancelPendingWaitTask(exchange, params.taskId)
+  )
   server.setRequestHandler("tasks/update", { params: TaskParams }, () => ({}))
   server.setRequestHandler("events/list", { params: z.unknown() }, () =>
     listEvents()
@@ -218,23 +230,127 @@ async function eventsCall<T>(
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 /** How often a waiting client should ask; also how long items batch. */
 const WAIT_POLL_MS = 5_000
+const WAIT_TASK_SIG_PREFIX = "wt.wait-task.v1."
+const MAX_TASK_ID_LEN = 8_192
+const MAX_TASK_JSON_BYTES = 6_144
 
-const TaskParams = z.object({ taskId: z.string().min(1) })
+const TaskParams = z.object({ taskId: z.string().min(1).max(MAX_TASK_ID_LEN) })
 
-const WaitTask = z.object({
+const WaitTask = z.strictObject({
   v: z.literal(1),
-  at: z.string(),
+  at: z.string().min(1).max(64),
   since: z.number().int().nonnegative(),
+  /** Server-issued nonce for this task wait, so concurrent waits get distinct holds. */
+  id: PendingHoldIdSchema,
+  /** Optional caller-supplied holdId (preview) carried across consecutive waits. */
+  holdId: PendingHoldIdSchema.optional(),
   scope: z
-    .object({
-      spaceId: z.string().optional(),
-      docPath: z.string().optional(),
-      threadId: z.string().optional(),
+    .strictObject({
+      spaceId: z.string().min(1).max(128).optional(),
+      docPath: z.string().min(1).max(4096).optional(),
+      threadId: z.string().min(1).max(128).optional(),
     })
     .optional(),
 })
 type WaitTask = z.infer<typeof WaitTask>
-type WaitArgs = Omit<WaitTask, "v" | "at" | "since"> & { since?: number }
+type WaitArgs = Omit<WaitTask, "v" | "at" | "since" | "id"> & { since?: number }
+
+let cachedTaskSecret: { dir: string; key: Buffer } | null = null
+
+/**
+ * App-dir HMAC key authenticating issued wait task IDs across restarts so a
+ * client cannot forge or alter a task's holder id, revision, or scope.
+ */
+async function waitTaskSecret(): Promise<Buffer> {
+  const dir = ensureAppDir()
+  if (cachedTaskSecret?.dir === dir) return cachedTaskSecret.key
+  const file = join(dir, "mcp-task-secret")
+  const loadExisting = async (): Promise<Buffer | null> => {
+    try {
+      const raw = (await readFile(file, "utf8")).trim()
+      const key = Buffer.from(raw, "base64url")
+      return key.length >= 32 ? key : null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
+  }
+  const existing = await loadExisting()
+  if (existing) {
+    cachedTaskSecret = { dir, key: existing }
+    return existing
+  }
+  const key = randomBytes(32)
+  const tmp = join(
+    dir,
+    `.mcp-task-secret.${process.pid}.${randomBytes(6).toString("hex")}`
+  )
+  try {
+    await writeFile(tmp, `${key.toString("base64url")}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    })
+    await chmod(tmp, 0o600)
+    try {
+      await link(tmp, file)
+      cachedTaskSecret = { dir, key }
+      return key
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      const winner = await loadExisting()
+      if (winner) {
+        cachedTaskSecret = { dir, key: winner }
+        return winner
+      }
+      // Existing file is empty or corrupt (< 32 decoded bytes); replace it atomically.
+      await rename(tmp, file)
+      cachedTaskSecret = { dir, key }
+      return key
+    }
+  } finally {
+    await unlink(tmp).catch(() => {})
+  }
+}
+
+function signWaitTaskPayload(secret: Buffer, payloadB64: string): string {
+  return createHmac("sha256", secret)
+    .update(`${WAIT_TASK_SIG_PREFIX}${payloadB64}`)
+    .digest("base64url")
+}
+
+async function encodeWaitTask(task: WaitTask): Promise<string> {
+  const payloadB64 = Buffer.from(JSON.stringify(task), "utf8").toString(
+    "base64url"
+  )
+  const sig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  return `${payloadB64}.${sig}`
+}
+
+async function parseWaitTask(taskId: string): Promise<WaitTask | null> {
+  if (taskId.length === 0 || taskId.length > MAX_TASK_ID_LEN) return null
+  const dot = taskId.indexOf(".")
+  if (dot <= 0 || dot !== taskId.lastIndexOf(".")) return null
+  const payloadB64 = taskId.slice(0, dot)
+  const presentedSig = taskId.slice(dot + 1)
+  if (!payloadB64 || !presentedSig) return null
+  const expectedSig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  const presented = Buffer.from(presentedSig, "utf8")
+  const expected = Buffer.from(expectedSig, "utf8")
+  if (
+    presented.length !== expected.length ||
+    !timingSafeEqual(presented, expected)
+  ) {
+    return null
+  }
+  const decoded = Buffer.from(payloadB64, "base64url")
+  if (decoded.length === 0 || decoded.length > MAX_TASK_JSON_BYTES) return null
+  try {
+    const parsed = WaitTask.safeParse(JSON.parse(decoded.toString("utf8")))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
 
 /** Whether this request's client declared the tasks extension. */
 function runsTasks(ctx: ServerContext): boolean {
@@ -246,9 +362,12 @@ function runsTasks(ctx: ServerContext): boolean {
 }
 
 /** The wait a tools/call asks for, when it is a pending read with wait. */
-function pendingWait(request: {
-  params?: Record<string, unknown>
-}): WaitArgs | undefined {
+function pendingWait(
+  request: {
+    params?: Record<string, unknown>
+  },
+  surface?: WorktableMcpServerOptions["surface"]
+): WaitArgs | undefined {
   const name = request.params?.["name"]
   const args = request.params?.["arguments"]
   // An earlier client asks through worktable_discover action pending.
@@ -265,6 +384,16 @@ function pendingWait(request: {
           )
         : undefined
   if (read?.["wait"] !== true) return undefined
+  if (surface === "preview") {
+    const parsed = PendingInputPreview.strict().safeParse(read)
+    return parsed.success
+      ? {
+          since: parsed.data.since,
+          scope: parsed.data.scope,
+          ...(parsed.data.holdId ? { holdId: parsed.data.holdId } : {}),
+        }
+      : undefined
+  }
   const parsed = PendingInput.strict().safeParse(read)
   return parsed.success
     ? { since: parsed.data.since, scope: parsed.data.scope }
@@ -288,6 +417,13 @@ function taskStatus(task: WaitTask, taskId: string, now: string) {
     lastUpdatedAt: now,
     ttlMs: null,
     pollIntervalMs: WAIT_POLL_MS,
+  }
+}
+
+function waitArgumentError(message: string): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify({ error: message }, null, 2) }],
+    isError: true,
   }
 }
 
@@ -317,9 +453,43 @@ async function startPendingWait(
       } satisfies CallToolResult
     }
   }
+  const suppliedHoldId =
+    exchange.server.surface === "preview"
+      ? wait.holdId?.trim() || undefined
+      : undefined
+  const nonce = newPendingHoldId()
+  const holderId = suppliedHoldId ?? nonce
+  // Validate scope bounds and encoded task size before reading unshown items or
+  // issuing a task ID, so an oversized scope never mutates state or returns an
+  // unparseable taskId.
+  if (scope !== undefined && !WaitTask.shape.scope.safeParse(scope).success) {
+    return waitArgumentError(
+      "scope exceeds the maximum length supported for a background wait"
+    )
+  }
+  const probeTask: WaitTask = {
+    v: 1,
+    at: new Date().toISOString(),
+    since: since ?? Number.MAX_SAFE_INTEGER,
+    id: nonce,
+    ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
+    ...(scope ? { scope } : {}),
+  }
+  if (
+    !WaitTask.safeParse(probeTask).success ||
+    Buffer.byteLength(JSON.stringify(probeTask), "utf8") > MAX_TASK_JSON_BYTES ||
+    (await encodeWaitTask(probeTask)).length > MAX_TASK_ID_LEN
+  ) {
+    return waitArgumentError(
+      "wait arguments exceed the maximum size supported for a background wait task"
+    )
+  }
   if (since === undefined) {
     // A wait that starts answers at once with what the agent hasn't been
-    // shown; else it waits for what arrives from the revision this read gives.
+    // shown (or what was previously released/expired); else it waits for what
+    // arrives from the revision this read gives. On the released surface this
+    // immediate return carries neither a taskId nor a holdId, so only hold when
+    // preview returns the holdId to the caller.
     const unshown = await relay<CallToolResult>(
       exchange,
       pendingCall({
@@ -327,7 +497,10 @@ async function startPendingWait(
         undelivered: true,
         ...(scope ? { scope } : {}),
       }),
-      ctx
+      ctx,
+      exchange.server.surface === "preview"
+        ? { holdId: holderId, nonce, includeReleased: true }
+        : { includeReleased: true }
     )
     const content = unshown.structuredContent as
       | { revision?: unknown; items?: unknown[] }
@@ -340,9 +513,17 @@ async function startPendingWait(
     v: 1,
     at,
     since,
+    id: nonce,
+    ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
     ...(scope ? { scope } : {}),
   }
-  const taskId = Buffer.from(JSON.stringify(task)).toString("base64url")
+  const taskJsonBytes = Buffer.byteLength(JSON.stringify(task), "utf8")
+  const taskId = await encodeWaitTask(task)
+  if (taskJsonBytes > MAX_TASK_JSON_BYTES || taskId.length > MAX_TASK_ID_LEN) {
+    return waitArgumentError(
+      "wait arguments exceed the maximum size supported for a background wait task"
+    )
+  }
   return {
     resultType: "task",
     status: "working",
@@ -400,15 +581,12 @@ async function pendingWaitTask(
   taskId: string,
   ctx: ServerContext
 ) {
-  let task: WaitTask
-  try {
-    task = WaitTask.parse(
-      JSON.parse(Buffer.from(taskId, "base64url").toString("utf8"))
-    )
-  } catch {
+  const task = await parseWaitTask(taskId)
+  if (!task) {
     throw new ProtocolError(-32602, "Unknown task")
   }
   const now = new Date().toISOString()
+  const holderId = task.holdId ?? task.id
   // Nothing new in scope since the wait started: answer without building a
   // read. Items elsewhere move the revision, so they are filtered here too,
   // or every later poll would run a full read.
@@ -423,6 +601,7 @@ async function pendingWaitTask(
     !entries.some(
       (entry) =>
         entry.revision > since &&
+        !isPendingHeldByOther(entry.itemId, holderId) &&
         (!scope.spaceId || entry.scope.spaceId === scope.spaceId) &&
         (!scope.threadId || entry.scope.threadId === scope.threadId)
     )
@@ -436,7 +615,8 @@ async function pendingWaitTask(
       since,
       ...(task.scope ? { scope: task.scope } : {}),
     }),
-    ctx
+    ctx,
+    { holdId: holderId, nonce: task.id }
   )
   const items = (read.structuredContent as { items?: unknown[] } | undefined)
     ?.items
@@ -444,6 +624,20 @@ async function pendingWaitTask(
     return { status: "working", ...taskStatus(task, taskId, now) }
   }
   return { status: "completed", ...taskStatus(task, taskId, now), result: read }
+}
+
+async function cancelPendingWaitTask(
+  exchange: ModernMcpExchange,
+  taskId: string
+): Promise<Record<string, never>> {
+  const task = await parseWaitTask(taskId)
+  if (!task) return {}
+  const identity = callerIdentity(exchange)
+  if (identity) {
+    const { participant } = await resolveParticipant(identity)
+    releasePendingHoldsByNonce(participant.id, task.id)
+  }
+  return {}
 }
 
 /**
@@ -455,10 +649,14 @@ async function pendingWaitTask(
 async function relay<T>(
   exchange: ModernMcpExchange,
   request: { method: string; params?: Record<string, unknown> },
-  ctx: ServerContext
+  ctx: ServerContext,
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
 ): Promise<T> {
   const { id, signal } = ctx.mcpReq
-  const server = createWorktableMcpServer(exchange.server)
+  const server = createWorktableMcpServer({
+    ...exchange.server,
+    ...(pendingWaitHold ? { pendingWaitHold } : {}),
+  })
   let transport!: Transport
   const response = new Promise<JSONRPCMessage>((resolve, reject) => {
     transport = {

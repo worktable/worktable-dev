@@ -41,6 +41,7 @@ import {
   threadPath,
   type ThreadDigest,
 } from "./thread-store.ts"
+import { DEFAULT_EXECUTION_DEADLINE_MS } from "./thread-delivery-store.ts"
 import {
   onWorkspaceChange,
   threadEventLocation,
@@ -158,6 +159,7 @@ export type PendingCloseReason = "replied" | "resolved" | "withdrawn"
 
 export type PendingChange =
   | { type: "added"; entry: PendingEntry }
+  | { type: "released"; entry: PendingEntry }
   | { type: "closed"; entry: PendingEntry; reason: PendingCloseReason }
 
 type Derived = Omit<PendingEntry, "revision">
@@ -169,6 +171,13 @@ interface Marks {
   readAt?: string
   /** When a call about its Doc or thread first showed it in full. */
   onTopicAt?: string
+  /** Wait identity currently holding this item so other sessions skip it. */
+  heldBy?: string
+  /** Acquiring task nonce for the current hold, so cancelling an old task leaves a successor's hold intact. */
+  heldByNonce?: string
+  holdExpiresAt?: string
+  /** Set when a prior hold expired or was cancelled, making the item open to a first wait again. */
+  releasedAt?: string
 }
 
 interface MarksFile {
@@ -196,6 +205,7 @@ interface ListState {
   /** While building, nothing is announced: the backlog is not news. */
   building: boolean
   saveTimer: ReturnType<typeof setTimeout> | null
+  holdTimer: ReturnType<typeof setTimeout> | null
 }
 
 let state: ListState | null = null
@@ -298,9 +308,11 @@ function close(
   if (!entry) return
   current.entries.delete(itemId)
   current.byRecipient.get(entry.recipient.participantId)?.delete(itemId)
+  const wasHeld = Boolean(current.marks.items[itemId]?.heldBy)
   // Closed items never open again: a later request is a new item.
   delete current.marks.items[itemId]
   scheduleSave(current)
+  if (wasHeld) scheduleHoldExpiry(current)
   if (!current.building) emit({ type: "closed", entry, reason })
 }
 
@@ -896,6 +908,7 @@ export function pendingList(): Promise<void> {
   if (state && listIsCurrent()) return state.ready
   const previous = state?.root === root ? state : null
   if (state?.saveTimer) clearTimeout(state.saveTimer)
+  if (state?.holdTimer) clearTimeout(state.holdTimer)
   const current: ListState = {
     root,
     replies: repliesTell(),
@@ -906,6 +919,7 @@ export function pendingList(): Promise<void> {
     ready: Promise.resolve(),
     building: true,
     saveTimer: null,
+    holdTimer: null,
   }
   state = current
   // The previous list's marks are saved before this one reads them.
@@ -922,6 +936,7 @@ export function pendingList(): Promise<void> {
     })
     .finally(() => {
       current.building = false
+      if (state === current) scheduleHoldExpiry(current)
     })
   return current.ready
 }
@@ -991,18 +1006,43 @@ export async function pendingRevision(participantId: string): Promise<number> {
   return state!.marks.revisions[participantId] ?? 0
 }
 
+/** Synchronous snapshot of a participant's current revision after the list is ready. */
+export function pendingRevisionSync(participantId: string): number {
+  return state?.marks.revisions[participantId] ?? 0
+}
+
 /** Delivered and Read marks for one item, when it is open. */
 export function pendingMarks(
   itemId: string
-): { deliveredAt?: string; readAt?: string; onTopicAt?: string } | null {
+): {
+  deliveredAt?: string
+  readAt?: string
+  onTopicAt?: string
+  releasedAt?: string
+} | null {
   const marks = state?.marks.items[itemId]
   return marks
     ? {
         ...(marks.deliveredAt ? { deliveredAt: marks.deliveredAt } : {}),
         ...(marks.readAt ? { readAt: marks.readAt } : {}),
         ...(marks.onTopicAt ? { onTopicAt: marks.onTopicAt } : {}),
+        ...(marks.releasedAt ? { releasedAt: marks.releasedAt } : {}),
       }
     : null
+}
+
+/** Clear the released mark once a wait has handed the item out again. */
+export function clearPendingReleased(itemIds: readonly string[]): void {
+  const current = state
+  if (!current) return
+  let changed = false
+  for (const itemId of itemIds) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.releasedAt) continue
+    delete marks.releasedAt
+    changed = true
+  }
+  if (changed) scheduleSave(current)
 }
 
 /**
@@ -1041,6 +1081,232 @@ function mark(
   }
   if (marked.length > 0) scheduleSave(current)
   return marked
+}
+
+function activeHold(
+  marks: Marks | undefined,
+  nowMs: number
+): { heldBy: string; expiresAtMs: number } | null {
+  if (!marks?.heldBy || !marks.holdExpiresAt) return null
+  const expiresAtMs = Date.parse(marks.holdExpiresAt)
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return null
+  return { heldBy: marks.heldBy, expiresAtMs }
+}
+
+function scheduleHoldExpiry(current: ListState): void {
+  if (current.holdTimer) clearTimeout(current.holdTimer)
+  current.holdTimer = null
+  let earliest = Number.POSITIVE_INFINITY
+  for (const itemId of current.entries.keys()) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.heldBy || !marks.holdExpiresAt) continue
+    const expiresAtMs = Date.parse(marks.holdExpiresAt)
+    if (!Number.isFinite(expiresAtMs)) {
+      earliest = 0
+      break
+    }
+    if (expiresAtMs < earliest) earliest = expiresAtMs
+  }
+  if (!Number.isFinite(earliest)) return
+  current.holdTimer = setTimeout(() => {
+    current.holdTimer = null
+    if (state !== current) return
+    expirePendingHolds(current)
+  }, Math.max(earliest - Date.now(), 0))
+  current.holdTimer.unref?.()
+}
+
+function releaseHeldEntry(
+  current: ListState,
+  itemId: string,
+  entry: PendingEntry,
+  marks: Marks,
+  nowMs: number
+): PendingEntry | null {
+  delete marks.heldBy
+  delete marks.heldByNonce
+  delete marks.holdExpiresAt
+  if (!stillWaiting(entry, nowMs)) {
+    delete marks.releasedAt
+    return null
+  }
+  marks.releasedAt = new Date(nowMs).toISOString()
+  const participantId = entry.recipient.participantId
+  const revision = (current.marks.revisions[participantId] ?? 0) + 1
+  current.marks.revisions[participantId] = revision
+  marks.revision = revision
+  const updated: PendingEntry = { ...entry, revision }
+  current.entries.set(itemId, updated)
+  return updated
+}
+
+function expirePendingHolds(current: ListState): void {
+  const nowMs = Date.now()
+  const expired: PendingEntry[] = []
+  let changed = false
+  for (const [itemId, entry] of current.entries) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.heldBy) continue
+    if (activeHold(marks, nowMs)) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) expired.push(updated)
+  }
+  if (changed) scheduleSave(current)
+  if (!current.building) {
+    for (const entry of expired) emit({ type: "released", entry })
+  }
+  scheduleHoldExpiry(current)
+}
+
+/** Whether another active wait currently holds this item. */
+export function isPendingHeldByOther(
+  itemId: string,
+  holdId?: string,
+  nowMs = Date.now()
+): boolean {
+  const hold = activeHold(state?.marks.items[itemId], nowMs)
+  return Boolean(hold && hold.heldBy !== holdId)
+}
+
+const VALID_HOLD_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export interface AcquirePendingHoldsResult {
+  /** Claimed item IDs mapped to their live revision at the moment of claim. */
+  claimedRevisions: Map<string, number>
+  /** Subset of claimed IDs that were newly acquired (not already held by this holdId). */
+  newlyAcquired: string[]
+  /** Eligible unheld candidates that remained after reaching `limit`. */
+  remainingEligible: number
+}
+
+/**
+ * Synchronously walk ordered candidates and claim holds on open items not
+ * already held by another wait, up to `limit`. Returns live revisions for
+ * every claimed item and counts remaining eligible items for `more`.
+ */
+export function acquirePendingHolds(
+  itemIds: readonly string[],
+  holdId: string,
+  options: { limit?: number; durationMs?: number; nonce?: string } = {}
+): AcquirePendingHoldsResult {
+  const current = state
+  const claimedRevisions = new Map<string, number>()
+  const newlyAcquired: string[] = []
+  let remainingEligible = 0
+  if (!current || !VALID_HOLD_ID.test(holdId)) {
+    return { claimedRevisions, newlyAcquired, remainingEligible }
+  }
+  if (options.nonce !== undefined && !VALID_HOLD_ID.test(options.nonce)) {
+    return { claimedRevisions, newlyAcquired, remainingEligible }
+  }
+  const nowMs = Date.now()
+  const limit = options.limit ?? itemIds.length
+  const durationMs = options.durationMs ?? DEFAULT_EXECUTION_DEADLINE_MS
+  const eligible: Array<{
+    itemId: string
+    entry: PendingEntry
+    marks: Marks
+    existing: { heldBy: string; expiresAtMs: number } | null
+  }> = []
+  const seen = new Set<string>()
+  for (const itemId of itemIds) {
+    if (seen.has(itemId)) continue
+    seen.add(itemId)
+    const marks = current.marks.items[itemId]
+    const entry = current.entries.get(itemId)
+    if (!marks || !entry) continue
+    const existing = activeHold(marks, nowMs)
+    if (existing && existing.heldBy !== holdId) continue
+    eligible.push({ itemId, entry, marks, existing })
+  }
+  // Order by live revision so the claimed batch's last revision never skips a
+  // remaining eligible item whose live revision is still below a bumped item.
+  eligible.sort((a, b) => a.entry.revision - b.entry.revision)
+  let changed = false
+  for (const { itemId, entry, marks, existing } of eligible) {
+    if (claimedRevisions.size >= limit) {
+      remainingEligible += 1
+      continue
+    }
+    if (!existing) {
+      marks.heldBy = holdId
+      if (options.nonce) marks.heldByNonce = options.nonce
+      else delete marks.heldByNonce
+      marks.holdExpiresAt = new Date(nowMs + durationMs).toISOString()
+      delete marks.releasedAt
+      newlyAcquired.push(itemId)
+      changed = true
+    }
+    claimedRevisions.set(itemId, entry.revision)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  return { claimedRevisions, newlyAcquired, remainingEligible }
+}
+
+/**
+ * Release holds acquired by one specific task nonce (used by tasks/cancel so
+ * cancelling a predecessor task never drops a successor task's holds).
+ */
+export function releasePendingHoldsByNonce(
+  participantId: string,
+  nonce: string
+): PendingEntry[] {
+  const current = state
+  if (!current || !VALID_HOLD_ID.test(nonce)) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  let changed = false
+  for (const itemId of current.byRecipient.get(participantId) ?? []) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks || marks.heldByNonce !== nonce) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
+}
+
+/**
+ * Roll back newly acquired holds for specific items (e.g. when a wait's
+ * request aborts right after claiming), leaving any prior holds untouched.
+ */
+export function releasePendingHoldsForItems(
+  itemIds: readonly string[],
+  holdId: string
+): PendingEntry[] {
+  const current = state
+  if (!current || itemIds.length === 0 || !VALID_HOLD_ID.test(holdId)) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  let changed = false
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks || marks.heldBy !== holdId) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
 }
 
 /**
@@ -1105,6 +1371,7 @@ function queueThreadRescan(location: ThreadLocation): void {
 onWorkspaceChange((event) => {
   if (event.type === "workspaceReset") {
     if (state?.saveTimer) clearTimeout(state.saveTimer)
+    if (state?.holdTimer) clearTimeout(state.holdTimer)
     state = null
     return
   }

@@ -28,6 +28,7 @@ import {
 } from "../thread-service.ts"
 import { notifyWorkspaceChange } from "../workspace-events.ts"
 import { assertSpaceAccess, canAccessWorktableThreads } from "../team-policy.ts"
+import { DEFAULT_EXECUTION_DEADLINE_MINUTES } from "../thread-delivery-store.ts"
 
 export const grokBotRouter = new Hono()
 grokBotRouter.use("*", requireAgentManager())
@@ -39,7 +40,7 @@ const saveSchema = z
     wakeMethod: z.enum(["webhook", "email"]).optional(),
     emailAddress: GrokBotEmailAddress.optional(),
     enabled: z.boolean().default(true),
-    executionMinutes: z.number().int().min(1).max(120).default(30),
+    executionMinutes: z.number().int().min(1).max(120).default(DEFAULT_EXECUTION_DEADLINE_MINUTES),
   })
   .strict()
 

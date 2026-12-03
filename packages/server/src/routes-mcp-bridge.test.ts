@@ -554,11 +554,10 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ])
 
     // A wait from before lost state names a revision the list never gave:
-    // it reads from the start, every open item in scope, never silence.
+    // it reads from the start, every open unheld item in scope, never silence.
+    await modernPost("tasks/cancel", { taskId }, { token, capabilities: tasks })
     await comment("Arrived after the list forgot.")
-    const forgotten = Buffer.from(
-      JSON.stringify({ v: 1, at: new Date().toISOString(), since: 999 })
-    ).toString("base64url")
+    const forgotten = (await wait({ since: 999 })).reply.result?.taskId as string
     const recovered = (await poll(forgotten)).reply.result as {
       status: string
       result: { structuredContent: Read }
@@ -568,9 +567,9 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
       recovered.result.structuredContent.items.map((item) => item.excerpt)
     ).toEqual([
       "Sent before the wait started.",
-      "Arrived while waiting.",
       "Sent between waits.",
       "Arrived during a held wait.",
+      "Arrived while waiting.",
       "Arrived after the list forgot.",
     ])
     // That answer marked all five shown; a repeated poll still gets them.
@@ -616,6 +615,312 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     }
     expect(refused.isError).toBe(true)
     expect(refused.content[0]!.text).toContain("wrong_worktable")
+    await drainActivity()
+  })
+
+  it("holds items per task wait with nonced task ids and preview holdId", async () => {
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (args: Record<string, unknown>) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, ...args } },
+        { token, capabilities: tasks }
+      )
+    const poll = (taskId: string) =>
+      modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
+
+    // Released surface refuses holdId, gives distinct nonced task ids, and holds items per wait.
+    const refusedReleased = await wait({ holdId: "client-hold-1" })
+    expect(refusedReleased.reply.result?.isError).toBe(true)
+
+    // On the released surface, an immediate unshown return carries neither taskId nor holdId,
+    // so it must not acquire an unrecoverable hold that blocks a later wait from reading it.
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Already waiting before first wait.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const immediate = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; holdId?: string; items: Array<{ excerpt: string }> }
+    }
+    expect(immediate.resultType).not.toBe("task")
+    expect(immediate.structuredContent?.holdId).toBeUndefined()
+    expect(immediate.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    const recoverImmediateTask = (await wait({ since: 0 })).reply.result as { taskId: string }
+    const recoveredImmediate = (await poll(recoverImmediateTask.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(recoveredImmediate.status).toBe("completed")
+    expect(recoveredImmediate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    await modernPost("tasks/cancel", { taskId: recoverImmediateTask.taskId }, { token, capabilities: tasks })
+    // Cancelling the task released the un-replied item so a brand-new wait without since picks it up.
+    const afterCancelFresh = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; items: Array<{ excerpt: string }> }
+    }
+    expect(afterCancelFresh.resultType).not.toBe("task")
+    expect(afterCancelFresh.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+
+    const relA = (await wait({})).reply.result as { taskId: string }
+    const relB = (await wait({})).reply.result as { taskId: string }
+    expect(relA.taskId).not.toBe(relB.taskId)
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Only one wait should get this.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const relDoneA = (await poll(relA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }>; holdId?: string } }
+    }
+    expect(relDoneA.status).toBe("completed")
+    expect(relDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneA.result?.structuredContent.holdId).toBeUndefined()
+    // Second concurrent wait skips the held item and stays working.
+    expect((await poll(relB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // A late wait started after A held the item also skips it while held, then receives
+    // it when A cancels because explicit release advances the item's revision.
+    const relLate = (await wait({ since: relDoneA.result!.structuredContent.revision }))
+      .reply.result as { taskId: string }
+    expect((await poll(relLate.taskId)).reply.result).toMatchObject({ status: "working" })
+    await modernPost("tasks/cancel", { taskId: relA.taskId }, { token, capabilities: tasks })
+    const relDoneLate = (await poll(relLate.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }> } }
+    }
+    expect(relDoneLate.status).toBe("completed")
+    expect(relDoneLate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneLate.result!.structuredContent.revision).toBeGreaterThan(
+      relDoneA.result!.structuredContent.revision
+    )
+
+    // Released non-task waits cannot receive or send holdId, so repeating the same since
+    // after a lost response must still recover the item instead of blocking on an unrecoverable hold.
+    const nonTaskBefore = relDoneLate.result!.structuredContent.revision
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Released non-task retryable.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const nonTask1 = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { revision: number; items: Array<{ excerpt: string }>; holdId?: string }
+    expect(nonTask1.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+    expect(nonTask1.holdId).toBeUndefined()
+    const nonTaskRetry = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { items: Array<{ excerpt: string }> }
+    expect(nonTaskRetry.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+
+    // Preview surface returns holdId and keeps holds scoped to each acquiring task nonce.
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const since = nonTask1.revision
+    const prevA = (await wait({ since })).reply.result as { taskId: string }
+    const prevB = (await wait({ since })).reply.result as { taskId: string }
+    expect(prevA.taskId).not.toBe(prevB.taskId)
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Preview held comment.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const prevDoneA = (await poll(prevA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(prevDoneA.status).toBe("completed")
+    const holdIdA = prevDoneA.result?.structuredContent.holdId
+    expect(holdIdA).toBeString()
+    expect(prevDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Preview held comment.",
+    ])
+    // Second wait skips it while held by A.
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // Repeating poll on A still returns it (lost-answer safety).
+    expect((await poll(prevA.taskId)).reply.result).toMatchObject({ status: "completed" })
+    // A starts a successor wait reusing holdIdA: the earlier item stays held until replied,
+    // cancelled, or expired, and a newly arrived item is claimed under nextA's own nonce.
+    const nextA = (await wait({
+      since: prevDoneA.result!.structuredContent.revision,
+      holdId: holdIdA,
+    })).reply.result as { status: string; taskId: string }
+    expect(nextA.status).toBe("working")
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Second preview comment.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const nextDoneA = (await poll(nextA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(nextDoneA.status).toBe("completed")
+    expect(nextDoneA.result?.structuredContent.holdId).toBe(holdIdA)
+    expect(nextDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Second preview comment.",
+    ])
+    // An unknown cursor from another session still skips items held by another live holder.
+    const unknownOther = (await wait({ since: 999 })).reply.result as { taskId: string }
+    const unknownOtherPoll = (await poll(unknownOther.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    const unknownExcerpts =
+      unknownOtherPoll.result?.structuredContent.items.map((i) => i.excerpt) ?? []
+    expect(unknownExcerpts).not.toContain("Preview held comment.")
+    expect(unknownExcerpts).not.toContain("Second preview comment.")
+    // Cancelling predecessor task prevA releases ONLY prevA's hold, leaving successor
+    // task nextA's hold intact even though both share holdIdA.
+    await modernPost("tasks/cancel", { taskId: prevA.taskId }, { token, capabilities: tasks })
+    const prevDoneB = (await poll(prevB.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(prevDoneB.status).toBe("completed")
+    expect(prevDoneB.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Preview held comment.",
+    ])
+    expect(prevDoneB.result?.structuredContent.holdId).toBeString()
+    expect(prevDoneB.result?.structuredContent.holdId).not.toBe(holdIdA)
+    await modernPost("tasks/cancel", { taskId: unknownOther.taskId }, { token, capabilities: tasks })
+    await drainActivity()
+  })
+
+  it("refuses oversized, unsigned, and altered task ids without writing holds", async () => {
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (args: Record<string, unknown>) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, ...args } },
+        { token, capabilities: tasks }
+      )
+    const poll = (taskId: string) =>
+      modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
+
+    // Oversized holdId or scope (including multi-byte UTF-8 payloads that exceed the
+    // 6 KiB task JSON limit) is refused with an error instead of returning an unusable taskId.
+    const oversizedInput = await wait({ since: 0, holdId: "a".repeat(200) })
+    expect(oversizedInput.reply.result?.isError).toBe(true)
+    const oversizedDocPath = await wait({ since: 0, scope: { docPath: "a".repeat(4097) } })
+    expect(oversizedDocPath.reply.result?.isError).toBe(true)
+    expect(oversizedDocPath.reply.result?.taskId).toBeUndefined()
+    const oversizedMultiByte = await wait({ since: 0, scope: { docPath: "é".repeat(3020) } })
+    expect(oversizedMultiByte.reply.result?.isError).toBe(true)
+    expect(oversizedMultiByte.reply.result?.taskId).toBeUndefined()
+    delete process.env["WORKTABLE_MCP_PREVIEW"]
+    const oversizedReleased = await wait({ since: 0, scope: { docPath: "a".repeat(4097) } })
+    expect(oversizedReleased.reply.result?.isError).toBe(true)
+    expect(oversizedReleased.reply.result?.taskId).toBeUndefined()
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+
+    const genuine = (await wait({ since: 0 })).reply.result as { taskId: string }
+    expect(genuine.taskId).toContain(".")
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Must not be held by forged task ids.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+
+    // 1. Oversized forged task id (multi-KB holder id) is refused before decoding.
+    const oversizedTask = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        at: new Date().toISOString(),
+        since: 0,
+        id: "x".repeat(20_000),
+      })
+    ).toString("base64url")
+    expect((await poll(`${oversizedTask}.fakesig`)).reply.error).toBeDefined()
+
+    // 2. Unsigned task id is refused.
+    const unsignedTask = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        at: new Date().toISOString(),
+        since: 0,
+        id: "forged-holder",
+      })
+    ).toString("base64url")
+    expect((await poll(unsignedTask)).reply.error).toMatchObject({
+      code: -32602,
+    })
+
+    // 3. Altered server-issued task id (modified payload or signature) is refused.
+    const [payloadB64, sigB64] = genuine.taskId.split(".")
+    const decoded = JSON.parse(Buffer.from(payloadB64!, "base64url").toString("utf8")) as Record<string, unknown>
+    const alteredPayload = Buffer.from(
+      JSON.stringify({ ...decoded, id: "tampered-holder" })
+    ).toString("base64url")
+    expect((await poll(`${alteredPayload}.${sigB64}`)).reply.error).toMatchObject({
+      code: -32602,
+    })
+    const flippedSig = `${sigB64!.slice(0, -1)}${sigB64!.endsWith("A") ? "B" : "A"}`
+    expect((await poll(`${payloadB64}.${flippedSig}`)).reply.error).toMatchObject({
+      code: -32602,
+    })
+
+    // None of the forged polls held or delivered the item: the genuine task still receives it.
+    const undeliveredCount = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { undelivered: true } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { count: number }
+    expect(undeliveredCount.count).toBe(1)
+
+    const completed = (await poll(genuine.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(completed.status).toBe("completed")
+    expect(completed.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Must not be held by forged task ids.",
+    ])
     await drainActivity()
   })
 

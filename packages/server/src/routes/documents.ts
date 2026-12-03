@@ -210,6 +210,7 @@ const UpdateDocumentAnnotationSchema = z.object({
 
 const ReplyDocumentAnnotationSchema = z.object({
   body: z.string().min(1),
+  idempotencyKey: z.string().optional(),
 })
 
 const ResolveDocumentAnnotationSchema = z.object({
@@ -1419,14 +1420,21 @@ documentsRouter.post(
           ...(principal.displayName ? { name: principal.displayName } : {}),
         },
         replier: await commentReplier(c.get("identity")),
+        idempotencyKey: parsed.data.idempotencyKey,
       })
-      broadcastAnnotation(
-        spaceId,
-        result.annotation.id,
-        "replied",
-        result.annotation
-      )
-      return c.json({ ok: true, ...result })
+      if (result.created) {
+        broadcastAnnotation(
+          spaceId,
+          result.annotation.id,
+          "replied",
+          result.annotation
+        )
+      }
+      return c.json({
+        ok: true,
+        replyId: result.replyId,
+        annotation: result.annotation,
+      })
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(

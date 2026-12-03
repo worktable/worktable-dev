@@ -562,6 +562,16 @@ const originalFetch=typeof window.fetch==='function'?window.fetch.bind(window):a
 // the gesture-gated SDK from authored code posting the broker message directly.
 const postToParent=window.parent.postMessage.bind(window.parent);
 const navigationToken=Array.from(crypto.getRandomValues(new Uint32Array(4)),function(value){return value.toString(16).padStart(8,'0')}).join('-');
+// The app names this frame with a key at the front of its address fragment.
+// Only the document it loaded knows it: a document something else navigated
+// the frame to can't. Take it off before the page's own code reads the address.
+let frameKey='';
+(function(){
+  const found=/^#wtk-([0-9a-f]{32})(?:~(.*))?$/.exec(location.hash);
+  if(!found)return;
+  frameKey=found[1];
+  try{history.replaceState(history.state,'',found[2]?'#'+found[2]:location.pathname+location.search)}catch{}
+})();
 const userActivation=navigator.userActivation;
 const userActivationGetter=userActivation&&Object.getOwnPropertyDescriptor(Object.getPrototypeOf(userActivation),'isActive')?.get;
 const eventIsTrustedGetter=Object.getOwnPropertyDescriptor(Event.prototype,'isTrusted')?.get;
@@ -614,7 +624,7 @@ window.addEventListener('message',function(event){
   if(!d||(d.type!=='worktable.api.response'&&d.type!=='worktable.navigation.response')||typeof d.id!=='string') return;
   const cb=__wtPending[d.id]; if(!cb) return; delete __wtPending[d.id]; cb(d);
 });
-postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken},'*');
+postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,frameKey:frameKey},'*');
 // Reveal parsed markup without waiting for images or other non-blocking assets.
 function announceDocumentReady(){
   postToParent({type:'worktable.document.ready',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken},'*');

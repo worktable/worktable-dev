@@ -156,6 +156,13 @@ function useValidation(validated: boolean): Promise<void> {
 /** An address fragment a reloaded page may open at. */
 const FRAME_HASH = /^#[^\s#]{1,255}$/
 
+/** A key naming one frame to the page it loads, as the PDF viewer's does. */
+function newFrameKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("")
+}
+
 function WidgetDetailPage({
   spaceId,
   widgetId,
@@ -289,8 +296,12 @@ function WidgetDetailPage({
   })
   if (frameOpening.base !== baseFrameSrc)
     setFrameOpening({ base: baseFrameSrc, hash: frameHash })
+  // The key only the page this frame loads learns; see the runtime.
+  const [frameKey] = useState(newFrameKey)
   const frameSrc =
-    baseFrameSrc === null ? null : `${baseFrameSrc}${frameOpening.hash}`
+    baseFrameSrc === null
+      ? null
+      : `${baseFrameSrc}#wtk-${frameKey}${frameOpening.hash ? `~${frameOpening.hash.slice(1)}` : ""}`
   const [loadedFrameSrc, setLoadedFrameSrc] = useState<string | null>(null)
   const [commentButton, setCommentButton] = useState<HTMLButtonElement | null>(
     null
@@ -513,7 +524,9 @@ function WidgetDetailPage({
         requestGeneration === navigationGeneration &&
         event.source === iframeRef.current?.contentWindow
       if (data?.type === "worktable.navigation.handshake") {
-        if (!acceptingNavigationHandshake) return
+        // A document something navigated the frame to doesn't know the key,
+        // and can't take the bridge before the page this frame loaded speaks.
+        if (!acceptingNavigationHandshake || (data as { frameKey?: unknown }).frameKey !== frameKey) return
         acceptingNavigationHandshake = false
         if (
           data.spaceId === spaceId &&
@@ -731,7 +744,7 @@ function WidgetDetailPage({
       window.removeEventListener("message", handleApiRequest)
       iframeElement?.removeEventListener("load", handleIframeLoad)
     }
-  }, [frameSrc, navigate, recheckPage, spaceId, validation, widgetId])
+  }, [frameKey, frameSrc, navigate, recheckPage, spaceId, validation, widgetId])
 
   const importantDiagnostics = useMemo(
     () =>

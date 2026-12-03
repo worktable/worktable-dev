@@ -199,7 +199,7 @@ test("a live share SDK starts first in an opaque frame and uses only the visitor
 
 test("a visitor opens a shared page's pictures full screen, over the page", async ({
   page,
-}) => {
+}, testInfo) => {
   const image = (alt: string, size: number, attributes = "") =>
     `<img alt="${alt}" ${attributes} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size * 1.5}' height='${size}'%3E%3Crect width='100%25' height='100%25' fill='%23369'/%3E%3C/svg%3E">`
   const html = `<!doctype html><html><head>${buildWidgetShareRuntimeScript()}<script>
@@ -239,6 +239,7 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
   await expect(harbor).toBeVisible()
   // The badge, the link and the page's own button are left out.
   await expect(harbor.getByText("1 of 2")).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("share-image-viewer.png") })
   await harbor.getByRole("button", { name: "Next image" }).click()
   const hills = frame.getByRole("dialog", { name: "Hills" })
   await expect(hills.getByText("2 of 2")).toBeVisible()

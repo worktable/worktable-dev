@@ -54,6 +54,21 @@ describe("findPassage", () => {
     expect(findPassage(kept, date, undefined, { strict: true })?.start).toBe(kept.indexOf("launch"))
   })
 
+  it("follows a sentence reworded in place under a renamed heading", () => {
+    const selector = {
+      quote: "build client-facing decks for Acme account managers",
+      prefix: "Skill\nBuilding slides (v2)\nYou ",
+      suffix: ". The slide tools describe the parts.",
+    }
+    const text =
+      "Skill\nBuilding decks\nYou build client-facing slides for an Acme account manager with four tools."
+    const found = findPassage(text, selector)
+    expect(found?.match).toBe("fuzzy")
+    expect(text.slice(found!.start, found!.end)).toBe(
+      "build client-facing slides for an Acme account"
+    )
+  })
+
   it("never takes a reworded stretch that runs into the sentence beside it", () => {
     const steps =
       "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."

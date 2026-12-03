@@ -43,6 +43,8 @@ const FUZZY_MIN_SHARE = 0.75
 const FUZZY_MAX_WORDS = 400
 /** Reworded stretches weighed by their context, the closest first. */
 const FUZZY_CANDIDATES = 16
+/** Characters of context a reworded stretch must have beside it, about a word. */
+const BESIDE_CONTEXT = 4
 
 export function normalizePassageText(value: string): string {
   return value.replace(/\s+/g, " ").trim()
@@ -256,22 +258,45 @@ export function findPassage(
         end: word.end + window.start,
       }))
     : (search.words ??= words(haystack.text))
+  // Of the stretches keeping the most of its words, the one whose
+  // surroundings read most like its context; and only one that has a word
+  // or so of it beside it, so text that merely runs on from another
+  // sentence isn't taken for it.
+  let best: { start: number; end: number; shared: number; score: number } | null = null
   for (const fuzzy of findReworded(inWindow, quote)) {
+    if (best && fuzzy.shared < best.shared) break
     let start = fuzzy.start
     let end = fuzzy.end
     // The stretch runs word to word; marks the quote begins or ends with,
     // such as its closing period, are its own when they are there too.
     if (haystack.text.slice(start - lead.length, start) === lead) start -= lead.length
     if (haystack.text.slice(end, end + tail.length) === tail) end += tail.length
-    if (!agrees(readContext(haystack.text, start, end, prefix, suffix), prefix, suffix))
-      continue
-    return {
-      start: haystack.from[start]!,
-      end: haystack.from[end - 1]! + 1,
-      match: "fuzzy",
-    }
+    const context = readContext(haystack.text, start, end, prefix, suffix)
+    if (!besideContext(context, prefix, suffix)) continue
+    const score = context.before + context.after
+    if (!best || score > best.score) best = { start, end, shared: fuzzy.shared, score }
   }
-  return null
+  if (!best) return null
+  return {
+    start: haystack.from[best.start]!,
+    end: haystack.from[best.end - 1]! + 1,
+    match: "fuzzy",
+  }
+}
+
+/**
+ * Whether a reworded stretch has some of its context right beside it: a
+ * word or so on either side, or all of a shorter side.
+ */
+function besideContext(
+  context: { before: number; after: number },
+  prefix: string,
+  suffix: string
+): boolean {
+  if (prefix.length + suffix.length === 0) return true
+  const near = (shared: number, side: string) =>
+    side.length > 0 && shared >= Math.min(BESIDE_CONTEXT, side.length)
+  return near(context.before, prefix) || near(context.after, suffix)
 }
 
 /** The first collapsed character at or after an offset into the original. */
@@ -312,7 +337,7 @@ function words(text: string): Word[] {
 function findReworded(
   all: readonly Word[],
   quote: string
-): Array<{ start: number; end: number }> {
+): Array<{ start: number; end: number; shared: number }> {
   const wanted = words(quote)
   if (wanted.length < FUZZY_MIN_WORDS || wanted.length > FUZZY_MAX_WORDS)
     return []
@@ -345,13 +370,13 @@ function findReworded(
     windows.splice(place, 0, { at: index - size + 1, shared })
     if (windows.length > FUZZY_CANDIDATES) windows.pop()
   }
-  return windows.map(({ at }) => {
+  return windows.map(({ at, shared }) => {
     // Leave out words at either end that aren't the quote's.
     let first = at
     let last = at + size - 1
     while (first < last && !need.has(all[first]!.value)) first++
     while (last > first && !need.has(all[last]!.value)) last--
-    return { start: all[first]!.start, end: all[last]!.end }
+    return { start: all[first]!.start, end: all[last]!.end, shared }
   })
 }
 

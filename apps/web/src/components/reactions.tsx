@@ -110,13 +110,29 @@ export function ReactButton({
   className?: string
 }) {
   const [open, setOpen] = useState(false)
+  // Inside a drawer, such as comments on a phone, the picker opens in the
+  // drawer: a modal drawer takes every tap outside it.
+  const [container, setContainer] = useState<HTMLElement | null>(null)
   const mine = new Set(
     (reactions ?? [])
       .filter((reaction) => reaction.by === selfId)
       .map((reaction) => reaction.emoji)
   )
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        if (next) {
+          const target = details.event?.target
+          setContainer(
+            target instanceof Element
+              ? target.closest<HTMLElement>('[data-slot="drawer-content"]')
+              : null
+          )
+        }
+        setOpen(next)
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -138,6 +154,7 @@ export function ReactButton({
         <TooltipContent>React</TooltipContent>
       </Tooltip>
       <PopoverContent
+        container={container ?? undefined}
         side="top"
         className="w-auto flex-row gap-0.5 rounded-full p-1"
       >

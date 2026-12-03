@@ -171,14 +171,16 @@ describe("a reply tells whoever wrote the message it answers", () => {
 
   it("tells nobody on the released surface, and follows the preview being turned off and on", async () => {
     const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
-    await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
+    const thanks = await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
     expect(await replies(atlas)).toHaveLength(1)
+    await markOpened(atlas, { kind: "thread", threadId: note.threadId, messageIds: [thanks.messageId] })
     process.env.WORKTABLE_MCP_PREVIEW = "0"
     expect(await replies(atlas)).toEqual([])
     await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "And again.", idempotencyKey: "again", expectsReply: false })
     expect(await replies(atlas)).toEqual([])
+    // Back on: the reply sent meanwhile waits; the one already read stays read.
     process.env.WORKTABLE_MCP_PREVIEW = "1"
-    expect(await replies(atlas)).toHaveLength(2)
+    expect(await replies(atlas)).toEqual([["threadReply", "And again."]])
   })
 
   it("tells a comment's author of a reply, until they react, reply or read it", async () => {

@@ -870,8 +870,12 @@ async function build(current: ListState): Promise<void> {
     for (const itemId of Object.keys(current.marks.items)) {
       if (!current.entries.has(itemId)) delete current.marks.items[itemId]
     }
-    for (const itemId of Object.keys(current.marks.settled ?? {})) {
-      if (!settledStillShown.has(itemId)) delete current.marks.settled![itemId]
+    // With previews off no reply is read from its source, so none can be
+    // told apart from one that is gone: keep them all until they are back.
+    if (current.replies) {
+      for (const itemId of Object.keys(current.marks.settled ?? {})) {
+        if (!settledStillShown.has(itemId)) delete current.marks.settled![itemId]
+      }
     }
   }
   settledStillShown.clear()

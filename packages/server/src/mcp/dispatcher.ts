@@ -1378,15 +1378,22 @@ async function _dispatchOperationInner(
     }
     case "threads.wait": {
       const parsed = WaitThreadInput.parse(args)
-      return await waitForThreadReply(identity, {
+      const waited = await waitForThreadReply(identity, {
         ...parsed,
         location: threadLocationInput(parsed.location, parsed.spaceId),
         onProgress: context.onThreadProgress,
       })
+      // What the wait returned, the agent has read.
+      await markOpened(identity, {
+        kind: "thread",
+        threadId: parsed.threadId,
+        messageIds: waited.messages.map((message) => message.id),
+      })
+      return waited
     }
     case "threads.post": {
       const parsed = PostThreadInputPreview.parse(args)
-      return await postThreadMessage(
+      const posted = await postThreadMessage(
         identity,
         {
           ...parsed,
@@ -1394,6 +1401,15 @@ async function _dispatchOperationInner(
         },
         context.onThreadProgress
       )
+      // Replies it waited for and returned, the agent has read.
+      if (posted.replies.length > 0) {
+        await markOpened(identity, {
+          kind: "thread",
+          threadId: posted.threadId,
+          messageIds: posted.replies.map((message) => message.id),
+        })
+      }
+      return posted
     }
     case "threads.rename": {
       return await renameThreadTitle(RenameThreadInput.parse(args))

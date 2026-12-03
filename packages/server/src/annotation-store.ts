@@ -423,7 +423,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
   const now = new Date().toISOString();
   const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12));
   const requests = requestsAfterReply(found.annotation.requests ?? [], options.replier, replyId, now, options.to, options.byPerson ? body : undefined);
-  const told = await replyBookkeeping(found.annotation, requests, options);
+  const told = await replyBookkeeping(found.annotation, replyId, requests, options);
   const annotation: Annotation = {
     ...found.annotation,
     thread: [...found.annotation.thread, { id: replyId, author, body, createdAt: now, ...told }],
@@ -444,6 +444,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
  */
 export async function replyBookkeeping(
   annotation: Pick<Annotation, "id" | "author" | "thread">,
+  replyId: string,
   requests: readonly AnnotationRequest[],
   options: AnnotationReplyOptions
 ): Promise<{ by?: string; answers?: AnnotationMessage["answers"] }> {
@@ -453,7 +454,8 @@ export async function replyBookkeeping(
   const answers = await commentReplyAnswers(
     annotation,
     replier.participantId,
-    requests,
+    // Only what this reply asks: an older ask still open says nothing of it.
+    requests.filter((request) => request.requestedIn === replyId),
     commentWriterParticipant,
     options.answering
   );

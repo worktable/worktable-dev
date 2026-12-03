@@ -664,7 +664,7 @@ export async function replyDocumentAnnotation(options: {
       options.byPerson ? options.body : undefined
     )
     const { replyBookkeeping } = await import("./annotation-store.ts")
-    const told = await replyBookkeeping(found.annotation, requests, options)
+    const told = await replyBookkeeping(found.annotation, replyId, requests, options)
     const annotation: DocumentAnnotationV2 = {
       ...found.annotation,
       thread: [

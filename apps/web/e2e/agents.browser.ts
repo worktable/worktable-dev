@@ -30,6 +30,20 @@ async function openAgents(page: Page): Promise<void> {
     .click()
 }
 
+/** Cloud as the app sees it: its deployment says so, and agents sign in. */
+async function asCloud(page: Page): Promise<void> {
+  await page.route("**/api/system/deployment", async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), mode: "cloud" },
+    })
+  })
+  await page.route("**/api/system/connection", (route) =>
+    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
+  )
+}
+
 /** Add Agent, the pane beside the list that connects an agent. */
 function addAgent(page: Page) {
   return page
@@ -122,9 +136,10 @@ test("the agent list starts while the connection read is still on its way, with 
 }) => {
   // Hold the connection read from the moment Settings opens.
   const held: Route[] = []
-  await page.route("**/api/system/connection", (route) => {
-    held.push(route)
-  })
+  let holding = true
+  await page.route("**/api/system/connection", (route) =>
+    holding ? void held.push(route) : route.continue()
+  )
   const listed = page.waitForRequest(
     (request) => new URL(request.url()).pathname === "/api/agent-connections"
   )
@@ -141,7 +156,7 @@ test("the agent list starts while the connection read is still on its way, with 
     settings.locator("[data-agent-row]").filter({ hasText: /^Add Agent$/ })
   ).toBeVisible()
   // Once the connection arrives, the pane opens beside the list.
-  await page.unroute("**/api/system/connection")
+  holding = false
   for (const route of held) await route.continue()
   await expect(loadingPane).toHaveCount(0)
   await expect(
@@ -307,12 +322,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) topLevelNavigations += 1
   })
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ ...connection, mcpAuthMode: "oauth" }),
-    })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -518,9 +528,7 @@ test("on Cloud, an agent that signs in closes Add Agent and opens, so adding aga
     permissionGroups: null,
   })
   const connections: ReturnType<typeof agent>[] = []
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({ json: { connections } })
   )

@@ -479,5 +479,83 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       const read = await readPending(finn, { mode: "notices", scope: { spaceId: "pricing", docPath } })
       expect(read.items?.map((item) => item.docPath)).toEqual([docPath])
     })
+
+    it("refuses body edits on comments while keeping title, labels, status, reply and resolve allowed", async () => {
+      const created = await post("", {
+        target: { type: "doc", docPath: "explorer" },
+        category: "comment",
+        body: "Original comment text.",
+      })
+      expect(created.status).toBe(200)
+      const id = created.json.annotation.id
+
+      // PATCH with body is refused (400) and leaves text untouched.
+      const patchBody = await app.fetch(
+        new Request(`http://localhost/api/spaces/pricing/annotations/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: "Rewritten text." }),
+        })
+      )
+      expect(patchBody.status).toBe(400)
+      expect(((await patchBody.json()) as { code?: string }).code).toBe("VALIDATION_ERROR")
+      expect((await list())[0]?.body).toBe("Original comment text.")
+
+      // Title, labels, and status updates still succeed.
+      const patchMeta = await app.fetch(
+        new Request(`http://localhost/api/spaces/pricing/annotations/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Pricing question", labels: ["review"], status: "open" }),
+        })
+      )
+      expect(patchMeta.status).toBe(200)
+      expect((await list())[0]).toMatchObject({
+        body: "Original comment text.",
+        title: "Pricing question",
+        labels: ["review"],
+        status: "open",
+      })
+
+      // Agent tool refuses body edits on both released and preview surfaces,
+      // and still allows metadata updates, replies, and resolving.
+      for (const surface of ["released", "preview"] as const) {
+        const server = createWorktableMcpServer({
+          version: "test",
+          surface,
+          scopes: ["*"],
+          identity: finn,
+          principal: finn.principal,
+        })
+        const client = new Client({ name: "agent", version: "1" })
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+        try {
+          const denied = await client.callTool({
+            name: "worktable_annotations_write",
+            arguments: { spaceId: "pricing", annotationId: id, patch: { body: "Agent rewrite." } },
+          })
+          expect(denied.isError).toBe(true)
+          expect((await list())[0]?.body).toBe("Original comment text.")
+
+          const allowed = await client.callTool({
+            name: "worktable_annotations_write",
+            arguments: { spaceId: "pricing", annotationId: id, patch: { labels: ["checked"] } },
+          })
+          expect(allowed.isError).toBeFalsy()
+        } finally {
+          await client.close()
+        }
+      }
+
+      const replied = await post(`/${id}/replies`, { body: "Correction in reply." })
+      expect(replied.status).toBe(200)
+      const resolved = await post(`/${id}/resolve`, { reason: "Done" })
+      expect(resolved.status).toBe(200)
+      expect(resolved.json.annotation).toMatchObject({
+        body: "Original comment text.",
+        status: "resolved",
+      })
+    })
   })
 }

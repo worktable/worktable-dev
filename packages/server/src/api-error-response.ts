@@ -32,8 +32,11 @@ export function apiErrorResponse(err: Error, c: Context): Response {
   if (err instanceof WorkspaceUnavailableError) {
     return c.json({ error: err.message, code: err.code }, 503)
   }
-  // A comment on a Doc that is not there, or a comment that is gone.
+  // A comment on a Doc that is not there, a comment that is gone, or an invalid update.
   if (err instanceof DocumentAnnotationError) {
+    if (err.reason === "invalid") {
+      return c.json({ error: err.message, code: "VALIDATION_ERROR" }, 400)
+    }
     return err.reason === "not-found"
       ? c.json({ error: err.message, code: "NOT_FOUND" }, 404)
       : c.json({ error: err.message, code: "CONFLICT" }, 409)

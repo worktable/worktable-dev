@@ -263,7 +263,8 @@ function broadcastAnnotation(
   })
 }
 
-function documentAnnotationStatus(error: DocumentAnnotationError): 404 | 409 {
+function documentAnnotationStatus(error: DocumentAnnotationError): 400 | 404 | 409 {
+  if (error.reason === "invalid") return 400
   return error.reason === "not-found" ? 404 : 409
 }
 
@@ -1336,7 +1337,13 @@ documentsRouter.post(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1371,7 +1378,13 @@ documentsRouter.patch(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1417,7 +1430,13 @@ documentsRouter.post(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1452,7 +1471,13 @@ documentsRouter.post(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }

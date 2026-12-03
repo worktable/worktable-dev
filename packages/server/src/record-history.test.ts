@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { drainActivity, runAsActivityActor } from "./activity-log.ts"
+import { drainActivity, listActivity, runAsActivityActor } from "./activity-log.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
 import {
@@ -337,6 +337,45 @@ describe("record history", () => {
     }
   })
 
+  it("opens an Activity line to the records it covers and what its actor changed in them", async () => {
+    const asAgent = <T>(work: () => Promise<T>) =>
+      runAsActivityActor(agent, work)
+    for (const id of ["a", "b", "c"]) {
+      await createRecord("outreach", "queue", { id, data: { title: id, status: "pending" } })
+    }
+    // The agent approves two in one call and one more alone; a person skips a third.
+    await asAgent(() =>
+      batchRecordActivity(async () => {
+        for (const id of ["a", "b"]) {
+          await updateRecord("outreach", "queue", id, { data: { status: "approved" }, updatedBy: agent.id })
+        }
+      })
+    )
+    await asAgent(() => updateRecord("outreach", "queue", "a", { data: { final_text: "Done" }, updatedBy: agent.id }))
+    await request("PATCH", `${queue}/c`, { data: { status: "skipped" } })
+    await drainActivity()
+
+    // Its lines combine into one for the day, naming every record they touched.
+    const { entries } = await listActivity({ visibleSpaces: new Set(["outreach"]), includeRecords: true, includeThreads: false, includeComments: false, limit: 20 })
+    const line = entries.find((entry) => entry.action === "records.updated" && entry.actor.id === agent.id)!
+    expect(line.count).toBe(3)
+    expect([...(line.records ?? [])].sort()).toEqual(["a", "b"])
+    expect(line.calls).toHaveLength(2)
+
+    // Opened, it lists those records with the changes that actor made between its first and last event.
+    const { status, json } = await request<{ records: Array<{ id: string; changes: RecordChange[] }> }>(
+      "POST",
+      `${queue}/changes`,
+      { records: line.records, calls: line.calls }
+    )
+    expect(status).toBe(200)
+    const byId = Object.fromEntries(json.records.map((record) => [record.id, record.changes]))
+    expect(byId.a!.map((change) => Object.keys(change.fields ?? {}))).toEqual([["final_text"], ["status"]])
+    expect(byId.b!.map((change) => change.fields?.status?.after)).toEqual(["approved"])
+    // The person's change to another record is not the agent's line.
+    expect(byId.c).toBeUndefined()
+  })
+
   it("marks the records one call changed, and holds history to the retention policy", async () => {
     const asAgent = <T>(work: () => Promise<T>) =>
       runAsActivityActor(agent, work)
@@ -369,8 +408,10 @@ describe("record history", () => {
         })
       )
     }
-    // A change made alone names no call.
-    expect((await read("a"))[0]?.call).toBeUndefined()
+    // A change made alone is its own call.
+    const [last, before] = await read("a")
+    expect(last?.call).toBeTruthy()
+    expect(last?.call).not.toBe(before?.call)
 
     expect((await read("a")).map((change) => change.fields?.status?.after)).toEqual(
       ["seen", "posted"]

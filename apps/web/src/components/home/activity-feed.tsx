@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router"
-import { useId, type ReactNode } from "react"
-import { ChevronsRight } from "lucide-react"
+import { lazy, Suspense, useId, useState, type ReactNode } from "react"
+import { ChevronDown, ChevronsRight } from "lucide-react"
 import type {
   ActivityActor,
   ActivityEntry,
@@ -446,6 +446,11 @@ export function ActivityTimelineEntry({
   )
 }
 
+// What a Records line covers loads only when one is opened.
+const ActivityRecordChanges = lazy(
+  () => import("@/components/records/activity-record-changes")
+)
+
 export function ActivityItem({
   entry,
   spaceName,
@@ -456,11 +461,41 @@ export function ActivityItem({
   /** The final entry in a run; its badge ends the line. */
   last?: boolean
 }) {
+  const [open, setOpen] = useState(false)
+  // A Records line opens to the records it covers and what changed in them;
+  // removed records keep nothing to show.
+  const opens =
+    entry.target.kind === "collection" &&
+    entry.spaceId !== null &&
+    entry.action !== "records.removed" &&
+    Boolean(entry.records?.length) &&
+    Boolean(entry.calls?.length)
   return (
     <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last}>
       <p className="break-words">
         <Sentence entry={entry} />
+        {opens && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? "Hide Changes" : "Show Changes"}
+            onClick={() => setOpen(!open)}
+            className="ml-1 inline-flex size-5 translate-y-1 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+          </button>
+        )}
       </p>
+      {opens && open && entry.target.kind === "collection" && (
+        <Suspense fallback={null}>
+          <ActivityRecordChanges
+            spaceId={entry.spaceId!}
+            collectionId={entry.target.collectionId}
+            records={entry.records!}
+            calls={entry.calls!}
+          />
+        </Suspense>
+      )}
       {entry.quote && entry.action.startsWith("comment.") && (
         <Quote className="mt-1.5 line-clamp-2">
           {entry.quote}

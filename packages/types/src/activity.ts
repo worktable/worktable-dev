@@ -85,6 +85,10 @@ export const ActivityEventSchema = z.object({
   category: z.enum(["comment", "instruction"]).optional(),
   /** Number of items the event covers, such as records added. */
   count: z.number().int().positive().optional(),
+  /** Records events: the records it covers, up to the first 50. */
+  records: z.array(z.string().min(1)).max(50).optional(),
+  /** Records events: the calls that made it, so its changes can be found. */
+  calls: z.array(z.string().min(1)).max(50).optional(),
   /**
    * A move: where it moved from and to. The target's own path follows later
    * moves, so the line can still open what moved.

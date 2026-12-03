@@ -378,13 +378,16 @@ export function RecordDetailBody({
               {archiveNotice}
               {narrativeContent}
               {sourcesContent}
-              {historyContent}
+              {/* Beside the side column History closes the main one; under it,
+                  where the columns stack, it comes last. */}
+              <div className="hidden lg:block">{historyContent}</div>
             </div>
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
               {propertiesContent}
               {moreContent}
               {provenanceContent}
             </aside>
+            <div className="lg:hidden">{historyContent}</div>
           </div>
         ) : (
           <div className="max-w-3xl space-y-4 px-5 pb-12 sm:px-8 lg:px-10">

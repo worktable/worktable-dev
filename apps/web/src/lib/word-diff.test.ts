@@ -18,12 +18,18 @@ describe("diffWords", () => {
     )
   })
 
-  it("gives the new text back from what is kept and added", () => {
-    const before = "One two three. Four five six."
-    const after = "One three. Four five six seven."
-    const parts = diffWords(before, after)
-    expect(parts.filter((part) => part.kind !== "removed").map((part) => part.text).join("")).toBe(after)
-    expect(parts.filter((part) => part.kind !== "added").map((part) => part.text).join("")).toBe(before)
+  it("gives each text back from what is kept, added and removed", () => {
+    for (const [before, after] of [
+      ["One two three. Four five six.", "One three. Four five six seven."],
+      // Spacing alone changed.
+      ["const x = 1;", "const  x = 1;"],
+      ["First line. Second line.", "First line.\nSecond line."],
+    ] as const) {
+      const parts = diffWords(before, after)
+      expect(parts.filter((part) => part.kind !== "removed").map((part) => part.text).join("")).toBe(after)
+      expect(parts.filter((part) => part.kind !== "added").map((part) => part.text).join("")).toBe(before)
+      expect(parts.some((part) => part.kind !== "same")).toBe(true)
+    }
   })
 })
 

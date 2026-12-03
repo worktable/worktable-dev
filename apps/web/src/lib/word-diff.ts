@@ -74,10 +74,9 @@ export function diffWords(before: string, after: string): WordPart[] {
     while (j < midB.length) push(parts, "added", midB[j++]!)
   }
   push(parts, "same", a.slice(endA).join(""))
-  // A removal or addition of nothing but spaces reads as the text around it.
-  const merged: WordPart[] = []
-  for (const part of parts)
-    push(merged, part.kind !== "same" && !isWord(part.text) ? "same" : part.kind, part.text)
+  // Spacing that changed stays marked like any other change, so each side
+  // still reads back exactly as it was.
+  const merged = parts
   // Texts that share too little read as one replaced by the other: marking
   // the few words they happen to share would interleave the two.
   const words = (kind: WordPart["kind"]) =>

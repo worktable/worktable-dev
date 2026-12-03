@@ -441,6 +441,9 @@ export function RecordHistory({
                 {change.reason && field === null && (
                   <p className="mt-1.5 break-words text-foreground/90">{change.reason}</p>
                 )}
+                {change.detailTooLarge && field === null && (
+                  <p className="mt-1.5 text-muted-foreground">Too many fields changed to show</p>
+                )}
                 {rows.length > 0 && (
                   <dl className="mt-2 space-y-3">
                     {rows.map((row) => (

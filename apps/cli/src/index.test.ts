@@ -2049,23 +2049,44 @@ describe("MCP exposure and rotation command integration", () => {
     }
   })
 
-  it("prints the rotation note pointing remote reconnects at the pairing flow", () => {
+  it("announces what will change before updating agents and leaves other agents untouched once no shared token remains", () => {
     const { ws, app, cleanup } = tempWsAppPair()
     const home = mkdtempSync(join(tmpdir(), "wt-home-"))
     try {
       expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      const { stdout, exitCode } = runCli(["mcp", "setup", "cursor"], {
+      const first = runCli(["mcp", "setup", "cursor"], {
         WORKTABLE_WORKSPACE: ws,
         WORKTABLE_APP_DIR: app,
         HOME: home,
       })
-      expect(exitCode).toBe(0)
-      // The note comes only after every local config succeeds. Pairing-connected
-      // remote agents keep their own tokens; the note points any old shared-token
-      // remote at the pairing flow instead of dumping a fresh raw bearer.
-      expect(stdout).toContain("Updated 1 agent on this machine")
-      expect(stdout).toContain("worktable agent invite")
-      expect(stdout).not.toMatch(/Bearer wt_[0-9a-f]{12}_/)
+      expect(first.exitCode).toBe(0)
+      const firstPlanIdx = first.stdout.indexOf(
+        "Updating 1 agent on this machine (Cursor) with a new token to replace the old shared token."
+      )
+      const firstStatusIdx = first.stdout.indexOf("configured")
+      expect(firstPlanIdx).toBeGreaterThanOrEqual(0)
+      expect(firstStatusIdx).toBeGreaterThan(firstPlanIdx)
+      expect(first.stdout).toContain("worktable agent invite")
+      expect(first.stdout).not.toMatch(/Bearer wt_[0-9a-f]{12}_/)
+
+      // The legacy shared token is now retired: adding another client updates only that client.
+      const cursorPath = join(home, ".cursor", "mcp.json")
+      const cursorBefore = readFileSync(cursorPath, "utf8")
+      const second = runCli(["mcp", "setup", "opencode"], {
+        WORKTABLE_WORKSPACE: ws,
+        WORKTABLE_APP_DIR: app,
+        HOME: home,
+      })
+      expect(second.exitCode).toBe(0)
+      const secondPlanIdx = second.stdout.indexOf(
+        "Updating 1 agent on this machine (opencode) with a new token."
+      )
+      const secondStatusIdx = second.stdout.indexOf("configured")
+      expect(secondPlanIdx).toBeGreaterThanOrEqual(0)
+      expect(secondStatusIdx).toBeGreaterThan(secondPlanIdx)
+      expect(second.stdout).not.toContain("old shared token")
+      expect(second.stdout).not.toContain("Cursor")
+      expect(readFileSync(cursorPath, "utf8")).toBe(cursorBefore)
     } finally {
       rmSync(home, { recursive: true, force: true })
       cleanup()

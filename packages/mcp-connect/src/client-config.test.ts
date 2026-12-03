@@ -265,6 +265,42 @@ describe("installClient", () => {
     expect(readFileSync(path)).toEqual(corrupt);
   });
 
+  it("treats 0-byte and whitespace-only JSON config files as empty objects", () => {
+    useTempRuntime();
+    const cursorPath = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
+    mkdirSync(dirname(cursorPath), { recursive: true });
+    writeFileSync(cursorPath, "");
+
+    expect(preflightClient("cursor", { replace: true }).ok).toBe(true);
+    expect(installClient("cursor", TARGET).ok).toBe(true);
+    expect(JSON.parse(readFileSync(cursorPath, "utf8"))).toEqual({
+      mcpServers: {
+        worktable: {
+          url: TARGET.endpoint,
+          headers: { Authorization: `Bearer ${TARGET.token}` },
+        },
+      },
+    });
+
+    const opencodePath = process.env["WORKTABLE_OPENCODE_CONFIG"]!;
+    mkdirSync(dirname(opencodePath), { recursive: true });
+    writeFileSync(opencodePath, "   \n\t\n");
+
+    expect(preflightClient("opencode", { replace: true }).ok).toBe(true);
+    expect(installClient("opencode", TARGET).ok).toBe(true);
+    expect(JSON.parse(readFileSync(opencodePath, "utf8"))).toEqual({
+      mcp: {
+        servers: {
+          worktable: {
+            type: "remote",
+            url: TARGET.endpoint,
+            headers: { Authorization: `Bearer ${TARGET.token}` },
+          },
+        },
+      },
+    });
+  });
+
   it("treats the same tokenless entry as done, but not when a key is still to come", () => {
     useTempRuntime();
     const endpoint = "http://127.0.0.1:7999/mcp";

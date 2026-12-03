@@ -159,6 +159,7 @@ import {
 } from "@worktable/mcp-connect"
 import {
   DEFAULT_AGENT_TOKEN_SCOPES,
+  MCP_CLIENTS,
   MCP_SNIPPET_CLIENT_IDS,
   mcpClientSnippet,
   type McpSnippetClientId,
@@ -4625,20 +4626,24 @@ async function mcpSetup(
     // Only this machine reaches a local Worktable, so there is nothing more to say.
     results = await setupManagedClients(clients, false, keys)
   } else {
-    results = await setupManagedClients(clients, false, keys)
-    const one = results.length === 1
-    // Every connected agent gets a new token, since any of them may still hold
-    // the old shared one; say so when that is more than the command named.
-    const others =
-      results.length > clients.length
-        ? " Your other connected agents got new tokens too."
-        : ""
-    console.log()
-    console.log(
-      style.yellow(
-        `Updated ${results.length} agent${one ? "" : "s"} on this machine. ${one ? "It has" : "Each has"} a new token, and the old ${one ? "one" : "ones"} no longer work${one ? "s" : ""}.${others} Agents on other machines keep working unless they used the old shared token; reconnect those with \`worktable agent invite\`.`
-      )
-    )
+    results = await setupManagedClients(clients, false, keys, {
+      onPlan: ({ clientIds, retireSharedToken }) => {
+        const names = clientIds.map((id) => MCP_CLIENTS[id].label).join(", ")
+        const one = clientIds.length === 1
+        const replacingShared = retireSharedToken
+          ? " to replace the old shared token"
+          : ""
+        const remote = retireSharedToken
+          ? " Agents on other machines keep working unless they used the old shared token; reconnect those with `worktable agent invite`."
+          : ""
+        console.log(
+          style.yellow(
+            `Updating ${clientIds.length} agent${one ? "" : "s"} on this machine (${names}) with ${one ? "a new token" : "new tokens"}${replacingShared}. ${one ? "Its old token will stop working" : "Their old tokens will stop working"}.${remote}`
+          )
+        )
+        console.log()
+      },
+    })
   }
   // Only the agents this command named, not the others it gave new keys.
   await offerRulesHere(

@@ -555,7 +555,7 @@ function CommentThread({
           createdAt={annotation.createdAt}
           title={annotation.title}
           passage={quote && (
-            <div className="mt-0.5 mb-2 flex items-start gap-2">
+            <div className="mt-0.5 mb-1 flex items-start gap-2">
               {detached ? (
                 <PassageQuote presentation="inline" removed className="min-w-0 flex-1">
                   {quote}
@@ -575,7 +575,7 @@ function CommentThread({
                 <Button
                   size="xs"
                   variant="ghost"
-                  className="shrink-0 text-primary-text"
+                  className="-mt-1.5 shrink-0 text-primary-text"
                   onClick={onOriginal}
                 >
                   Original

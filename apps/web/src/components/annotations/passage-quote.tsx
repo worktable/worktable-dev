@@ -21,9 +21,9 @@ export function PassageQuote({
       className={cn(
         "block border-s-2 text-[0.8125rem] leading-5 wrap-break-word",
         presentation === "inline"
-          ? "border-border ps-2 text-reading-foreground"
+          ? "border-accent-bronze ps-2 text-reading-foreground"
           : "rounded-e-md border-accent-bronze/70 bg-accent-bronze/10 px-2.5 py-1 text-reading-foreground",
-        removed && "text-muted-foreground line-through decoration-muted-foreground/50",
+        removed && "border-accent-bronze/45 text-muted-foreground line-through decoration-muted-foreground/50",
         className
       )}
     >

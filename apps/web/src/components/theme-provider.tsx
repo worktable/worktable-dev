@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import * as React from "react"
 import { DEFAULT_THEME, THEME_STORAGE_KEY } from "@/lib/theme"
+import { reportDesktopAppearance } from "@/lib/desktop-appearance"
 import { THEME_SHELL_COLORS } from "@worktable/ui/theme"
 
 type Theme = "dark" | "light" | "system"
@@ -148,6 +149,7 @@ export function ThemeProvider({
 
   React.useEffect(() => {
     applyTheme(theme)
+    reportDesktopAppearance(theme)
 
     if (theme !== "system") {
       return undefined

@@ -12,7 +12,7 @@
     "test:browser": "bun run ../../scripts/testing/run.ts full --suite desktop-browser",
     "dev:isolated": "bun run scripts/dev-isolated.ts",
     "native:dev": "bun run prepare:runtime && tauri dev",
-    "native:dev:isolated": "bun run prepare:runtime && tauri dev --config src-tauri/tauri.isolated.conf.json --additional-watch-folders ../ui",
+    "native:dev:isolated": "bun run prepare:runtime && tauri dev --config src-tauri/tauri.isolated.conf.json",
     "native:build:prepared": "tauri build && bun run scripts/verify-bundle.ts",
     "release:prepare": "bun run prepare:runtime && bun run check:prepared",
     "native:build:release:prepared": "bun run scripts/build-release-bundle.ts",
@@ -20,10 +20,34 @@
     "release:finalize": "bun run scripts/finalize-release.ts",
     "native:build": "bun run prepare:runtime:fresh && bun run native:build:prepared",
     "native:build:staging": "bun run prepare:runtime:fresh && bun run native:build:staging:prepared",
-    "ci": "bun run prepare:runtime:fresh && bun run check:prepared && bun run native:build:prepared && bun run scripts/smoke-bundle.ts"
+    "ci": "bun run prepare:runtime:fresh && bun run check:prepared && bun run native:build:prepared && bun run scripts/smoke-bundle.ts",
+    "build:shell": "vite build --config ui/vite.config.ts",
+    "dev:shell": "vite --config ui/vite.config.ts",
+    "lint": "eslint ui",
+    "typecheck": "tsc -p ui/tsconfig.json"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "1.61.1",
-    "@tauri-apps/cli": "2.12.4"
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "2.12.4",
+    "@types/react": "^19.2.10",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.2.0",
+    "eslint": "^9.39.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "tailwindcss": "^4.1.18",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.2",
+    "vite": "^7.3.8"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@worktable/ui": "workspace:*",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.9",
+    "react-dom": "^19.2.9"
   }
 }

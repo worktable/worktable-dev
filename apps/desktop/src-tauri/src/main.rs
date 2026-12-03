@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod cloud_auth;
 mod connections;
 mod credential_store;
@@ -8,6 +9,7 @@ mod release_channel;
 mod remote_connection;
 mod updater;
 
+use appearance::{Appearance, DesktopAppearance, Report};
 use cloud_auth::{
     CloudAuthController, CloudAuthError, CloudUser, CloudWebViewSession, WORKTABLE_CLOUD_ORIGIN,
 };
@@ -54,7 +56,7 @@ use tauri::{
         Cookie, DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder,
         WebviewWindowBuilder,
     },
-    AppHandle, Manager, Runtime, State, Webview, WebviewUrl, WindowEvent,
+    AppHandle, Emitter, EventTarget, Manager, Runtime, State, Webview, WebviewUrl, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -73,6 +75,9 @@ use updater::{
 
 const TRUSTED_WEBVIEW_LABEL: &str = "trusted-shell";
 const WORKSPACE_WEBVIEW_LABEL: &str = "workspace";
+/// Pushed to the trusted shell, without a payload, when the bootstrap or
+/// updater status changes; the shell then reads both through its commands.
+const SHELL_STATE_EVENT: &str = "desktop://shell-state";
 // A WebviewWindow uses one label for both the native window and its content
 // webview. Keeping the trusted shell as that content view avoids leaving Tao's
 // cursor-owning placeholder view underneath every workspace WKWebView.
@@ -712,6 +717,9 @@ struct DesktopHostState {
     operation_in_progress: Mutex<bool>,
     active_instance_token: Mutex<Option<String>>,
     workspace_native_commands: Mutex<&'static str>,
+    /// The origin Desktop opened the workspace webview at, from its creation
+    /// until it closes, whether or not the connection is ready yet.
+    workspace_origin: Mutex<Option<tauri::Url>>,
     picker_directory_hint: Mutex<Option<PathBuf>>,
     connection_generation: AtomicU64,
     connection_changed: tokio::sync::Notify,
@@ -755,6 +763,7 @@ impl Default for DesktopHostState {
             operation_in_progress: Mutex::new(false),
             active_instance_token: Mutex::new(None),
             workspace_native_commands: Mutex::new("pending"),
+            workspace_origin: Mutex::new(None),
             picker_directory_hint: Mutex::new(picker_directory_hint_from_env()),
             connection_generation: AtomicU64::new(0),
             connection_changed: tokio::sync::Notify::new(),
@@ -3648,6 +3657,75 @@ fn desktop_workspace_open_external(
     }
     open_external_url(&app, &url);
     Ok(())
+}
+
+/// Whether a page is the workspace webview at the origin Desktop opened it
+/// at. The connection may not be ready yet: a self-hosted page signs in, and a
+/// local page loads, before Desktop marks the connection ready.
+fn page_is_at_workspace_origin(
+    label: &str,
+    page_url: Option<&tauri::Url>,
+    workspace_origin: Option<&tauri::Url>,
+) -> bool {
+    label == WORKSPACE_WEBVIEW_LABEL
+        && matches!(
+            (page_url, workspace_origin),
+            (Some(url), Some(origin)) if same_workspace_origin(url, origin)
+        )
+}
+
+/// Applies the appearance the person chose in their Worktable (light, dark or
+/// system) to the window and keeps it for the next launch. A page the update
+/// screen covers has its latest report held and applied once it shows again.
+#[tauri::command]
+fn desktop_workspace_set_appearance(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, DesktopHostState>,
+    appearance: String,
+) -> Result<(), String> {
+    let workspace_origin = state
+        .workspace_origin
+        .lock()
+        .map_err(|_| "desktop workspace origin lock is poisoned".to_string())?
+        .clone();
+    if !page_is_at_workspace_origin(
+        webview.label(),
+        webview.url().ok().as_ref(),
+        workspace_origin.as_ref(),
+    ) {
+        return Err("native appearance command requires the Desktop workspace page".into());
+    }
+    let appearance =
+        Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
+    let report = app.state::<DesktopAppearance>().report(appearance);
+    if updater_surface_active(&app) {
+        app.state::<DesktopAppearance>().hold(report);
+        return Ok(());
+    }
+    apply_appearance(&app, report)
+}
+
+/// Shows `appearance` in the window and saves it; whatever fails is tried
+/// again by the next report of the same appearance.
+fn apply_appearance<R: Runtime>(app: &AppHandle<R>, report: Report) -> Result<(), String> {
+    app.state::<DesktopAppearance>()
+        .apply(report, |theme| match app.get_window(WINDOW_LABEL) {
+            Some(window) => window.set_theme(theme).map_err(|error| error.to_string()),
+            None => Err("the Desktop window is unavailable".into()),
+        })
+}
+
+/// Applies the report a covered page made, once the update screen is gone.
+fn apply_held_appearance<R: Runtime>(app: &AppHandle<R>) {
+    if updater_surface_active(app) {
+        return;
+    }
+    if let Some(report) = app.state::<DesktopAppearance>().take_held() {
+        if let Err(error) = apply_appearance(app, report) {
+            eprintln!("[Worktable Desktop] {error}");
+        }
+    }
 }
 
 /// What the workspace page at a URL may do with this Mac's own controls
@@ -6917,6 +6995,7 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, mut status: DesktopBootstrapStatus
     if let Ok(mut current) = app.state::<DesktopHostState>().status.lock() {
         *current = status;
     }
+    notify_shell_state(app);
     sync_workspace_menu(
         app,
         change_available,
@@ -6925,6 +7004,17 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, mut status: DesktopBootstrapStatus
     );
     if let Err(error) = complete_healthy_desktop_boot(app) {
         eprintln!("[Worktable Desktop] failed to finish the healthy boot transition: {error}");
+    }
+}
+
+/// Tells the trusted shell, and only it, that its status changed.
+fn notify_shell_state<R: Runtime>(app: &AppHandle<R>) {
+    if let Err(error) = app.emit_to(
+        EventTarget::webview(TRUSTED_WEBVIEW_LABEL),
+        SHELL_STATE_EVENT,
+        (),
+    ) {
+        eprintln!("[Worktable Desktop] failed to notify the start-up page: {error}");
     }
 }
 
@@ -7923,6 +8013,10 @@ fn create_workspace_webview(
     let expected_origin = origin
         .parse::<tauri::Url>()
         .map_err(|error| format!("invalid Worktable connection origin: {error}"))?;
+    if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
+        *opened = Some(expected_origin.clone());
+    }
+    app.state::<DesktopAppearance>().workspace_opened();
     let start_url = expected_origin
         .join(initial_path)
         .map_err(|error| format!("invalid Worktable initial route: {error}"))?;
@@ -8211,6 +8305,10 @@ fn reset_workspace_boundary<R: Runtime>(app: &AppHandle<R>) {
 
 fn close_workspace_webview<R: Runtime>(app: &AppHandle<R>) {
     reset_workspace_boundary(app);
+    if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
+        *opened = None;
+    }
+    app.state::<DesktopAppearance>().workspace_closed();
     let _ = show_trusted_shell_surface(app);
     if let Some(workspace) = app.get_webview(WORKSPACE_WEBVIEW_LABEL) {
         let _ = workspace.close();
@@ -8673,7 +8771,7 @@ fn show_workspace_full_screen<R: Runtime>(app: &AppHandle<R>, full_screen: bool)
     }
 }
 
-fn build_window(app: &mut tauri::App) -> Result<(), String> {
+fn build_window(app: &mut tauri::App, appearance: Option<Appearance>) -> Result<(), String> {
     let window_builder = WebviewWindowBuilder::new(
         app,
         TRUSTED_WEBVIEW_LABEL,
@@ -8683,6 +8781,7 @@ fn build_window(app: &mut tauri::App) -> Result<(), String> {
     .title("Worktable")
     .inner_size(1280.0, 820.0)
     .min_inner_size(820.0, 600.0)
+    .theme(appearance::window_theme(appearance))
     .on_page_load(|_webview, payload| {
         let stage = match payload.event() {
             PageLoadEvent::Started => "started loading",
@@ -9291,6 +9390,7 @@ fn main() {
         )
         .manage(DesktopHostState::default())
         .manage(DesktopUpdaterState::default())
+        .manage(DesktopAppearance::default())
         .manage(PageUpdateRequests::default())
         .menu(build_desktop_menu)
         .on_menu_event(handle_desktop_menu_event)
@@ -9318,6 +9418,7 @@ fn main() {
             desktop_workspace_check_for_updates,
             desktop_workspace_restart_to_update,
             desktop_workspace_set_update_channel,
+            desktop_workspace_set_appearance,
             desktop_select_connection_provider,
             desktop_start_cloud_connection,
             desktop_cancel_cloud_connection,
@@ -9345,12 +9446,21 @@ fn main() {
                     app.package_info().version.to_string().as_str(),
                 )
                 .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+            let shell_handle = app.handle().clone();
+            app.state::<DesktopUpdaterState>().on_change(move || {
+                notify_shell_state(&shell_handle);
+                apply_held_appearance(&shell_handle);
+            });
             sync_update_menu(app.handle());
+            let appearance = app
+                .state::<DesktopAppearance>()
+                .initialize(&runtime.shell_data_root);
             *app.state::<DesktopHostState>()
                 .runtime
                 .lock()
                 .map_err(|_| "desktop runtime lock is poisoned")? = Some(runtime);
-            build_window(app).map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+            build_window(app, appearance)
+                .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
             if updater_surface_active(app.handle()) {
                 show_updater_surface(app.handle())
                     .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
@@ -9404,6 +9514,42 @@ mod tests {
 
         // Ready with no workspace showing hides nothing.
         assert!(!DeferredShellHide::default().shell_ready());
+    }
+
+    #[test]
+    fn only_the_workspace_page_at_its_opened_origin_sets_the_appearance() {
+        let opened = "http://127.0.0.1:7480".parse::<tauri::Url>().unwrap();
+        let page = "http://127.0.0.1:7480/spaces/general"
+            .parse::<tauri::Url>()
+            .unwrap();
+        let elsewhere = "http://127.0.0.1:7481/".parse::<tauri::Url>().unwrap();
+        assert!(page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&page),
+            Some(&opened)
+        ));
+        // Another origin, such as a previous connection's page still loading.
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&elsewhere),
+            Some(&opened)
+        ));
+        // No workspace open, or not the workspace webview at all.
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&page),
+            None
+        ));
+        assert!(!page_is_at_workspace_origin(
+            TRUSTED_WEBVIEW_LABEL,
+            Some(&page),
+            Some(&opened)
+        ));
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            None,
+            Some(&opened)
+        ));
     }
 
     #[test]

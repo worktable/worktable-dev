@@ -13,9 +13,9 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "bun run scripts/serve-ui.ts",
+    command: "bun run build:shell && bun run scripts/serve-ui.ts",
     url: "http://127.0.0.1:15321",
     reuseExistingServer: false,
-    timeout: 30_000,
+    timeout: 60_000,
   },
 })

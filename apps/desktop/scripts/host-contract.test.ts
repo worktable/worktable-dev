@@ -195,6 +195,8 @@ describe("desktop package contracts", () => {
         "allow-desktop-cloud-end-session",
         "allow-desktop-remove-connection",
         "core:window:allow-start-dragging",
+        "core:event:allow-listen",
+        "core:event:allow-unlisten",
       ])
     )
     expect(workspaceChromeCapability.identifier).toBe("workspace-window-chrome")
@@ -205,6 +207,7 @@ describe("desktop package contracts", () => {
     })
     expect(workspaceChromeCapability.permissions).toEqual([
       "core:window:allow-start-dragging",
+      "allow-desktop-workspace-set-appearance",
     ])
     expect(workspaceAgentSkillsCapability).toMatchObject({
       identifier: "workspace-agent-skills",
@@ -323,7 +326,7 @@ describe("desktop package contracts", () => {
       bundle: { createUpdaterArtifacts: true },
       build: {
         beforeBuildCommand:
-          "bun run scripts/verify-fonts.ts && bun run scripts/sign-preview-runtime.ts --release",
+          "bun run scripts/verify-fonts.ts && bun run build:shell && bun run scripts/sign-preview-runtime.ts --release",
       },
       $schema: "https://schema.tauri.app/config/2",
     })

@@ -7,11 +7,12 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     process,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex,
+        Mutex, MutexGuard, OnceLock,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -133,8 +134,99 @@ impl DesktopUpdaterStatus {
     }
 }
 
-pub struct DesktopUpdaterState {
+type StatusListener = Box<dyn Fn() + Send + Sync>;
+
+/// The updater status, which announces each change that the trusted shell
+/// would show, so the shell re-reads it instead of polling. Every write goes
+/// through `lock`; reading never announces anything.
+struct ObservedStatus {
     status: Mutex<DesktopUpdaterStatus>,
+    listener: OnceLock<StatusListener>,
+}
+
+impl ObservedStatus {
+    fn new(status: DesktopUpdaterStatus) -> Self {
+        Self {
+            status: Mutex::new(status),
+            listener: OnceLock::new(),
+        }
+    }
+
+    fn lock(&self) -> Result<StatusGuard<'_>, ()> {
+        let guard = self.status.lock().map_err(|_| ())?;
+        Ok(StatusGuard {
+            guard: Some(guard),
+            before: None,
+            listener: self.listener.get(),
+        })
+    }
+}
+
+struct StatusGuard<'a> {
+    guard: Option<MutexGuard<'a, DesktopUpdaterStatus>>,
+    /// The status as it was before the first write through this guard.
+    before: Option<DesktopUpdaterStatus>,
+    listener: Option<&'a StatusListener>,
+}
+
+impl Deref for StatusGuard<'_> {
+    type Target = DesktopUpdaterStatus;
+
+    fn deref(&self) -> &Self::Target {
+        self.guard
+            .as_ref()
+            .expect("status guard is held until drop")
+    }
+}
+
+impl DerefMut for StatusGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let status = self
+            .guard
+            .as_mut()
+            .expect("status guard is held until drop");
+        if self.before.is_none() && self.listener.is_some() {
+            self.before = Some(status.clone());
+        }
+        status
+    }
+}
+
+impl Drop for StatusGuard<'_> {
+    fn drop(&mut self) {
+        let guard = self.guard.take();
+        let (Some(before), Some(listener)) = (self.before.take(), self.listener) else {
+            return;
+        };
+        let Some(after) = guard.as_deref().cloned() else {
+            return;
+        };
+        // Announce after the lock is released, so the listener may read.
+        drop(guard);
+        if status_change_is_visible(&before, &after) {
+            listener();
+        }
+    }
+}
+
+/// Whether the shell could show the difference: it shows the status only on
+/// the update surface, and download progress in whole percent (or megabytes
+/// when the size is unknown).
+fn status_change_is_visible(before: &DesktopUpdaterStatus, after: &DesktopUpdaterStatus) -> bool {
+    if before == after || !(before.surface_visible || after.surface_visible) {
+        return false;
+    }
+    let progress = |status: &DesktopUpdaterStatus| match status.total_bytes {
+        Some(total) if total > 0 => status.downloaded_bytes.saturating_mul(100) / total,
+        _ => status.downloaded_bytes / (1024 * 1024),
+    };
+    let mut same_apart_from_bytes = before.clone();
+    same_apart_from_bytes.downloaded_bytes = after.downloaded_bytes;
+    same_apart_from_bytes != *after || progress(before) != progress(after)
+}
+
+pub struct DesktopUpdaterState {
+    status: ObservedStatus,
     persisted: Mutex<PersistedUpdaterState>,
     state_path: Mutex<Option<PathBuf>>,
     recovery_path: Mutex<Option<PathBuf>>,
@@ -158,7 +250,7 @@ pub struct DesktopUpdaterState {
 impl Default for DesktopUpdaterState {
     fn default() -> Self {
         Self {
-            status: Mutex::new(DesktopUpdaterStatus::idle(env!("CARGO_PKG_VERSION"))),
+            status: ObservedStatus::new(DesktopUpdaterStatus::idle(env!("CARGO_PKG_VERSION"))),
             persisted: Mutex::new(PersistedUpdaterState::default()),
             state_path: Mutex::new(None),
             recovery_path: Mutex::new(None),
@@ -177,6 +269,12 @@ impl Default for DesktopUpdaterState {
 }
 
 impl DesktopUpdaterState {
+    /// Calls `listener` after each change the trusted shell would show. Only
+    /// the first listener is kept.
+    pub fn on_change(&self, listener: impl Fn() + Send + Sync + 'static) {
+        let _ = self.status.listener.set(Box::new(listener));
+    }
+
     pub fn initialize(&self, app_data_root: &Path, current_version: &str) -> Result<(), String> {
         let path = app_data_root.join(UPDATE_STATE_FILE);
         let recovery_path = app_data_root.join(UPDATE_RECOVERY_FILE);
@@ -1174,6 +1272,36 @@ fn write_private_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shell_hears_only_about_changes_it_would_show() {
+        let state = DesktopUpdaterState::default();
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = heard.clone();
+        state.on_change(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let heard = || heard.load(Ordering::SeqCst);
+
+        // Reading, and work behind a hidden surface, stay quiet.
+        let _ = state.snapshot().unwrap();
+        state.status.lock().unwrap().downloaded_bytes = 10;
+        assert_eq!(heard(), 0);
+
+        {
+            let mut status = state.status.lock().unwrap();
+            status.surface_visible = true;
+            status.state = "downloading";
+            status.total_bytes = Some(1_000);
+        }
+        assert_eq!(heard(), 1);
+
+        // Progress is announced once per whole percent.
+        state.status.lock().unwrap().downloaded_bytes = 14;
+        assert_eq!(heard(), 1);
+        state.status.lock().unwrap().downloaded_bytes = 20;
+        assert_eq!(heard(), 2);
+    }
 
     fn temporary_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(

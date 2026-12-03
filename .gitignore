@@ -71,6 +71,8 @@ apps/docs/public/downloads/skills/
 artifacts/
 
 # Worktable Desktop generated build inputs and native outputs
+# Stylesheets earlier prepare:runtime runs copied into the shell; no longer
+# generated or read, and safe to delete from existing checkouts.
 apps/desktop/ui/theme.generated.css
 apps/desktop/ui/backdrop.css
 apps/desktop/ui/control-finishes.css

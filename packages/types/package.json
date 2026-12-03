@@ -16,6 +16,7 @@
     "./analytics": "./src/analytics.ts",
     "./agent-connections": "./src/agent-connections.ts",
     "./agent-platforms": "./src/agent-platforms.ts",
+    "./agent-rules": "./src/agent-rules.ts",
     "./file-types": "./src/file-types.ts"
   },
   "scripts": {

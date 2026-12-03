@@ -26,6 +26,7 @@ import {
 } from "./skill-catalog.ts"
 import { isSkillPluginClient, setUpSkills } from "./skill-plugin.ts"
 import { verifyMcpEndpoint } from "./verify.ts"
+import { noteAgentRulesAdded, offerAgentRules } from "./agent-rules.ts"
 
 // ============================================================
 // Remote agent connector (the code behind `curl .../connect.sh | sh`)
@@ -43,6 +44,9 @@ import { verifyMcpEndpoint } from "./verify.ts"
 // (skill-plugin.ts); OpenCode and Kilo get the Worktable's skills address
 // (skill-catalog.ts), or on Cloud the public one. The connection never
 // depends on that step.
+// Each agent that reads a rules file is then asked whether to add Worktable's
+// line to it (agent-rules.ts); --rules adds it without asking and
+// --no-rules leaves it out. Without a terminal it is added only with --rules.
 // Must run under plain Node 18+ or Bun.
 //
 // Each Worktable gets its own entry in a client: the first one `worktable`,
@@ -51,8 +55,8 @@ import { verifyMcpEndpoint } from "./verify.ts"
 // it is already set up.
 //
 // Usage:
-//   connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace]
-//   connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace]
+//   connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace] [--rules|--no-rules]
+//   connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace] [--rules|--no-rules]
 
 interface ConnectorArgs {
   code: string | null
@@ -61,6 +65,8 @@ interface ConnectorArgs {
   all: boolean
   replace: boolean
   oauth: boolean
+  /** --rules or --no-rules; unset asks on the terminal. */
+  rules?: boolean
   mcpUrl?: string
   /** The Worktable's name, which names its entry when it isn't an agent's first. */
   name?: string
@@ -74,8 +80,8 @@ export interface ConnectorIo {
 function usage(): string {
   return [
     "Usage:",
-    "  connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace] [--server <origin>]",
-    "  connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace]",
+    "  connect.mjs <code-or-pairing-url> [--client <id>] [--all] [--replace] [--rules|--no-rules] [--server <origin>]",
+    "  connect.mjs --oauth --server <origin> [--mcp-url <endpoint>] [--name <worktable>] [--client <id>] [--all] [--replace] [--rules|--no-rules]",
     `Clients: ${CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.join(", ")}`,
   ].join("\n")
 }
@@ -87,6 +93,7 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
   let all = false
   let replace = false
   let oauth = false
+  let rules: boolean | undefined
   let mcpUrl: string | undefined
   let name: string | undefined
 
@@ -117,6 +124,10 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
       replace = true
     } else if (arg === "--oauth") {
       oauth = true
+    } else if (arg === "--rules" || arg === "--no-rules") {
+      if (rules !== undefined && rules !== (arg === "--rules"))
+        throw new Error(`--rules and --no-rules are mutually exclusive.\n${usage()}`)
+      rules = arg === "--rules"
     } else if (arg.startsWith("--")) {
       throw new Error(`Unknown flag "${arg}".\n${usage()}`)
     } else if (!code) {
@@ -185,6 +196,7 @@ export function parseConnectorArgs(argv: string[]): ConnectorArgs {
     all,
     replace,
     oauth,
+    ...(rules !== undefined ? { rules } : {}),
   }
 }
 
@@ -236,6 +248,8 @@ export interface ConnectorDependencies {
   connectClientOnce: typeof connectClientOnce
   setUpSkills: typeof setUpSkills
   setUpCatalogSkills: typeof setUpCatalogSkills
+  offerAgentRules: typeof offerAgentRules
+  noteAgentRulesAdded: typeof noteAgentRulesAdded
 }
 
 const DEFAULT_CONNECTOR_DEPENDENCIES: ConnectorDependencies = {
@@ -256,6 +270,8 @@ const DEFAULT_CONNECTOR_DEPENDENCIES: ConnectorDependencies = {
   connectClientOnce,
   setUpSkills,
   setUpCatalogSkills,
+  offerAgentRules,
+  noteAgentRulesAdded,
 }
 
 /** Commit verified rotation with retries. */
@@ -557,6 +573,12 @@ async function runOAuthConnector(
         )
       : null
   for (const line of skills?.lines ?? []) io.log(line)
+  // Cloud's agents sign in on their own, so this command holds no key to
+  // tell the Worktable with; the connect step in the web app does.
+  await dependencies.offerAgentRules(
+    configured.outcomes.map((outcome) => outcome.id),
+    { ...(args.rules !== undefined ? { choice: args.rules } : {}), log: io.log }
+  )
   const restartHint = (outcome: InstallOutcome) =>
     skills?.restartHint ?? outcome.restartHint
   // The client holds no token yet. Each signs in with its own OAuth flow,
@@ -941,6 +963,13 @@ export async function runConnector(
       )
     : null
   for (const line of skills?.lines ?? []) io.log(line)
+  const withRules = await dependencies.offerAgentRules(
+    written.map((outcome) => outcome.id),
+    { ...(args.rules !== undefined ? { choice: args.rules } : {}), log: io.log }
+  )
+  // The agent's new key tells the Worktable, for its Getting Started.
+  if (withRules.length > 0)
+    await dependencies.noteAgentRulesAdded(origin, session.token)
   for (const outcome of written) {
     const hint = skills?.restartHint ?? outcome.restartHint
     if (hint) io.log(`  Note: ${hint}`)

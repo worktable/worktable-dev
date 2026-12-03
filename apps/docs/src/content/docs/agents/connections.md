@@ -55,6 +55,39 @@ connectors stay on. `worktable mcp remove` turns back on what setup turned
 off, once the agent has no Worktable left, whichever Worktable on this computer
 turned it off.
 
+### Agent rules
+
+Setup then asks whether to add Worktable to each agent's own rules, the file
+it reads in every session. With the line there, the agent saves your work in
+Worktable without being asked. Yes is the default. Pass `--rules` to add it
+without the question, or `--no-rules` to skip it. When nobody can answer, such
+as when an agent runs the command, setup adds it only with `--rules`.
+
+| Agent | Rules file |
+| --- | --- |
+| Claude Code | `~/.claude/CLAUDE.md` |
+| Codex | `~/.codex/AGENTS.md`, or `AGENTS.override.md` when it has rules |
+| OpenCode | `~/.config/opencode/AGENTS.md` |
+| Kilo | `~/.config/kilo/AGENTS.md` |
+| VS Code, Copilot CLI | `~/.copilot/copilot-instructions.md` |
+| Antigravity | `~/.gemini/GEMINI.md` |
+| Devin | `~/.config/devin/AGENTS.md` |
+| Junie | `~/.junie/AGENTS.md` |
+| Zed | `~/.config/zed/AGENTS.md` |
+| Cline | `~/.cline/rules/worktable.md` |
+| Warp | `~/.agents/AGENTS.md` |
+| Pi | `~/.pi/agent/AGENTS.md`, or `AGENTS.override.md` when it has rules |
+| Factory Droid | `~/.factory/AGENTS.md` |
+| Amp | `~/.config/amp/AGENTS.md` |
+| Kiro | `~/.kiro/steering/worktable.md` |
+
+Setup keeps the line between `<!-- worktable:start -->` and
+`<!-- worktable:end -->` and changes nothing else in the file. Connecting again
+updates it there, and `worktable mcp remove` takes it out once the agent has no
+Worktable left. A copy of the line you pasted yourself becomes the marked one;
+a copy you edited stays as it is. Cursor and apps such as Claude and ChatGPT
+keep their rules in their settings, so Worktable shows the line to copy.
+
 Agents an earlier version connected get the same when Worktable first starts
 after an update: their own key, and the account's Worktable turned off. Entries
 you added yourself are left as they are.

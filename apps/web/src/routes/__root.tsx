@@ -124,12 +124,13 @@ import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { WelcomeHost } from "@/components/help/welcome-host"
 import { MoveHost } from "@/components/docs/move-host"
 import { RecentColumn } from "@/components/recent-column"
-// Only Worktable Desktop offers to move agents, so browsers never load it.
-// Desktop injects its bridge before any page script runs.
+// Only Worktable Desktop offers to move agents and answers its own update
+// requests, so browsers never load them. Desktop injects its bridge before
+// any page script runs.
 const inDesktop = typeof window !== "undefined" && "__TAURI__" in window
-const DesktopAgentOffer = lazy(() =>
-  import("@/components/desktop-agent-offer").then((module) => ({
-    default: module.DesktopAgentOffer,
+const DesktopHosts = lazy(() =>
+  import("@/components/desktop-hosts").then((module) => ({
+    default: module.DesktopHosts,
   }))
 )
 const Onboarding = lazy(() =>
@@ -893,7 +894,7 @@ function RootLayout() {
         <UpdateNudge />
         {inDesktop ? (
           <Suspense fallback={null}>
-            <DesktopAgentOffer />
+            <DesktopHosts />
           </Suspense>
         ) : null}
         {workspace ? <PreloadScreensWhenIdle /> : null}

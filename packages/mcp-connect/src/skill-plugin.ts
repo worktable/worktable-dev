@@ -297,7 +297,7 @@ function devinPlugins(dependencies: SkillPluginDependencies): { names: string[] 
   const result = dependencies.run("devin", ["skills", "list"])
   if (result.status !== 0) return { error: firstLine(result, "devin") }
   const names = new Set<string>()
-  for (const match of result.stdout.matchAll(/^\s*\/?([\w.-]+):worktable-library\b/gm)) names.add(match[1]!)
+  for (const match of result.stdout.matchAll(/^\s*\/?([\w.-]+):worktable-find-and-synthesize-context\b/gm)) names.add(match[1]!)
   return { names: [...names] }
 }
 

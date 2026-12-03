@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.2] - 2026-12-02
+
+### Changed
+
+- The Library skill is no longer part of the plugin. The connected Worktable tells your agent to check your team's skills before a task, use one that fits and say which. The skill is still available on its own.
+
 ## [0.2.1] - 2026-11-19
 
 ### Changed

@@ -1,3 +1,4 @@
+import { cliCommand } from "./cli-under-test.ts"
 import { afterAll, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -41,7 +42,7 @@ function folders(name: string) {
 async function startWorktable(name: string): Promise<{ origin: string; handle: string; key: string; claudeKey: string }> {
   const { home, app, workspace } = folders(name)
   const port = await freePort()
-  const child = Bun.spawn([process.execPath, cliEntry, "launch", "--no-browser", "--port", String(port)], {
+  const child = Bun.spawn([...cliCommand(cliEntry), "launch", "--no-browser", "--port", String(port)], {
     env: cliTestEnvironment(home, {
       WORKTABLE_APP_DIR: app,
       WORKTABLE_WORKSPACE: workspace,
@@ -96,8 +97,8 @@ async function bridge(env: Record<string, string>, clientName: string, program =
   const client = new Client({ name: clientName, version: "1.0.0" })
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [cliEntry, "mcp", "--client", program],
+      command: cliCommand(cliEntry)[0]!,
+      args: [...cliCommand(cliEntry).slice(1), "mcp", "--client", program],
       env,
       stderr: "ignore",
     })
@@ -125,7 +126,7 @@ interface ModernReply {
  * and each request carries who it is and what it supports.
  */
 function modernBridge(env: Record<string, string>, clientName: string, program: string) {
-  const child = Bun.spawn([process.execPath, cliEntry, "mcp", "--client", program], {
+  const child = Bun.spawn([...cliCommand(cliEntry), "mcp", "--client", program], {
     env,
     stdin: "pipe",
     stdout: "pipe",

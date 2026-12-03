@@ -120,7 +120,8 @@ async function buildExecutable(
   target: ReleaseTarget,
   outfile: string,
   entrypoint = join(root, "apps", "cli", "src", "main.ts"),
-  label = target.artifact
+  label = target.artifact,
+  options: { bytecode?: boolean } = {}
 ): Promise<void> {
   const compileStarted = performance.now()
   const executableLabel = `${label}:${outfile.slice(outfile.lastIndexOf("/") + 1)}`
@@ -137,6 +138,10 @@ async function buildExecutable(
       // `target` only accepts runtime kinds (browser/bun/node/...). Passing the
       // platform at the top level is rejected by Bun 1.2.x.
       compile: { target: target.bunTarget as Bun.Build.CompileTarget, outfile },
+      // Bytecode spares the CLI parsing its whole bundle at every start, which
+      // decides whether `mcp --client` answers within an agent's start-up
+      // window. It roughly doubles the executable.
+      ...(options.bytecode ? { bytecode: true, format: "esm" as const } : {}),
       metafile: true,
       define: {
         __WORKTABLE_BUILD_VERSION__: JSON.stringify(version),
@@ -263,7 +268,7 @@ for (const target of selectedTargets.cli) {
   mkdirSync(binDir, { recursive: true })
 
   const executable = join(binDir, "worktable")
-  await buildExecutable(target, executable)
+  await buildExecutable(target, executable, undefined, undefined, { bytecode: true })
   const assemblyStarted = performance.now()
   assertPortableExecutable(executable)
   assertReportsVersion({ executable, target, version })

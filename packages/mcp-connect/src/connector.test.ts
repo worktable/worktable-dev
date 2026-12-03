@@ -15,6 +15,8 @@ import {
   type ConnectorIo,
 } from "./connector.ts"
 import { setUpCatalogSkills } from "./skill-catalog.ts"
+import { offerAgentRules } from "./agent-rules.ts"
+import { AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 
 interface FakeHostOptions {
   client?: string
@@ -60,6 +62,9 @@ function fakeHost(options: FakeHostOptions = {}): {
     dependencies: {
       hostname: () => "test-agent",
       detectClient: (id) => id === "codex",
+      // Each test that offers the rules line sets this up itself.
+      offerAgentRules: async () => [],
+      noteAgentRulesAdded: async () => true,
       setUpSkills: async () => ({
         outcome: { via: "plugin", alreadyInstalled: false },
         lines: ["  Codex: Worktable skills plugin installed"],
@@ -378,6 +383,59 @@ describe("connector transaction model", () => {
     expect(output.stdout.at(-1)).toBe(
       "  Note: Start a new Codex session to load Worktable."
     )
+  })
+
+  it("adds the line to the agent's rules with --rules and tells the Worktable with the new key", async () => {
+    const codexHome = join(root, "codex-home")
+    const previous = process.env["CODEX_HOME"]
+    process.env["CODEX_HOME"] = codexHome
+    try {
+      const host = fakeHost()
+      const notes: [string, string | undefined][] = []
+      const output = captureIo()
+      expect(
+        await runConnector(
+          ["PAIR-CODE", "--server", "https://worktable.example", "--rules"],
+          output.io,
+          {
+            ...host.dependencies,
+            offerAgentRules,
+            noteAgentRulesAdded: async (origin, token) => {
+              notes.push([origin, token])
+              return true
+            },
+          }
+        )
+      ).toBe(0)
+      expect(readFileSync(join(codexHome, "AGENTS.md"), "utf8")).toContain(
+        AGENT_RULES_LINE
+      )
+      expect(notes).toEqual([["https://worktable.example", "wt_replacement"]])
+
+      // Without a terminal and without --rules, nothing is asked or written.
+      rmSync(codexHome, { recursive: true, force: true })
+      notes.length = 0
+      expect(
+        await runConnector(
+          ["PAIR-CODE", "--server", "https://worktable.example"],
+          captureIo().io,
+          {
+            ...host.dependencies,
+            offerAgentRules: (clients, offer) =>
+              offerAgentRules(clients, { ...offer, ask: () => null }),
+            noteAgentRulesAdded: async (origin, token) => {
+              notes.push([origin, token])
+              return true
+            },
+          }
+        )
+      ).toBe(0)
+      expect(existsSync(join(codexHome, "AGENTS.md"))).toBe(false)
+      expect(notes).toEqual([])
+    } finally {
+      if (previous === undefined) delete process.env["CODEX_HOME"]
+      else process.env["CODEX_HOME"] = previous
+    }
   })
 
   it("keeps a verified connection when adding the skills breaks", async () => {

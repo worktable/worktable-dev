@@ -1,3 +1,4 @@
+import { cliCommand, cliShellCommand } from "./cli-under-test.ts"
 import { expect, it } from "bun:test"
 import {
   existsSync,
@@ -23,7 +24,7 @@ async function runCli(
   args: string[],
   environment: Record<string, string>
 ): Promise<CliResult> {
-  const child = Bun.spawn([process.execPath, cliEntry, ...args], {
+  const child = Bun.spawn([...cliCommand(cliEntry), ...args], {
     env: environment,
     stdout: "pipe",
     stderr: "pipe",
@@ -83,7 +84,7 @@ it("retains a recoverable activation journal when the previous managed service c
     WORKTABLE_NO_UPDATE_CHECK: "1",
   })
   const launcher = join(appDir, "worktable-test-launcher.sh")
-  const workingLauncher = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliEntry)} "$@"\n`
+  const workingLauncher = `#!/bin/sh\nexec ${cliShellCommand(cliEntry)} "$@"\n`
   writeFileSync(launcher, workingLauncher, { mode: 0o755 })
   environment["WORKTABLE_LAUNCHER"] = launcher
 

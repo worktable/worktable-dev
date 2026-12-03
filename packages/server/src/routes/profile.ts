@@ -41,6 +41,8 @@ import {
 import { occupiedSpaceIds } from "../store.ts"
 import {
   changeSetup,
+  noteAgentRulesForSetup,
+  setupKeyForIdentity,
   setupKeyForPerson,
   withHelpEvent,
   withHelpReset,
@@ -273,6 +275,16 @@ profileRouter.put("/help", async (c) => {
       return c.json({ error: error.message, code: error.code }, 503)
     throw error
   }
+})
+
+// Setup added Worktable to an agent's own rules file. Setup tells the
+// Worktable with the agent's new key, or, on the computer Worktable runs on,
+// as its owner, so this takes whichever identity the request carries.
+profileRouter.post("/agent-rules", async (c) => {
+  const key = setupKeyForIdentity(c.get("identity"))
+  if (!key) return c.json(forbidden(), 403)
+  await noteAgentRulesForSetup(key)
+  return c.json({ ok: true })
 })
 
 // The person's own choices about their first steps, and the steps only their

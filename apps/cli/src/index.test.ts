@@ -1,3 +1,4 @@
+import { cliCommand, cliShellCommand } from "./cli-under-test.ts"
 import { afterAll, describe, expect, it } from "bun:test"
 import {
   chmodSync,
@@ -125,9 +126,7 @@ function runCliSubprocess(
 ): CliResult {
   const result = Bun.spawnSync(
     [
-      "bun",
-      "run",
-      join(import.meta.dir, "index.ts"),
+      ...cliCommand(join(import.meta.dir, "index.ts")),
       ...isolateFreshCliPort(args, env),
     ],
     {
@@ -223,9 +222,7 @@ async function runCliSubprocessAsync(
 ): Promise<CliResult> {
   const child = Bun.spawn(
     [
-      "bun",
-      "run",
-      join(import.meta.dir, "index.ts"),
+      ...cliCommand(join(import.meta.dir, "index.ts")),
       ...isolateFreshCliPort(args, env),
     ],
     {
@@ -981,7 +978,7 @@ describe("reachability and owner-auth command integration", () => {
     const launcher = join(app, "worktable-test-launcher.sh")
     writeFileSync(
       launcher,
-      `#!/bin/sh\nexec bun run ${JSON.stringify(join(import.meta.dir, "index.ts"))} "$@"\n`,
+      `#!/bin/sh\nexec ${cliShellCommand(join(import.meta.dir, "index.ts"))} "$@"\n`,
       { mode: 0o755 }
     )
     const env = {
@@ -1578,7 +1575,7 @@ describe("workspace and service handoff command integration", () => {
     const launcher = join(app, "worktable-test-launcher.sh")
     writeFileSync(
       launcher,
-      `#!/bin/sh\nexec bun run ${JSON.stringify(join(import.meta.dir, "index.ts"))} "$@"\n`,
+      `#!/bin/sh\nexec ${cliShellCommand(join(import.meta.dir, "index.ts"))} "$@"\n`,
       { mode: 0o755 }
     )
     const baseEnv = {

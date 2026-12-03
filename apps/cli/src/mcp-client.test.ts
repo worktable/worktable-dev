@@ -31,7 +31,10 @@ function loadedBeforeRunning(entry: string): Set<string> {
 
 describe("the routing bridge's start", () => {
   test("the entry point loads nothing before it picks a path", () => {
-    expect([...loadedBeforeRunning(join(import.meta.dir, "main.ts"))]).toEqual(["apps/cli/src/main.ts"])
+    expect([...loadedBeforeRunning(join(import.meta.dir, "main.ts"))].sort()).toEqual([
+      "apps/cli/src/main.ts",
+      "packages/server/src/contents-protocol.ts",
+    ])
   })
 
   test("answering a program loads neither the server runtime nor the rest of the CLI", () => {

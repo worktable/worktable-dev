@@ -1,3 +1,4 @@
+import { cliCommand, cliShellCommand } from "./cli-under-test.ts"
 import { describe, expect, it } from "bun:test"
 import {
   existsSync,
@@ -32,7 +33,7 @@ function runCli(
   home: string,
   env: Record<string, string>
 ): CliResult {
-  const result = Bun.spawnSync([process.execPath, cliEntry, ...args], {
+  const result = Bun.spawnSync([...cliCommand(cliEntry), ...args], {
     env: subprocessEnvironment(home, env),
     stdout: "pipe",
     stderr: "pipe",
@@ -49,7 +50,7 @@ async function runCliAsync(
   home: string,
   env: Record<string, string>
 ): Promise<CliResult> {
-  const child = Bun.spawn([process.execPath, cliEntry, ...args], {
+  const child = Bun.spawn([...cliCommand(cliEntry), ...args], {
     env: subprocessEnvironment(home, env),
     stdout: "pipe",
     stderr: "pipe",
@@ -92,7 +93,14 @@ describe("installed update subprocess journey", () => {
     mkdirSync(releaseDir, { recursive: true })
 
     // The release channels the host publishes; null makes it unreachable.
-    let channels: Record<string, { version: string; held: boolean }> | null = {
+    let channels: Record<
+      string,
+      {
+        version: string
+        held: boolean
+        desktop?: { version: string; cli: boolean }
+      }
+    > | null = {
       stable: { version: "0.0.10", held: false },
     }
     const releaseHost = Bun.serve({
@@ -110,7 +118,7 @@ describe("installed update subprocess journey", () => {
     const launcher = join(appDir, "worktable-test-launcher.sh")
     writeFileSync(
       launcher,
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliEntry)} "$@"\n`,
+      `#!/bin/sh\nexec ${cliShellCommand(cliEntry)} "$@"\n`,
       { mode: 0o755 }
     )
     const baseEnvironment = {
@@ -154,17 +162,38 @@ describe("installed update subprocess journey", () => {
       expect(offline.exitCode).not.toBe(0)
       expect(offline.stderr).toContain("stays on 0.0.10")
       expect(existsSync(installerRecord)).toBe(false)
+      // A Mac follows only a beta whose Desktop build signed its CLI
+      // (cli: true), or a newer stable release; other systems follow
+      // every beta.
+      const betaVersion = "0.0.11-dev.3+abc1234"
       channels = {
         stable: { version: "0.0.11", held: true },
-        beta: { version: "0.0.11-dev.3+abc1234", held: false },
+        beta: { version: betaVersion, held: false },
       }
-      const beta = await runCliAsync(
+      const unsigned = await runCliAsync(
         ["update", "--check", "--channel", "beta"],
         home,
         baseEnvironment
       )
-      expectSuccess(beta, "switch to beta")
-      expect(beta.stdout).toContain("0.0.11-dev.3+abc1234")
+      expectSuccess(unsigned, "switch to beta")
+      if (process.platform === "darwin")
+        expect(unsigned.stdout).not.toContain(betaVersion)
+      else expect(unsigned.stdout).toContain(betaVersion)
+      channels = {
+        stable: { version: "0.0.11", held: true },
+        beta: {
+          version: betaVersion,
+          held: false,
+          desktop: { version: betaVersion, cli: true },
+        },
+      }
+      const beta = await runCliAsync(
+        ["update", "--check"],
+        home,
+        baseEnvironment
+      )
+      expectSuccess(beta, "check the signed beta")
+      expect(beta.stdout).toContain(betaVersion)
       expect(
         (await runCliAsync(["update", "--check"], home, baseEnvironment)).stdout
       ).toContain("Channel:         beta")

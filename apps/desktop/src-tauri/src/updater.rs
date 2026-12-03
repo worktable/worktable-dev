@@ -10,11 +10,12 @@ use std::{
     path::{Path, PathBuf},
     process,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::watch;
 
 const UPDATE_STATE_SCHEMA_VERSION: u8 = 1;
 /// How long a successful check stays current, matching the server's checker.
@@ -82,6 +83,9 @@ pub struct PreparedUpdate {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LastUpdateCheck {
+    /// The check this came from, as `begin_check_operation` numbered it, so a
+    /// caller can tell its own check's result from a later one's.
+    pub id: u64,
     pub checked_at: u64,
     /// `current`, `available` or `failed`.
     pub outcome: &'static str,
@@ -138,12 +142,17 @@ pub struct DesktopUpdaterState {
     prepared: Mutex<Option<PreparedUpdate>>,
     automatic_failures: Mutex<AutomaticFailures>,
     last_check: Mutex<Option<LastUpdateCheck>>,
-    operation_in_progress: AtomicBool,
+    /// Whether a check, download, install or channel change holds the
+    /// updater. The one source of truth: taken and released under the
+    /// channel's lock, so a waiter never sees an operation end that is
+    /// still running.
+    operation_running: watch::Sender<bool>,
+    /// The number of the last check started, and of the one running now.
+    last_check_id: AtomicU64,
+    running_check_id: AtomicU64,
     automatic_checks_scheduled: AtomicBool,
     workspace_hidden_by_update: AtomicBool,
     workspace_visibility_transition: Mutex<()>,
-    check_result_invalidated: AtomicBool,
-    check_completion_transition: Mutex<()>,
 }
 
 impl Default for DesktopUpdaterState {
@@ -157,12 +166,12 @@ impl Default for DesktopUpdaterState {
             prepared: Mutex::new(None),
             automatic_failures: Mutex::new(AutomaticFailures::default()),
             last_check: Mutex::new(None),
-            operation_in_progress: AtomicBool::new(false),
+            operation_running: watch::channel(false).0,
+            last_check_id: AtomicU64::new(0),
+            running_check_id: AtomicU64::new(0),
             automatic_checks_scheduled: AtomicBool::new(false),
             workspace_hidden_by_update: AtomicBool::new(false),
             workspace_visibility_transition: Mutex::new(()),
-            check_result_invalidated: AtomicBool::new(false),
-            check_completion_transition: Mutex::new(()),
         }
     }
 }
@@ -253,44 +262,61 @@ impl DesktopUpdaterState {
             .map_err(|_| "desktop updater status lock is poisoned".to_string())
     }
 
+    /// Takes the updater if it is free; false when an operation holds it.
+    fn try_take_operation(&self) -> bool {
+        self.operation_running.send_if_modified(|running| {
+            if *running {
+                return false;
+            }
+            *running = true;
+            true
+        })
+    }
+
     pub fn begin_operation(&self) -> Result<UpdaterOperationGuard<'_>, String> {
-        self.operation_in_progress
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .map_err(|_| "another Desktop update operation is already running".to_string())?;
+        if !self.try_take_operation() {
+            return Err("another Desktop update operation is already running".to_string());
+        }
         Ok(UpdaterOperationGuard { state: self })
     }
 
-    pub fn begin_check_operation(
-        &self,
-        manual: bool,
-    ) -> Result<Option<UpdaterOperationGuard<'_>>, String> {
+    /// Starts a check, or says why none starts. Decided under the status
+    /// lock, so a download finishing at the same moment can't have its ready
+    /// update replaced by a new check.
+    pub fn begin_check_operation(&self, manual: bool) -> Result<CheckStart<'_>, String> {
         let mut status = self
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        match self.operation_in_progress.compare_exchange(
-            false,
-            true,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => {
-                self.check_result_invalidated.store(false, Ordering::SeqCst);
-                Self::set_checking_status(&mut status, manual);
-                Ok(Some(UpdaterOperationGuard { state: self }))
-            }
-            Err(_) if manual && status.state == "checking" => {
-                Self::set_checking_status(&mut status, true);
-                Ok(None)
-            }
-            // A manual check joins a background download already under way.
-            Err(_) if manual && status.state == "downloading" => {
-                status.surface_visible = true;
-                status.can_dismiss = true;
-                Ok(None)
-            }
-            Err(_) => Err("another Desktop update operation is already running".to_string()),
+        // An update waiting for restart needs no check.
+        if status.state == "ready" {
+            return Ok(CheckStart::Ready);
         }
+        if self.try_take_operation() {
+            let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
+            self.running_check_id.store(id, Ordering::SeqCst);
+            Self::set_checking_status(&mut status);
+            return Ok(CheckStart::Started {
+                id,
+                operation: UpdaterOperationGuard { state: self },
+            });
+        }
+        // A check someone asked for joins one already under way, or the
+        // download it started, and gets that check's result.
+        if manual && matches!(status.state, "checking" | "downloading") {
+            return Ok(CheckStart::Joined(
+                self.running_check_id.load(Ordering::SeqCst),
+            ));
+        }
+        // An install or a channel change holds the updater.
+        Ok(CheckStart::Busy)
+    }
+
+    /// Resolves once no check, download or install is running.
+    pub async fn operation_finished(&self) {
+        let mut running = self.operation_running.subscribe();
+        // The sender lives as long as this state, so this only ends when idle.
+        let _ = running.wait_for(|running| !*running).await;
     }
 
     pub fn schedule_automatic_checks_once(&self) -> bool {
@@ -315,33 +341,6 @@ impl DesktopUpdaterState {
         self.workspace_visibility_transition
             .lock()
             .map_err(|_| "desktop workspace visibility lock is poisoned".to_string())
-    }
-
-    pub fn record_check_surface_failure(
-        &self,
-        checked_at: u64,
-        message: String,
-    ) -> Result<(), String> {
-        let _transition = self
-            .check_completion_transition
-            .lock()
-            .map_err(|_| "desktop check completion lock is poisoned".to_string())?;
-        self.check_result_invalidated.store(true, Ordering::SeqCst);
-        self.record_check_failure(true, checked_at, message)
-    }
-
-    pub fn apply_check_result_if_current<T>(
-        &self,
-        apply: impl FnOnce() -> Result<T, String>,
-    ) -> Result<Option<T>, String> {
-        let _transition = self
-            .check_completion_transition
-            .lock()
-            .map_err(|_| "desktop check completion lock is poisoned".to_string())?;
-        if self.check_result_invalidated.swap(false, Ordering::SeqCst) {
-            return Ok(None);
-        }
-        apply().map(Some)
     }
 
     pub fn should_automatically_check(&self, now: u64) -> Result<bool, String> {
@@ -381,19 +380,22 @@ impl DesktopUpdaterState {
     }
 
     #[cfg(test)]
-    pub fn begin_check(&self, manual: bool) -> Result<(), String> {
+    pub fn begin_check(&self) -> Result<(), String> {
         let mut status = self
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        Self::set_checking_status(&mut status, manual);
+        let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
+        self.running_check_id.store(id, Ordering::SeqCst);
+        Self::set_checking_status(&mut status);
         Ok(())
     }
 
-    fn set_checking_status(status: &mut DesktopUpdaterStatus, manual: bool) {
-        let surface_visible = manual || status.recovery.is_some();
+    /// A check never shows the update screen: the app's own update control,
+    /// or a native dialog, reports it. The screen stays only while it is up
+    /// for recovery from a failed install.
+    fn set_checking_status(status: &mut DesktopUpdaterStatus) {
         status.state = "checking";
-        status.surface_visible = surface_visible;
         status.message = String::new();
         status.available_version = None;
         status.notes = None;
@@ -405,7 +407,7 @@ impl DesktopUpdaterState {
         status.can_dismiss = false;
     }
 
-    pub fn record_no_update(&self, manual: bool, checked_at: u64) -> Result<(), String> {
+    pub fn record_no_update(&self, checked_at: u64) -> Result<(), String> {
         self.record_check_success(checked_at)?;
         self.note_check(checked_at, "current", None)?;
         let current_version = self.snapshot()?.current_version;
@@ -413,23 +415,18 @@ impl DesktopUpdaterState {
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        let manual = manual || status.surface_visible;
+        let surface_visible = status.surface_visible;
         let recovery = status.recovery.clone();
         *status = DesktopUpdaterStatus::idle(current_version);
         if let Some(recovery) = recovery {
             status.state = "recovery";
-            status.surface_visible = true;
+            status.surface_visible = surface_visible;
             status.message = format!(
                 "Could not finish updating from {} to {}.",
                 recovery.from_version, recovery.to_version
             );
             status.can_dismiss = true;
             Self::apply_recovery_context(&mut status, recovery);
-        } else if manual {
-            status.state = "current";
-            status.surface_visible = true;
-            status.message = "You have the latest version of Worktable.".into();
-            status.can_dismiss = true;
         }
         Ok(())
     }
@@ -442,7 +439,6 @@ impl DesktopUpdaterState {
         notes: Option<String>,
         published_at: Option<String>,
         checked_at: u64,
-        manual: bool,
     ) -> Result<bool, String> {
         // The feed answered, but a failed download run continues until the
         // archive is verified, so repeated failures keep backing off.
@@ -458,9 +454,8 @@ impl DesktopUpdaterState {
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        let surface_visible = manual || status.surface_visible;
+        let surface_visible = status.surface_visible;
         let recovery = status.recovery.clone();
-        status.surface_visible = surface_visible;
         status.available_version = Some(version.clone());
         status.notes = notes.filter(|value| !value.trim().is_empty());
         status.published_at = published_at;
@@ -497,12 +492,7 @@ impl DesktopUpdaterState {
         status.can_dismiss = true;
     }
 
-    pub fn record_check_failure(
-        &self,
-        manual: bool,
-        failed_at: u64,
-        message: String,
-    ) -> Result<(), String> {
+    pub fn record_check_failure(&self, failed_at: u64, message: String) -> Result<(), String> {
         self.record_automatic_failure(failed_at)?;
         self.note_check(failed_at, "failed", Some(message.clone()))?;
         let current_version = self.snapshot()?.current_version;
@@ -510,20 +500,17 @@ impl DesktopUpdaterState {
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        let manual = manual || status.surface_visible;
+        let surface_visible = status.surface_visible;
         let recovery = status.recovery.clone();
         *status = DesktopUpdaterStatus::idle(current_version);
+        // The recovery screen shows what its own check found. Anywhere else
+        // the result is the last check, which the app reports when asked.
         if let Some(recovery) = recovery {
             status.state = "error";
-            status.surface_visible = true;
+            status.surface_visible = surface_visible;
             status.message = message;
             status.can_dismiss = true;
             Self::apply_recovery_context(&mut status, recovery);
-        } else if manual {
-            status.state = "error";
-            status.surface_visible = true;
-            status.message = message;
-            status.can_dismiss = true;
         }
         Ok(())
     }
@@ -598,6 +585,16 @@ impl DesktopUpdaterState {
             .map(|prepared| prepared.version.clone()))
     }
 
+    /// Whether quitting can install the prepared update.
+    pub fn prepared_installs_on_quit(&self) -> Result<bool, String> {
+        Ok(self
+            .prepared
+            .lock()
+            .map_err(|_| "desktop updater prepared lock is poisoned".to_string())?
+            .as_ref()
+            .is_some_and(|prepared| prepared.installs_on_quit))
+    }
+
     /// Hands the prepared update to exactly one installer.
     pub fn take_prepared(&self) -> Result<Option<PreparedUpdate>, String> {
         Ok(self
@@ -605,19 +602,6 @@ impl DesktopUpdaterState {
             .lock()
             .map_err(|_| "desktop updater prepared lock is poisoned".to_string())?
             .take())
-    }
-
-    /// Shows the ready update again, for the menu's Restart to Update item.
-    pub fn reveal_ready_update(&self) -> Result<bool, String> {
-        let mut status = self
-            .status
-            .lock()
-            .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        if status.state != "ready" {
-            return Ok(false);
-        }
-        status.surface_visible = true;
-        Ok(true)
     }
 
     pub fn begin_install(&self, version: &str, attempted_at: String) -> Result<(), String> {
@@ -659,8 +643,27 @@ impl DesktopUpdaterState {
         self.record_recoverable_error(message, recovery)
     }
 
-    /// A failed download surfaces only when someone is watching; background
-    /// attempts retry on the automatic schedule.
+    /// An install that failed after its recovery marker was written may have
+    /// replaced part of the app, so the recovery screen, with the signed disk
+    /// image, reports it. Returns whether that screen should show.
+    pub fn record_partial_install_failure(&self, message: String) -> Result<bool, String> {
+        let recovery = read_update_attempt(&self.recovery_path()?).unwrap_or_else(|error| {
+            eprintln!("[Worktable Desktop] could not read the update recovery marker: {error}");
+            None
+        });
+        let partial = recovery.is_some();
+        self.record_recoverable_error(message, recovery)?;
+        if partial {
+            self.status
+                .lock()
+                .map_err(|_| "desktop updater status lock is poisoned".to_string())?
+                .surface_visible = true;
+        }
+        Ok(partial)
+    }
+
+    /// A failed download is reported as the last check; automatic attempts
+    /// retry on the backoff schedule. On the recovery screen it stays there.
     pub fn record_download_failure(&self, failed_at: u64, message: String) -> Result<(), String> {
         self.note_check(failed_at, "failed", Some(message.clone()))?;
         // The feed answered but the archive did not arrive; retry on the
@@ -677,7 +680,7 @@ impl DesktopUpdaterState {
             self.record_automatic_failure(failed_at)?;
             return self.record_install_failure(message);
         }
-        self.record_check_failure(false, failed_at, message)
+        self.record_check_failure(failed_at, message)
     }
 
     fn record_recoverable_error(
@@ -689,8 +692,9 @@ impl DesktopUpdaterState {
             .status
             .lock()
             .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
+        // A failed install is reported where it was started: the app's update
+        // control, a native dialog, or the recovery screen already showing.
         status.state = "error";
-        status.surface_visible = true;
         status.message = message;
         status.can_check = true;
         status.can_install = false;
@@ -830,6 +834,7 @@ impl DesktopUpdaterState {
             .lock()
             .map_err(|_| "desktop updater last-check lock is poisoned".to_string())? =
             Some(LastUpdateCheck {
+                id: self.running_check_id.load(Ordering::SeqCst),
                 checked_at,
                 outcome,
                 message,
@@ -888,9 +893,52 @@ pub struct UpdaterOperationGuard<'a> {
 
 impl Drop for UpdaterOperationGuard<'_> {
     fn drop(&mut self) {
-        self.state
-            .operation_in_progress
-            .store(false, Ordering::SeqCst);
+        self.state.operation_running.send_replace(false);
+    }
+}
+
+/// What asking for a check did.
+pub enum CheckStart<'a> {
+    /// A new check, numbered `id`; it runs while `operation` is held.
+    Started {
+        id: u64,
+        operation: UpdaterOperationGuard<'a>,
+    },
+    /// The check `id` was already running, or downloading what it found.
+    Joined(u64),
+    /// An update is ready to install; no check is needed.
+    Ready,
+    /// An install or a channel change is running.
+    Busy,
+}
+
+/// `CheckStart` without the operation, for whoever asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckTicket {
+    Started(u64),
+    Joined(u64),
+    Ready,
+    Busy,
+}
+
+impl CheckTicket {
+    /// The check whose result answers this request.
+    pub fn check_id(self) -> Option<u64> {
+        match self {
+            Self::Started(id) | Self::Joined(id) => Some(id),
+            Self::Ready | Self::Busy => None,
+        }
+    }
+}
+
+impl CheckStart<'_> {
+    pub fn ticket(&self) -> CheckTicket {
+        match self {
+            Self::Started { id, .. } => CheckTicket::Started(*id),
+            Self::Joined(id) => CheckTicket::Joined(*id),
+            Self::Ready => CheckTicket::Ready,
+            Self::Busy => CheckTicket::Busy,
+        }
     }
 }
 
@@ -1137,7 +1185,7 @@ mod tests {
 
     fn prepare(state: &DesktopUpdaterState, version: &str, checked_at: u64) -> PreparedUpdate {
         assert!(state
-            .record_update_found(version.into(), None, None, checked_at, false)
+            .record_update_found(version.into(), None, None, checked_at)
             .unwrap());
         state
             .record_prepared(version, b"signed archive", true)
@@ -1152,7 +1200,7 @@ mod tests {
         assert!(state.schedule_automatic_checks_once());
         assert!(!state.schedule_automatic_checks_once());
         assert!(state.should_automatically_check(100_000).unwrap());
-        state.record_no_update(false, 100_000).unwrap();
+        state.record_no_update(100_000).unwrap();
         assert!(!state.should_automatically_check(121_599).unwrap());
         assert!(state.should_automatically_check(121_600).unwrap());
         let _ = fs::remove_dir_all(root);
@@ -1163,7 +1211,7 @@ mod tests {
         let root = temporary_root("backward-clock");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-        state.record_no_update(false, 200_000).unwrap();
+        state.record_no_update(200_000).unwrap();
         assert!(state.should_automatically_check(100_000).unwrap());
         let _ = fs::remove_dir_all(root);
     }
@@ -1174,12 +1222,12 @@ mod tests {
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
         state
-            .record_check_failure(false, 100_000, "offline".into())
+            .record_check_failure(100_000, "offline".into())
             .unwrap();
         assert!(!state.should_automatically_check(100_899).unwrap());
         assert!(state.should_automatically_check(100_900).unwrap());
         state
-            .record_check_failure(false, 100_900, "offline".into())
+            .record_check_failure(100_900, "offline".into())
             .unwrap();
         assert!(!state.should_automatically_check(104_499).unwrap());
         assert!(state.should_automatically_check(104_500).unwrap());
@@ -1188,23 +1236,39 @@ mod tests {
         relaunch.initialize(&root, "0.0.45").unwrap();
         assert!(relaunch.should_automatically_check(104_501).unwrap());
 
-        state.record_no_update(false, 104_500).unwrap();
+        state.record_no_update(104_500).unwrap();
         assert!(!state.should_automatically_check(104_501).unwrap());
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn background_updates_never_take_over_the_window() {
+    fn update_checks_never_take_over_the_window() {
         let root = temporary_root("silent-surface");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
 
-        state.begin_check(false).unwrap();
+        // A check someone asked for reports through the app's own update
+        // control or a native dialog, never the full update screen.
+        let CheckStart::Started {
+            operation: manual, ..
+        } = state.begin_check_operation(true).unwrap()
+        else {
+            panic!("a check should start");
+        };
+        assert!(!state.snapshot().unwrap().surface_visible);
+        state.record_no_update(140_000).unwrap();
+        let current = state.snapshot().unwrap();
+        assert_eq!(current.state, "idle");
+        assert!(!current.surface_visible);
+        assert_eq!(state.last_check().unwrap().unwrap().outcome, "current");
+        drop(manual);
+
+        state.begin_check().unwrap();
         let checking = state.snapshot().unwrap();
         assert_eq!(checking.state, "checking");
         assert!(!checking.surface_visible);
         state
-            .record_check_failure(false, 150_000, "Network unavailable".into())
+            .record_check_failure(150_000, "Network unavailable".into())
             .unwrap();
         assert_eq!(state.snapshot().unwrap().state, "idle");
         assert!(!state.snapshot().unwrap().surface_visible);
@@ -1212,15 +1276,16 @@ mod tests {
         assert_eq!(
             state.last_check().unwrap(),
             Some(LastUpdateCheck {
+                id: 2,
                 checked_at: 150_000,
                 outcome: "failed",
                 message: Some("Network unavailable".into()),
             })
         );
 
-        state.begin_check(false).unwrap();
+        state.begin_check().unwrap();
         assert!(state
-            .record_update_found("0.0.46".into(), None, None, 200_000, false)
+            .record_update_found("0.0.46".into(), None, None, 200_000)
             .unwrap());
         let downloading = state.snapshot().unwrap();
         assert_eq!(downloading.state, "downloading");
@@ -1321,7 +1386,7 @@ mod tests {
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
         state
-            .record_update_found("0.0.46".into(), None, None, 100_000, true)
+            .record_update_found("0.0.46".into(), None, None, 100_000)
             .unwrap();
         state
             .record_prepared("0.0.46", b"signed archive", false)
@@ -1334,34 +1399,44 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_surface_keeps_downloads_and_ready_updates() {
+    fn closing_the_recovery_screen_keeps_downloads_and_ready_updates() {
         let root = temporary_root("dismiss-ready");
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
+        let first = DesktopUpdaterState::default();
+        first.initialize(&root, "0.0.46").unwrap();
+        prepare(&first, "0.0.47", 100_000);
+        first
+            .begin_install("0.0.47", "2026-07-29T12:34:56Z".into())
+            .unwrap();
 
-        state.begin_check(true).unwrap();
+        let state = DesktopUpdaterState::default();
+        state.initialize(&root, "0.0.46").unwrap();
+        assert!(state.snapshot().unwrap().surface_visible);
+        state.begin_check().unwrap();
         assert!(state.dismiss().is_err());
         assert!(state
-            .record_update_found("0.0.46".into(), None, None, 100_000, true)
+            .record_update_found("0.0.47".into(), None, None, 100_000)
             .unwrap());
+        let shown = state.snapshot().unwrap();
+        assert_eq!(shown.state, "downloading");
+        assert!(shown.surface_visible);
         state.dismiss().unwrap();
         let downloading = state.snapshot().unwrap();
         assert_eq!(downloading.state, "downloading");
         assert!(!downloading.surface_visible);
 
         state
-            .record_prepared("0.0.46", b"signed archive", true)
+            .record_prepared("0.0.47", b"signed archive", true)
             .unwrap();
-        assert!(state.reveal_ready_update().unwrap());
-        assert!(state.snapshot().unwrap().surface_visible);
-        state.dismiss().unwrap();
         let ready = state.snapshot().unwrap();
         assert_eq!(ready.state, "ready");
         assert!(!ready.surface_visible);
 
-        let manual = state.begin_check_operation(true).unwrap();
-        assert!(manual.is_some());
-        drop(manual);
+        // A ready update needs no check, and a check never resets it.
+        assert_eq!(
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Ready
+        );
+        assert_eq!(state.snapshot().unwrap().state, "ready");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1372,31 +1447,58 @@ mod tests {
         state.initialize(&root, "0.0.45").unwrap();
         prepare(&state, "0.0.46", 100_000);
         assert!(!state
-            .record_update_found("0.0.46".into(), None, None, 200_000, true)
+            .record_update_found("0.0.46".into(), None, None, 200_000)
             .unwrap());
         let ready = state.snapshot().unwrap();
         assert_eq!(ready.state, "ready");
-        assert!(ready.surface_visible);
+        assert!(!ready.surface_visible);
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn manual_check_reveals_a_background_download() {
+    fn manual_check_joins_a_background_download() {
         let root = temporary_root("manual-joins-download");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-        let automatic = state.begin_check_operation(false).unwrap().unwrap();
+        let CheckStart::Started {
+            id,
+            operation: automatic,
+        } = state.begin_check_operation(false).unwrap()
+        else {
+            panic!("a check should start");
+        };
         state
-            .record_update_found("0.0.46".into(), None, None, 100_000, false)
+            .record_update_found("0.0.46".into(), None, None, 100_000)
             .unwrap();
-        assert!(!state.snapshot().unwrap().surface_visible);
 
-        assert!(state.begin_check_operation(true).unwrap().is_none());
+        // The request gets the running check's number, so the download's
+        // outcome answers it.
+        assert_eq!(
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Joined(id)
+        );
         let joined = state.snapshot().unwrap();
         assert_eq!(joined.state, "downloading");
-        assert!(joined.surface_visible);
-        assert!(joined.can_dismiss);
+        assert!(!joined.surface_visible);
+        // Only a check someone asked for joins; another automatic one waits.
+        assert_eq!(
+            state.begin_check_operation(false).unwrap().ticket(),
+            CheckTicket::Busy
+        );
+        state
+            .record_download_failure(100_100, "Could not download".into())
+            .unwrap();
+        assert_eq!(state.last_check().unwrap().unwrap().id, id);
         drop(automatic);
+        assert!(!*state.operation_running.borrow());
+        tauri::async_runtime::block_on(state.operation_finished());
+
+        // The next check is a different one: its result answers no earlier
+        // request.
+        assert_eq!(
+            state.begin_check_operation(false).unwrap().ticket(),
+            CheckTicket::Started(id + 1)
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1406,7 +1508,7 @@ mod tests {
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
         state
-            .record_update_found("0.0.46".into(), None, None, 100_000, false)
+            .record_update_found("0.0.46".into(), None, None, 100_000)
             .unwrap();
         state
             .record_download_failure(100_100, "Could not download".into())
@@ -1417,14 +1519,19 @@ mod tests {
         assert!(state.should_automatically_check(101_000).unwrap());
 
         state
-            .record_update_found("0.0.46".into(), None, None, 101_000, true)
+            .record_update_found("0.0.46".into(), None, None, 101_000)
             .unwrap();
         state
             .record_download_failure(101_100, "Could not download".into())
             .unwrap();
-        let visible = state.snapshot().unwrap();
-        assert_eq!(visible.state, "error");
-        assert!(visible.can_check);
+        let failed = state.snapshot().unwrap();
+        assert_eq!(failed.state, "idle");
+        assert!(!failed.surface_visible);
+        assert!(failed.can_check);
+        assert_eq!(
+            state.last_check().unwrap().unwrap().message.as_deref(),
+            Some("Could not download")
+        );
 
         // A second failed download backs off further instead of restarting
         // the 15-minute delay.
@@ -1435,82 +1542,55 @@ mod tests {
     }
 
     #[test]
-    fn manual_check_promotes_an_active_silent_check() {
-        let root = temporary_root("manual-promotes-silent");
+    fn waiting_for_the_updater_follows_back_to_back_operations() {
+        let root = temporary_root("back-to-back");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-
-        let automatic_operation = state.begin_check_operation(false).unwrap().unwrap();
-        let silent = state.snapshot().unwrap();
-        assert_eq!(silent.state, "checking");
-        assert!(!silent.surface_visible);
-
-        assert!(state.begin_check_operation(true).unwrap().is_none());
-        let promoted = state.snapshot().unwrap();
-        assert_eq!(promoted.state, "checking");
-        assert!(promoted.surface_visible);
-        assert!(!promoted.can_dismiss);
-
-        state.record_no_update(false, 100_000).unwrap();
-        let completed = state.snapshot().unwrap();
-        assert_eq!(completed.state, "current");
-        assert!(completed.surface_visible);
-        assert!(completed.can_dismiss);
-        drop(automatic_operation);
+        let first = state.begin_check_operation(true).unwrap();
+        drop(first);
+        // The next operation starts the moment the first ends: a waiter
+        // still sees it running.
+        let second = state.begin_operation().unwrap();
+        assert!(state.begin_operation().is_err());
+        tauri::async_runtime::block_on(async {
+            let early = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                state.operation_finished(),
+            )
+            .await;
+            assert!(early.is_err(), "the second operation is still running");
+            drop(second);
+            state.operation_finished().await;
+        });
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn failed_manual_surface_promotion_invalidates_the_joined_check_result() {
-        let root = temporary_root("manual-promotion-surface-failure");
+    fn manual_check_joins_an_active_check() {
+        let root = temporary_root("manual-joins-check");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
 
-        let automatic_operation = state.begin_check_operation(false).unwrap().unwrap();
-        assert!(state.begin_check_operation(true).unwrap().is_none());
-        state
-            .record_check_surface_failure(100_000, "failed to show Desktop update surface".into())
-            .unwrap();
-        assert!(state
-            .apply_check_result_if_current(|| state.record_no_update(false, 100_100))
-            .unwrap()
-            .is_none());
-        let failed = state.snapshot().unwrap();
-        assert_eq!(failed.state, "error");
+        let automatic = state.begin_check_operation(false).unwrap();
+        let CheckTicket::Started(id) = automatic.ticket() else {
+            panic!("a check should start");
+        };
         assert_eq!(
-            failed.message,
-            "failed to show Desktop update surface".to_string()
+            state.begin_check_operation(true).unwrap().ticket(),
+            CheckTicket::Joined(id)
         );
-        assert!(failed.surface_visible);
-        assert!(failed.can_dismiss);
-        drop(automatic_operation);
+        let joined = state.snapshot().unwrap();
+        assert_eq!(joined.state, "checking");
+        assert!(!joined.surface_visible);
+        assert!(!joined.can_dismiss);
 
-        let second_automatic_operation = state.begin_check_operation(false).unwrap().unwrap();
-        assert!(state.begin_check_operation(true).unwrap().is_none());
-        assert!(state
-            .apply_check_result_if_current(|| state.record_no_update(false, 150_000))
-            .unwrap()
-            .is_some());
-        state
-            .record_check_surface_failure(
-                150_100,
-                "failed to reveal completed Desktop update check".into(),
-            )
-            .unwrap();
-        assert_eq!(state.snapshot().unwrap().state, "error");
-        assert_eq!(
-            state.snapshot().unwrap().message,
-            "failed to reveal completed Desktop update check".to_string()
-        );
-        drop(second_automatic_operation);
-
-        let next_operation = state.begin_check_operation(true).unwrap().unwrap();
-        assert!(state
-            .apply_check_result_if_current(|| state.record_no_update(true, 200_000))
-            .unwrap()
-            .is_some());
-        assert_eq!(state.snapshot().unwrap().state, "current");
-        drop(next_operation);
+        state.record_no_update(100_000).unwrap();
+        let completed = state.snapshot().unwrap();
+        assert_eq!(completed.state, "idle");
+        assert!(!completed.surface_visible);
+        let result = state.last_check().unwrap().unwrap();
+        assert_eq!((result.id, result.outcome), (id, "current"));
+        drop(automatic);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1526,18 +1606,15 @@ mod tests {
     #[test]
     fn workspace_visibility_transition_closes_dismissal_overlap() {
         let root = temporary_root("workspace-visibility-overlap");
+        let first = DesktopUpdaterState::default();
+        first.initialize(&root, "0.0.45").unwrap();
+        prepare(&first, "0.0.46", 100_000);
+        first
+            .begin_install("0.0.46", "2026-07-29T12:34:56Z".into())
+            .unwrap();
+
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-        state.record_no_update(true, 100_000).unwrap();
-
-        {
-            let _transition = state.lock_workspace_visibility_transition().unwrap();
-            state.dismiss().unwrap();
-            assert!(!state.snapshot().unwrap().surface_visible);
-            assert!(!state.take_workspace_hidden_by_update());
-        }
-
-        state.record_no_update(true, 200_000).unwrap();
         {
             let _transition = state.lock_workspace_visibility_transition().unwrap();
             assert!(state.snapshot().unwrap().surface_visible);
@@ -1549,6 +1626,15 @@ mod tests {
             assert!(!state.snapshot().unwrap().surface_visible);
             assert!(state.take_workspace_hidden_by_update());
         }
+
+        // Once closed, a later check does not bring the screen back.
+        state.begin_check().unwrap();
+        state.record_no_update(200_000).unwrap();
+        {
+            let _transition = state.lock_workspace_visibility_transition().unwrap();
+            assert!(!state.snapshot().unwrap().surface_visible);
+            assert!(!state.take_workspace_hidden_by_update());
+        }
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1557,18 +1643,25 @@ mod tests {
         let root = temporary_root("check-time-persistence");
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
-        state.begin_check(true).unwrap();
+        state.begin_check().unwrap();
         let state_path = root.join(UPDATE_STATE_FILE);
         fs::create_dir_all(&state_path).unwrap();
 
         state
-            .record_check_failure(true, 100_000, "Network unavailable".into())
+            .record_check_failure(100_000, "Network unavailable".into())
             .unwrap();
         let status = state.snapshot().unwrap();
-        assert_eq!(status.state, "error");
-        assert!(status.surface_visible);
+        assert_eq!(status.state, "idle");
         assert!(status.can_check);
-        assert!(status.can_dismiss);
+        assert_eq!(
+            state.last_check().unwrap(),
+            Some(LastUpdateCheck {
+                id: 1,
+                checked_at: 100_000,
+                outcome: "failed",
+                message: Some("Network unavailable".into()),
+            })
+        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1578,7 +1671,7 @@ mod tests {
         let state = DesktopUpdaterState::default();
         state.initialize(&root, "0.0.45").unwrap();
         assert!(state
-            .record_update_found("0.0.46".into(), None, None, 100_000, true)
+            .record_update_found("0.0.46".into(), None, None, 100_000)
             .unwrap());
 
         state
@@ -1586,7 +1679,7 @@ mod tests {
             .unwrap();
         let status = state.snapshot().unwrap();
         assert_eq!(status.state, "error");
-        assert!(status.surface_visible);
+        assert!(!status.surface_visible);
         assert!(status.can_check);
         assert!(status.can_dismiss);
         assert!(!status.can_install);
@@ -1606,7 +1699,7 @@ mod tests {
             .is_err());
         let status = state.snapshot().unwrap();
         assert_eq!(status.state, "error");
-        assert!(status.surface_visible);
+        assert!(!status.surface_visible);
         assert!(status.can_check);
         assert!(status.can_dismiss);
         assert!(!status.can_install);
@@ -1656,6 +1749,35 @@ mod tests {
     }
 
     #[test]
+    fn install_failure_after_the_marker_shows_recovery() {
+        let root = temporary_root("partial-install");
+        let state = DesktopUpdaterState::default();
+        state.initialize(&root, "0.0.46").unwrap();
+
+        // Before the marker is written, the app's own update control reports it.
+        assert!(!state
+            .record_partial_install_failure("Could not install the update. Try again.".into())
+            .unwrap());
+        let ordinary = state.snapshot().unwrap();
+        assert_eq!(ordinary.state, "error");
+        assert!(!ordinary.surface_visible);
+
+        // After it, part of the app may be replaced: recover with the disk image.
+        prepare(&state, "0.0.47", 100_000);
+        state
+            .begin_install("0.0.47", "2026-07-29T12:34:56Z".into())
+            .unwrap();
+        assert!(state
+            .record_partial_install_failure("Could not install the update. Try again.".into())
+            .unwrap());
+        let partial = state.snapshot().unwrap();
+        assert_eq!(partial.state, "error");
+        assert!(partial.surface_visible);
+        assert_eq!(partial.manual_download_url, versioned_dmg_url("0.0.46"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn older_launch_recovers_the_version_recorded_before_the_attempt() {
         let root = temporary_root("recorded-recovery");
         let first = DesktopUpdaterState::default();
@@ -1686,29 +1808,31 @@ mod tests {
 
         let old_boot = DesktopUpdaterState::default();
         old_boot.initialize(&root, "0.0.45").unwrap();
-        old_boot.begin_check(true).unwrap();
+        old_boot.begin_check().unwrap();
         assert_eq!(
             old_boot.snapshot().unwrap().recovery.unwrap().from_version,
             "0.0.46"
         );
-        old_boot.record_no_update(true, 200_000).unwrap();
+        old_boot.record_no_update(200_000).unwrap();
         let no_update = old_boot.snapshot().unwrap();
         assert_eq!(no_update.state, "recovery");
+        assert!(no_update.surface_visible);
         assert_eq!(no_update.manual_download_url, versioned_dmg_url("0.0.46"));
         assert_eq!(no_update.recovery.unwrap().to_version, "0.0.47");
 
-        old_boot.begin_check(true).unwrap();
+        old_boot.begin_check().unwrap();
         old_boot
-            .record_check_failure(true, 200_100, "Network unavailable".into())
+            .record_check_failure(200_100, "Network unavailable".into())
             .unwrap();
         let failed = old_boot.snapshot().unwrap();
         assert_eq!(failed.state, "error");
+        assert!(failed.surface_visible);
         assert_eq!(failed.manual_download_url, versioned_dmg_url("0.0.46"));
         assert_eq!(failed.recovery.unwrap().to_version, "0.0.47");
 
-        old_boot.begin_check(true).unwrap();
+        old_boot.begin_check().unwrap();
         assert!(old_boot
-            .record_update_found("0.0.47".into(), None, None, 200_200, true)
+            .record_update_found("0.0.47".into(), None, None, 200_200)
             .unwrap());
         let found = old_boot.snapshot().unwrap();
         assert_eq!(found.state, "downloading");
@@ -1778,7 +1902,6 @@ mod tests {
                 Some("Signed Desktop update".into()),
                 Some("2026-07-29T00:00:00Z".into()),
                 100_000,
-                false,
             )
             .unwrap();
         state

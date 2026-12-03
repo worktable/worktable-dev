@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Annotation, AnnotationCategory, AnnotationTarget } from "@worktable/types";
+import type { Annotation, AnnotationCategory, AnnotationTarget, Reaction } from "@worktable/types";
 import { createAnnotation, listAnnotations, reactToAnnotation, replyAnnotation, resolveAnnotation, reopenAnnotation } from "./annotations-api";
 import { spaceReadMark, spaceValidatedLive, trackSpaceRead } from "./space-observation";
 
@@ -146,31 +146,75 @@ export function useWidgetAnnotationMutations(spaceId: string, widgetId: string) 
 
 type AnnotationPage = { annotations: Annotation[]; total: number; nextOffset?: number };
 
-/** Every cached list in the Space that shows this comment, with it replaced. */
-function patchCachedComment(queryClient: ReturnType<typeof useQueryClient>, spaceId: string, annotation: Annotation) {
+/** Every cached list in the Space that shows this comment, with it changed. */
+function patchCachedComment(
+  queryClient: ReturnType<typeof useQueryClient>,
+  spaceId: string,
+  annotationId: string,
+  change: (annotation: Annotation) => Annotation
+) {
   queryClient.setQueriesData<AnnotationPage>({ queryKey: ["annotations", spaceId] }, (current) =>
-    current && Array.isArray(current.annotations) && current.annotations.some((candidate) => candidate.id === annotation.id)
-      ? { ...current, annotations: current.annotations.map((candidate) => (candidate.id === annotation.id ? annotation : candidate)) }
+    current && Array.isArray(current.annotations) && current.annotations.some((candidate) => candidate.id === annotationId)
+      ? { ...current, annotations: current.annotations.map((candidate) => (candidate.id === annotationId ? change(candidate) : candidate)) }
       : current
   );
 }
 
+/** The reactions on the comment itself, or on one of its replies. */
+function reactionsOn(annotation: Annotation, messageId?: string): Reaction[] | undefined {
+  return messageId ? annotation.thread.find((message) => message.id === messageId)?.reactions : annotation.reactions;
+}
+
+/** The comment with these reactions on that message, and nothing else of it changed. */
+function withReactionsOn(annotation: Annotation, messageId: string | undefined, reactions: Reaction[] | undefined): Annotation {
+  const set = <T extends { reactions?: Reaction[] }>(item: T): T => {
+    const next = { ...item };
+    if (reactions) next.reactions = reactions;
+    else delete next.reactions;
+    return next;
+  };
+  return messageId
+    ? { ...annotation, thread: annotation.thread.map((message) => (message.id === messageId ? set(message) : message)) }
+    : set(annotation);
+}
+
 /**
  * React to a comment or one of its replies, wherever the comment is shown.
- * The change shows at once and then as the server saved it; nothing is read
- * again here.
+ * The change shows at once and then as the server saved it; only that
+ * message's reactions change, so a reply or resolution that arrived
+ * meanwhile stays. Nothing is read again here.
  */
 export function useCommentReaction(spaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { annotationId: string; messageId?: string; emoji: string; remove: boolean; previous: Annotation; optimistic: Annotation }) =>
+    mutationFn: (input: {
+      annotationId: string;
+      messageId?: string;
+      emoji: string;
+      remove: boolean;
+      /** The viewer, as a participant. */
+      selfId: string;
+      /** That message's reactions before, and as shown until the server answers. */
+      previous: Reaction[] | undefined;
+      optimistic: Reaction[] | undefined;
+    }) =>
       reactToAnnotation(spaceId, input.annotationId, { emoji: input.emoji, remove: input.remove, ...(input.messageId ? { messageId: input.messageId } : {}) }),
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: ["annotations", spaceId] });
-      patchCachedComment(queryClient, spaceId, input.optimistic);
+      patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) => withReactionsOn(annotation, input.messageId, input.optimistic));
     },
-    // The comment as it was; a later change to it arrives as its own event.
-    onError: (_error, input) => patchCachedComment(queryClient, spaceId, input.previous),
-    onSuccess: (result) => patchCachedComment(queryClient, spaceId, result.annotation),
+    // Only this reaction goes back: the viewer's emoji as it was before.
+    onError: (_error, input) =>
+      patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) => {
+        const isMine = (reaction: Reaction) => reaction.by === input.selfId && reaction.emoji === input.emoji;
+        const before = (input.previous ?? []).find(isMine);
+        const kept = (reactionsOn(annotation, input.messageId) ?? []).filter((reaction) => !isMine(reaction));
+        const restored = before ? [...kept, before] : kept;
+        return withReactionsOn(annotation, input.messageId, restored.length ? restored : undefined);
+      }),
+    onSuccess: (result, input) =>
+      patchCachedComment(queryClient, spaceId, input.annotationId, (annotation) =>
+        withReactionsOn(annotation, input.messageId, reactionsOn(result.annotation, input.messageId))
+      ),
   });
 }

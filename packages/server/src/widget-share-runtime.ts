@@ -1,3 +1,5 @@
+import { HTML_IMAGE_PICKER, HTML_IMAGE_VIEWER } from "./html-image-runtime.ts"
+
 // A visitor SDK has no member paths, document identity or bearer capability.
 // It uses only the outer page's narrow read broker and tab-local state.
 export function buildWidgetShareRuntimeScript(): string {
@@ -135,6 +137,9 @@ window.addEventListener('click',event=>{
   post({type:'worktable.share.open-link',url:url.href,navigationToken},'*');
 },true);
 window.addEventListener('submit',event=>event.preventDefault());
+// A picture on the page opens full screen, in the page's own viewer.
+${HTML_IMAGE_PICKER}${HTML_IMAGE_VIEWER}
+watchImages(showImages);
 window.addEventListener('pagehide',()=>post({type:'worktable.navigation.frame-leaving',navigationToken},'*'));
 // How far down the page has been read, for its owner's view counts: the page
 // itself or, when it doesn't scroll, its largest scrolling area at least half

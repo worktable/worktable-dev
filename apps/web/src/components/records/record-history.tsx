@@ -28,6 +28,11 @@ import {
 import { readRecordHistory } from "@/lib/records-api"
 import { RelativeTime } from "@/lib/time"
 import { humanizeSegment } from "@/lib/tree"
+import { groupByDay } from "@/lib/activity-format"
+import {
+  ActivityList,
+  ActivityTimelineEntry,
+} from "@/components/home/activity-feed"
 import { aroundChanges, diffWords, type WordPart } from "@/lib/word-diff"
 import {
   DocumentReferenceScope,
@@ -267,6 +272,7 @@ export function RecordHistory({
   record,
   expanded,
   documents,
+  layout = "panel",
 }: {
   spaceId: string
   schema: RecordCollectionSchema | undefined
@@ -274,6 +280,8 @@ export function RecordHistory({
   expanded?: ExpandedRecords
   /** The Space's documents, to name a page a change was made through. */
   documents?: readonly DocumentListItem[]
+  /** On a full page the changes read as Activity does: by day, on a timeline. */
+  layout?: "panel" | "page"
 }) {
   const nameOf = useActorName()
   // One field's changes only, picked from the menu or a field's name.
@@ -347,59 +355,90 @@ export function RecordHistory({
       ? page.title
       : humanizeSegment(path.split("/").at(-1) ?? path)
   }
-  const list = (
-    <ol className="divide-y divide-border/60">
-      {changes.map((change) => {
-        const all = rowsOf(change)
-        const rows = field === null ? all : all.filter((row) => row.id === field)
-        if (field !== null && rows.length === 0) return null
-        return (
+  // The changes shown: all of them, or those that touched the picked field.
+  const visible = changes.flatMap((change) => {
+    const all = rowsOf(change)
+    const rows = field === null ? all : all.filter((row) => row.id === field)
+    return field !== null && rows.length === 0 ? [] : [{ change, rows }]
+  })
+  const who = (change: RecordChange) => (
+    <>
+      <span className="font-medium text-foreground">{nameOf(change.by)}</span>
+      {change.page && <> on {pageTitle(change.page)}</>}
+      {change.kind !== "changed" && field === null && (
+        <> · {KIND_WORDS[change.kind]}</>
+      )}
+    </>
+  )
+  const what = (change: RecordChange, rows: ReturnType<typeof rowsOf>) => (
+    <>
+      {change.reason && field === null && <p>{change.reason}</p>}
+      {rows.length > 0 && (
+        <dl className="space-y-1.5">
+          {rows.map((row) => (
+            <ValueChange
+              key={row.id}
+              label={row.label}
+              column={row.column}
+              change={row.value}
+              spaceId={spaceId}
+              expanded={expanded}
+              onPick={picking && field === null ? () => setOnly(row.id) : undefined}
+            />
+          ))}
+        </dl>
+      )}
+    </>
+  )
+  const older = hasNextPage && (
+    <Button
+      variant="ghost"
+      size="xs"
+      disabled={isFetchingNextPage}
+      onClick={() => void fetchNextPage()}
+    >
+      Show Older
+    </Button>
+  )
+  const list =
+    layout === "page" ? (
+      <div>
+        {groupByDay(visible.map(({ change, rows }) => ({ at: change.at, change, rows }))).map((group) => (
+          <section key={group.label} aria-label={group.label}>
+            <h3 className="mt-6 mb-1 flex items-center gap-3 text-xs font-semibold text-foreground after:h-px after:flex-1 after:bg-border">
+              {group.label}
+            </h3>
+            <ActivityList>
+              {group.items.map(({ change, rows }, index) => (
+                <ActivityTimelineEntry
+                  key={change.id}
+                  at={change.at}
+                  actor={change.by}
+                  last={index === group.items.length - 1}
+                >
+                  <p className="break-words">{who(change)}</p>
+                  <div className="mt-1.5 space-y-2">{what(change, rows)}</div>
+                </ActivityTimelineEntry>
+              ))}
+            </ActivityList>
+          </section>
+        ))}
+        {older && <div className="mt-6">{older}</div>}
+      </div>
+    ) : (
+      <ol className="divide-y divide-border/60">
+        {visible.map(({ change, rows }) => (
           <li key={change.id} className="space-y-2 py-3 first:pt-1 last:pb-0">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0">
-                <span className="font-medium text-foreground">
-                  {nameOf(change.by)}
-                </span>
-                {change.page && <> on {pageTitle(change.page)}</>}
-                {change.kind !== "changed" && field === null && (
-                  <> · {KIND_WORDS[change.kind]}</>
-                )}
-              </span>
+              <span className="min-w-0">{who(change)}</span>
               <RelativeTime iso={change.at} />
             </div>
-            {change.reason && field === null && <p>{change.reason}</p>}
-            {rows.length > 0 && (
-              <dl className="space-y-1.5">
-                {rows.map((row) => (
-                  <ValueChange
-                    key={row.id}
-                    label={row.label}
-                    column={row.column}
-                    change={row.value}
-                    spaceId={spaceId}
-                    expanded={expanded}
-                    onPick={picking && field === null ? () => setOnly(row.id) : undefined}
-                  />
-                ))}
-              </dl>
-            )}
+            {what(change, rows)}
           </li>
-        )
-      })}
-      {hasNextPage && (
-        <li className="pt-2">
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={isFetchingNextPage}
-            onClick={() => void fetchNextPage()}
-          >
-            Show Older
-          </Button>
-        </li>
-      )}
-    </ol>
-  )
+        ))}
+        {older && <li className="pt-2">{older}</li>}
+      </ol>
+    )
   const shown = (
     <>
       {picking && (

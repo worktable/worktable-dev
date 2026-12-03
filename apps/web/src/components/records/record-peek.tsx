@@ -324,22 +324,25 @@ export function RecordDetailBody({
     <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} />
   ) : null
 
-  // On the full page History takes the main column's width, as its own card;
+  // On the full page History reads as Activity does, across the main column;
   // in the side panel it opens under Record information.
-  const historyCard = (
-    <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
-      <Card className="gap-0 py-0">
-        <CollapsibleTrigger className="flex min-h-12 w-full items-center gap-3 rounded-xl px-4 py-3 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50">
-          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">History</span>
-          <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <CardContent className="border-t border-border/60 px-4 pt-2 pb-4 text-sm text-muted-foreground">
-            {historyList}
-          </CardContent>
-        </CollapsibleContent>
-      </Card>
-    </Collapsible>
+  const historySection = (
+    <section aria-label="History">
+      <button
+        type="button"
+        aria-expanded={historyOpen}
+        onClick={() => setHistoryOpen(!historyOpen)}
+        className="flex items-center gap-2 rounded-md text-sm font-semibold text-foreground outline-none hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        History
+        <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", historyOpen && "rotate-180")} />
+      </button>
+      {historyOpen && (
+        <div className="mt-2">
+          <RecordHistory spaceId={spaceId} schema={schema} record={record} expanded={expanded} documents={documents} layout="page" />
+        </div>
+      )}
+    </section>
   )
 
   const provenance = (withHistory: boolean) => (
@@ -402,7 +405,7 @@ export function RecordDetailBody({
               {archiveNotice}
               {narrativeContent}
               {sourcesContent}
-              {historyCard}
+              {historySection}
             </div>
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-6 lg:self-start">
               {propertiesContent}
@@ -416,7 +419,7 @@ export function RecordDetailBody({
             {propertiesContent}
             {moreContent}
             {provenance(false)}
-            {historyCard}
+            {historySection}
           </div>
         )}
       </div>

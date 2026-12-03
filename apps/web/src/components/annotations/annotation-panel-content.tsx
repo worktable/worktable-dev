@@ -25,6 +25,8 @@ import { CommentAvatar, CommentMessage } from "./comment-message"
 import { ThreadMarkdownProvider } from "@/components/threads/thread-markdown"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useWorkspace } from "@/lib/queries"
+import { useCommentReaction } from "@/lib/annotations-queries"
+import { withOwnReaction } from "@/lib/reactions"
 
 type CommentRequest = NonNullable<Annotation["requests"]>[number];
 
@@ -510,8 +512,28 @@ function CommentThread({
   const replyRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useScrollFade<HTMLDivElement>();
   const isResolved = annotation.status === "resolved";
-  const selfId = useWorkspace().data?.person?.id;
+  const person = useWorkspace().data?.person;
+  const selfId = person?.id;
   const recipients = recipientsLine(annotation, selfId);
+  const reaction = useCommentReaction(annotation.spaceId);
+  // People who may reply may react; a reaction never reopens a comment.
+  const reactTo = (messageId?: string) =>
+    canReply && person
+      ? (emoji: string, remove: boolean) => {
+          const self = { id: person.id, name: person.name, kind: "human" as const };
+          const previous = messageId
+            ? annotation.thread.find((message) => message.id === messageId)?.reactions
+            : annotation.reactions;
+          reaction.mutate({
+            annotationId: annotation.id,
+            messageId,
+            emoji,
+            remove,
+            previous,
+            optimistic: withOwnReaction(previous, self, emoji, remove),
+          });
+        }
+      : undefined;
   const notShown = isResolved ? [] : agentsNotShown(annotation);
   // Replying to a resolved comment opens it again, which needs the right to.
   const mayReply = canReply && (!isResolved || !readOnly);
@@ -579,6 +601,9 @@ function CommentThread({
           body={annotation.body}
           createdAt={annotation.createdAt}
           title={annotation.title}
+          reactions={annotation.reactions}
+          selfId={selfId}
+          onReact={reactTo()}
         >
           {(recipients || isResolved) && (
             <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
@@ -611,6 +636,9 @@ function CommentThread({
             author={message.author}
             body={message.body}
             createdAt={message.createdAt}
+            reactions={message.reactions}
+            selfId={selfId}
+            onReact={reactTo(message.id)}
           />
         ))}
       </article>

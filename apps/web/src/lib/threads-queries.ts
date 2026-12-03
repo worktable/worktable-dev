@@ -6,7 +6,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 import type {
+  Reaction,
   ThreadLocation,
+  ThreadMessage,
   ThreadPostResponse,
   ThreadReadResult,
 } from "@worktable/types"
@@ -20,6 +22,7 @@ import {
   listThreadParticipants,
   listThreads,
   postThreadReply,
+  reactToThreadMessage,
   readThread,
   readThreadMessage,
   type ThreadListScope,
@@ -264,6 +267,52 @@ export function useThreadMutations(location: ThreadLocation) {
       },
       onSuccess: (_result, input) => refresh(location, input.threadId),
     }),
+    react: useMutation({
+      mutationFn: (input: {
+        threadId: string
+        messageId: string
+        emoji: string
+        remove: boolean
+        /** The viewer's own reaction, shown before the server answers. */
+        reactions: Reaction[] | undefined
+      }) =>
+        reactToThreadMessage(location, input.threadId, input.messageId, {
+          emoji: input.emoji,
+          remove: input.remove,
+        }),
+      onMutate: async (input) => {
+        const queryKey = threadQueryKeys.detail(location, input.threadId)
+        await queryClient.cancelQueries({ queryKey, exact: true })
+        queryClient.setQueryData<ThreadReadResult>(queryKey, (current) =>
+          applyThreadMessageChange(current, input.messageId, (message) =>
+            withMessageReactions(message, input.reactions)
+          )
+        )
+      },
+      onError: (_error, input) => {
+        void queryClient.invalidateQueries({
+          queryKey: threadQueryKeys.detail(location, input.threadId),
+          exact: true,
+        })
+      },
+      onSuccess: (result, input) => {
+        // Only the reactions, and only when nothing newer has: a thread read
+        // at a later revision, or a later reaction's answer, already holds
+        // them, and the rest of the message may have moved on.
+        const key = `${threadLocationKey(location)}:${input.threadId}:${input.messageId}`
+        if ((reactionRevisions.get(key) ?? 0) > result.revision) return
+        reactionRevisions.set(key, result.revision)
+        queryClient.setQueryData<ThreadReadResult>(
+          threadQueryKeys.detail(location, input.threadId),
+          (current) =>
+            current && current.thread.revision > result.revision
+              ? current
+              : applyThreadMessageChange(current, input.messageId, (message) =>
+                  withMessageReactions(message, result.message.reactions)
+                )
+        )
+      },
+    }),
     loadOlder: useMutation({
       mutationFn: (input: { threadId: string; before: number }) =>
         readThread(location, input.threadId, { before: input.before }),
@@ -341,6 +390,38 @@ export function useThreadMutations(location: ThreadLocation) {
       // The composer clears as soon as the post succeeds; nothing is reread.
       onSuccess: showPosted,
     }),
+  }
+}
+
+/**
+ * The thread revision of the newest reaction answer applied to each message,
+ * so an older answer that arrives later doesn't undo a newer one.
+ */
+const reactionRevisions = new Map<string, number>()
+
+function withMessageReactions(
+  message: ThreadMessage,
+  reactions: Reaction[] | undefined
+): ThreadMessage {
+  const next = { ...message }
+  if (reactions) next.reactions = reactions
+  else delete next.reactions
+  return next
+}
+
+/** The open thread with one message changed; nothing else about it moves. */
+export function applyThreadMessageChange(
+  current: ThreadReadResult | undefined,
+  messageId: string,
+  change: (message: ThreadMessage) => ThreadMessage
+): ThreadReadResult | undefined {
+  if (!current) return current
+  const update = (message: ThreadMessage) =>
+    message.id === messageId ? change(message) : message
+  return {
+    ...current,
+    thread: { ...current.thread, messages: current.thread.messages.map(update) },
+    messages: current.messages.map(update),
   }
 }
 

@@ -78,6 +78,7 @@ import {
   visibleNonterminalActivityKeys,
   type ConversationIdentityOption,
 } from "@/lib/thread-presentation"
+import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 
@@ -110,6 +111,8 @@ interface ThreadTimelineProps {
   onReply: (messageId: string) => void
   onRespond: (messageId: string) => void
   onAssign: (messageId: string, identityId: string | null) => void
+  /** Adds or takes away the viewer's emoji; absent when they can't react. */
+  onReact?: (messageId: string, emoji: string, remove: boolean) => void
   hasOlder?: boolean
   loadingOlder?: boolean
   onLoadOlder?: () => void
@@ -228,6 +231,7 @@ function ThreadConversation({
   onReply,
   onRespond,
   onAssign,
+  onReact,
   hasOlder = false,
   loadingOlder = false,
   onLoadOlder,
@@ -332,6 +336,11 @@ function ThreadConversation({
   const reply = useStableCallback(onReply)
   const respond = useStableCallback(onRespond)
   const assign = useStableCallback(onAssign)
+  const canReact = Boolean(onReact)
+  const react = useStableCallback(
+    (messageId: string, emoji: string, remove: boolean) =>
+      onReact?.(messageId, emoji, remove)
+  )
   const loadOlder = useStableCallback(() => onLoadOlder?.())
   const canLoadOlder = Boolean(onLoadOlder)
   const canLoadReplyTarget = Boolean(onLoadReplyTarget)
@@ -502,6 +511,7 @@ function ThreadConversation({
             onReply={reply}
             onRespond={respond}
             onAssign={assign}
+            onReact={canReact ? react : undefined}
             onLoadReplyTarget={canLoadReplyTarget ? loadReplyTarget : undefined}
           />
         </MessageScrollerItem>
@@ -511,6 +521,8 @@ function ThreadConversation({
   }, [
     activityByMessage,
     assign,
+    canReact,
+    react,
     canLoadOlder,
     canLoadReplyTarget,
     firstRendered,
@@ -585,6 +597,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   onReply,
   onRespond,
   onAssign,
+  onReact,
   onLoadReplyTarget,
 }: {
   message: ThreadMessage
@@ -603,9 +616,21 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   onReply: (messageId: string) => void
   onRespond: (messageId: string) => void
   onAssign: (messageId: string, identityId: string | null) => void
+  onReact?: (messageId: string, emoji: string, remove: boolean) => void
   onLoadReplyTarget?: (messageId: string) => Promise<void>
 }) {
   const own = message.authorMemberId === viewerMemberId
+  const react = onReact
+    ? (emoji: string, remove: boolean) => onReact(message.id, emoji, remove)
+    : undefined
+  const reactButton = react ? (
+    <ReactButton
+      reactions={message.reactions}
+      selfId={viewerMemberId}
+      onReact={react}
+      className="sm:opacity-0 sm:group-focus-within/message:opacity-100 sm:group-hover/message:opacity-100 sm:has-[[data-popup-open]]:opacity-100"
+    />
+  ) : null
   const author = resolveMessageAuthor(members, identities, message)
   const authorIdentity = identities.find(
     (identity) => identity.id === message.authorIdentityId
@@ -693,6 +718,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
                   "absolute end-full top-1/2 flex -translate-y-1/2 items-center"
                 )}
               >
+                {reactButton}
                 <ThreadMessageAction
                   canRespond={canRespond}
                   responseIdentityId={responseIdentityId}
@@ -733,6 +759,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
                 onReply={onReply}
                 onRespond={onRespond}
               />
+              {reactButton}
             </>
           )}
         </MessageHeader>
@@ -754,6 +781,12 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
             <ThreadMarkdown messageId={message.id} body={message.body} />
           </BubbleContent>
         </Bubble>
+        <MessageReactions
+          reactions={message.reactions}
+          selfId={viewerMemberId}
+          onReact={react}
+          className={cn("mt-1.5", own && "justify-end")}
+        />
         {hasStatus ? (
           <MessageFooter
             className={cn(

@@ -928,15 +928,17 @@ const PendingOutputSchema = z.looseObject({
   more: z.number().int().positive().optional(),
 })
 
-/** Pending on the preview surface: replies to your messages wait there too. */
+/** Pending items on the preview surface: replies to your messages wait there too. */
+export const PendingItemsWithReplies = z
+  .array(
+    PendingNoticeSchema.extend({
+      kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply"]),
+    })
+  )
+  .optional()
+
 const PendingWithRepliesOutputSchema = PendingOutputSchema.extend({
-  items: z
-    .array(
-      PendingNoticeSchema.extend({
-        kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply"]),
-      })
-    )
-    .optional(),
+  items: PendingItemsWithReplies,
 })
 
 /** A file read whose bytes come by its download link. */

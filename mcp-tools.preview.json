@@ -1098,7 +1098,9 @@
                 "type": "string",
                 "enum": [
                   "comment",
-                  "threadRequest"
+                  "threadRequest",
+                  "threadReply",
+                  "commentReply"
                 ]
               },
               "revision": {

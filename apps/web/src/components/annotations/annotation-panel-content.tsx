@@ -521,17 +521,18 @@ function CommentThread({
     canReply && person
       ? (emoji: string, remove: boolean) => {
           const self = { id: person.id, name: person.name, kind: "human" as const };
-          const optimistic = messageId
-            ? {
-                ...annotation,
-                thread: annotation.thread.map((message) =>
-                  message.id === messageId
-                    ? { ...message, reactions: withOwnReaction(message.reactions, self, emoji, remove) }
-                    : message
-                ),
-              }
-            : { ...annotation, reactions: withOwnReaction(annotation.reactions, self, emoji, remove) };
-          reaction.mutate({ annotationId: annotation.id, messageId, emoji, remove, previous: annotation, optimistic });
+          const previous = messageId
+            ? annotation.thread.find((message) => message.id === messageId)?.reactions
+            : annotation.reactions;
+          reaction.mutate({
+            annotationId: annotation.id,
+            messageId,
+            emoji,
+            remove,
+            selfId: person.id,
+            previous,
+            optimistic: withOwnReaction(previous, self, emoji, remove),
+          });
         }
       : undefined;
   const notShown = isResolved ? [] : agentsNotShown(annotation);

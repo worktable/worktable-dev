@@ -296,12 +296,20 @@ export function useThreadMutations(location: ThreadLocation) {
         })
       },
       onSuccess: (result, input) => {
+        // Only the reactions, and only when nothing newer has: a thread read
+        // at a later revision, or a later reaction's answer, already holds
+        // them, and the rest of the message may have moved on.
+        const key = `${threadLocationKey(location)}:${input.threadId}:${input.messageId}`
+        if ((reactionRevisions.get(key) ?? 0) > result.revision) return
+        reactionRevisions.set(key, result.revision)
         queryClient.setQueryData<ThreadReadResult>(
           threadQueryKeys.detail(location, input.threadId),
           (current) =>
             current && current.thread.revision > result.revision
               ? current
-              : applyThreadMessageChange(current, input.messageId, () => result.message)
+              : applyThreadMessageChange(current, input.messageId, (message) =>
+                  withMessageReactions(message, result.message.reactions)
+                )
         )
       },
     }),
@@ -384,6 +392,12 @@ export function useThreadMutations(location: ThreadLocation) {
     }),
   }
 }
+
+/**
+ * The thread revision of the newest reaction answer applied to each message,
+ * so an older answer that arrives later doesn't undo a newer one.
+ */
+const reactionRevisions = new Map<string, number>()
 
 function withMessageReactions(
   message: ThreadMessage,

@@ -35,6 +35,7 @@ import {
   useResolvedDocumentHandle,
 } from "./document-query.ts"
 import { withDocPathLock } from "./doc-path-lock.ts"
+import { noteCommentMade } from "./comment-carry.ts"
 import { FingerprintCache, fingerprintOf } from "./file-fingerprint.ts"
 import { readModelEnabled } from "./workspace-read-model.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
@@ -345,6 +346,8 @@ export async function createDocumentAnnotationForPath(options: {
     const annotation = newAnnotation(options.spaceId, owner, options.input)
     owner.annotations.push(annotation)
     await writeOwner(options.spaceId, owner)
+    // Edits after it carry it from the text it was made on.
+    noteCommentMade(options.spaceId, owner.document.path, annotation.id)
     noteChanged(options.spaceId, owner, annotation)
     return { annotation, created: true, path: owner.document.path, documentId: owner.document.documentId }
   }, { materializeIdentity: true })
@@ -930,6 +933,7 @@ export async function createLegacyCompatibleAnnotationV2(
     }
     owner.annotations.push(annotation)
     await writeOwner(spaceId, owner, beforeWrite)
+    noteCommentMade(spaceId, owner.document.path, annotation.id)
     noteChanged(spaceId, owner, annotation)
     return { annotation: projected, created: true, documentId: owner.document.documentId }
     // The first comment on a Doc gives it its ID; commenting needs no more.

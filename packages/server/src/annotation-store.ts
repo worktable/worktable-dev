@@ -396,6 +396,8 @@ async function createAnnotationRecord(spaceId: string, input: CreateAnnotationIn
     };
     file.annotations.push(annotation);
     await writeAnnotationFile(spaceId, key, file, beforeWrite);
+    // Edits after it carry it from the text it was made on.
+    if ("docPath" in annotation.target) noteCommentMade(spaceId, annotation.target.docPath, annotation.id);
     noteLegacyComment(spaceId, annotation);
     return { annotation, created: true };
   };
@@ -643,8 +645,6 @@ export async function createAnnotation(spaceId: string, input: CreateAnnotationI
     { ...input, target: await withPassageContext(spaceId, input.target) },
     beforeWrite
   )
-  // Edits after it carry it from the text it was made on.
-  if (result.created && "docPath" in result.annotation.target) noteCommentMade(spaceId, result.annotation.target.docPath, result.annotation.id)
   if (result.created && (input.author ?? DEFAULT_AUTHOR).type !== "system") {
     await noteAnnotationActivity(spaceId, result.annotation, commentAccess())
     const path = annotatedDocumentPath(result.annotation)

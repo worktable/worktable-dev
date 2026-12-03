@@ -11,7 +11,8 @@ import { CanonicalIdSchema, isReservedRecordFieldKey, normalizeRecordFieldType, 
 import { readDocAliases, resolveDocAliasIn } from "./doc-aliases.ts";
 import { compareFieldValues, compareForOrder, fieldValue, isMissing, recordMatchesSearch, RecordQueryShapeError, referencedCollections, runQueryV2 } from "./record-query.ts";
 import { notifyRecordChanged } from "./record-events.ts";
-import { forgetRecordHistory, noteRecordChange, readRecordHistory } from "./record-history.ts";
+import { changesSince, forgetRecordHistory, noteRecordChange, readRecordHistory } from "./record-history.ts";
+import { recordRevision } from "./record-revision.ts";
 import { agentNamesByPrincipal } from "./agent-connection-store.ts";
 import { recordIndex, recordIndexEnabled } from "./record-index.ts";
 import { atomicWriteText, deduplicateSlug, ensureSpaceDirectories, getSpacesBaseDir, slugify, withStoreWriteLock } from "./store.ts";
@@ -857,6 +858,8 @@ export async function queryRecords(
     groupEachValue?: boolean;
     /** Limit the query to what a reader from outside the Space may see. */
     view?: RecordReadView;
+    /** Give each record its revision, taken before `select` narrows it. */
+    revisions?: boolean;
   } = {},
 ): Promise<RecordQueryResult> {
   assertSpaceAccess(spaceId, "read");
@@ -915,6 +918,7 @@ export async function queryRecords(
       {
         ...(aliases ? { resolveDocumentPath: (path: string) => resolveDocAliasIn(aliases, path) ?? path } : {}),
         groupEachValue: options.groupEachValue,
+        revisions: options.revisions,
       },
     );
     return withProjectionWarnings(result, [collectionId, ...referencedCollections(query, schema?.fields)]);
@@ -1306,6 +1310,61 @@ const RECORD_ID_LENGTH = 40;
 /** An update with `ifData` found the record changed since it was read. */
 export const RECORD_CHANGED = "Record changed since it was read";
 
+/** An update with `ifRevision` met a record changed in a way its history can't name. */
+export const RECORD_CHANGED_UNSEEN =
+  "Nothing was written: this Record changed since you read it. Read it again, then make your change.";
+
+/** A value as a refusal quotes it: short, on one line. */
+function quoted(value: unknown): string {
+  if (value === undefined || value === null || value === "") return "empty";
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const line = text.replace(/\s+/g, " ").trim();
+  return JSON.stringify(line.length > 80 ? `${line.slice(0, 79)}…` : line);
+}
+
+/**
+ * Why an update that read the record at `revision` is refused: the fields it
+ * writes that someone changed since, each with who changed it, when, and to
+ * what. Null when nothing it writes changed, so it may go ahead.
+ */
+async function staleWrite(
+  spaceId: string,
+  collectionId: string,
+  recordId: string,
+  revision: string,
+  current: string,
+  keys: { data: string[]; metadata: string[] }
+): Promise<string | null> {
+  const since = await changesSince(spaceId, collectionId, recordId, revision, current);
+  if (since === null) return RECORD_CHANGED_UNSEEN;
+  const names = await agentNamesByPrincipal().catch(() => new Map<string, string>());
+  const lines: string[] = [];
+  const said = new Set<string>();
+  // Newest first, so each field is told by its latest change.
+  for (const change of since) {
+    const who =
+      (change.by.kind === "agent" ? names.get(change.by.id) : undefined) ??
+      change.by.name ??
+      (change.by.kind === "person" ? "a person" : change.by.kind === "agent" ? "an agent" : "Worktable");
+    const tell = (label: string, value: { before?: unknown; after?: unknown; beforeTooLarge?: boolean; afterTooLarge?: boolean }) => {
+      if (said.has(label)) return;
+      said.add(label);
+      const before = value.beforeTooLarge ? "a value too large to quote" : quoted(value.before);
+      const after = value.afterTooLarge ? "a value too large to quote" : quoted(value.after);
+      lines.push(`${label} was changed by ${who} at ${change.at}, from ${before} to ${after}`);
+    };
+    for (const key of keys.data) if (change.fields?.[key]) tell(key, change.fields[key]);
+    for (const key of keys.metadata) if (change.metadata?.[key]) tell(`metadata.${key}`, change.metadata[key]);
+    // A change too large to keep field by field may have touched any of them.
+    if (change.detailTooLarge && !said.has("*")) {
+      said.add("*");
+      lines.push(`${who} changed too many fields at ${change.at} to say which`);
+    }
+  }
+  if (lines.length === 0) return null;
+  return `Nothing was written. Since you read this Record, ${lines.join("; ")}. Read it again and decide whether your change still applies.`;
+}
+
 /** A short id for a record with nothing to name it by. */
 function randomRecordId(): string {
   return `rec-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
@@ -1314,14 +1373,14 @@ function randomRecordId(): string {
 /** Merge a patch into a record. A patch that leaves the record as it is
  *  writes nothing: the stored record comes back with `unchanged`, its
  *  "updated by" and time as they were, and Activity says nothing. */
-export async function updateRecord(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown> }): Promise<RecordWriteResult> {
+export async function updateRecord(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown>; ifRevision?: string }): Promise<RecordWriteResult> {
   assertSpaceAccess(spaceId, "edit");
   const result = await updateRecordInner(spaceId, collectionId, recordId, patch);
   if (result.data && !result.unchanged) noteRecordActivity(spaceId, collectionId, "records.updated");
   return result;
 }
 
-async function updateRecordInner(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown> }): Promise<RecordWriteResult> {
+async function updateRecordInner(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown>; ifRevision?: string }): Promise<RecordWriteResult> {
   if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
   if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
   if (!isCanonicalId(recordId)) return { data: null, error: invalidIdError("record", recordId) };
@@ -1334,6 +1393,17 @@ async function updateRecordInner(spaceId: string, collectionId: string, recordId
     // `ifData`: apply only while these fields still hold what the caller read.
     if (patch.ifData && Object.entries(patch.ifData).some(([key, value]) => JSON.stringify(existing.data[key]) !== JSON.stringify(value))) {
       return { data: null, error: RECORD_CHANGED };
+    }
+    // `ifRevision`: the record as the caller read it. A change since to a
+    // field this update writes refuses it; a change to any other field
+    // doesn't. Checked under the record's lock, against what is stored now.
+    const current = patch.ifRevision === undefined ? undefined : recordRevision(existing);
+    if (patch.ifRevision !== undefined && current !== patch.ifRevision) {
+      const stale = await staleWrite(spaceId, collectionId, recordId, patch.ifRevision, current!, {
+        data: Object.keys(patch.data ?? {}),
+        metadata: Object.keys(patch.metadata ?? {}),
+      });
+      if (stale) return { data: null, error: stale };
     }
     const clash = await findUniqueClash(spaceId, collectionId, schema, patch.data ?? {}, { excludeId: recordId, onlyKeys: touched });
     if (clash) return { data: null, error: `Field ${clash.field} must be unique: record ${clash.recordId} already has this value` };

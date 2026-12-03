@@ -220,12 +220,15 @@ const recordsImport = fieldsOf("worktable_records_write", "import")
 const {
   archived: recordsArchived,
   reason: recordsArchiveReason,
+  // So is the write check: an update says which revision it read.
+  revision: recordsRevision,
   ...recordsUpdate
 } = fieldsOf("worktable_records_write", "update")
 const recordsUpdateMany = without(
   fieldsOf("worktable_records_write", "update_many"),
   "archived",
-  "reason"
+  "reason",
+  "revision"
 )
 // So is a Record's history.
 const { history: recordsHistory } = fieldsOf("worktable_records_read", "read")
@@ -1229,7 +1232,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   // archives where it could only delete, and is told what a write changed.
   worktable_records_query: (tool) => ({
     ...tool,
-    description: `${tool.description} With recordId, history: true also returns the Record's history: its kept changes newest first, with who made each, when, and what every changed field held before and after.`,
+    description: `${tool.description} Each Record comes with its revision, which an update of it sends back. With recordId, history: true also returns the Record's history: its kept changes newest first, with who made each, when, and what every changed field held before and after.`,
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       history: recordsHistory!,
@@ -1284,11 +1287,12 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_records_update: (tool) => ({
     ...tool,
     description:
-      "Merge data and metadata into one Record by recordId, or set the same values on up to 100 Records chosen by recordIds or where. archived: true archives Records, which keeps them and their history, and false brings them back. Every row is checked before writing and each row's result is reported: changed lists the fields the write changed, and unchanged says it changed nothing.",
+      "Merge data and metadata into one Record by recordId, or set the same values on up to 100 Records chosen by recordIds or where. One Record's data or metadata is written only with the revision you read it at: if someone changed a field you write since, nothing is written and you are told who changed it and to what; a change to other fields doesn't stop you. archived: true archives Records, which keeps them and their history, and false brings them back. Every row is checked before writing and each row's result is reported: changed lists the fields the write changed, and unchanged says it changed nothing.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       archived: recordsArchived!,
       reason: recordsArchiveReason!,
+      revision: recordsRevision!,
     }),
     outputFields: {
       ...tool.outputFields,

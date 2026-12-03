@@ -1383,7 +1383,7 @@ function AnnotationBadges({
             onClick={() => onSelectAnnotation?.(primary)}
             className={`pointer-events-auto absolute right-0 flex h-7 min-w-7 items-center justify-center rounded-full border px-2 text-xs font-medium transition-colors ${
               active
-                ? "border-primary bg-surface-selected text-primary"
+                ? "border-primary-text/50 bg-surface-selected text-primary-text"
                 : "border-border bg-popover text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
             style={{ top }}

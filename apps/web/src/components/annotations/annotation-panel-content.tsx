@@ -18,7 +18,7 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 import { Composer } from "@/components/composer"
 import { ContextPanelHeader } from "@/components/desktop-context-panel"
-import { Quote } from "@/components/quote"
+import { PassageQuote } from "./passage-quote"
 import { RelativeTime } from "@/lib/time"
 import { authorName } from "./comment-author"
 import { CommentAvatar, CommentMessage } from "./comment-message"
@@ -432,14 +432,9 @@ function ThreadRow({
       )}
     >
       {quote ? (
-        <span
-          className={cn(
-            "quoted block truncate text-xs",
-            detached && "line-through decoration-muted-foreground/50"
-          )}
-        >
+        <PassageQuote removed={detached} className="truncate py-0.5 text-xs">
           {quote}
-        </span>
+        </PassageQuote>
       ) : (
         annotation.title && (
           <span className="block truncate text-sm font-medium text-foreground">
@@ -551,38 +546,31 @@ function CommentThread({
         aria-label={`Comment by ${authorName(annotation.author)}`}
         className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4"
       >
-        {quote &&
-          (detached ? (
-            // The words are no longer in the Doc; Original shows them where
-            // they were.
-            <div className="flex items-start gap-2">
-              <Quote className="min-w-0 flex-1 text-xs line-through decoration-muted-foreground/50">
+        {quote && (
+          // The words it is about, then the comment on them. Removed words
+          // are struck through; Original shows them where they were, and,
+          // when edits changed them since, the ones it was written on.
+          <div className="-mb-1.5 flex items-start gap-2">
+            {detached ? (
+              <PassageQuote removed className="min-w-0 flex-1">
                 {quote}
-              </Quote>
-              {onOriginal && (
-                <Button size="xs" variant="ghost" className="-my-1 shrink-0" onClick={onOriginal}>
-                  Original
-                </Button>
-              )}
-            </div>
-          ) : (
-            // Edits may have changed the words since; Original shows the
-            // ones it was written on.
-            <div className="flex items-start gap-2">
+              </PassageQuote>
+            ) : (
               <button
                 type="button"
                 onClick={onSelect}
-                className="block min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block min-w-0 flex-1 rounded-e-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Quote className="text-xs">{quote}</Quote>
+                <PassageQuote className="line-clamp-4">{quote}</PassageQuote>
               </button>
-              {onOriginal && edited && (
-                <Button size="xs" variant="ghost" className="-my-1 shrink-0" onClick={onOriginal}>
-                  Original
-                </Button>
-              )}
-            </div>
-          ))}
+            )}
+            {onOriginal && (detached || edited) && (
+              <Button size="xs" variant="ghost" className="shrink-0" onClick={onOriginal}>
+                Original
+              </Button>
+            )}
+          </div>
+        )}
         <CommentMessage
           id={annotation.id}
           author={annotation.author}

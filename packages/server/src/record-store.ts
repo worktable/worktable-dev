@@ -1100,6 +1100,8 @@ interface RecordWriteResult {
   unchanged?: boolean;
   /** An update's changed fields by key, a metadata entry as `metadata.<key>`. */
   changed?: string[];
+  /** Refused because the record changed since the caller read it. */
+  stale?: true;
 }
 
 async function writeRecordValidated(
@@ -1396,7 +1398,7 @@ async function updateRecordInner(spaceId: string, collectionId: string, recordId
     if (error || !existing) return { data: null, error: error ?? `Record not found: ${recordId}` };
     // `ifData`: apply only while these fields still hold what the caller read.
     if (patch.ifData && Object.entries(patch.ifData).some(([key, value]) => JSON.stringify(existing.data[key]) !== JSON.stringify(value))) {
-      return { data: null, error: RECORD_CHANGED };
+      return { data: null, error: RECORD_CHANGED, stale: true };
     }
     // `ifRevision`: the record as the caller read it. A change since to a
     // field this update writes refuses it; a change to any other field
@@ -1407,7 +1409,7 @@ async function updateRecordInner(spaceId: string, collectionId: string, recordId
         data: Object.keys(patch.data ?? {}),
         metadata: Object.keys(patch.metadata ?? {}),
       });
-      if (stale) return { data: null, error: stale };
+      if (stale) return { data: null, error: stale, stale: true };
     }
     const clash = await findUniqueClash(spaceId, collectionId, schema, patch.data ?? {}, { excludeId: recordId, onlyKeys: touched });
     if (clash) return { data: null, error: `Field ${clash.field} must be unique: record ${clash.recordId} already has this value` };

@@ -646,6 +646,7 @@ async function req(path,opts,context){
     err.status=status;
     err.missingPermission=body.missingPermission;
     err.suggestedPermissions=body.suggestedPermissions;
+    if(body.record)err.record=body.record;
     const code=body.missingPermission?'missing_widget_permission':err.code;
     emitDiagnostic(status>=500?'error':'warning',code,err.message,permissionHint(body),{path,status,missingPermission:body.missingPermission||null,suggestedPermissions:body.suggestedPermissions||null,context:context||null});
     throw err;
@@ -670,11 +671,20 @@ function normalizeStateSetArgs(key,value){
   if(key&&typeof key==='object') return {mode:'patch',patch:key};
   return {mode:'replace',state:{}};
 }
+// The revision of each Record as the page last read it, sent back with an
+// update so the page never writes over a change it hasn't seen.
+const seenRevisions=new Map();
+function noteSeen(collection,list){for(const record of list||[]){if(record&&typeof record.id==='string'&&typeof record.revision==='string')seenRevisions.set(collection+' '+record.id,record.revision)}}
+function readRecords(collection,query){return req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}).then(r=>{noteSeen(collection,r.records);return r})}
 const records={
-  query:(collection,query)=>req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}).then(r=>r.records),
-  queryDetailed:(collection,query)=>req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}),
+  query:(collection,query)=>readRecords(collection,query).then(r=>r.records),
+  queryDetailed:(collection,query)=>readRecords(collection,query),
   create:(collection,data,opts)=>req(cfg.apiBase+'/records/'+collection,{method:'POST',body:JSON.stringify({data,id:opts&&opts.id,metadata:opts&&opts.metadata})},{api:'records',collection,action:'create'}).then(r=>r.record),
-  update:(collection,id,patch)=>req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'PATCH',body:JSON.stringify({data:patch})},{api:'records',collection,action:'update',recordId:id}).then(r=>r.record),
+  update:(collection,id,patch)=>{
+    const ifRevision=seenRevisions.get(collection+' '+id);
+    return req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'PATCH',body:JSON.stringify(ifRevision?{data:patch,ifRevision}:{data:patch})},{api:'records',collection,action:'update',recordId:id})
+      .then(r=>{noteSeen(collection,[r.record]);return r.record},err=>{if(err&&err.code==='RECORD_CHANGED'&&err.record)noteSeen(collection,[err.record]);throw err});
+  },
   delete:(collection,id)=>req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'DELETE'},{api:'records',collection,action:'delete',recordId:id}),
   subscribe:(collection,query,callback)=>subscribeWith(collection,query,callback,(c,q)=>records.query(c,q)),
   subscribeDetailed:(collection,query,callback)=>subscribeWith(collection,query,callback,(c,q)=>records.queryDetailed(c,q)),

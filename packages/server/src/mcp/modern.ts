@@ -13,16 +13,22 @@ import type {
   JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { PendingInput } from "./schemas.ts"
+import { PendingInput, PendingInputPreview } from "./schemas.ts"
 import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
 import {
+  isPendingSkippedForHold,
   pendingIfReady,
   pendingRevision,
+  releasePendingHolds,
   type PendingEntry,
 } from "../pending-list.ts"
-import { noteWaiting, waitSince } from "../pending-wait.ts"
+import {
+  newPendingHoldId,
+  noteWaiting,
+  waitSince,
+} from "../pending-wait.ts"
 import { ownSpaceId, WrongWorktableError } from "../worktable-handle.ts"
 import {
   EventsError,
@@ -140,7 +146,9 @@ function createModernServer(exchange: ModernMcpExchange): Server {
     relay(exchange, request, ctx)
   )
   server.setRequestHandler("tools/call", (request, ctx) => {
-    const wait = runsTasks(ctx) ? pendingWait(request) : undefined
+    const wait = runsTasks(ctx)
+      ? pendingWait(request, exchange.server.surface)
+      : undefined
     return wait
       ? (startPendingWait(exchange, request, wait, ctx) as never)
       : relay(exchange, request, ctx)
@@ -148,9 +156,9 @@ function createModernServer(exchange: ModernMcpExchange): Server {
   server.setRequestHandler("tasks/get", { params: TaskParams }, (params, ctx) =>
     pendingWaitTask(exchange, params.taskId, ctx)
   )
-  // A wait holds nothing on the server, so there is nothing to stop or
-  // answer: the client just stops asking.
-  server.setRequestHandler("tasks/cancel", { params: TaskParams }, () => ({}))
+  server.setRequestHandler("tasks/cancel", { params: TaskParams }, (params) =>
+    cancelPendingWaitTask(exchange, params.taskId)
+  )
   server.setRequestHandler("tasks/update", { params: TaskParams }, () => ({}))
   server.setRequestHandler("events/list", { params: z.unknown() }, () =>
     listEvents()
@@ -225,6 +233,10 @@ const WaitTask = z.object({
   v: z.literal(1),
   at: z.string(),
   since: z.number().int().nonnegative(),
+  /** Unique nonce for this task wait, so concurrent waits get distinct holds. */
+  id: z.string().min(1).optional(),
+  /** Optional caller-supplied holdId (preview) carried across consecutive waits. */
+  holdId: z.string().min(1).optional(),
   scope: z
     .object({
       spaceId: z.string().optional(),
@@ -234,7 +246,7 @@ const WaitTask = z.object({
     .optional(),
 })
 type WaitTask = z.infer<typeof WaitTask>
-type WaitArgs = Omit<WaitTask, "v" | "at" | "since"> & { since?: number }
+type WaitArgs = Omit<WaitTask, "v" | "at" | "since" | "id"> & { since?: number }
 
 /** Whether this request's client declared the tasks extension. */
 function runsTasks(ctx: ServerContext): boolean {
@@ -246,9 +258,12 @@ function runsTasks(ctx: ServerContext): boolean {
 }
 
 /** The wait a tools/call asks for, when it is a pending read with wait. */
-function pendingWait(request: {
-  params?: Record<string, unknown>
-}): WaitArgs | undefined {
+function pendingWait(
+  request: {
+    params?: Record<string, unknown>
+  },
+  surface?: WorktableMcpServerOptions["surface"]
+): WaitArgs | undefined {
   const name = request.params?.["name"]
   const args = request.params?.["arguments"]
   // An earlier client asks through worktable_discover action pending.
@@ -265,6 +280,16 @@ function pendingWait(request: {
           )
         : undefined
   if (read?.["wait"] !== true) return undefined
+  if (surface === "preview") {
+    const parsed = PendingInputPreview.strict().safeParse(read)
+    return parsed.success
+      ? {
+          since: parsed.data.since,
+          scope: parsed.data.scope,
+          ...(parsed.data.holdId ? { holdId: parsed.data.holdId } : {}),
+        }
+      : undefined
+  }
   const parsed = PendingInput.strict().safeParse(read)
   return parsed.success
     ? { since: parsed.data.since, scope: parsed.data.scope }
@@ -317,6 +342,25 @@ async function startPendingWait(
       } satisfies CallToolResult
     }
   }
+  const suppliedHoldId =
+    exchange.server.surface === "preview"
+      ? wait.holdId?.trim() || undefined
+      : undefined
+  const nonce = newPendingHoldId()
+  const holderId = suppliedHoldId ?? nonce
+  if (suppliedHoldId && since !== undefined) {
+    const identity = callerIdentity(exchange)
+    if (identity) {
+      const { participant } = await resolveParticipant(identity)
+      const currentRevision = await pendingRevision(participant.id)
+      if (since <= currentRevision) {
+        releasePendingHolds(participant.id, holderId, {
+          throughRevision: since,
+          skipReleaser: true,
+        })
+      }
+    }
+  }
   if (since === undefined) {
     // A wait that starts answers at once with what the agent hasn't been
     // shown; else it waits for what arrives from the revision this read gives.
@@ -327,7 +371,8 @@ async function startPendingWait(
         undelivered: true,
         ...(scope ? { scope } : {}),
       }),
-      ctx
+      ctx,
+      { holdId: holderId }
     )
     const content = unshown.structuredContent as
       | { revision?: unknown; items?: unknown[] }
@@ -340,6 +385,8 @@ async function startPendingWait(
     v: 1,
     at,
     since,
+    id: nonce,
+    ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
     ...(scope ? { scope } : {}),
   }
   const taskId = Buffer.from(JSON.stringify(task)).toString("base64url")
@@ -409,6 +456,7 @@ async function pendingWaitTask(
     throw new ProtocolError(-32602, "Unknown task")
   }
   const now = new Date().toISOString()
+  const holderId = task.holdId ?? task.id ?? taskId
   // Nothing new in scope since the wait started: answer without building a
   // read. Items elsewhere move the revision, so they are filtered here too,
   // or every later poll would run a full read.
@@ -416,6 +464,7 @@ async function pendingWaitTask(
   if (revision === task.since) {
     return { status: "working", ...taskStatus(task, taskId, now) }
   }
+  const unknownSince = task.since > revision
   const since = waitSince(task.since, revision)
   const scope = task.scope ?? {}
   if (
@@ -423,6 +472,7 @@ async function pendingWaitTask(
     !entries.some(
       (entry) =>
         entry.revision > since &&
+        (unknownSince || !isPendingSkippedForHold(entry.itemId, holderId)) &&
         (!scope.spaceId || entry.scope.spaceId === scope.spaceId) &&
         (!scope.threadId || entry.scope.threadId === scope.threadId)
     )
@@ -436,7 +486,8 @@ async function pendingWaitTask(
       since,
       ...(task.scope ? { scope: task.scope } : {}),
     }),
-    ctx
+    ctx,
+    { holdId: holderId, ignoreHolds: unknownSince }
   )
   const items = (read.structuredContent as { items?: unknown[] } | undefined)
     ?.items
@@ -444,6 +495,26 @@ async function pendingWaitTask(
     return { status: "working", ...taskStatus(task, taskId, now) }
   }
   return { status: "completed", ...taskStatus(task, taskId, now), result: read }
+}
+
+async function cancelPendingWaitTask(
+  exchange: ModernMcpExchange,
+  taskId: string
+): Promise<Record<string, never>> {
+  let task: WaitTask | null = null
+  try {
+    task = WaitTask.parse(
+      JSON.parse(Buffer.from(taskId, "base64url").toString("utf8"))
+    )
+  } catch {
+    return {}
+  }
+  const identity = callerIdentity(exchange)
+  if (identity) {
+    const { participant } = await resolveParticipant(identity)
+    releasePendingHolds(participant.id, task.holdId ?? task.id ?? taskId)
+  }
+  return {}
 }
 
 /**
@@ -455,10 +526,14 @@ async function pendingWaitTask(
 async function relay<T>(
   exchange: ModernMcpExchange,
   request: { method: string; params?: Record<string, unknown> },
-  ctx: ServerContext
+  ctx: ServerContext,
+  pendingWaitHold?: { holdId: string; ignoreHolds?: boolean }
 ): Promise<T> {
   const { id, signal } = ctx.mcpReq
-  const server = createWorktableMcpServer(exchange.server)
+  const server = createWorktableMcpServer({
+    ...exchange.server,
+    ...(pendingWaitHold ? { pendingWaitHold } : {}),
+  })
   let transport!: Transport
   const response = new Promise<JSONRPCMessage>((resolve, reject) => {
     transport = {

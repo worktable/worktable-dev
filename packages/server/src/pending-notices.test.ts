@@ -5,11 +5,13 @@ import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { setAppDirOverride } from "./app-storage.ts"
-import { createAnnotation, listAnnotations, updateAnnotation } from "./annotation-store.ts"
+import { createAnnotation, listAnnotations, replyAnnotation, updateAnnotation } from "./annotation-store.ts"
 import { readDocumentAnnotationsV2, writeDocumentAnnotationsV2 } from "./document-data-v2.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingList } from "./pending-list.ts"
+import { onCheckIn } from "./pending-read.ts"
+import { waitForPending } from "./pending-wait.ts"
 import { writeDoc, writeSpace } from "./store.ts"
 import type { RequestPrincipal } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -313,5 +315,116 @@ describe("notices on an agent's tool calls", () => {
     expect(result.isError).toBeFalsy()
     expect(result.structuredContent?.notices).toBeUndefined()
     expect(result.content.some((part) => part.text?.includes("waiting on you"))).toBe(false)
+  })
+
+  it("holds an item for one waiting session until reply, advancing since, or expiry", async () => {
+    const reader = { agent: "claude-code", principal: finn, scopes: ["*"] }
+    const { participant } = await resolveParticipant(reader)
+    // Drain the setup comment first so both waits start clean.
+    const initial = await waitForPending(reader, {}, { seconds: 0 })
+    expect(initial.items).toHaveLength(1)
+    const initialAnnotationId = initial.items![0]!.annotationId!
+    await replyAnnotation(
+      "pricing",
+      initialAnnotationId,
+      "Handled.",
+      { type: "agent", id: finn.id, name: finn.displayName },
+      { replier: { participantId: participant.id, kind: "agent" } }
+    )
+
+    const sendComment = (body: string) =>
+      createAnnotation("pricing", {
+        target: { type: "doc", docPath: "explorer" },
+        category: "comment",
+        body,
+        author: { type: "user", id: "user", name: "Sam" },
+        to: [{ id: participant.id, kind: "agent", name: participant.name }],
+      })
+
+    const waitForCheckIns = (needed: number) => {
+      let seen = 0
+      const done = Promise.withResolvers<void>()
+      const off = onCheckIn((id) => {
+        if (id !== participant.id) return
+        seen += 1
+        if (seen >= needed) {
+          off()
+          done.resolve()
+        }
+      })
+      return done.promise
+    }
+
+    // Two concurrent waits on the same agent: only one gets the arriving comment.
+    const bothListening = waitForCheckIns(4)
+    const w1 = waitForPending(reader, { since: initial.revision }, { seconds: 0.4 })
+    const w2 = waitForPending(reader, { since: initial.revision }, { seconds: 0.4 })
+    await bothListening
+    await sendComment("First concurrent comment.")
+    const [r1, r2] = await Promise.all([w1, w2])
+    const winner = r1.items?.length ? r1 : r2
+    const loser = winner === r1 ? r2 : r1
+    expect(winner.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
+    expect(loser.count).toBe(0)
+    expect(loser.items).toBeUndefined()
+
+    // Retrying from the same wait with its old since gets the same item again.
+    const retried = await waitForPending(
+      reader,
+      { since: initial.revision, holdId: winner.holdId },
+      { seconds: 0 }
+    )
+    expect(retried.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
+    expect(retried.holdId).toBe(winner.holdId)
+
+    // Advancing since from the winner without replying releases the hold so another
+    // waiting session (even one started after the item was held) picks it up, while
+    // the releasing wait does not receive it back.
+    const lateListening = waitForCheckIns(2)
+    const lateWaiter = waitForPending(
+      reader,
+      { since: winner.revision, holdId: loser.holdId },
+      { seconds: 0.4 }
+    )
+    await lateListening
+    const winnerMovedOn = waitForPending(
+      reader,
+      { since: winner.revision, holdId: winner.holdId },
+      { seconds: 0.05 }
+    )
+    const [handedOff, movedOn] = await Promise.all([lateWaiter, winnerMovedOn])
+    expect(handedOff.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
+    expect(handedOff.revision).toBeGreaterThan(winner.revision)
+    expect(movedOn.count).toBe(0)
+
+    // Replying closes the item and clears its hold.
+    await replyAnnotation(
+      "pricing",
+      handedOff.items![0]!.annotationId!,
+      "Done.",
+      { type: "agent", id: finn.id, name: finn.displayName },
+      { replier: { participantId: participant.id, kind: "agent" } }
+    )
+
+    // Backstop expiry: a held item whose session never returns is released after
+    // its deadline so another waiting session (even one started after it arrived) gets it.
+    await sendComment("Expires back to another wait.")
+    const abandoned = await waitForPending(
+      reader,
+      { since: handedOff.revision },
+      { seconds: 0.2, holdDurationMs: 40 }
+    )
+    expect(abandoned.items?.map((item) => item.excerpt)).toEqual([
+      "Expires back to another wait.",
+    ])
+    const lateWait = await waitForPending(
+      reader,
+      { since: abandoned.revision },
+      { seconds: 0.5 }
+    )
+    expect(lateWait.items?.map((item) => item.excerpt)).toEqual([
+      "Expires back to another wait.",
+    ])
+    expect(lateWait.revision).toBeGreaterThan(abandoned.revision)
   })
 })

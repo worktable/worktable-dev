@@ -619,6 +619,142 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     await drainActivity()
   })
 
+  it("holds items per task wait with nonced task ids and preview holdId", async () => {
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (args: Record<string, unknown>) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, ...args } },
+        { token, capabilities: tasks }
+      )
+    const poll = (taskId: string) =>
+      modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
+
+    // Released surface refuses holdId, gives distinct nonced task ids, and holds items per wait.
+    const refusedReleased = await wait({ holdId: "client-hold-1" })
+    expect(refusedReleased.reply.result?.isError).toBe(true)
+
+    const relA = (await wait({})).reply.result as { taskId: string }
+    const relB = (await wait({})).reply.result as { taskId: string }
+    expect(relA.taskId).not.toBe(relB.taskId)
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Only one wait should get this.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const relDoneA = (await poll(relA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }>; holdId?: string } }
+    }
+    expect(relDoneA.status).toBe("completed")
+    expect(relDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneA.result?.structuredContent.holdId).toBeUndefined()
+    // Second concurrent wait skips the held item and stays working.
+    expect((await poll(relB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // A late wait started after A held the item also skips it while held, then receives
+    // it when A cancels because explicit release advances the item's revision.
+    const relLate = (await wait({ since: relDoneA.result!.structuredContent.revision }))
+      .reply.result as { taskId: string }
+    expect((await poll(relLate.taskId)).reply.result).toMatchObject({ status: "working" })
+    await modernPost("tasks/cancel", { taskId: relA.taskId }, { token, capabilities: tasks })
+    const relDoneLate = (await poll(relLate.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }> } }
+    }
+    expect(relDoneLate.status).toBe("completed")
+    expect(relDoneLate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneLate.result!.structuredContent.revision).toBeGreaterThan(
+      relDoneA.result!.structuredContent.revision
+    )
+
+    // Released non-task waits cannot receive or send holdId, so repeating the same since
+    // after a lost response must still recover the item instead of blocking on an unrecoverable hold.
+    const nonTaskBefore = relDoneLate.result!.structuredContent.revision
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Released non-task retryable.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const nonTask1 = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { revision: number; items: Array<{ excerpt: string }>; holdId?: string }
+    expect(nonTask1.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+    expect(nonTask1.holdId).toBeUndefined()
+    const nonTaskRetry = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { items: Array<{ excerpt: string }> }
+    expect(nonTaskRetry.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+
+    // Preview surface returns holdId and accepts it on the next wait to release un-replied holds.
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const since = nonTask1.revision
+    const prevA = (await wait({ since })).reply.result as { taskId: string }
+    const prevB = (await wait({ since })).reply.result as { taskId: string }
+    expect(prevA.taskId).not.toBe(prevB.taskId)
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Preview held comment.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const prevDoneA = (await poll(prevA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(prevDoneA.status).toBe("completed")
+    const holdIdA = prevDoneA.result?.structuredContent.holdId
+    expect(holdIdA).toBeString()
+    expect(prevDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Preview held comment.",
+    ])
+    // Second wait skips it while held by A.
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // Repeating poll on A still returns it (lost-answer safety).
+    expect((await poll(prevA.taskId)).reply.result).toMatchObject({ status: "completed" })
+    // A starts its next wait passing since and holdId without replying: releases the hold to B
+    // while A's own new wait stays working instead of getting the item back.
+    const nextA = (await wait({
+      since: prevDoneA.result!.structuredContent.revision,
+      holdId: holdIdA,
+    })).reply.result as { status: string; taskId: string }
+    expect(nextA.status).toBe("working")
+    expect((await poll(nextA.taskId)).reply.result).toMatchObject({ status: "working" })
+    const prevDoneB = (await poll(prevB.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(prevDoneB.status).toBe("completed")
+    expect(prevDoneB.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Preview held comment.",
+    ])
+    expect(prevDoneB.result?.structuredContent.holdId).toBeString()
+    expect(prevDoneB.result?.structuredContent.holdId).not.toBe(holdIdA)
+    await drainActivity()
+  })
+
   it("offers events to subscribe to with the released tools", async () => {
     process.env["WORKTABLE_MCP_MODERN"] = "1"
     const { token } = await createToken({ scopes: ["*"], agent: "chatgpt" })

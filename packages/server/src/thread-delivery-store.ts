@@ -104,6 +104,11 @@ export interface ClaimedDelivery {
   batchId?: string
 }
 
+/** Default execution deadline before an unanswered claim or wait hold lapses. */
+export const DEFAULT_EXECUTION_DEADLINE_MINUTES = 30
+export const DEFAULT_EXECUTION_DEADLINE_MS =
+  DEFAULT_EXECUTION_DEADLINE_MINUTES * 60_000
+
 const LEASE_MS = 60_000
 const MAX_ATTEMPTS = 3
 const PROGRESS_COALESCE_MS = 500

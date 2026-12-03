@@ -2251,6 +2251,7 @@ onPendingChange((change) => {
     signalInbox(participantId)
     return
   }
+  if (change.type !== "closed") return
   const source = change.entry.source
   if (source.kind !== "comment") return
   void closeCommentDelivery(participantId, source.requestId, change.reason).catch(

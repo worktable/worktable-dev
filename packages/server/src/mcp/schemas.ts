@@ -912,6 +912,17 @@ export const PendingInput = z.object({
     ),
 })
 
+export const PendingInputPreview = PendingInput.extend({
+  holdId: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since."
+    ),
+})
+
 export const DiscoverInput = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
@@ -923,7 +934,7 @@ export const DiscoverInput = z.strictObject({
 export const DiscoverInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
-    actionSchema("pending", PendingInput.shape),
+    actionSchema("pending", PendingInputPreview.shape),
     actionSchema("search", SearchInput.shape),
     actionSchema("space_index", SpaceIndexInput.shape),
   ]),

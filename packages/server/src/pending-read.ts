@@ -8,6 +8,8 @@
 
 import { resolveParticipant } from "./participant-store.ts"
 import {
+  acquirePendingHolds,
+  isPendingSkippedForHold,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
@@ -36,6 +38,12 @@ export interface PendingReadInput {
   undelivered?: boolean
   /** "count" marks nothing; "notices" returns the items and marks them delivered. */
   mode?: "count" | "notices"
+  /** Wait identity holding items returned by this read. */
+  holdId?: string
+  /** Skip hold filtering when recovering from lost list state. */
+  ignoreHolds?: boolean
+  /** Internal override for hold duration; defaults to the delivery execution deadline. */
+  holdDurationMs?: number
 }
 
 export interface PendingReadResult {
@@ -43,6 +51,7 @@ export interface PendingReadResult {
   count: number
   items?: PendingNotice[]
   more?: number
+  holdId?: string
 }
 
 type Reader = Pick<TokenIdentity, "agent" | "principal" | "scopes"> &
@@ -102,10 +111,12 @@ export async function readPending(
   const unknownSince = input.since !== undefined && input.since > revision
   const since = unknownSince ? 0 : (input.since ?? 0)
   const undelivered = input.undelivered === true || unknownSince
+  const skipOtherHolds = Boolean(input.holdId) && !unknownSince && !input.ignoreHolds
   const entries = (await pendingFor(participant.id)).filter(
     (entry) =>
       entry.revision > since &&
-      (!undelivered || !pendingMarks(entry.itemId)?.deliveredAt)
+      (!undelivered || !pendingMarks(entry.itemId)?.deliveredAt) &&
+      (!skipOtherHolds || !isPendingSkippedForHold(entry.itemId, input.holdId))
   )
   const scope = input.scope ?? {}
   const notices = (await noticesFor(entries, reader, scope)).filter((notice) =>
@@ -117,16 +128,38 @@ export async function readPending(
   }
   // Oldest first, so passing the returned revision as since reads the rest.
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
-  const items = ordered.slice(0, PENDING_READ_LIMIT)
+  let items: PendingNotice[]
+  let more: number
+  if (skipOtherHolds && input.holdId) {
+    const available = ordered.filter(
+      (item) => !isPendingSkippedForHold(item.itemId, input.holdId)
+    )
+    const batch = available.slice(0, PENDING_READ_LIMIT)
+    const acquired = acquirePendingHolds(
+      batch.map((item) => item.itemId),
+      input.holdId,
+      input.holdDurationMs !== undefined
+        ? { durationMs: input.holdDurationMs }
+        : undefined
+    )
+    items = batch.filter((item) => acquired.has(item.itemId))
+    more = Math.max(0, available.length - batch.length)
+  } else {
+    items = ordered.slice(0, PENDING_READ_LIMIT)
+    more = ordered.length - items.length
+  }
+  if (items.length === 0) {
+    noteCheckIn(participant.id)
+    return { revision, count: 0, items: [] }
+  }
   // Told in full here, so a call on their Doc reminds in a line.
   const itemIds = items.map((item) => item.itemId)
   markPendingOnTopic(itemIds)
   announceSeen(markPendingDelivered(itemIds))
   noteCheckIn(participant.id)
-  const more = ordered.length - items.length
   return {
     revision: more > 0 ? items.at(-1)!.revision : revision,
-    count: notices.length,
+    count: items.length + more,
     items,
     ...(more > 0 ? { more } : {}),
   }

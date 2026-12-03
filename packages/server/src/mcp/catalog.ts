@@ -324,7 +324,8 @@ const TOOLS: CatalogTool[] = [
     description:
       "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
     annotations: writes(),
-    inputSchema: flatInput([], [fieldsOf("worktable_discover", "pending")]),
+    // The released listing holds back holdId (PREVIEW_CHANGES).
+    inputSchema: flatInput([], [without(fieldsOf("worktable_discover", "pending"), "holdId")]),
     runs: [["worktable_discover", "pending"]],
     route: (args) => step("worktable_discover", "pending", args),
   },
@@ -1424,6 +1425,28 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .optional(),
     }),
   }),
+  // Pending waits: hold items for one waiting session using holdId.
+  worktable_pending: (tool) => {
+    const pendingFields = fieldsOf("worktable_discover", "pending")
+    return {
+      ...tool,
+      description:
+        "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since and holdId to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
+      inputSchema: z.strictObject({
+        ...tool.inputSchema.shape,
+        holdId: pendingFields.holdId!,
+      }),
+      outputFields: {
+        ...tool.outputFields,
+        holdId: z
+          .string()
+          .optional()
+          .describe(
+            "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since."
+          ),
+      },
+    }
+  },
   worktable_threads_read: (tool) => ({
     ...tool,
     description:

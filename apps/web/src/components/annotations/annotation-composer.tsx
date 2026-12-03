@@ -17,7 +17,7 @@ import {
   useCommentRecipients,
 } from "@/lib/comment-recipients";
 import { setHighlight } from "./passage-text";
-import { Quote } from "@/components/quote";
+import { PassageQuote } from "./passage-quote";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 const Composer = lazy(() =>
@@ -253,7 +253,9 @@ export function AnnotationComposer({
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
           <ResponsiveDialogBody className="space-y-4 pb-4">
-            {draft?.quote && <Quote className="line-clamp-3">{draft.quote}</Quote>}
+            {draft?.quote && (
+              <PassageQuote className="line-clamp-3">{draft.quote}</PassageQuote>
+            )}
             {composer}
           </ResponsiveDialogBody>
         </ResponsiveDialogContent>
@@ -282,7 +284,8 @@ export function AnnotationComposer({
         align="start"
         sideOffset={8}
         initialFocus={noteRef}
-        className="w-80 p-2"
+        // The box's corners follow the field's, a padding's width out.
+        className="w-80 rounded-[1.5rem] p-2"
       >
         <PopoverTitle className="sr-only">{label}</PopoverTitle>
         {composer}

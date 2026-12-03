@@ -115,6 +115,7 @@ import {
 import {
   claimReply,
   holdsReply,
+  nextReplyHoldExpiry,
   reportReply,
   type ClaimedReply,
   type ClaimedReplyWithContext,
@@ -2007,6 +2008,8 @@ export async function claimNextDelivery(
   await observeGrokBotCandidate(identity, participant)
   const grok = await grokBotPolicy(participant.id)
   if (grok && grok.principalId !== identity.principal.id) return null
+  // A Grok Bot works one thing at a time: a reply it holds is that thing.
+  if (grok && nextReplyHoldExpiry(participant.id) !== undefined) return null
   // Read the signal revision before reconciling: a portable edit that lands
   // while reconciliation scans the old file must still wake this wait.
   let signalRevision = inboxSignalRevision(participant.id)

@@ -742,6 +742,9 @@ describe("Grok Bot", () => {
         answers: string
       }
       expect(reply).toMatchObject({ kind: "reply", answers: done.messageId })
+      // While Grok holds the reply, it is handed nothing else.
+      await assign("Something else")
+      expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toBeNull()
       // Grok answers the reply under its hold, which asks nothing back.
       const answer = postThreadMessage(grok, {
         location: claim.location,

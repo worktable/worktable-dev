@@ -152,7 +152,11 @@ export function startGrokBotRuntime(
       const held = takesReplies(connection.participantId)
         ? nextReplyHoldExpiry(connection.participantId)
         : undefined
-      if (held !== undefined && held > Date.now()) schedule(held + 1)
+      if (held !== undefined && held > Date.now()) {
+        // Working on a reply: no wake until it is handled or its hold runs out.
+        schedule(held + 1)
+        continue
+      }
       if (!queued.length && !replies) {
         if (connection.wake)
           await updateGrokBot(connection, { wake: undefined })

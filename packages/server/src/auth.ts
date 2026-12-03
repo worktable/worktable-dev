@@ -411,8 +411,29 @@ export function implicitLoopbackRequestAllowed(request: Request): boolean {
     return false
   }
   if (!isLiteralLoopbackHostname(target.hostname)) return false
-
+  if (forwardedByProxy(request)) return false
   return sameOriginRequestAllowed(request, false)
+}
+
+/**
+ * Headers a tunnel or reverse proxy adds. A tunnel's settings can rewrite Host
+ * to a loopback name, so a loopback Host alone doesn't prove the caller is on
+ * this machine. Cloudflare's edge and cloudflared add the last four to every
+ * request, and the sender can't remove them.
+ */
+const PROXY_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-real-ip",
+  "cdn-loop",
+  "cf-connecting-ip",
+  "cf-ray",
+  "cf-warp-tag-id",
+] as const
+
+function forwardedByProxy(request: Request): boolean {
+  return PROXY_HEADERS.some((name) => request.headers.has(name))
 }
 
 /** Browser ambient authority must not cross origins, including sibling ports. */

@@ -429,7 +429,8 @@ test("creates, copies, edits and revokes Doc links from the header action", asyn
   const url = dialog.getByRole("textbox", { name: "Link", exact: true })
   await expect(url).toHaveValue(SHARED_URL)
   await dialog.getByRole("button", { name: "Copy", exact: true }).click()
-  expect(await clipboard()).toBe(SHARED_URL)
+  // Writing the name and the address together finishes after the click.
+  await expect.poll(clipboard).toBe(SHARED_URL)
   // Where formatting is kept, it pastes as the document's name.
   if (browserName === "chromium")
     expect(

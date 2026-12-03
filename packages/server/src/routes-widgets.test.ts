@@ -271,7 +271,8 @@ describe("widget REST routes", () => {
     await req(app, "POST", "/api/spaces/meta/widgets", { id: "keyed", name: "Keyed", html });
     const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/keyed/content?theme=light");
     const key = "0123456789abcdef0123456789abcdef";
-    const handshakes: Array<{ frameKey?: string }> = [];
+    let handshake: (data: { frameKey?: string }) => void = () => {};
+    const handshook = new Promise<{ frameKey?: string }>((resolve) => { handshake = resolve; });
     const dom = new JSDOM(contentRes.text, {
       url: `http://localhost/api/spaces/meta/widgets/keyed/content#wtk-${key}~3`,
       runScripts: "dangerously",
@@ -279,14 +280,13 @@ describe("widget REST routes", () => {
         // The frame's parent is the app; here it is the window itself.
         window.addEventListener("message", (event) => {
           const data = event.data as { type?: string; frameKey?: string };
-          if (data?.type === "worktable.navigation.handshake") handshakes.push(data);
+          if (data?.type === "worktable.navigation.handshake") handshake(data);
         });
       },
     } as ConstructorParameters<typeof JSDOM>[1]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await handshook).toEqual(expect.objectContaining({ frameKey: key }));
     // The page sees its own place, not the key.
     expect((dom.window as unknown as { seenHash: string }).seenHash).toBe("#3");
-    expect(handshakes).toEqual([expect.objectContaining({ frameKey: key })]);
   });
 
   it("reports exact missing widget permissions from runtime API failures", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check } from "lucide-react"
 import {
@@ -8,6 +8,7 @@ import {
   type GrokBotConnection,
 } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import { Input } from "@worktable/ui/components/input"
 import { SettingRow } from "@worktable/ui/components/setting-row"
 import {
   Popover,
@@ -27,6 +28,7 @@ import { spacesQueryOptions } from "@/lib/queries"
 import type { ConnectionInfo } from "@/lib/system-api"
 import { threadQueryKeys } from "@/lib/threads-queries"
 import { useDrawerPortal } from "@/hooks/use-drawer-portal"
+import { EditMarkButton } from "@/components/edit-mark-button"
 import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
@@ -217,29 +219,11 @@ export function AgentDetail({
           </Button>
         </div>
       ) : null}
-      <header className="flex items-center gap-3 pb-4">
-        <AgentIcon
-          entry={entry}
-          icon={pending?.icon !== undefined ? pending.icon : connection?.icon}
-          editable={identityEditable}
-          // One change at a time: each save sends the name and icon together.
-          disabled={save.isPending}
-          onChange={(icon) => save.mutate({ icon })}
-        />
+      <header className="flex items-start gap-3 pb-4">
         <div className="min-w-0 flex-1">
-          {/* Grok Bot's name is set with its routine below, one editor. */}
-          {identityEditable && connection && !grok ? (
-            <AgentName
-              key={`${connection.id}:${connection.displayName}:${failures}`}
-              value={pending?.name ?? connection.displayName}
-              disabled={save.isPending}
-              onSave={(name) => save.mutate({ name })}
-            />
-          ) : (
-            <h3 className="truncate text-base font-medium text-foreground">
-              {entry.name}
-            </h3>
-          )}
+          <h3 className="truncate text-base font-medium text-foreground">
+            {pending?.name ?? entry.name}
+          </h3>
           <p className="truncate text-sm text-muted-foreground">
             {[
               AGENT_PLATFORMS[entry.platform]?.name,
@@ -267,6 +251,26 @@ export function AgentDetail({
           ) : null}
         </span>
       </header>
+
+      <NameRow
+        entry={entry}
+        icon={pending?.icon !== undefined ? pending.icon : connection?.icon}
+        // Grok Bot's name is set with its routine below, one editor.
+        name={
+          identityEditable && connection && !grok
+            ? {
+                key: `${connection.id}:${connection.displayName}:${failures}`,
+                value: pending?.name ?? connection.displayName,
+              }
+            : null
+        }
+        iconEditable={identityEditable}
+        note={onlyOwner}
+        saving={save.isPending}
+        // One change at a time: each save sends the name and icon together.
+        onIcon={(icon) => save.mutate({ icon })}
+        onName={(name) => save.mutate({ name })}
+      />
 
       {connection?.access ? (
         <DetailRow
@@ -405,18 +409,77 @@ function DetailRow({
   )
 }
 
+/**
+ * Its name and icon, as General shows the Worktable's: the icon opens the
+ * icons and the name is renamed in place. Enter or leaving the field saves,
+ * Escape puts it back.
+ */
+function NameRow({
+  entry,
+  icon,
+  name,
+  iconEditable,
+  note,
+  saving,
+  onIcon,
+  onName,
+}: {
+  entry: AgentEntry
+  icon: string | null | undefined
+  /** The name to edit, or null when it can't be renamed here. */
+  name: { key: string; value: string } | null
+  iconEditable: boolean
+  note: string | null
+  saving: boolean
+  onIcon: (icon: string | null) => void
+  onName: (name: string) => void
+}) {
+  const id = useId()
+  return (
+    <section
+      aria-label="Name"
+      className="flex flex-col gap-1.5 border-t border-border/60 py-3"
+    >
+      <label htmlFor={id} className="text-sm font-medium text-foreground">
+        Name
+      </label>
+      {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
+      <div className="flex max-w-xl items-center gap-3">
+        <AgentIcon
+          entry={entry}
+          icon={icon}
+          editable={iconEditable}
+          saving={saving}
+          onChange={onIcon}
+        />
+        {name ? (
+          <AgentName
+            key={name.key}
+            id={id}
+            value={name.value}
+            disabled={saving}
+            onSave={onName}
+          />
+        ) : (
+          <Input id={id} value={entry.name} readOnly />
+        )}
+      </div>
+    </section>
+  )
+}
+
 /** Its picture, which opens the icons when it can be changed. */
 function AgentIcon({
   entry,
   icon,
   editable,
-  disabled,
+  saving,
   onChange,
 }: {
   entry: AgentEntry
   icon: string | null | undefined
   editable: boolean
-  disabled: boolean
+  saving: boolean
   onChange: (icon: string | null) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -426,24 +489,14 @@ function AgentIcon({
       name={entry.name}
       platform={entry.platform}
       icon={icon}
-      className="size-10"
+      className="size-9"
     />
   )
-  if (!editable) return avatar
+  if (!editable) return <span className="shrink-0">{avatar}</span>
   return (
     <span ref={ref} className="contents">
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              aria-label="Change Icon"
-              title="Change Icon"
-              disabled={disabled}
-              className="shrink-0 rounded-full outline-none hover:ring-2 hover:ring-border focus-visible:ring-3 focus-visible:ring-ring/50"
-            />
-          }
-        >
+        <PopoverTrigger render={<EditMarkButton label="Change Icon" round />}>
           {avatar}
         </PopoverTrigger>
         <PopoverContent
@@ -458,7 +511,8 @@ function AgentIcon({
             columns={8}
             onChange={(next) => {
               setOpen(false)
-              if (next !== (icon ?? null)) onChange(next)
+              // One save at a time; the picture stays as it is until then.
+              if (next !== (icon ?? null) && !saving) onChange(next)
             }}
           />
         </PopoverContent>
@@ -469,10 +523,12 @@ function AgentIcon({
 
 /** Its name, renamed in place: Enter or leaving the field saves. */
 function AgentName({
+  id,
   value,
   disabled,
   onSave,
 }: {
+  id: string
   value: string
   disabled: boolean
   onSave: (name: string) => void
@@ -490,10 +546,11 @@ function AgentName({
     if (name !== value) onSave(name)
   }
   return (
-    <input
-      aria-label="Name"
+    <Input
+      id={id}
       value={draft}
-      disabled={disabled}
+      // Held while a change saves, without dimming.
+      readOnly={disabled}
       maxLength={100}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
@@ -506,7 +563,6 @@ function AgentName({
           event.currentTarget.blur()
         }
       }}
-      className="-ml-1.5 w-full max-w-md truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-base font-medium text-foreground outline-none hover:border-border focus:border-ring focus:bg-background disabled:opacity-100"
     />
   )
 }

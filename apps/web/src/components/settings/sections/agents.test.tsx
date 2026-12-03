@@ -24,6 +24,14 @@ const agent = {
 }
 
 /** The Access dropdown's trigger, in a settings row. */
+/** The agent's name field, in its Name row. */
+function nameField(html: string): string {
+  const at = html.indexOf('aria-label="Name"')
+  expect(at).toBeGreaterThan(-1)
+  const start = html.indexOf("<input", at)
+  return html.slice(start, html.indexOf(">", start))
+}
+
 function accessMenu(html: string): string {
   const at = html.indexOf('aria-label="Access"')
   expect(at).toBeGreaterThan(-1)
@@ -115,14 +123,18 @@ test("each agent is a row, and the first opens beside the list with its access, 
         expect(rows[index]).toContain(`>${name}</span>`)
       expect(html).toContain("studio-mac")
       expect(html).toContain("Worktable Link")
-      expect(html).toContain(">Custom<")
+      // Edit is the usual access, so only the others are marked.
+      expect(rows[0]).not.toContain(">Edit<")
+      expect(rows[3]).toContain(">Custom<")
       expect(html.includes("Some details are unavailable")).toBe(
         unavailableAuthKinds.length > 0
       )
-      // The first agent opens beside the list, renamed in place, with its
-      // access as three choices, its Spaces, and Remove at the bottom.
+      // The first agent opens beside the list, with its name and icon to
+      // change, its access, its Spaces, and Remove at the bottom.
       expect(html).toContain('aria-current="true"')
-      expect(html).toMatch(/aria-label="Name"[^>]*value="Atlas"/)
+      expect(nameField(html)).toContain('value="Atlas"')
+      expect(nameField(html)).not.toContain("readOnly")
+      expect(html).toContain('aria-label="Change Icon"')
       expect(accessMenu(html)).toMatch(/>Edit</)
       expect(accessMenu(html)).not.toContain(' disabled=""')
       expect(html).toContain("All Spaces")
@@ -183,7 +195,8 @@ test("on a Team, an admin sets a member's agent's access and removes it, and onl
     expect(accessMenu(html)).not.toContain(' disabled=""')
     expect(html).toContain("Pick a level to replace it.")
     expect(html).toContain(">Remove Agent<")
-    expect(html).not.toContain('aria-label="Name"')
+    expect(nameField(html)).toContain('value="Codex"')
+    expect(nameField(html)).toContain("readOnly")
     expect(html).not.toContain('aria-label="Change Icon"')
     expect(html).toContain("Sales")
     expect(html).toContain("Only Priya can change this.")

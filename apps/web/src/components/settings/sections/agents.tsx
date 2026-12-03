@@ -673,8 +673,11 @@ function AgentRow({
   ]
     .filter(Boolean)
     .join(" · ")
+  // Edit is the usual access, so only the others are marked.
   const label = connection?.access
-    ? accessLabel(connection.access)
+    ? connection.access === "edit"
+      ? null
+      : accessLabel(connection.access)
     : grok
       ? GROK_BOT_STATUS_LABELS[grok.status]
       : null

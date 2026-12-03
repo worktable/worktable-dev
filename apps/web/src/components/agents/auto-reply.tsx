@@ -135,22 +135,28 @@ function About({ connection }: { connection: AgentConnection }) {
         </a>
       </>
     )
-  return (
-    <p>
-      {name} answers comments and messages you send it on its own.
-    </p>
-  )
+  return <p>{name} answers comments and messages you send it on its own.</p>
 }
 
 /** A line to paste into an agent, with its Copy button. */
-export function CopyLine({ text, mono }: { text: string; mono?: boolean }) {
+export function CopyLine({
+  text,
+  mono,
+  scroll,
+}: {
+  text: string
+  mono?: boolean
+  /** A long text scrolls inside the box instead of growing it. */
+  scroll?: boolean
+}) {
   const copy = useCopy()
   return (
     <div className="flex items-start gap-3 rounded-xl border border-border bg-surface-inset py-2.5 pr-2 pl-3">
       <p
         className={cn(
           "min-w-0 flex-1 leading-5 wrap-anywhere",
-          mono ? "font-mono text-xs" : "text-sm"
+          mono ? "font-mono text-xs" : "text-sm",
+          scroll && "max-h-30 overflow-y-auto overscroll-contain"
         )}
       >
         {text}
@@ -165,6 +171,13 @@ export function CopyLine({ text, mono }: { text: string; mono?: boolean }) {
       </Button>
     </div>
   )
+}
+
+/** Where to paste the prompt shown in full; ChatGPT watches only from a Work chat. */
+function pasteInto(connection: AgentConnection): string {
+  const platform = agentConnectionPlatform(connection)
+  if (platform === "chatgpt") return WORK_CHAT_HINT
+  return `Paste it into ${AGENT_PLATFORMS[platform].name}’s chat.`
 }
 
 /** Where to paste the prompt; ChatGPT watches only from a Work chat. */
@@ -263,6 +276,17 @@ export function AutoReplySetting({
     !elsewhere &&
     autoReply.state === "off" &&
     (autoReply.kind === "chat" || autoReply.kind === "session")
+  // Beside its heading, the prompt itself shows, to read and copy.
+  if (plain && canTurnOn)
+    return (
+      <div className="flex flex-col gap-2">
+        <CopyLine text={AUTO_REPLY_PROMPT} scroll />
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <span>{pasteInto(connection)}</span>
+          {help}
+        </p>
+      </div>
+    )
   return (
     <div
       className={cn(

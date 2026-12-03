@@ -64,4 +64,18 @@ describe("following native status across remounts", () => {
     expect(following).toEqual([false, true])
     expect(reads()).toBe(2)
   })
+
+  test("a second Try again failing after the first succeeded stays subscribed", async () => {
+    const { follower, attempts, following } = harness()
+    const started = follower.start()
+    attempts[0]!.reject(new Error("refused"))
+    await started
+    const firstTry = follower.retry()
+    const secondTry = follower.retry()
+    attempts[1]!.resolve(() => {})
+    await firstTry
+    attempts[2]!.reject(new Error("refused"))
+    await secondTry
+    expect(following).toEqual([false, true])
+  })
 })

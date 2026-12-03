@@ -9,7 +9,7 @@ mod release_channel;
 mod remote_connection;
 mod updater;
 
-use appearance::{Appearance, DesktopAppearance};
+use appearance::{Appearance, DesktopAppearance, Report};
 use cloud_auth::{
     CloudAuthController, CloudAuthError, CloudUser, CloudWebViewSession, WORKTABLE_CLOUD_ORIGIN,
 };
@@ -3698,18 +3698,19 @@ fn desktop_workspace_set_appearance(
     }
     let appearance =
         Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
+    let report = app.state::<DesktopAppearance>().report(appearance);
     if updater_surface_active(&app) {
-        app.state::<DesktopAppearance>().hold(appearance);
+        app.state::<DesktopAppearance>().hold(report);
         return Ok(());
     }
-    apply_appearance(&app, appearance)
+    apply_appearance(&app, report)
 }
 
 /// Shows `appearance` in the window and saves it; whatever fails is tried
 /// again by the next report of the same appearance.
-fn apply_appearance<R: Runtime>(app: &AppHandle<R>, appearance: Appearance) -> Result<(), String> {
+fn apply_appearance<R: Runtime>(app: &AppHandle<R>, report: Report) -> Result<(), String> {
     app.state::<DesktopAppearance>()
-        .apply(appearance, |theme| match app.get_window(WINDOW_LABEL) {
+        .apply(report, |theme| match app.get_window(WINDOW_LABEL) {
             Some(window) => window.set_theme(theme).map_err(|error| error.to_string()),
             None => Err("the Desktop window is unavailable".into()),
         })
@@ -3720,8 +3721,8 @@ fn apply_held_appearance<R: Runtime>(app: &AppHandle<R>) {
     if updater_surface_active(app) {
         return;
     }
-    if let Some(appearance) = app.state::<DesktopAppearance>().take_held() {
-        if let Err(error) = apply_appearance(app, appearance) {
+    if let Some(report) = app.state::<DesktopAppearance>().take_held() {
+        if let Err(error) = apply_appearance(app, report) {
             eprintln!("[Worktable Desktop] {error}");
         }
     }
@@ -8015,6 +8016,7 @@ fn create_workspace_webview(
     if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
         *opened = Some(expected_origin.clone());
     }
+    app.state::<DesktopAppearance>().workspace_opened();
     let start_url = expected_origin
         .join(initial_path)
         .map_err(|error| format!("invalid Worktable initial route: {error}"))?;
@@ -8306,6 +8308,7 @@ fn close_workspace_webview<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
         *opened = None;
     }
+    app.state::<DesktopAppearance>().workspace_closed();
     let _ = show_trusted_shell_surface(app);
     if let Some(workspace) = app.get_webview(WORKSPACE_WEBVIEW_LABEL) {
         let _ = workspace.close();

@@ -42,7 +42,8 @@ export function createFollower({
         else unlisten = stop
         setFollowing(true)
       } catch {
-        if (mine !== generation) return
+        // Another attempt (Try again pressed twice) may have subscribed.
+        if (mine !== generation || unlisten) return
         setFollowing(false)
       }
     }

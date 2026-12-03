@@ -247,7 +247,9 @@ test("agents are listed by when they were last seen, and with none, Add Agent op
       .filter((part) => part.includes("data-agent-row"))
       .map((part) => part.slice(0, part.indexOf("</button>")))
     expect(
-      rows.map((row) => row.match(/font-medium text-foreground">([^<]+)</)?.[1])
+      rows.map(
+        (row) => row.match(/font-medium text-foreground[^"]*">([^<]+)</)?.[1]
+      )
     ).toEqual([
       "Seen Late",
       "Seen Early",

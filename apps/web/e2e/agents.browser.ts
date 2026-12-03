@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -115,6 +115,40 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await harness?.stop()
+})
+
+test("the agent list starts while the connection read is still on its way, with rows and the pane shown loading", async ({
+  page,
+}) => {
+  // Hold the connection read from the moment Settings opens.
+  const held: Route[] = []
+  await page.route("**/api/system/connection", (route) => {
+    held.push(route)
+  })
+  const listed = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/agent-connections"
+  )
+  await openAgents(page)
+  await listed
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const loadingPane = settings.getByRole("status", {
+    name: "Loading",
+    exact: true,
+  })
+  await expect(loadingPane).toBeVisible()
+  // The list itself is already there, ending in its pinned rows.
+  await expect(
+    settings.locator("[data-agent-row]").filter({ hasText: /^Add Agent$/ })
+  ).toBeVisible()
+  // Once the connection arrives, the pane opens beside the list.
+  await page.unroute("**/api/system/connection")
+  for (const route of held) await route.continue()
+  await expect(loadingPane).toHaveCount(0)
+  await expect(
+    addAgent(page).or(
+      settings.getByRole("textbox", { name: "Name", exact: true })
+    )
+  ).toBeVisible()
 })
 
 test("a connected Grok account stays editable while another account is added", async ({

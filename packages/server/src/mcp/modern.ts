@@ -364,6 +364,8 @@ async function startPendingWait(
   if (since === undefined) {
     // A wait that starts answers at once with what the agent hasn't been
     // shown; else it waits for what arrives from the revision this read gives.
+    // On the released surface this immediate return carries neither a taskId
+    // nor a holdId, so only hold when preview returns the holdId to the caller.
     const unshown = await relay<CallToolResult>(
       exchange,
       pendingCall({
@@ -372,7 +374,7 @@ async function startPendingWait(
         ...(scope ? { scope } : {}),
       }),
       ctx,
-      { holdId: holderId }
+      exchange.server.surface === "preview" ? { holdId: holderId } : undefined
     )
     const content = unshown.structuredContent as
       | { revision?: unknown; items?: unknown[] }

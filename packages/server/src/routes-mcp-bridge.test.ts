@@ -638,6 +638,35 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     const refusedReleased = await wait({ holdId: "client-hold-1" })
     expect(refusedReleased.reply.result?.isError).toBe(true)
 
+    // On the released surface, an immediate unshown return carries neither taskId nor holdId,
+    // so it must not acquire an unrecoverable hold that blocks a later wait from reading it.
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Already waiting before first wait.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const immediate = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; holdId?: string; items: Array<{ excerpt: string }> }
+    }
+    expect(immediate.resultType).not.toBe("task")
+    expect(immediate.structuredContent?.holdId).toBeUndefined()
+    expect(immediate.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    const recoverImmediateTask = (await wait({ since: 0 })).reply.result as { taskId: string }
+    const recoveredImmediate = (await poll(recoverImmediateTask.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(recoveredImmediate.status).toBe("completed")
+    expect(recoveredImmediate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    await modernPost("tasks/cancel", { taskId: recoverImmediateTask.taskId }, { token, capabilities: tasks })
+
     const relA = (await wait({})).reply.result as { taskId: string }
     const relB = (await wait({})).reply.result as { taskId: string }
     expect(relA.taskId).not.toBe(relB.taskId)

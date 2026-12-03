@@ -155,7 +155,8 @@ function Instruction({ children }: { children: ReactNode }) {
 /**
  * Whether the command adds Worktable's line to the agent's own rules, which
  * it reads in every session. Ticked by default; the command then adds it
- * without asking. Shown only where the agent keeps its rules in a file.
+ * without asking. Shown only where the agent keeps its rules in a file. It
+ * goes above the instruction, which stays directly above the command.
  */
 function RulesChoice({
   app,
@@ -411,6 +412,9 @@ function PairingPanel({
           />
         </div>
       ) : null}
+      {way.kind === "pairing" ? (
+        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
+      ) : null}
       <Instruction>
         {agent
           ? place === "computer"
@@ -420,9 +424,6 @@ function PairingPanel({
             ? "Run this in your terminal."
             : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
       </Instruction>
-      {way.kind === "pairing" ? (
-        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
-      ) : null}
       <CommandBlock value={command} pending={!pairing} />
       {create.isError ? (
         <Callout variant="danger" className="mt-3">
@@ -853,13 +854,13 @@ function SignInPanel(props: PanelProps) {
           <CommandBlock value={skillsCommand(skills.target)} />
         </div>
       ) : null}
+      {way.kind === "cloud-command" ? (
+        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
+      ) : null}
       <Instruction>
         {step}
         {skills.via === "files" ? null : back}
       </Instruction>
-      {way.kind === "cloud-command" ? (
-        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
-      ) : null}
       <CommandBlock value={value} pending={Boolean(install && !install.mcpUrl)} />
       {install?.failed ? (
         <Callout variant="danger" className="mt-3">

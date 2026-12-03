@@ -52,10 +52,12 @@ async function installTauriBoundary(
     state: "idle",
     surfaceVisible: false,
     currentVersion: "0.0.45",
-  }
+  },
+  { failFirstListen = false }: { failFirstListen?: boolean } = {}
 ): Promise<void> {
   await page.addInitScript(
-    ({ status, updaterStatus }) => {
+    ({ status, updaterStatus, failFirstListen }) => {
+      let listenFailures = failFirstListen ? 1 : 0
       const calls: Array<{ command: string; args: unknown }> = []
       const cspViolations: string[] = []
       document.addEventListener("securitypolicyviolation", (event) => {
@@ -79,6 +81,11 @@ async function installTauriBoundary(
         __TAURI__: {
           event: {
             listen: async (event: string, handler: () => void) => {
+              calls.push({ command: "listen", args: event })
+              if (listenFailures > 0) {
+                listenFailures -= 1
+                throw new Error("event.listen not allowed")
+              }
               if (event === "desktop://shell-state")
                 shellStateListeners.push(handler)
               return () => {}
@@ -166,6 +173,7 @@ async function installTauriBoundary(
     {
       status: initialStatus,
       updaterStatus: initialUpdaterStatus,
+      failFirstListen,
     }
   )
 }
@@ -323,7 +331,8 @@ test("removes a saved Cloud profile only after confirming in the app", async ({
   await confirm.getByRole("button", { name: "Cancel" }).click()
   await expect(confirm).toBeHidden()
 
-  // A question asked about one state closes when native moves on.
+  // A question closes once its screen is gone, here after Change
+  // Connection, even though the state itself is unchanged.
   await remove.click()
   await expect(confirm).toBeVisible()
   const pushBootstrapStatus = (status: unknown) =>
@@ -337,11 +346,12 @@ test("removes a saved Cloud profile only after confirming in the app", async ({
       status
     )
   await pushBootstrapStatus({
-    state: "restoringCloud",
-    provider: "cloud",
-    message: "Opening Worktable Cloud…",
+    state: "needsSelection",
+    provider: null,
+    savedConnections: [],
   })
   await expect(confirm).toBeHidden()
+  await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible()
   await pushBootstrapStatus(cloudSelection)
 
   await remove.click()
@@ -401,6 +411,28 @@ test("follows native status as it is pushed, without polling", async ({
     page.getByRole("heading", { name: "Could not open Worktable" })
   ).toBeVisible()
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
+})
+
+test("offers Try again when it can't follow native status", async ({
+  page,
+}) => {
+  await installTauriBoundary(
+    page,
+    { state: "needsSelection", provider: null, savedConnections: [] },
+    undefined,
+    { failFirstListen: true }
+  )
+  await page.goto("/")
+
+  await expect(
+    page.getByRole("heading", { name: "Could not open Worktable" })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Try again" }).click()
+
+  await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible()
+  expect(
+    (await desktopCalls(page)).filter(({ command }) => command === "listen")
+  ).toHaveLength(2)
 })
 
 test("routes the public production Cloud origin away from self-hosted setup", async ({

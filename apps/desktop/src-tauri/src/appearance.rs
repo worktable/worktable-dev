@@ -32,10 +32,10 @@ impl Appearance {
     }
 }
 
-/// The window theme for a saved appearance. Before the person has opened a
-/// Worktable, Desktop matches the web app's default, which is dark.
+/// The window theme for a saved appearance. Until a Worktable has reported
+/// one, the window follows macOS, so a light Mac doesn't start dark.
 pub fn window_theme(appearance: Option<Appearance>) -> Option<Theme> {
-    match appearance.unwrap_or(Appearance::Dark) {
+    match appearance? {
         Appearance::Light => Some(Theme::Light),
         Appearance::Dark => Some(Theme::Dark),
         Appearance::System => None,
@@ -49,7 +49,7 @@ struct SavedAppearance {
 
 #[derive(Default)]
 pub struct DesktopAppearance {
-    saved: Mutex<Option<Appearance>>,
+    current: Mutex<Option<Appearance>>,
     path: Mutex<Option<PathBuf>>,
 }
 
@@ -61,7 +61,7 @@ impl DesktopAppearance {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<SavedAppearance>(&bytes).ok())
             .map(|saved| saved.appearance);
-        if let Ok(mut current) = self.saved.lock() {
+        if let Ok(mut current) = self.current.lock() {
             *current = saved;
         }
         if let Ok(mut current) = self.path.lock() {
@@ -70,27 +70,34 @@ impl DesktopAppearance {
         saved
     }
 
-    /// Saves `appearance`, returning whether it differs from the saved one.
-    pub fn record(&self, appearance: Appearance) -> Result<bool, String> {
-        let mut saved = self
-            .saved
-            .lock()
-            .map_err(|_| "desktop appearance lock is poisoned".to_string())?;
-        if *saved == Some(appearance) {
-            return Ok(false);
+    /// Makes `appearance` current, returning whether it changed.
+    pub fn set_current(&self, appearance: Appearance) -> bool {
+        let Ok(mut current) = self.current.lock() else {
+            return false;
+        };
+        if *current == Some(appearance) {
+            return false;
         }
+        *current = Some(appearance);
+        true
+    }
+
+    /// Keeps `appearance` for the next launch.
+    pub fn save(&self, appearance: Appearance) -> Result<(), String> {
         let path = self
             .path
             .lock()
             .map_err(|_| "desktop appearance lock is poisoned".to_string())?
             .clone()
             .ok_or_else(|| "desktop appearance is not initialized".to_string())?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("failed to save the Desktop appearance: {error}"))?;
+        }
         let bytes = serde_json::to_vec(&SavedAppearance { appearance })
             .map_err(|error| format!("failed to encode the Desktop appearance: {error}"))?;
         fs::write(&path, bytes)
-            .map_err(|error| format!("failed to save the Desktop appearance: {error}"))?;
-        *saved = Some(appearance);
-        Ok(true)
+            .map_err(|error| format!("failed to save the Desktop appearance: {error}"))
     }
 }
 
@@ -99,8 +106,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_window_follows_the_saved_appearance_and_defaults_to_dark() {
-        assert_eq!(window_theme(None), Some(Theme::Dark));
+    fn the_window_follows_the_saved_appearance_and_otherwise_macos() {
+        assert_eq!(window_theme(None), None);
         assert_eq!(window_theme(Some(Appearance::Light)), Some(Theme::Light));
         assert_eq!(window_theme(Some(Appearance::Dark)), Some(Theme::Dark));
         assert_eq!(window_theme(Some(Appearance::System)), None);
@@ -114,11 +121,13 @@ mod tests {
             std::process::id(),
             line!()
         ));
-        fs::create_dir_all(&root).unwrap();
+        // A fresh install has no app data directory yet.
+        let _ = fs::remove_dir_all(&root);
         let first = DesktopAppearance::default();
         assert_eq!(first.initialize(&root), None);
-        assert!(first.record(Appearance::Light).unwrap());
-        assert!(!first.record(Appearance::Light).unwrap());
+        assert!(first.set_current(Appearance::Light));
+        assert!(!first.set_current(Appearance::Light));
+        first.save(Appearance::Light).unwrap();
 
         let relaunched = DesktopAppearance::default();
         assert_eq!(relaunched.initialize(&root), Some(Appearance::Light));

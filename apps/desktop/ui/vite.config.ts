@@ -23,6 +23,7 @@ function developmentFont(): Plugin {
   return {
     name: "worktable-shell-development-font",
     apply: "serve",
+    enforce: "pre",
     transform(_code, id) {
       if (!id.endsWith("/fonts/general-sans.css") || existsSync(generalSans))
         return null

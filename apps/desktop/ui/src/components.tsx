@@ -181,6 +181,11 @@ export interface Confirmation {
   confirmLabel: string
   destructive?: boolean
   onConfirm: () => void
+  /**
+   * What the question is about (the screen and connection it was asked on).
+   * It closes once that is no longer what the shell shows.
+   */
+  scope: string
 }
 
 /**
@@ -233,9 +238,12 @@ export function ConfirmationDialog({
               </Button>
               <Button
                 variant={destructive ? "destructive" : "default"}
+                // Only an open question can be answered, not one closing.
+                disabled={confirmation === null}
                 onClick={() => {
+                  if (!confirmation) return
                   onClose()
-                  shown.onConfirm()
+                  confirmation.onConfirm()
                 }}
               >
                 {shown.confirmLabel}

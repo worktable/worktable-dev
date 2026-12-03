@@ -717,6 +717,9 @@ struct DesktopHostState {
     operation_in_progress: Mutex<bool>,
     active_instance_token: Mutex<Option<String>>,
     workspace_native_commands: Mutex<&'static str>,
+    /// The origin Desktop opened the workspace webview at, from its creation
+    /// until it closes, whether or not the connection is ready yet.
+    workspace_origin: Mutex<Option<tauri::Url>>,
     picker_directory_hint: Mutex<Option<PathBuf>>,
     connection_generation: AtomicU64,
     connection_changed: tokio::sync::Notify,
@@ -760,6 +763,7 @@ impl Default for DesktopHostState {
             operation_in_progress: Mutex::new(false),
             active_instance_token: Mutex::new(None),
             workspace_native_commands: Mutex::new("pending"),
+            workspace_origin: Mutex::new(None),
             picker_directory_hint: Mutex::new(picker_directory_hint_from_env()),
             connection_generation: AtomicU64::new(0),
             connection_changed: tokio::sync::Notify::new(),
@@ -3655,40 +3659,25 @@ fn desktop_workspace_open_external(
     Ok(())
 }
 
-/// The workspace webview showing the current connection's origin, whether or
-/// not the connection is ready yet. A self-hosted page signs in before Desktop
-/// marks it ready, and an appearance it reports then must still apply. Only
-/// for commands that touch nothing but the window.
-fn require_connection_origin_surface(
-    webview: &Webview,
-    state: &DesktopHostState,
-) -> Result<(), String> {
-    if webview.label() != WORKSPACE_WEBVIEW_LABEL {
-        return Err(format!(
-            "native workspace command denied for webview '{}'",
-            webview.label()
-        ));
-    }
-    let expected_origin = state
-        .status
-        .lock()
-        .map_err(|_| "desktop status lock is poisoned".to_string())?
-        .origin
-        .clone()
-        .and_then(|origin| origin.parse::<tauri::Url>().ok())
-        .ok_or_else(|| "the Desktop connection origin is unavailable".to_string())?;
-    let current_url = webview
-        .url()
-        .map_err(|_| "the Desktop workspace URL is unavailable".to_string())?;
-    if same_workspace_origin(&current_url, &expected_origin) {
-        Ok(())
-    } else {
-        Err("native workspace command requires the Desktop connection's origin".into())
-    }
+/// Whether a page is the workspace webview at the origin Desktop opened it
+/// at. The connection may not be ready yet: a self-hosted page signs in, and a
+/// local page loads, before Desktop marks the connection ready.
+fn page_is_at_workspace_origin(
+    label: &str,
+    page_url: Option<&tauri::Url>,
+    workspace_origin: Option<&tauri::Url>,
+) -> bool {
+    label == WORKSPACE_WEBVIEW_LABEL
+        && matches!(
+            (page_url, workspace_origin),
+            (Some(url), Some(origin)) if same_workspace_origin(url, origin)
+        )
 }
 
-/// Applies the appearance the person chose in the active Worktable (light,
-/// dark or system) to the window, and keeps it for the next launch.
+/// Applies the appearance the person chose in their Worktable (light, dark or
+/// system) to the window, then keeps it for the next launch. Saving is best
+/// effort: the window already shows the choice, and the page reports it again
+/// on its next load.
 #[tauri::command]
 fn desktop_workspace_set_appearance(
     webview: Webview,
@@ -3696,16 +3685,35 @@ fn desktop_workspace_set_appearance(
     state: State<'_, DesktopHostState>,
     appearance: String,
 ) -> Result<(), String> {
-    require_connection_origin_surface(&webview, &state)?;
+    let workspace_origin = state
+        .workspace_origin
+        .lock()
+        .map_err(|_| "desktop workspace origin lock is poisoned".to_string())?
+        .clone();
+    if !page_is_at_workspace_origin(
+        webview.label(),
+        webview.url().ok().as_ref(),
+        workspace_origin.as_ref(),
+    ) {
+        return Err("native appearance command requires the Desktop workspace page".into());
+    }
     let appearance =
         Appearance::parse(&appearance).ok_or_else(|| "unknown appearance".to_string())?;
-    if !app.state::<DesktopAppearance>().record(appearance)? {
+    // A page behind the update screen can't be what the person is choosing in.
+    if updater_surface_active(&app) {
+        return Ok(());
+    }
+    let desktop_appearance = app.state::<DesktopAppearance>();
+    if !desktop_appearance.set_current(appearance) {
         return Ok(());
     }
     if let Some(window) = app.get_window(WINDOW_LABEL) {
         window
             .set_theme(appearance::window_theme(Some(appearance)))
             .map_err(|error| format!("failed to apply the Desktop appearance: {error}"))?;
+    }
+    if let Err(error) = desktop_appearance.save(appearance) {
+        eprintln!("[Worktable Desktop] {error}");
     }
     Ok(())
 }
@@ -7995,6 +8003,9 @@ fn create_workspace_webview(
     let expected_origin = origin
         .parse::<tauri::Url>()
         .map_err(|error| format!("invalid Worktable connection origin: {error}"))?;
+    if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
+        *opened = Some(expected_origin.clone());
+    }
     let start_url = expected_origin
         .join(initial_path)
         .map_err(|error| format!("invalid Worktable initial route: {error}"))?;
@@ -8283,6 +8294,9 @@ fn reset_workspace_boundary<R: Runtime>(app: &AppHandle<R>) {
 
 fn close_workspace_webview<R: Runtime>(app: &AppHandle<R>) {
     reset_workspace_boundary(app);
+    if let Ok(mut opened) = app.state::<DesktopHostState>().workspace_origin.lock() {
+        *opened = None;
+    }
     let _ = show_trusted_shell_surface(app);
     if let Some(workspace) = app.get_webview(WORKSPACE_WEBVIEW_LABEL) {
         let _ = workspace.close();
@@ -9486,6 +9500,42 @@ mod tests {
 
         // Ready with no workspace showing hides nothing.
         assert!(!DeferredShellHide::default().shell_ready());
+    }
+
+    #[test]
+    fn only_the_workspace_page_at_its_opened_origin_sets_the_appearance() {
+        let opened = "http://127.0.0.1:7480".parse::<tauri::Url>().unwrap();
+        let page = "http://127.0.0.1:7480/spaces/general"
+            .parse::<tauri::Url>()
+            .unwrap();
+        let elsewhere = "http://127.0.0.1:7481/".parse::<tauri::Url>().unwrap();
+        assert!(page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&page),
+            Some(&opened)
+        ));
+        // Another origin, such as a previous connection's page still loading.
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&elsewhere),
+            Some(&opened)
+        ));
+        // No workspace open, or not the workspace webview at all.
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            Some(&page),
+            None
+        ));
+        assert!(!page_is_at_workspace_origin(
+            TRUSTED_WEBVIEW_LABEL,
+            Some(&page),
+            Some(&opened)
+        ));
+        assert!(!page_is_at_workspace_origin(
+            WORKSPACE_WEBVIEW_LABEL,
+            None,
+            Some(&opened)
+        ));
     }
 
     #[test]

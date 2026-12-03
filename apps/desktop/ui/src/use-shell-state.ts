@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { coalesce } from "./coalesce"
 import {
   errorMessage,
   invoke,
@@ -10,73 +11,88 @@ import {
 export interface ShellState {
   bootstrap: BootstrapStatus | null
   updater: UpdaterStatus | null
-  /** Set when native status could not be read at all. */
+  /**
+   * Set when native status can't be read, or the shell can't hear about
+   * changes to it; either way what is on screen may be out of date.
+   */
   loadError: string | null
 }
 
+const NOT_FOLLOWING = "Worktable can’t keep this window up to date."
+
 /**
  * Native status for the shell. It is read once at start, again whenever
- * native announces a change, and after each action the shell takes. Overlapping
- * requests collapse into one follow-up read, so a burst of changes costs at
- * most two round trips and never renders an older status over a newer one.
+ * native announces a change, and after each action the shell takes.
+ * Overlapping reads collapse into one follow-up (see `coalesce`).
  */
 export function useShellState() {
-  const [state, setState] = useState<ShellState>({
-    bootstrap: null,
-    updater: null,
-    loadError: null,
-  })
-  const inFlight = useRef<Promise<void> | null>(null)
-  const again = useRef(false)
+  const [status, setStatus] = useState<{
+    bootstrap: BootstrapStatus | null
+    updater: UpdaterStatus | null
+  }>({ bootstrap: null, updater: null })
+  const [readError, setReadError] = useState<string | null>(null)
+  const [listenError, setListenError] = useState<string | null>(null)
+  const unlisten = useRef<(() => void) | null>(null)
+  // Bumped on every mount and unmount.
+  const generation = useRef(0)
 
-  const refresh = useCallback((): Promise<void> => {
-    if (inFlight.current) {
-      again.current = true
-      return inFlight.current
-    }
-    const run = async () => {
-      do {
-        again.current = false
+  const refresh = useMemo(
+    () =>
+      coalesce(async () => {
         try {
           const [bootstrap, updater] = await Promise.all([
             invoke<BootstrapStatus>("desktop_bootstrap_state"),
             invoke<UpdaterStatus>("desktop_updater_state"),
           ])
-          setState({ bootstrap, updater, loadError: null })
+          setStatus({ bootstrap, updater })
+          setReadError(null)
         } catch (error) {
-          setState((current) => ({
-            ...current,
-            loadError: errorMessage(error) || "Desktop status unavailable",
-          }))
+          setReadError(errorMessage(error) || "Desktop status unavailable")
         }
-      } while (again.current)
-    }
-    inFlight.current = run().finally(() => {
-      inFlight.current = null
-    })
-    return inFlight.current
-  }, [])
+      }),
+    []
+  )
+
+  // Listens, then reads, so a change in between is not missed. A
+  // subscription that resolves after its mount ended is stopped.
+  const follow = useCallback(
+    (mine: number) =>
+      (unlisten.current
+        ? Promise.resolve()
+        : listenForShellState(() => void refresh()).then(
+            (stop) => {
+              if (generation.current !== mine) stop()
+              else unlisten.current = stop
+              setListenError(null)
+            },
+            (error: unknown) => {
+              console.error(errorMessage(error))
+              setListenError(NOT_FOLLOWING)
+            }
+          )
+      ).then(() => refresh()),
+    [refresh]
+  )
 
   useEffect(() => {
-    let disposed = false
-    let unlisten: (() => void) | undefined
-    // Listen before the first read so a change in between is not missed.
-    listenForShellState(() => void refresh())
-      .then((stop) => {
-        if (disposed) stop()
-        else unlisten = stop
-      })
-      .catch((error) => console.error(errorMessage(error)))
-      .finally(() => {
-        if (!disposed) void refresh()
-      })
+    generation.current += 1
+    void follow(generation.current)
     return () => {
-      disposed = true
-      unlisten?.()
+      generation.current += 1
+      unlisten.current?.()
+      unlisten.current = null
     }
-  }, [refresh])
+  }, [follow])
 
-  return { ...state, refresh }
+  /** Listens again if that failed, then reads status again. */
+  const retry = useCallback(() => follow(generation.current), [follow])
+
+  return {
+    ...status,
+    loadError: listenError ?? readError,
+    refresh,
+    retry,
+  }
 }
 
 let boundaryChecked = false

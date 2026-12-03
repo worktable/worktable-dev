@@ -50,7 +50,7 @@ build:shell` builds it into `dist/shell`, which the app bundles. It reads native
 status through the commands in `capabilities/trusted-shell.json` and re-reads
 when native announces a change, so it never polls. It follows the window's
 appearance, which Desktop sets from the light, dark or system choice in the
-Worktable.
+Worktable, and which follows macOS until a Worktable has reported one.
 
 Without the local General Sans file, development loads it from Fontshare and
 needs internet access for it; otherwise the system-font fallback is used.

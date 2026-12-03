@@ -42,7 +42,7 @@ type Action = () => Promise<unknown>
 function removalConfirmation(
   status: BootstrapStatus | null,
   onConfirm: () => void
-): Confirmation {
+): Omit<Confirmation, "scope"> {
   if (status?.errorCode === "CORRUPT_CONNECTIONS")
     return {
       title: "Reset Desktop setup?",
@@ -79,7 +79,7 @@ function removalConfirmation(
 export function App() {
   useTrustBoundary()
   const shell = useShellState()
-  const { bootstrap, updater, loadError, refresh } = shell
+  const { bootstrap, updater, loadError, refresh, retry } = shell
   const view = viewFor(shell)
 
   // Direction of the last screen change, for the entering animation.
@@ -99,6 +99,17 @@ export function App() {
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateError, setUpdateError] = useState("")
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  // What a confirmation acts on. When the shell shows something else, for
+  // example after Change Connection or a failure elsewhere, the question
+  // closes instead of acting on a connection no longer in view.
+  const scope = JSON.stringify([
+    view,
+    bootstrap?.provider ?? null,
+    bootstrap?.connectionProfileId ?? null,
+  ])
+  if (confirmation && confirmation.scope !== scope) setConfirmation(null)
+  const ask = (question: Omit<Confirmation, "scope">) =>
+    setConfirmation({ ...question, scope })
   const [recoveryFeedback, setRecoveryFeedback] = useState("")
   const [moreOpen, setMoreOpen] = useState(false)
   const [candidate, setCandidate] = useState<CreateCandidate | null>(null)
@@ -122,7 +133,7 @@ export function App() {
       setOpenFeedback(NO_FEEDBACK)
     }
     setMoreOpen(false)
-    // A question asked about the previous state no longer applies.
+    // A question asked about the previous state no longer applies either.
     setConfirmation(null)
     setSeen({ key: stateKey, state: bootstrap?.state })
   }
@@ -212,7 +223,7 @@ export function App() {
     })
 
   const confirmRemoveCurrent = () =>
-    setConfirmation(
+    ask(
       removalConfirmation(
         bootstrap,
         () => void removeConnection(bootstrap?.connectionProfileId ?? null)
@@ -220,7 +231,7 @@ export function App() {
     )
 
   const forgetSaved = (connection: SavedConnection) =>
-    setConfirmation({
+    ask({
       title: `Forget “${connection.displayName}”?`,
       description: "Its Worktable session on this Mac will be removed.",
       confirmLabel: "Forget",
@@ -496,7 +507,8 @@ export function App() {
         />
       )
     // Recovery, including a status native could not report.
-    const provider = bootstrap?.provider ?? "local"
+    // Without readable status there is no connection to name.
+    const provider = (!loadError && bootstrap?.provider) || "local"
     const path =
       provider === "local"
         ? (bootstrap?.workspace?.path ?? bootstrap?.selectedPath ?? "")
@@ -519,7 +531,12 @@ export function App() {
         onMoreOpenChange={setMoreOpen}
         // Status native could not report is read again, not acted on.
         onAction={(action) =>
-          void (loadError ? runAction(refresh) : recoveryAction(action))
+          void (loadError
+            ? runAction(async () => {
+                await retry()
+                return false
+              })
+            : recoveryAction(action))
         }
       />
     )
@@ -530,7 +547,7 @@ export function App() {
       screen={view}
       overlay={
         <ConfirmationDialog
-          confirmation={confirmation}
+          confirmation={confirmation?.scope === scope ? confirmation : null}
           onClose={() => setConfirmation(null)}
         />
       }

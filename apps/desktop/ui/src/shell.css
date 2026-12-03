@@ -1,6 +1,5 @@
 /* The web app's tokens, control finishes, backdrop and Tailwind setup. */
 @import "@worktable/ui/globals.css";
-@import "../fonts/general-sans.css";
 
 /* globals.css scans every app for utilities; the shell needs only its own
    sources and the shared components. */

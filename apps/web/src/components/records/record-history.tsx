@@ -263,6 +263,56 @@ function ValueChange({
   )
 }
 
+/** A change's rows: each field it changed, then each other value it changed. */
+function changeRows(change: RecordChange, schema: RecordCollectionSchema | undefined) {
+  return [
+    ...Object.entries(change.fields ?? {}).map(([key, value]) => {
+      const column = columnFor(key, schema)
+      return { id: `field:${key}`, label: columnLabel(column) as ReactNode, name: columnLabel(column), column, value }
+    }),
+    // A field and one of the record's other values can share a name, so each
+    // keeps its own row: a field under its name, the other as written.
+    ...Object.entries(change.metadata ?? {}).map(([key, value]) => ({
+      id: `metadata:${key}`,
+      label: <span className="font-mono">{key}</span> as ReactNode,
+      name: key,
+      column: { key, field: null, type: "unknown" } as RecordFieldColumn,
+      value,
+    })),
+  ]
+}
+
+/** One change as History shows it: each value it changed, as the change. */
+export function RecordChangeRows({
+  change,
+  schema,
+  spaceId,
+}: {
+  change: RecordChange
+  schema: RecordCollectionSchema | undefined
+  spaceId: string
+}) {
+  const rows = changeRows(change, schema)
+  return (
+    <>
+      {change.kind !== "changed" && (
+        <p className="text-muted-foreground">{KIND_WORDS[change.kind]}</p>
+      )}
+      {change.reason && <p className="break-words text-foreground/90">{change.reason}</p>}
+      {change.detailTooLarge && (
+        <p className="text-muted-foreground">Too many fields changed to show</p>
+      )}
+      {rows.length > 0 && (
+        <dl className="space-y-3">
+          {rows.map((row) => (
+            <ValueChange key={row.id} label={row.label} column={row.column} change={row.value} spaceId={spaceId} />
+          ))}
+        </dl>
+      )}
+    </>
+  )
+}
+
 /** Changes shown at first, and how many more each Show Older adds. */
 const SHOWN = 20
 
@@ -331,21 +381,7 @@ export function RecordHistory({
     [data]
   )
   const paths = useMemo(() => documentPaths(changes, schema), [changes, schema])
-  const rowsOf = (change: RecordChange) => [
-    ...Object.entries(change.fields ?? {}).map(([key, value]) => {
-      const column = columnFor(key, schema)
-      return { id: `field:${key}`, label: columnLabel(column) as ReactNode, name: columnLabel(column), column, value }
-    }),
-    // A field and one of the record's other values can share a name, so each
-    // keeps its own row: a field under its name, the other as written.
-    ...Object.entries(change.metadata ?? {}).map(([key, value]) => ({
-      id: `metadata:${key}`,
-      label: <span className="font-mono">{key}</span> as ReactNode,
-      name: key,
-      column: { key, field: null, type: "unknown" } as RecordFieldColumn,
-      value,
-    })),
-  ]
+  const rowsOf = (change: RecordChange) => changeRows(change, schema)
   // The fields these changes touched, each with how many changed it.
   const touched = new Map<string, { name: string; count: number }>()
   for (const change of changes) {

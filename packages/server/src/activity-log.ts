@@ -670,6 +670,9 @@ function dayKey(at: string, offsetMinutes: number): string {
     .slice(0, 10)
 }
 
+/** Records one Activity entry names, at most. */
+const RECORDS_PER_ENTRY = 50
+
 /** Actions whose same-day repeats read as one line. */
 const COMBINABLE: ReadonlySet<ActivityAction> = new Set<ActivityAction>([
   "doc.edited",
@@ -764,6 +767,20 @@ export async function listActivity(
       if (event.count || existing.count) {
         existing.count = (existing.count ?? 1) + (event.count ?? 1)
       }
+      // The records and calls of every event it combines, up to a bound.
+      const merge = (into: string[] | undefined, add: string[] | undefined) => {
+        if (!add) return into
+        const all = new Set(into ?? [])
+        for (const id of add) {
+          if (all.size >= RECORDS_PER_ENTRY) break
+          all.add(id)
+        }
+        return [...all]
+      }
+      const records = merge(existing.records, event.records)
+      const calls = merge(existing.calls, event.calls)
+      if (records) existing.records = records
+      if (calls) existing.calls = calls
       consumed = event
       continue
     }

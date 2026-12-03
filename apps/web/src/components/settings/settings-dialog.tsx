@@ -244,16 +244,25 @@ function SettingsBody({
           mono line (e.g. a connect snippet) would otherwise widen the column
           past the dialog instead of scrolling. */}
       <div className="flex min-h-0 min-w-0 flex-col">
-        {/* pr-12 keeps the title clear of the dialog's absolute close button. */}
-        <header className="shrink-0 pt-5 pr-12 pl-6">
-          <h3 className="text-lg leading-tight font-semibold">
-            {active.label}
-          </h3>
-          {active.description ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {active.description}
-            </p>
-          ) : null}
+        {/* The header lines up with the column below it: the same padding and
+            scrollbar gutter, and the same centered width. Its pr keeps the
+            title clear of the dialog's absolute close button. */}
+        <header
+          className={cn(
+            "shrink-0 pt-5 pl-6",
+            fills ? "pr-12" : "[scrollbar-gutter:stable] overflow-hidden pr-5"
+          )}
+        >
+          <div className={fills ? undefined : "mx-auto max-w-3xl pr-7"}>
+            <h3 className="text-lg leading-tight font-semibold">
+              {active.label}
+            </h3>
+            {active.description ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {active.description}
+              </p>
+            ) : null}
+          </div>
         </header>
         {content}
       </div>
@@ -281,13 +290,14 @@ function SettingsPanel({
       data-settings-section={section.id}
       data-perf="settings-section"
       hidden={!active}
-      // Text reads best in a column; a section that fills the pane spans it.
+      // Text reads best in a column, centered in the pane; a section that
+      // fills the pane spans it.
       className={
         fills
           ? "flex min-h-0 flex-1 flex-col"
           : section.fills
             ? undefined
-            : "max-w-3xl"
+            : "mx-auto max-w-3xl"
       }
     >
       <SectionActiveContext.Provider value={active}>

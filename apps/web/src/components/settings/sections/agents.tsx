@@ -123,7 +123,9 @@ export function AgentsSection() {
   const agents = useQuery({
     queryKey: ["agent-connections", cloud],
     queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
-    enabled: sectionActive && deployment.isSuccess,
+    // Settings shows this section only once it has the deployment, kept
+    // even when a later refresh of it fails.
+    enabled: sectionActive && deployment.data !== undefined,
   })
   // An agent Add Agent made before it connected waits there, not here.
   const [pending, setPending] = useState<PendingAgent[]>([])

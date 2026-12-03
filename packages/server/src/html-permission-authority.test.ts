@@ -10,7 +10,9 @@ import { documentsRouter } from "./routes/documents.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
 import { isPersonWriter } from "./html-permission-authority.ts";
+import { buildRecordCollectionSchema, createRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import type { TokenIdentity } from "./token-store.ts";
+import { updateWidgetMetadata } from "./widget-store.ts";
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts";
 
 const testDir = join(tmpdir(), `worktable-html-permissions-${Date.now()}`);
@@ -44,14 +46,7 @@ describe("who may grant an HTML Doc its permissions", () => {
     return { status: res.status, json, headers: res.headers };
   }
 
-  async function opened(path: string) {
-    const page = (await req("GET", `/api/spaces/meta/documents/page?path=${path}`)).json.page;
-    const content = await req("GET", `/api/spaces/meta/widgets/${path}/content?rev=${page.revision}`);
-    return {
-      networkRequested: page.networkRequested === true,
-      network: content.headers.get("content-security-policy")?.includes("https:") ?? false,
-    };
-  }
+
 
   beforeEach(async () => {
     process.env["WORKTABLE_MCP_PREVIEW"] = "0";
@@ -81,51 +76,113 @@ describe("who may grant an HTML Doc its permissions", () => {
     if (existsSync(appDir)) rmSync(appDir, { recursive: true, force: true });
   });
 
-  it("keeps an agent's network request off until a person allows it, and asks again after the agent's next edit", async () => {
+  it("lets a page read at once and asks a person before it edits Records or reaches a site, and the answer holds", async () => {
+    await writeRecordCollectionSchema("meta", buildRecordCollectionSchema({ id: "tasks", fields: { title: { type: "string" } }, createdBy: "test" }));
+    await createRecord("meta", "tasks", { id: "t1", data: { title: "First" } });
+    const page = async () => (await req("GET", "/api/spaces/meta/documents/page?path=board")).json.page;
+    const csp = async () => (await req("GET", `/api/spaces/meta/widgets/board/content?rev=${(await page()).revision}`)).headers.get("content-security-policy") ?? "";
+    const pageUpdate = () => req("PATCH", "/api/spaces/meta/widgets/board/records/tasks/t1", { data: { title: "Changed" } });
+    const sourceRevision = async () =>
+      ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "board", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    const agentWrite = async (args: Record<string, unknown>) =>
+      (await dispatchOperation("html.update", { spaceId: "meta", widgetId: "board", ...args }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal })) as { warnings: Array<{ code: string }> };
+
     const created = await dispatchOperation(
       "html.create",
-      { spaceId: "meta", id: "feed", name: "Feed", html, permissions: { network: true } },
-      { surface: "released" }
+      { spaceId: "meta", id: "board", name: "Board", html, permissions: { records: { tasks: { read: true, update: true } } } },
+      { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal }
     ) as { warnings: Array<{ code: string }> };
-    expect(created.warnings.map((warning) => warning.code)).toContain("network_requested");
-    expect(await opened("feed")).toEqual({ networkRequested: true, network: false });
+    expect(created.warnings.map((warning) => warning.code)).toContain("access_requested");
+    // Reading works at once; the edit and the site the code names wait.
+    expect((await req("POST", "/api/spaces/meta/widgets/board/records/tasks/query", {})).status).toBe(200);
+    expect((await pageUpdate()).json.code).toBe("NEEDS_APPROVAL");
+    expect((await page()).pageAccess.asks).toEqual({ by: "Claude Code", at: expect.any(String), records: [{ collection: "tasks", name: "tasks", actions: ["update"] }], sites: ["example.com"] });
+    expect(await csp()).not.toContain("example.com");
 
-    const revision = async () => (await req("GET", "/api/spaces/meta/documents/page?path=feed")).json.page.revision as string;
-    const allow = async (checked: string) => (await req("PATCH", "/api/spaces/meta/widgets/feed", { allowNetwork: true, revision: checked })).status;
-    const seen = await revision();
-    // The source revision an agent's replace names.
-    const sourceRevision = async () =>
-      ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "feed", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    // Only a person answers.
     caller = agent(["*"]);
-    expect(await allow(seen)).toBe(403);
-    // A token is never a person, even without an agent label.
-    caller = { ...agent(["*"]), agent: null, principal: { id: "local-token:abc", type: "human", displayName: "owner" } };
-    expect(await allow(seen)).toBe(403);
-    expect((await opened("feed")).network).toBe(false);
-
-    // A person allows the code they saw, not code an agent wrote since.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(403);
     caller = ownerIdentity();
-    await dispatchOperation("html.update", { spaceId: "meta", widgetId: "feed", html: `${html}<!-- newer -->`, expectedRevision: await sourceRevision() }, { surface: "released" });
-    expect(await allow(seen)).toBe(409);
-    expect(await allow(await revision())).toBe(200);
-    expect(await opened("feed")).toEqual({ networkRequested: false, network: true });
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["update"] } })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { site: "example.com", allow: true } })).status).toBe(200);
+    expect((await pageUpdate()).status).toBe(200);
+    expect(await csp()).toContain("https://example.com");
+    expect((await page()).pageAccess.asks).toBeUndefined();
 
-    // A rename keeps the code the person allowed.
-    await dispatchOperation("html.rename", { spaceId: "meta", widgetId: "feed", name: "Feed v2" }, { surface: "released" });
-    expect((await opened("feed")).network).toBe(true);
+    // The answer holds through the agent's next edit; asking for more asks for that part only.
+    await agentWrite({ html: `${html}<!-- edit -->`, expectedRevision: await sourceRevision() });
+    expect((await pageUpdate()).status).toBe(200);
+    expect(await csp()).toContain("https://example.com");
+    await agentWrite({ permissions: { records: { tasks: { read: true, update: true, delete: true } } } });
+    expect((await page()).pageAccess.asks.records).toEqual([{ collection: "tasks", name: "tasks", actions: ["delete"] }]);
+    // An Allow adds what the person was shown; an edit the page gave up, or
+    // one asked for after they looked, isn't part of it.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: ["delete"] } })).status).toBe(200);
+    await agentWrite({ permissions: { records: { tasks: { read: true, update: true } } } });
+    await agentWrite({ permissions: { records: { tasks: { read: true, create: true, update: true } } } });
+    const shown = (await page()).pageAccess.asks.records[0].actions;
+    await agentWrite({ permissions: { records: { tasks: { read: true, create: true, update: true, delete: true } } } });
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true, actions: shown } })).status).toBe(200);
+    expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", actions: ["create", "update"], on: true }));
+    expect((await page()).pageAccess.asks.records).toEqual([{ collection: "tasks", name: "tasks", actions: ["delete"] }]);
 
-    await dispatchOperation("html.update", { spaceId: "meta", widgetId: "feed", html: `${html}<!-- edit -->`, expectedRevision: await sourceRevision() }, { surface: "released" });
-    expect(await opened("feed")).toEqual({ networkRequested: true, network: false });
+    // Denied, an ask isn't asked again and the page keeps the edits it had; switched off, they stop.
+    const everyEdit = { permissions: { records: { tasks: { read: true, create: true, update: true, delete: true } } } };
+    await agentWrite(everyEdit);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false, actions: ["delete"] } })).status).toBe(200);
+    expect((await pageUpdate()).status).toBe(200);
+    const again = await agentWrite(everyEdit);
+    expect(again.warnings.map((warning) => warning.code)).toContain("access_turned_down");
+    expect((await page()).pageAccess.asks).toBeUndefined();
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false } })).status).toBe(200);
+    expect((await pageUpdate()).status).toBe(403);
+    expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", on: false }));
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { site: "example.com", allow: false } })).status).toBe(200);
+    expect(await csp()).not.toContain("example.com");
 
-    // Over REST too, an agent's write only asks.
-    caller = agent(["*"]);
-    const source = await req("GET", "/api/spaces/meta/widgets/feed/content?format=raw");
-    const expectedRevision = source.headers.get("etag")?.replace(/"/g, "");
-    expect((await req("PUT", "/api/spaces/meta/widgets/feed", { name: "Feed", html, permissions: { network: true }, expectedRevision })).status).toBe(200);
-    expect(await opened("feed")).toEqual({ networkRequested: true, network: false });
-    // The notice names who asked.
-    expect((await req("GET", "/api/spaces/meta/documents/page?path=feed")).json.page.networkRequestedBy).toBe("Claude Code");
+    // A site the open page tried becomes a request, by its name only.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { triedSite: "api.github.com" })).status).toBe(200);
+    expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
+    // A person's own save doesn't ask again for a site someone turned off.
+    expect((await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- person -->`, expectedRevision: await sourceRevision() })).status).toBe(200);
+    expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
+  }, 60_000);
+
+  it("refuses an agent's page that would edit every collection", async () => {
+    await expect(dispatchOperation(
+      "html.create",
+      { spaceId: "meta", id: "all", name: "All", html, permissions: { records: { "*": { read: true, update: true } } } },
+      { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal }
+    )).rejects.toThrow("can't edit every collection");
   });
+
+  it("keeps an older any-website answer until an agent changes the code", async () => {
+    // A person's own write could turn on any website before sites were named.
+    expect((await req("POST", "/api/spaces/meta/widgets", { id: "feed", name: "Feed", html, permissions: { network: true } })).status).toBe(201);
+    const open = async () => {
+      const page = (await req("GET", "/api/spaces/meta/documents/page?path=feed")).json.page;
+      return (await req("GET", `/api/spaces/meta/widgets/feed/content?rev=${page.revision}`)).headers.get("content-security-policy") ?? "";
+    };
+    expect(await open()).toContain("https:");
+    await dispatchOperation("html.rename", { spaceId: "meta", widgetId: "feed", name: "Feed v2" }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal });
+    expect(await open()).toContain("https:");
+    const revision = ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "feed", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    await dispatchOperation("html.update", { spaceId: "meta", widgetId: "feed", html: `${html}<!-- edit -->`, expectedRevision: revision }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal });
+    expect(await open()).not.toContain("https:");
+
+    // Answering an older any-website request leaves the page's other asks.
+    expect((await req("POST", "/api/spaces/meta/widgets", { id: "old", name: "Old", html: "<!doctype html><html><body></body></html>" })).status).toBe(201);
+    const stored = await updateWidgetMetadata("meta", "old", {
+      pageAccess: { permissions: { network: false, records: {}, state: { read: true, write: true } }, requests: { network: true, records: { tasks: ["update"] } } },
+    });
+    stored.release?.();
+    const oldPage = async () => (await req("GET", "/api/spaces/meta/documents/page?path=old")).json.page;
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(200);
+    expect((await oldPage()).pageAccess.asks.records).toEqual([expect.objectContaining({ collection: "tasks", actions: ["update"] })]);
+    // An Allow from a page that was already answered, as from a second tab, doesn't count.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: false })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(409);
+  }, 30_000);
 
   it("counts people by how they signed in, not by a token's label", () => {
     const human = { agent: null, principal: { id: "member:sam", type: "human" as const, displayName: "Sam" } };
@@ -155,6 +212,20 @@ describe("who may grant an HTML Doc its permissions", () => {
     const edited = await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- edit -->` });
     expect(edited.status).toBe(403);
     expect(edited.json.missingScope).toBe("records:read");
+
+    // A restore keeps the edits a person allowed since, so its restorer must hold them too.
+    caller = ownerIdentity();
+    const source = async () =>
+      ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "board", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    expect((await req("PUT", "/api/spaces/meta/widgets/board", {
+      name: "Board", html: `${html}<!-- person -->`, permissions: { records: { tasks: { read: true, update: true } } }, expectedRevision: await source(),
+    })).status).toBe(200);
+    const versions = (await req("GET", "/api/spaces/meta/widgets/board/versions")).json.versions as Array<{ id: string; operation: string }>;
+    const first = versions.find((version) => version.operation === "create")!;
+    caller = agent(["widgets:write", "records:read"]);
+    const restored = await req("POST", `/api/spaces/meta/widgets/board/versions/${first.id}/restore`, { expectedRevision: await source() });
+    expect(restored.status).toBe(403);
+    expect(restored.json.missingScope).toBe("records:write");
   });
 
 

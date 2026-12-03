@@ -97,12 +97,14 @@ export function docContentRevision(input: {
 export function htmlContentRevision(input: {
   sourceSha256: string
   network: boolean
+  /** The sites a person allowed, which the frame's policy names. */
+  sites?: readonly string[]
   images?: string
 }): string {
   const icons = htmlIconsRevision()
   return revisionOf([
     "html",
-    input.network ? "network" : "local",
+    input.network ? "network" : input.sites?.length ? `sites\0${[...input.sites].sort().join(",")}` : "local",
     previewFontVersion(),
     input.sourceSha256,
     ...(input.images === undefined ? [] : [`images\0${input.images}`]),
@@ -118,7 +120,7 @@ export async function htmlContentRevisionOf(
   spaceId: string,
   path: string,
   document: {
-    widget: { permissions?: { network?: boolean }; spaceImages?: true }
+    widget: { permissions?: { network?: boolean; sites?: readonly string[] }; spaceImages?: true }
     html: string
     sourceBytes: Uint8Array
   },
@@ -129,6 +131,7 @@ export async function htmlContentRevisionOf(
     sourceSha256,
     // As the frame's CSP reads it.
     network: document.widget.permissions?.network ?? false,
+    ...(document.widget.permissions?.sites?.length ? { sites: document.widget.permissions.sites } : {}),
     // Only a page whose writer could read the Space's files shows its images.
     images: document.widget.spaceImages
       ? await htmlImagesStamp({
@@ -246,6 +249,7 @@ const LEGACY_HTML_LIMIT = 4_096
 const legacyHtmlInputs = new FingerprintCache<{
   sourceSha256: string
   network: boolean
+  sites?: string[]
   spaceImages: boolean
 }>(LEGACY_HTML_LIMIT)
 
@@ -273,6 +277,7 @@ async function legacyHtmlRevision(
     inputs = {
       sourceSha256: sha256Hex(data.sourceBytes),
       network: data.widget.permissions?.network ?? false,
+      ...(data.widget.permissions?.sites?.length ? { sites: data.widget.permissions.sites } : {}),
       spaceImages: data.widget.spaceImages === true,
     }
     if (!racy) legacyHtmlInputs.set(yamlPath, key, inputs)
@@ -280,6 +285,7 @@ async function legacyHtmlRevision(
   return htmlContentRevision({
     sourceSha256: inputs.sourceSha256,
     network: inputs.network,
+    ...(inputs.sites ? { sites: inputs.sites } : {}),
     images: inputs.spaceImages
       ? await htmlImagesStamp({
           spaceId,
@@ -485,7 +491,7 @@ async function catalogRevisions(
           : undefined
         revisions.set(
           path,
-          htmlContentRevision({ sourceSha256: input.sourceSha256, network: input.network, images })
+          htmlContentRevision({ sourceSha256: input.sourceSha256, network: input.network, ...(input.sites ? { sites: input.sites } : {}), images })
         )
       })
     } catch {

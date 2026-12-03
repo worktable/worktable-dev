@@ -252,7 +252,7 @@ describe("widget version history", () => {
     const restore = await req(app, "POST", restorePath, { expectedRevision: current });
     expect(restore.status).toBe(200);
     expect(restore.json.widget.name).toBe("Q3");
-    // Permissions restored with the content — old HTML runs with ITS grants.
+    // Old HTML reads what it used to; edits and sites stay as people answered.
     expect(restore.json.widget.permissions.records.tasks.read).toBe(true);
 
     const html = await req(app, "GET", "/api/spaces/meta/widgets/plans/q3/content?format=raw");

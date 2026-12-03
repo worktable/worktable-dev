@@ -121,7 +121,7 @@ import { logError } from "../debug-log.ts"
 import type { WidgetValidationIssue } from "../widget-authoring.ts"
 import {
   authorizeHtmlPermissions,
-  NETWORK_REQUEST_WARNING,
+  pageAccessWarnings,
 } from "../html-permission-authority.ts"
 import {
   CanonicalIdSchema,
@@ -2292,7 +2292,7 @@ async function _dispatchOperationInner(
             revision,
             ...download,
             html: data.html,
-            warnings: validateWidgetHtml(data.html, data.widget.permissions),
+            warnings: validateWidgetHtml(data.html, data.widget.permissions, data.widget.requests),
           }
         })
       })
@@ -2826,6 +2826,7 @@ async function _dispatchOperationInner(
         person: false,
         identity,
         scopes: identity.scopes,
+        ...(typeof html === "string" ? { html } : {}),
       })
       const permissions = granted.permissions
       const explicitId = args["id"] as string | undefined
@@ -2852,11 +2853,11 @@ async function _dispatchOperationInner(
         })
       }
       if (typeof html !== "string") throw new Error("A new HTML Doc needs html.")
-      const warnings = validateWidgetHtml(html, permissions)
+      const warnings = validateWidgetHtml(html, permissions, granted.requests)
       const blockingIssue = getBlockingWidgetIssue(warnings)
       if (blockingIssue)
         throw new Error(`${blockingIssue.code}: ${blockingIssue.message}`)
-      if (granted?.requests?.network) warnings.push(NETWORK_REQUEST_WARNING)
+      warnings.push(...pageAccessWarnings(granted))
       let previewSnapshot: HtmlPreviewSnapshot | undefined
       let previewError: unknown
       const captureSaved = async (saved: {

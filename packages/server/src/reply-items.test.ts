@@ -169,11 +169,16 @@ describe("a reply tells whoever wrote the message it answers", () => {
     expect((await pendingFor(participant.id)).map((entry) => entry.kind)).toEqual(["threadRequest"])
   })
 
-  it("tells nobody on the released surface", async () => {
-    process.env.WORKTABLE_MCP_PREVIEW = "0"
+  it("tells nobody on the released surface, and follows the preview being turned off and on", async () => {
     const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
     await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
+    expect(await replies(atlas)).toHaveLength(1)
+    process.env.WORKTABLE_MCP_PREVIEW = "0"
     expect(await replies(atlas)).toEqual([])
+    await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "And again.", idempotencyKey: "again", expectsReply: false })
+    expect(await replies(atlas)).toEqual([])
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    expect(await replies(atlas)).toHaveLength(2)
   })
 
   it("tells a comment's author of a reply, until they react, reply or read it", async () => {

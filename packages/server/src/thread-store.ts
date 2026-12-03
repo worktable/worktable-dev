@@ -1309,10 +1309,11 @@ export async function appendThreadMessage(
             )?.id
           : [...thread.messages].reverse().find(waitsOnAuthor)?.id)
     const replyTargetId = namedTargetId ?? answeredId
+    // What the writer saw comes before a request the server infers for them.
     const answers = answeredAuthor(
       thread,
       input.author,
-      replyTargetId ?? input.answering,
+      namedTargetId ?? input.answering ?? answeredId,
       intent.responseIdentityId
     )
     const message: ThreadMessage = {

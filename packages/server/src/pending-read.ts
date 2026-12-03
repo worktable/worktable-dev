@@ -141,13 +141,15 @@ export async function markOpened(
   reader: Reader,
   opened:
     | { kind: "comment"; annotationId: string }
-    | { kind: "thread"; threadId: string; messageIds: readonly string[] }
+    | { kind: "thread"; threadId: string; messageIds: readonly string[] },
+  /** Whether what was opened showed its messages, so replies there are seen. */
+  { shownMessages = true }: { shownMessages?: boolean } = {}
 ): Promise<void> {
   try {
     const { participant } = await resolveParticipant(reader)
     const mine = await pendingFor(participant.id)
     // A reply only asked to be seen: reading it ends it. A request waits on.
-    settlePendingReplies(repliesOpened(mine, opened))
+    if (shownMessages) settlePendingReplies(repliesOpened(mine, opened))
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {

@@ -3469,10 +3469,12 @@ async function _dispatchOperationInner(
           `Reading what a comment is about needs the ${read.missingScope} scope.`
         )
       }
-      await markOpened(identity, {
-        kind: "comment",
-        annotationId: parsed.annotationId,
-      })
+      // The passage, not the conversation: replies there aren't seen yet.
+      await markOpened(
+        identity,
+        { kind: "comment", annotationId: parsed.annotationId },
+        { shownMessages: false }
+      )
       return { context: read.context }
     }
     case "docs.read": {

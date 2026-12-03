@@ -185,6 +185,8 @@ interface MarksFile {
 
 interface ListState {
   root: string
+  /** Whether replies told their authors when the list was built. */
+  replies: boolean
   entries: Map<string, PendingEntry>
   /** Item IDs by the source group that produced them. */
   groups: Map<string, Set<string>>
@@ -602,20 +604,16 @@ export async function moveCommentGroups(
       const entry = current.entries.get(itemId)
       return entry ? [entry] : []
     })
-    if (
-      !entries.some(
-        (entry) =>
-          entry.source.kind === "comment" &&
-          entry.source.documentId === documentId
-      )
-    ) {
-      continue
-    }
+    const onDocument = (entry: PendingEntry) =>
+      (entry.source.kind === "comment" || entry.source.kind === "commentReply") &&
+      entry.source.documentId === documentId
+    if (!entries.some(onDocument)) continue
     const target = commentGroup(toSpaceId, group.slice(prefix.length))
     const moved = current.groups.get(target) ?? new Set<string>()
     for (const entry of entries) {
       moved.add(entry.itemId)
-      if (entry.source.kind !== "comment") continue
+      if (entry.source.kind !== "comment" && entry.source.kind !== "commentReply")
+        continue
       current.entries.set(entry.itemId, {
         ...entry,
         scope: { ...entry.scope, spaceId: toSpaceId },
@@ -880,13 +878,23 @@ async function build(current: ListState): Promise<void> {
   scheduleSave(current)
 }
 
-/** The list for the current workspace, built on first use. */
+/** Whether the list was built for this workspace and these settings. */
+function listIsCurrent(): boolean {
+  return state?.root === getWorkspaceRoot() && state.replies === repliesTell()
+}
+
+/**
+ * The list for the current workspace, built on first use, and again when
+ * the preview tools are turned on or off: replies come and go with them.
+ */
 export function pendingList(): Promise<void> {
   const root = getWorkspaceRoot()
-  if (state?.root === root) return state.ready
+  if (state && listIsCurrent()) return state.ready
+  const previous = state?.root === root ? state : null
   if (state?.saveTimer) clearTimeout(state.saveTimer)
   const current: ListState = {
     root,
+    replies: repliesTell(),
     entries: new Map(),
     groups: new Map(),
     byRecipient: new Map(),
@@ -896,7 +904,15 @@ export function pendingList(): Promise<void> {
     saveTimer: null,
   }
   state = current
-  current.ready = runWithoutTeamIdentity(() => build(current))
+  // The previous list's marks are saved before this one reads them.
+  const saved = previous
+    ? saveMarks(previous).catch((error: unknown) => {
+        console.error("[pending] could not save:", logError(error))
+      })
+    : Promise.resolve()
+  current.ready = saved
+    .then(() => (state === current ? previous?.ready : undefined))
+    .then(() => runWithoutTeamIdentity(() => build(current)))
     .catch((error: unknown) => {
       console.error("[pending] could not build the list:", logError(error))
     })
@@ -912,8 +928,8 @@ export function pendingList(): Promise<void> {
  */
 export function pendingIfReady(participantId: string): PendingEntry[] | null {
   const current = state
-  if (!current || current.building || current.root !== getWorkspaceRoot()) {
-    if (!current || current.root !== getWorkspaceRoot()) void pendingList()
+  if (!current || current.building || !listIsCurrent()) {
+    if (!current || !listIsCurrent()) void pendingList()
     return null
   }
   const ids = current.byRecipient.get(participantId)

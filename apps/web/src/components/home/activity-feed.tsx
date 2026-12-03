@@ -480,7 +480,8 @@ export function ActivityItem({
             aria-expanded={open}
             aria-label={open ? "Hide Changes" : "Show Changes"}
             onClick={() => setOpen(!open)}
-            className="ml-1 inline-flex size-5 translate-y-1 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            // Above the line's link, which covers the whole row.
+            className="relative z-20 ml-1 inline-flex size-5 translate-y-1 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
           </button>
@@ -488,12 +489,15 @@ export function ActivityItem({
       </p>
       {opens && open && entry.target.kind === "collection" && (
         <Suspense fallback={null}>
-          <ActivityRecordChanges
-            spaceId={entry.spaceId!}
-            collectionId={entry.target.collectionId}
-            records={entry.records!}
-            calls={entry.calls!}
-          />
+          {/* Its links and buttons sit above the line's link too. */}
+          <div className="relative z-20">
+            <ActivityRecordChanges
+              spaceId={entry.spaceId!}
+              collectionId={entry.target.collectionId}
+              records={entry.records!}
+              calls={entry.calls!}
+            />
+          </div>
         </Suspense>
       )}
       {entry.quote && entry.action.startsWith("comment.") && (

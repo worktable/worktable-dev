@@ -169,6 +169,19 @@ export function assignThreadMessage(
   )
 }
 
+/** Adds or takes away the caller's emoji on a message. */
+export function reactToThreadMessage(
+  location: ThreadLocation,
+  threadId: string,
+  messageId: string,
+  input: { emoji: string; remove: boolean }
+): Promise<ThreadManagementResult & { message: ThreadMessage }> {
+  return fetchJSON(
+    `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+    { method: "POST", body: JSON.stringify(input) }
+  )
+}
+
 export function waitForThread(
   location: ThreadLocation,
   threadId: string,

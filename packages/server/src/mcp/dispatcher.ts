@@ -314,6 +314,7 @@ import {
   ReadAnnotationInput,
   CreateAnnotationInputPreview,
   PendingInput,
+  PendingInputPreview,
   ReplyAnnotationInputPreview,
   UpdateAnnotationInput,
   ResolveAnnotationInput,
@@ -1035,6 +1036,7 @@ interface ToolDispatchContext {
    * or null where links can't reach it (stdio or an older gateway/device).
    */
   fileLinkOrigin?: string | null
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   onThreadProgress?: (update: ThreadProgressUpdate) => void | Promise<void>
 }
 
@@ -3958,14 +3960,52 @@ async function _dispatchOperationInner(
       const full = currentRequestIdentity()
       const reader =
         full && full.principal.id === identity.principal.id ? full : identity
-      const { wait, mode, ...input } = PendingInput.parse(args)
-      return wait
-        ? await waitForPending(
-            reader,
-            { scope: input.scope, since: input.since },
-            { signal: context.signal }
-          )
-        : await readPending(reader, { ...input, mode })
+      const parsed =
+        context.surface === "preview"
+          ? PendingInputPreview.parse(args)
+          : (() => {
+              if (args["holdId"] !== undefined) {
+                throw new Error('Unrecognized key: "holdId"')
+              }
+              return { ...PendingInput.parse(args), holdId: undefined }
+            })()
+      const { wait, mode, holdId, ...input } = parsed
+      if (wait) {
+        const result = await waitForPending(
+          reader,
+          {
+            scope: input.scope,
+            since: input.since,
+            ...(context.surface === "preview" && holdId ? { holdId } : {}),
+          },
+          { signal: context.signal, hold: context.surface === "preview" }
+        )
+        if (context.surface !== "preview") {
+          return {
+            revision: result.revision,
+            count: result.count,
+            ...(result.items !== undefined ? { items: result.items } : {}),
+            ...(result.more !== undefined ? { more: result.more } : {}),
+          }
+        }
+        return result
+      }
+      const waitHold = context.pendingWaitHold
+      const result = await readPending(reader, {
+        ...input,
+        mode,
+        signal: context.signal,
+        ...(waitHold
+          ? {
+              holdId: waitHold.holdId,
+              holdNonce: waitHold.nonce,
+              includeReleased: waitHold.includeReleased,
+            }
+          : {}),
+      })
+      return waitHold?.holdId && context.surface === "preview"
+        ? { ...result, holdId: waitHold.holdId }
+        : result
     }
     case "workspace.space_index": {
       const parsed = SpaceIndexInput.parse(args)

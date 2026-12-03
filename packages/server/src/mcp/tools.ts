@@ -284,6 +284,7 @@ export function registerTools(
     identity?: Pick<TokenIdentity, "agent" | "credentialClass" | "principal">
     surface?: McpSurface
     fileLinkBase?: string | null
+    pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -361,6 +362,7 @@ export function registerTools(
           surface,
           legacyFileRead: call.legacyFileRead ?? false,
           fileLinkOrigin,
+          pendingWaitHold: options?.pendingWaitHold,
           onThreadProgress: async ({ activity }) => {
             const progressToken = extra._meta?.progressToken
             if (progressToken === undefined) return

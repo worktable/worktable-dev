@@ -468,6 +468,7 @@ describe("released tool surface", () => {
       "worktable_delete",
       "worktable_skills_write",
       "worktable_annotations_write",
+      "worktable_pending",
     ]
     const storageNotes: Record<string, string> = {
       worktable_state: "storage",

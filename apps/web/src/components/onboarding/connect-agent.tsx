@@ -242,6 +242,8 @@ interface PanelProps {
   another: boolean
   /** Counts each pick of an app, so a panel that keeps its own setup starts over. */
   pick: number
+  /** Whether a Cloud command on show adds Worktable to the app's rules. */
+  onRulesChoice: (ticked: boolean) => void
 }
 
 function sourceOf(app: AgentApp): string {
@@ -821,7 +823,6 @@ function useInstallAddress(app: AgentApp, way: Way, connection: ConnectionInfo) 
 /** On Cloud, agents sign in with the Worktable's address or the plugin. */
 function SignInPanel(props: PanelProps) {
   const { app, way, connection } = props
-  const queryClient = useQueryClient()
   const install = useInstallAddress(app, way, connection)
   const [rules, setRules] = useState(true)
   const { step, value, open } = cloudStep(
@@ -831,16 +832,15 @@ function SignInPanel(props: PanelProps) {
     rules
   )
   // A signed-in agent holds no key the command could tell Worktable with, so
-  // this page finishes Getting Started's rules step once its agent arrives.
+  // the card finishes Getting Started's rules step when the app arrives,
+  // whichever of its ways sees it.
   const addsRules =
     way.kind === "cloud-command" && rules && rulesFileOf(way) !== null
-  const onConnected = (setup: SetupRecord) => {
-    if (addsRules)
-      void saveHelp(queryClient, { evidence: "rules-added" })
-        .then(() => saveSetup(queryClient, { done: "agent-instructions" }))
-        .catch(() => undefined)
-    props.onConnected(setup)
-  }
+  const { onRulesChoice } = props
+  useEffect(() => {
+    if (way.kind === "cloud-command" && rulesFileOf(way) !== null)
+      onRulesChoice(addsRules)
+  }, [way, addsRules, onRulesChoice])
   const { skills } = way
   // An address brings no skills, so they are a step of their own. The
   // installer's comes first: this card settles once the agent signs in.
@@ -893,7 +893,7 @@ function SignInPanel(props: PanelProps) {
           </Instruction>
         </div>
       ) : null}
-      {props.primary ? <CloudStatus {...props} onConnected={onConnected} /> : null}
+      {props.primary ? <CloudStatus {...props} /> : null}
     </>
   )
 }
@@ -1536,6 +1536,9 @@ export function AgentConnectOptions({
   const [baseline, setBaseline] = useState<Set<string> | null>(null)
   const [pairings, setPairings] = useState<Record<string, PairingCreated>>({})
   const [tokens, setTokens] = useState<Record<string, MadeToken>>({})
+  // Apps whose Cloud command on show adds Worktable to their rules.
+  const rulesTicked = useRef(new Set<AppId>())
+  const queryClient = useQueryClient()
   const connection = useQuery({
     queryKey: ["system", "connection"],
     queryFn: getConnection,
@@ -1596,17 +1599,27 @@ export function AgentConnectOptions({
     setups.find((setup) => setup.source === sourceOf(item))
   const cardActive = active && app !== null
 
+  const rulesChoiceFor = (id: AppId) => (ticked: boolean) => {
+    if (ticked) rulesTicked.current.add(id)
+    else rulesTicked.current.delete(id)
+  }
+
   const panelFor = (way: Way, where: Place, primary = true): PanelProps => ({
     app: card!,
     way,
     place: where,
     connection: info,
     connected: setupOf(card!),
-    onConnected: (setup) =>
+    onConnected: (setup) => {
+      if (cloud && rulesTicked.current.has(card!.id))
+        void saveHelp(queryClient, { evidence: "rules-added" })
+          .then(() => saveSetup(queryClient, { done: "agent-instructions" }))
+          .catch(() => undefined)
       onSetupsChange((current) => [
         ...current.filter((item) => item.id !== setup.id),
         setup,
-      ]),
+      ])
+    },
     onPending: (connectionId) =>
       onPendingChange?.((current) =>
         current.some((item) => item.connectionId === connectionId)
@@ -1633,6 +1646,7 @@ export function AgentConnectOptions({
     pick,
     active: cardActive,
     primary,
+    onRulesChoice: rulesChoiceFor(card!.id),
   })
 
   if (controlled)

@@ -554,7 +554,8 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ])
 
     // A wait from before lost state names a revision the list never gave:
-    // it reads from the start, every open item in scope, never silence.
+    // it reads from the start, every open unheld item in scope, never silence.
+    await modernPost("tasks/cancel", { taskId }, { token, capabilities: tasks })
     await comment("Arrived after the list forgot.")
     const forgotten = (await wait({ since: 999 })).reply.result?.taskId as string
     const recovered = (await poll(forgotten)).reply.result as {
@@ -566,9 +567,9 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
       recovered.result.structuredContent.items.map((item) => item.excerpt)
     ).toEqual([
       "Sent before the wait started.",
-      "Arrived while waiting.",
       "Sent between waits.",
       "Arrived during a held wait.",
+      "Arrived while waiting.",
       "Arrived after the list forgot.",
     ])
     // That answer marked all five shown; a repeated poll still gets them.
@@ -664,6 +665,15 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
       "Already waiting before first wait.",
     ])
     await modernPost("tasks/cancel", { taskId: recoverImmediateTask.taskId }, { token, capabilities: tasks })
+    // Cancelling the task released the un-replied item so a brand-new wait without since picks it up.
+    const afterCancelFresh = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; items: Array<{ excerpt: string }> }
+    }
+    expect(afterCancelFresh.resultType).not.toBe("task")
+    expect(afterCancelFresh.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
 
     const relA = (await wait({})).reply.result as { taskId: string }
     const relB = (await wait({})).reply.result as { taskId: string }
@@ -733,7 +743,7 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ).reply.result?.structuredContent as { items: Array<{ excerpt: string }> }
     expect(nonTaskRetry.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
 
-    // Preview surface returns holdId and accepts it on the next wait to release un-replied holds.
+    // Preview surface returns holdId and keeps holds scoped to each acquiring task nonce.
     process.env["WORKTABLE_MCP_PREVIEW"] = "1"
     const since = nonTask1.revision
     const prevA = (await wait({ since })).reply.result as { taskId: string }
@@ -761,14 +771,43 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
     // Repeating poll on A still returns it (lost-answer safety).
     expect((await poll(prevA.taskId)).reply.result).toMatchObject({ status: "completed" })
-    // A starts its next wait passing since and holdId without replying: releases the hold to B
-    // while A's own new wait stays working instead of getting the item back.
+    // A starts a successor wait reusing holdIdA: the earlier item stays held until replied,
+    // cancelled, or expired, and a newly arrived item is claimed under nextA's own nonce.
     const nextA = (await wait({
       since: prevDoneA.result!.structuredContent.revision,
       holdId: holdIdA,
     })).reply.result as { status: string; taskId: string }
     expect(nextA.status).toBe("working")
-    expect((await poll(nextA.taskId)).reply.result).toMatchObject({ status: "working" })
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Second preview comment.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const nextDoneA = (await poll(nextA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
+    }
+    expect(nextDoneA.status).toBe("completed")
+    expect(nextDoneA.result?.structuredContent.holdId).toBe(holdIdA)
+    expect(nextDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Second preview comment.",
+    ])
+    // An unknown cursor from another session still skips items held by another live holder.
+    const unknownOther = (await wait({ since: 999 })).reply.result as { taskId: string }
+    const unknownOtherPoll = (await poll(unknownOther.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    const unknownExcerpts =
+      unknownOtherPoll.result?.structuredContent.items.map((i) => i.excerpt) ?? []
+    expect(unknownExcerpts).not.toContain("Preview held comment.")
+    expect(unknownExcerpts).not.toContain("Second preview comment.")
+    // Cancelling predecessor task prevA releases ONLY prevA's hold, leaving successor
+    // task nextA's hold intact even though both share holdIdA.
+    await modernPost("tasks/cancel", { taskId: prevA.taskId }, { token, capabilities: tasks })
     const prevDoneB = (await poll(prevB.taskId)).reply.result as {
       status: string
       result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
@@ -779,6 +818,7 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ])
     expect(prevDoneB.result?.structuredContent.holdId).toBeString()
     expect(prevDoneB.result?.structuredContent.holdId).not.toBe(holdIdA)
+    await modernPost("tasks/cancel", { taskId: unknownOther.taskId }, { token, capabilities: tasks })
     await drainActivity()
   })
 
@@ -798,9 +838,21 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     const poll = (taskId: string) =>
       modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
 
-    // Oversized holdId on preview wait input is refused before touching the pending list.
+    // Oversized holdId or scope (including multi-byte UTF-8 payloads that exceed the
+    // 6 KiB task JSON limit) is refused with an error instead of returning an unusable taskId.
     const oversizedInput = await wait({ since: 0, holdId: "a".repeat(200) })
     expect(oversizedInput.reply.result?.isError).toBe(true)
+    const oversizedDocPath = await wait({ since: 0, scope: { docPath: "a".repeat(4097) } })
+    expect(oversizedDocPath.reply.result?.isError).toBe(true)
+    expect(oversizedDocPath.reply.result?.taskId).toBeUndefined()
+    const oversizedMultiByte = await wait({ since: 0, scope: { docPath: "é".repeat(3020) } })
+    expect(oversizedMultiByte.reply.result?.isError).toBe(true)
+    expect(oversizedMultiByte.reply.result?.taskId).toBeUndefined()
+    delete process.env["WORKTABLE_MCP_PREVIEW"]
+    const oversizedReleased = await wait({ since: 0, scope: { docPath: "a".repeat(4097) } })
+    expect(oversizedReleased.reply.result?.isError).toBe(true)
+    expect(oversizedReleased.reply.result?.taskId).toBeUndefined()
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
 
     const genuine = (await wait({ since: 0 })).reply.result as { taskId: string }
     expect(genuine.taskId).toContain(".")

@@ -9,7 +9,7 @@ import { createAnnotation, listAnnotations, replyAnnotation, updateAnnotation } 
 import { readDocumentAnnotationsV2, writeDocumentAnnotationsV2 } from "./document-data-v2.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingList } from "./pending-list.ts"
+import { onPendingChange, pendingList, pendingMarks } from "./pending-list.ts"
 import { onCheckIn } from "./pending-read.ts"
 import { waitForPending } from "./pending-wait.ts"
 import { writeDoc, writeSpace } from "./store.ts"
@@ -317,7 +317,7 @@ describe("notices on an agent's tool calls", () => {
     expect(result.content.some((part) => part.text?.includes("waiting on you"))).toBe(false)
   })
 
-  it("holds an item for one waiting session until reply, advancing since, or expiry", async () => {
+  it("holds an item for one waiting session until reply or expiry", async () => {
     const reader = { agent: "claude-code", principal: finn, scopes: ["*"] }
     const { participant } = await resolveParticipant(reader)
     // Drain the setup comment first so both waits start clean.
@@ -352,16 +352,51 @@ describe("notices on an agent's tool calls", () => {
           done.resolve()
         }
       })
-      return done.promise
+      return { promise: done.promise, dispose: off }
+    }
+
+    const waitForRelease = (itemId: string) => {
+      const done = Promise.withResolvers<void>()
+      const off = onPendingChange((change) => {
+        if (change.type === "released" && change.entry.itemId === itemId) {
+          off()
+          done.resolve()
+        }
+      })
+      return { promise: done.promise, dispose: off }
     }
 
     // Two concurrent waits on the same agent: only one gets the arriving comment.
     const bothListening = waitForCheckIns(4)
-    const w1 = waitForPending(reader, { since: initial.revision }, { seconds: 0.4 })
-    const w2 = waitForPending(reader, { since: initial.revision }, { seconds: 0.4 })
-    await bothListening
-    await sendComment("First concurrent comment.")
-    const [r1, r2] = await Promise.all([w1, w2])
+    const abort1 = new AbortController()
+    const abort2 = new AbortController()
+    let r1: Awaited<ReturnType<typeof waitForPending>>
+    let r2: Awaited<ReturnType<typeof waitForPending>>
+    try {
+      const w1 = waitForPending(
+        reader,
+        { since: initial.revision },
+        { seconds: 5, signal: abort1.signal }
+      )
+      const w2 = waitForPending(
+        reader,
+        { since: initial.revision },
+        { seconds: 5, signal: abort2.signal }
+      )
+      await bothListening.promise
+      const bothCheckedAfterSend = waitForCheckIns(2)
+      try {
+        await sendComment("First concurrent comment.")
+        await bothCheckedAfterSend.promise
+      } finally {
+        bothCheckedAfterSend.dispose()
+      }
+      abort1.abort()
+      abort2.abort()
+      ;[r1, r2] = await Promise.all([w1, w2])
+    } finally {
+      bothListening.dispose()
+    }
     const winner = r1.items?.length ? r1 : r2
     const loser = winner === r1 ? r2 : r1
     expect(winner.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
@@ -377,41 +412,58 @@ describe("notices on an agent's tool calls", () => {
     expect(retried.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
     expect(retried.holdId).toBe(winner.holdId)
 
-    // Advancing since from the winner without replying releases the hold so another
-    // waiting session (even one started after the item was held) picks it up, while
-    // the releasing wait does not receive it back.
-    const lateListening = waitForCheckIns(2)
-    const lateWaiter = waitForPending(
+    // Unknown cursor (since > revision) from another session still skips items held by
+    // another live holder, while the same holder recovers its own held item.
+    const otherUnknown = await waitForPending(
       reader,
-      { since: winner.revision, holdId: loser.holdId },
-      { seconds: 0.4 }
+      { since: 999, holdId: loser.holdId },
+      { seconds: 0 }
     )
-    await lateListening
-    const winnerMovedOn = waitForPending(
+    expect(otherUnknown.count).toBe(0)
+    expect(otherUnknown.items).toBeUndefined()
+    const sameUnknown = await waitForPending(
       reader,
-      { since: winner.revision, holdId: winner.holdId },
-      { seconds: 0.05 }
+      { since: 999, holdId: winner.holdId },
+      { seconds: 0 }
     )
-    const [handedOff, movedOn] = await Promise.all([lateWaiter, winnerMovedOn])
-    expect(handedOff.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
-    expect(handedOff.revision).toBeGreaterThan(winner.revision)
-    expect(movedOn.count).toBe(0)
+    expect(sameUnknown.items?.map((item) => item.excerpt)).toEqual(["First concurrent comment."])
 
     // Replying closes the item and clears its hold.
     await replyAnnotation(
       "pricing",
-      handedOff.items![0]!.annotationId!,
+      winner.items![0]!.annotationId!,
       "Done.",
       { type: "agent", id: finn.id, name: finn.displayName },
       { replier: { participantId: participant.id, kind: "agent" } }
     )
 
+    // An already-aborted wait must not acquire a hold or mark items delivered.
+    await sendComment("Wait after abort.")
+    const alreadyAborted = new AbortController()
+    alreadyAborted.abort()
+    const abortedRead = await waitForPending(
+      reader,
+      {},
+      { seconds: 5, signal: alreadyAborted.signal }
+    )
+    expect(abortedRead.count).toBe(0)
+    expect(abortedRead.items).toBeUndefined()
+    const afterAborted = await waitForPending(reader, {}, { seconds: 0 })
+    expect(afterAborted.items?.map((item) => item.excerpt)).toEqual(["Wait after abort."])
+    await replyAnnotation(
+      "pricing",
+      afterAborted.items![0]!.annotationId!,
+      "Done after abort.",
+      { type: "agent", id: finn.id, name: finn.displayName },
+      { replier: { participantId: participant.id, kind: "agent" } }
+    )
+
     // Backstop expiry: a held item whose session never returns is released after
-    // its deadline so another waiting session (even one started after it arrived) gets it.
+    // its deadline so another waiting session (started after it arrived) gets it.
     await sendComment("Expires back to another wait.")
     const abandoned = await waitForPending(
       reader,
-      { since: handedOff.revision },
+      { since: afterAborted.revision },
       { seconds: 0.2, holdDurationMs: 40 }
     )
     expect(abandoned.items?.map((item) => item.excerpt)).toEqual([
@@ -420,11 +472,40 @@ describe("notices on an agent's tool calls", () => {
     const lateWait = await waitForPending(
       reader,
       { since: abandoned.revision },
-      { seconds: 0.5 }
+      { seconds: 5 }
     )
     expect(lateWait.items?.map((item) => item.excerpt)).toEqual([
       "Expires back to another wait.",
     ])
     expect(lateWait.revision).toBeGreaterThan(abandoned.revision)
+    await replyAnnotation(
+      "pricing",
+      lateWait.items![0]!.annotationId!,
+      "Done after late wait.",
+      { type: "agent", id: finn.id, name: finn.displayName },
+      { replier: { participantId: participant.id, kind: "agent" } }
+    )
+
+    // An expired item also reaches a brand-new wait without `since` while keeping
+    // its `deliveredAt` history intact.
+    await sendComment("Expires back to fresh first wait.")
+    const abandonedFresh = await waitForPending(
+      reader,
+      { since: lateWait.revision },
+      { seconds: 0.2, holdDurationMs: 40 }
+    )
+    const abandonedItemId = abandonedFresh.items![0]!.itemId
+    expect(pendingMarks(abandonedItemId)?.deliveredAt).toBeString()
+    const released = waitForRelease(abandonedItemId)
+    try {
+      await released.promise
+    } finally {
+      released.dispose()
+    }
+    expect(pendingMarks(abandonedItemId)?.deliveredAt).toBeString()
+    const freshWait = await waitForPending(reader, {}, { seconds: 0 })
+    expect(freshWait.items?.map((item) => item.excerpt)).toEqual([
+      "Expires back to fresh first wait.",
+    ])
   })
 })

@@ -9,6 +9,7 @@ import { z } from "zod"
 import { FileNoHistorySchema } from "@worktable/types"
 import {
   ChatGptFileInput,
+  PendingInput,
   RECORD_HISTORY_DEFAULT,
   RECORD_HISTORY_MAX,
 } from "./schemas.ts"
@@ -324,8 +325,12 @@ const TOOLS: CatalogTool[] = [
     description:
       "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
     annotations: writes(),
-    // The released listing holds back holdId (PREVIEW_CHANGES).
-    inputSchema: flatInput([], [without(fieldsOf("worktable_discover", "pending"), "holdId")]),
+    // The released listing holds back holdId and scope length caps (PREVIEW_CHANGES).
+    inputSchema: flatInput(
+      [],
+      [without(fieldsOf("worktable_discover", "pending"), "holdId")],
+      { scope: PendingInput.shape.scope }
+    ),
     runs: [["worktable_discover", "pending"]],
     route: (args) => step("worktable_discover", "pending", args),
   },
@@ -1434,6 +1439,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since and holdId to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
       inputSchema: z.strictObject({
         ...tool.inputSchema.shape,
+        scope: pendingFields.scope!,
         holdId: pendingFields.holdId!,
       }),
       outputFields: {
@@ -1442,7 +1448,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
           .string()
           .optional()
           .describe(
-            "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since."
+            "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires."
           ),
       },
     }

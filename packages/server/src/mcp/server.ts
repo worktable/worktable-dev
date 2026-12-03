@@ -29,7 +29,7 @@ export interface WorktableMcpServerOptions {
    */
   skillsExtension?: boolean
   /** Internal: hold identity for a relayed MCP task wait read. */
-  pendingWaitHold?: { holdId: string; ignoreHolds?: boolean }
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
 }
 
 /**

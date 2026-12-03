@@ -16,7 +16,10 @@
 
 import { randomBytes } from "node:crypto"
 import { resolveParticipant } from "./participant-store.ts"
-import { onPendingChange, releasePendingHolds } from "./pending-list.ts"
+import {
+  onPendingChange,
+  releasePendingHoldsForItems,
+} from "./pending-list.ts"
 import {
   readPending,
   type PendingReadInput,
@@ -126,25 +129,31 @@ export async function waitForPending(
   })
   try {
     const currentRevision = (await readPending(reader, { mode: "count" })).revision
-    const unknownSince = input.since !== undefined && input.since > currentRevision
     const since = waitSince(input.since, currentRevision)
-    // Advancing since from the same wait releases any earlier un-replied holds
-    // it moved past, while retrying with an older since keeps them.
-    if (suppliedHoldId && input.since !== undefined && !unknownSince) {
-      releasePendingHolds(participant.id, holdId, {
-        throughRevision: input.since,
-        skipReleaser: true,
-      })
+    if (options.signal?.aborted) {
+      return { revision: since, count: 0, holdId }
     }
     if (input.since === undefined) {
       noteWaiting(participant.id)
+      let newlyAcquired: string[] = []
       const unshown = await readyPending(reader, {
         scope: input.scope,
         since: 0,
         undelivered: true,
+        includeReleased: true,
         holdId: activeHoldId,
         holdDurationMs: options.holdDurationMs,
+        signal: options.signal,
+        onNewlyAcquired: (ids) => {
+          newlyAcquired = ids
+        },
       })
+      if (options.signal?.aborted) {
+        if (activeHoldId && newlyAcquired.length > 0) {
+          releasePendingHoldsForItems(newlyAcquired, activeHoldId)
+        }
+        return { revision: since, count: 0, holdId }
+      }
       if (unshown) return { ...unshown, holdId }
     }
     const seconds = Math.min(
@@ -165,17 +174,30 @@ export async function waitForPending(
       )
     })
     while (true) {
+      if (options.signal?.aborted) {
+        return { revision: since, count: 0, holdId }
+      }
       noteWaiting(participant.id)
       const waiting = changed.promise
+      let newlyAcquired: string[] = []
       const ready = await readyPending(reader, {
         scope: input.scope,
         since,
         holdId: activeHoldId,
-        ignoreHolds: unknownSince,
         holdDurationMs: options.holdDurationMs,
+        signal: options.signal,
+        onNewlyAcquired: (ids) => {
+          newlyAcquired = ids
+        },
       })
+      if (options.signal?.aborted) {
+        if (activeHoldId && newlyAcquired.length > 0) {
+          releasePendingHoldsForItems(newlyAcquired, activeHoldId)
+        }
+        return { revision: since, count: 0, holdId }
+      }
       if (ready) return { ...ready, holdId }
-      if (Date.now() >= deadline || options.signal?.aborted)
+      if (Date.now() >= deadline)
         return { revision: since, count: 0, holdId }
       await Promise.race([waiting, ended])
       changed = Promise.withResolvers<void>()
@@ -193,7 +215,13 @@ async function readyPending(
   reader: Reader,
   input: Pick<
     PendingReadInput,
-    "scope" | "undelivered" | "holdId" | "ignoreHolds" | "holdDurationMs"
+    | "scope"
+    | "undelivered"
+    | "includeReleased"
+    | "holdId"
+    | "holdDurationMs"
+    | "signal"
+    | "onNewlyAcquired"
   > & { since: number }
 ): Promise<PendingReadResult | null> {
   const result = await readPending(reader, { ...input, mode: "notices" })

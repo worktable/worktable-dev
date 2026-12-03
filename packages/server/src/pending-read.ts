@@ -9,13 +9,15 @@
 import { resolveParticipant } from "./participant-store.ts"
 import {
   acquirePendingHolds,
-  isPendingSkippedForHold,
+  clearPendingReleased,
+  isPendingHeldByOther,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
   pendingFor,
   pendingMarks,
   pendingRevision,
+  releasePendingHoldsForItems,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
@@ -40,10 +42,16 @@ export interface PendingReadInput {
   mode?: "count" | "notices"
   /** Wait identity holding items returned by this read. */
   holdId?: string
-  /** Skip hold filtering when recovering from lost list state. */
-  ignoreHolds?: boolean
+  /** Acquiring task nonce, so tasks/cancel only releases its own holds. */
+  holdNonce?: string
   /** Internal override for hold duration; defaults to the delivery execution deadline. */
   holdDurationMs?: number
+  /** Include items whose prior hold was released/expired even when `undelivered` is true. */
+  includeReleased?: boolean
+  /** Abort signal: avoid acquiring holds or marking delivered once aborted. */
+  signal?: AbortSignal
+  /** Internal hook reporting item IDs newly claimed by this call (for abort rollback). */
+  onNewlyAcquired?: (itemIds: string[]) => void
 }
 
 export interface PendingReadResult {
@@ -111,13 +119,20 @@ export async function readPending(
   const unknownSince = input.since !== undefined && input.since > revision
   const since = unknownSince ? 0 : (input.since ?? 0)
   const undelivered = input.undelivered === true || unknownSince
-  const skipOtherHolds = Boolean(input.holdId) && !unknownSince && !input.ignoreHolds
-  const entries = (await pendingFor(participant.id)).filter(
-    (entry) =>
-      entry.revision > since &&
-      (!undelivered || !pendingMarks(entry.itemId)?.deliveredAt) &&
-      (!skipOtherHolds || !isPendingSkippedForHold(entry.itemId, input.holdId))
-  )
+  const skipOtherHolds = Boolean(input.holdId)
+  const entries = (await pendingFor(participant.id)).filter((entry) => {
+    if (entry.revision <= since) return false
+    if (undelivered) {
+      const marks = pendingMarks(entry.itemId)
+      if (marks?.deliveredAt && !(input.includeReleased && marks.releasedAt)) {
+        return false
+      }
+    }
+    if (skipOtherHolds && isPendingHeldByOther(entry.itemId, input.holdId)) {
+      return false
+    }
+    return true
+  })
   const scope = input.scope ?? {}
   const notices = (await noticesFor(entries, reader, scope)).filter((notice) =>
     inScope(notice, scope)
@@ -126,24 +141,43 @@ export async function readPending(
     noteCheckIn(participant.id)
     return { revision, count: notices.length }
   }
+  if (input.signal?.aborted) {
+    return { revision, count: 0, items: [] }
+  }
   // Oldest first, so passing the returned revision as since reads the rest.
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
   let items: PendingNotice[]
   let more: number
   if (skipOtherHolds && input.holdId) {
-    const available = ordered.filter(
-      (item) => !isPendingSkippedForHold(item.itemId, input.holdId)
-    )
-    const batch = available.slice(0, PENDING_READ_LIMIT)
-    const acquired = acquirePendingHolds(
-      batch.map((item) => item.itemId),
+    const claimed = acquirePendingHolds(
+      ordered.map((item) => item.itemId),
       input.holdId,
-      input.holdDurationMs !== undefined
-        ? { durationMs: input.holdDurationMs }
-        : undefined
+      {
+        limit: PENDING_READ_LIMIT,
+        ...(input.holdDurationMs !== undefined
+          ? { durationMs: input.holdDurationMs }
+          : {}),
+        ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
+      }
     )
-    items = batch.filter((item) => acquired.has(item.itemId))
-    more = Math.max(0, available.length - batch.length)
+    if (input.signal?.aborted) {
+      releasePendingHoldsForItems(claimed.newlyAcquired, input.holdId)
+      return { revision, count: 0, items: [] }
+    }
+    input.onNewlyAcquired?.(claimed.newlyAcquired)
+    items = ordered
+      .flatMap((item) => {
+        const liveRevision = claimed.claimedRevisions.get(item.itemId)
+        return liveRevision === undefined
+          ? []
+          : [
+              liveRevision === item.revision
+                ? item
+                : { ...item, revision: liveRevision },
+            ]
+      })
+      .sort((a, b) => a.revision - b.revision)
+    more = claimed.remainingEligible
   } else {
     items = ordered.slice(0, PENDING_READ_LIMIT)
     more = ordered.length - items.length
@@ -156,9 +190,11 @@ export async function readPending(
   const itemIds = items.map((item) => item.itemId)
   markPendingOnTopic(itemIds)
   announceSeen(markPendingDelivered(itemIds))
+  clearPendingReleased(itemIds)
   noteCheckIn(participant.id)
+  const lastRevision = items.at(-1)!.revision
   return {
-    revision: more > 0 ? items.at(-1)!.revision : revision,
+    revision: more > 0 ? lastRevision : Math.max(revision, lastRevision),
     count: items.length + more,
     items,
     ...(more > 0 ? { more } : {}),

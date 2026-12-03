@@ -284,7 +284,7 @@ export function registerTools(
     identity?: Pick<TokenIdentity, "agent" | "credentialClass" | "principal">
     surface?: McpSurface
     fileLinkBase?: string | null
-    pendingWaitHold?: { holdId: string; ignoreHolds?: boolean }
+    pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]

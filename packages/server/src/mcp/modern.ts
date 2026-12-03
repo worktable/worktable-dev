@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmod, readFile, writeFile } from "node:fs/promises"
+import { chmod, link, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -22,10 +22,10 @@ import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
 import {
-  isPendingSkippedForHold,
+  isPendingHeldByOther,
   pendingIfReady,
   pendingRevision,
-  releasePendingHolds,
+  releasePendingHoldsByNonce,
   type PendingEntry,
 } from "../pending-list.ts"
 import {
@@ -281,23 +281,34 @@ async function waitTaskSecret(): Promise<Buffer> {
     return existing
   }
   const key = randomBytes(32)
+  const tmp = join(
+    dir,
+    `.mcp-task-secret.${process.pid}.${randomBytes(6).toString("hex")}`
+  )
   try {
-    await writeFile(file, `${key.toString("base64url")}\n`, {
+    await writeFile(tmp, `${key.toString("base64url")}\n`, {
       mode: 0o600,
       flag: "wx",
     })
-    await chmod(file, 0o600)
-    cachedTaskSecret = { dir, key }
-    return key
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+    await chmod(tmp, 0o600)
+    try {
+      await link(tmp, file)
+      cachedTaskSecret = { dir, key }
+      return key
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       const winner = await loadExisting()
       if (winner) {
         cachedTaskSecret = { dir, key: winner }
         return winner
       }
+      // Existing file is empty or corrupt (< 32 decoded bytes); replace it atomically.
+      await rename(tmp, file)
+      cachedTaskSecret = { dir, key }
+      return key
     }
-    throw error
+  } finally {
+    await unlink(tmp).catch(() => {})
   }
 }
 
@@ -409,6 +420,13 @@ function taskStatus(task: WaitTask, taskId: string, now: string) {
   }
 }
 
+function waitArgumentError(message: string): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify({ error: message }, null, 2) }],
+    isError: true,
+  }
+}
+
 async function startPendingWait(
   exchange: ModernMcpExchange,
   request: { method: string; params?: Record<string, unknown> },
@@ -441,24 +459,37 @@ async function startPendingWait(
       : undefined
   const nonce = newPendingHoldId()
   const holderId = suppliedHoldId ?? nonce
-  if (suppliedHoldId && since !== undefined) {
-    const identity = callerIdentity(exchange)
-    if (identity) {
-      const { participant } = await resolveParticipant(identity)
-      const currentRevision = await pendingRevision(participant.id)
-      if (since <= currentRevision) {
-        releasePendingHolds(participant.id, holderId, {
-          throughRevision: since,
-          skipReleaser: true,
-        })
-      }
-    }
+  // Validate scope bounds and encoded task size before reading unshown items or
+  // issuing a task ID, so an oversized scope never mutates state or returns an
+  // unparseable taskId.
+  if (scope !== undefined && !WaitTask.shape.scope.safeParse(scope).success) {
+    return waitArgumentError(
+      "scope exceeds the maximum length supported for a background wait"
+    )
+  }
+  const probeTask: WaitTask = {
+    v: 1,
+    at: new Date().toISOString(),
+    since: since ?? Number.MAX_SAFE_INTEGER,
+    id: nonce,
+    ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
+    ...(scope ? { scope } : {}),
+  }
+  if (
+    !WaitTask.safeParse(probeTask).success ||
+    Buffer.byteLength(JSON.stringify(probeTask), "utf8") > MAX_TASK_JSON_BYTES ||
+    (await encodeWaitTask(probeTask)).length > MAX_TASK_ID_LEN
+  ) {
+    return waitArgumentError(
+      "wait arguments exceed the maximum size supported for a background wait task"
+    )
   }
   if (since === undefined) {
     // A wait that starts answers at once with what the agent hasn't been
-    // shown; else it waits for what arrives from the revision this read gives.
-    // On the released surface this immediate return carries neither a taskId
-    // nor a holdId, so only hold when preview returns the holdId to the caller.
+    // shown (or what was previously released/expired); else it waits for what
+    // arrives from the revision this read gives. On the released surface this
+    // immediate return carries neither a taskId nor a holdId, so only hold when
+    // preview returns the holdId to the caller.
     const unshown = await relay<CallToolResult>(
       exchange,
       pendingCall({
@@ -467,7 +498,9 @@ async function startPendingWait(
         ...(scope ? { scope } : {}),
       }),
       ctx,
-      exchange.server.surface === "preview" ? { holdId: holderId } : undefined
+      exchange.server.surface === "preview"
+        ? { holdId: holderId, nonce, includeReleased: true }
+        : { includeReleased: true }
     )
     const content = unshown.structuredContent as
       | { revision?: unknown; items?: unknown[] }
@@ -484,7 +517,13 @@ async function startPendingWait(
     ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
     ...(scope ? { scope } : {}),
   }
+  const taskJsonBytes = Buffer.byteLength(JSON.stringify(task), "utf8")
   const taskId = await encodeWaitTask(task)
+  if (taskJsonBytes > MAX_TASK_JSON_BYTES || taskId.length > MAX_TASK_ID_LEN) {
+    return waitArgumentError(
+      "wait arguments exceed the maximum size supported for a background wait task"
+    )
+  }
   return {
     resultType: "task",
     status: "working",
@@ -555,7 +594,6 @@ async function pendingWaitTask(
   if (revision === task.since) {
     return { status: "working", ...taskStatus(task, taskId, now) }
   }
-  const unknownSince = task.since > revision
   const since = waitSince(task.since, revision)
   const scope = task.scope ?? {}
   if (
@@ -563,7 +601,7 @@ async function pendingWaitTask(
     !entries.some(
       (entry) =>
         entry.revision > since &&
-        (unknownSince || !isPendingSkippedForHold(entry.itemId, holderId)) &&
+        !isPendingHeldByOther(entry.itemId, holderId) &&
         (!scope.spaceId || entry.scope.spaceId === scope.spaceId) &&
         (!scope.threadId || entry.scope.threadId === scope.threadId)
     )
@@ -578,7 +616,7 @@ async function pendingWaitTask(
       ...(task.scope ? { scope: task.scope } : {}),
     }),
     ctx,
-    { holdId: holderId, ignoreHolds: unknownSince }
+    { holdId: holderId, nonce: task.id }
   )
   const items = (read.structuredContent as { items?: unknown[] } | undefined)
     ?.items
@@ -597,7 +635,7 @@ async function cancelPendingWaitTask(
   const identity = callerIdentity(exchange)
   if (identity) {
     const { participant } = await resolveParticipant(identity)
-    releasePendingHolds(participant.id, task.holdId ?? task.id)
+    releasePendingHoldsByNonce(participant.id, task.id)
   }
   return {}
 }
@@ -612,7 +650,7 @@ async function relay<T>(
   exchange: ModernMcpExchange,
   request: { method: string; params?: Record<string, unknown> },
   ctx: ServerContext,
-  pendingWaitHold?: { holdId: string; ignoreHolds?: boolean }
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
 ): Promise<T> {
   const { id, signal } = ctx.mcpReq
   const server = createWorktableMcpServer({

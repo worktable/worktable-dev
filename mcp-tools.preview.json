@@ -1035,15 +1035,18 @@
           "properties": {
             "spaceId": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 128
             },
             "docPath": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 4096
             },
             "threadId": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 128
             }
           }
         },
@@ -1070,7 +1073,7 @@
           "type": "boolean"
         },
         "holdId": {
-          "description": "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since.",
+          "description": "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires.",
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -1209,7 +1212,7 @@
           "maximum": 9007199254740991
         },
         "holdId": {
-          "description": "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since.",
+          "description": "With wait: identity for this wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires.",
           "type": "string"
         },
         "notices": {

@@ -313,6 +313,7 @@ import {
   ListAnnotationsInput,
   ReadAnnotationInput,
   CreateAnnotationInputPreview,
+  PendingInput,
   PendingInputPreview,
   ReplyAnnotationInputPreview,
   UpdateAnnotationInput,
@@ -1035,7 +1036,7 @@ interface ToolDispatchContext {
    * or null where links can't reach it (stdio or an older gateway/device).
    */
   fileLinkOrigin?: string | null
-  pendingWaitHold?: { holdId: string; ignoreHolds?: boolean }
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   onThreadProgress?: (update: ThreadProgressUpdate) => void | Promise<void>
 }
 
@@ -3951,10 +3952,15 @@ async function _dispatchOperationInner(
       const full = currentRequestIdentity()
       const reader =
         full && full.principal.id === identity.principal.id ? full : identity
-      const parsed = PendingInputPreview.parse(args)
-      if (parsed.holdId !== undefined && context.surface !== "preview") {
-        throw new Error('Unrecognized key: "holdId"')
-      }
+      const parsed =
+        context.surface === "preview"
+          ? PendingInputPreview.parse(args)
+          : (() => {
+              if (args["holdId"] !== undefined) {
+                throw new Error('Unrecognized key: "holdId"')
+              }
+              return { ...PendingInput.parse(args), holdId: undefined }
+            })()
       const { wait, mode, holdId, ...input } = parsed
       if (wait) {
         const result = await waitForPending(
@@ -3980,11 +3986,16 @@ async function _dispatchOperationInner(
       const result = await readPending(reader, {
         ...input,
         mode,
+        signal: context.signal,
         ...(waitHold
-          ? { holdId: waitHold.holdId, ignoreHolds: waitHold.ignoreHolds }
+          ? {
+              holdId: waitHold.holdId,
+              holdNonce: waitHold.nonce,
+              includeReleased: waitHold.includeReleased,
+            }
           : {}),
       })
-      return waitHold && context.surface === "preview"
+      return waitHold?.holdId && context.surface === "preview"
         ? { ...result, holdId: waitHold.holdId }
         : result
     }

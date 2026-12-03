@@ -310,11 +310,13 @@ ${DOCUMENT_CONTENT_CSS}
 .comment-field label { font-size: .8125rem; font-weight: 550; }
 .comment-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
 .comment-count { color: var(--muted-foreground); font-size: .75rem; font-variant-numeric: tabular-nums; }
-.comment-form input[type="text"], .comment-form textarea { width: 100%; padding: .5rem .75rem; border: 1px solid var(--border-input); border-radius: .625rem; color: var(--foreground); background: var(--field); font: inherit; font-size: .9375rem; }
-.comment-form input[type="text"] { height: 2.5rem; }
-.comment-form textarea { min-height: 7.5rem; resize: vertical; line-height: 1.5; }
-.comment-form input[type="text"]:hover, .comment-form textarea:hover { border-color: var(--border-input-hover); }
-.comment-form input[type="text"]:focus, .comment-form textarea:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 30%, transparent); }
+.comment-form input[type="text"] { width: 100%; height: 2.5rem; padding: .5rem .75rem; border: 1px solid var(--border-input); border-radius: .625rem; color: var(--foreground); background: var(--field); font: inherit; font-size: .9375rem; }
+.comment-compose { display: flex; flex-direction: column; border: 1px solid var(--border-input); border-radius: 1rem; background: var(--field); }
+.comment-compose textarea { width: 100%; min-height: calc(2lh + 1rem); max-height: 10rem; padding: .75rem .75rem .25rem; resize: none; field-sizing: content; border: 0; border-radius: 1rem 1rem 0 0; color: var(--foreground); background: transparent; font: inherit; line-height: 1.25rem; overflow-y: auto; outline: none; }
+.comment-compose-footer { display: flex; justify-content: flex-end; padding: 0 .5rem .5rem; }
+.comment-compose > :is(.comment-status, .comment-turnstile) { margin: 0 .75rem .5rem; }
+.comment-form input[type="text"]:hover, .comment-compose:hover { border-color: var(--border-input-hover); }
+.comment-form input[type="text"]:focus, .comment-compose:focus-within { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 30%, transparent); }
 .comment-check { display: flex; align-items: center; gap: .5rem; font-size: .875rem; cursor: pointer; }
 .comment-check[hidden] { display: none; }
 .comment-check-frame { display: block; width: 100%; height: 96px; border: 0; }
@@ -324,7 +326,7 @@ ${DOCUMENT_CONTENT_CSS}
 .comment-status { margin: 0; color: var(--muted-foreground); font-size: .875rem; }
 .comment-status:empty, .comment-turnstile:empty { display: none; }
 .comment-status.comment-error { color: var(--destructive); }
-.comment-send { align-self: flex-end; height: 2.5rem; padding: 0 1.25rem; border: 1px solid transparent; border-radius: var(--radius); color: var(--contrast); background: linear-gradient(to bottom, var(--primary-top), var(--primary-bottom)); box-shadow: inset 0 1px 0 var(--primary-highlight), 0 2px 0 var(--primary-edge), 0 5px 9px -5px var(--primary-shadow); font: inherit; font-size: .9375rem; font-weight: 500; cursor: pointer; }
+.comment-send { min-height: 2.75rem; padding: 0 1.25rem; border: 1px solid transparent; border-radius: 9999px; color: var(--contrast); background: linear-gradient(to bottom, var(--primary-top), var(--primary-bottom)); box-shadow: inset 0 1px 0 var(--primary-highlight), 0 2px 0 var(--primary-edge), 0 5px 9px -5px var(--primary-shadow); font: inherit; font-size: .9375rem; font-weight: 500; cursor: pointer; }
 .comment-send:hover:not(:disabled) { filter: brightness(1.035); }
 .comment-send:disabled { opacity: .65; cursor: default; }
 .comment-send:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

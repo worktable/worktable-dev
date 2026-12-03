@@ -187,6 +187,9 @@ for (const appearance of [
           .fill("Thanks. We will check the figures.")
         await row.getByRole("button", { name: "Reply", exact: true }).click()
         await expect(
+          row.getByRole("textbox", { name: "Reply to visitor", exact: true })
+        ).toBeHidden()
+        await expect(
           row.getByText("Thanks. We will check the figures.", { exact: true })
         ).toBeVisible()
         await row

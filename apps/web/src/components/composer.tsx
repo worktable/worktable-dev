@@ -51,17 +51,18 @@ interface ComposerProps {
   error?: string
   disabled?: boolean
   placeholder: string
+  textareaId?: string
+  descriptionId?: string
+  maxLength?: number
+  submitOnEnter?: boolean
   /** Names the box for assistive tech. */
   label?: string
   /** What the send button does. */
   sendLabel?: string
   /** Sending waits, the text stays editable; e.g. while a recipient settles. */
   canSubmit?: boolean
-  /**
-   * Compact fits a popover: a comment. Inline is one line that grows, with
-   * the send button at its end and no toolbar: a reply on a comment card.
-   */
-  size?: "regular" | "compact" | "inline"
+  /** Compact fits a comment panel or popover. */
+  size?: "regular" | "compact"
   replyContext?: {
     authorName: string
     excerpt: string
@@ -77,25 +78,20 @@ interface ComposerProps {
 
 const SIZES = {
   regular: {
-    box: "min-h-28 rounded-[1.5rem]",
-    text: "min-h-14 px-4 pt-3.5 pb-2 text-[0.9375rem] leading-6 md:text-[0.9375rem]",
-    toolbar: "min-h-12 ps-1.5 pe-4 pb-3",
+    box: "rounded-[1.5rem]",
+    text: "px-4 pt-3 pb-1 text-base leading-6 md:text-[0.9375rem]",
+    toolbar: "px-3 pb-2.5",
   },
   compact: {
-    box: "min-h-24 rounded-2xl",
-    text: "min-h-12 px-3 pt-2.5 pb-1 text-sm leading-5 md:text-sm",
-    toolbar: "min-h-10 ps-1 pe-2 pb-2",
-  },
-  inline: {
-    box: "h-auto rounded-[1.25rem]",
-    text: "min-h-10 px-3.5 py-2.5 text-sm leading-5 md:text-sm",
-    toolbar: "",
+    box: "rounded-2xl",
+    text: "px-3 pt-3 pb-1 text-base leading-5 md:text-sm",
+    toolbar: "px-2 pb-2",
   },
 } as const
 
 /**
  * The one box for writing to people and agents: Thread messages, comments
- * and replies to them. Enter sends; Shift+Enter starts a new line.
+ * and replies to them. By default, Enter sends and Shift+Enter adds a line.
  */
 export function Composer({
   ref,
@@ -106,6 +102,10 @@ export function Composer({
   error,
   disabled = false,
   placeholder,
+  textareaId,
+  descriptionId,
+  maxLength = 100_000,
+  submitOnEnter = true,
   label: boxLabel = "Write a message",
   sendLabel = "Send message",
   canSubmit = true,
@@ -304,6 +304,7 @@ export function Composer({
             </div>
             <InputGroupTextarea
               ref={composerTextareaRef}
+              id={textareaId}
               value={value}
               onChange={(event) => {
                 const nextValue = event.target.value
@@ -354,6 +355,7 @@ export function Composer({
                   return
                 }
                 if (
+                  submitOnEnter &&
                   event.key === "Enter" &&
                   !event.shiftKey &&
                   !event.nativeEvent.isComposing &&
@@ -364,11 +366,13 @@ export function Composer({
                     onSubmit()
                 }
               }}
-              rows={1}
-              maxLength={100_000}
+              rows={2}
+              maxLength={maxLength}
               disabled={disabled}
               aria-invalid={Boolean(error)}
-              aria-describedby={error ? errorId : undefined}
+              aria-describedby={
+                error ? [descriptionId, errorId].filter(Boolean).join(" ") : descriptionId
+              }
               // A list of people to mention opens only where there are any.
               {...(mentionTargets.length > 0
                 ? {
@@ -385,7 +389,7 @@ export function Composer({
               placeholder={placeholder}
               className={cn(
                 sizing.text,
-                "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:text-muted-foreground"
+                "scroll-fade relative z-1 max-h-40 min-h-[calc(2lh+1rem)] w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:text-muted-foreground"
               )}
             />
             <Popover
@@ -432,24 +436,20 @@ export function Composer({
               ) : null}
             </Popover>
           </div>
-          {size === "inline" ? (
-            <InputGroupAddon align="inline-end" className="self-end py-1 pe-1">
-              {sendButton}
-            </InputGroupAddon>
-          ) : (
-            <InputGroupAddon
-              align="block-end"
-              className={cn("justify-between gap-2 pt-0", sizing.toolbar)}
-            >
+          <InputGroupAddon
+            align="block-end"
+            className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
+          >
+            {toolbarActions && (
               <div
                 ref={toolbarRef}
                 className="scroll-fade-x no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
               >
                 {toolbarActions}
               </div>
-              {sendButton}
-            </InputGroupAddon>
-          )}
+            )}
+            {sendButton}
+          </InputGroupAddon>
         </InputGroup>
         {error ? (
           <p

@@ -383,9 +383,7 @@
   textInput.id = availableId("worktable-comment-text")
   textLabel.htmlFor = textInput.id
   textInput.maxLength = MAX_LENGTH
-  textInput.rows = 5
-  textField.append(textRow, textInput)
-  form.append(textField)
+  textInput.rows = 2
 
   const visibilityNote = element(
     "p",
@@ -393,7 +391,6 @@
     "Other visitors can read your comments."
   )
   visibilityNote.hidden = config.visitorsSee !== "all"
-  form.append(visibilityNote)
   const challenge = element("div", "comment-turnstile")
   const status = element("p", "comment-status")
   status.setAttribute("role", "status")
@@ -404,7 +401,12 @@
     send.disabled = sending || (!readError.hidden && !retryOlder)
     send.textContent = sending ? "Sending…" : "Send"
   }
-  form.append(challenge, status, send)
+  const composer = element("div", "comment-compose")
+  const footer = element("div", "comment-compose-footer")
+  footer.append(send)
+  composer.append(textInput, challenge, status, footer)
+  textField.append(textRow, visibilityNote, composer)
+  form.append(textField)
 
   const readError = element("div", "comment-read-error")
   readError.hidden = true

@@ -637,7 +637,7 @@ function CommentThread({
             placeholder={replyPlaceholder(annotation, selfId)}
             label="Reply"
             sendLabel="Send reply"
-            size="inline"
+            size="compact"
             placement="inline"
           />
         </div>

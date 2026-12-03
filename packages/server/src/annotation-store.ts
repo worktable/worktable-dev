@@ -20,7 +20,7 @@ import type {
 import { AnnotationFileSchema, WidgetIdSchema, annotationTextRemoved, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
 import { getSpacesBaseDir, readDoc } from "./store.ts";
 import { readWidget, readWidgetHtml } from "./widget-store.ts";
-import { noteCommentMade } from "./comment-carry.ts";
+import { noteCommentMade } from "./comment-carry-queue.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
 import { hasScope } from "./token-store.ts";
 import { locateMarkdownPassage, markdownPassageLines, markdownReadingText } from "./markdown-passage.ts";

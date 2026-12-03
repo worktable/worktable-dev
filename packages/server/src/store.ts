@@ -86,7 +86,6 @@ import {
   invalidateHostedDocumentSharesForSpace,
 } from "./share-lifecycle.ts";
 import { logDocument, logError } from "./debug-log.ts";
-import { carryComments } from "./comment-carry.ts";
 import { noteDeletedItems } from "./deleted-item-events.ts";
 import { noteStorageChange } from "./storage-usage.ts";
 import { withAdmittedRoom, withStorageRoom, type StorageAdmission } from "./storage-limit.ts";
@@ -2303,6 +2302,8 @@ async function carryCommentsThrough(
   else if (previous && previous.versionId !== provenance.versionId)
     was = (await getDocVersion(spaceId, docPath, previous.versionId).catch(() => null))?.after.content ?? null;
   if (was === null || was === undefined) return;
+  // Loaded when needed: the carry reads comments, which read Docs here.
+  const { carryComments } = await import("./comment-carry.ts");
   carryComments(spaceId, docPath, was, after.data);
 }
 

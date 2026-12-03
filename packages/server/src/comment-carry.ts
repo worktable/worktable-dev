@@ -27,6 +27,9 @@ import {
 import { markdownReadingText } from "./markdown-passage.ts"
 import { runWithoutTeamIdentity } from "./team-policy.ts"
 import { wsManager } from "./ws.ts"
+import { carryKey, madeSince, waiting } from "./comment-carry-queue.ts"
+
+export { noteCommentMade } from "./comment-carry-queue.ts"
 import { logDocument, logError } from "./debug-log.ts"
 
 type PassageTarget = Extract<
@@ -338,12 +341,6 @@ export function carriedTargets(
 
 const queues = new Map<string, Promise<void>>()
 
-/** Changes of a Doc waiting their turn: later ones join the first. */
-const waiting = new Map<string, { after: unknown }>()
-
-/** Comments made on a Doc since each of its changes not yet carried. */
-const madeSince = new Map<string, Set<Set<string>>>()
-
 /** Whole-Doc searches for reworded passages in one change. */
 const MAX_REWORDED_SEARCHES = 32
 
@@ -366,7 +363,7 @@ export function carryComments(
   before: unknown,
   after: unknown
 ): void {
-  const key = `${spaceId}\u0000${docPath}`
+  const key = carryKey(spaceId, docPath)
   const pending = waiting.get(key)
   if (pending) {
     pending.after = after
@@ -401,20 +398,6 @@ export function carryComments(
   void next.finally(() => {
     if (queues.get(spaceId) === next) queues.delete(spaceId)
   })
-}
-
-/**
- * A comment was made on a Doc: changes after it carry on from the text it
- * was made on, so a change still waiting takes no later ones into it.
- */
-export function noteCommentMade(
-  spaceId: string,
-  docPath: string,
-  annotationId: string
-): void {
-  const key = `${spaceId}\u0000${docPath}`
-  waiting.delete(key)
-  for (const made of madeSince.get(key) ?? []) made.add(annotationId)
 }
 
 /** Settles once every edit so far has carried its comments; for tests and shutdown. */

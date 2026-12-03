@@ -35,7 +35,7 @@ import {
   useResolvedDocumentHandle,
 } from "./document-query.ts"
 import { withDocPathLock } from "./doc-path-lock.ts"
-import { noteCommentMade } from "./comment-carry.ts"
+import { noteCommentMade } from "./comment-carry-queue.ts"
 import { FingerprintCache, fingerprintOf } from "./file-fingerprint.ts"
 import { readModelEnabled } from "./workspace-read-model.ts"
 import { getWorkspaceRoot } from "./workspace.ts"

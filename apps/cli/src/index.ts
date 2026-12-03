@@ -4191,8 +4191,9 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
         }
       }
       if (selectedClients.length > 0) {
+        const keys = new Map<ConnectorInstallableMcpClientId, string>()
         const results = agentsGetOwnKeys(config)
-          ? await setupManagedClients(selectedClients, true)
+          ? await setupManagedClients(selectedClients, true, keys)
           : setupClients(selectedClients, true)
         const configured = results.filter(
           (status) => status.state === "configured"
@@ -4210,6 +4211,7 @@ async function commandSetup(opts: SetupOptions): Promise<void> {
         await offerRulesHere(
           config,
           results,
+          keys,
           opts.rules ?? (interactive ? undefined : false),
           interactive ? askWithPrompts : undefined
         )
@@ -4566,12 +4568,13 @@ async function askWithPrompts(message: string): Promise<boolean | null> {
 /**
  * Offer Worktable's line to the agents setup connected on this computer, then
  * tell this Worktable, which finishes that step of Getting Started. A running
- * Worktable hears it over loopback; one that isn't running reads it from its
- * store when it starts.
+ * Worktable hears it from the agent's new key, which works on a reachable one
+ * too; one that isn't running reads it from its store when it starts.
  */
 async function offerRulesHere(
   config: WorktableConfig,
   results: McpClientStatus[],
+  keys: Map<ConnectorInstallableMcpClientId, string>,
   choice: boolean | undefined,
   ask?: AgentRulesOffer["ask"]
 ): Promise<void> {
@@ -4589,7 +4592,7 @@ async function offerRulesHere(
   if (withRules.length === 0 || teamsEnabled()) return
   const { host, port } = config.service
   if (await healthCheck(host, port)) {
-    await noteAgentRulesAdded(clientOriginFor(host, port))
+    await noteAgentRulesAdded(clientOriginFor(host, port), keys.get(withRules[0]!))
   } else {
     await noteAgentRulesForSetup(OWNER_SETUP_KEY)
   }
@@ -4615,13 +4618,14 @@ async function mcpSetup(
   const config = ensureConfig()
   applyRuntimeConfig(config)
   let results: McpClientStatus[]
+  const keys = new Map<ConnectorInstallableMcpClientId, string>()
   if (!agentsGetOwnKeys(config)) {
     results = setupClients(clients, false)
   } else if (isLoopbackHost(config.service.host)) {
     // Only this machine reaches a local Worktable, so there is nothing more to say.
-    results = await setupManagedClients(clients, false)
+    results = await setupManagedClients(clients, false, keys)
   } else {
-    results = await setupManagedClients(clients, false)
+    results = await setupManagedClients(clients, false, keys)
     const one = results.length === 1
     // Every connected agent gets a new token, since any of them may still hold
     // the old shared one; say so when that is more than the command named.
@@ -4640,6 +4644,7 @@ async function mcpSetup(
   await offerRulesHere(
     config,
     results.filter((status) => clients.includes(status.id)),
+    keys,
     opts.rules
   )
 }

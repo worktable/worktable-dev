@@ -689,7 +689,9 @@ async function abortManagedClientTransaction(
  */
 export async function setupManagedClients(
   requested: ConnectorInstallableMcpClientId[],
-  quiet = false
+  quiet = false,
+  /** Filled with each client's key, for setup to speak to the Worktable as that agent. */
+  keys?: Map<ConnectorInstallableMcpClientId, string>
 ): Promise<McpClientStatus[]> {
   const config = readConfig()
   applyRuntimeConfig(config)
@@ -698,12 +700,13 @@ export async function setupManagedClients(
   if (clientIds.length === 0) {
     return []
   }
-  await giveClientsOwnKeys(
+  const given = await giveClientsOwnKeys(
     config,
     clientIds,
     clientIds.map((clientId) => ownEntry(config, clientId)),
     [MANAGED_AGENT_LABEL]
   )
+  for (const [clientId, key] of given) keys?.set(clientId, key)
   const committed = readConfig()
   const results = clientIds.map((clientId) => adapters[clientId].status(committed))
   if (!quiet) printMcpStatuses(results)
@@ -931,7 +934,7 @@ async function giveClientsOwnKeys(
   requestedEntries: string[],
   retireAgentLabels: string[],
   options: { keepKeys?: boolean } = {}
-): Promise<void> {
+): Promise<Map<ConnectorInstallableMcpClientId, string>> {
   const routing = await planRouting(config, clientIds)
   const foldOf = (clientId: ConnectorInstallableMcpClientId) =>
     isRouted(clientId) ? routing?.folds.get(clientId) : undefined
@@ -1101,6 +1104,7 @@ async function giveClientsOwnKeys(
       console.log(`${PROGRAM_LABELS[plan.program]}: left ${entry} as it is: ${reason}.`)
     }
   }
+  return new Map(clientIds.map((clientId) => [clientId, keyOf(clientId)]))
 }
 
 export async function repairClients(): Promise<McpClientStatus[]> {

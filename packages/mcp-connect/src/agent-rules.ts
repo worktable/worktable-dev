@@ -129,13 +129,19 @@ interface Block {
 
 type Found = { block: Block } | { block: null; broken: boolean };
 
+function count(text: string, marker: string): number {
+  return text.split(marker).length - 1;
+}
+
 function findBlock(text: string): Found {
+  const starts = count(text, AGENT_RULES_START);
+  const ends = count(text, AGENT_RULES_END);
+  if (starts === 0 && ends === 0) return { block: null, broken: false };
   const start = text.indexOf(AGENT_RULES_START);
   const end = text.indexOf(AGENT_RULES_END);
-  if (start === -1 && end === -1) return { block: null, broken: false };
-  // A marker on its own, or the end before the start, is something the
-  // person changed: leave the file as it is.
-  if (start === -1 || end === -1 || end < start) return { block: null, broken: true };
+  // Exactly one start, then one end. Anything else is something the person
+  // changed, and the range is no longer surely Worktable's: leave it.
+  if (starts !== 1 || ends !== 1 || end < start) return { block: null, broken: true };
   return { block: { start, end: end + AGENT_RULES_END.length } };
 }
 

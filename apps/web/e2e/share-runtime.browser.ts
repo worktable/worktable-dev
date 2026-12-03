@@ -204,12 +204,14 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
     `<img alt="${alt}" ${attributes} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size * 1.5}' height='${size}'%3E%3Crect width='100%25' height='100%25' fill='%23369'/%3E%3C/svg%3E">`
   const html = `<!doctype html><html><head>${buildWidgetShareRuntimeScript()}<script>
     window.keys = 0;
-    window.addEventListener('keydown', () => { window.keys++ });
+    for (const type of ['keydown', 'keyup']) window.addEventListener(type, () => { window.keys++ });
+    // The page keeps this picture's click, from a listener that runs last.
+    window.addEventListener('click', event => { if (event.target.id === 'kept') event.preventDefault() });
     window.addEventListener('DOMContentLoaded', () => {
       document.querySelector('#card').addEventListener('click', () => { document.querySelector('#status').textContent = 'Card opened' });
     });
   </script></head><body>${image("Harbor", 120)}${image("Badge", 16)}${image("Hills", 120)}
-  <a href="#linked">${image("Linked", 120)}</a>${image("Card", 120, 'id="card" style="cursor:pointer"')}<p id="status"></p></body></html>`
+  ${image("Map", 1200)}<a href="#linked">${image("Linked", 120)}</a>${image("Card", 120, 'id="card" style="cursor:pointer"')}${image("Kept", 120, 'id="kept"')}<p id="status"></p></body></html>`
   await page.route("https://html.example.test/gallery", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -238,11 +240,11 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
   const harbor = frame.getByRole("dialog", { name: "Harbor" })
   await expect(harbor).toBeVisible()
   // The badge, the link and the page's own button are left out.
-  await expect(harbor.getByText("1 of 2")).toBeVisible()
+  await expect(harbor.getByText("1 of 4")).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("share-image-viewer.png") })
   await harbor.getByRole("button", { name: "Next image" }).click()
   const hills = frame.getByRole("dialog", { name: "Hills" })
-  await expect(hills.getByText("2 of 2")).toBeVisible()
+  await expect(hills.getByText("2 of 4")).toBeVisible()
   // Keys go to the viewer, not the page underneath.
   const before = await keys()
   await page.keyboard.press("ArrowLeft")
@@ -255,6 +257,14 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
   }
   await page.keyboard.press("Shift+Tab")
   await expect(viewer.getByRole("button", { name: "Close" })).toBeFocused()
+  // A picture larger than the page zooms from the keyboard too.
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowRight")
+  const map = frame.getByRole("dialog", { name: "Map" })
+  await expect(map.getByText("3 of 4")).toBeVisible()
+  await map.getByRole("button", { name: "Zoom in" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(map.getByRole("button", { name: "Zoom out" })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(frame.getByRole("dialog")).toHaveCount(0)
   expect(await keys()).toBe(before)
@@ -263,5 +273,6 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
   await frame.getByRole("img", { name: "Card" }).click()
   await expect(frame.locator("#status")).toHaveText("Card opened")
   await frame.getByRole("img", { name: "Linked" }).click()
+  await frame.getByRole("img", { name: "Kept" }).click()
   await expect(frame.getByRole("dialog")).toHaveCount(0)
 })

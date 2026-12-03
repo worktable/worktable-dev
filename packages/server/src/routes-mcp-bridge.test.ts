@@ -556,9 +556,7 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     // A wait from before lost state names a revision the list never gave:
     // it reads from the start, every open item in scope, never silence.
     await comment("Arrived after the list forgot.")
-    const forgotten = Buffer.from(
-      JSON.stringify({ v: 1, at: new Date().toISOString(), since: 999 })
-    ).toString("base64url")
+    const forgotten = (await wait({ since: 999 })).reply.result?.taskId as string
     const recovered = (await poll(forgotten)).reply.result as {
       status: string
       result: { structuredContent: Read }
@@ -781,6 +779,96 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ])
     expect(prevDoneB.result?.structuredContent.holdId).toBeString()
     expect(prevDoneB.result?.structuredContent.holdId).not.toBe(holdIdA)
+    await drainActivity()
+  })
+
+  it("refuses oversized, unsigned, and altered task ids without writing holds", async () => {
+    process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (args: Record<string, unknown>) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, ...args } },
+        { token, capabilities: tasks }
+      )
+    const poll = (taskId: string) =>
+      modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
+
+    // Oversized holdId on preview wait input is refused before touching the pending list.
+    const oversizedInput = await wait({ since: 0, holdId: "a".repeat(200) })
+    expect(oversizedInput.reply.result?.isError).toBe(true)
+
+    const genuine = (await wait({ since: 0 })).reply.result as { taskId: string }
+    expect(genuine.taskId).toContain(".")
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Must not be held by forged task ids.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+
+    // 1. Oversized forged task id (multi-KB holder id) is refused before decoding.
+    const oversizedTask = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        at: new Date().toISOString(),
+        since: 0,
+        id: "x".repeat(20_000),
+      })
+    ).toString("base64url")
+    expect((await poll(`${oversizedTask}.fakesig`)).reply.error).toBeDefined()
+
+    // 2. Unsigned task id is refused.
+    const unsignedTask = Buffer.from(
+      JSON.stringify({
+        v: 1,
+        at: new Date().toISOString(),
+        since: 0,
+        id: "forged-holder",
+      })
+    ).toString("base64url")
+    expect((await poll(unsignedTask)).reply.error).toMatchObject({
+      code: -32602,
+    })
+
+    // 3. Altered server-issued task id (modified payload or signature) is refused.
+    const [payloadB64, sigB64] = genuine.taskId.split(".")
+    const decoded = JSON.parse(Buffer.from(payloadB64!, "base64url").toString("utf8")) as Record<string, unknown>
+    const alteredPayload = Buffer.from(
+      JSON.stringify({ ...decoded, id: "tampered-holder" })
+    ).toString("base64url")
+    expect((await poll(`${alteredPayload}.${sigB64}`)).reply.error).toMatchObject({
+      code: -32602,
+    })
+    const flippedSig = `${sigB64!.slice(0, -1)}${sigB64!.endsWith("A") ? "B" : "A"}`
+    expect((await poll(`${payloadB64}.${flippedSig}`)).reply.error).toMatchObject({
+      code: -32602,
+    })
+
+    // None of the forged polls held or delivered the item: the genuine task still receives it.
+    const undeliveredCount = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { undelivered: true } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { count: number }
+    expect(undeliveredCount.count).toBe(1)
+
+    const completed = (await poll(genuine.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(completed.status).toBe("completed")
+    expect(completed.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Must not be held by forged task ids.",
+    ])
     await drainActivity()
   })
 

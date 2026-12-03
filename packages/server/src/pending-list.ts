@@ -930,6 +930,8 @@ export function isPendingSkippedForHold(
   return Boolean(hold && hold.heldBy !== holdId)
 }
 
+const VALID_HOLD_ID = /^[A-Za-z0-9_-]{1,128}$/
+
 /**
  * Synchronously claim holds on open items not already held by another wait.
  * Returns the item IDs this wait now holds (including ones it already held).
@@ -941,7 +943,7 @@ export function acquirePendingHolds(
 ): Set<string> {
   const current = state
   const acquired = new Set<string>()
-  if (!current) return acquired
+  if (!current || !VALID_HOLD_ID.test(holdId)) return acquired
   const nowMs = Date.now()
   const durationMs = options.durationMs ?? DEFAULT_EXECUTION_DEADLINE_MS
   let changed = false

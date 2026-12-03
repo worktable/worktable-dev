@@ -1,3 +1,6 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { chmod, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import {
   CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
@@ -13,7 +16,8 @@ import type {
   JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { PendingInput, PendingInputPreview } from "./schemas.ts"
+import { ensureAppDir } from "../app-storage.ts"
+import { PendingHoldIdSchema, PendingInput, PendingInputPreview } from "./schemas.ts"
 import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
@@ -226,27 +230,116 @@ async function eventsCall<T>(
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 /** How often a waiting client should ask; also how long items batch. */
 const WAIT_POLL_MS = 5_000
+const WAIT_TASK_SIG_PREFIX = "wt.wait-task.v1."
+const MAX_TASK_ID_LEN = 8_192
+const MAX_TASK_JSON_BYTES = 6_144
 
-const TaskParams = z.object({ taskId: z.string().min(1) })
+const TaskParams = z.object({ taskId: z.string().min(1).max(MAX_TASK_ID_LEN) })
 
-const WaitTask = z.object({
+const WaitTask = z.strictObject({
   v: z.literal(1),
-  at: z.string(),
+  at: z.string().min(1).max(64),
   since: z.number().int().nonnegative(),
-  /** Unique nonce for this task wait, so concurrent waits get distinct holds. */
-  id: z.string().min(1).optional(),
+  /** Server-issued nonce for this task wait, so concurrent waits get distinct holds. */
+  id: PendingHoldIdSchema,
   /** Optional caller-supplied holdId (preview) carried across consecutive waits. */
-  holdId: z.string().min(1).optional(),
+  holdId: PendingHoldIdSchema.optional(),
   scope: z
-    .object({
-      spaceId: z.string().optional(),
-      docPath: z.string().optional(),
-      threadId: z.string().optional(),
+    .strictObject({
+      spaceId: z.string().min(1).max(128).optional(),
+      docPath: z.string().min(1).max(4096).optional(),
+      threadId: z.string().min(1).max(128).optional(),
     })
     .optional(),
 })
 type WaitTask = z.infer<typeof WaitTask>
 type WaitArgs = Omit<WaitTask, "v" | "at" | "since" | "id"> & { since?: number }
+
+let cachedTaskSecret: { dir: string; key: Buffer } | null = null
+
+/**
+ * App-dir HMAC key authenticating issued wait task IDs across restarts so a
+ * client cannot forge or alter a task's holder id, revision, or scope.
+ */
+async function waitTaskSecret(): Promise<Buffer> {
+  const dir = ensureAppDir()
+  if (cachedTaskSecret?.dir === dir) return cachedTaskSecret.key
+  const file = join(dir, "mcp-task-secret")
+  const loadExisting = async (): Promise<Buffer | null> => {
+    try {
+      const raw = (await readFile(file, "utf8")).trim()
+      const key = Buffer.from(raw, "base64url")
+      return key.length >= 32 ? key : null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
+  }
+  const existing = await loadExisting()
+  if (existing) {
+    cachedTaskSecret = { dir, key: existing }
+    return existing
+  }
+  const key = randomBytes(32)
+  try {
+    await writeFile(file, `${key.toString("base64url")}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    })
+    await chmod(file, 0o600)
+    cachedTaskSecret = { dir, key }
+    return key
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      const winner = await loadExisting()
+      if (winner) {
+        cachedTaskSecret = { dir, key: winner }
+        return winner
+      }
+    }
+    throw error
+  }
+}
+
+function signWaitTaskPayload(secret: Buffer, payloadB64: string): string {
+  return createHmac("sha256", secret)
+    .update(`${WAIT_TASK_SIG_PREFIX}${payloadB64}`)
+    .digest("base64url")
+}
+
+async function encodeWaitTask(task: WaitTask): Promise<string> {
+  const payloadB64 = Buffer.from(JSON.stringify(task), "utf8").toString(
+    "base64url"
+  )
+  const sig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  return `${payloadB64}.${sig}`
+}
+
+async function parseWaitTask(taskId: string): Promise<WaitTask | null> {
+  if (taskId.length === 0 || taskId.length > MAX_TASK_ID_LEN) return null
+  const dot = taskId.indexOf(".")
+  if (dot <= 0 || dot !== taskId.lastIndexOf(".")) return null
+  const payloadB64 = taskId.slice(0, dot)
+  const presentedSig = taskId.slice(dot + 1)
+  if (!payloadB64 || !presentedSig) return null
+  const expectedSig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  const presented = Buffer.from(presentedSig, "utf8")
+  const expected = Buffer.from(expectedSig, "utf8")
+  if (
+    presented.length !== expected.length ||
+    !timingSafeEqual(presented, expected)
+  ) {
+    return null
+  }
+  const decoded = Buffer.from(payloadB64, "base64url")
+  if (decoded.length === 0 || decoded.length > MAX_TASK_JSON_BYTES) return null
+  try {
+    const parsed = WaitTask.safeParse(JSON.parse(decoded.toString("utf8")))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
 
 /** Whether this request's client declared the tasks extension. */
 function runsTasks(ctx: ServerContext): boolean {
@@ -391,7 +484,7 @@ async function startPendingWait(
     ...(suppliedHoldId ? { holdId: suppliedHoldId } : {}),
     ...(scope ? { scope } : {}),
   }
-  const taskId = Buffer.from(JSON.stringify(task)).toString("base64url")
+  const taskId = await encodeWaitTask(task)
   return {
     resultType: "task",
     status: "working",
@@ -449,16 +542,12 @@ async function pendingWaitTask(
   taskId: string,
   ctx: ServerContext
 ) {
-  let task: WaitTask
-  try {
-    task = WaitTask.parse(
-      JSON.parse(Buffer.from(taskId, "base64url").toString("utf8"))
-    )
-  } catch {
+  const task = await parseWaitTask(taskId)
+  if (!task) {
     throw new ProtocolError(-32602, "Unknown task")
   }
   const now = new Date().toISOString()
-  const holderId = task.holdId ?? task.id ?? taskId
+  const holderId = task.holdId ?? task.id
   // Nothing new in scope since the wait started: answer without building a
   // read. Items elsewhere move the revision, so they are filtered here too,
   // or every later poll would run a full read.
@@ -503,18 +592,12 @@ async function cancelPendingWaitTask(
   exchange: ModernMcpExchange,
   taskId: string
 ): Promise<Record<string, never>> {
-  let task: WaitTask | null = null
-  try {
-    task = WaitTask.parse(
-      JSON.parse(Buffer.from(taskId, "base64url").toString("utf8"))
-    )
-  } catch {
-    return {}
-  }
+  const task = await parseWaitTask(taskId)
+  if (!task) return {}
   const identity = callerIdentity(exchange)
   if (identity) {
     const { participant } = await resolveParticipant(identity)
-    releasePendingHolds(participant.id, task.holdId ?? task.id ?? taskId)
+    releasePendingHolds(participant.id, task.holdId ?? task.id)
   }
   return {}
 }

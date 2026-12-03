@@ -912,15 +912,16 @@ export const PendingInput = z.object({
     ),
 })
 
+export const PendingHoldIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/)
+
 export const PendingInputPreview = PendingInput.extend({
-  holdId: z
-    .string()
-    .min(1)
-    .max(128)
-    .optional()
-    .describe(
-      "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since."
-    ),
+  holdId: PendingHoldIdSchema.optional().describe(
+    "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held while you answer them and are released when you advance since."
+  ),
 })
 
 export const DiscoverInput = z.strictObject({

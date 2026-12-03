@@ -10,6 +10,7 @@ import type { TokenIdentity } from "./token-store.ts"
 import {
   acceptDelivery,
   assignResponseRequest,
+  claimNextDelivery,
   claimNextThreadDelivery,
   listThreadParticipants,
   listThreadParticipantsForDisplay,
@@ -700,6 +701,48 @@ describe("Grok Bot", () => {
       (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
         ?.state
     ).toBe("replied")
+  })
+
+  it("hands Grok a reply only when it could be handed a message", async () => {
+    const preview = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const connection = await verified()
+      // Grok answered a task; the owner answers Grok.
+      const task = await assign("Check the launch page")
+      const claim = (await claimNextThreadDelivery(grok, 0, 2))!
+      await acceptDelivery(grok, claim.messageId, claim.leaseId)
+      const done = await postThreadMessage(grok, {
+        location: claim.location,
+        threadId: claim.threadId,
+        authorIdentityId: claim.identityId,
+        inReplyTo: claim.messageId,
+        responseTo: claim.messageId,
+        responseIdentityId: null,
+        deliveryLeaseId: claim.leaseId,
+        body: "Checked.",
+        idempotencyKey: "grok-done",
+      })
+      await postThreadMessage(owner, {
+        location: claim.location,
+        threadId: task.threadId,
+        body: "Thanks.",
+        idempotencyKey: "owner-thanks",
+        expectsReply: false,
+        inReplyTo: done.messageId,
+      })
+      // Paused: nothing, not even a reply.
+      await updateGrokBot(connection, { enabled: false })
+      expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toBeNull()
+      await updateGrokBot((await readGrokBots())[0]!, { enabled: true })
+      expect(await claimNextDelivery(grok, 0, 2, { replies: true })).toMatchObject({
+        kind: "reply",
+        answers: done.messageId,
+      })
+    } finally {
+      if (preview === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = preview
+    }
   })
 
   it("commits a reply atomically against expiry and retry", async () => {

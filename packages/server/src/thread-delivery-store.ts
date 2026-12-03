@@ -1162,6 +1162,31 @@ export async function nextThreadDeliveryEligibleAt(
   return next
 }
 
+/**
+ * Whether a Grok Bot's policy keeps it from being handed anything now: its
+ * connection is paused, has an error, belongs to another principal, or a run
+ * is still active or unconfirmed. Replies follow the same rule as messages.
+ */
+export async function managedRunnerHeld(
+  participantId: string,
+  authenticatedPrincipalId?: string
+): Promise<boolean> {
+  const policy = await grokBotPolicy(participantId)
+  if (!policy) return false
+  if (
+    (authenticatedPrincipalId && authenticatedPrincipalId !== policy.principalId) ||
+    !policy.enabled ||
+    policy.error
+  )
+    return true
+  const { deliveries } = await loadFile()
+  return deliveries.some(
+    (record) =>
+      record.participantId === participantId &&
+      (active(record) || record.error?.code === "REMOTE_EXECUTION_UNCONFIRMED")
+  )
+}
+
 export async function claimThreadDelivery(
   participantId: string,
   options: {

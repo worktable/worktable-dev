@@ -48,6 +48,16 @@ const holdsByLease = new Map<string, Hold>()
  */
 const takers = new Set<string>()
 
+/** When the soonest hold on this agent's replies runs out, if any is held. */
+export function nextReplyHoldExpiry(participantId: string): number | undefined {
+  let soonest: number | undefined
+  for (const hold of holdsByItem.values()) {
+    if (hold.participantId !== participantId) continue
+    if (soonest === undefined || hold.expiresAt < soonest) soonest = hold.expiresAt
+  }
+  return soonest
+}
+
 export function takesReplies(participantId: string): boolean {
   return takers.has(participantId)
 }

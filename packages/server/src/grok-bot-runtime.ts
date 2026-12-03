@@ -1,4 +1,8 @@
-import { takesReplies, waitingReplies } from "./reply-deliveries.ts"
+import {
+  nextReplyHoldExpiry,
+  takesReplies,
+  waitingReplies,
+} from "./reply-deliveries.ts"
 import {
   expireGrokBotDeliveries,
   grokBotDeliveries,
@@ -140,6 +144,12 @@ export function startGrokBotRuntime(
                   : agentWorktableThreadAccess(agent!) === "edit")
           )
         : 0
+      // A claimed reply that is never handled goes out again when its hold
+      // runs out: look again then.
+      const held = takesReplies(connection.participantId)
+        ? nextReplyHoldExpiry(connection.participantId)
+        : undefined
+      if (held !== undefined && held > Date.now()) schedule(held + 1)
       if (!queued.length && !replies) {
         if (connection.wake)
           await updateGrokBot(connection, { wake: undefined })

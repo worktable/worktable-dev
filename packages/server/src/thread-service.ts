@@ -60,6 +60,7 @@ import {
   reconcileThreadDeliveries,
   requireThreadDeliveryLease,
   takesComments,
+  managedRunnerHeld,
   requiresManagedDeliveryLease,
   ThreadDeliveryError,
   type ReconcileThreadDeliveryInput,
@@ -2133,8 +2134,12 @@ export async function claimNextDelivery(
       }
       return { ...claim, thread, message, connectedBy }
     }
-    // Replies come after anything that asks, to runtimes that ask for them.
-    if (options.replies) {
+    // Replies come after anything that asks, to runtimes that ask for them,
+    // under the same Grok Bot policy as messages.
+    if (
+      options.replies &&
+      !(await managedRunnerHeld(participant.id, identity.principal.id))
+    ) {
       const reply = await claimReply(participant.id, (entry) => {
         const source = entry.source
         if (source.kind === "threadReply") {

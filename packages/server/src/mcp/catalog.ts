@@ -1415,6 +1415,12 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       ),
     }),
   }),
+  // Replies: a reply to the agent's message waits for it too.
+  worktable_pending: (tool) => ({
+    ...tool,
+    description:
+      "Check comments sent to you, thread messages assigned to you, and replies to your messages and comments. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo; acknowledge a reply with a reaction. Mention unrelated work to your user rather than switching tasks.",
+  }),
   // Reactions: an agent acknowledges a message or a comment without
   // replying, which wakes nobody, and reads the reactions on each message.
   worktable_threads_update: (tool) => ({

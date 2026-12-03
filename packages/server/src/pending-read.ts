@@ -14,6 +14,7 @@ import {
   pendingFor,
   pendingMarks,
   pendingRevision,
+  settlePendingReplies,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
@@ -145,6 +146,8 @@ export async function markOpened(
   try {
     const { participant } = await resolveParticipant(reader)
     const mine = await pendingFor(participant.id)
+    // A reply only asked to be seen: reading it ends it. A request waits on.
+    settlePendingReplies(repliesOpened(mine, opened))
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {
@@ -162,5 +165,44 @@ export async function markOpened(
     announceSeen(markPendingRead(itemIds))
   } catch {
     // Marks are telemetry for people; the read itself already succeeded.
+  }
+}
+
+/** The replies among these items that an opened comment or page shows. */
+export function repliesOpened(
+  entries: readonly PendingEntry[],
+  opened:
+    | { kind: "comment"; annotationId: string }
+    | { kind: "thread"; threadId: string; messageIds: readonly string[] }
+): string[] {
+  return entries.flatMap((entry) => {
+    const source = entry.source
+    if (opened.kind === "comment") {
+      return source.kind === "commentReply" &&
+        source.annotationId === opened.annotationId
+        ? [entry.itemId]
+        : []
+    }
+    return source.kind === "threadReply" &&
+      source.threadId === opened.threadId &&
+      opened.messageIds.includes(source.messageId)
+      ? [entry.itemId]
+      : []
+  })
+}
+
+/**
+ * A person read a thread page or a comment in the app: the replies it showed
+ * them are seen. Never throws.
+ */
+export async function settleRepliesSeen(
+  reader: Reader,
+  opened: Parameters<typeof repliesOpened>[1]
+): Promise<void> {
+  try {
+    const { participant } = await resolveParticipant(reader)
+    settlePendingReplies(repliesOpened(await pendingFor(participant.id), opened))
+  } catch {
+    // Seeing a reply must never fail the read that showed it.
   }
 }

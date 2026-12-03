@@ -191,9 +191,13 @@ const PortableThreadLocationSchema = z
     ThreadLocationSchema.options[1].loose(),
   ])
   .meta({ id: "ThreadLocation" })
-// Reactions are returned on the preview surface only, so the listed output
-// leaves them out; these schemas are loose, so a preview result still fits.
-const ListedThreadMessageSchema = ThreadMessageV3Schema.omit({ reactions: true })
+// Reactions, and whom a reply answers, are returned on the preview surface
+// only, so the listed output leaves them out; these schemas are loose, so a
+// preview result still fits.
+const ListedThreadMessageSchema = ThreadMessageV3Schema.omit({
+  reactions: true,
+  answers: true,
+})
 const PortableThreadMessageSchema = ListedThreadMessageSchema.loose().meta({
   id: "ThreadMessage",
 })
@@ -755,7 +759,7 @@ const PublicAnnotationSchema = AnnotationSchema.omit({ reactions: true }).extend
   target: PublicAnnotationTargetSchema,
   author: AnnotationAuthorSchema.loose(),
   thread: z.array(
-    AnnotationMessageSchema.omit({ reactions: true }).extend({
+    AnnotationMessageSchema.omit({ reactions: true, answers: true, by: true }).extend({
       author: AnnotationAuthorSchema.loose(),
     }).loose()
   ),
@@ -922,6 +926,17 @@ const PendingOutputSchema = z.looseObject({
   count: z.number().int().nonnegative(),
   items: z.array(PendingNoticeSchema).optional(),
   more: z.number().int().positive().optional(),
+})
+
+/** Pending on the preview surface: replies to your messages wait there too. */
+const PendingWithRepliesOutputSchema = PendingOutputSchema.extend({
+  items: z
+    .array(
+      PendingNoticeSchema.extend({
+        kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply"]),
+      })
+    )
+    .optional(),
 })
 
 /** A file read whose bytes come by its download link. */
@@ -1957,6 +1972,8 @@ const ThreadSearchOutputSchema = z.looseObject({
 })
 
 const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.ZodObject[]>> = {
+  // Replies to the agent's messages, on the preview surface.
+  "workspace.pending": [PendingWithRepliesOutputSchema],
   // A Space at a size any agent's app accepts, on the preview surface.
   "workspace.state": [SpaceOrientationSchema],
   // Ranked search with threads, on the preview surface.

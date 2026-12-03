@@ -86,7 +86,7 @@ function inSpace(entry: PendingEntry, target: NoticeTarget): boolean {
   const source = entry.source
   if (target.threadId && entry.scope.threadId === target.threadId) return true
   if (!target.spaceId) return false
-  return source.kind === "comment"
+  return source.kind === "comment" || source.kind === "commentReply"
     ? source.spaceId === target.spaceId
     : source.location.kind === "space" &&
         source.location.spaceId === target.spaceId
@@ -106,7 +106,7 @@ function resolvedPath(result: unknown): { docPath?: string } {
 /** Whether an item could be about this call, before looking anything up. */
 function maybeOnTopic(entry: PendingEntry, target: NoticeTarget): boolean {
   const source = entry.source
-  return source.kind === "comment"
+  return source.kind === "comment" || source.kind === "commentReply"
     ? Boolean(target.docPath) && source.path === target.docPath
     : Boolean(target.threadId) && source.threadId === target.threadId
 }
@@ -138,13 +138,24 @@ export async function ambientNotices(
     // So is the thread message the call answers. The pending list catches up
     // with the reply after it, so it can still list the message right now.
     const answered = text(args.responseTo)
+    // A reply the call answers, by naming it, is the thing itself too.
+    const repliedTo = text(args.inReplyTo) ?? text(args.replyTo)
     // Only items that could print need looking up: unopened, and new or
     // about this call. Items shown before elsewhere are only counted.
     const now = Date.now()
     let older = 0
     const candidates = entries.filter((entry) => {
       if (!inSpace(entry, target)) return false
-      if (entry.source.kind === "comment" && entry.source.annotationId === opened) {
+      if (
+        (entry.source.kind === "comment" || entry.source.kind === "commentReply") &&
+        (entry.source.annotationId === opened || entry.source.annotationId === repliedTo)
+      ) {
+        return false
+      }
+      if (
+        entry.source.kind === "threadReply" &&
+        (entry.source.messageId === repliedTo || entry.source.messageId === answered)
+      ) {
         return false
       }
       if (

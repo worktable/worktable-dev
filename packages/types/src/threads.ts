@@ -148,6 +148,18 @@ export const ThreadMessageV3Schema = z
     createdAt: z.string(),
     /** Emoji people and agents put on it. Each is by a thread member. */
     reactions: z.array(ReactionSchema).optional(),
+    /**
+     * The earlier message this one answers, and its author, who is told of
+     * the reply. Set when the message was written; absent when it asks that
+     * author already, or answers nobody else.
+     */
+    answers: z
+      .object({
+        messageId: ThreadMessageIdSchema,
+        identityId: ConversationIdentityIdSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict()
 
@@ -393,6 +405,22 @@ export const ThreadV3Schema = z
             code: "custom",
             path: ["messages", index, "reactions", reactionIndex, "by"],
             message: "Reactions must be by thread members",
+          })
+        }
+      }
+      if (message.answers) {
+        const answeredIndex = messageIndexes.get(message.answers.messageId)
+        if (
+          answeredIndex === undefined ||
+          answeredIndex >= index ||
+          thread.messages[answeredIndex]!.authorIdentityId !==
+            message.answers.identityId
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["messages", index, "answers"],
+            message:
+              "A reply must answer an earlier message, told to its author",
           })
         }
       }

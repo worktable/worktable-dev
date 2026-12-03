@@ -1025,7 +1025,7 @@
   {
     "name": "worktable_pending",
     "title": "Check addressed Worktable items",
-    "description": "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
+    "description": "Check comments sent to you, thread messages assigned to you, and replies to your messages and comments. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo; acknowledge a reply with a reaction. Mention unrelated work to your user rather than switching tasks.",
     "inputSchema": {
       "type": "object",
       "properties": {

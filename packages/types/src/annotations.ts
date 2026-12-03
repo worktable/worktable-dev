@@ -116,6 +116,23 @@ export const AnnotationMessageSchema = z.object({
   body: z.string(),
   createdAt: z.string(),
   reactions: z.array(CommentReactionSchema).optional(),
+  /** The replier, as a Threads participant, for replies written since it was kept. */
+  by: z.string().min(1).optional(),
+  /**
+   * The earlier message on the comment this reply answers (the comment's own
+   * id for the comment), and its author, who is told of the reply. Absent
+   * when the reply asks that author already, or answers nobody else.
+   */
+  answers: z
+    .object({
+      messageId: z.string().min(1),
+      to: z.object({
+        id: z.string().min(1),
+        kind: z.enum(["human", "agent"]),
+        name: z.string(),
+      }),
+    })
+    .optional(),
 });
 
 export const AnnotationRequestStatusSchema = z.enum(["open", "replied", "withdrawn"]);

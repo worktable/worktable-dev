@@ -1,4 +1,5 @@
 import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
+import { commentWaitsOnSomeone } from "./annotation-requests.ts"
 import { commentAccess } from "./team-policy.ts"
 import { noteCommentActivity } from "./activity-log.ts"
 import type { AnnotationWriteGuard } from "./annotation-origin.ts"
@@ -495,8 +496,7 @@ export async function listWaitingCommentsV2(spaceId: string): Promise<
   const owners = await allAnnotationOwners(spaceId, { snapshot: true })
   return owners.flatMap((owner) =>
     owner.annotations.flatMap((annotation) =>
-      annotation.status !== "resolved" &&
-      annotation.requests?.some((request) => request.status === "open")
+      commentWaitsOnSomeone(annotation)
         ? [{ annotation, place: commentPlace(owner, annotation) }]
         : []
     )
@@ -647,6 +647,7 @@ export async function replyDocumentAnnotation(options: {
   replier?: CommentReplier
   to?: AnnotationRecipient[]
   byPerson?: boolean
+  answering?: string
 }): Promise<{ annotation: DocumentAnnotationV2; replyId: string }> {
   await requireV2AnnotationWrites()
   const author = options.author ?? DEFAULT_AUTHOR
@@ -662,11 +663,13 @@ export async function replyDocumentAnnotation(options: {
       options.to,
       options.byPerson ? options.body : undefined
     )
+    const { replyBookkeeping } = await import("./annotation-store.ts")
+    const told = await replyBookkeeping(found.annotation, requests, options)
     const annotation: DocumentAnnotationV2 = {
       ...found.annotation,
       thread: [
         ...found.annotation.thread,
-        { id: replyId, author, body: options.body, createdAt: now },
+        { id: replyId, author, body: options.body, createdAt: now, ...told },
       ],
       updatedAt: now,
       updatedBy: author.id,
@@ -956,7 +959,7 @@ export async function replyLegacyCompatibleAnnotationV2(
   annotationId: string,
   body: string,
   author?: AnnotationAuthor,
-  options: { replier?: CommentReplier; to?: AnnotationRecipient[]; byPerson?: boolean } = {}
+  options: { replier?: CommentReplier; to?: AnnotationRecipient[]; byPerson?: boolean; answering?: string } = {}
 ): Promise<{ annotation: Annotation; replyId: string }> {
   await readLegacyCompatibleAnnotationV2(spaceId, annotationId)
   const result = await replyDocumentAnnotation({

@@ -21,6 +21,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type {
   AnnotationAuthor,
+  AnnotationMessage,
   AnnotationRequest,
   AnnotationStatus,
   SpaceFile,
@@ -31,6 +32,7 @@ import { isThreadArchived, threadLocationKey } from "@worktable/types"
 import { getAppDir } from "./app-storage.ts"
 import { askingTextHash } from "./annotation-requests.ts"
 import { logError } from "./debug-log.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import { listSpaces } from "./store.ts"
 import { runWithoutTeamIdentity } from "./team-policy.ts"
 import {
@@ -45,7 +47,7 @@ import {
 } from "./workspace-events.ts"
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 
-export type PendingKind = "comment" | "threadRequest"
+export type PendingKind = "comment" | "threadRequest" | "threadReply" | "commentReply"
 
 export type PendingActor = {
   kind: "person" | "agent" | "system"
@@ -91,6 +93,48 @@ export interface PendingThreadRequestSource {
   excerpt: string
 }
 
+/**
+ * Someone replied to the recipient's message in a thread. It asks nothing:
+ * it leaves when the recipient reads the reply, reacts to it, writes in the
+ * thread after it, or lets it go.
+ */
+export interface PendingThreadReplySource {
+  kind: "threadReply"
+  location: ThreadLocation
+  threadId: string
+  threadTitle: string
+  /** The reply. */
+  messageId: string
+  /** The recipient's message it answers. */
+  answers: string
+  createdAt: string
+  from: PendingActor
+  excerpt: string
+}
+
+/** Someone replied to the recipient's comment or reply, on a comment. */
+export interface PendingCommentReplySource {
+  kind: "commentReply"
+  spaceId: string
+  annotationId: string
+  documentId?: string
+  path: string
+  /** The reply. */
+  messageId: string
+  /** The recipient's message it answers: the comment's id for the comment. */
+  answers: string
+  createdAt: string
+  from: PendingActor
+  excerpt: string
+  quote?: string
+}
+
+export type PendingSource =
+  | PendingCommentSource
+  | PendingThreadRequestSource
+  | PendingThreadReplySource
+  | PendingCommentReplySource
+
 export interface PendingEntry {
   /** Stable for the request it stands for; a new request is a new item. */
   itemId: string
@@ -100,7 +144,7 @@ export interface PendingEntry {
   /** The recipient's revision when the list first saw this item. */
   revision: number
   createdAt: string
-  source: PendingCommentSource | PendingThreadRequestSource
+  source: PendingSource
   /**
    * On a thread request to an agent: its thread's newest message and lifetime
    * choice. Once the thread archives the request stops waiting, and waits
@@ -132,6 +176,11 @@ interface MarksFile {
   version: 1
   revisions: Record<string, number>
   items: Record<string, Marks>
+  /**
+   * Replies their recipient read, or let go, or a runtime handled: the
+   * source still shows them, so they are kept here as seen, by when.
+   */
+  settled?: Record<string, string>
 }
 
 interface ListState {
@@ -181,6 +230,7 @@ async function loadMarks(): Promise<MarksFile> {
         version: 1,
         revisions: parsed.revisions ?? {},
         items: parsed.items ?? {},
+        ...(parsed.settled ? { settled: parsed.settled } : {}),
       }
     }
   } catch (error) {
@@ -262,6 +312,15 @@ function replaceGroup(
   items: readonly Derived[],
   reasonFor: (itemId: string) => PendingCloseReason
 ): void {
+  // A reply its recipient has seen stays in its source but waits no more.
+  const settled = current.marks.settled
+  if (settled) {
+    items = items.filter((item) => {
+      if (!settled[item.itemId]) return true
+      settledStillShown.add(item.itemId)
+      return false
+    })
+  }
   const next = new Set(items.map((item) => item.itemId))
   for (const itemId of [...(current.groups.get(group) ?? [])]) {
     if (!next.has(itemId)) close(current, group, itemId, reasonFor(itemId))
@@ -311,6 +370,17 @@ function replaceGroups(
   }
 }
 
+/** Settled replies a source still shows, so a full build keeps their marks. */
+const settledStillShown = new Set<string>()
+
+/**
+ * Whether replies tell the author of what they answer. Held for the preview
+ * surface: every way an item reaches an agent follows this list.
+ */
+function repliesTell(): boolean {
+  return configuredMcpSurface() === "preview"
+}
+
 function excerpt(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length <= 160 ? flat : `${flat.slice(0, 159).trimEnd()}…`
@@ -337,7 +407,11 @@ export interface IndexedComment {
   author: AnnotationAuthor
   body: string
   requests?: AnnotationRequest[]
-  thread?: Array<{ id: string; author: AnnotationAuthor; body: string }>
+  thread?: Array<
+    { id: string; author: AnnotationAuthor; body: string } & Partial<
+      Pick<AnnotationMessage, "createdAt" | "by" | "answers" | "reactions">
+    >
+  >
   passageAuthor?: { by: string; kind: "person" | "agent"; at: string }
 }
 
@@ -407,10 +481,55 @@ function commentItems(
   )
 }
 
+/** Replies on one comment that still tell the author of what they answer. */
+function commentReplyItems(
+  spaceId: string,
+  annotation: IndexedComment,
+  { path, documentId, quote }: CommentPlace
+): Derived[] {
+  if (!repliesTell()) return []
+  const thread = annotation.thread ?? []
+  return thread.flatMap((reply, index): Derived[] => {
+    const answers = reply.answers
+    if (!answers || !reply.createdAt) return []
+    const to = answers.to.id
+    // Writing on the comment after it, or reacting to it, answers it.
+    if (thread.slice(index + 1).some((later) => later.by === to)) return []
+    if (reply.reactions?.some((reaction) => reaction.by === to)) return []
+    return [
+      {
+        itemId: `rpl:${annotation.id}:${reply.id}:${to}`,
+        kind: "commentReply",
+        recipient: { participantId: to },
+        scope: { spaceId, ...(documentId ? { documentId } : {}) },
+        createdAt: reply.createdAt,
+        source: {
+          kind: "commentReply",
+          spaceId,
+          annotationId: annotation.id,
+          ...(documentId ? { documentId } : {}),
+          path,
+          messageId: reply.id,
+          answers: answers.messageId,
+          createdAt: reply.createdAt,
+          from: {
+            kind: reply.author.type === "user" ? "person" : reply.author.type,
+            id: reply.author.id,
+            ...(reply.author.name ? { name: reply.author.name } : {}),
+          },
+          excerpt: excerpt(reply.body),
+          ...(quote ? { quote: excerpt(quote) } : {}),
+        },
+      },
+    ]
+  })
+}
+
 function commentCloseReason(annotation: IndexedComment | null) {
   return (itemId: string): PendingCloseReason => {
     if (!annotation || annotation.status === "resolved") return "resolved"
     const requestId = itemId.slice(itemId.lastIndexOf(":") + 1)
+    if (itemId.startsWith("rpl:")) return "replied"
     const request = annotation.requests?.find(
       (candidate) => candidate.id === requestId
     )
@@ -434,7 +553,10 @@ export function noteCommentChanged(
     replaceGroup(
       current,
       commentGroup(spaceId, annotation.id),
-      commentItems(spaceId, annotation, place),
+      [
+        ...commentItems(spaceId, annotation, place),
+        ...commentReplyItems(spaceId, annotation, place),
+      ],
       commentCloseReason(annotation)
     )
   })
@@ -521,10 +643,10 @@ async function rebuildSpaceComments(
   const comments = await openCommentsWithRequests(spaceId)
   const groups = new Map<string, Derived[]>()
   for (const { annotation, place } of comments) {
-    groups.set(
-      commentGroup(spaceId, annotation.id),
-      commentItems(spaceId, annotation, place)
-    )
+    groups.set(commentGroup(spaceId, annotation.id), [
+      ...commentItems(spaceId, annotation, place),
+      ...commentReplyItems(spaceId, annotation, place),
+    ])
   }
   // Comments written since the files were read keep what the write said.
   const newer = (group: string) => (commentChangedAt.get(group) ?? 0) > started
@@ -607,8 +729,60 @@ function threadItems(digest: ThreadDigest): Derived[] {
   })
 }
 
+/** Replies in one thread that still tell the author of what they answer. */
+function threadReplyItems(digest: ThreadDigest): Derived[] {
+  if (!repliesTell()) return []
+  const thread = digest.summary
+  return digest.replies.flatMap(({ message, memberId, identityId }): Derived[] => {
+    const member = thread.members.find(
+      (candidate) => candidate.id === message.authorMemberId
+    )
+    const author = thread.identities.find(
+      (candidate) => candidate.id === message.authorIdentityId
+    )
+    const recipient = thread.members.find((candidate) => candidate.id === memberId)
+    return [
+      {
+        itemId: `rpl:${thread.id}:${message.id}:${identityId}`,
+        kind: "threadReply",
+        recipient: { participantId: memberId, identityId },
+        ...(recipient?.kind === "agent"
+          ? {
+              lapsesWith: {
+                lastMessageAt: thread.lastMessage.createdAt,
+                ...(thread.lifetime ? { lifetime: thread.lifetime } : {}),
+              },
+            }
+          : {}),
+        scope: {
+          spaceId:
+            thread.location.kind === "space" ? thread.location.spaceId : null,
+          threadId: thread.id,
+        },
+        createdAt: message.createdAt,
+        source: {
+          kind: "threadReply",
+          location: thread.location,
+          threadId: thread.id,
+          threadTitle: thread.title,
+          messageId: message.id,
+          answers: message.answers!.messageId,
+          createdAt: message.createdAt,
+          from: {
+            kind: member?.kind === "human" ? "person" : (member?.kind ?? "agent"),
+            id: message.authorMemberId,
+            name: author?.name ?? member?.name ?? "Someone",
+          },
+          excerpt: excerpt(message.body),
+        },
+      },
+    ]
+  })
+}
+
 function threadCloseReason(digest: ThreadDigest | undefined) {
   return (itemId: string): PendingCloseReason => {
+    if (itemId.startsWith("rpl:")) return "replied"
     const messageId = itemId.split(":")[2]
     const request = digest?.requests.find(
       (candidate) => candidate.messageId === messageId
@@ -629,7 +803,7 @@ function applyThreadDigests(
   for (const digest of threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     digests.set(group, digest)
-    groups.set(group, threadItems(digest))
+    groups.set(group, [...threadItems(digest), ...threadReplyItems(digest)])
   }
   replaceGroups(current, prefix, groups, (group, itemId) =>
     threadCloseReason(digests.get(group))(itemId)
@@ -652,7 +826,12 @@ async function rescanThreadLocation(
   for (const digest of scan.threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     read.add(group)
-    replaceGroup(current, group, threadItems(digest), threadCloseReason(digest))
+    replaceGroup(
+      current,
+      group,
+      [...threadItems(digest), ...threadReplyItems(digest)],
+      threadCloseReason(digest)
+    )
   }
   for (const group of [...current.groups.keys()]) {
     if (!group.startsWith(prefix) || read.has(group)) continue
@@ -666,6 +845,7 @@ async function rescanThreadLocation(
 
 async function build(current: ListState): Promise<void> {
   current.marks = await loadMarks()
+  settledStillShown.clear()
   const spaces: SpaceFile[] = await listSpaces()
   const scan = await runWithoutTeamIdentity(() => scanAllThreadDigests(spaces))
   for (const location of scan.locations) {
@@ -692,7 +872,11 @@ async function build(current: ListState): Promise<void> {
     for (const itemId of Object.keys(current.marks.items)) {
       if (!current.entries.has(itemId)) delete current.marks.items[itemId]
     }
+    for (const itemId of Object.keys(current.marks.settled ?? {})) {
+      if (!settledStillShown.has(itemId)) delete current.marks.settled![itemId]
+    }
   }
+  settledStillShown.clear()
   scheduleSave(current)
 }
 
@@ -837,6 +1021,35 @@ function mark(
   }
   if (marked.length > 0) scheduleSave(current)
   return marked
+}
+
+/**
+ * Replies their recipient has seen: read, let go, or handled by its runtime.
+ * They leave the list and stay gone; requests are never settled this way, as
+ * only an answer or Done ends a request. Returns the items it closed.
+ */
+export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[] {
+  const current = state
+  if (!current) return []
+  const at = new Date().toISOString()
+  const closed: PendingEntry[] = []
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    if (
+      !entry ||
+      (entry.source.kind !== "threadReply" && entry.source.kind !== "commentReply")
+    )
+      continue
+    current.marks.settled = { ...current.marks.settled, [itemId]: at }
+    const group =
+      entry.source.kind === "threadReply"
+        ? threadGroup(entry.source.location, entry.source.threadId)
+        : commentGroup(entry.source.spaceId, entry.source.annotationId)
+    close(current, group, itemId, "withdrawn")
+    closed.push(entry)
+  }
+  if (closed.length > 0) scheduleSave(current)
+  return closed
 }
 
 /** Write the revisions and marks now, as at shutdown. */

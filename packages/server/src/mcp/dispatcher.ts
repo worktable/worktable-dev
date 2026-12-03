@@ -1189,6 +1189,11 @@ async function addsToSpace(
   }
 }
 
+/** Held for the preview surface, after the threads and comments guides. */
+const REPLIES_GUIDE = `## Replies and reactions
+
+When someone replies to you, you're woken. To acknowledge, react. Reply only when you have something to say: your reply wakes whoever you answer.`
+
 /** Refused on the released surface, which does not list it. */
 const NOT_RELEASED = "This Worktable doesn't offer that yet."
 
@@ -4023,7 +4028,15 @@ async function _dispatchOperationInner(
       }
     case "guidance.workflow": {
       const { name } = args as { name: WorkflowGuideName }
-      return { guide: WORKFLOW_GUIDES[name] }
+      // Replies wake their author and reactions acknowledge, on the preview
+      // surface.
+      const replies =
+        context.surface === "preview" &&
+        (name === "worktable-collaborate-threads" ||
+          name === "worktable-review-with-annotations")
+      return {
+        guide: replies ? `${WORKFLOW_GUIDES[name]}\n\n${REPLIES_GUIDE}` : WORKFLOW_GUIDES[name],
+      }
     }
     case "guidance.format_spec": {
       const spec = `${FORMAT_SPEC.trim()}\n\n${FILES_SPEC}${

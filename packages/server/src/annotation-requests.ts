@@ -13,6 +13,7 @@ import { nanoid } from "nanoid"
 import {
   annotationSentTo,
   type Annotation,
+  type AnnotationMessage,
   type AnnotationRecipient,
   type AnnotationRequest,
 } from "@worktable/types"
@@ -134,4 +135,62 @@ export function requestsAfterDone(
       ? { ...existing, status: "withdrawn" as const, closedAt: now }
       : existing
   )
+}
+
+/**
+ * Whether the pending list indexes a comment: an open one that asks someone,
+ * or any with a reply that tells the author of what it answers.
+ */
+export function commentWaitsOnSomeone(
+  annotation: Pick<Annotation, "status" | "requests" | "thread">
+): boolean {
+  return (
+    (annotation.status !== "resolved" &&
+      (annotation.requests ?? []).some((request) => request.status === "open")) ||
+    annotation.thread.some((message) => message.answers !== undefined)
+  )
+}
+
+/**
+ * Whom a new reply on a comment answers, so they are told of it: the message
+ * the writer saw, else the newest earlier message from someone else, the
+ * comment itself counting as the first. Nobody is told of their own message,
+ * and a reply that asks that author already tells them nothing more.
+ * `participantOf` names each earlier message's writer as a participant.
+ */
+export async function commentReplyAnswers(
+  annotation: Pick<Annotation, "id" | "author" | "thread">,
+  replierId: string,
+  asked: readonly AnnotationRequest[],
+  participantOf: (message: {
+    author: Annotation["author"]
+    by?: string
+  }) => Promise<AnnotationRecipient | null>,
+  answering?: string
+): Promise<AnnotationMessage["answers"]> {
+  const messages = [
+    { id: annotation.id, author: annotation.author, by: undefined as string | undefined },
+    ...annotation.thread.map((message) => ({
+      id: message.id,
+      author: message.author,
+      by: message.by,
+    })),
+  ]
+  const seen = answering
+    ? messages.find((message) => message.id === answering)
+    : undefined
+  for (const message of seen ? [seen] : [...messages].reverse()) {
+    if (message.author.type === "system") continue
+    const writer = await participantOf(message)
+    if (!writer) continue
+    if (writer.id === replierId) {
+      if (seen) return undefined
+      continue
+    }
+    const asks = asked.some(
+      (request) => request.status === "open" && request.to.id === writer.id
+    )
+    return asks ? undefined : { messageId: message.id, to: writer }
+  }
+  return undefined
 }

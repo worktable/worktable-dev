@@ -347,7 +347,10 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       // As at boot: the list is built before anything is sent.
       await pendingList()
       const changes: PendingChange[] = []
-      const stop = onPendingChange((change) => changes.push(change))
+      // Finn's items: the owner is told of Finn's reply in a list of their own.
+      const stop = onPendingChange((change) => {
+        if (change.entry.kind === "comment") changes.push(change)
+      })
       try {
         const finnId = (await resolveParticipant(finn)).participant.id
         const created = await post("", {

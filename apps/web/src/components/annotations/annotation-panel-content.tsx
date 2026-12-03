@@ -529,7 +529,6 @@ function CommentThread({
             messageId,
             emoji,
             remove,
-            selfId: person.id,
             previous,
             optimistic: withOwnReaction(previous, self, emoji, remove),
           });

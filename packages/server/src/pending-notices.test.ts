@@ -201,4 +201,88 @@ describe("notices on an agent's tool calls", () => {
   it("adds notices on the released surface too", async () => {
     expect(await readDoc(await session("released"), "pricing", "roadmap")).toContain("Worktable notices")
   })
+
+  it("reports a waiting count on workspace worktable_state without marking items shown (preview)", async () => {
+    const released = (await (await session("released")).callTool({
+      name: "worktable_state",
+      arguments: {},
+    })) as {
+      content: Array<{ type: string; text?: string }>
+      structuredContent?: { notices?: string }
+      isError?: boolean
+    }
+    expect(released.isError).toBeFalsy()
+    expect(released.structuredContent?.notices).toBeUndefined()
+
+    const client = await session("preview")
+    const first = (await client.callTool({
+      name: "worktable_state",
+      arguments: {},
+    })) as {
+      content: Array<{ type: string; text?: string }>
+      structuredContent?: { notices?: string }
+      isError?: boolean
+    }
+    expect(first.isError).toBeFalsy()
+    const oneLine =
+      "1 Worktable item is waiting on you. Read it with worktable_pending, mode notices, then mention it to your user."
+    expect(first.structuredContent?.notices).toBe(oneLine)
+    expect(first.content.some((part) => part.text === oneLine)).toBe(true)
+
+    // Still unmarked: a later read in that Space still gets the full ambient notice,
+    // and undelivered pending still counts it.
+    const undelivered = (await client.callTool({
+      name: "worktable_pending",
+      arguments: { undelivered: true },
+    })) as { structuredContent?: { count?: number } }
+    expect(undelivered.structuredContent?.count).toBe(1)
+
+    const { participant } = await resolveParticipant({
+      agent: "claude-code",
+      principal: finn,
+    })
+    await createAnnotation("launch", {
+      target: { type: "doc", docPath: "checklist" },
+      category: "comment",
+      body: "Check the launch timing.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+      byPerson: true,
+    })
+
+    const second = (await client.callTool({
+      name: "worktable_state",
+      arguments: {},
+    })) as {
+      content: Array<{ type: string; text?: string }>
+      structuredContent?: { notices?: string }
+      isError?: boolean
+    }
+    expect(second.isError).toBeFalsy()
+    const twoLine =
+      "2 Worktable items are waiting on you. Read them with worktable_pending, mode notices, then mention them to your user."
+    expect(second.structuredContent?.notices).toBe(twoLine)
+    expect(second.content.some((part) => part.text === twoLine)).toBe(true)
+
+    // Still unmarked: reading a Doc in pricing still carries the full notice.
+    const full = await readDoc(client, "pricing", "roadmap")
+    expect(full).toContain("Mention these to your user; don't switch tasks")
+  })
+
+  it("omits the workspace worktable_state count when no visible items wait", async () => {
+    const [comment] = (await listAnnotations("pricing", {})).annotations
+    await updateAnnotation("pricing", comment!.id, { status: "resolved" }, "user")
+
+    const result = (await (await session("preview")).callTool({
+      name: "worktable_state",
+      arguments: {},
+    })) as {
+      content: Array<{ type: string; text?: string }>
+      structuredContent?: { notices?: string }
+      isError?: boolean
+    }
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent?.notices).toBeUndefined()
+    expect(result.content.some((part) => part.text?.includes("waiting on you"))).toBe(false)
+  })
 })

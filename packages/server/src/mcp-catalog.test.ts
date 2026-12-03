@@ -10,6 +10,7 @@ import {
   ToolArgumentError,
   routeCatalogCall,
 } from "./mcp/catalog.ts"
+import { updateRecord } from "./record-store.ts"
 import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { worktableLabel } from "./worktable-handle.ts"
@@ -440,9 +441,11 @@ describe("the preview tools", () => {
     }
 
     // A write says which fields it changed, or that it changed nothing.
+    const revisionOf = async (recordId: string) =>
+      ((await call("worktable_records_query", { ...at, recordId })).record as { revision: string }).revision
     const approve = { ...at, recordId: "r1", data: { title: "r1", status: "approved" } }
-    expect(await call("worktable_records_update", approve)).toMatchObject({ changed: ["status"] })
-    expect(await call("worktable_records_update", approve)).toMatchObject({ unchanged: true })
+    expect(await call("worktable_records_update", { ...approve, revision: await revisionOf("r1") })).toMatchObject({ changed: ["status"] })
+    expect(await call("worktable_records_update", { ...approve, revision: await revisionOf("r1") })).toMatchObject({ unchanged: true })
 
     // Archiving keeps the Record and takes it out of queries; it is brought back the same way.
     const archived = await call("worktable_records_update", { ...at, recordId: "r1", archived: true, reason: "Posted elsewhere" })
@@ -483,9 +486,36 @@ describe("the preview tools", () => {
     expect(await call("worktable_records_query", { ...at, recordId: "r1" })).not.toHaveProperty("history")
     await expect(call("worktable_records_query", { ...at, history: true })).rejects.toThrow("history reads one Record")
     // Values already stored, but the Record is archived: the call changed something.
-    const put = await call("worktable_records_update", { ...at, recordId: "r2", data: { title: "r2" }, archived: true })
+    const put = await call("worktable_records_update", { ...at, recordId: "r2", data: { title: "r2" }, archived: true, revision: await revisionOf("r2") })
     expect(put).toMatchObject({ archived: true, changed: [] })
     expect(put).not.toHaveProperty("unchanged")
+  })
+
+  it("refuse an agent's write over a field someone changed since it read the Record, and say who", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Queue" })
+    const at = { spaceId, collectionId: "replies" }
+    await call("worktable_records_upsert_collection", {
+      ...at,
+      name: "Replies",
+      fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
+    })
+    const created = await call("worktable_records_create", { ...at, recordId: "r1", data: { title: "Draft", status: "pending" } })
+    const read = (created.record as { revision: string }).revision
+    expect(read).toBeTruthy()
+
+    // A person decides while the agent still holds what it read.
+    await updateRecord(spaceId as string, "replies", "r1", { data: { status: "skipped" }, updatedBy: "user" })
+
+    // The agent's write to that field is refused, and told who changed it and to what.
+    const stale = call("worktable_records_update", { ...at, recordId: "r1", data: { status: "approved" }, revision: read })
+    await expect(stale).rejects.toThrow(/status was changed by .* from \\"pending\\" to \\"skipped\\"/)
+    expect(((await call("worktable_records_query", { ...at, recordId: "r1" })).record as { data: { status: string } }).data.status).toBe("skipped")
+    // A field nobody changed since is written.
+    expect(await call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Final" }, revision: read })).toMatchObject({ changed: ["title"] })
+    // Without the revision it read, nothing is written.
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" } })).rejects.toThrow("pass its revision")
+    // A revision this Record never had is refused too.
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: "r0" })).rejects.toThrow("changed since you read it")
   })
 
   it("name the Worktable a result came from and take a Space by its handle", async () => {

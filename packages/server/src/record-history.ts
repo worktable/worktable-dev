@@ -378,6 +378,36 @@ export async function readRecordHistory(
   return (await withHistoryLock(path, () => readChanges(path))).reverse()
 }
 
+/**
+ * A short name for the state a Record is in, which an agent sends back with
+ * an update to say what it read. Every write through Worktable gives the
+ * Record a new updatedAt, and each kept change carries the updatedAt it
+ * wrote, so the state read can be found again in the history.
+ */
+export function recordRevision(record: Pick<RecordFile, "updatedAt">): string {
+  const at = Date.parse(record.updatedAt)
+  return Number.isFinite(at) ? `r${at.toString(36)}` : `r-${record.updatedAt}`
+}
+
+/**
+ * The changes kept since the Record was in the state `revision` names, newest
+ * first. Null when the history doesn't reach that state: it is older than the
+ * history kept, or the Record changed some other way, such as on disk.
+ */
+export async function changesSince(
+  spaceId: string,
+  collectionId: string,
+  recordId: string,
+  revision: string
+): Promise<RecordChange[] | null> {
+  const since: RecordChange[] = []
+  for (const change of await readRecordHistory(spaceId, collectionId, recordId)) {
+    if (recordRevision({ updatedAt: change.at }) === revision) return since
+    since.push(change)
+  }
+  return null
+}
+
 /** A deleted Record takes its history with it. Never throws. */
 export async function forgetRecordHistory(
   spaceId: string,

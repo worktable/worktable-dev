@@ -994,6 +994,12 @@ an undo would put back.
 - Agents read a Record's history, and archive a Record instead of deleting
   it, on the preview surface only: `worktable_records_query` with `recordId`
   and `history`, `worktable_records_update` with `archived`.
+- On the preview surface an agent's update of one Record sends the
+  `revision` it read (the Record's `updatedAt`, as each kept change records
+  it). The write is refused if a field it writes changed since, found from the
+  history; a revision the history doesn't reach, such as one from before a
+  change on disk or older than history is kept, is refused without naming the
+  change. Pages and the app don't send one yet.
 - Keeping a change is best effort: if it fails after the Record is written,
   the write stands and the failure is logged.
 

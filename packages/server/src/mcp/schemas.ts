@@ -550,6 +550,15 @@ export const UpdateRecordInput = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   archived: ArchivedInput,
   reason: ArchiveReasonInput,
+  // The Record as the agent read it. Taken from any caller; honoured, and
+  // required with data or metadata, on the preview surface only.
+  revision: z
+    .string()
+    .max(64)
+    .optional()
+    .describe(
+      "The revision the Record had when you read it. With data or metadata it is required: the write is refused if someone changed a field you write since, and the refusal says who and to what."
+    ),
 })
 
 /** Records one create_many or update_many call may write. */

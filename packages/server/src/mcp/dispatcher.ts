@@ -341,6 +341,7 @@ import {
   ProposeSkillInput,
 } from "./schemas.ts"
 import { orientItems, SPACE_ORIENT_HINT, type OrientItem } from "./space-orientation.ts"
+import { recordRevision } from "../record-history.ts"
 
 import { ensureParticipant, resolveParticipant } from "../participant-store.ts"
 import { listSkills } from "../skill-notices.ts"
@@ -882,6 +883,11 @@ function recordWriteOutcome(
   return written.unchanged && !moved
     ? { unchanged: true }
     : { changed: written.changed ?? [] }
+}
+
+/** A Record with the revision an update of it sends back (preview surface). */
+function withRevision<T extends { updatedAt: string }>(record: T): T & { revision: string } {
+  return { ...record, revision: recordRevision(record) }
 }
 
 /**
@@ -2324,7 +2330,12 @@ async function _dispatchOperationInner(
           `${diagnostics.length} record file(s) in this collection are unreadable and excluded from results. Files: ${diagnostics.map((d) => d.file).join(", ")}`
         )
       }
-      return warnings.length > 0 ? { ...result, warnings } : result
+      // Each Record's revision is held on the preview surface.
+      const shown =
+        context.surface === "preview" && Array.isArray(result.records)
+          ? { ...result, records: result.records.map(withRevision) }
+          : result
+      return warnings.length > 0 ? { ...shown, warnings } : shown
     }
     case "records.read": {
       const spaceId = args["spaceId"] as string
@@ -2332,9 +2343,9 @@ async function _dispatchOperationInner(
       const recordId = args["recordId"] as string
       const { data, error } = await readRecord(spaceId, collectionId, recordId)
       if (error || !data) throw new Error(error ?? "Record not found")
-      // A Record's history is held on the preview surface.
-      if (context.surface !== "preview" || args["history"] !== true)
-        return { record: data }
+      // A Record's revision and history are held on the preview surface.
+      if (context.surface !== "preview") return { record: data }
+      if (args["history"] !== true) return { record: withRevision(data) }
       const page = await readRecordChangesPage(spaceId, collectionId, recordId, {
         before: args["historyCursor"] as string | undefined,
         limit: (args["historyLimit"] as number | undefined) ?? RECORD_HISTORY_DEFAULT,
@@ -2343,7 +2354,7 @@ async function _dispatchOperationInner(
       if (page.error || !page.data) throw new Error(page.error ?? "Record not found")
       const { changes, total, next, fromStart } = page.data
       return {
-        record: data,
+        record: withRevision(data),
         history: {
           changes,
           total,
@@ -2370,9 +2381,11 @@ async function _dispatchOperationInner(
         throw new Error(result.error ?? "Write failed")
       // An existing id is left untouched: return the stored record so the
       // agent can skip it, or call update if it meant to change it.
+      // A Record's revision is held on the preview surface.
+      const shown = context.surface === "preview" ? withRevision(result.data) : result.data
       if (!result.created)
         return {
-          record: result.data,
+          record: shown,
           created: false,
           ...(result.matchedBy ? { matchedBy: result.matchedBy } : {}),
         }
@@ -2415,7 +2428,7 @@ async function _dispatchOperationInner(
         duplicateMatchCount: existingRecords.length,
       })
       return {
-        record: result.data,
+        record: shown,
         created: true,
         ...(warnings.length > 0 ? { warnings } : {}),
       }
@@ -2430,12 +2443,23 @@ async function _dispatchOperationInner(
       // Archiving alone checks no values, so a Record whose values no longer
       // fit its collection can still be put away.
       const values = data !== undefined || metadata !== undefined || !archive
+      // On the preview surface a write of values says which revision of the
+      // Record it read, so it can't write over a change it hasn't seen.
+      const revision = args["revision"] as string | undefined
+      const writes = data !== undefined || metadata !== undefined
+      if (context.surface === "preview" && writes && revision === undefined)
+        throw new Error(
+          "Nothing was written: read this Record first (worktable_records_query with recordId) and pass its revision, so a change someone made since isn't written over."
+        )
       const result = values
         ? await updateRecord(spaceId, collectionId, recordId, {
             strictFields: true,
             data,
             metadata,
             updatedBy: actorId,
+            ...(context.surface === "preview" && revision !== undefined
+              ? { ifRevision: revision }
+              : {}),
           })
         : null
       if (result && (result.error || !result.data))
@@ -2455,7 +2479,7 @@ async function _dispatchOperationInner(
       // What the write changed is told on the preview surface.
       if (context.surface !== "preview") return { record }
       return {
-        record,
+        record: withRevision(record),
         ...recordWriteOutcome(result, record),
         ...(archive ? { archived: Boolean(record.archive) } : {}),
       }

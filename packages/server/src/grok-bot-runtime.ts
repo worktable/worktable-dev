@@ -1,5 +1,6 @@
 import {
   nextReplyHoldExpiry,
+  onReplyClaimed,
   takesReplies,
   waitingReplies,
 } from "./reply-deliveries.ts"
@@ -153,7 +154,9 @@ export function startGrokBotRuntime(
         ? nextReplyHoldExpiry(connection.participantId)
         : undefined
       if (held !== undefined && held > Date.now()) {
-        // Working on a reply: no wake until it is handled or its hold runs out.
+        // Working on a reply: the routine answered the last wake, and needs
+        // no other until the reply is handled or its hold runs out.
+        if (connection.wake) await updateGrokBot(connection, { wake: undefined })
         schedule(held + 1)
         continue
       }
@@ -272,6 +275,8 @@ export function startGrokBotRuntime(
   const offConfig = onGrokBotChange(nudge)
   const offPolicy = onTeamPolicyChange(nudge)
   // A comment sent to Grok is work, as a thread message is.
+  // A claimed reply shows the routine answered its wake.
+  const offReplies = onReplyClaimed(nudge)
   const offPending = onPendingChange((change) => {
     if (
       change.type === "added" &&
@@ -299,6 +304,7 @@ export function startGrokBotRuntime(
     offConfig()
     offPolicy()
     offPending()
+    offReplies()
     offWorkspace()
     abort.abort()
     if (timer) clearTimeout(timer)

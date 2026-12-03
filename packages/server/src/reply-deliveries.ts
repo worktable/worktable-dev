@@ -48,6 +48,14 @@ const holdsByLease = new Map<string, Hold>()
  */
 const takers = new Set<string>()
 
+const claimListeners = new Set<(participantId: string) => void>()
+
+/** Hear a runtime claim a reply: its routine is working, for wake bookkeeping. */
+export function onReplyClaimed(listener: (participantId: string) => void): () => void {
+  claimListeners.add(listener)
+  return () => claimListeners.delete(listener)
+}
+
 /**
  * When the soonest live hold on this agent's replies runs out, if any is
  * held. Holds already run out are let go here: nothing else may report them.
@@ -197,6 +205,13 @@ export async function claimReply(
     }
     holdsByItem.set(hold.itemId, hold)
     holdsByLease.set(hold.leaseId, hold)
+    for (const listener of claimListeners) {
+      try {
+        listener(participantId)
+      } catch {
+        // Bookkeeping never fails a claim.
+      }
+    }
     const source = entry.source
     return {
       kind: "reply",

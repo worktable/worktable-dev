@@ -275,6 +275,16 @@ async function renderShareCardOnPage(
   let pending = 0
   let lastActivity = Date.now()
   let loadedDocument = false
+  let brokerFailed = false
+
+  function requireSettledBroker(): void {
+    if (brokerFailed || pending > 0) {
+      throw new PreviewBrowserError(
+        "PREVIEW_BUSY",
+        "Share preview data is unavailable"
+      )
+    }
+  }
 
   await page.setViewportSize({
     width: SHARE_CARD_WIDTH,
@@ -298,6 +308,9 @@ async function renderShareCardOnPage(
     lastActivity = Date.now()
     try {
       return await broker(data)
+    } catch {
+      brokerFailed = true
+      return fail(503, "LINK_BUSY", "Try again in a moment.")
     } finally {
       pending--
       lastActivity = Date.now()
@@ -416,11 +429,13 @@ window.addEventListener('message',async event=>{
     // Proceed to screenshot if time remains.
   }
 
+  requireSettledBroker()
   const buffer = await page.screenshot({
     type: "png",
     clip: { x: 0, y: 0, width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT },
     timeout: remaining(deadline),
   })
+  requireSettledBroker()
   return new Uint8Array(buffer)
 }
 

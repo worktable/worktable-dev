@@ -75,6 +75,9 @@ export function siteSources(sites: readonly string[]): string[] {
   return sites.flatMap((site) => [`https://${site}`, `wss://${site}`])
 }
 
+/** The most sites a page asks for at once, as its file allows. */
+const MAX_SITES = 50
+
 function decided(state: PageAccessDecision["state"] | undefined): boolean {
   return state === "denied" || state === "off"
 }
@@ -98,6 +101,13 @@ function cleanRequests(requests: Requests): Requests | undefined {
     ...(records ? { records } : {}),
     ...(sites ? { sites } : {}),
   }
+}
+
+/** The page's asks once the older "any website" request is answered. */
+export function withoutNetworkAsk(requests: Requests | undefined): Requests | undefined {
+  if (!requests) return undefined
+  const { network: _answered, ...rest } = requests
+  return cleanRequests(rest)
 }
 
 /** A write's agent asks; what it may have at once and what waits. */
@@ -171,6 +181,7 @@ export function applyAgentAsk(input: {
       turnedDown.sites.push(site)
       continue
     }
+    if (sitesPending.size >= MAX_SITES) continue
     sitesPending.add(site)
     asked.sites.push(site)
   }
@@ -231,7 +242,10 @@ export function answerPageAccess(
     const asked = requests.records?.[id] ?? []
     const granted = editActionsOf(permissions.records[id])
     const before = access.records![id]
-    const actions = [...new Set([...asked, ...granted, ...(before?.actions ?? [])])]
+    // Allowing a new ask adds it to what the page has; turning a collection
+    // back on restores what a person had allowed before.
+    const restored = asked.length > 0 ? [] : (before?.actions ?? [])
+    const actions = [...new Set([...asked, ...granted, ...restored])]
       .filter((action): action is PageEditAction => PAGE_EDIT_ACTIONS.includes(action))
       .sort((a, b) => PAGE_EDIT_ACTIONS.indexOf(a) - PAGE_EDIT_ACTIONS.indexOf(b))
     if (actions.length === 0) throw new PageAccessAnswerError(`This page doesn't edit ${id}.`)
@@ -298,7 +312,7 @@ export function noteTriedSite(
   if (widget.permissions.network || (widget.permissions.sites ?? []).includes(site)) return null
   if ((widget.requests?.sites ?? []).includes(site)) return null
   if (decided(widget.access?.sites?.[site]?.state)) return null
-  if ((widget.requests?.sites?.length ?? 0) >= 50) return null
+  if ((widget.requests?.sites?.length ?? 0) >= MAX_SITES) return null
   return {
     ...(widget.requests ?? {}),
     sites: [...(widget.requests?.sites ?? []), site].sort(),

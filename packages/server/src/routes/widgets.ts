@@ -32,7 +32,7 @@ import { DocEditError } from "../markdown-edit.ts";
 import { pathIsHidden } from "../document-format-registry.ts";
 import { HIDDEN_NAME_MESSAGE } from "../document-path.ts";
 import { authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, pageAccessWarnings } from "../html-permission-authority.ts";
-import { answerPageAccess, editActionsOf, noteTriedSite, PageAccessAnswerError, siteOf, type PageAccessAnswer } from "../html-page-access.ts";
+import { answerPageAccess, editActionsOf, noteTriedSite, PageAccessAnswerError, siteOf, withoutNetworkAsk, type PageAccessAnswer } from "../html-page-access.ts";
 import { hasScope, type TokenIdentity } from "../token-store.ts";
 import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts";
 import {
@@ -679,12 +679,10 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
     const outcome = await withWidgetWriteLock(spaceId, widgetId, async () => {
       const current = (await readWidget(spaceId, widgetId)).data;
       if (!current) return { error: "Widget not found" };
-      const requests = current.requests ? { ...current.requests } : undefined;
-      if (requests) delete requests.network;
       const result = await updateWidgetMetadata(spaceId, widgetId, {
         pageAccess: {
           permissions: { ...current.permissions, network: false },
-          requests: requests && (requests.records || requests.sites) ? requests : undefined,
+          requests: withoutNetworkAsk(current.requests),
           access: current.access,
         },
         updatedBy: restWriteActor(c, parsed.data.updatedBy),
@@ -712,7 +710,15 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
       name: parsed.data.name,
       description: parsed.data.description,
       metadata: parsed.data.metadata,
-      ...(current ? { permissions: { ...current.permissions, network: true } } : {}),
+      ...(current
+        ? {
+            pageAccess: {
+              permissions: { ...current.permissions, network: true },
+              requests: withoutNetworkAsk(current.requests),
+              access: current.access,
+            },
+          }
+        : {}),
       updatedBy: restWriteActor(c, parsed.data.updatedBy),
     });
     if (result.error || !result.data) return { error: result.error ?? "Update failed" };

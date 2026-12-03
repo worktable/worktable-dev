@@ -12,6 +12,7 @@ import { widgetsRouter } from "./routes/widgets.ts";
 import { isPersonWriter } from "./html-permission-authority.ts";
 import { buildRecordCollectionSchema, createRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import type { TokenIdentity } from "./token-store.ts";
+import { updateWidgetMetadata } from "./widget-store.ts";
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts";
 
 const testDir = join(tmpdir(), `worktable-html-permissions-${Date.now()}`);
@@ -114,6 +115,12 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect(await csp()).toContain("https://example.com");
     await agentWrite({ permissions: { records: { tasks: { read: true, update: true, delete: true } } } });
     expect((await page()).pageAccess.asks.records).toEqual([{ collection: "tasks", name: "tasks", actions: ["delete"] }]);
+    // An Allow adds what was asked; an edit the page gave up stays given up.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
+    await agentWrite({ permissions: { records: { tasks: { read: true, update: true } } } });
+    await agentWrite({ permissions: { records: { tasks: { read: true, create: true, update: true } } } });
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
+    expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", actions: ["create", "update"], on: true }));
 
     // Turned down, it isn't asked again; switched off, it stops.
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false } })).status).toBe(200);
@@ -151,6 +158,16 @@ describe("who may grant an HTML Doc its permissions", () => {
     const revision = ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "feed", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
     await dispatchOperation("html.update", { spaceId: "meta", widgetId: "feed", html: `${html}<!-- edit -->`, expectedRevision: revision }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal });
     expect(await open()).not.toContain("https:");
+
+    // Answering an older any-website request leaves the page's other asks.
+    expect((await req("POST", "/api/spaces/meta/widgets", { id: "old", name: "Old", html: "<!doctype html><html><body></body></html>" })).status).toBe(201);
+    const stored = await updateWidgetMetadata("meta", "old", {
+      pageAccess: { permissions: { network: false, records: {}, state: { read: true, write: true } }, requests: { network: true, records: { tasks: ["update"] } } },
+    });
+    stored.release?.();
+    const oldPage = async () => (await req("GET", "/api/spaces/meta/documents/page?path=old")).json.page;
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(200);
+    expect((await oldPage()).pageAccess.asks.records).toEqual([expect.objectContaining({ collection: "tasks", actions: ["update"] })]);
   }, 30_000);
 
   it("counts people by how they signed in, not by a token's label", () => {

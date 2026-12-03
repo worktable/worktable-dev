@@ -504,8 +504,6 @@ export async function updateWidgetMetadata(
     name?: string;
     description?: string | null;
     metadata?: Record<string, unknown>;
-    /** Replaces the permissions; requests are dropped with them. */
-    permissions?: WidgetFile["permissions"];
     /** Replaces what the page may use, what it asks for and people's answers together. */
     pageAccess?: Pick<WidgetFile, "permissions" | "requests" | "access">;
     updatedBy?: string;
@@ -517,7 +515,6 @@ export async function updateWidgetMetadata(
   if (error || !existing) return { data: null, error: error ?? `Widget not found: ${widgetId}` };
   const next: WidgetFile = {
     ...existing,
-    ...(patch.permissions !== undefined ? { permissions: patch.permissions, requests: undefined } : {}),
     ...(patch.pageAccess !== undefined
       ? { permissions: patch.pageAccess.permissions, requests: patch.pageAccess.requests, access: patch.pageAccess.access }
       : {}),

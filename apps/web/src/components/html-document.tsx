@@ -179,6 +179,11 @@ function WidgetDetailPage({
 }) {
   const navigate = useNavigate()
   const readOnly = !page || page.capabilities.edit === false
+  // Read by the frame's message handler, which outlives the page check.
+  const readOnlyRef = useRef(readOnly)
+  useEffect(() => {
+    readOnlyRef.current = readOnly
+  }, [readOnly])
   const spaceEvents = useSpaceEvents(spaceId)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   // The frame may load from a row's revision before the route's check. Its
@@ -600,7 +605,7 @@ function WidgetDetailPage({
         // person answers. Each site once a frame.
         const site = (data as { site?: unknown }).site
         if (
-          !readOnly &&
+          !readOnlyRef.current &&
           typeof site === "string" &&
           data.spaceId === spaceId &&
           data.widgetId === widgetId &&
@@ -766,7 +771,7 @@ function WidgetDetailPage({
       window.removeEventListener("message", handleApiRequest)
       iframeElement?.removeEventListener("load", handleIframeLoad)
     }
-  }, [frameKey, frameSrc, navigate, readOnly, recheckPage, spaceId, validation, widgetId])
+  }, [frameKey, frameSrc, navigate, recheckPage, spaceId, validation, widgetId])
 
   const importantDiagnostics = useMemo(
     () =>

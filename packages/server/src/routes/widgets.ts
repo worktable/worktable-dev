@@ -14,7 +14,8 @@ import { applyLifetimeOnCreate, ArchiveOnSchema, lifetimeCreateError } from "../
 import { readSpace, slugifyDocPath } from "../store.ts";
 import { readDocumentCatalogSnapshot } from "../document-query.ts";
 import { getWidgetContentPath, getWidgetPath, listWidgets, readWidget, readWidgetDocument, setWidgetArchived, updateWidgetMetadata, withWidgetWriteLock, writeWidget } from "../widget-store.ts";
-import { createRecord, deleteRecord, queryRecords, readWidgetState, RecordQueryError, updateRecord, writeWidgetState } from "../record-store.ts";
+import { createRecord, deleteRecord, queryRecords, readRecord, readWidgetState, RecordQueryError, updateRecord, writeWidgetState } from "../record-store.ts";
+import { recordRevision } from "../record-revision.ts";
 import { applyWidgetTheme, getBlockingWidgetIssue, injectWidgetHostStyles, injectWidgetRuntime, normalizeTheme, validateWidgetHtml } from "../widget-authoring.ts";
 import { htmlSpaceImagesEnabled, inlineHtmlSpaceImages } from "../html-space-images.ts";
 import { builtFrame, builtFrameResponse } from "../html-frame-cache.ts";
@@ -511,7 +512,9 @@ async function handleRecordsQuery(c: Context, spaceId: string, widgetId: string,
           suggestedPermissions: { records: { [target]: { read: true } } },
         }, 403);
     }
-    return c.json(await queryRecords(spaceId, collectionId, body ?? {}, { authorizeCollection: widgetRecordReadGuard(access.widget!.permissions) }));
+    // Each Record carries its revision, which the page's runtime sends back
+    // with an update so it never writes over a change it hasn't seen.
+    return c.json(await queryRecords(spaceId, collectionId, body ?? {}, { authorizeCollection: widgetRecordReadGuard(access.widget!.permissions), revisions: true }));
   } catch (err) {
     if (err instanceof WidgetRecordAccessError) return c.json({
       error: err.message, code: "FORBIDDEN",
@@ -545,13 +548,24 @@ async function handleRecordPatch(c: Context, spaceId: string, widgetId: string, 
   const access = await ensureWidgetAccess(spaceId, widgetId, collectionId, "update");
   if (access.response) return access.response;
   const body = await c.req.json().catch(() => null);
-  const parsed = z.object({ data: z.record(z.string(), z.unknown()).optional(), metadata: z.record(z.string(), z.unknown()).optional() }).safeParse(body);
+  const parsed = z.object({
+    data: z.record(z.string(), z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+    /** The revision of the Record as the page last read it. */
+    ifRevision: z.string().min(1).max(256).optional(),
+  }).safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
   const result = await updateRecord(spaceId, collectionId, recordId, { ...parsed.data, updatedBy: `widget:${widgetId}` });
+  if (result.stale) {
+    // Someone changed a field this write sets since the page read it. Nothing
+    // was written; the page gets the Record as it is now.
+    const current = (await readRecord(spaceId, collectionId, recordId)).data;
+    return c.json({ error: result.error, code: "RECORD_CHANGED", ...(current ? { record: { ...current, revision: recordRevision(current) } } : {}) }, 409);
+  }
   if (result.error || !result.data) return c.json({ error: result.error ?? "Update failed", code: "VALIDATION_ERROR" }, 400);
   noteRecordMutated();
   wsManager.broadcast(spaceId, { type: "record_update", spaceId, collectionId, recordId, data: result.data });
-  return c.json({ record: result.data });
+  return c.json({ record: { ...result.data, revision: recordRevision(result.data) } });
 }
 
 async function handleRecordDelete(c: Context, spaceId: string, widgetId: string, collectionId: string, recordId: string) {

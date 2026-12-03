@@ -524,6 +524,35 @@ describe("the preview tools", () => {
     await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: latest })).rejects.toThrow("changed since you read it")
   })
 
+  it("tell an agent which Records changed since a time, and how", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Queue" })
+    const at = { spaceId, collectionId: "replies" }
+    await call("worktable_records_upsert_collection", {
+      ...at,
+      name: "Replies",
+      fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
+    })
+    for (const recordId of ["r1", "r2", "r3"]) {
+      await call("worktable_records_create", { ...at, recordId, data: { title: recordId, status: "pending" } })
+    }
+    await new Promise((done) => setTimeout(done, 5))
+    const since = new Date().toISOString()
+    await new Promise((done) => setTimeout(done, 5))
+    // A person decides two of them while the agent is away.
+    await updateRecord(spaceId as string, "replies", "r1", { data: { status: "approved" }, updatedBy: "user" })
+    await updateRecord(spaceId as string, "replies", "r2", { data: { status: "skipped" }, updatedBy: "user" })
+
+    const changed = await call("worktable_records_query", { ...at, changedSince: since })
+    expect((changed.records as Array<{ id: string }>).map((record) => record.id).sort()).toEqual(["r1", "r2"])
+    const changes = changed.changes as Record<string, { changes: Array<Record<string, unknown>>; total: number }>
+    expect(changes.r1).toMatchObject({ total: 1, changes: [{ kind: "changed", fields: { status: { before: "pending", after: "approved" } } }] })
+    expect(changes.r1!.changes[0]!.by).toHaveProperty("kind")
+    expect(changes.r2!.changes[0]).toMatchObject({ fields: { status: { after: "skipped" } } })
+    // It composes with a filter, and asks for a collection, not one Record.
+    expect(((await call("worktable_records_query", { ...at, changedSince: since, where: { status: "skipped" } })).records as Array<{ id: string }>).map((record) => record.id)).toEqual(["r2"])
+    await expect(call("worktable_records_query", { ...at, recordId: "r1", changedSince: since })).rejects.toThrow("changedSince queries a collection")
+  })
+
   it("name the Worktable a result came from and take a Space by its handle", async () => {
     const here = worktableLabel()!
     const made = await client!.callTool({ name: "worktable_spaces_write", arguments: { name: "Plans" } })

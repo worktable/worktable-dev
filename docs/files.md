@@ -1002,6 +1002,9 @@ an undo would put back.
   the revision read to the Record as stored (a change on disk, one not kept at
   the storage limit, or older than history is kept), it is refused without
   naming the change. Pages and the app don't send one yet.
+- On the preview surface `worktable_records_query` with `changedSince` returns
+  the Records written after that time, each with up to ten of its kept
+  changes since then.
 - Keeping a change is best effort: if it fails after the Record is written,
   the write stands and the failure is logged.
 

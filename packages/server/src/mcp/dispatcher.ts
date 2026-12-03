@@ -157,7 +157,7 @@ import {
   type CurrentFile,
 } from "../document-page-service.ts"
 import { FILE_NO_HISTORY_MESSAGE, fileNoHistory } from "../file-limits.ts"
-import type { FileNoHistory, RecordFile } from "@worktable/types"
+import type { FileNoHistory, RecordChange, RecordFile } from "@worktable/types"
 import { randomUUID } from "node:crypto"
 import { diffDocumentText, docBlocksAtRevision } from "../document-diff.ts"
 import {
@@ -342,6 +342,8 @@ import {
 } from "./schemas.ts"
 import { orientItems, SPACE_ORIENT_HINT, type OrientItem } from "./space-orientation.ts"
 import { recordRevision } from "../record-revision.ts"
+import { changesAfter } from "../record-history.ts"
+import { agentNamesByPrincipal } from "../agent-connection-store.ts"
 
 import { ensureParticipant, resolveParticipant } from "../participant-store.ts"
 import { listSkills } from "../skill-notices.ts"
@@ -847,6 +849,9 @@ export async function syncDocAfterToolWrite(
     },
   })
 }
+
+/** Changes a changedSince query returns for each Record. */
+const CHANGED_SINCE_PER_RECORD = 10
 
 /** The most of a Record's history one read returns, past its first change. */
 const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
@@ -2312,13 +2317,39 @@ async function _dispatchOperationInner(
       // An agent that asks for records without a limit gets one page, not
       // the whole collection in one response; nextCursor continues it.
       const pageByDefault = args["limit"] === undefined && !args["aggregate"]
+      // Each record's revision, and what changed since a moment, are held
+      // on the preview surface.
+      const preview = context.surface === "preview"
+      const changedSince = preview ? (args["changedSince"] as string | undefined) : undefined
+      const queryArgs = Object.fromEntries(
+        Object.entries(args).filter(([key]) => key !== "changedSince")
+      )
       const result = await queryRecords(
         spaceId,
         collectionId,
-        pageByDefault ? { ...args, limit: MCP_DEFAULT_RECORD_PAGE } : args,
-        // Each record's revision is held on the preview surface.
-        { groupEachValue: true, revisions: context.surface === "preview" }
+        pageByDefault ? { ...queryArgs, limit: MCP_DEFAULT_RECORD_PAGE } : queryArgs,
+        {
+          groupEachValue: true,
+          revisions: preview,
+          ...(changedSince !== undefined ? { updatedAfter: changedSince } : {}),
+        }
       )
+      if (changedSince !== undefined && Array.isArray(result.records)) {
+        const names = await agentNamesByPrincipal().catch(() => new Map<string, string>())
+        const changes: Record<string, { changes: RecordChange[]; total: number }> = {}
+        for (const record of result.records) {
+          const kept = await changesAfter(spaceId, collectionId, record.id, changedSince, CHANGED_SINCE_PER_RECORD)
+          changes[record.id] = {
+            total: kept.total,
+            changes: kept.changes.map((change) =>
+              change.by.kind === "agent" && names.has(change.by.id)
+                ? { ...change, by: { ...change.by, name: names.get(change.by.id)! } }
+                : change
+            ),
+          }
+        }
+        ;(result as typeof result & { changes?: typeof changes }).changes = changes
+      }
       const warnings = [...(result.warnings ?? [])]
       if (pageByDefault && result.nextCursor) {
         warnings.push(

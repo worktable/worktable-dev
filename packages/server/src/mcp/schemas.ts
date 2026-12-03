@@ -495,6 +495,14 @@ export const QueryRecordsInput = z.object({
     .array(z.string())
     .optional()
     .describe("Project record data down to these keys"),
+  // Taken from any caller; honoured on the preview surface only.
+  changedSince: z
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "An ISO time. Only Records changed after it, each with its changes since then: who made each, when, and every changed field before and after."
+    ),
   cursor: z
     .string()
     .optional()

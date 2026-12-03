@@ -510,15 +510,27 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
   // An agent already connected when the step opened isn't new, while one
   // that signed in since is recognized when its app is chosen. Its command
   // added Worktable to its rules, which finishes that step of Getting Started.
-  const rulesAdded = page.waitForRequest(
-    (request) =>
-      new URL(request.url()).pathname.endsWith("/api/profile/help") &&
-      request.postDataJSON()?.evidence === "rules-added"
-  )
+  // Later journeys share this server, so the marks are caught here.
+  const marked: unknown[] = []
+  for (const path of ["**/api/profile/help", "**/api/profile/setup"])
+    await page.route(path, async (route) => {
+      const body = route.request().postDataJSON()
+      if (body?.evidence !== "rules-added" && body?.done !== "agent-instructions")
+        return route.continue()
+      marked.push(body)
+      await route.fulfill({ json: { setup: { items: {} } } })
+    })
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
   const codex = await pickApp(page, "Codex")
   await expect(codex.getByRole("img", { name: "Connected" })).toBeVisible()
-  await rulesAdded
+  await expect
+    .poll(() => marked)
+    .toEqual(
+      expect.arrayContaining([
+        { evidence: "rules-added" },
+        { done: "agent-instructions" },
+      ])
+    )
   await expect(codex.getByLabel("Name", { exact: true })).toHaveValue("Codex")
   await expect(
     page.getByRole("button", { name: "Continue", exact: true })

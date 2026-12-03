@@ -188,8 +188,9 @@ export async function noticesFor(
           annotationId: source.annotationId,
           messageId: source.messageId,
           from,
-          // Nobody can change a reply's words once it is posted.
-          personWords: source.from.kind === "person",
+          // Not quoted unasked: a reply keeps no proof a person wrote it in
+          // the app, and a connected app's words wait until they are opened.
+          personWords: false,
           personPassage: false,
           excerpt: source.excerpt,
           ...(source.quote ? { quote: source.quote } : {}),

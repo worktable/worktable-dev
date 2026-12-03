@@ -1054,6 +1054,11 @@ const LEFT_BEHIND = z.object({
   items: z.array(z.string()).describe("Up to ten of them."),
 })
 
+const REACTION_EMOJI = z
+  .string()
+  .describe("One emoji, such as 👍, to react with.")
+const REACTION_REMOVE = z.boolean().describe("true takes your reaction with this emoji off.")
+
 const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   // Storage: orientation says when the Worktable is close to its limit,
   // and a file's history says when older versions were removed there.
@@ -1410,11 +1415,35 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       ),
     }),
   }),
-  // Comments: a comment's text cannot be changed after posting; reply instead.
+  // Reactions: an agent acknowledges a message or a comment without
+  // replying, which wakes nobody, and reads the reactions on each message.
+  worktable_threads_update: (tool) => ({
+    ...tool,
+    description:
+      "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Before your first answer to a human-started conversation, set a short title with onlyIfAutomatic: true, which keeps a title a person or another agent already chose. Rename unconditionally only when asked to change a title. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      messageId: z.string().optional().describe("With emoji: the message to react to."),
+      emoji: REACTION_EMOJI.optional(),
+      remove: REACTION_REMOVE.optional(),
+    }),
+    runs: [...tool.runs, ["worktable_threads_write", "react"]],
+    route: (args) => {
+      if (args.emoji === undefined) {
+        if (args.messageId !== undefined || args.remove !== undefined)
+          throw new ToolArgumentError("messageId and remove go with emoji.")
+        return tool.route(args)
+      }
+      if (args.title !== undefined || args.assignResponse !== undefined)
+        throw new ToolArgumentError("React in a call of its own.")
+      if (args.messageId === undefined) throw new ToolArgumentError("emoji needs messageId.")
+      return step("worktable_threads_write", "react", args)
+    },
+  }),
   worktable_annotations_write: (tool) => ({
     ...tool,
     description:
-      "Comment on a Doc, HTML Doc or block, or reply to a comment with replyTo, optionally sending it to people or agents with to. With annotationId, change a comment's title, labels or status with patch, or resolve it. A comment's text cannot be changed after posting; reply instead.",
+      "Comment on a Doc, HTML Doc or block, or reply to a comment with replyTo, optionally sending it to people or agents with to. With annotationId, change a comment's title, labels or status with patch, resolve it, or react to it with emoji (messageId for one of its replies). A comment's text cannot be changed after posting; reply instead. A reaction acknowledges without replying: it wakes nobody and doesn't answer a request for a reply.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       patch: (tool.inputSchema.shape.patch as z.ZodOptional<z.ZodObject>)
@@ -1422,12 +1451,34 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         .omit({ body: true })
         .strict()
         .optional(),
+      messageId: z
+        .string()
+        .optional()
+        .describe("With emoji: the reply to react to. Omit to react to the comment itself."),
+      emoji: REACTION_EMOJI.optional(),
+      remove: REACTION_REMOVE.optional(),
     }),
+    runs: [...tool.runs, ["worktable_annotations_write", "react"]],
+    route: (args) => {
+      if (args.emoji === undefined) {
+        if (args.messageId !== undefined || args.remove !== undefined)
+          throw new ToolArgumentError("messageId and remove go with emoji.")
+        return tool.route(args)
+      }
+      if (args.annotationId === undefined) throw new ToolArgumentError("emoji needs annotationId.")
+      if (args.replyTo !== undefined || args.resolved !== undefined || args.patch !== undefined)
+        throw new ToolArgumentError("React in a call of its own.")
+      return step("worktable_annotations_write", "react", args)
+    },
+  }),
+  worktable_annotations_read: (tool) => ({
+    ...tool,
+    description: `${tool.description} The comment and each reply list their reactions.`,
   }),
   worktable_threads_read: (tool) => ({
     ...tool,
     description:
-      "Read a thread's messages by threadId, paging with after and before, or one message by messageId. Set wait to wait up to waitSeconds for messages after after. Omit threadId to list threads, filtered by Space, participant or delivery state. The list leaves out archived threads, those quiet for 7 days or archived by hand; set includeArchived to list them too. An archived thread still reads by threadId, and a message posted to it brings it back. Set participants to list the people and agents you can message.",
+      "Read a thread's messages by threadId, paging with after and before, or one message by messageId. Set wait to wait up to waitSeconds for messages after after. Omit threadId to list threads, filtered by Space, participant or delivery state. The list leaves out archived threads, those quiet for 7 days or archived by hand; set includeArchived to list them too. An archived thread still reads by threadId, and a message posted to it brings it back. Set participants to list the people and agents you can message. Each message lists its reactions.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       includeArchived: threadsList.includeArchived!,

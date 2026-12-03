@@ -6,7 +6,7 @@
 // address, named by participant ID or by name. Agents among them reply in the
 // Doc; the request each one gets is recorded on the comment.
 
-import type { AnnotationRecipient } from "@worktable/types"
+import type { AnnotationRecipient, Reactor } from "@worktable/types"
 import { resolveParticipant } from "./participant-store.ts"
 import { listThreadParticipants } from "./thread-service.ts"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
@@ -99,4 +99,15 @@ export async function commentReplier(
 ): Promise<CommentReplier> {
   const { participant } = await resolveParticipant(identity)
   return { participantId: participant.id, kind: participant.kind }
+}
+
+/** Whoever is reacting, as a Threads participant. */
+export async function commentReactor(
+  identity: Pick<TokenIdentity, "agent" | "principal">
+): Promise<Reactor> {
+  const { participant } = await resolveParticipant(identity)
+  if (participant.kind === "system") {
+    throw new CommentRecipientError("Only people and agents react")
+  }
+  return { id: participant.id, kind: participant.kind, name: participant.name }
 }

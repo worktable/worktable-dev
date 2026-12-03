@@ -7,6 +7,7 @@ import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
 import {
   assertMayReply,
+  commentReactor,
   commentReplier,
   commentRecipients,
 } from "../comment-recipients.ts"
@@ -303,6 +304,7 @@ import {
   readAnnotationContext,
   listAnnotations,
   readAnnotation,
+  reactAnnotation,
   replyAnnotation,
   resolveAnnotation,
   updateAnnotation,
@@ -316,6 +318,8 @@ import {
   PendingInput,
   ReplyAnnotationInputPreview,
   UpdateAnnotationInput,
+  ReactAnnotationInput,
+  ReactThreadMessageInput,
   ResolveAnnotationInput,
   GetAnnotationContextInput,
   ListThreadsInput,
@@ -368,6 +372,7 @@ import {
   listThreadSummaries,
   postThreadMessage,
   renameThreadTitle,
+  reactToMessage,
   progressDelivery,
   readThreadMessages,
   readThreadMessage,
@@ -1184,6 +1189,9 @@ async function addsToSpace(
   }
 }
 
+/** Refused on the released surface, which does not list it. */
+const NOT_RELEASED = "This Worktable doesn't offer that yet."
+
 export async function dispatchOperation(
   operationId: OperationId,
   args: Record<string, unknown>,
@@ -1384,6 +1392,10 @@ async function _dispatchOperationInner(
     }
     case "threads.rename": {
       return await renameThreadTitle(RenameThreadInput.parse(args))
+    }
+    case "threads.react": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      return await reactToMessage(identity, ReactThreadMessageInput.parse(args))
     }
     case "threads.assign_response": {
       const parsed = AssignResponseRequestInput.parse(args)
@@ -3397,6 +3409,31 @@ async function _dispatchOperationInner(
         type: "annotation_update",
         spaceId: parsed.spaceId,
         data: { annotationId: annotation.id, annotation, event: "updated" },
+      })
+      return { ok: true, annotation }
+    }
+    case "annotations.react": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      const parsed = ReactAnnotationInput.parse(args)
+      const reactor = await commentReactor(identity)
+      await assertMayReply(identity, parsed.spaceId, parsed.annotationId, {
+        participantId: reactor.id,
+        kind: reactor.kind,
+      })
+      const annotation = await reactAnnotation(
+        parsed.spaceId,
+        parsed.annotationId,
+        {
+          messageId: parsed.messageId,
+          reactor,
+          emoji: parsed.emoji,
+          remove: parsed.remove ?? false,
+        }
+      )
+      wsManager.broadcast(parsed.spaceId, {
+        type: "annotation_update",
+        spaceId: parsed.spaceId,
+        data: { annotationId: annotation.id, annotation, event: "reacted" },
       })
       return { ok: true, annotation }
     }

@@ -5,6 +5,7 @@ import {
   HTML_ELEMENT_QUOTE_LENGTH,
   type HtmlElement,
 } from "./html-element";
+import { ReactionSchema } from "./reactions";
 
 export const AnnotationCategorySchema = z.enum(["comment", "instruction"]);
 
@@ -99,6 +100,7 @@ export const AnnotationMessageSchema = z.object({
   author: AnnotationAuthorSchema,
   body: z.string(),
   createdAt: z.string(),
+  reactions: z.array(ReactionSchema).optional(),
 });
 
 export const AnnotationRequestStatusSchema = z.enum(["open", "replied", "withdrawn"]);
@@ -177,6 +179,8 @@ export const AnnotationSchema = z.object({
   requests: z.array(AnnotationRequestSchema).optional(),
   /** Who wrote the text it is about, when it was sent to someone. */
   passageAuthor: AnnotationPassageAuthorSchema.optional(),
+  /** Emoji on the comment itself; a reply's are on the reply. */
+  reactions: z.array(ReactionSchema).optional(),
 });
 
 /**

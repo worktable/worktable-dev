@@ -2,13 +2,14 @@ import { requireScope, restWriteActor } from "../auth.ts";
 import { reservedAnnotationInput } from "../annotation-origin.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { ANNOTATION_SENT_TO_KEY, AnnotationTargetSchema, WidgetIdSchema, annotationSentTo, type Annotation, type AnnotationAuthor, type AnnotationTarget } from "@worktable/types";
+import { ANNOTATION_SENT_TO_KEY, AnnotationTargetSchema, ReactionEmojiSchema, ReactionLimitError, WidgetIdSchema, annotationSentTo, type Annotation, type AnnotationAuthor, type AnnotationTarget } from "@worktable/types";
 import {
   createAnnotation,
   annotationForReader,
   readAnnotationContext,
   listAnnotations,
   readAnnotation,
+  reactAnnotation,
   replyAnnotation,
   resolveAnnotation,
   updateAnnotation,
@@ -23,9 +24,11 @@ import {
   CommentReplyRefusedError,
   MAX_COMMENT_RECIPIENTS,
   assertMayReply,
+  commentReactor,
   commentRecipients,
   commentReplier,
 } from "../comment-recipients.ts";
+import { CommentMessageNotFoundError } from "../comment-reactions.ts";
 import { completeHelpEvidence, setupKeyForIdentity } from "../personal-setup.ts";
 import { assertSpaceAccess, commentAccess } from "../team-policy.ts";
 import {
@@ -78,6 +81,13 @@ const ReplySchema = z.object({
   body: z.string().min(1),
   author: AnnotationAuthorSchema.optional(),
   to: z.array(z.string().min(1)).max(MAX_COMMENT_RECIPIENTS).optional(),
+});
+
+const ReactSchema = z.object({
+  emoji: ReactionEmojiSchema,
+  /** A reply's id; the comment itself when omitted. */
+  messageId: z.string().min(1).optional(),
+  remove: z.boolean().optional(),
 });
 
 const ResolveSchema = z.object({
@@ -280,6 +290,31 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
   });
   broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });
   return c.json({ ok: true, replyId: result.replyId, annotation: shown(c, result.annotation) });
+});
+
+// Reacting takes what replying takes.
+annotationsRouter.post("/:annotationId/reactions", requireScope("annotations:reply", commentAccess), async (c) => {
+  const spaceId = c.req.param("spaceId") ?? "";
+  const annotationId = c.req.param("annotationId") ?? "";
+  const parsed = ReactSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
+  const reactor = await commentReactor(c.get("identity"));
+  try {
+    await assertMayReply(c.get("identity"), spaceId, annotationId, { participantId: reactor.id, kind: reactor.kind });
+    const annotation = await reactAnnotation(spaceId, annotationId, {
+      messageId: parsed.data.messageId,
+      reactor,
+      emoji: parsed.data.emoji,
+      remove: parsed.data.remove ?? false,
+    });
+    broadcast(spaceId, annotation.id, { annotation, event: "reacted" });
+    return c.json({ ok: true, annotation: shown(c, annotation) });
+  } catch (error) {
+    if (error instanceof CommentReplyRefusedError) return c.json({ error: error.message, code: error.code }, 403);
+    if (error instanceof CommentMessageNotFoundError) return c.json({ error: error.message, code: error.code }, 404);
+    if (error instanceof ReactionLimitError) return c.json({ error: error.message, code: error.code }, 400);
+    throw error;
+  }
 });
 
 annotationsRouter.post("/:annotationId/resolve", requireScope("annotations:write"), async (c) => {

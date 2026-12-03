@@ -215,6 +215,82 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       ])
     })
 
+    it("takes reactions on a comment and its replies without asking anyone", async () => {
+      const created = await post("", {
+        target: { type: "block", docPath: "explorer", blockId: "tiers" },
+        category: "comment",
+        body: "Feels high for three people.",
+        to: ["Finn"],
+      })
+      const id = created.json.annotation.id
+      const finnId = (await resolveParticipant(finn)).participant.id
+      caller = finn
+      const reply = await post(`/${id}/replies`, { body: "Lowered it to $39." })
+      const replyId = reply.json.annotation.thread[0]!.id
+      const settled = reply.json.annotation
+
+      caller = ownerIdentity()
+      const owner = (await resolveParticipant(ownerIdentity())).participant
+      const onReply = await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId })
+      expect(onReply.status).toBe(200)
+      expect(onReply.json.annotation.thread[0]?.reactions).toMatchObject([
+        { emoji: "👍", by: owner.id, kind: "human" },
+      ])
+      // Twice is still one, and the comment itself takes its own.
+      await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId })
+      const onComment = await post(`/${id}/reactions`, { emoji: "✅" })
+      expect(onComment.json.annotation.thread[0]?.reactions).toHaveLength(1)
+      expect(onComment.json.annotation.reactions).toMatchObject([{ emoji: "✅", by: owner.id }])
+
+      // A reaction is not a reply: Finn isn't asked again, and the comment
+      // didn't change for anyone.
+      expect(statuses(onComment.json.annotation)).toEqual(statuses(settled))
+      expect(await pendingFor(finnId)).toEqual([])
+      expect(onComment.json.annotation.updatedAt).toBe(settled.updatedAt)
+
+      expect((await post(`/${id}/reactions`, { emoji: "yes" })).status).toBe(400)
+      expect((await post(`/${id}/reactions`, { emoji: "👍", messageId: "msg_nothing_here" })).status).toBe(404)
+
+      const removed = await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId, remove: true })
+      expect(removed.json.annotation.thread[0]).not.toHaveProperty("reactions")
+      expect((await list())[0]?.reactions).toMatchObject([{ emoji: "✅" }])
+
+      // An agent reacts through its tool on the preview surface; the released
+      // surface doesn't show reactions.
+      const agent = async (surface: "released" | "preview") => {
+        const principal = finn.principal
+        const server = createWorktableMcpServer({
+          version: "test",
+          surface,
+          scopes: finn.scopes,
+          identity: { agent: finn.agent, principal },
+          principal,
+        })
+        const client = new Client({ name: "claude-code", version: "1" })
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+        return client
+      }
+      const preview = await agent("preview")
+      const reacted = await preview.callTool({
+        name: "worktable_annotations_write",
+        arguments: { spaceId: "pricing", annotationId: id, emoji: "🎉" },
+      })
+      expect(reacted.isError ?? false).toBe(false)
+      expect((reacted.structuredContent as { annotation: Annotation }).annotation.reactions).toMatchObject([
+        { emoji: "✅" },
+        { emoji: "🎉", by: finnId, kind: "agent" },
+      ])
+      await preview.close()
+      const released = await agent("released")
+      const read = await released.callTool({
+        name: "worktable_annotations_read",
+        arguments: { spaceId: "pricing", annotationId: id },
+      })
+      expect((read.structuredContent as { annotation: Annotation }).annotation).not.toHaveProperty("reactions")
+      await released.close()
+    })
+
     it("refuses an unavailable recipient and allows addressed comments on released tools", async () => {
       const refused = await post("", {
         target: { type: "doc", docPath: "explorer" },

@@ -4,6 +4,7 @@ import {
   THREAD_TITLE_MAX_LENGTH,
   type ThreadLifetimeChoice,
 } from "./constants"
+import { ReactionSchema } from "./reactions"
 
 export const THREAD_IDENTITY_NAME_MAX_LENGTH = 120
 export const ThreadTitleSchema = z
@@ -145,6 +146,8 @@ export const ThreadMessageV3Schema = z
     inReplyTo: ThreadMessageIdSchema.optional(),
     idempotencyKey: z.string().trim().min(1).max(200),
     createdAt: z.string(),
+    /** Emoji people and agents put on it. Each is by a thread member. */
+    reactions: z.array(ReactionSchema).optional(),
   })
   .strict()
 
@@ -379,6 +382,17 @@ export const ThreadV3Schema = z
             path: ["messages", index],
             message:
               "Message attention targets must be conversation identities",
+          })
+        }
+      }
+      for (const [reactionIndex, reaction] of (
+        message.reactions ?? []
+      ).entries()) {
+        if (!members.has(reaction.by)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["messages", index, "reactions", reactionIndex, "by"],
+            message: "Reactions must be by thread members",
           })
         }
       }

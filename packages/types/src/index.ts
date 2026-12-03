@@ -13,6 +13,7 @@ export * from "./markdown";
 export * from "./delimited-text";
 export * from "./file-types";
 export * from "./annotations";
+export * from "./reactions";
 export * from "./passage";
 export * from "./html-element";
 export * from "./widgets";

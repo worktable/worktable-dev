@@ -37,6 +37,7 @@ import {
   listLegacyCompatibleAnnotationsV2,
   dismissDocumentAnnotationRequestsV2,
   readLegacyCompatibleAnnotationV2,
+  reactLegacyCompatibleAnnotationV2,
   replyLegacyCompatibleAnnotationV2,
   resolveLegacyCompatibleAnnotationV2,
   setDocumentAnnotationsMetadataV2,
@@ -44,6 +45,7 @@ import {
 } from "./document-annotation-service.ts"
 import { readWorkspaceStorageLayoutAt } from "./workspace-storage-v2.ts"
 import { BoundedFileReadError } from "./bounded-file.ts"
+import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
 import { addRequests, requestsAfterDone, requestsAfterReply, type CommentReplier } from "./annotation-requests.ts"
 import {
   noteCommentChanged,
@@ -636,6 +638,26 @@ export async function replyAnnotation(spaceId: string, annotationId: string, bod
     }
   }
   return result
+}
+
+/**
+ * Add or remove one emoji on a comment or one of its replies. Nobody is asked
+ * anything and the comment's requests stay as they were.
+ */
+export async function reactAnnotation(spaceId: string, annotationId: string, reaction: CommentReactionInput): Promise<Annotation> {
+  assertSpaceAccess(spaceId, commentAccess());
+  if (await usesDocumentDataV2()) {
+    return reactLegacyCompatibleAnnotationV2(spaceId, annotationId, reaction)
+  }
+  return withAnnotationStoreLock(spaceId, async () => {
+    const found = await findAnnotation(spaceId, annotationId);
+    const annotation = commentWithReaction(found.annotation, reaction, new Date().toISOString());
+    if (annotation === found.annotation) return annotation;
+    found.file.annotations[found.index] = annotation;
+    await writeAnnotationFile(spaceId, found.key, found.file);
+    noteLegacyComment(spaceId, annotation);
+    return annotation;
+  }, commentAccess())
 }
 
 /**

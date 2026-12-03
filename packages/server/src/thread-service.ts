@@ -70,6 +70,7 @@ import {
   assignThreadMessage,
   withdrawThreadRequests,
   createThread,
+  reactToThreadMessage,
   findThreadAppendRetry,
   findThreadCreationRetry,
   findThread,
@@ -1563,6 +1564,35 @@ export async function assignResponseRequest(
     )
   )
   return updated
+}
+
+/**
+ * Add or remove the caller's emoji on a message. It wakes nobody, asks
+ * nothing and closes nothing: a request for a reply waits for a reply.
+ */
+export async function reactToMessage(
+  identity: ThreadIdentity,
+  input: {
+    location?: ThreadLocation
+    threadId: string
+    messageId: string
+    emoji: string
+    remove?: boolean
+  }
+): Promise<{ threadId: string; revision: number; message: ThreadMessage }> {
+  const existing = await findThread(input.threadId, input.location)
+  const actor = (await participantForIdentity(identity)).participant
+  const { thread, message } = await reactToThreadMessage(
+    threadLocation(existing),
+    existing.id,
+    {
+      messageId: input.messageId,
+      reactor: actor,
+      emoji: input.emoji,
+      remove: input.remove ?? false,
+    }
+  )
+  return { threadId: thread.id, revision: thread.revision, message }
 }
 
 /** The reader lets go of what a thread asked them, without replying. */

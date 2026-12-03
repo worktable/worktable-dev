@@ -503,6 +503,74 @@ describe("thread MCP operations", () => {
     ).toEqual([fresh, quiet])
   })
 
+  it("lets an agent acknowledge a message with a reaction that asks nobody, on the preview surface only", async () => {
+    const scopes = ["threads:read", "threads:write", "threads:participate"]
+    const finnPreview = await connect("claude-code@work", finn, scopes, "claude-code@work", "preview")
+    const finnReleased = await connect("claude-code@work", finn, scopes)
+    const atlasPreview = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+    const flat = async (client: Client, name: string, args: Record<string, unknown>) => {
+      const response = await client.callTool({ name, arguments: args })
+      return {
+        error: response.isError ?? false,
+        result: response.structuredContent as Record<string, unknown>,
+      }
+    }
+    const posted = await call(atlasPreview, "worktable_threads_write", {
+      action: "post",
+      to: "Finn",
+      body: "Deployed the fix.",
+      idempotencyKey: "mcp-react-1",
+      expectsReply: false,
+    })
+    const where = { location: { kind: "space", spaceId: "connected-agents" }, threadId: posted.threadId }
+    const thread = (client: Client) =>
+      flat(client, "worktable_threads_read", { threadId: posted.threadId })
+
+    const before = (await thread(finnPreview)).result
+    const reacted = await flat(finnPreview, "worktable_threads_update", {
+      ...where,
+      messageId: posted.messageId,
+      emoji: "❤",
+    })
+    expect(reacted.error).toBe(false)
+    expect(reacted.result.message).toMatchObject({
+      reactions: [{ emoji: "❤️", kind: "agent", name: "Finn" }],
+    })
+    // The same emoji again is one reaction, and a second emoji is another.
+    await flat(finnPreview, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "❤️" })
+    await flat(finnPreview, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "👀" })
+
+    const after = (await thread(atlasPreview)).result
+    const message = (after.messages as Array<Record<string, unknown>>)[0]!
+    expect((message.reactions as Array<{ emoji: string }>).map((reaction) => reaction.emoji)).toEqual(["❤️", "👀"])
+    // Nothing new was said: no new message, the thread didn't move, and
+    // nobody was asked anything.
+    expect(after.messages).toHaveLength(1)
+    expect((after.thread as { updatedAt: string }).updatedAt).toBe(
+      (before.thread as { updatedAt: string }).updatedAt
+    )
+    expect(await call(atlasPreview, "worktable_thread_delivery", { action: "claim", waitSeconds: 0 })).toMatchObject({ delivery: null })
+
+    // Not one emoji, or nothing to react to: refused.
+    expect((await flat(finnPreview, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "ok" })).error).toBe(true)
+    expect((await flat(finnPreview, "worktable_threads_update", { ...where, emoji: "👍" })).error).toBe(true)
+
+    await flat(finnPreview, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "👀", remove: true })
+    const removed = (await thread(atlasPreview)).result.messages as Array<Record<string, unknown>>
+    expect((removed[0]!.reactions as Array<{ emoji: string }>).map((reaction) => reaction.emoji)).toEqual(["❤️"])
+
+    // The released surface neither takes nor returns reactions.
+    expect((await flat(finnReleased, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "👍" })).error).toBe(true)
+    expect(
+      (await finnReleased.callTool({
+        name: "worktable_threads_write",
+        arguments: { request: { action: "react", ...where, messageId: posted.messageId, emoji: "👍" } },
+      })).isError
+    ).toBe(true)
+    const released = (await thread(finnReleased)).result.messages as Array<Record<string, unknown>>
+    expect(released[0]).not.toHaveProperty("reactions")
+  })
+
   it("keeps runtime delivery inaccessible to a normal thread client", async () => {
     const client = await connect("claude-code@work", finn, [
       "threads:read",

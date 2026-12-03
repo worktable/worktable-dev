@@ -46,7 +46,7 @@ export class HtmlPermissionError extends Error {
  * A writer can leave a page with only the Record access it holds itself.
  * Throws when the page would read or edit Records its writer can't.
  */
-export function assertWriterHolds(permissions: Permissions | undefined, scopes: readonly string[]): void {
+export function assertWriterHolds(permissions: Permissions | undefined, scopes: string[]): void {
   for (const [collectionId, grant] of Object.entries(permissions?.records ?? {})) {
     for (const action of RECORD_ACTIONS) {
       if (!grant[action]) continue

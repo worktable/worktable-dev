@@ -101,7 +101,7 @@ to connect your Cloud account to your member account.
 
 ## Connect a remote agent
 
-Open **Settings → Agents** and choose your app under **Connect App**. On a Teams
+Open **Settings → Agents** and choose your app in **Add Agent**. On a Teams
 Worktable, always use Settings so the connection belongs to the member who
 approves it.
 
@@ -113,7 +113,7 @@ worktable agent invite
 
 Run the printed command on the agent's machine. The pairing is single-use.
 
-If the guided command doesn't fit, choose **Other** under **Connect App** and
+If the guided command doesn't fit, choose **Other** under **Other Ways to Connect** in **Add Agent** and
 create an **Access Token** under **Other Ways**, or print the client
 configuration on the host:
 
@@ -126,7 +126,8 @@ shared documents, URLs and command logs.
 
 ## Manage access
 
-**Settings → Agents** lists connected agents, each with its access and Remove.
+**Settings → Agents** lists connected agents; select one to see and change its
+access or remove it.
 **Advanced → Access tokens** lists manually created credentials. Remove or
 revoke anything that should no longer have access.
 

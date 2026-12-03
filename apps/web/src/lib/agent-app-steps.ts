@@ -86,10 +86,20 @@ export type AppId =
   | "perplexity"
   | "other"
 
+/** How the app picker groups apps. */
+export type AppGroup = "chat" | "coding" | "always-on" | "other"
+
+export const APP_GROUPS: ReadonlyArray<{ id: AppGroup; label: string }> = [
+  { id: "chat", label: "Chat Apps" },
+  { id: "coding", label: "Coding Agents" },
+  { id: "always-on", label: "Always-On Agents" },
+]
+
 export interface AgentApp {
   id: AppId
   name: string
   platform: AgentPlatformId
+  group: AppGroup
   /** Apps that answer threads on their own. */
   alwaysOn?: boolean
 }
@@ -100,32 +110,32 @@ export interface AgentApp {
  * its setup works anywhere.
  */
 export const AGENT_APPS: AgentApp[] = [
-  { id: "claude", name: "Claude", platform: "claude" },
-  { id: "chatgpt", name: "ChatGPT", platform: "chatgpt" },
-  { id: "claude-code", name: "Claude Code", platform: "claude-code" },
-  { id: "codex", name: "Codex", platform: "codex" },
-  { id: "openclaw", name: "OpenClaw", platform: "openclaw", alwaysOn: true },
-  { id: "hermes", name: "Hermes", platform: "hermes", alwaysOn: true },
-  { id: "grok-bot", name: "Grok Bot", platform: "grok-bot", alwaysOn: true },
-  { id: "cursor", name: "Cursor", platform: "cursor" },
-  { id: "opencode", name: "OpenCode", platform: "opencode" },
-  { id: "kilo", name: "Kilo", platform: "kilo" },
-  { id: "vscode", name: "VS Code", platform: "vscode" },
-  { id: "copilot", name: "Copilot CLI", platform: "copilot" },
-  { id: "gemini", name: "Gemini", platform: "gemini" },
-  { id: "gemini-cli", name: "Gemini CLI", platform: "gemini-cli" },
-  { id: "antigravity", name: "Antigravity", platform: "antigravity" },
-  { id: "devin", name: "Devin", platform: "devin" },
-  { id: "junie", name: "Junie", platform: "junie" },
-  { id: "cline", name: "Cline", platform: "cline" },
-  { id: "pi", name: "Pi", platform: "pi" },
-  { id: "droid", name: "Factory Droid", platform: "droid" },
-  { id: "amp", name: "Amp", platform: "amp" },
-  { id: "zed", name: "Zed", platform: "zed" },
-  { id: "warp", name: "Warp", platform: "warp" },
-  { id: "kiro", name: "Kiro", platform: "kiro" },
-  { id: "perplexity", name: "Perplexity", platform: "perplexity" },
-  { id: "other", name: "Other", platform: "other" },
+  { id: "claude", name: "Claude", platform: "claude", group: "chat" },
+  { id: "chatgpt", name: "ChatGPT", platform: "chatgpt", group: "chat" },
+  { id: "claude-code", name: "Claude Code", platform: "claude-code", group: "coding" },
+  { id: "codex", name: "Codex", platform: "codex", group: "coding" },
+  { id: "openclaw", name: "OpenClaw", platform: "openclaw", group: "always-on", alwaysOn: true },
+  { id: "hermes", name: "Hermes", platform: "hermes", group: "always-on", alwaysOn: true },
+  { id: "grok-bot", name: "Grok Bot", platform: "grok-bot", group: "chat", alwaysOn: true },
+  { id: "cursor", name: "Cursor", platform: "cursor", group: "coding" },
+  { id: "opencode", name: "OpenCode", platform: "opencode", group: "coding" },
+  { id: "kilo", name: "Kilo", platform: "kilo", group: "coding" },
+  { id: "vscode", name: "VS Code", platform: "vscode", group: "coding" },
+  { id: "copilot", name: "Copilot CLI", platform: "copilot", group: "coding" },
+  { id: "gemini", name: "Gemini", platform: "gemini", group: "chat" },
+  { id: "gemini-cli", name: "Gemini CLI", platform: "gemini-cli", group: "coding" },
+  { id: "antigravity", name: "Antigravity", platform: "antigravity", group: "coding" },
+  { id: "devin", name: "Devin", platform: "devin", group: "always-on" },
+  { id: "junie", name: "Junie", platform: "junie", group: "coding" },
+  { id: "cline", name: "Cline", platform: "cline", group: "coding" },
+  { id: "pi", name: "Pi", platform: "pi", group: "coding" },
+  { id: "droid", name: "Factory Droid", platform: "droid", group: "coding" },
+  { id: "amp", name: "Amp", platform: "amp", group: "coding" },
+  { id: "zed", name: "Zed", platform: "zed", group: "coding" },
+  { id: "warp", name: "Warp", platform: "warp", group: "coding" },
+  { id: "kiro", name: "Kiro", platform: "kiro", group: "coding" },
+  { id: "perplexity", name: "Perplexity", platform: "perplexity", group: "chat" },
+  { id: "other", name: "Other", platform: "other", group: "other" },
 ]
 
 /** The apps that can connect here. */

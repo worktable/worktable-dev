@@ -6,15 +6,11 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
-import { cn } from "@worktable/ui/lib/utils"
 import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 
 /**
- * One person, invitation or agent in a Settings list. Its role, access or
- * status and the remove button sit in fixed columns, so they line up down the
- * list. `wide` makes room for a longer status, such as Read and Reply. A list
- * whose rows have no remove button at all leaves `action` out, and its rows
- * drop that column.
+ * One person or invitation. Role or status and the remove button sit in
+ * fixed columns, so they line up down the list.
  */
 export function PersonRow({
   avatar,
@@ -22,36 +18,22 @@ export function PersonRow({
   detail,
   status,
   action,
-  wide = false,
 }: {
   avatar: ReactNode
   name: ReactNode
-  detail?: ReactNode
+  detail: string
   status: ReactNode
-  action?: ReactNode
-  wide?: boolean
+  action: ReactNode
 }) {
-  const column = action !== undefined
   return (
-    <li
-      className={cn(
-        "grid min-h-14 items-center gap-3 px-1 py-2",
-        wide
-          ? column
-            ? "grid-cols-[auto_minmax(0,1fr)_9rem_2rem]"
-            : "grid-cols-[auto_minmax(0,1fr)_9rem]"
-          : "grid-cols-[auto_minmax(0,1fr)_7rem_2rem]"
-      )}
-    >
+    <li className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_7rem_2rem] items-center gap-3 px-1 py-2">
       {avatar}
       <div className="min-w-0">
         <p className="truncate text-sm font-medium text-foreground">{name}</p>
-        {detail ? (
-          <p className="truncate text-xs text-muted-foreground">{detail}</p>
-        ) : null}
+        <p className="truncate text-xs text-muted-foreground">{detail}</p>
       </div>
       <div className="flex">{status}</div>
-      {column ? <div className="flex justify-end">{action}</div> : null}
+      <div className="flex justify-end">{action}</div>
     </li>
   )
 }

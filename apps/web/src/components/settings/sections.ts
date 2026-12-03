@@ -81,6 +81,11 @@ export interface SettingsSection {
   label: string
   /** One-liner under the section title in the content-pane header. */
   description?: string
+  /**
+   * Fills the pane's width and, on desktop, its height, scrolling its own
+   * parts. Other sections keep a reading column and scroll with the pane.
+   */
+  fills?: boolean
   icon: LucideIcon
   component: ComponentType
   /** Download code ahead without mounting a section's effects. */
@@ -113,6 +118,7 @@ const AGENTS: SettingsSection = {
   group: "Worktable",
   label: "Agents",
   description: "Connect agents and manage their access.",
+  fills: true,
   icon: Bot,
   component: AgentsSection.Component,
   preload: AgentsSection.preload,

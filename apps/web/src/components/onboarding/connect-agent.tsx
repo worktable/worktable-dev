@@ -1,5 +1,6 @@
 import { AgentInstructions } from "@/components/agent-instructions"
 import {
+  APP_GROUPS,
   APP_STEPS,
   CODING_PLUGIN_STEPS,
   addressStep,
@@ -349,15 +350,6 @@ function PairingPanel({
 
   return (
     <>
-      <Instruction>
-        {agent
-          ? place === "computer"
-            ? "Run this in your terminal."
-            : `Run this where ${agent.name} runs.`
-          : client
-            ? "Run this in your terminal."
-            : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
-      </Instruction>
       {another ? (
         <div className="mb-3">
           <AccessMenu
@@ -372,6 +364,15 @@ function PairingPanel({
           />
         </div>
       ) : null}
+      <Instruction>
+        {agent
+          ? place === "computer"
+            ? "Run this in your terminal."
+            : `Run this where ${agent.name} runs.`
+          : client
+            ? "Run this in your terminal."
+            : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
+      </Instruction>
       <CommandBlock value={command} pending={!pairing} />
       {create.isError ? (
         <Callout variant="danger" className="mt-3">
@@ -518,6 +519,15 @@ function TokenPanel({
   const steps = tokenSteps(way.kind)
   return (
     <>
+      {another && !token ? (
+        <div className="mb-3">
+          <AccessMenu
+            value={access}
+            disabled={mint.isPending}
+            onChange={setAccess}
+          />
+        </div>
+      ) : null}
       {steps ? (
         <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm leading-6 text-foreground/80 marker:text-muted-foreground">
           {steps.map((step) => (
@@ -530,15 +540,6 @@ function TokenPanel({
           access token.
         </Instruction>
       )}
-      {another && !token ? (
-        <div className="mb-3">
-          <AccessMenu
-            value={access}
-            disabled={mint.isPending}
-            onChange={setAccess}
-          />
-        </div>
-      ) : null}
       <div className="space-y-2">
         <CommandBlock value={endpoint} />
         {token && !connected ? (
@@ -1205,16 +1206,20 @@ function SetupCard({
   onDone,
   panelFor,
   onRenamed,
+  bare = false,
 }: {
   app: AgentApp
   info: ConnectionInfo
   place: Place
   connected: SetupRecord | undefined
   active: boolean
-  onChange: () => void
+  /** Changes the app; absent where the surface around it goes back. */
+  onChange?: () => void
   onDone?: () => void
   panelFor: (way: Way, place: Place, primary?: boolean) => PanelProps
   onRenamed: (setup: SetupRecord, name: string) => void
+  /** Without its own card, inside a window that is one already. */
+  bare?: boolean
 }) {
   const cloud = info.mcpAuthMode === "oauth"
   const family = FAMILY[app.id]
@@ -1234,7 +1239,7 @@ function SetupCard({
   return (
     <section
       aria-label={`Connect ${app.name}`}
-      className="rounded-xl card-surface p-4 sm:p-5"
+      className={bare ? undefined : "rounded-xl card-surface p-4 sm:p-5"}
     >
       <header className="mb-4 flex items-center gap-3">
         <AppMark app={app} className="size-8" />
@@ -1254,7 +1259,7 @@ function SetupCard({
           />
         </div>
         {/* Once connected, Done brings the apps back where there is one. */}
-        {settled && onDone ? null : (
+        {(settled && onDone) || !onChange ? null : (
           <Button variant="ghost" size="sm" onClick={onChange}>
             Change
           </Button>
@@ -1311,6 +1316,108 @@ export type PendingUpdate = (
 ) => void
 
 /**
+ * Every app that connects here, by kind, with a search box. Other Ways to
+ * Connect ends it: any other MCP agent, then what's passed in, such as
+ * setting up by hand.
+ */
+export function AppPicker({
+  onPick,
+  connected,
+  otherWays,
+}: {
+  onPick: (app: AppId) => void
+  /** Apps that connected here, marked. */
+  connected?: (app: AgentApp) => boolean
+  otherWays?: ReactNode
+}) {
+  const [query, setQuery] = useState("")
+  const connection = useQuery({
+    queryKey: ["system", "connection"],
+    queryFn: getConnection,
+    staleTime: 30_000,
+  })
+  if (!connection.data)
+    return (
+      <div className="flex justify-center py-4">
+        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    )
+  const every = appsFor(placeOf(connection.data, thisPage()))
+  const apps = every.filter((app) => app.group !== "other")
+  const other = every.find((app) => app.group === "other")
+  const term = query.trim().toLocaleLowerCase()
+  const shown = term
+    ? apps.filter((app) => app.name.toLocaleLowerCase().includes(term))
+    : apps
+  return (
+    <div className="flex flex-col gap-4">
+      <Input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search apps"
+        aria-label="Search apps"
+        autoComplete="off"
+      />
+      <div role="group" aria-label="Apps" className="flex flex-col gap-4">
+        {APP_GROUPS.map((group) => {
+          const items = shown.filter((app) => app.group === group.id)
+          if (!items.length) return null
+          return (
+            <section
+              key={group.id}
+              aria-label={group.label}
+              className="flex flex-col gap-2"
+            >
+              <h4 className="text-sm font-medium text-foreground">
+                {group.label}
+              </h4>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {items.map((item) => (
+                  <AppTile
+                    key={item.id}
+                    app={item}
+                    connected={connected?.(item) ?? false}
+                    compact
+                    onSelect={() => onPick(item.id)}
+                  />
+                ))}
+              </div>
+            </section>
+          )
+        })}
+        {shown.length === 0 ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">
+            No apps match.
+          </p>
+        ) : null}
+      </div>
+      {other || otherWays ? (
+        <section
+          aria-label="Other Ways to Connect"
+          className="flex flex-col gap-2"
+        >
+          <h4 className="text-sm font-medium text-foreground">
+            Other Ways to Connect
+          </h4>
+          {other ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <AppTile
+                app={other}
+                connected={connected?.(other) ?? false}
+                compact
+                onSelect={() => onPick(other.id)}
+              />
+            </div>
+          ) : null}
+          {otherWays}
+        </section>
+      ) : null}
+    </div>
+  )
+}
+
+/**
  * Pick the app, then its one best setup for this Worktable. The apps fold
  * away into the setup's header, which changes the app. Each setup shows the
  * real command or address and waits for the agent; the other ways stay under
@@ -1324,6 +1431,9 @@ export function AgentConnectOptions({
   active = true,
   compact = false,
   done = false,
+  app: chosenApp,
+  onAppChange,
+  otherWays,
 }: {
   setups: SetupRecord[]
   onSetupsChange: SetupsUpdate
@@ -1335,8 +1445,20 @@ export function AgentConnectOptions({
   compact?: boolean
   /** A connected app's card ends with Done, which brings the apps back for another. */
   done?: boolean
+  /**
+   * The app, chosen by the window around it, which goes back to the grouped
+   * apps itself. Without it, the apps fold into the card's header.
+   */
+  app?: AppId | null
+  onAppChange?: (app: AppId | null) => void
+  /** With a chosen app: more ways to connect, at the end of the apps. */
+  otherWays?: ReactNode
 }) {
-  const [selected, setSelected] = useState<AppId | null>(null)
+  const controlled = onAppChange !== undefined
+  const [ownSelected, setOwnSelected] = useState<AppId | null>(null)
+  const selected = controlled ? (chosenApp ?? null) : ownSelected
+  const setSelected = (next: AppId | null) =>
+    controlled ? onAppChange(next) : setOwnSelected(next)
   const [pick, setPick] = useState(0)
   // The card keeps its app while it folds away.
   const [shown, setShown] = useState<AppId | null>(null)
@@ -1445,6 +1567,36 @@ export function AgentConnectOptions({
     active: cardActive,
     primary,
   })
+
+  if (controlled)
+    return app ? (
+      <SetupCard
+        key={app.id}
+        app={app}
+        info={info}
+        place={place}
+        connected={setupOf(app)}
+        active={cardActive}
+        panelFor={panelFor}
+        onRenamed={(setup, name) =>
+          onSetupsChange((current) =>
+            current.map((item) =>
+              item.id === setup.id ? { ...item, name } : item
+            )
+          )
+        }
+        bare
+      />
+    ) : (
+      <AppPicker
+        onPick={(id) => {
+          setSelected(id)
+          setPick((count) => count + 1)
+        }}
+        connected={(item) => setupOf(item) !== undefined}
+        otherWays={otherWays}
+      />
+    )
 
   return (
     <div className="flex flex-col">

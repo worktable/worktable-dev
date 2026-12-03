@@ -89,10 +89,24 @@ export function SettingsDialog({
           DialogContent's viewport cap so sm:h- governs. sm:p-0 lets the nav
           rail column run edge to edge; each pane brings its own padding (the
           drawer keeps its built-in inset on mobile). The larger md: bounds
-          match ResponsiveDialog's desktop breakpoint. */}
+          match ResponsiveDialog's desktop breakpoint, up to 1280px wide and
+          nearly the window's height. */}
       <ResponsiveDialogContent
         data-perf="settings-dialog"
-        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(800px,90dvh)] md:w-[calc(100%-3rem)] md:max-w-5xl">
+        // Escape closes only the menu, list or picker it was pressed in, and
+        // a field that cancels its edit on Escape keeps it. The phone sheet
+        // hears Escape before any of them, so they can't stop it themselves.
+        onEscapeKeyDown={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              '[data-keeps-escape], [role="menu"], [role="listbox"]'
+            )
+          )
+            event.preventDefault()
+        }}
+        className="h-[85dvh] sm:h-[min(680px,85dvh)] sm:max-h-none sm:max-w-3xl sm:p-0 md:h-[min(64rem,calc(100dvh-3rem))] md:w-[calc(100%-3rem)] md:max-w-7xl"
+      >
         {/* Mounted only while open, so per-session state (update engagement, a
             one-time connection token) is fresh each open — a past update's
             terminal marker can't leak in. Visited sections stay mounted while the
@@ -170,14 +184,20 @@ function SettingsBody({
   // the cards; the pr-5 keeps content clear of the thumb. Each visited section stays
   // mounted (inactive hidden) so section state survives switching — see the
   // note at the mount site.
+  // A section that fills the pane on desktop scrolls its own parts, so the
+  // pane around it doesn't.
+  const fills = !isMobile && active.fills === true
   const content = (
     <div
-      ref={scrollRef}
+      ref={fills ? undefined : scrollRef}
       className={cn(
-        "scroll-fade min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]",
+        "min-h-0 min-w-0 flex-1",
+        fills
+          ? "flex flex-col pt-4 pr-6 pb-6 pl-6"
+          : "scroll-fade [scrollbar-gutter:stable] overflow-y-auto overscroll-contain",
         // Mobile: full-bleed past the drawer inset so the scrollbar rides the
         // screen edge instead of floating beside the cards.
-        isMobile ? "-mx-5 px-5 pt-4 pb-6" : "pt-4 pr-5 pb-6 pl-6"
+        fills ? null : isMobile ? "-mx-5 px-5 pt-4 pb-6" : "pt-4 pr-5 pb-6 pl-6"
       )}
     >
       {sections.map((section) => (
@@ -185,6 +205,7 @@ function SettingsBody({
           key={section.id}
           section={section}
           active={section.id === active.id}
+          fills={fills && section.id === active.id}
         />
       ))}
     </div>
@@ -235,16 +256,25 @@ function SettingsBody({
           mono line (e.g. a connect snippet) would otherwise widen the column
           past the dialog instead of scrolling. */}
       <div className="flex min-h-0 min-w-0 flex-col">
-        {/* pr-12 keeps the title clear of the dialog's absolute close button. */}
-        <header className="shrink-0 pt-5 pr-12 pl-6">
-          <h3 className="text-lg leading-tight font-semibold">
-            {active.label}
-          </h3>
-          {active.description ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {active.description}
-            </p>
-          ) : null}
+        {/* The header lines up with the column below it: the same padding and
+            scrollbar gutter, and the same centered width. Its pr keeps the
+            title clear of the dialog's absolute close button. */}
+        <header
+          className={cn(
+            "shrink-0 pt-5 pl-6",
+            fills ? "pr-12" : "[scrollbar-gutter:stable] overflow-hidden pr-5"
+          )}
+        >
+          <div className={fills ? undefined : "mx-auto max-w-3xl pr-7"}>
+            <h3 className="text-lg leading-tight font-semibold">
+              {active.label}
+            </h3>
+            {active.description ? (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {active.description}
+              </p>
+            ) : null}
+          </div>
         </header>
         {content}
       </div>
@@ -257,9 +287,11 @@ function SettingsBody({
 function SettingsPanel({
   section,
   active,
+  fills,
 }: {
   section: SettingsSection
   active: boolean
+  fills: boolean
 }) {
   const [visited, setVisited] = useState(active)
   if (active && !visited) setVisited(true)
@@ -270,6 +302,15 @@ function SettingsPanel({
       data-settings-section={section.id}
       data-perf="settings-section"
       hidden={!active}
+      // Text reads best in a column, centered in the pane; a section that
+      // fills the pane spans it.
+      className={
+        fills
+          ? "flex min-h-0 flex-1 flex-col"
+          : section.fills
+            ? undefined
+            : "mx-auto max-w-3xl"
+      }
     >
       <SectionActiveContext.Provider value={active}>
         <Suspense
@@ -464,7 +505,7 @@ function SettingsTabsMobile({
   return (
     <div
       ref={setStrip}
-      className="scroll-fade-x scrollbar-none -mx-5 shrink-0 overflow-x-auto px-5 pb-3"
+      className="scroll-fade-x -mx-5 shrink-0 scrollbar-none overflow-x-auto px-5 pb-3"
     >
       <div className="relative flex w-max items-center gap-1.5">
         {pill && (

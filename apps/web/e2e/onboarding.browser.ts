@@ -738,34 +738,30 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     .getByRole("button", { name: "Agents", exact: true })
     .click()
   await agentSettings
-    .getByRole("listitem")
+    .locator("[data-agent-row]")
     .filter({ hasText: "Hermes" })
-    .getByRole("button", { name: "Hermes", exact: true })
     .click()
-  const editAgent = page.getByRole("dialog", { name: "Hermes" })
-  await editAgent.getByLabel("Name").fill("Ada Lovelace")
-  await editAgent.getByRole("button", { name: "Save" }).click()
-  await expect(editAgent).toHaveCount(0)
+  const agentName = agentSettings.getByRole("textbox", {
+    name: "Name",
+    exact: true,
+  })
+  await agentName.fill("Ada Lovelace")
+  await agentName.press("Enter")
   await expect(
-    agentSettings.getByRole("button", { name: "Ada Lovelace", exact: true })
+    agentSettings.locator("[data-agent-row]").filter({ hasText: "Ada Lovelace" })
   ).toBeVisible()
-  // Its access sits on its row and saves as soon as it's picked.
+  // Its access saves as soon as it's picked.
   const accessSaved = page.waitForResponse(
     (item) =>
       item.request().method() === "PATCH" &&
       new URL(item.url()).pathname.startsWith("/api/agent-connections/")
   )
-  await agentSettings
-    .getByRole("button", { name: "Access for Ada Lovelace", exact: true })
-    .click()
+  await agentSettings.getByRole("button", { name: /^Access / }).click()
   await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
   expect((await accessSaved).ok()).toBe(true)
   await expect(
-    agentSettings.getByRole("button", {
-      name: "Access for Ada Lovelace",
-      exact: true,
-    })
-  ).toHaveText("Read and Reply")
+    agentSettings.locator("[data-agent-row]").filter({ hasText: "Ada Lovelace" })
+  ).toContainText("Read and Reply")
   expect(
     await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
       res.json()

@@ -15,14 +15,11 @@ import { cn } from "@worktable/ui/lib/utils"
 import { HelpIcon } from "@/components/help/help"
 import { removeCloudTask } from "@/lib/agent-connections-api"
 import { agentReplyLine } from "@/lib/help/agent-reply-line"
+import { pastesPrompt } from "./auto-reply-paste"
 
 /** What a person pastes into their agent to turn auto-reply on. */
 export const AUTO_REPLY_PROMPT =
   "Watch Worktable for comments and messages sent to you, and reply to each one there, following the Worktable skill."
-
-/** Where ChatGPT's account app can watch Worktable, as OpenAI offers events. */
-export const WORK_CHAT_HINT =
-  "Paste it into a Work chat on chatgpt.com, or in the desktop app with Work and Cloud selected."
 
 const DOT_LABEL = {
   on: "Auto-reply on",
@@ -135,22 +132,28 @@ function About({ connection }: { connection: AgentConnection }) {
         </a>
       </>
     )
-  return (
-    <p>
-      {name} answers comments and messages you send it on its own.
-    </p>
-  )
+  return <p>{name} answers comments and messages you send it on its own.</p>
 }
 
 /** A line to paste into an agent, with its Copy button. */
-export function CopyLine({ text, mono }: { text: string; mono?: boolean }) {
+export function CopyLine({
+  text,
+  mono,
+  scroll,
+}: {
+  text: string
+  mono?: boolean
+  /** A long text scrolls inside the box instead of growing it. */
+  scroll?: boolean
+}) {
   const copy = useCopy()
   return (
     <div className="flex items-start gap-3 rounded-xl border border-border bg-surface-inset py-2.5 pr-2 pl-3">
       <p
         className={cn(
           "min-w-0 flex-1 leading-5 wrap-anywhere",
-          mono ? "font-mono text-xs" : "text-sm"
+          mono ? "font-mono text-xs" : "text-sm",
+          scroll && "max-h-30 overflow-y-auto overscroll-contain"
         )}
       >
         {text}
@@ -230,39 +233,73 @@ function TaskActions({
   )
 }
 
+/** What auto-reply means for this agent. */
+export function AutoReplyHelp({ connection }: { connection: AgentConnection }) {
+  const kind = connection.autoReply?.kind
+  if (!kind) return null
+  return (
+    <HelpIcon
+      entry="agentReplies"
+      label="About Agent Replies"
+      line={agentReplyLine(connection.displayName, kind)}
+      fallback={
+        <InfoTip label="About auto-reply">
+          <About connection={connection} />
+        </InfoTip>
+      }
+    />
+  )
+}
+
 /** The agent's auto-reply setting: its state, and how to turn it on. */
 export function AutoReplySetting({
   connection,
   onSetUp,
   elsewhere = false,
+  plain = false,
 }: {
   connection: AgentConnection
   /** Opens a cloud task's setup steps. */
   onSetUp?: () => void
   /** The app works in another Worktable, so turning it on here can't work. */
   elsewhere?: boolean
+  /**
+   * Under a heading that names it, carries its help and says where to paste:
+   * the prompt in full, or its state.
+   */
+  plain?: boolean
 }) {
   const autoReply = connection.autoReply
   if (!autoReply) return null
-  const canTurnOn =
-    !elsewhere &&
-    autoReply.state === "off" &&
-    (autoReply.kind === "chat" || autoReply.kind === "session")
+  const canTurnOn = pastesPrompt(connection, elsewhere)
+  const actions =
+    autoReply.kind === "task" ? (
+      <TaskActions connection={connection} onSetUp={onSetUp} />
+    ) : null
+  if (plain)
+    return canTurnOn ? (
+      <CopyLine text={AUTO_REPLY_PROMPT} scroll />
+    ) : (
+      <div className="flex items-center gap-3">
+        <p
+          className={cn(
+            "min-w-0 flex-1 text-sm",
+            autoReply.state === "attention"
+              ? "text-warning"
+              : "text-muted-foreground"
+          )}
+        >
+          {stateLine(autoReply)}
+        </p>
+        {actions}
+      </div>
+    )
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-3">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-sm font-medium">
-          Auto-reply
-          <HelpIcon
-            entry="agentReplies"
-            label="About Agent Replies"
-            line={agentReplyLine(connection.displayName, autoReply.kind)}
-            fallback={
-              <InfoTip label="About auto-reply">
-                <About connection={connection} />
-              </InfoTip>
-            }
-          />
+          <span>Auto-reply</span>
+          <AutoReplyHelp connection={connection} />
         </div>
         <p
           className={cn(
@@ -276,9 +313,7 @@ export function AutoReplySetting({
         </p>
       </div>
       {canTurnOn && <CopyPrompt />}
-      {autoReply.kind === "task" && (
-        <TaskActions connection={connection} onSetUp={onSetUp} />
-      )}
+      {actions}
     </div>
   )
 }

@@ -1,170 +1,229 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { AccessTokensGroup, AgentsGroup } from "./agents"
+import {
+  initializeBrowserTeamContext,
+  resetBrowserTeamContext,
+} from "@/lib/team-context"
+import { AccessTokensGroup, AgentsSection } from "./agents"
 
-test("each agent lists its identity, access and Remove, also when the OAuth inventory is unavailable", () => {
+afterEach(() => resetBrowserTeamContext())
+
+const agent = {
+  authKind: "local-token",
+  target: { kind: "mcp-client", clientId: "codex" },
+  platform: "codex",
+  icon: null,
+  mode: "on-demand",
+  participant: null,
+  machine: null,
+  scopes: [],
+  connectedAt: null,
+  lastSeenAt: null,
+  permissionGroups: null,
+}
+
+/** The agent's name field, in its Name row. */
+function nameField(html: string): string {
+  const at = html.indexOf('aria-label="Name"')
+  expect(at).toBeGreaterThan(-1)
+  const start = html.indexOf("<input", at)
+  return html.slice(start, html.indexOf(">", start))
+}
+
+/** The Access dropdown's trigger, in a settings row. */
+function accessMenu(html: string): string {
+  const at = html.indexOf('aria-label="Access"')
+  expect(at).toBeGreaterThan(-1)
+  const start = html.indexOf("<button", at)
+  return html.slice(start, html.indexOf("</button>", start))
+}
+
+function render(client: QueryClient) {
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <AgentsSection />
+    </QueryClientProvider>
+  )
+}
+
+test("each agent is a row, and the first opens beside the list with its access, Spaces and Remove", () => {
   for (const unavailableAuthKinds of [[], ["oauth"]]) {
     const client = new QueryClient()
     client.setQueryData(["system", "connection"], {
-      mcpAuthMode: "oauth",
-      agentPairing: false,
+      mcpAuthMode: "local-token",
+      agentPairing: true,
     })
-    // OAuth inventories include the workspace's connections even when pairing is unavailable.
-    client.setQueryData(["agent-connections", true], {
+    client.setQueryData(["agent-connections", false], {
       unavailableAuthKinds,
       connections: [
         {
-          id: "agent:openclaw",
-          authKind: "local-token",
+          ...agent,
+          id: "agent:atlas",
           displayName: "Atlas",
           target: {
             kind: "agent-adapter",
             adapter: "openclaw",
             installationId: "studio",
           },
+          platform: "openclaw",
           mode: "always-on",
-          participant: { id: "person", kind: "agent", name: "Atlas" },
           machine: "studio-mac",
-          scopes: ["threads:*"],
-          connectedAt: null,
-          lastSeenAt: null,
-          permissionGroups: null,
+          access: "edit",
+          spaceIds: null,
+          connectedAt: "2026-10-24T10:00:00Z",
           autoReply: { kind: "called", state: "on" },
         },
         // Left from WorkOS Agent Registration, which is retired: it still
         // lists, answers nothing, and can be removed.
         {
+          ...agent,
           id: "agent:retired",
           authKind: "agent-registration",
           displayName: "Harbor",
           target: { kind: "mcp-client", clientId: null },
-          mode: "always-on",
-          participant: null,
-          machine: null,
-          scopes: ["threads:*"],
-          connectedAt: null,
-          lastSeenAt: null,
-          permissionGroups: null,
+          access: null,
         },
-        // An app through Worktable Link is managed on Cloud, which holds
-        // its sign-in.
+        // Cloud holds a Link app's sign-in and access.
         {
+          ...agent,
           id: "acn_link_chatgpt",
           authKind: "oauth",
           displayName: "ChatGPT",
           platform: "chatgpt",
-          icon: null,
           access: null,
           target: { kind: "mcp-client", clientId: null },
-          mode: "on-demand",
-          participant: null,
-          machine: null,
-          scopes: [],
-          connectedAt: "2026-10-24T10:00:00Z",
-          lastSeenAt: "2026-10-24T10:00:00Z",
-          permissionGroups: null,
           link: {
             manageUrl: "https://cloud.example/linked/agents?destinationId=d",
           },
         },
-        // A Grok Bot through Link keeps its local routine.
         {
-          id: "acn_link_grok",
-          authKind: "oauth",
-          displayName: "Grok",
-          platform: "other",
-          icon: null,
-          access: null,
-          target: { kind: "mcp-client", clientId: "grok-app" },
-          mode: "on-demand",
-          participant: { id: "grok-bot", kind: "agent", name: "Grok Bot" },
-          machine: null,
-          scopes: [],
-          connectedAt: "2026-10-24T09:00:00Z",
-          lastSeenAt: "2026-10-24T09:00:00Z",
-          permissionGroups: null,
-          link: {
-            manageUrl: "https://cloud.example/linked/agents?destinationId=d",
-          },
-        },
-      ],
-      grokBots: [
-        {
-          connectionId: "principal:grok",
-          participantId: "grok-bot",
-          enabled: true,
-          executionMinutes: 30,
-          status: "ready",
+          ...agent,
+          id: "agent:custom",
+          displayName: "Scout",
+          access: "custom",
         },
       ],
     })
     try {
-      const html = renderToStaticMarkup(
-        <QueryClientProvider client={client}>
-          <AgentsGroup />
-        </QueryClientProvider>
-      )
-      for (const label of ["Atlas", "studio-mac", "Harbor"])
-        expect(html).toContain(label)
-      // OpenClaw and the ready Grok Bot answer on their own; ChatGPT doesn't.
-      expect(html.split('aria-label="Auto-reply on"').length - 1).toBe(2)
+      const html = render(client)
+      // Each agent is one button: its name, computer and access.
+      const rows = html
+        .split("<button")
+        .filter((part) => part.includes("data-agent-row"))
+        .map((part) => part.slice(0, part.indexOf("</button>")))
+      // Four agents, then Add Agent and Advanced.
+      expect(rows).toHaveLength(6)
+      for (const [index, name] of [
+        "Atlas",
+        "Harbor",
+        "ChatGPT",
+        "Scout",
+      ].entries())
+        expect(rows[index]).toContain(`>${name}</span>`)
+      expect(html).toContain("studio-mac")
+      expect(html).toContain("Worktable Link")
+      // Edit is the usual access, so only the others are marked.
+      expect(rows[0]).not.toContain(">Edit<")
+      expect(rows[3]).toContain(">Custom<")
       expect(html.includes("Some details are unavailable")).toBe(
         unavailableAuthKinds.length > 0
       )
-      expect(html).toContain("Worktable Link")
-      // Each name opens the agent: OpenClaw, the retired Harbor, ChatGPT
-      // through Link, and Grok Bot.
-      for (const name of ["Atlas", "Harbor", "ChatGPT", "Grok Bot"])
-        expect(html).toContain(`>${name}</button>`)
-      // Cloud holds a Link app's sign-in, so only the others have Remove.
-      for (const name of ["Atlas", "Harbor"])
-        expect(html).toContain(`aria-label="Remove ${name}"`)
-      expect(html.split('aria-label="Remove ').length - 1).toBe(2)
+      // The first agent opens beside the list, with its name and icon to
+      // change, its access, its Spaces, and Remove at the bottom.
+      expect(html).toContain('aria-current="true"')
+      expect(nameField(html)).toContain('value="Atlas"')
+      expect(nameField(html)).not.toContain("readOnly")
+      expect(html).toContain('aria-label="Change Icon"')
+      expect(accessMenu(html)).toMatch(/>Edit</)
+      expect(accessMenu(html)).not.toContain(' disabled=""')
+      expect(html).toContain("All Spaces")
+      expect(html).toContain(">Remove Agent<")
+      expect(html).toContain("Added ")
+      // No search over agents; Add Agent and Advanced end the list.
+      expect(html).not.toContain("Search agents")
+      expect(html).toContain(">Add Agent<")
+      expect(html).toContain(">Advanced<")
     } finally {
       client.clear()
     }
   }
 })
 
-test("on a Team, a row says whose agent it is, and its access changes only where the viewer manages it", () => {
+test("on a Team, an admin sets a member's agent's access and removes it, and only its member changes the rest", () => {
+  initializeBrowserTeamContext({
+    worktableId: "wt",
+    memberId: "member:admin",
+    policyRevision: 1,
+  })
   const client = new QueryClient()
   client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
-  const agent = {
-    authKind: "local-token",
-    target: { kind: "mcp-client", clientId: "codex" },
-    platform: "codex",
-    icon: null,
-    mode: "on-demand",
-    participant: null,
-    scopes: [],
-    connectedAt: null,
-    lastSeenAt: null,
-    permissionGroups: null,
-    ownership: "personal",
-  }
+  client.setQueryData(["spaces"], [{ id: "sales", name: "Sales" }])
+  const personal = { ...agent, ownership: "personal" }
   client.setQueryData(["agent-connections", false], {
     connections: [
-      // Another member's agent, for an admin: its access and Remove, not its name.
       {
-        ...agent,
+        ...personal,
         id: "agent:priya",
         displayName: "Codex",
         machine: "a-build-server-with-a-long-name",
         memberId: "member:priya",
         ownerName: "Priya",
         access: "custom",
+        spaceIds: ["sales"],
+        autoReply: { kind: "session", state: "off" },
         canManage: false,
         canManageAccess: true,
       },
-      // For a member, someone else's agent is a plain label.
       {
         ...agent,
-        id: "agent:jon",
-        displayName: "Claude Code",
-        machine: null,
-        memberId: "member:jon",
-        ownerName: "Jon",
+        ownership: "team",
+        id: "agent:scout",
+        displayName: "Scout",
+        access: "read-reply",
+        canManage: true,
+        canManageAccess: true,
+      },
+    ],
+  })
+  try {
+    const html = render(client)
+    expect(html).toContain(">Team<")
+    expect(html).not.toContain(">Yours<")
+    expect(html).toContain("Priya’s agent")
+    // Access and Remove are the admin's; name, icon and Spaces are Priya's.
+    expect(accessMenu(html)).toMatch(/>Custom</)
+    expect(accessMenu(html)).not.toContain(' disabled=""')
+    expect(html).toContain("Pick a level to replace it.")
+    expect(html).toContain(">Remove Agent<")
+    expect(nameField(html)).toContain('value="Codex"')
+    expect(nameField(html)).toContain("readOnly")
+    expect(html).not.toContain('aria-label="Change Icon"')
+    expect(html).toContain("Sales")
+    expect(html).toContain("Only Priya can change this.")
+    // Only Priya can paste the auto-reply prompt into her agent.
+    expect(html).not.toContain("Watch Worktable for comments")
+    expect(html).toMatch(/>Off</)
+  } finally {
+    client.clear()
+  }
+})
+
+test("a member sees a team agent's access without changing it", () => {
+  initializeBrowserTeamContext({
+    worktableId: "wt",
+    memberId: "member:jon",
+    policyRevision: 1,
+  })
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      {
+        ...agent,
+        ownership: "team",
+        id: "agent:scout",
+        displayName: "Scout",
         access: "read-reply",
         canManage: false,
         canManageAccess: false,
@@ -172,23 +231,79 @@ test("on a Team, a row says whose agent it is, and its access changes only where
     ],
   })
   try {
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <AgentsGroup />
-      </QueryClientProvider>
+    const html = render(client)
+    expect(accessMenu(html)).toContain(' disabled=""')
+    expect(html).toContain("Only owners and admins can change this.")
+    expect(html).not.toContain(">Remove Agent<")
+  } finally {
+    client.clear()
+  }
+})
+
+test("agents are listed by when they were last seen, and with none, Add Agent opens beside the list", () => {
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+  const at = (day: number) =>
+    `2026-11-${String(day).padStart(2, "0")}T10:00:00Z`
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      { ...agent, id: "a", displayName: "Never Seen", connectedAt: at(20) },
+      { ...agent, id: "b", displayName: "Seen Early", lastSeenAt: at(2) },
+      {
+        ...agent,
+        id: "c",
+        displayName: "Seen Late",
+        lastSeenAt: at(28),
+        autoReply: { kind: "session", state: "off" },
+      },
+      {
+        ...agent,
+        id: "d",
+        displayName: "Never Seen Older",
+        connectedAt: at(1),
+      },
+    ].map((item) => ({ access: "edit", ...item })),
+  })
+  try {
+    const html = render(client)
+    // The agent opened first shows the auto-reply prompt to paste, in full.
+    expect(html).toContain(
+      "Watch Worktable for comments and messages sent to you"
     )
-    for (const text of ["Priya", "Jon", "a-build-server-with-a-long-name"])
-      expect(html).toContain(text)
-    // Custom stays Custom until a level is picked.
-    expect(html).toContain('aria-label="Access for Codex"')
-    expect(html).toContain(">Custom<")
-    expect(html).toContain('aria-label="Remove Codex"')
-    expect(html).toContain(">Read and Reply</span>")
-    expect(html).not.toContain('aria-label="Access for Claude Code"')
-    expect(html).not.toContain('aria-label="Remove Claude Code"')
-    // Neither name opens: both belong to someone else.
-    for (const name of ["Codex", "Claude Code"])
-      expect(html).not.toContain(`>${name}</button>`)
+    expect(html).toContain("Paste it into Codex CLI’s chat.")
+    const rows = html
+      .split("<button")
+      .filter((part) => part.includes("data-agent-row"))
+      .map((part) => part.slice(0, part.indexOf("</button>")))
+    expect(
+      rows.map(
+        (row) => row.match(/font-medium text-foreground[^"]*">([^<]+)</)?.[1]
+      )
+    ).toEqual([
+      "Seen Late",
+      "Seen Early",
+      "Never Seen",
+      "Never Seen Older",
+      "Add Agent",
+      "Advanced",
+    ])
+    client.setQueryData(["agent-connections", false], { connections: [] })
+    // The apps depend on the page they open in.
+    const page = globalThis as { window?: unknown; document?: unknown }
+    const before = { window: page.window, document: page.document }
+    page.window ??= { location: { hostname: "localhost" } }
+    page.document ??= { documentElement: { hasAttribute: () => false } }
+    let empty: string
+    try {
+      empty = render(client)
+    } finally {
+      page.window = before.window
+      page.document = before.document
+    }
+    expect(empty).toContain("No agents yet.")
+    expect(empty).toContain('aria-label="Add Agent"')
+    expect(empty).toContain('aria-label="Apps"')
+    expect(empty).toContain('aria-label="Other Ways to Connect"')
   } finally {
     client.clear()
   }

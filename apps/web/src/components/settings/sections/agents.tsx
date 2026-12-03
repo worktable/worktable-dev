@@ -628,10 +628,10 @@ function ListAction({
       onClick={onSelect}
       className={ROW}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center text-muted-foreground">
+      <span className="flex size-9 shrink-0 items-center justify-center text-muted-foreground group-aria-[current=true]:text-primary-text">
         {icon}
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground group-aria-[current=true]:text-primary-text">
         {label}
       </span>
       {phone ? (
@@ -644,7 +644,7 @@ function ListAction({
 // A row of the list: Team's people rows in size and type, highlighted like
 // an item of the Settings nav beside it.
 const ROW =
-  "flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-180 outline-none not-aria-[current=true]:hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=true]:bg-sidebar-accent"
+  "group flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-180 outline-none not-aria-[current=true]:hover:bg-surface-hover focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=true]:bg-sidebar-accent"
 
 function AgentRow({
   entry,
@@ -698,7 +698,7 @@ function AgentRow({
         />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-foreground">
+        <span className="block truncate text-sm font-medium text-foreground group-aria-[current=true]:text-primary-text">
           {entry.name}
         </span>
         {detail ? (

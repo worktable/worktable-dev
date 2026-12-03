@@ -116,7 +116,13 @@ export function startGrokBotRuntime(
             (scope) => hasScope(agent.scopeCeiling!, scope)
           ))
       // Comments and replies ring Grok only once its routine claims them.
-      const comments = await takesComments(connection.participantId)
+      const canReadComments =
+        !team ||
+        (agent &&
+          (agent.scopeCeiling === null ||
+            hasScope(agent.scopeCeiling, "annotations:read")))
+      const comments =
+        canReadComments && (await takesComments(connection.participantId))
       const replies =
         configuredMcpSurface() === "preview" &&
         (await takesReplies(connection.participantId))

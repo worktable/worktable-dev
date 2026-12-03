@@ -224,7 +224,13 @@ export async function markOpened(
     if (shownMessages) {
       const openedReplies = repliesOpened(mine, opened)
       if (openedReplies.length > 0) {
-        await settleUnclaimedReplies(participant.id, openedReplies, settlePendingReplies)
+        await settleUnclaimedReplies(
+          participant.id,
+          openedReplies,
+          settlePendingReplies
+        ).catch(() => {
+          // Keep replies pending if their leases cannot be checked.
+        })
       }
     }
     const itemIds = mine.flatMap((entry) => {

@@ -251,7 +251,8 @@ test("a visitor opens a shared page's pictures full screen, over the page", asyn
   await expect(frame.getByRole("dialog", { name: "Harbor" })).toBeVisible()
   // Tab goes round the viewer's buttons and never leaves it.
   const viewer = frame.getByRole("dialog", { name: "Harbor" })
-  for (const name of ["Next image", "Close", "Next image"]) {
+  await expect(viewer.getByRole("button", { name: "Next image" })).toBeFocused()
+  for (const name of ["Close", "Next image"]) {
     await page.keyboard.press("Tab")
     await expect(viewer.getByRole("button", { name })).toBeFocused()
   }

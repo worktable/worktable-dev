@@ -263,7 +263,10 @@ export function AgentsSection() {
   // The pane waits for both reads, in the shape of an agent's page.
   const pane =
     !connectionQuery.data || (agents.isPending && !isMobile) ? (
-      <PaneSkeleton />
+      <div className="flex flex-col gap-4">
+        {back ? <BackToAgents onBack={back} /> : null}
+        <PaneSkeleton />
+      </div>
     ) : showing === ADD ? (
       <AddAgentPane
         active={sectionActive}

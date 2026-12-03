@@ -518,7 +518,11 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
       if (body?.evidence !== "rules-added" && body?.done !== "agent-instructions")
         return route.continue()
       marked.push(body)
-      await route.fulfill({ json: { setup: { items: {} } } })
+      // Answered with the setup as stored, which this mark leaves unchanged.
+      const stored = await page.request.get(`${harness.apiUrl}/api/workspace`)
+      await route.fulfill({
+        json: { setup: ((await stored.json()) as { setup: unknown }).setup },
+      })
     })
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
   const codex = await pickApp(page, "Codex")

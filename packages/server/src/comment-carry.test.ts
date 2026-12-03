@@ -214,6 +214,39 @@ for (const layout of ["Storage V2", "Storage V1"] as const) {
       expect(kept).not.toHaveProperty("removed")
     })
 
+    it("keeps comments on their words when a paragraph is split in two", async () => {
+      await writeDoc("space", "split", [
+        paragraph("a", "First sentence. Second sentence."),
+      ])
+      const on = async (quote: string) =>
+        (
+          await createAnnotation("space", {
+            target: { type: "block", docPath: "split", blockId: "a", quote },
+            category: "comment",
+            body: quote,
+          })
+        ).annotation.id
+      const second = await on("Second sentence.")
+      const both = await on("First sentence. Second sentence.")
+      await edit("split", [
+        paragraph("a", "First sentence."),
+        paragraph("b", "Second sentence."),
+      ])
+      const moved = (await readAnnotation("space", second)).target
+      expect(moved).toMatchObject({ blockId: "b", quote: "Second sentence." })
+      expect(moved).not.toHaveProperty("removed")
+      // Across both halves now, still whole.
+      const spanning = (await readAnnotation("space", both)).target
+      expect(spanning).toMatchObject({
+        blockId: "a",
+        quote: "First sentence. Second sentence.",
+      })
+      expect(spanning).not.toHaveProperty("removed")
+      expect(await getAnnotationContext("space", both)).toMatchObject({
+        targetExists: true,
+      })
+    })
+
     it("follows the saves of an editing session, which may record no version", async () => {
       const session = {
         updatedBy: "person",

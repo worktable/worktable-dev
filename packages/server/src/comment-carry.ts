@@ -132,28 +132,8 @@ export function carriedTargets(
    */
   const blockText = (reading: Reading, span: Span) =>
     reading.text.slice(span.start, span.end)
-  const carry = (found: Span): PassageAfterEdit => {
-    const id = blockAt(was, found.start)
-    const from = id === undefined ? undefined : was.blocks.get(id)
-    const to = id === undefined ? undefined : now.blocks.get(id)
-    if (id !== undefined && from && to && found.end <= from.end) {
-      let edit = blockEdits.get(id)
-      if (!edit) {
-        edit = textEdit(blockText(was, from), blockText(now, to))
-        blockEdits.set(id, edit)
-      }
-      const carried = edit.passage(
-        found.start - from.start,
-        found.end - from.start
-      )
-      return carried.state === "removed"
-        ? carried
-        : {
-            ...carried,
-            start: carried.start + to.start,
-            end: carried.end + to.start,
-          }
-    }
+  /** Where the whole Doc's edit puts a passage. */
+  const acrossDoc = (found: Span, id: string | undefined): PassageAfterEdit => {
     const carried = (wholeEdit ??= textEdit(was.text, now.text)).passage(
       found.start,
       found.end
@@ -173,6 +153,41 @@ export function carriedTargets(
     }
     return carried
   }
+  const carry = (found: Span): PassageAfterEdit => {
+    const id = blockAt(was, found.start)
+    const from = id === undefined ? undefined : was.blocks.get(id)
+    const to = id === undefined ? undefined : now.blocks.get(id)
+    if (id === undefined || !from || !to || found.end > from.end)
+      return acrossDoc(found, id)
+    let edit = blockEdits.get(id)
+    if (!edit) {
+      edit = textEdit(blockText(was, from), blockText(now, to))
+      blockEdits.set(id, edit)
+    }
+    const inBlock = edit.passage(
+      found.start - from.start,
+      found.end - from.start
+    )
+    const local: PassageAfterEdit =
+      inBlock.state === "removed"
+        ? inBlock
+        : {
+            ...inBlock,
+            start: inBlock.start + to.start,
+            end: inBlock.end + to.start,
+          }
+    if (local.state === "same") return local
+    // Words that left the block may have gone on into a new one, as when a
+    // paragraph is split: the whole Doc's edit, which sees them there, says
+    // so, and is taken when it keeps the passage in this block or a new one.
+    const whole = acrossDoc(found, id)
+    if (whole.state === "removed") return local
+    const landed = blockAt(now, whole.start)
+    return landed === id || (landed !== undefined && !was.blocks.has(landed))
+      ? whole
+      : local
+  }
+
   for (const annotation of annotations) {
     const target = annotation.target
     if (

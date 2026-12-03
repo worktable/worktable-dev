@@ -41,6 +41,7 @@ export function CommentMessage({
   createdAt,
   title,
   passage,
+  onSelectPassage,
   children,
 }: {
   id: string
@@ -50,11 +51,27 @@ export function CommentMessage({
   title?: string
   /** The quoted passage, between the author and the message. */
   passage?: ReactNode
+  onSelectPassage?: () => void
   /** Under the message, such as who it was sent to. */
   children?: ReactNode
 }) {
   return (
-    <div className="min-w-0">
+    <div
+      className={cn(
+        "min-w-0",
+        onSelectPassage &&
+          "-mx-2 cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-hover has-[[data-select-passage]:focus-visible]:ring-2 has-[[data-select-passage]:focus-visible]:ring-ring"
+      )}
+      onClick={onSelectPassage && ((event) => {
+        const { target, currentTarget } = event
+        if (event.defaultPrevented || !(target instanceof Element) || !currentTarget.contains(target)) return
+        // The quote button handles keyboard activation. Links, other actions
+        // and selecting the message text keep their own behavior.
+        if (target.closest("a, button, input, select, textarea, summary, [role=button], [role=link]")) return
+        if (!window.getSelection()?.isCollapsed) return
+        onSelectPassage()
+      })}
+    >
       <div className="flex min-h-7 items-center gap-2">
         <CommentAvatar author={author} />
         <span className="min-w-0 truncate text-sm font-medium text-foreground">

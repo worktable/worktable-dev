@@ -554,6 +554,7 @@ function CommentThread({
           body={annotation.body}
           createdAt={annotation.createdAt}
           title={annotation.title}
+          onSelectPassage={quote && !detached ? onSelect : undefined}
           passage={quote && (
             <div className="mt-0.5 mb-1 flex items-start gap-2">
               {detached ? (
@@ -563,8 +564,9 @@ function CommentThread({
               ) : (
                 <button
                   type="button"
+                  data-select-passage
                   onClick={onSelect}
-                  className="min-w-0 flex-1 rounded-e-md text-left outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                  className="min-w-0 flex-1 text-left outline-none"
                 >
                   <PassageQuote as="span" presentation="inline" className="line-clamp-4">
                     {quote}

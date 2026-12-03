@@ -124,11 +124,11 @@ export interface ShareTicketLink {
   passwordRevision: number
   grantRevision?: string
 }
-export type ShareTicketPurpose = "unlock" | "frame"
-const PREFIX = { unlock: "u1", frame: "f1" } as const
-const LIFETIME = { unlock: 12 * 60 * 60, frame: 5 * 60 } as const
+export type ShareTicketPurpose = "unlock" | "frame" | "preview"
+const PREFIX = { unlock: "u1", frame: "f1", preview: "p1" } as const
+const LIFETIME = { unlock: 12 * 60 * 60, frame: 5 * 60, preview: 15 * 60 } as const
 const TICKET =
-  /^(u1|f1)\.(lnk_[A-Za-z0-9_-]{22})\.(0|[1-9][0-9]{0,14})\.(0|[1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
+  /^(u1|f1|p1)\.(lnk_[A-Za-z0-9_-]{22})\.(0|[1-9][0-9]{0,14})\.(0|[1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
 
 /** Only identifies the row to verify; this does not authorize any access. */
 export function shareTicketLinkId(

@@ -491,6 +491,18 @@ export const PublicShareLive = z
   .strict()
 export type PublicShareLive = z.infer<typeof PublicShareLive>
 
+/** Optional upstream card metadata. Older gateways ignore the header. */
+export const SHARE_PREVIEW_CARD_HEADER = "x-worktable-share-preview-card"
+
+/** A link's own preview picture: a short-lived ticket and its revision. */
+export const PublicSharePreviewCard = z
+  .object({
+    ticket: ShareTicket,
+    rev: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  })
+  .strict()
+export type PublicSharePreviewCard = z.infer<typeof PublicSharePreviewCard>
+
 /**
  * Scriptless document projection returned by a tenant to the Cloud gateway.
  * The gateway owns the public viewer chrome and constructs the HTML-content
@@ -522,6 +534,7 @@ export const PublicShareProjection = z.discriminatedUnion("kind", [
        */
       contentTicket: ShareTicket.optional(),
       live: PublicShareLive.optional(),
+      previewCard: PublicSharePreviewCard.optional(),
       comments: PublicShareComments.optional(),
     })
     .strict()

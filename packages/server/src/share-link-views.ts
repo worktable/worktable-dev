@@ -68,6 +68,7 @@ export async function resolveShareLinkView(
   capability: string,
   options: {
     content?: boolean
+    preview?: boolean
     unlock?: string
     allowLocked?: boolean
     revision?: boolean
@@ -75,23 +76,36 @@ export async function resolveShareLinkView(
 ): Promise<
   ShareLinkView | "unavailable" | "expired" | "password-required" | null
 > {
-  const frameId = options.content
-    ? shareTicketLinkId(capability, "frame")
+  const ticketPurpose = options.content
+    ? "frame"
+    : options.preview
+      ? "preview"
+      : null
+  const ticketId = ticketPurpose
+    ? shareTicketLinkId(capability, ticketPurpose)
     : null
-  // Every HTML frame takes a ticket, never the bearer link.
-  if (options.content && !frameId) return "unavailable"
-  const found = frameId
-    ? findShareLinkWithPolicy(frameId)
+  // Every HTML frame or preview card takes a ticket, never the bearer link.
+  if (ticketPurpose && !ticketId) return "unavailable"
+  const found = ticketId
+    ? findShareLinkWithPolicy(ticketId)
     : findShareLinkForView(capability)
   if (!found) return null
   const { link } = found
   const now = Date.now()
   if (
-    frameId &&
+    ticketPurpose &&
     (link.kind !== "html" ||
       !found.unlockSecret ||
-      !validShareTicket(capability, found.unlockSecret, link, "frame", now))
+      !validShareTicket(
+        capability,
+        found.unlockSecret,
+        link,
+        ticketPurpose,
+        now
+      ))
   )
+    return "unavailable"
+  if (options.preview && (link.hasPassword || !link.previewImage))
     return "unavailable"
   const { policy } = found
   const blocked = linkBlockedBy(link, policy, now)
@@ -104,7 +118,7 @@ export async function resolveShareLinkView(
   const expiresAt = effectiveExpiresAt(link, policy)
   if (expiresAt !== null && expiresAt <= now)
     return "expired"
-  if (!frameId && link.hasPassword && !options.allowLocked) {
+  if (!ticketId && link.hasPassword && !options.allowLocked) {
     if (
       !found.unlockSecret ||
       !validShareTicket(options.unlock, found.unlockSecret, link, "unlock", now)
@@ -145,7 +159,7 @@ export async function resolveShareLinkView(
 export function shareLinkStillOpens(
   link: StoredShareLink,
   policyRevision?: number,
-  options: { comments?: boolean } = {}
+  options: { comments?: boolean; preview?: boolean } = {}
 ): boolean {
   let found: ReturnType<typeof findShareLinkWithPolicy>
   try {
@@ -160,6 +174,8 @@ export function shareLinkStillOpens(
     (!options.comments ||
       (found.link.level === link.level &&
         found.link.comments.acceptComments === link.comments.acceptComments)) &&
+    (!options.preview ||
+      (!found.link.hasPassword && found.link.previewImage)) &&
     found.link.revokedAt === null &&
     found.link.passwordRevision === link.passwordRevision &&
     found.link.grantRevision === link.grantRevision &&

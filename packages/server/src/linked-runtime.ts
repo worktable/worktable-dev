@@ -724,6 +724,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.SHARE_BRIDGE,
                     LINKED_CAPABILITIES.SHARE_READ_HINTS,
                     LINKED_CAPABILITIES.SHARE_COMMENTS,
+                    LINKED_CAPABILITIES.SHARE_CARD,
                     LINKED_CAPABILITIES.FILE_LINKS,
                     LINKED_CAPABILITIES.ANALYTICS_REPORT,
                     ...(mcpModernEraOverLink()

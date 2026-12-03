@@ -185,6 +185,7 @@ function publicLink(
     tokenHint: link.tokenHint,
     ...(canManage && url ? { url } : {}),
     canManage,
+    previewImage: link.previewImage,
     comments: { ...link.comments, autoPaused },
   }
 }
@@ -596,6 +597,9 @@ shareLinksRouter.post("/", async (c) => {
           createdBy: sharerOf(identity!),
           expiresAt,
           comments,
+          ...(input.data.previewImage !== undefined
+            ? { previewImage: input.data.previewImage }
+            : {}),
           ...(passwordHash ? { passwordHash } : {}),
           ...(grant ? { grant } : {}),
         }),
@@ -746,6 +750,9 @@ shareLinksRouter.patch("/:linkId", async (c) => {
     ...(passwordHash !== undefined ? { passwordHash } : {}),
     ...(input.data.label !== undefined ? { label: input.data.label } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(input.data.previewImage !== undefined
+      ? { previewImage: input.data.previewImage }
+      : {}),
     ...(input.data.comments ? { comments: input.data.comments } : {}),
   })
   if (!updated) return notFound(c)

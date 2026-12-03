@@ -123,6 +123,8 @@ export const LINKED_CAPABILITIES = {
   SHARE_READ_HINTS: "share-read-hints",
   /** `GET` and `POST /public/share/comments`, and `visitor` on share grants. */
   SHARE_COMMENTS: "share-comments",
+  /** `GET` and `HEAD /public/share/card`, with a preview ticket. */
+  SHARE_CARD: "share-card",
   /** Signed continuation markers on visitor-comment reads. */
   SHARE_COMMENT_PAGES: "share-comment-pages",
   /**
@@ -411,6 +413,7 @@ export const LinkedRequestClaims = z
       "/public/share/unlock",
       "/public/share/bridge",
       "/public/share/comments",
+      "/public/share/card",
       "/linked/health",
       "/linked/file-links/upload",
       "/linked/file-links/download",

@@ -33,6 +33,7 @@ function link(overrides: Partial<ShareLink>): ShareLink {
     status: "active",
     tokenHint: "abcd",
     canManage: true,
+    previewImage: false,
     comments: {
       acceptComments: true,
       autoPaused: false,

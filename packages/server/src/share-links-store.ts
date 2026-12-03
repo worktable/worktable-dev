@@ -95,6 +95,8 @@ export interface StoredShareLink {
   grant: LinkGrant | null
   grantRevision: string
   linkKey: Uint8Array
+  /** Whether link previews show a picture of the page (HTML links only; starts on). */
+  previewImage: boolean
   comments: ShareLinkCommentSettings
   revokedAt: number | null
   revokedReason: string | null
@@ -134,6 +136,7 @@ interface LinkRow {
   revoked_reason: string | null
   last_used_at: number | null
   migrated_from: string | null
+  preview_off: number
 }
 
 const LINK_COLUMN_NAMES = [
@@ -164,11 +167,13 @@ const LINK_COLUMN_NAMES = [
   "last_used_at",
   "migrated_from",
 ] as const satisfies readonly (keyof LinkRow)[]
-const LINK_COLUMNS = LINK_COLUMN_NAMES.join(", ")
+const LINK_COLUMNS = `${LINK_COLUMN_NAMES.join(", ")}, ${previewOffColumn("share_links")}`
 /** The same columns, from `share_links l` in a join. */
-const JOINED_LINK_COLUMNS = LINK_COLUMN_NAMES.map((name) => `l.${name}`).join(
-  ", "
-)
+const JOINED_LINK_COLUMNS = `${LINK_COLUMN_NAMES.map((name) => `l.${name}`).join(", ")}, ${previewOffColumn("l")}`
+
+function previewOffColumn(linkTable: "share_links" | "l"): string {
+  return `EXISTS (SELECT 1 FROM share_link_preview_off WHERE link_id = ${linkTable}.id) AS preview_off`
+}
 
 const flag = (value: number): boolean | null =>
   value === 0 ? false : value === 1 ? true : null
@@ -258,6 +263,7 @@ function storedLink(row: LinkRow): StoredShareLink {
     grant: storedGrant(row.grant_json).grant,
     grantRevision: storedGrant(row.grant_json).revision,
     linkKey: row.link_key,
+    previewImage: row.kind === "html" && row.preview_off === 0,
     // The visitor columns are constants (see `normalizeVisitorSettings`).
     comments: { acceptComments: row.accept_comments === 1 },
     revokedAt: row.revoked_at,
@@ -427,6 +433,10 @@ function openDatabase(create: boolean): Database | null {
     else if (version !== SCHEMA_VERSION) {
       throw new ShareLinksStoreError("Share links use an unsupported version")
     }
+    // Additive so older installs can still open this store after a rollback.
+    db.exec(`CREATE TABLE IF NOT EXISTS share_link_preview_off (
+      link_id TEXT PRIMARY KEY
+    )`)
     normalizeVisitorSettings(db)
     settleSharingPreviewPolicy(db)
   } catch (error) {
@@ -625,6 +635,13 @@ export function readShareLinkTokens(
   return tokens
 }
 
+function setPreviewImage(db: Database, linkId: string, enabled: boolean): void {
+  const sql = enabled
+    ? "DELETE FROM share_link_preview_off WHERE link_id = ?"
+    : "INSERT OR IGNORE INTO share_link_preview_off (link_id) VALUES (?)"
+  db.query(sql).run(linkId)
+}
+
 /** Delete the sealed tokens of links that were revoked. */
 function forgetTokens(db: Database, ids: readonly string[]): void {
   if (!ids.length) return
@@ -728,6 +745,7 @@ export interface NewShareLink {
   comments: ShareLinkCommentSettings
   passwordHash?: string
   grant?: LinkGrant | null
+  previewImage?: boolean
   now?: number
 }
 
@@ -772,6 +790,9 @@ export function createShareLink(input: NewShareLink): {
       input.passwordHash ? 1 : 0,
       grant ? JSON.stringify(grant) : null
     )
+    if (input.kind === "html" && input.previewImage === false) {
+      setPreviewImage(db, id, false)
+    }
     sealToken(db, id, token)
     db.query(MARK_V1_DRAINED).run(String(Date.now()))
   })()
@@ -895,6 +916,7 @@ export interface ShareLinkChange {
   grant?: LinkGrant | null
   label?: string
   expiresAt?: number | null
+  previewImage?: boolean
   comments?: Partial<ShareLinkCommentSettings>
 }
 
@@ -935,15 +957,32 @@ export function updateShareLink(
   if (comments.acceptComments !== undefined) {
     set("accept_comments", bit(comments.acceptComments))
   }
-  if (sets.length > 0) {
+  if (sets.length > 0 || change.previewImage !== undefined) {
+    let changed = false
     db.transaction(() => {
-      if (change.grant !== undefined) noteSupportedGrant(db, id, change.grant)
-      db.query(
-        `UPDATE share_links SET ${sets.join(", ")}
-       WHERE id = ? AND revoked_at IS NULL`
-      ).run(...values, id)
+      if (sets.length > 0) {
+        if (change.grant !== undefined) noteSupportedGrant(db, id, change.grant)
+        const updated = db
+          .query(
+            `UPDATE share_links SET ${sets.join(", ")}
+             WHERE id = ? AND revoked_at IS NULL`
+          )
+          .run(...values, id)
+        if (updated.changes > 0) changed = true
+      }
+      if (change.previewImage !== undefined) {
+        const active = db
+          .query<{ kind: string }, [string]>(
+            "SELECT kind FROM share_links WHERE id = ? AND revoked_at IS NULL"
+          )
+          .get(id)
+        if (active?.kind === "html") {
+          setPreviewImage(db, id, change.previewImage)
+          changed = true
+        }
+      }
     })()
-    notifyChanged([id])
+    if (changed) notifyChanged([id])
   }
   return getShareLink(id)
 }
@@ -1418,6 +1457,11 @@ export function sweepRevokedShareLinks(now = Date.now()): number {
       } catch (error) {
         if (!(error instanceof Error) || error.message !== NO_TOKEN_TABLE)
           throw error
+      }
+      if (removed) {
+        db.exec(
+          "DELETE FROM share_link_preview_off WHERE link_id NOT IN (SELECT id FROM share_links)"
+        )
       }
       return removed
     })()

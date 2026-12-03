@@ -12,7 +12,7 @@
     "test:browser": "bun run ../../scripts/testing/run.ts full --suite desktop-browser",
     "dev:isolated": "bun run scripts/dev-isolated.ts",
     "native:dev": "bun run prepare:runtime && tauri dev",
-    "native:dev:isolated": "bun run prepare:runtime && tauri dev --config src-tauri/tauri.isolated.conf.json --additional-watch-folders ../ui",
+    "native:dev:isolated": "bun run prepare:runtime && tauri dev --config src-tauri/tauri.isolated.conf.json",
     "native:build:prepared": "tauri build && bun run scripts/verify-bundle.ts",
     "release:prepare": "bun run prepare:runtime && bun run check:prepared",
     "native:build:release:prepared": "bun run scripts/build-release-bundle.ts",

@@ -9,7 +9,7 @@ import { fetchJSON } from "@/lib/http"
 import { getConnection } from "@/lib/system-api"
 import { AUTO_REPLY_PROMPT, CopyLine } from "./auto-reply"
 import { WORK_CHAT_HINT } from "./auto-reply-paste"
-import { ExternalButton, StatusLine } from "./setup-parts"
+import { ExternalButton, StatusLine, StepSkeleton } from "./setup-parts"
 import { SetupStep } from "./setup-step"
 
 export type ChatApp = "chatgpt" | "claude"
@@ -248,13 +248,7 @@ export function LinkedAppSteps({
           : {})}
       >
         {linkSetup ? (
-          <Suspense
-            fallback={
-              <p role="status" className="text-sm text-muted-foreground">
-                Loading Worktable Link…
-              </p>
-            }
-          >
+          <Suspense fallback={<StepSkeleton label="Loading Worktable Link" />}>
             <WorktableLinkSetup active={active} />
           </Suspense>
         ) : (

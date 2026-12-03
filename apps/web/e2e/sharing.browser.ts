@@ -430,6 +430,14 @@ test("creates, copies, edits and revokes Doc links from the header action", asyn
   await expect(url).toHaveValue(SHARED_URL)
   await dialog.getByRole("button", { name: "Copy", exact: true }).click()
   expect(await clipboard()).toBe(SHARED_URL)
+  // Where formatting is kept, it pastes as the document's name.
+  if (browserName === "chromium")
+    expect(
+      await page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read()
+        return (await item!.getType("text/html")).text()
+      })
+    ).toContain(`<a href="${SHARED_URL}">launch-plan</a>`)
   expect(daysFromNow(mutations[0]?.body.expiresAt)).toBe(14)
   // Under the default policy, a link is view-only with no live data, and has
   // no password unless one is set.

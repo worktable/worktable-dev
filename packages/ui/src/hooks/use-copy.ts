@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { copyText } from "@worktable/ui/lib/clipboard"
+import { copyLink, copyText } from "@worktable/ui/lib/clipboard"
 
 /**
  * Shared "click to copy, flash a check for ~1.5s" behavior for CopyField,
@@ -20,9 +20,10 @@ export function useCopy(onCopied?: () => void) {
   )
 
   const copy = useCallback(
-    async (text: string) => {
+    /** With `linkTitle`, `text` is a link that pastes as that title where it can. */
+    async (text: string, linkTitle?: string | null) => {
       try {
-        await copyText(text)
+        await (linkTitle ? copyLink(text, linkTitle) : copyText(text))
       } catch {
         return
       }

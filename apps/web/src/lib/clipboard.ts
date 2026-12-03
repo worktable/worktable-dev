@@ -24,3 +24,47 @@ export async function copyText(text: string): Promise<void> {
     document.body.removeChild(textarea);
   }
 }
+
+/** Text as HTML text or an attribute value. */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Copy a link that pastes as its title wherever formatting is kept (mail,
+ * docs, most chat composers) and as the plain address everywhere else.
+ * Without a title, or where the browser can't put formatted text on the
+ * clipboard (plain-HTTP installs), it copies the address alone.
+ *
+ * Mirrored in packages/ui/src/lib/clipboard.ts; keep the two in sync.
+ */
+export async function copyLink(
+  url: string,
+  title?: string | null,
+): Promise<void> {
+  const name = title?.trim();
+  if (
+    !name ||
+    typeof ClipboardItem === "undefined" ||
+    !navigator.clipboard?.write
+  )
+    return copyText(url);
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/plain": new Blob([url], { type: "text/plain" }),
+        "text/html": new Blob(
+          [`<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>`],
+          { type: "text/html" },
+        ),
+      }),
+    ]);
+  } catch {
+    // Some browsers allow writing text but not formatted text.
+    await copyText(url);
+  }
+}

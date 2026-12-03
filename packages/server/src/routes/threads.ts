@@ -32,6 +32,7 @@ import {
   waitForThreadReply,
 } from "../thread-service.ts"
 import { ThreadError } from "../thread-store.ts"
+import { settleRepliesSeen } from "../pending-read.ts"
 import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 
@@ -50,6 +51,8 @@ const PostThreadSchema = z.object({
   inReplyTo: ThreadMessageIdSchema.optional(),
   responseTo: ThreadMessageIdSchema.nullable().optional(),
   expectsReply: z.boolean().optional(),
+  /** The newest message from someone else the person saw when they sent. */
+  answering: ThreadMessageIdSchema.optional(),
   waitSeconds: z.number().min(0).max(25).optional(),
 })
 
@@ -360,14 +363,21 @@ threadsRouter.get("/:threadId", async (c) => {
     )
   }
   try {
-    return c.json({
-      ...(await readThreadMessages(c.get("identity"), c.req.param("threadId"), {
-        location: routeLocation(c),
-        after,
-        before,
-      })),
-      canRename: canManageThreads(c),
+    const read = await readThreadMessages(c.get("identity"), c.req.param("threadId"), {
+      location: routeLocation(c),
+      after,
+      before,
     })
+    // What a person opens in the app, they have seen: replies to them on
+    // this page wait no more. Agents' reads count through their tools.
+    if (c.get("identity").principal.type === "human") {
+      await settleRepliesSeen(c.get("identity"), {
+        kind: "thread",
+        threadId: read.thread.id,
+        messageIds: read.messages.map((message) => message.id),
+      })
+    }
+    return c.json({ ...read, canRename: canManageThreads(c) })
   } catch (error) {
     return errorResponse(c, error)
   }

@@ -571,6 +571,26 @@ describe("thread MCP operations", () => {
     expect(released[0]).not.toHaveProperty("reactions")
   })
 
+  it("lists a reply to an agent's message in its pending notices, on the preview surface", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const scopes = ["threads:read", "threads:write"]
+      const atlasClient = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+      const finnClient = await connect("claude-code@work", finn, scopes)
+      const note = await call(atlasClient, "worktable_threads_write", { action: "post", to: "Finn", body: "Shipped.", idempotencyKey: "pending-rpl-1", expectsReply: false })
+      await call(finnClient, "worktable_threads_write", { action: "post", threadId: note.threadId, body: "Nice work.", idempotencyKey: "pending-rpl-2", expectsReply: false })
+      const pending = await atlasClient.callTool({ name: "worktable_pending", arguments: { mode: "notices" } })
+      expect(pending.isError ?? false).toBe(false)
+      expect((pending.structuredContent as { items: unknown[] }).items).toMatchObject([
+        { kind: "threadReply", excerpt: "Nice work." },
+      ])
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("keeps runtime delivery inaccessible to a normal thread client", async () => {
     const client = await connect("claude-code@work", finn, [
       "threads:read",

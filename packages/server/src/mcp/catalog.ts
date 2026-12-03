@@ -21,6 +21,7 @@ import {
   type WorktableToolName,
 } from "./operations.ts"
 import {
+  PendingItemsWithReplies,
   PUBLIC_OPERATION_OUTPUT_VARIANTS,
   RemovedSkillSchema,
   SearchResultsWithThreadsSchema,
@@ -1486,13 +1487,14 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
     ...tool,
     description: `${tool.description} The comment and each reply list their reactions.`,
   }),
-  // Pending waits: hold items for one waiting session using holdId.
+  // Pending waits: hold items for one waiting session using holdId. Replies
+  // to the agent's messages and comments wait for it too.
   worktable_pending: (tool) => {
     const pendingFields = fieldsOf("worktable_discover", "pending")
     return {
       ...tool,
       description:
-        "Check comments sent to you and thread messages assigned to you. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since and holdId to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo. Mention unrelated work to your user rather than switching tasks.",
+        "Check comments sent to you, thread messages assigned to you, and replies to your messages and comments. The default returns a count; mode notices returns items and marks them shown. Use wait to listen for new items, then pass the returned revision as since and holdId to continue. Reply with worktable_annotations_write replyTo, or worktable_threads_post with responseTo; acknowledge a reply with a reaction. Mention unrelated work to your user rather than switching tasks.",
       inputSchema: z.strictObject({
         ...tool.inputSchema.shape,
         scope: pendingFields.scope!,
@@ -1500,6 +1502,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       }),
       outputFields: {
         ...tool.outputFields,
+        items: PendingItemsWithReplies,
         holdId: z
           .string()
           .optional()

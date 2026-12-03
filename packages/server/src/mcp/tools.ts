@@ -189,9 +189,13 @@ function publicizeHtmlDoc(widget: unknown): unknown {
   return htmlDoc
 }
 
+/** What thread messages, comments and replies carry on the preview surface only. */
+const PREVIEW_MESSAGE_FIELDS = new Set(["reactions", "answers", "by"])
+
 /**
- * A thread or comment result without its messages' reactions, which only the
- * preview surface returns. Each message keeps the rest of what it had.
+ * A thread or comment result without what only the preview surface returns
+ * on its messages: reactions, and whom a reply answers. Each message keeps
+ * the rest of what it had.
  */
 function withoutReactions(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -212,7 +216,9 @@ function withoutReactions(value: unknown): unknown {
   for (const [key, item] of Object.entries(record)) {
     if (key === "metadata") continue
     const stripped =
-      key === "reactions" && isMessage ? undefined : withoutReactions(item)
+      isMessage && PREVIEW_MESSAGE_FIELDS.has(key)
+        ? undefined
+        : withoutReactions(item)
     if (stripped === item) continue
     next ??= { ...record }
     if (stripped === undefined) delete next[key]

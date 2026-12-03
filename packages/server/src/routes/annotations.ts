@@ -82,6 +82,8 @@ const ReplySchema = z.object({
   author: AnnotationAuthorSchema.optional(),
   to: z.array(z.string().min(1)).max(MAX_COMMENT_RECIPIENTS).optional(),
   idempotencyKey: z.string().optional(),
+  /** The newest message from someone else the person saw when they sent. */
+  answering: z.string().min(1).optional(),
 });
 
 const ReactSchema = z.object({
@@ -289,6 +291,7 @@ annotationsRouter.post("/:annotationId/replies", requireScope("annotations:reply
     to,
     byPerson: byPerson(c),
     idempotencyKey: parsed.data.idempotencyKey,
+    ...(parsed.data.answering ? { answering: parsed.data.answering } : {}),
   });
   if (result.created) {
     broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "replied" });

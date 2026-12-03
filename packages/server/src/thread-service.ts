@@ -10,6 +10,7 @@ import { currentActivityActor, recordActivity } from "./activity-log.ts"
 import { deliveryConnectedBy, type ConnectedBy } from "./agent-owner.ts"
 import type {
   AgentPlatformId,
+  AnnotationRecipient,
   ParticipantRef,
   SpaceFile,
   ThreadActivity,
@@ -84,6 +85,7 @@ import {
   type ThreadRequestDigest,
 } from "./thread-store.ts"
 import {
+  findParticipant,
   listParticipantBindings,
   participantForPrincipal,
   participantKey,
@@ -141,6 +143,8 @@ export interface PostThreadInput {
   /** Explicitly names the response request this message satisfies. */
   responseTo?: string | null
   expectsReply?: boolean
+  /** The message the writer saw as the one they answer (the app sends it). */
+  answering?: string
   waitSeconds?: number
 }
 
@@ -653,6 +657,7 @@ export async function postThreadMessageWithStored(
           inReplyTo: input.inReplyTo,
           responseTo,
           expectsReply: input.expectsReply,
+          ...(input.answering ? { answering: input.answering } : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -2270,6 +2275,25 @@ async function commentAuthor(author: {
     if (id) return { id, kind, name }
   }
   return { id: author.id, kind, name }
+}
+
+/**
+ * Who wrote a message on a comment, as a person or agent a reply can be
+ * told to: the participant a newer reply names, or the author mapped to one.
+ */
+export async function commentWriterParticipant(message: {
+  author: { type: string; id: string; name?: string }
+  by?: string
+}): Promise<AnnotationRecipient | null> {
+  if (message.by) {
+    const participant = await findParticipant(message.by).catch(() => null)
+    if (participant && participant.kind !== "system") {
+      return { id: participant.id, kind: participant.kind, name: participant.name }
+    }
+  }
+  const from = await commentAuthor(message.author)
+  if (from.kind === "system" || !from.id.startsWith("ptc_")) return null
+  return { id: from.id, kind: from.kind, name: from.name }
 }
 
 // A comment sent to an agent wakes its waiting claim at once, and one that

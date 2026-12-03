@@ -329,6 +329,7 @@ export function useThreadMutations(location: ThreadLocation) {
         responseIdentityId?: string | null
         inReplyTo?: string
         responseTo?: string | null
+        answering?: string
       }) =>
         postThreadReply(location, input.threadId, {
           body: input.body,
@@ -337,6 +338,7 @@ export function useThreadMutations(location: ThreadLocation) {
           responseIdentityId: input.responseIdentityId,
           inReplyTo: input.inReplyTo,
           responseTo: input.responseTo,
+          ...(input.answering ? { answering: input.answering } : {}),
         }),
       // The composer clears as soon as the post succeeds; nothing is reread.
       onSuccess: showPosted,

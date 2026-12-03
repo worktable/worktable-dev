@@ -1191,6 +1191,11 @@ async function addsToSpace(
   }
 }
 
+/** Held for the preview surface, after the threads and comments guides. */
+const REPLIES_GUIDE = `## Replies and reactions
+
+When someone replies to you, you're woken. To acknowledge, react. Reply only when you have something to say: your reply wakes whoever you answer.`
+
 /** Refused on the released surface, which does not list it. */
 const NOT_RELEASED = "This Worktable doesn't offer that yet."
 
@@ -1375,15 +1380,22 @@ async function _dispatchOperationInner(
     }
     case "threads.wait": {
       const parsed = WaitThreadInput.parse(args)
-      return await waitForThreadReply(identity, {
+      const waited = await waitForThreadReply(identity, {
         ...parsed,
         location: threadLocationInput(parsed.location, parsed.spaceId),
         onProgress: context.onThreadProgress,
       })
+      // What the wait returned, the agent has read.
+      await markOpened(identity, {
+        kind: "thread",
+        threadId: parsed.threadId,
+        messageIds: waited.messages.map((message) => message.id),
+      })
+      return waited
     }
     case "threads.post": {
       const parsed = PostThreadInputPreview.parse(args)
-      return await postThreadMessage(
+      const posted = await postThreadMessage(
         identity,
         {
           ...parsed,
@@ -1391,6 +1403,15 @@ async function _dispatchOperationInner(
         },
         context.onThreadProgress
       )
+      // Replies it waited for and returned, the agent has read.
+      if (posted.replies.length > 0) {
+        await markOpened(identity, {
+          kind: "thread",
+          threadId: posted.threadId,
+          messageIds: posted.replies.map((message) => message.id),
+        })
+      }
+      return posted
     }
     case "threads.rename": {
       return await renameThreadTitle(RenameThreadInput.parse(args))
@@ -3474,10 +3495,12 @@ async function _dispatchOperationInner(
           `Reading what a comment is about needs the ${read.missingScope} scope.`
         )
       }
-      await markOpened(identity, {
-        kind: "comment",
-        annotationId: parsed.annotationId,
-      })
+      // The passage, not the conversation: replies there aren't seen yet.
+      await markOpened(
+        identity,
+        { kind: "comment", annotationId: parsed.annotationId },
+        { shownMessages: false }
+      )
       return { context: read.context }
     }
     case "docs.read": {
@@ -4071,7 +4094,15 @@ async function _dispatchOperationInner(
       }
     case "guidance.workflow": {
       const { name } = args as { name: WorkflowGuideName }
-      return { guide: WORKFLOW_GUIDES[name] }
+      // Replies wake their author and reactions acknowledge, on the preview
+      // surface.
+      const replies =
+        context.surface === "preview" &&
+        (name === "worktable-collaborate-threads" ||
+          name === "worktable-review-with-annotations")
+      return {
+        guide: replies ? `${WORKFLOW_GUIDES[name]}\n\n${REPLIES_GUIDE}` : WORKFLOW_GUIDES[name],
+      }
     }
     case "guidance.format_spec": {
       const spec = `${FORMAT_SPEC.trim()}\n\n${FILES_SPEC}${

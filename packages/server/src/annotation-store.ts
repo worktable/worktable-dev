@@ -10,6 +10,8 @@ import { nanoid } from "nanoid";
 import type {
   Annotation,
   AnnotationAuthor,
+  AnnotationMessage,
+  AnnotationRequest,
   AnnotationRecipient,
   AnnotationCategory,
   AnnotationContext,
@@ -46,6 +48,7 @@ import {
 import { readWorkspaceStorageLayoutAt } from "./workspace-storage-v2.ts"
 import { BoundedFileReadError } from "./bounded-file.ts"
 import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
+import { commentReplyAnswers, commentWaitsOnSomeone } from "./annotation-requests.ts"
 import { addRequests, requestsAfterDone, requestsAfterReply, type CommentReplier } from "./annotation-requests.ts"
 import {
   noteCommentChanged,
@@ -141,6 +144,8 @@ export interface AnnotationReplyOptions {
   /** A person wrote the reply in the app. */
   byPerson?: boolean;
   idempotencyKey?: string;
+  /** The message on the comment the writer saw as the one they answer. */
+  answering?: string;
 }
 
 export interface UpdateAnnotationPatch {
@@ -431,6 +436,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
     const now = new Date().toISOString();
     const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12));
     const requests = requestsAfterReply(found.annotation.requests ?? [], options.replier, replyId, now, options.to, options.byPerson ? body : undefined);
+    const told = await replyBookkeeping(found.annotation, replyId, requests, options);
     const annotation: Annotation = {
       ...found.annotation,
       thread: [
@@ -441,6 +447,7 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
           body,
           createdAt: now,
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...told,
         },
       ],
       updatedAt: now,
@@ -452,6 +459,30 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
     noteLegacyComment(spaceId, annotation);
     return { annotation, replyId, created: true };
   }, commentAccess())
+}
+
+/**
+ * What a new reply keeps about who wrote it and whom it answers, so the
+ * author of the answered message is told of it.
+ */
+export async function replyBookkeeping(
+  annotation: Pick<Annotation, "id" | "author" | "thread">,
+  replyId: string,
+  requests: readonly AnnotationRequest[],
+  options: AnnotationReplyOptions
+): Promise<{ by?: string; answers?: AnnotationMessage["answers"] }> {
+  const replier = options.replier;
+  if (!replier || replier.kind === "system") return {};
+  const { commentWriterParticipant } = await import("./thread-service.ts");
+  const answers = await commentReplyAnswers(
+    annotation,
+    replier.participantId,
+    // Only what this reply asks: an older ask still open says nothing of it.
+    requests.filter((request) => request.requestedIn === replyId),
+    commentWriterParticipant,
+    options.answering
+  );
+  return { by: replier.participantId, ...(answers ? { answers } : {}) };
 }
 
 export async function updateAnnotation(spaceId: string, annotationId: string, patch: UpdateAnnotationPatch, updatedBy = "worktable"): Promise<Annotation> {
@@ -572,10 +603,11 @@ export async function openCommentsWithRequests(
   const waiting: Array<{ annotation: IndexedComment; place: CommentPlace }> = []
   let offset: number | undefined = 0
   while (offset !== undefined) {
-    const page = await listAnnotations(spaceId, { status: ["open"], limit: 500, offset })
+    // Resolved comments too: a reply on one still tells whoever it answers.
+    const page = await listAnnotations(spaceId, { includeResolved: true, limit: 500, offset })
     for (const annotation of page.annotations) {
       const place = legacyPlace(annotation)
-      if (place && annotation.requests?.some((request) => request.status === "open")) {
+      if (place && commentWaitsOnSomeone(annotation)) {
         waiting.push({ annotation, place })
       }
     }

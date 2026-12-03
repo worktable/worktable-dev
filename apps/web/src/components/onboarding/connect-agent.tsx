@@ -10,6 +10,7 @@ import {
   connectCommand,
   isPluginApp,
   placeOf,
+  rulesFileOf,
   sharedAddressLandsHere,
   skillsCommand,
   waysFor,
@@ -40,6 +41,7 @@ import {
   type DirectAgentLabel,
 } from "@worktable/types"
 import { Button, buttonVariants } from "@worktable/ui/components/button"
+import { Checkbox } from "@worktable/ui/components/checkbox"
 import { Callout } from "@worktable/ui/components/callout"
 import {
   Collapsible,
@@ -83,6 +85,8 @@ import {
   type AppFamily,
 } from "@/lib/app-choices"
 import { desktopAgentConnectionDetails } from "@/lib/desktop-agent-connection"
+import { saveHelp } from "@/lib/help/state"
+import { saveSetup } from "@/lib/setup"
 import type { SetupRecord } from "@/lib/onboarding-setups"
 import {
   createPairing,
@@ -148,6 +152,45 @@ function Instruction({ children }: { children: ReactNode }) {
   return <p className="mb-2 text-sm leading-6 text-foreground/80">{children}</p>
 }
 
+/**
+ * Whether the command adds Worktable's line to the agent's own rules, which
+ * it reads in every session. Ticked by default; the command then adds it
+ * without asking. Shown only where the agent keeps its rules in a file.
+ */
+function RulesChoice({
+  app,
+  way,
+  checked,
+  onChange,
+}: {
+  app: AgentApp
+  way: Extract<Way, { kind: "pairing" | "cloud-command" }>
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const file = rulesFileOf(way)
+  if (!file) return null
+  return (
+    <label className="mb-3 flex items-start gap-2 text-sm">
+      <Checkbox
+        className="mt-0.5"
+        checked={checked}
+        onCheckedChange={(next) => onChange(next)}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span>
+          {file === "every" || app.id === "other"
+            ? "Add to Each Agent’s Rules"
+            : `Add to ${app.name}’s Rules`}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          So it saves your work here without being asked.
+        </span>
+      </span>
+    </label>
+  )
+}
+
 /** The agent list Settings shows, which setups read and refresh. */
 function connectionsQuery(cloud: boolean) {
   return {
@@ -199,6 +242,8 @@ interface PanelProps {
   another: boolean
   /** Counts each pick of an app, so a panel that keeps its own setup starts over. */
   pick: number
+  /** Whether a Cloud command on show adds Worktable to the app's rules. */
+  onRulesChoice: (ticked: boolean) => void
 }
 
 function sourceOf(app: AgentApp): string {
@@ -261,6 +306,7 @@ function PairingPanel({
   // Where another agent is added, its access is chosen before the command is
   // made; a new choice makes a new command.
   const [access, setAccess] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
+  const [rules, setRules] = useState(true)
   const agent = way.kind === "always-on" ? ALWAYS_ON[way.adapter] : null
   const client = way.kind === "pairing" ? way.client : null
   const create = useMutation({
@@ -338,6 +384,7 @@ function PairingPanel({
             ? new URL("/connect.sh", pairing.mcpUrl).href
             : `${origin}/connect.sh`,
           code,
+          rules,
         })
       : ""
   const ended = session?.status === "expired" || session?.status === "failed"
@@ -373,6 +420,9 @@ function PairingPanel({
             ? "Run this in your terminal."
             : "Run this in your terminal. It adds Worktable to the agents it finds, such as OpenCode and VS Code."}
       </Instruction>
+      {way.kind === "pairing" ? (
+        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
+      ) : null}
       <CommandBlock value={command} pending={!pairing} />
       {create.isError ? (
         <Callout variant="danger" className="mt-3">
@@ -632,7 +682,8 @@ const COPILOT_FULL_PLUGIN =
 function cloudStep(
   app: AgentApp,
   way: Way,
-  connection: ConnectionInfo
+  connection: ConnectionInfo,
+  rules: boolean
 ): { step: string; value: string; open?: { label: string; href: string } } {
   const url = connection.remoteMcpUrl
   switch (way.kind) {
@@ -661,6 +712,7 @@ function cloudStep(
         value: connectCommand(way, {
           mcpUrl: url,
           release: connection.connectorRelease,
+          rules,
         }),
       }
     case "always-on": {
@@ -772,11 +824,23 @@ function useInstallAddress(app: AgentApp, way: Way, connection: ConnectionInfo) 
 function SignInPanel(props: PanelProps) {
   const { app, way, connection } = props
   const install = useInstallAddress(app, way, connection)
+  const [rules, setRules] = useState(true)
   const { step, value, open } = cloudStep(
     app,
     way,
-    install?.mcpUrl ? { ...connection, remoteMcpUrl: install.mcpUrl } : connection
+    install?.mcpUrl ? { ...connection, remoteMcpUrl: install.mcpUrl } : connection,
+    rules
   )
+  // A signed-in agent holds no key the command could tell Worktable with, so
+  // the card finishes Getting Started's rules step when the app arrives,
+  // whichever of its ways sees it.
+  const addsRules =
+    way.kind === "cloud-command" && rules && rulesFileOf(way) !== null
+  const { onRulesChoice } = props
+  useEffect(() => {
+    if (way.kind === "cloud-command" && rulesFileOf(way) !== null)
+      onRulesChoice(addsRules)
+  }, [way, addsRules, onRulesChoice])
   const { skills } = way
   // An address brings no skills, so they are a step of their own. The
   // installer's comes first: this card settles once the agent signs in.
@@ -793,6 +857,9 @@ function SignInPanel(props: PanelProps) {
         {step}
         {skills.via === "files" ? null : back}
       </Instruction>
+      {way.kind === "cloud-command" ? (
+        <RulesChoice app={app} way={way} checked={rules} onChange={setRules} />
+      ) : null}
       <CommandBlock value={value} pending={Boolean(install && !install.mcpUrl)} />
       {install?.failed ? (
         <Callout variant="danger" className="mt-3">
@@ -1469,6 +1536,9 @@ export function AgentConnectOptions({
   const [baseline, setBaseline] = useState<Set<string> | null>(null)
   const [pairings, setPairings] = useState<Record<string, PairingCreated>>({})
   const [tokens, setTokens] = useState<Record<string, MadeToken>>({})
+  // Apps whose Cloud command on show adds Worktable to their rules.
+  const rulesTicked = useRef(new Set<AppId>())
+  const queryClient = useQueryClient()
   const connection = useQuery({
     queryKey: ["system", "connection"],
     queryFn: getConnection,
@@ -1529,17 +1599,33 @@ export function AgentConnectOptions({
     setups.find((setup) => setup.source === sourceOf(item))
   const cardActive = active && app !== null
 
+  const rulesChoiceFor = (id: AppId) => (ticked: boolean) => {
+    if (ticked) rulesTicked.current.add(id)
+    else rulesTicked.current.delete(id)
+  }
+
   const panelFor = (way: Way, where: Place, primary = true): PanelProps => ({
     app: card!,
     way,
     place: where,
     connection: info,
     connected: setupOf(card!),
-    onConnected: (setup) =>
+    onConnected: (setup) => {
+      // Each saves on its own, so one failing doesn't stop the other. If
+      // both fail, I Added It after connecting still finishes the step.
+      if (cloud && rulesTicked.current.has(card!.id)) {
+        void saveHelp(queryClient, { evidence: "rules-added" }).catch(
+          () => undefined
+        )
+        void saveSetup(queryClient, { done: "agent-instructions" }).catch(
+          () => undefined
+        )
+      }
       onSetupsChange((current) => [
         ...current.filter((item) => item.id !== setup.id),
         setup,
-      ]),
+      ])
+    },
     onPending: (connectionId) =>
       onPendingChange?.((current) =>
         current.some((item) => item.connectionId === connectionId)
@@ -1566,6 +1652,7 @@ export function AgentConnectOptions({
     pick,
     active: cardActive,
     primary,
+    onRulesChoice: rulesChoiceFor(card!.id),
   })
 
   if (controlled)

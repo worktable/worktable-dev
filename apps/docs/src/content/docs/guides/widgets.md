@@ -25,12 +25,12 @@ Try the controls, then ask for revisions to the same HTML doc. See the
 Open the HTML doc from the sidebar. Use fullscreen, or **Open in New Tab** from
 its menu. **Copy HTML** copies the source.
 
-HTML docs run in a sandbox with network access off by default. What else they
-can reach, such as records, depends on the doc's permissions. An agent can let
-its HTML doc read and change the records the agent itself can reach. Network
-access needs a person: when an agent asks for it, the doc shows the request and
-an **Allow** button. See the [HTML runtime](/reference/html-doc-runtime/) for
-details.
+HTML docs run in a sandbox. An agent can let its HTML doc read the records the
+agent itself can read. Editing records and exchanging data with a website need
+a person: the doc shows what it asks for, with **Deny** and **Allow**. Your
+answer holds when the agent changes the doc later. **Edit Details** lists what
+the doc edits and the sites it uses, each with a switch. See the
+[HTML runtime](/reference/html-doc-runtime/) for details.
 
 ## Use records
 

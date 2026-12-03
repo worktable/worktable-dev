@@ -4,12 +4,12 @@
 //
 // An HTML Doc's Record and network permissions run with the session of
 // whoever opens it, so the writer decides what a teammate's session does.
-// With preview agent tools on, a write may grant only Record access its writer
-// holds, and only a person may turn on network access. An agent's network
-// request waits for a person, and an agent's edit to an allowed Doc asks again:
-// the person allowed the code they saw.
+// A write may grant only Record access its writer holds. An agent's page
+// reads what the agent let it read; its edits to Records and the sites it
+// uses wait for a person (html-page-access.ts).
 
 import type { WidgetFile } from "@worktable/types"
+import { applyAgentAsk, editActionsOf, sitesInHtml, type AgentAsk } from "./html-page-access.ts"
 import { DEFAULT_AGENT_PRINCIPAL } from "./mcp/helpers.ts"
 import { hasScope, type TokenIdentity } from "./token-store.ts"
 import type { WidgetValidationIssue } from "./widget-authoring.ts"
@@ -44,18 +44,28 @@ export class HtmlPermissionError extends Error {
 
 /**
  * The permissions and requests a write saves. `requested` is what the write
- * sets, or undefined to keep the Doc's current permissions. Throws
- * HtmlPermissionError when the result grants Record access the writer lacks.
+ * sets, or undefined to keep the Doc's current permissions; `html` is the
+ * page it saves, when it changes the page. Throws HtmlPermissionError when
+ * the result grants Record access the writer lacks, or would let an agent's
+ * page edit every collection.
  */
 export function authorizeHtmlPermissions(input: {
   requested: Permissions | undefined
-  existing?: Pick<WidgetFile, "permissions" | "requests">
+  existing?: Pick<WidgetFile, "permissions" | "requests" | "access">
   /** Whether a person is writing; see isPersonWriter. */
   person: boolean
   identity: Pick<TokenIdentity, "principal"> | undefined
   scopes: string[]
-}): { permissions: Permissions | undefined; requests: Requests; spaceImages: boolean } {
-  const { requested, existing, person, identity, scopes } = input
+  html?: string
+}): {
+  permissions: Permissions | undefined
+  requests: Requests
+  spaceImages: boolean
+  /** What the write asked a person for, and what a person turned down before. */
+  asked?: AgentAsk["asked"]
+  turnedDown?: AgentAsk["turnedDown"]
+} {
+  const { requested, existing, person, identity, scopes, html } = input
   // A page shows the Space images it names only when its writer could read
   // the Space's files itself.
   const spaceImages = person || hasScope(scopes, "documents:read")
@@ -73,21 +83,56 @@ export function authorizeHtmlPermissions(input: {
     }
   }
   if (person) {
-    // A person's own choice settles any open request.
+    // A person's own choice settles any open request; sites the page names
+    // are still asked, so they show up to be allowed.
+    const sites = html === undefined ? [] : sitesInHtml(html).filter((site) => !(permissions?.sites ?? []).includes(site))
+    const kept = requested === undefined && !permissions?.network ? existing?.requests : undefined
+    const merged = [...new Set([...(kept?.sites ?? []), ...sites])].sort()
     return {
       permissions,
-      requests: requested === undefined && !permissions?.network ? existing?.requests : undefined,
+      requests: kept || merged.length > 0 ? { ...(kept ?? {}), ...(merged.length > 0 ? { sites: merged } : {}) } : undefined,
       spaceImages,
     }
   }
-  const wantsNetwork = Boolean(
-    permissions?.network || (requested === undefined && existing?.requests?.network)
-  )
-  return {
-    permissions: permissions && { ...permissions, network: false },
-    requests: wantsNetwork ? { network: true, ...requester(identity) } : undefined,
-    spaceImages,
+  if (requested?.records?.["*"] && editActionsOf(requested.records["*"]).length > 0) {
+    throw new HtmlPermissionError(
+      "Nothing was written: a page can't edit every collection (permissions.records.*). Name each collection it adds, changes or deletes Records in.",
+      "records:write"
+    )
   }
+  const ask = applyAgentAsk({ requested, existing, html, by: requester(identity).by })
+  return { permissions: ask.permissions, requests: ask.requests, spaceImages, asked: ask.asked, turnedDown: ask.turnedDown }
+}
+
+/**
+ * What an agent is told about a write's access: what waits on a person, and
+ * what a person turned down, which it shouldn't ask for again.
+ */
+export function pageAccessWarnings(result: { asked?: AgentAsk["asked"]; turnedDown?: AgentAsk["turnedDown"] }): WidgetValidationIssue[] {
+  const issues: WidgetValidationIssue[] = []
+  const collections = Object.keys(result.asked?.records ?? {})
+  const sites = result.asked?.sites ?? []
+  if (collections.length > 0 || sites.length > 0) {
+    const parts = [
+      ...(collections.length > 0 ? [`editing Records in ${collections.join(", ")}`] : []),
+      ...(sites.length > 0 ? [`exchanging data with ${sites.join(", ")}`] : []),
+    ]
+    issues.push({
+      severity: "warning",
+      code: "access_requested",
+      message: `The page reads what it may read now; ${parts.join(" and ")} stays off until a person allows it on the HTML Doc in Worktable. Tell the person.`,
+    })
+  }
+  const deniedCollections = result.turnedDown?.records ?? []
+  const deniedSites = result.turnedDown?.sites ?? []
+  if (deniedCollections.length > 0 || deniedSites.length > 0) {
+    issues.push({
+      severity: "warning",
+      code: "access_turned_down",
+      message: `A person turned down ${[...deniedCollections.map((id) => `editing ${id}`), ...deniedSites].join(", ")} for this page, so it wasn't asked again. Ask the person if the page needs it.`,
+    })
+  }
+  return issues
 }
 
 /** The asking agent's name, unless it connected without one. */
@@ -96,10 +141,10 @@ function requester(identity: Pick<TokenIdentity, "principal"> | undefined): { by
   return name && name !== DEFAULT_AGENT_PRINCIPAL.displayName ? { by: name.slice(0, 200) } : {}
 }
 
-/** What an agent is told when its network request waits for a person. */
+/** What an agent is told when an older "any website" request still waits. */
 export const NETWORK_REQUEST_WARNING: WidgetValidationIssue = {
   severity: "warning",
   code: "network_requested",
   message:
-    "Network access is off until a person allows it on the HTML Doc in Worktable. Each agent edit asks again.",
+    "Worktable finds the sites the page reaches and a person allows each one on the HTML Doc in Worktable. Fetches to a site nobody allowed are refused.",
 }

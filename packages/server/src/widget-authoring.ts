@@ -161,9 +161,9 @@ ${theme}Available APIs:
 - worktable.ui.getViewport()
 - worktable.diagnostics.report({ level, code, message, hint, detail })
 
-Every worktable.records call requires explicit per-collection permissions. Cross-collection expansion, backlinks, and relation-path filters also require read permission on target collections. Worktable warns when literal calls reveal missing permissions; dynamic collection ids require explicit coverage.
+Every worktable.records call requires explicit per-collection permissions. Cross-collection expansion, backlinks, and relation-path filters also require read permission on target collections. Worktable warns when literal calls reveal missing permissions; dynamic collection ids require explicit coverage. Reading works as soon as the page is saved. Creating, updating and deleting Records in a collection wait until a person allows it on the page; until then those calls reject with NEEDS_APPROVAL, so tell the person, and handle it the way you handle a missing permission. A person's answer holds through your later edits. Name each collection the page edits: a page can't edit every collection.
 
-Outbound fetch requires network permission. Without permission, the sandbox blocks it. Runtime APIs are brokered through the parent and do not need network permission.
+A page can exchange data with a website only once a person allows that site. Worktable finds the sites itself, from the addresses the page's scripts name when it is saved and from requests it tries while open, and asks the person; you don't set network. A request to a site nobody allowed is blocked. Runtime APIs are brokered through the parent and need no site.
 
 openDocument accepts a Space-root document path such as plans/brief and must be called from a button or link click. Worktable follows moved-path aliases and opens the canonical document. Docs with registered viewers use their specialized view; other supported formats open a read-only download fallback. Missing or conflicting documents reject without leaving the current HTML Doc.
 
@@ -189,7 +189,7 @@ Generated HTML is often one long line. worktable_search with exact finds text in
 
 With a shell, a large page can move outside the call. worktable_html_read gives a downloadUrl for the source it read. worktable_html_write with upload gives a one-time link that takes a page with curl -T and saves it as the call would have; to replace a page that way, pass htmlId and expectedRevision. A link the page was refused through is used up: ask for a new one.
 
-Name, description and permissions change without html. Every agent change to the page's html or permissions turns network access off until a person allows it again; a new name or description doesn't.`
+Name, description and permissions change without html. What a person allowed holds through your edits; asking for more is a new request for that part only.`
 
 /** Space images in HTML Docs (html-space-images.ts). */
 export const HTML_GUIDE_SPACE_IMAGES = `## Images from the Space
@@ -270,6 +270,19 @@ export function hasDynamicRecordCollection(html: string): boolean {
     (match) => !(match[2] === "`" && match[3]?.includes("${"))
   ).length
   return calls > literals
+}
+
+/** The page's permissions with the edits it asked for, which aren't missing. */
+function withPendingEdits(
+  permissions: WidgetFile["permissions"] | undefined,
+  pending: WidgetFile["requests"] | undefined
+): WidgetFile["permissions"] | undefined {
+  if (!permissions || !pending?.records) return permissions
+  const records = { ...permissions.records }
+  for (const [collectionId, actions] of Object.entries(pending.records)) {
+    records[collectionId] = { ...(records[collectionId] ?? {}), ...Object.fromEntries(actions.map((action) => [action, true])) }
+  }
+  return { ...permissions, records }
 }
 
 function addRecordPermissionWarnings(
@@ -363,7 +376,9 @@ function addThemeHints(html: string, issues: WidgetValidationIssue[]) {
 
 export function validateWidgetHtml(
   html: string,
-  permissions?: WidgetFile["permissions"]
+  permissions?: WidgetFile["permissions"],
+  /** Edits the page asked for that wait on a person; not missing. */
+  pending?: WidgetFile["requests"]
 ): WidgetValidationIssue[] {
   const issues: WidgetValidationIssue[] = []
   if (!/<meta\b[^>]*name\s*=\s*["']viewport["']/i.test(html)) {
@@ -409,9 +424,8 @@ export function validateWidgetHtml(
   }
   if (RAW_FETCH_RE.test(html)) {
     const isDirectApi = DIRECT_WORKTABLE_API_FETCH_RE.test(html)
-    const rawFetchMessage = permissions?.network
-      ? "This widget makes external fetch calls; the network permission is granted so they are allowed. Handle failures gracefully."
-      : "Raw fetch calls to external origins are blocked by the sandbox unless the network permission is granted. Prefer Worktable runtime APIs, or request network access."
+    const rawFetchMessage =
+      "A fetch reaches a site only once a person allows it; Worktable asks them for each site the page uses. Handle a refused fetch gracefully."
     issues.push({
       severity: "warning",
       code: isDirectApi ? "direct_worktable_api_fetch" : "raw_fetch",
@@ -429,7 +443,7 @@ export function validateWidgetHtml(
     })
   }
   addThemeHints(html, issues)
-  addRecordPermissionWarnings(html, permissions, issues)
+  addRecordPermissionWarnings(html, withPendingEdits(permissions, pending), issues)
   return issues
 }
 
@@ -658,7 +672,7 @@ async function req(path,opts,context){
     err.suggestedPermissions=body.suggestedPermissions;
     if(body.record)err.record=body.record;
     const code=body.missingPermission?'missing_widget_permission':err.code;
-    emitDiagnostic(status>=500?'error':'warning',code,err.message,permissionHint(body),{path,status,missingPermission:body.missingPermission||null,suggestedPermissions:body.suggestedPermissions||null,context:context||null});
+    emitDiagnostic(status>=500?'error':body.code==='NEEDS_APPROVAL'?'info':'warning',code,err.message,permissionHint(body),{path,status,missingPermission:body.missingPermission||null,suggestedPermissions:body.suggestedPermissions||null,context:context||null});
     throw err;
   }
   return body;
@@ -670,6 +684,17 @@ window.fetch=function(input,init){
   if(isWorktableApiUrl(input)) emitDiagnostic('warning','direct_worktable_api_fetch','This widget called Worktable REST directly.','Prefer worktable.records, worktable.state, or a brokered runtime API so permissions and errors stay smooth.',{input:String(typeof input==='string'?input:(input&&input.url)||'')});
   return originalFetch(input,init);
 };
+// A request the frame's policy refused names its site to the app, which
+// asks a person. Only the site's name leaves; an address can carry a key.
+const reportedSites={};
+document.addEventListener('securitypolicyviolation',function(event){
+  if(event.isTrusted!==true||event.effectiveDirective!=='connect-src')return;
+  let site='';
+  try{site=new URL(event.blockedURI).host.toLowerCase()}catch{return}
+  if(!site||reportedSites[site])return;
+  reportedSites[site]=true;
+  postToParent({type:'worktable.network.blocked',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,site:site},'*');
+},true);
 window.addEventListener('submit',function(event){
   if(event.defaultPrevented) return;
   event.preventDefault();

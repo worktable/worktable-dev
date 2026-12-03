@@ -31,7 +31,8 @@ import { HtmlDocumentWriteError, updateHtmlDocumentLocked } from "../html-docume
 import { DocEditError } from "../markdown-edit.ts";
 import { pathIsHidden } from "../document-format-registry.ts";
 import { HIDDEN_NAME_MESSAGE } from "../document-path.ts";
-import { authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, NETWORK_REQUEST_WARNING } from "../html-permission-authority.ts";
+import { authorizeHtmlPermissions, HtmlPermissionError, isPersonWriter, pageAccessWarnings } from "../html-permission-authority.ts";
+import { answerPageAccess, editActionsOf, noteTriedSite, PageAccessAnswerError, siteOf, type PageAccessAnswer } from "../html-page-access.ts";
 import { hasScope, type TokenIdentity } from "../token-store.ts";
 import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts";
 import {
@@ -80,11 +81,12 @@ function normalizeWidgetPermissions(input: z.infer<typeof WidgetPermissionsInput
 function grantedPermissions(
   c: Context,
   requested: WidgetFile["permissions"] | undefined,
-  existing?: Pick<WidgetFile, "permissions" | "requests">,
-): { permissions: WidgetFile["permissions"] | undefined; requests: WidgetFile["requests"]; spaceImages: boolean } | Response | null {
+  existing?: Pick<WidgetFile, "permissions" | "requests" | "access">,
+  html?: string,
+): ReturnType<typeof authorizeHtmlPermissions> | Response | null {
   const identity = c.get("identity") as TokenIdentity | undefined;
   try {
-    return authorizeHtmlPermissions({ requested, existing, person: isPersonWriter(identity), identity, scopes: identity?.scopes ?? [] });
+    return authorizeHtmlPermissions({ requested, existing, person: isPersonWriter(identity), identity, scopes: identity?.scopes ?? [], ...(html !== undefined ? { html } : {}) });
   } catch (error) {
     if (!(error instanceof HtmlPermissionError)) throw error;
     return c.json({ error: error.message, code: "FORBIDDEN", missingScope: error.missingScope }, 403);
@@ -131,8 +133,18 @@ const RestoreWidgetVersionSchema = z.object({
 });
 
 const PatchWidgetSchema = z.object({
-  /** A person allows the network access an agent asked for, for the revision they saw. */
-  allowNetwork: z.literal(true).optional(),
+  /**
+   * A person allows the older "any website" request, for the revision they
+   * saw; false denies it, or switches off any website once allowed.
+   */
+  allowNetwork: z.boolean().optional(),
+  /** A person's answer about one collection the page edits, or one site it uses. */
+  access: z.union([
+    z.object({ collection: z.string().min(1).max(200), allow: z.boolean() }).strict(),
+    z.object({ site: z.string().min(1).max(260), allow: z.boolean() }).strict(),
+  ]).optional(),
+  /** A site the page's frame was refused while someone had it open. */
+  triedSite: z.string().min(1).max(260).optional(),
   revision: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   description: z.string().nullable().optional(),
@@ -166,6 +178,13 @@ const ArchiveWidgetSchema = z.object({
 async function ensureWidgetAccess(spaceId: string, widgetId: string, collectionId: string, action: "read" | "create" | "update" | "delete") {
   const { data: widget, error } = await readWidget(spaceId, widgetId);
   if (error || !widget) return { widget: null, response: new Response(JSON.stringify({ error: error ?? "Widget not found", code: "NOT_FOUND" }), { status: 404, headers: { "Content-Type": "application/json" } }) };
+  if (action !== "read" && !canWidgetRecord(widget, collectionId, action) && widget.requests?.records?.[collectionId]?.includes(action)) {
+    // Asked for, and waiting on a person: the page shows the request.
+    return { widget: null, response: new Response(JSON.stringify({
+      error: `Editing Records in ${collectionId} waits for a person to allow it on this page.`,
+      code: "NEEDS_APPROVAL",
+    }), { status: 403, headers: { "Content-Type": "application/json" } }) };
+  }
   if (!canWidgetRecord(widget, collectionId, action)) return { widget: null, response: new Response(JSON.stringify({
     error: `This HTML doc has no ${action} access to Records in ${collectionId}`,
     code: "FORBIDDEN",
@@ -357,13 +376,13 @@ widgetsRouter.post("/", async (c) => {
       code: "VALIDATION_ERROR",
     }, 400);
   }
-  const granted = grantedPermissions(c, normalizeWidgetPermissions(parsed.data.permissions));
+  const granted = grantedPermissions(c, normalizeWidgetPermissions(parsed.data.permissions), undefined, parsed.data.html);
   if (granted instanceof Response) return granted;
   const permissions = granted ? granted.permissions : normalizeWidgetPermissions(parsed.data.permissions);
-  const warnings = validateWidgetHtml(parsed.data.html, permissions);
+  const warnings = validateWidgetHtml(parsed.data.html, permissions, granted ? granted.requests : undefined);
   const blockingIssue = getBlockingWidgetIssue(warnings);
   if (blockingIssue) return c.json({ error: blockingIssue.message, code: blockingIssue.code, warnings }, 400);
-  if (granted?.requests?.network) warnings.push(NETWORK_REQUEST_WARNING);
+  if (granted) warnings.push(...pageAccessWarnings(granted));
   let outcome: { data?: WidgetFile; error?: string };
   try {
     outcome = await createHtmlDocument({
@@ -450,7 +469,7 @@ async function handleGetContent(c: Context, spaceId: string, widgetId: string): 
   const current = !withheld && c.req.query("rev") === revision;
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": buildWidgetCsp(widget.permissions?.network ?? false, new URL(c.req.url).origin),
+    "Content-Security-Policy": buildWidgetCsp(widget.permissions?.network ? true : (widget.permissions?.sites ?? []), new URL(c.req.url).origin),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": current
       ? "private, max-age=31536000, immutable"
@@ -650,8 +669,32 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
   const body = await c.req.json().catch(() => null);
   const parsed = PatchWidgetSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
-  if (parsed.data.allowNetwork && !isPersonWriter(c.get("identity") as TokenIdentity | undefined)) {
+  const identity = c.get("identity") as TokenIdentity | undefined;
+  if (parsed.data.access || parsed.data.triedSite) return handlePageAccess(c, spaceId, widgetId, parsed.data, identity);
+  if (parsed.data.allowNetwork !== undefined && !isPersonWriter(identity)) {
     return c.json({ error: "Only a person can allow an HTML doc network access", code: "FORBIDDEN" }, 403);
+  }
+  if (parsed.data.allowNetwork === false) {
+    // Deny the older "any website" request, or switch it off.
+    const outcome = await withWidgetWriteLock(spaceId, widgetId, async () => {
+      const current = (await readWidget(spaceId, widgetId)).data;
+      if (!current) return { error: "Widget not found" };
+      const requests = current.requests ? { ...current.requests } : undefined;
+      if (requests) delete requests.network;
+      const result = await updateWidgetMetadata(spaceId, widgetId, {
+        pageAccess: {
+          permissions: { ...current.permissions, network: false },
+          requests: requests && (requests.records || requests.sites) ? requests : undefined,
+          access: current.access,
+        },
+        updatedBy: restWriteActor(c, parsed.data.updatedBy),
+      });
+      result.release?.();
+      return result.data ? { data: result.data } : { error: result.error ?? "Update failed" };
+    });
+    if (!outcome.data) return c.json({ error: outcome.error, code: "VALIDATION_ERROR" }, 400);
+    wsManager.broadcast(spaceId, { type: "widget_update", spaceId, widgetId, data: outcome.data });
+    return c.json({ widget: outcome.data });
   }
   if (parsed.data.allowNetwork && !parsed.data.revision) {
     return c.json({ error: "Allowing network access needs the revision that was checked", code: "VALIDATION_ERROR" }, 400);
@@ -681,6 +724,51 @@ async function handlePatchWidget(c: Context, spaceId: string, widgetId: string) 
   if (!outcome.data) return c.json({ error: outcome.error ?? "Update failed", code: "VALIDATION_ERROR" }, 400);
   invalidateSearchIndex({ spaceId, path: widgetId });
   wsManager.broadcast(spaceId, { type: "widget_update", spaceId, widgetId, data: outcome.data });
+  return c.json({ widget: outcome.data });
+}
+
+/**
+ * A person's answer about a collection or a site, or a site the page's
+ * frame was refused while someone had it open. An answer is a person's
+ * alone; a refused site only adds a request, so whoever opened the page may
+ * report it.
+ */
+async function handlePageAccess(
+  c: Context,
+  spaceId: string,
+  widgetId: string,
+  input: { access?: PageAccessAnswer; triedSite?: string; updatedBy?: string },
+  identity: TokenIdentity | undefined,
+) {
+  if (input.access && !isPersonWriter(identity)) {
+    return c.json({ error: "Only a person can answer what an HTML doc may use", code: "FORBIDDEN" }, 403);
+  }
+  const outcome = await withWidgetWriteLock(spaceId, widgetId, async () => {
+    const current = (await readWidget(spaceId, widgetId)).data;
+    if (!current) return { status: 404 as const, error: "Widget not found" };
+    let next: Pick<WidgetFile, "permissions" | "requests" | "access">;
+    if (input.access) {
+      try {
+        next = answerPageAccess(current, input.access, { name: identity?.principal.displayName?.trim() || "Owner" });
+      } catch (error) {
+        if (error instanceof PageAccessAnswerError) return { status: 400 as const, error: error.message };
+        throw error;
+      }
+    } else {
+      const site = siteOf(`https://${input.triedSite}`);
+      const requests = site ? noteTriedSite(current, site) : null;
+      if (!requests) return { status: 200 as const, data: current, changed: false };
+      next = { permissions: current.permissions, requests, access: current.access };
+    }
+    const result = await updateWidgetMetadata(spaceId, widgetId, {
+      pageAccess: next,
+      updatedBy: input.access ? restWriteActor(c, input.updatedBy) : (current.updatedBy ?? "user"),
+    });
+    result.release?.();
+    return result.data ? { status: 200 as const, data: result.data, changed: true } : { status: 400 as const, error: result.error ?? "Update failed" };
+  });
+  if (!("data" in outcome) || !outcome.data) return c.json({ error: outcome.error, code: outcome.status === 404 ? "NOT_FOUND" : "VALIDATION_ERROR" }, outcome.status);
+  if (outcome.changed) wsManager.broadcast(spaceId, { type: "widget_update", spaceId, widgetId, data: outcome.data });
   return c.json({ widget: outcome.data });
 }
 
@@ -824,6 +912,18 @@ async function handleGetVersionContent(c: Context, spaceId: string, widgetId: st
     new Response((await inlineHtmlSpaceImages(spaceId, widgetId, themedHtml)).html, { headers });
 }
 
+/** A restored version's reading, with the edits and sites the page has now. */
+function restoredPermissions(version: WidgetFile["permissions"], now: WidgetFile["permissions"]): WidgetFile["permissions"] {
+  const records: WidgetFile["permissions"]["records"] = {};
+  for (const id of new Set([...Object.keys(version.records), ...Object.keys(now.records)])) {
+    const grant: WidgetFile["permissions"]["records"][string] = {};
+    if (version.records[id]?.read) grant.read = true;
+    for (const action of editActionsOf(now.records[id])) grant[action] = true;
+    if (Object.keys(grant).length > 0) records[id] = grant;
+  }
+  return { ...version, records, network: now.network, ...(now.sites ? { sites: now.sites } : { sites: undefined }) };
+}
+
 async function handleRestoreVersion(c: Context, spaceId: string, widgetId: string, versionId: string) {
   const denied = appOnlyOr403(c, "Restoring a version");
   if (denied) return denied;
@@ -883,15 +983,20 @@ async function handleRestoreVersion(c: Context, spaceId: string, widgetId: strin
     };
     const existingWithoutDescription = { ...base };
     delete existingWithoutDescription.description;
-    if (granted) delete existingWithoutDescription.requests;
+    // Reading follows the version, so its code reads what it used to. What
+    // the page edits and the sites it reaches stay as people answered: a
+    // restore never widens them, and keeps the page's requests and answers.
+    if (granted && !existing) delete existingWithoutDescription.requests;
     // The restorer's authority, as any writer's, decides Space images.
     delete existingWithoutDescription.spaceImages;
     const widget = {
       ...existingWithoutDescription,
       name: restored.widget.name,
       ...(restored.widget.description !== undefined ? { description: restored.widget.description } : {}),
-      permissions: granted?.permissions ?? restored.widget.permissions,
-      ...(granted?.requests ? { requests: granted.requests } : {}),
+      permissions: existing
+        ? restoredPermissions(granted?.permissions ?? restored.widget.permissions, existing.permissions)
+        : (granted?.permissions ?? restored.widget.permissions),
+      ...(!existing && granted?.requests ? { requests: granted.requests } : {}),
       ...(granted?.spaceImages ? { spaceImages: true as const } : {}),
       metadata: restored.widget.metadata,
       runtime: restored.widget.runtime,

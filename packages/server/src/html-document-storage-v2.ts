@@ -482,7 +482,7 @@ export async function htmlDocumentFrameInputsStorageV2(input: {
   spaceId: string
   catalog: () => Promise<DocumentCatalog>
   paths?: ReadonlySet<string>
-}): Promise<Map<string, { sourceSha256: string; network: boolean; spaceImages: boolean }>> {
+}): Promise<Map<string, { sourceSha256: string; network: boolean; sites?: string[]; spaceImages: boolean }>> {
   const listed = await listedHtmlDocumentsStorageV2(input)
   return new Map(
     listed.map(({ path, widget, sourceSha256 }) => [
@@ -490,6 +490,7 @@ export async function htmlDocumentFrameInputsStorageV2(input: {
       {
         sourceSha256,
         network: widget.permissions?.network ?? false,
+        ...(widget.permissions?.sites?.length ? { sites: widget.permissions.sites } : {}),
         spaceImages: widget.spaceImages === true,
       },
     ])

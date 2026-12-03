@@ -77,8 +77,44 @@ export const WidgetRecordPermissionSchema = z.object({
   delete: z.boolean().optional(),
 });
 
+/**
+ * A site a page may exchange data with: a host name, with a port when it
+ * isn't the default, such as "api.github.com" or "localhost:8080".
+ */
+export const PageSiteSchema = z
+  .string()
+  .min(1)
+  .max(253)
+  .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$/);
+
+/** The Record actions a page edits a collection with. Reading is not one. */
+export const PageEditActionSchema = z.enum(["create", "update", "delete"]);
+export type PageEditAction = z.infer<typeof PageEditActionSchema>;
+
+/**
+ * A person's answer about something a page uses: allowed, denied when it
+ * was asked for, or switched off after it was allowed. `actions` keeps the
+ * edits a collection's answer covers, so switching it back on restores them.
+ */
+export const PageAccessDecisionSchema = z.object({
+  state: z.enum(["allowed", "denied", "off"]),
+  /** Who answered, as people see them named. */
+  by: z.string().min(1).max(200),
+  at: IsoTimestampSchema,
+  /** Who asked, when an agent did. */
+  askedBy: z.string().min(1).max(200).optional(),
+  actions: z.array(PageEditActionSchema).optional(),
+});
+export type PageAccessDecision = z.infer<typeof PageAccessDecisionSchema>;
+
 export const WidgetPermissionsSchema = z.object({
+  /**
+   * Any website. Kept for pages a person allowed before sites were named;
+   * a new answer always names its sites.
+   */
   network: z.boolean().default(false),
+  /** The sites a person allowed this page to exchange data with. */
+  sites: z.array(PageSiteSchema).max(50).optional(),
   records: z.record(z.string(), WidgetRecordPermissionSchema).default({}),
   state: z.object({ read: z.boolean().optional(), write: z.boolean().optional() }).default({ read: true, write: true }),
 });
@@ -114,9 +150,24 @@ export const WidgetFileSchema = z.object({
    */
   requests: z
     .object({
+      /** Any website: an older request, before sites were named. */
       network: z.literal(true).optional(),
       /** The name of the agent that asked. */
       by: z.string().min(1).max(200).optional(),
+      /** Edits the page makes to each collection that wait on a person. */
+      records: z.record(z.string(), z.array(PageEditActionSchema).min(1)).optional(),
+      /** Sites the page uses that wait on a person. */
+      sites: z.array(PageSiteSchema).max(50).optional(),
+    })
+    .optional(),
+  /**
+   * What people answered about what this page uses, by collection and by
+   * site. A denied or switched-off item is not asked for again.
+   */
+  access: z
+    .object({
+      records: z.record(z.string(), PageAccessDecisionSchema).optional(),
+      sites: z.record(z.string(), PageAccessDecisionSchema).optional(),
     })
     .optional(),
 });

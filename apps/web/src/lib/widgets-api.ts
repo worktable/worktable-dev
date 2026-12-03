@@ -65,7 +65,18 @@ export function createWidget(spaceId: string, data: { id?: string; folder?: stri
   });
 }
 
-export function patchWidget(spaceId: string, widgetId: string, data: { name?: string; description?: string | null; metadata?: Record<string, unknown>; allowNetwork?: true; revision?: string }) {
+export function patchWidget(spaceId: string, widgetId: string, data: {
+  name?: string;
+  description?: string | null;
+  metadata?: Record<string, unknown>;
+  /** The older "any website" request: allow it for the revision seen, or deny or switch it off. */
+  allowNetwork?: boolean;
+  revision?: string;
+  /** A person's answer about one collection the page edits, or one site it uses. */
+  access?: { collection: string; allow: boolean } | { site: string; allow: boolean };
+  /** A site the page's frame was refused while it was open. */
+  triedSite?: string;
+}) {
   return fetchJSON<{ widget: WidgetFile }>(
     htmlDocumentApiPath(spaceId, widgetId), {
     method: "PATCH",

@@ -40,6 +40,7 @@ export function CommentMessage({
   body,
   createdAt,
   title,
+  passage,
   children,
 }: {
   id: string
@@ -47,6 +48,8 @@ export function CommentMessage({
   body: string
   createdAt: string
   title?: string
+  /** The quoted passage, between the author and the message. */
+  passage?: ReactNode
   /** Under the message, such as who it was sent to. */
   children?: ReactNode
 }) {
@@ -65,6 +68,7 @@ export function CommentMessage({
         {title && (
           <h3 className="mb-1 text-sm font-medium text-foreground">{title}</h3>
         )}
+        {passage}
         <div
           // The panel's size, a step under a Thread's.
           className="[&_.typeset-thread]:[--typeset-leading:1.55] [&_.typeset-thread]:[--typeset-size:0.875rem]"

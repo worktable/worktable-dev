@@ -1,27 +1,33 @@
-import type { ComponentProps } from "react"
+import type { ReactNode } from "react"
 import { cn } from "@worktable/ui/lib/utils"
 
-/**
- * The words a comment is about, marked in bronze as the Doc marks them, so
- * the comment and its passage read as one.
- */
+/** The passage a comment refers to. */
 export function PassageQuote({
+  as: Element = "blockquote",
+  presentation = "composer",
   removed = false,
   className,
-  ...props
-}: ComponentProps<"blockquote"> & {
+  children,
+}: {
+  as?: "blockquote" | "span"
+  presentation?: "composer" | "inline"
   /** The words are no longer in the Doc. */
   removed?: boolean
+  className?: string
+  children: ReactNode
 }) {
   return (
-    <blockquote
+    <Element
       className={cn(
-        "rounded-e-md border-s-2 border-accent-bronze/70 bg-accent-bronze/10 px-2.5 py-1 text-[0.8125rem] leading-5 break-words text-reading-foreground",
-        removed &&
-          "border-accent-bronze/35 bg-transparent text-muted-foreground line-through decoration-muted-foreground/50",
+        "block border-s-2 text-[0.8125rem] leading-5 wrap-break-word",
+        presentation === "inline"
+          ? "border-border ps-2 text-reading-foreground"
+          : "rounded-e-md border-accent-bronze/70 bg-accent-bronze/10 px-2.5 py-1 text-reading-foreground",
+        removed && "text-muted-foreground line-through decoration-muted-foreground/50",
         className
       )}
-      {...props}
-    />
+    >
+      {children}
+    </Element>
   )
 }

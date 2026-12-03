@@ -427,29 +427,31 @@ function ThreadRow({
       type="button"
       onClick={onOpen}
       className={cn(
-        "grid w-full gap-1.5 rounded-lg px-3 py-2.5 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
+        "grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-lg px-3 py-2.5 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
         annotation.status === "resolved" && "opacity-70"
       )}
     >
-      {quote ? (
-        <PassageQuote removed={detached} className="truncate py-0.5 text-xs">
-          {quote}
-        </PassageQuote>
-      ) : (
-        annotation.title && (
-          <span className="block truncate text-sm font-medium text-foreground">
-            {annotation.title}
-          </span>
-        )
-      )}
-      <span className="flex items-start gap-2">
-        <CommentAvatar author={latest.author} />
-        <span className="line-clamp-2 min-w-0 pt-0.5 text-[0.84375rem] leading-5 text-foreground/85">
-          <span className="font-medium text-foreground">{authorName(latest.author)}</span>{" "}
-          <span>{previewText(latest.body)}</span>
+      <CommentAvatar author={latest.author} />
+      <span className="grid min-w-0 gap-1">
+        <span className="flex min-h-6 items-center text-sm font-medium text-foreground">
+          <span className="truncate">{authorName(latest.author)}</span>
+        </span>
+        {quote ? (
+          <PassageQuote as="span" presentation="inline" removed={detached} className="line-clamp-2">
+            {quote}
+          </PassageQuote>
+        ) : (
+          annotation.title && (
+            <span className="truncate text-sm font-medium text-foreground">
+              {annotation.title}
+            </span>
+          )
+        )}
+        <span className="line-clamp-2 text-[0.84375rem] leading-5 text-foreground/85">
+          {previewText(latest.body)}
         </span>
       </span>
-      <span className="flex min-h-5 items-center gap-2 ps-8 text-xs text-muted-foreground">
+      <span className="col-start-2 mt-1 flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
         {status ? (
           <>
             <span className="size-1.5 shrink-0 rounded-full bg-accent-bronze" aria-hidden />
@@ -546,37 +548,41 @@ function CommentThread({
         aria-label={`Comment by ${authorName(annotation.author)}`}
         className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4"
       >
-        {quote && (
-          // The words it is about, then the comment on them. Removed words
-          // are struck through; Original shows them where they were, and,
-          // when edits changed them since, the ones it was written on.
-          <div className="-mb-1.5 flex items-start gap-2">
-            {detached ? (
-              <PassageQuote removed className="min-w-0 flex-1">
-                {quote}
-              </PassageQuote>
-            ) : (
-              <button
-                type="button"
-                onClick={onSelect}
-                className="block min-w-0 flex-1 rounded-e-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <PassageQuote className="line-clamp-4">{quote}</PassageQuote>
-              </button>
-            )}
-            {onOriginal && (detached || edited) && (
-              <Button size="xs" variant="ghost" className="shrink-0" onClick={onOriginal}>
-                Original
-              </Button>
-            )}
-          </div>
-        )}
         <CommentMessage
           id={annotation.id}
           author={annotation.author}
           body={annotation.body}
           createdAt={annotation.createdAt}
           title={annotation.title}
+          passage={quote && (
+            <div className="mt-0.5 mb-2 flex items-start gap-2">
+              {detached ? (
+                <PassageQuote presentation="inline" removed className="min-w-0 flex-1">
+                  {quote}
+                </PassageQuote>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onSelect}
+                  className="min-w-0 flex-1 rounded-e-md text-left outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <PassageQuote as="span" presentation="inline" className="line-clamp-4">
+                    {quote}
+                  </PassageQuote>
+                </button>
+              )}
+              {onOriginal && (detached || edited) && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="shrink-0 text-primary-text"
+                  onClick={onOriginal}
+                >
+                  Original
+                </Button>
+              )}
+            </div>
+          )}
         >
           {(recipients || isResolved) && (
             <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">

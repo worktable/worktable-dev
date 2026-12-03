@@ -166,6 +166,7 @@ export function GrokBotSetupPanel({
         candidate={candidate}
         saved={saved}
         mcpUrl={mcpUrl ?? ""}
+        replies={inventory.data?.grokBotReplies === true}
         current={current}
         onStep={setStep}
         onChanged={changed}
@@ -291,6 +292,7 @@ function GrokBotRoutine({
   candidate,
   saved,
   mcpUrl,
+  replies,
   current,
   onStep,
   onChanged,
@@ -301,6 +303,8 @@ function GrokBotRoutine({
   candidate: GrokBotCandidate
   saved?: GrokBotConnection
   mcpUrl: string
+  /** The routine claims replies to its messages too. */
+  replies: boolean
   current: number
   onStep: (step: number | null) => void
   onChanged: () => Promise<void>
@@ -463,7 +467,8 @@ function GrokBotRoutine({
             void copy.copy(
               grokBotRoutineInstructions(
                 mcpUrl,
-                method === "email" ? candidate.emailSender : undefined
+                method === "email" ? candidate.emailSender : undefined,
+                { replies }
               )
             )
           }

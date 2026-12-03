@@ -885,6 +885,38 @@ const ClaimedDeliverySchema = z.looseObject({
   ]),
 })
 
+/** A reply handed to a runtime that claims replies, on the preview surface. */
+const ClaimedReplySchema = z.looseObject({
+  kind: z.literal("reply"),
+  messageId: z.string(),
+  leaseId: z.string(),
+  leaseExpiresAt: z.string(),
+  on: z.enum(["thread", "comment"]),
+  answers: z.string(),
+  excerpt: z.string(),
+  createdAt: z.string(),
+})
+
+/** The claim's delivery on the preview surface: a message, or a reply. */
+export const ClaimedDeliveryOrReplySchema = z
+  .union([ClaimedDeliverySchema, ClaimedReplySchema])
+  .nullable()
+  .optional()
+
+/** What a report on a held reply did. */
+export const ReplyReportOutput = z.looseObject({
+  messageId: z.string(),
+  status: z.enum(["held", "handled", "released"]),
+})
+
+/** What a report on a held reply did. */
+const ReplyReportOutputSchema = z.looseObject({
+  reply: z.looseObject({
+    messageId: z.string(),
+    status: z.enum(["held", "handled", "released"]),
+  }),
+})
+
 const MermaidValidationOutputSchema = z.looseObject({
   ok: z.boolean(),
   diagramType: z.string().nullable(),
@@ -1273,6 +1305,7 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
   "thread_delivery.fail": [
     z.looseObject({ activity: PortableThreadActivitySchema }),
   ],
+  "thread_delivery.handled": [ReplyReportOutputSchema],
   "guidance.format_spec": [z.looseObject({ spec: z.string() })],
   "guidance.drawings": [GUIDE_OUTPUT],
   // The same shape, so the released listing's result is unchanged.
@@ -1993,10 +2026,11 @@ const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.Zod
     z.looseObject({
       delivery: ClaimedDeliverySchema.extend({ thread: ThreadV3Schema }).nullable(),
     }),
+    z.looseObject({ delivery: ClaimedReplySchema }),
   ],
-  "thread_delivery.accept": [CommentActivityOutput],
-  "thread_delivery.progress": [CommentActivityOutput],
-  "thread_delivery.fail": [CommentActivityOutput],
+  "thread_delivery.accept": [CommentActivityOutput, ReplyReportOutputSchema],
+  "thread_delivery.progress": [CommentActivityOutput, ReplyReportOutputSchema],
+  "thread_delivery.fail": [CommentActivityOutput, ReplyReportOutputSchema],
   "thread_delivery.reply": [CommentActivityOutput],
 }
 

@@ -111,6 +111,7 @@ import {
   listAgentConnections,
   signInPresentations,
 } from "./agent-connection-store.ts"
+import { claimReply, type ClaimedReply } from "./reply-deliveries.ts"
 import {
   inboxSignalRevision,
   signalInbox,
@@ -1880,7 +1881,7 @@ export interface ClaimedCommentDelivery
 
 type ClaimedThreadMessage = Exclude<
   Awaited<ReturnType<typeof claimNextDelivery>>,
-  ClaimedCommentDelivery | null
+  ClaimedCommentDelivery | ClaimedReply | null
 >
 
 /** A thread message for this identity, never a comment. */
@@ -1901,8 +1902,9 @@ export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,
   supportedThreadLocationVersion?: 2,
-  options: { comments?: boolean } = {}
+  options: { comments?: boolean; replies?: boolean } = {}
 ): Promise<
+  | ClaimedReply
   | ClaimedCommentDelivery
   | (ClaimedDelivery & {
       thread: ThreadReadResult["thread"]
@@ -2054,6 +2056,22 @@ export async function claimNextDelivery(
         throw error
       }
       return { ...claim, thread, message, connectedBy }
+    }
+    // Replies come after anything that asks, to runtimes that ask for them.
+    if (options.replies) {
+      const reply = await claimReply(participant.id, (entry) => {
+        const source = entry.source
+        if (source.kind === "threadReply") {
+          return (allowWorktable || source.location.kind === "space") &&
+            isDeliverable(source.location)
+        }
+        return (
+          source.kind === "commentReply" &&
+          options.comments === true &&
+          canAccessSpace(source.spaceId, "read")
+        )
+      })
+      if (reply) return reply
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) return null
@@ -2299,8 +2317,16 @@ export async function commentWriterParticipant(message: {
 // A comment sent to an agent wakes its waiting claim at once, and one that
 // stops waiting closes its delivery with the reason.
 onPendingChange((change) => {
-  if (change.entry.kind !== "comment") return
   const participantId = change.entry.recipient.participantId
+  // A reply wakes a runtime that claims replies.
+  if (
+    change.type === "added" &&
+    (change.entry.kind === "threadReply" || change.entry.kind === "commentReply")
+  ) {
+    signalInbox(participantId)
+    return
+  }
+  if (change.entry.kind !== "comment") return
   if (change.type === "added") {
     signalInbox(participantId)
     return

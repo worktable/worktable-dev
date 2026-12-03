@@ -473,6 +473,8 @@ describe("released tool surface", () => {
       "worktable_annotations_read",
       // Replies to your messages.
       "worktable_pending",
+      "worktable_delivery_claim",
+      "worktable_delivery_report",
     ]
     const storageNotes: Record<string, string> = {
       worktable_state: "storage",

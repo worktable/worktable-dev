@@ -1,3 +1,4 @@
+import { takesReplies, waitingReplies } from "./reply-deliveries.ts"
 import {
   expireGrokBotDeliveries,
   grokBotDeliveries,
@@ -128,16 +129,29 @@ export function startGrokBotRuntime(
                 ? teamAgentHasSpaceAccess(agent!, d.location.spaceId, "edit")
                 : agentWorktableThreadAccess(agent!) === "edit"))
       )
-      if (!queued.length) {
+      // A reply rings Grok only once its routine claims replies.
+      const replies = takesReplies(connection.participantId)
+        ? await waitingReplies(connection.participantId, (location) =>
+            !team
+              ? localKeyReaches(connection.participantKey, location)
+              : Boolean(hasThreads) &&
+                (location.kind === "space"
+                  ? teamAgentHasSpaceAccess(agent!, location.spaceId, "edit")
+                  : agentWorktableThreadAccess(agent!) === "edit")
+          )
+        : 0
+      if (!queued.length && !replies) {
         if (connection.wake)
           await updateGrokBot(connection, { wake: undefined })
         continue
       }
-      const eligible = Math.min(
-        ...queued.map((d) =>
-          d.nextAttemptAt ? Date.parse(d.nextAttemptAt) : 0
-        )
-      )
+      const eligible = replies
+        ? 0
+        : Math.min(
+            ...queued.map((d) =>
+              d.nextAttemptAt ? Date.parse(d.nextAttemptAt) : 0
+            )
+          )
       if (eligible > Date.now()) {
         schedule(eligible)
         continue
@@ -242,7 +256,12 @@ export function startGrokBotRuntime(
   const offPolicy = onTeamPolicyChange(nudge)
   // A comment sent to Grok is work, as a thread message is.
   const offPending = onPendingChange((change) => {
-    if (change.type === "added" && change.entry.kind === "comment") {
+    if (
+      change.type === "added" &&
+      (change.entry.kind === "comment" ||
+        change.entry.kind === "threadReply" ||
+        change.entry.kind === "commentReply")
+    ) {
       canonicalRevision += 1
       nudge()
     }

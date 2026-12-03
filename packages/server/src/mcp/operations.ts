@@ -131,6 +131,8 @@ export const OPERATION_DEFINITIONS = {
   "thread_delivery.accept": tool("threads:participate", "none"),
   "thread_delivery.progress": tool("threads:participate", "none"),
   "thread_delivery.fail": tool("threads:participate", "none"),
+  // A reply a runtime has seen. Preview only.
+  "thread_delivery.handled": tool("threads:participate", "none"),
   // Posts replies on the comments sent to the agent.
   "thread_delivery.reply": tool("annotations:reply", "workspace"),
   "guidance.format_spec": tool(null, "none"),
@@ -313,6 +315,7 @@ export const WORKTABLE_TOOL_ROUTES: Record<
     progress: "thread_delivery.progress",
     fail: "thread_delivery.fail",
     reply: "thread_delivery.reply",
+    handled: "thread_delivery.handled",
   },
   worktable_delete: {
     document: "documents.delete",

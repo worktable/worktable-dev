@@ -13753,7 +13753,7 @@
   {
     "name": "worktable_delivery_claim",
     "title": "Claim Worktable messages",
-    "description": "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+    "description": "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Set replies to also claim replies to your messages and comments, as kind reply. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13775,6 +13775,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "replies": {
+          "description": "Also claim replies to your messages and comments, as kind reply, after anything that asks you. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -13804,236 +13808,285 @@
         "delivery": {
           "anyOf": [
             {
-              "type": "object",
-              "properties": {
-                "messageId": {
-                  "type": "string"
-                },
-                "threadId": {
-                  "type": "string"
-                },
-                "location": {
-                  "$ref": "#/definitions/ThreadLocation"
-                },
-                "spaceId": {
-                  "allOf": [
-                    {
-                      "$ref": "#/definitions/CanonicalId"
-                    }
-                  ]
-                },
-                "leaseId": {
-                  "type": "string"
-                },
-                "leaseExpiresAt": {
-                  "type": "string"
-                },
-                "attempt": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "identityId": {
-                  "type": "string"
-                },
-                "thread": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/definitions/Thread"
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "messageId": {
+                      "type": "string"
                     },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "const": "worktable.thread"
+                    "threadId": {
+                      "type": "string"
+                    },
+                    "location": {
+                      "$ref": "#/definitions/ThreadLocation"
+                    },
+                    "spaceId": {
+                      "allOf": [
+                        {
+                          "$ref": "#/definitions/CanonicalId"
+                        }
+                      ]
+                    },
+                    "leaseId": {
+                      "type": "string"
+                    },
+                    "leaseExpiresAt": {
+                      "type": "string"
+                    },
+                    "attempt": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "identityId": {
+                      "type": "string"
+                    },
+                    "thread": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/definitions/Thread"
                         },
-                        "version": {
-                          "type": "number",
-                          "const": 2
-                        },
-                        "id": {
-                          "type": "string"
-                        },
-                        "location": {
-                          "$ref": "#/definitions/ThreadLocation"
-                        },
-                        "title": {
-                          "type": "string"
-                        },
-                        "participants": {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/definitions/ThreadParticipant"
-                          }
-                        },
-                        "revision": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "messages": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string",
-                                "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
-                              },
-                              "sequence": {
-                                "type": "integer",
-                                "exclusiveMinimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "authorId": {
-                                "type": "string",
-                                "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
-                              },
-                              "recipientIds": {
-                                "minItems": 1,
-                                "maxItems": 1,
-                                "type": "array",
-                                "items": {
-                                  "type": "string",
-                                  "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
-                                }
-                              },
-                              "body": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 100000
-                              },
-                              "inReplyTo": {
-                                "type": "string",
-                                "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
-                              },
-                              "expectsReply": {
-                                "type": "boolean"
-                              },
-                              "idempotencyKey": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
-                              },
-                              "createdAt": {
-                                "type": "string"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "worktable.thread"
+                            },
+                            "version": {
+                              "type": "number",
+                              "const": 2
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "location": {
+                              "$ref": "#/definitions/ThreadLocation"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "participants": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/definitions/ThreadParticipant"
                               }
                             },
-                            "required": [
-                              "id",
-                              "sequence",
-                              "authorId",
-                              "recipientIds",
-                              "body",
-                              "expectsReply",
-                              "idempotencyKey",
-                              "createdAt"
-                            ],
-                            "additionalProperties": {}
-                          }
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "updatedAt": {
-                          "type": "string"
+                            "revision": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "messages": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "sequence": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "authorId": {
+                                    "type": "string",
+                                    "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "recipientIds": {
+                                    "minItems": 1,
+                                    "maxItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                                    }
+                                  },
+                                  "body": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 100000
+                                  },
+                                  "inReplyTo": {
+                                    "type": "string",
+                                    "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "expectsReply": {
+                                    "type": "boolean"
+                                  },
+                                  "idempotencyKey": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "sequence",
+                                  "authorId",
+                                  "recipientIds",
+                                  "body",
+                                  "expectsReply",
+                                  "idempotencyKey",
+                                  "createdAt"
+                                ],
+                                "additionalProperties": {}
+                              }
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "version",
+                            "id",
+                            "location",
+                            "title",
+                            "participants",
+                            "revision",
+                            "messages",
+                            "createdAt",
+                            "updatedAt"
+                          ],
+                          "additionalProperties": {}
                         }
-                      },
-                      "required": [
-                        "type",
-                        "version",
-                        "id",
-                        "location",
-                        "title",
-                        "participants",
-                        "revision",
-                        "messages",
-                        "createdAt",
-                        "updatedAt"
-                      ],
-                      "additionalProperties": {}
-                    }
-                  ]
-                },
-                "message": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/definitions/ThreadMessage"
+                      ]
                     },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                    "message": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/definitions/ThreadMessage"
                         },
-                        "sequence": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "authorId": {
-                          "type": "string",
-                          "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
-                        },
-                        "recipientIds": {
-                          "minItems": 1,
-                          "maxItems": 1,
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
-                          }
-                        },
-                        "body": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100000
-                        },
-                        "inReplyTo": {
-                          "type": "string",
-                          "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
-                        },
-                        "expectsReply": {
-                          "type": "boolean"
-                        },
-                        "idempotencyKey": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200
-                        },
-                        "createdAt": {
-                          "type": "string"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                            },
+                            "sequence": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "authorId": {
+                              "type": "string",
+                              "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                            },
+                            "recipientIds": {
+                              "minItems": 1,
+                              "maxItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                              }
+                            },
+                            "body": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100000
+                            },
+                            "inReplyTo": {
+                              "type": "string",
+                              "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                            },
+                            "expectsReply": {
+                              "type": "boolean"
+                            },
+                            "idempotencyKey": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "sequence",
+                            "authorId",
+                            "recipientIds",
+                            "body",
+                            "expectsReply",
+                            "idempotencyKey",
+                            "createdAt"
+                          ],
+                          "additionalProperties": {}
                         }
-                      },
-                      "required": [
-                        "id",
-                        "sequence",
-                        "authorId",
-                        "recipientIds",
-                        "body",
-                        "expectsReply",
-                        "idempotencyKey",
-                        "createdAt"
-                      ],
-                      "additionalProperties": {}
+                      ]
                     }
-                  ]
+                  },
+                  "required": [
+                    "messageId",
+                    "threadId",
+                    "location",
+                    "leaseId",
+                    "leaseExpiresAt",
+                    "attempt",
+                    "identityId",
+                    "thread",
+                    "message"
+                  ],
+                  "additionalProperties": {}
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "reply"
+                    },
+                    "messageId": {
+                      "type": "string"
+                    },
+                    "leaseId": {
+                      "type": "string"
+                    },
+                    "leaseExpiresAt": {
+                      "type": "string"
+                    },
+                    "on": {
+                      "type": "string",
+                      "enum": [
+                        "thread",
+                        "comment"
+                      ]
+                    },
+                    "answers": {
+                      "type": "string"
+                    },
+                    "excerpt": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "messageId",
+                    "leaseId",
+                    "leaseExpiresAt",
+                    "on",
+                    "answers",
+                    "excerpt",
+                    "createdAt"
+                  ],
+                  "additionalProperties": {}
                 }
-              },
-              "required": [
-                "messageId",
-                "threadId",
-                "location",
-                "leaseId",
-                "leaseExpiresAt",
-                "attempt",
-                "identityId",
-                "thread",
-                "message"
-              ],
-              "additionalProperties": {}
+              ]
             },
             {
               "type": "null"
@@ -14575,7 +14628,7 @@
   {
     "name": "worktable_delivery_report",
     "title": "Report Worktable delivery status",
-    "description": "Report a claimed message's delivery: accepted when received, progress with a phase while working, failed with a code, message and whether it is retryable, or for comments, replied with the body to post on each one you haven't answered yourself.",
+    "description": "Report a claimed message's delivery: accepted when received, progress with a phase while working, failed with a code, message and whether it is retryable, for comments, replied with the body to post on each one you haven't answered yourself, or for a reply, handled once you have read it, whether or not you said anything.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -14618,9 +14671,10 @@
             "accepted",
             "progress",
             "failed",
-            "replied"
+            "replied",
+            "handled"
           ],
-          "description": "accepted acknowledges receipt; progress reports a phase; failed reports why delivery stopped; replied answers a page of comments."
+          "description": "accepted acknowledges receipt; progress reports a phase; failed reports why delivery stopped; replied answers a page of comments; handled ends a reply you were given."
         },
         "body": {
           "type": "string",
@@ -14646,6 +14700,28 @@
               "$ref": "#/definitions/ThreadActivity"
             }
           ]
+        },
+        "reply": {
+          "description": "For a reply you were given: what the report did.",
+          "type": "object",
+          "properties": {
+            "messageId": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "held",
+                "handled",
+                "released"
+              ]
+            }
+          },
+          "required": [
+            "messageId",
+            "status"
+          ],
+          "additionalProperties": {}
         },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",

@@ -14,7 +14,8 @@ import { markOpened } from "./pending-read.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
 import { threadsRouter } from "./routes/threads.ts"
 import { writeDoc, writeSpace } from "./store.ts"
-import { postThreadMessage, reactToMessage } from "./thread-service.ts"
+import { claimNextDelivery, postThreadMessage, reactToMessage } from "./thread-service.ts"
+import { reportReply } from "./reply-deliveries.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -229,5 +230,32 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // item, with no second one for the reply.
     const { participant } = await resolveParticipant(finn)
     expect((await pendingFor(participant.id)).map((entry) => entry.kind)).toEqual(["comment"])
+  })
+
+  it("hands a reply to a runtime that claims replies, once at a time, until it reports it handled", async () => {
+    const asked = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Please check the pricing page.", idempotencyKey: "handoff" })
+    await postThreadMessage(finn, {
+      ...where,
+      threadId: asked.threadId,
+      body: "Checked: it shows $49.",
+      idempotencyKey: "answer",
+      inReplyTo: asked.messageId,
+      responseTo: asked.messageId,
+      responseIdentityId: null,
+    })
+    // Without asking for replies, a runtime is handed nothing.
+    expect(await claimNextDelivery(atlas, 0, 2)).toBeNull()
+    const claimed = await claimNextDelivery(atlas, 0, 2, { replies: true })
+    expect(claimed).toMatchObject({ kind: "reply", on: "thread", threadId: asked.threadId, answers: asked.messageId, excerpt: "Checked: it shows $49." })
+    // Held: a second runtime of the same agent gets nothing meanwhile.
+    expect(await claimNextDelivery(atlas, 0, 2, { replies: true })).toBeNull()
+    const reply = claimed as { messageId: string; leaseId: string }
+    const { participant } = await resolveParticipant(atlas)
+    expect(reportReply(participant.id, { ...reply, status: "accepted" }).status).toBe("held")
+    // A quiet turn ends it: the reply is handled without a word.
+    expect(reportReply(participant.id, { ...reply, status: "handled" }).status).toBe("handled")
+    expect(await replies(atlas)).toEqual([])
+    expect(await claimNextDelivery(atlas, 0, 2, { replies: true })).toBeNull()
+    expect(() => reportReply(participant.id, { ...reply, status: "handled" })).toThrow()
   })
 })

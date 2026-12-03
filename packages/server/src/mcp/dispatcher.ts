@@ -1,3 +1,4 @@
+import { isReplyLease, reportReply } from "../reply-deliveries.ts"
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
 import { accessForScopes } from "@worktable/types"
 import { teamsEnabled } from "../team-database.ts"
@@ -1194,6 +1195,15 @@ const REPLIES_GUIDE = `## Replies and reactions
 
 When someone replies to you, you're woken. To acknowledge, react. Reply only when you have something to say: your reply wakes whoever you answer.`
 
+/** A report on a reply a runtime holds, by the agent it is for. */
+async function reportHeldReply(
+  identity: Parameters<typeof resolveParticipant>[0],
+  input: Parameters<typeof reportReply>[1]
+) {
+  const { participant } = await resolveParticipant(identity)
+  return reportReply(participant.id, input)
+}
+
 /** Refused on the released surface, which does not list it. */
 const NOT_RELEASED = "This Worktable doesn't offer that yet."
 
@@ -1458,12 +1468,21 @@ async function _dispatchOperationInner(
             comments:
               parsed.comments === true &&
               hasScope(identity.scopes, "annotations:read"),
+            replies: parsed.replies === true && context.surface === "preview",
           }
         ),
       }
     }
+    case "thread_delivery.handled": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      const parsed = AcceptThreadDeliveryInput.parse(args)
+      return { reply: await reportHeldReply(identity, { ...parsed, status: "handled" }) }
+    }
     case "thread_delivery.accept": {
       const parsed = AcceptThreadDeliveryInput.parse(args)
+      if (isReplyLease(parsed.leaseId)) {
+        return { reply: await reportHeldReply(identity, { ...parsed, status: "accepted" }) }
+      }
       return {
         activity: await acceptDelivery(
           identity,
@@ -1474,12 +1493,18 @@ async function _dispatchOperationInner(
     }
     case "thread_delivery.progress": {
       const parsed = ProgressThreadDeliveryInput.parse(args)
+      if (isReplyLease(parsed.leaseId)) {
+        return { reply: await reportHeldReply(identity, { ...parsed, status: "progress" }) }
+      }
       return {
         activity: await progressDelivery(identity, parsed),
       }
     }
     case "thread_delivery.fail": {
       const parsed = FailThreadDeliveryInput.parse(args)
+      if (isReplyLease(parsed.leaseId)) {
+        return { reply: await reportHeldReply(identity, { ...parsed, status: "failed" }) }
+      }
       return {
         activity: await failDelivery(identity, parsed),
       }

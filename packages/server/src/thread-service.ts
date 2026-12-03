@@ -2045,6 +2045,7 @@ async function replyWithContext(
       return {
         ...reply,
         threadId: thread.id,
+        threadTitle: thread.title,
         // The agent's identity that wrote the answered message.
         identityId: answered.authorIdentityId,
         thread,

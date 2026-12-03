@@ -1683,7 +1683,10 @@ export async function reportThreadDelivery(
 
     // status === "failed"
     if (record.reply) {
-      const released = input.retryable !== false
+      const released = input.retryable
+      if (released && input.spendAttempt === false) {
+        record.attempts = Math.max(0, record.attempts - 1)
+      }
       record.state = released ? "queued" : "replied"
       record.leaseId = undefined
       record.leaseExpiresAt = undefined

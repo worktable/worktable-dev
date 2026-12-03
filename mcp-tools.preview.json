@@ -14652,6 +14652,18 @@
                         "comment"
                       ]
                     },
+                    "spaceId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "threadId": {
+                      "type": "string"
+                    },
+                    "annotationId": {
+                      "type": "string"
+                    },
                     "answers": {
                       "type": "string"
                     },
@@ -14668,6 +14680,7 @@
                     "leaseId",
                     "leaseExpiresAt",
                     "on",
+                    "spaceId",
                     "answers",
                     "excerpt",
                     "createdAt"

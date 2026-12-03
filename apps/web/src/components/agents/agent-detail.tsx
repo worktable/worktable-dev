@@ -503,6 +503,7 @@ function AgentIcon({
           align="start"
           className="w-[22rem]"
           container={container}
+          data-keeps-escape
         >
           <AgentIconGrid
             platform={entry.platform}

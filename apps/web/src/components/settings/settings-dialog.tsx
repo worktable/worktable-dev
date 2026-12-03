@@ -93,12 +93,15 @@ export function SettingsDialog({
           nearly the window's height. */}
       <ResponsiveDialogContent
         data-perf="settings-dialog"
-        // A field that cancels its edit on Escape keeps it. The phone sheet
-        // hears Escape before the field does, so the field can't stop it.
+        // Escape closes only the menu, list or picker it was pressed in, and
+        // a field that cancels its edit on Escape keeps it. The phone sheet
+        // hears Escape before any of them, so they can't stop it themselves.
         onEscapeKeyDown={(event) => {
           if (
             event.target instanceof Element &&
-            event.target.closest("[data-keeps-escape]")
+            event.target.closest(
+              '[data-keeps-escape], [role="menu"], [role="listbox"]'
+            )
           )
             event.preventDefault()
         }}

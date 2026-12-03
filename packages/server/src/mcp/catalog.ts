@@ -1410,6 +1410,20 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       ),
     }),
   }),
+  // Comments: a comment's text cannot be changed after posting; reply instead.
+  worktable_annotations_write: (tool) => ({
+    ...tool,
+    description:
+      "Comment on a Doc, HTML Doc or block, or reply to a comment with replyTo, optionally sending it to people or agents with to. With annotationId, change a comment's title, labels or status with patch, or resolve it. A comment's text cannot be changed after posting; reply instead.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      patch: (tool.inputSchema.shape.patch as z.ZodOptional<z.ZodObject>)
+        .unwrap()
+        .omit({ body: true })
+        .strict()
+        .optional(),
+    }),
+  }),
   worktable_threads_read: (tool) => ({
     ...tool,
     description:

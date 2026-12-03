@@ -11391,7 +11391,7 @@
   {
     "name": "worktable_annotations_write",
     "title": "Write a Worktable annotation",
-    "description": "Comment on a Doc, HTML Doc or block, or reply to a comment with replyTo, optionally sending it to people or agents with to. With annotationId, change a comment's title, body or labels with patch, or resolve it.",
+    "description": "Comment on a Doc, HTML Doc or block, or reply to a comment with replyTo, optionally sending it to people or agents with to. With annotationId, change a comment's title, labels or status with patch, or resolve it. A comment's text cannot be changed after posting; reply instead.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -11565,9 +11565,6 @@
             "title": {
               "type": "string"
             },
-            "body": {
-              "type": "string"
-            },
             "status": {
               "type": "string",
               "enum": [
@@ -11588,7 +11585,8 @@
               },
               "additionalProperties": {}
             }
-          }
+          },
+          "additionalProperties": false
         },
         "replyTo": {
           "description": "Reply to this annotation instead of starting a new one; target is then not needed.",

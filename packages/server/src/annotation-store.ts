@@ -432,6 +432,12 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
 
 export async function updateAnnotation(spaceId: string, annotationId: string, patch: UpdateAnnotationPatch, updatedBy = "worktable"): Promise<Annotation> {
   assertSpaceAccess(spaceId, "edit");
+  if (patch.body !== undefined) {
+    throw new DocumentAnnotationError(
+      "invalid",
+      "Comment text cannot be changed after posting. Reply to add a correction."
+    )
+  }
   if (await usesDocumentDataV2()) {
     return updateLegacyCompatibleAnnotationV2(
       spaceId,

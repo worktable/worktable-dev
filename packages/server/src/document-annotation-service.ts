@@ -52,9 +52,9 @@ const DEFAULT_AUTHOR: AnnotationAuthor = {
 }
 
 export class DocumentAnnotationError extends Error {
-  readonly reason: "not-found" | "conflict"
+  readonly reason: "not-found" | "conflict" | "invalid"
 
-  constructor(reason: "not-found" | "conflict", message: string) {
+  constructor(reason: "not-found" | "conflict" | "invalid", message: string) {
     super(message)
     this.name = "DocumentAnnotationError"
     this.reason = reason
@@ -569,6 +569,12 @@ export async function updateDocumentAnnotation(options: {
   patch: DocumentAnnotationUpdatePatch
   updatedBy: string
 }): Promise<DocumentAnnotationV2> {
+  if (options.patch.body !== undefined) {
+    throw new DocumentAnnotationError(
+      "invalid",
+      "Comment text cannot be changed after posting. Reply to add a correction."
+    )
+  }
   await requireV2AnnotationWrites()
   return withDocPathLock(options.spaceId, async () => {
     const found = await findAnnotation(options.spaceId, options.annotationId)

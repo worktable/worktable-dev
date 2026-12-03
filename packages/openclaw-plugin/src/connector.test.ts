@@ -188,12 +188,18 @@ describe("OpenClaw Worktable connector", () => {
     }
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()
+    // The outbox on disk, which reads back every answer it keeps.
+    const stateDir = await mkdtemp(join(tmpdir(), "worktable-reply-outbox-"))
+    tempDirs.push(stateDir)
     const connector = new WorktableConnector({
       access: () => TRUSTS_AGENTS,
       client,
       dispatcher,
       dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
+      replyOutbox: createOpenClawReplyOutbox({
+        ...process.env,
+        OPENCLAW_STATE_DIR: stateDir,
+      }),
       accountId: "default",
     })
 
@@ -219,6 +225,11 @@ describe("OpenClaw Worktable connector", () => {
     ])
     expect(client.replies[0]?.responseTo).toBeUndefined()
     expect(client.handledReplies).toEqual(["msg_answer", "msg_more"])
+    // The channel keeps going: the next claim reads the outbox fine.
+    client.deliveries.push(delivery("msg_next", "thr_other"))
+    dispatcher.reply = undefined
+    expect(await connector.processOne()).toBe(true)
+    expect(client.replies.at(-1)?.inReplyTo).toBe("msg_next")
   })
 
   it("stores same-Space Worktable Doc links portably", () => {

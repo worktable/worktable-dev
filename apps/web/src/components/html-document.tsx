@@ -297,8 +297,24 @@ function WidgetDetailPage({
   // Null until the page reports a place: a page that has not been scrolled
   // yet opens wherever its address puts it.
   const frameScroll = useRef<{ x: number; y: number } | null>(null)
-  // Sites the open page tried and was refused, already passed on.
+  // Sites the open page tried and was refused, and those already passed on.
+  // The page reports each site once, maybe before the page check says
+  // whether this person may ask, so reports wait for that.
+  const blockedSites = useRef(new Set<string>())
   const reportedSites = useRef(new Set<string>())
+  const reportBlockedSites = useCallback(() => {
+    if (readOnlyRef.current) return
+    for (const site of blockedSites.current) {
+      if (reportedSites.current.has(site)) continue
+      reportedSites.current.add(site)
+      void patchWidget(spaceId, widgetId, { triedSite: site })
+        .then(() => recheckPage())
+        .catch(() => reportedSites.current.delete(site))
+    }
+  }, [recheckPage, spaceId, widgetId])
+  useEffect(() => {
+    if (!readOnly) reportBlockedSites()
+  }, [readOnly, reportBlockedSites])
   const [frameOpening, setFrameOpening] = useState({
     base: baseFrameSrc,
     hash: "",
@@ -602,19 +618,15 @@ function WidgetDetailPage({
       }
       if (data?.type === "worktable.network.blocked") {
         // A site the page tried and its policy refused becomes a request a
-        // person answers. Each site once a frame.
+        // person answers.
         const site = (data as { site?: unknown }).site
         if (
-          !readOnlyRef.current &&
           typeof site === "string" &&
           data.spaceId === spaceId &&
-          data.widgetId === widgetId &&
-          !reportedSites.current.has(site)
+          data.widgetId === widgetId
         ) {
-          reportedSites.current.add(site)
-          void patchWidget(spaceId, widgetId, { triedSite: site })
-            .then(() => recheckPage())
-            .catch(() => reportedSites.current.delete(site))
+          blockedSites.current.add(site)
+          reportBlockedSites()
         }
         return
       }
@@ -771,7 +783,7 @@ function WidgetDetailPage({
       window.removeEventListener("message", handleApiRequest)
       iframeElement?.removeEventListener("load", handleIframeLoad)
     }
-  }, [frameKey, frameSrc, navigate, recheckPage, spaceId, validation, widgetId])
+  }, [frameKey, frameSrc, navigate, recheckPage, reportBlockedSites, spaceId, validation, widgetId])
 
   const importantDiagnostics = useMemo(
     () =>

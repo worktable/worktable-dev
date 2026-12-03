@@ -249,9 +249,13 @@ export function answerPageAccess(
       .filter((action): action is PageEditAction => PAGE_EDIT_ACTIONS.includes(action))
       .sort((a, b) => PAGE_EDIT_ACTIONS.indexOf(a) - PAGE_EDIT_ACTIONS.indexOf(b))
     if (actions.length === 0) throw new PageAccessAnswerError(`This page doesn't edit ${id}.`)
+    // Denying a new ask leaves what the page already had; switching a
+    // collection off takes away all its edits.
+    const denied = !answer.allow && asked.length > 0
+    const kept = answer.allow ? actions : denied ? granted : []
     const grant = { ...(permissions.records[id] ?? {}) }
     for (const action of PAGE_EDIT_ACTIONS) delete grant[action]
-    if (answer.allow) for (const action of actions) grant[action] = true
+    for (const action of kept) grant[action] = true
     if (Object.keys(grant).length > 0) permissions.records[id] = grant
     else delete permissions.records[id]
     if (requests.records) {
@@ -261,10 +265,11 @@ export function answerPageAccess(
     }
     const asker = asked.length > 0 ? askedBy : before?.askedBy
     access.records![id] = {
-      state: answer.allow ? "allowed" : asked.length > 0 && granted.length === 0 ? "denied" : "off",
+      state: answer.allow ? "allowed" : denied ? "denied" : "off",
       by: person.name,
       at,
-      actions,
+      // What switching it back on restores.
+      actions: denied && granted.length > 0 ? granted : actions,
       ...(asker ? { askedBy: asker } : {}),
     }
   } else {

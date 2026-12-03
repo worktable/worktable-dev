@@ -122,11 +122,15 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: true } })).status).toBe(200);
     expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", actions: ["create", "update"], on: true }));
 
-    // Turned down, it isn't asked again; switched off, it stops.
+    // Denied, an ask isn't asked again and the page keeps the edits it had; switched off, they stop.
+    const everyEdit = { permissions: { records: { tasks: { read: true, create: true, update: true, delete: true } } } };
+    await agentWrite(everyEdit);
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false } })).status).toBe(200);
-    const again = await agentWrite({ permissions: { records: { tasks: { read: true, update: true, delete: true } } } });
+    expect((await pageUpdate()).status).toBe(200);
+    const again = await agentWrite(everyEdit);
     expect(again.warnings.map((warning) => warning.code)).toContain("access_turned_down");
     expect((await page()).pageAccess.asks).toBeUndefined();
+    expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { collection: "tasks", allow: false } })).status).toBe(200);
     expect((await pageUpdate()).status).toBe(403);
     expect((await page()).pageAccess.uses).toContainEqual(expect.objectContaining({ kind: "records", collection: "tasks", on: false }));
     expect((await req("PATCH", "/api/spaces/meta/widgets/board", { access: { site: "example.com", allow: false } })).status).toBe(200);

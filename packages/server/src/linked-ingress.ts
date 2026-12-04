@@ -338,7 +338,9 @@ export async function createLinkedIngress(options: {
       }
       if (claims.grant.kind === "share-code") {
         headers.set(SHARE_CODE_HEADER, claims.grant.code)
-        return shares.fetch(new Request(request.url, { method: "POST", headers }))
+        return await shares.fetch(
+          new Request(request.url, { method: "POST", headers })
+        )
       }
       if (claims.grant.kind === "share") {
         headers.set(SHARE_CAPABILITY_HEADER, claims.grant.capability)

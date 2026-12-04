@@ -1,3 +1,4 @@
+import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import {
   embeddedFilesUnchanged,
   inlineSharedImages,
@@ -14,6 +15,8 @@ import { previewBrowserFailed } from "../document-preview-browser.ts"
 import { captureShareCard, shareCardRevision } from "../share-card-preview.ts"
 import {
   SHARE_UNLOCK_HEADER,
+  SHARE_CODE_HEADER,
+  ShareCode,
   SHARE_VIEW_HEADERS,
   ShareUnlockRequest,
 } from "@worktable/hosted-contract"
@@ -57,6 +60,7 @@ import {
 import {
   noteShareLinkUsed,
   shareUnlockSecret,
+  readShareTokenForShortCode,
   onShareLinksChanged,
   ShareLinksStoreError,
 } from "../share-links-store.ts"
@@ -714,6 +718,33 @@ export function createPublicSharesRouter(
       ? response
       : unavailable(c.req.raw, true, shareOrigin)
   }
+
+  router.post("/short", async (c) => {
+    const config = getDocumentSharingConfig()
+    const code = ShareCode.safeParse(c.req.header(SHARE_CODE_HEADER))
+    if (!config?.shareName || !getShareOrigin() || !code.success)
+      return unavailable(c.req.raw)
+    try {
+      const token = readShareTokenForShortCode(code.data)
+      if (!token) return unavailable(c.req.raw)
+      const view = await resolveShareLinkView(token, {
+        allowLocked: true,
+        revision: false,
+      })
+      if (
+        !view ||
+        typeof view === "string" ||
+        !shareLinkStillOpens(view.link, view.policyRevision)
+      )
+        return unavailable(c.req.raw)
+      const url = `${config.shareOrigin}/s/${encodeURIComponent(config.workspaceId)}/${token}`
+      return c.json({ url }, 200, { "Cache-Control": "no-store" })
+    } catch (error) {
+      if (error instanceof ShareLinksStoreError)
+        return busy(c.req.raw, false, config.shareOrigin)
+      throw error
+    }
+  })
 
   router.post("/unlock", async (c) => {
     if (!getShareOrigin()) return unavailable(c.req.raw)

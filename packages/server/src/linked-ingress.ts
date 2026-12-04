@@ -12,6 +12,8 @@ import {
   LINKED_MCP_HEADERS,
   LinkedRequestClaims,
   SHARE_CAPABILITY_HEADER,
+  SHARE_CODE_HEADER,
+  SHARE_SHORT_PATH,
   ShareLinkToken,
   ShareTicket,
   SHARE_UNLOCK_HEADER,
@@ -268,7 +270,9 @@ export async function createLinkedIngress(options: {
         )
           return denied()
         if (
-          claims.grant.kind === "health"
+          claims.grant.kind === "share-code"
+            ? claims.path !== SHARE_SHORT_PATH || claims.method !== "POST"
+            : claims.grant.kind === "health"
             ? claims.path !== "/linked/health" || claims.method !== "GET"
             : claims.grant.kind === "mcp"
               ? claims.path !== "/api/mcp" ||
@@ -331,6 +335,12 @@ export async function createLinkedIngress(options: {
               grant.offset,
               claims.method as "GET" | "HEAD"
             )
+      }
+      if (claims.grant.kind === "share-code") {
+        headers.set(SHARE_CODE_HEADER, claims.grant.code)
+        return await shares.fetch(
+          new Request(request.url, { method: "POST", headers })
+        )
       }
       if (claims.grant.kind === "share") {
         headers.set(SHARE_CAPABILITY_HEADER, claims.grant.capability)

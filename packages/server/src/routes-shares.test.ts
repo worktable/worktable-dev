@@ -9,6 +9,7 @@ import {
   GATEWAY_HEADER,
   PublicSharePreviewCard,
   SHARE_PREVIEW_CARD_HEADER,
+  SHARE_CODE_HEADER,
 } from "@worktable/hosted-contract"
 import { JSDOM } from "jsdom"
 import type { CreatedShareLink, DocumentShareLinks } from "@worktable/types"
@@ -213,6 +214,38 @@ afterEach(async () => {
 })
 
 describe("Cloud document share HTTP boundary", () => {
+  it("issues a stable short address that resolves through the gateway until revoked", async () => {
+    const artifact: Artifact = { kind: "doc", spaceId: "space", artifactKey: "notes" }
+    await writeDoc("space", "notes", "# Notes\n")
+    const old = await created(artifact)
+    process.env["WORKTABLE_SHARE_NAME"] = "d3m0"
+    const createdResponse = await createLink(artifact, { label: "Short", password: "correct-horse-battery" })
+    expect(createdResponse.status).toBe(201)
+    const short = (await createdResponse.json()) as CreatedShareLink
+    expect(short.url).toMatch(/^https:\/\/share\.worktable\.cloud\/d3m0\/[0-9a-hjkmnp-tv-z]{10}$/)
+    closeShareLinkStores()
+    const listed = await documentLinks(artifact)
+    expect(listed.links.find((link) => link.id === short.link.id)?.url).toBe(short.url)
+    expect(listed.links.find((link) => link.id === old.link.id)?.url).toBe(old.url)
+    const resolve = (admitted: boolean) => app().fetch(
+      new Request("http://tenant/public/share/short", {
+        method: "POST",
+        headers: {
+          ...(admitted ? admittedHeaders() : {}),
+          [SHARE_CODE_HEADER]: short.url.split("/").at(-1)!,
+        },
+      })
+    )
+    expect((await resolve(false)).status).toBe(403)
+    const response = await resolve(true)
+    expect(response.status).toBe(200)
+    const { url } = (await response.json()) as { url: string }
+    expect(url).toMatch(/\/s\/workspace_cloud_123\/[A-Za-z0-9_-]{43}$/)
+    expect((await publicRequest(url.split("/").at(-1)!)).status).toBe(401)
+    expect((await ownerRequest("DELETE", `/${short.link.id}`)).status).toBe(200)
+    expect((await resolve(true)).status).toBe(404)
+  })
+
   it("creates a Doc link, serves the latest save anonymously, copies it again, and permanently stops it", async () => {
     const artifact = {
       kind: "doc" as const,

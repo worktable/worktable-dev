@@ -30,9 +30,11 @@ import {
   createShareLink,
   ensureShareUnlockSecret,
   revokeShareLink,
+  shortCodeForShareToken,
   saveSharingPolicy,
 } from "./share-links-store.ts"
 import { useResolvedDocumentHandle } from "./document-query.ts"
+import { setLinkedSharing } from "./linked-sharing.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { receiveUploadPiece } from "./linked-file-links.ts"
 import { issueFileTicket } from "./file-tickets.ts"
@@ -740,6 +742,12 @@ it("serves MCP 2026-07-28, events included, only with the client's MCP headers C
 it("carries password unlocks and frame tickets over authenticated Link requests", async () => {
   try {
     ingress.setSharingOrigin("https://share.example.test")
+    setLinkedSharing({
+      workspaceId: `d-${ingress.binding.destinationId}`,
+      shareOrigin: "https://share.example.test",
+      htmlShareOrigin: "https://html.example.test",
+      shareName: "d3m0",
+    })
     await createHtmlDocument({
       spaceId: "space",
       explicitId: "protected",
@@ -768,6 +776,7 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
       level: "view",
       createdBy: { id: "local:owner", name: "Owner" },
       expiresAt: null,
+      issueShortCode: true,
       passwordHash: await hashSharePassword(password),
       comments: {
         acceptComments: true,
@@ -796,6 +805,22 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
               }),
         })
       )
+    const short = async (method = "POST", path = "/public/share/short") =>
+      fetch(await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "share-code", code: shortCodeForShareToken(token) },
+        method,
+        path,
+      }))
+    const resolved = await short()
+    expect(resolved.status).toBe(200)
+    expect(await resolved.json()).toEqual({
+      url: `https://share.example.test/s/d-${ingress.binding.destinationId}/${token}`,
+    })
+    expect((await short("GET")).status).toBe(403)
+    expect((await short("POST", "/public/share/unlock")).status).toBe(403)
     expect((await request("/public/share")).status).toBe(401)
     expect(
       (await request("/public/share/unlock", token, undefined, "wrong")).status
@@ -826,6 +851,7 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
       404
     )
   } finally {
+    setLinkedSharing(null)
     closeShareLinkStores()
   }
 }, 20_000)

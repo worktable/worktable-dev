@@ -2,6 +2,7 @@ import {
   SHARE_PASSWORD_HASH_GLOB,
   supportedSharePasswordHash,
 } from "./share-link-credentials.ts"
+import { SHORT_SHARE_ALPHABET } from "@worktable/hosted-contract"
 import { Database } from "bun:sqlite"
 import {
   defaultSharingPolicy,
@@ -97,6 +98,7 @@ export interface StoredShareLink {
   linkKey: Uint8Array
   /** Whether link previews show a picture of the page (HTML links only; starts on). */
   previewImage: boolean
+  hasShortCode: boolean
   comments: ShareLinkCommentSettings
   revokedAt: number | null
   revokedReason: string | null
@@ -137,6 +139,7 @@ interface LinkRow {
   last_used_at: number | null
   migrated_from: string | null
   preview_off: number
+  has_short_code: number
 }
 
 const LINK_COLUMN_NAMES = [
@@ -167,12 +170,13 @@ const LINK_COLUMN_NAMES = [
   "last_used_at",
   "migrated_from",
 ] as const satisfies readonly (keyof LinkRow)[]
-const LINK_COLUMNS = `${LINK_COLUMN_NAMES.join(", ")}, ${previewOffColumn("share_links")}`
+const LINK_COLUMNS = `${LINK_COLUMN_NAMES.join(", ")}, ${shareLinkOptionColumns("share_links")}`
 /** The same columns, from `share_links l` in a join. */
-const JOINED_LINK_COLUMNS = `${LINK_COLUMN_NAMES.map((name) => `l.${name}`).join(", ")}, ${previewOffColumn("l")}`
+const JOINED_LINK_COLUMNS = `${LINK_COLUMN_NAMES.map((name) => `l.${name}`).join(", ")}, ${shareLinkOptionColumns("l")}`
 
-function previewOffColumn(linkTable: "share_links" | "l"): string {
-  return `EXISTS (SELECT 1 FROM share_link_preview_off WHERE link_id = ${linkTable}.id) AS preview_off`
+function shareLinkOptionColumns(linkTable: "share_links" | "l"): string {
+  return `EXISTS (SELECT 1 FROM share_link_preview_off WHERE link_id = ${linkTable}.id) AS preview_off,
+    EXISTS (SELECT 1 FROM share_link_short_codes WHERE link_id = ${linkTable}.id) AS has_short_code`
 }
 
 const flag = (value: number): boolean | null =>
@@ -263,6 +267,7 @@ function storedLink(row: LinkRow): StoredShareLink {
     grant: storedGrant(row.grant_json).grant,
     grantRevision: storedGrant(row.grant_json).revision,
     linkKey: row.link_key,
+    hasShortCode: row.has_short_code === 1,
     previewImage: row.kind === "html" && row.preview_off === 0,
     // The visitor columns are constants (see `normalizeVisitorSettings`).
     comments: { acceptComments: row.accept_comments === 1 },
@@ -436,6 +441,9 @@ function openDatabase(create: boolean): Database | null {
     // Additive so older installs can still open this store after a rollback.
     db.exec(`CREATE TABLE IF NOT EXISTS share_link_preview_off (
       link_id TEXT PRIMARY KEY
+    )`)
+    db.exec(`CREATE TABLE IF NOT EXISTS share_link_short_codes (
+      link_id TEXT PRIMARY KEY, code_hash BLOB NOT NULL UNIQUE
     )`)
     normalizeVisitorSettings(db)
     settleSharingPreviewPolicy(db)
@@ -635,6 +643,27 @@ export function readShareLinkTokens(
   return tokens
 }
 
+/** A stable 50-bit alias derived from the full, randomly generated token. */
+export function shortCodeForShareToken(token: string): string {
+  const bytes = createHash("sha256")
+    .update("worktable-share-short\0")
+    .update(token)
+    .digest()
+  const bits = bytes.readBigUInt64BE() >> 14n
+  return Array.from({ length: 10 }, (_, i) =>
+    SHORT_SHARE_ALPHABET[Number((bits >> BigInt(5 * (9 - i))) & 31n)]
+  ).join("")
+}
+
+export function readShareTokenForShortCode(code: string): string | null {
+  const row = openDatabase(false)
+    ?.query<{ link_id: string }, [Buffer]>(
+      "SELECT link_id FROM share_link_short_codes WHERE code_hash = ?"
+    )
+    .get(tokenDigest(code))
+  return row ? (readShareLinkTokens([row.link_id]).get(row.link_id) ?? null) : null
+}
+
 function setPreviewImage(db: Database, linkId: string, enabled: boolean): void {
   const sql = enabled
     ? "DELETE FROM share_link_preview_off WHERE link_id = ?"
@@ -746,6 +775,7 @@ export interface NewShareLink {
   passwordHash?: string
   grant?: LinkGrant | null
   previewImage?: boolean
+  issueShortCode?: boolean
   now?: number
 }
 
@@ -794,6 +824,11 @@ export function createShareLink(input: NewShareLink): {
       setPreviewImage(db, id, false)
     }
     sealToken(db, id, token)
+    if (input.issueShortCode) {
+      db.query(
+        "INSERT OR IGNORE INTO share_link_short_codes (link_id, code_hash) VALUES (?, ?)"
+      ).run(id, tokenDigest(shortCodeForShareToken(token)))
+    }
     db.query(MARK_V1_DRAINED).run(String(Date.now()))
   })()
   return { link: getShareLink(id)!, token }

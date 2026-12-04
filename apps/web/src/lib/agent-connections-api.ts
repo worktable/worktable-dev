@@ -60,6 +60,13 @@ function withAccessLevels<T extends { connections: AgentConnection[] }>(
   }
 }
 
+export function connectionsQuery(cloud: boolean) {
+  return {
+    queryKey: ["agent-connections", cloud],
+    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
+  }
+}
+
 function connectionPath(id: string, scope?: "workspace"): string {
   return `/api/agent-connections/${encodeURIComponent(id)}${scope ? "?scope=workspace" : ""}`
 }

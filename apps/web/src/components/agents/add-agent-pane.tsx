@@ -31,12 +31,15 @@ import { ExternalButton } from "./setup-parts"
 export function AddAgentPane({
   onConnected,
   onPendingChange,
+  onInteract,
   onBack,
   otherWays,
   active = true,
 }: {
   onConnected: (connectionId: string | null) => void
   onPendingChange?: PendingUpdate
+  /** Keep an in-use picker open when the first inventory arrives. */
+  onInteract?: () => void
   /** On a phone, back to the list. */
   onBack?: () => void
   otherWays?: ReactNode
@@ -69,7 +72,13 @@ export function AddAgentPane({
   const name = AGENT_APPS.find((item) => item.id === app)?.name
   const back = app ? () => setApp(null) : onBack
   return (
-    <section aria-label="Add Agent" className="flex flex-col gap-4">
+    <section
+      aria-label="Add Agent"
+      className="flex flex-col gap-4"
+      onFocusCapture={onInteract}
+      onPointerDownCapture={onInteract}
+      onClickCapture={onInteract}
+    >
       <header className="flex items-center gap-2">
         {back ? (
           <Button

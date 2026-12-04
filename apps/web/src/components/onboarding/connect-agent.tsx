@@ -74,7 +74,7 @@ import {
   connectAgentApp,
   createInstallAddress,
   getAppAgent,
-  listAgentConnections,
+  connectionsQuery,
   saveAgentChanges,
 } from "@/lib/agent-connections-api"
 import { HERMES, OPENCLAW, type AlwaysOnAgent } from "@/lib/always-on-agents"
@@ -192,14 +192,6 @@ function RulesChoice({
       </span>
     </label>
   )
-}
-
-/** The agent list Settings shows, which setups read and refresh. */
-function connectionsQuery(cloud: boolean) {
-  return {
-    queryKey: ["agent-connections", cloud],
-    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
-  }
 }
 
 /** The agent list as it is now, for finding the agent that just connected. */
@@ -1552,8 +1544,7 @@ export function AgentConnectOptions({
     selected !== "grok-bot" &&
     !setups.some((setup) => setup.source === source)
   const connections = useQuery({
-    queryKey: ["agent-connections", Boolean(cloud)],
-    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
+    ...connectionsQuery(Boolean(cloud)),
     enabled: active && cloud,
     refetchInterval: active && cloud && waiting ? 3_000 : false,
   })
@@ -1563,10 +1554,16 @@ export function AgentConnectOptions({
   if (loaded && connections.isFetchedAfterMount && !baseline)
     setBaseline(new Set(loaded.map((item) => item.id)))
 
-  if (connection.isPending || (cloud && connections.isPending)) {
+  // Choosing an app needs only the connection settings. Its sign-in steps
+  // still wait for the inventory so an existing agent is never counted as new.
+  const needsInventory = cloud && (!controlled || selected !== null)
+  if (
+    connection.isPending ||
+    (needsInventory && !baseline && !connections.isError)
+  ) {
     return <StepSkeleton label="Loading" />
   }
-  if (connection.isError || (cloud && connections.isError)) {
+  if (connection.isError || (needsInventory && connections.isError)) {
     return (
       <Callout variant="danger">
         Couldn’t read the connection details.{" "}

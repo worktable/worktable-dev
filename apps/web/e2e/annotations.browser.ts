@@ -170,7 +170,15 @@ for (const mobile of [true, false]) {
         {
           category: "comment",
           body: "Please clarify the wording.",
-          target: { type: "block", blockId: "selected-block", quote },
+          // With the text around it, so the same words elsewhere are
+          // never taken for it.
+          target: {
+            type: "block",
+            blockId: "selected-block",
+            quote,
+            prefix: expect.stringContaining("before the selection."),
+            suffix: expect.stringMatching(/^ before publishing\./),
+          },
         },
       ])
       await expect(composer).not.toBeVisible()
@@ -344,16 +352,17 @@ for (const mobile of [true, false]) {
   })
 }
 
-test("a rich Doc marks commented text, and a comment whose text is gone shows it in the version it was written on", async ({
+test("a rich Doc's comment follows its sentence through a rewrite, and once the sentence is gone waits under Text Changed rather than move to a copy of it", async ({
   page,
 }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 900 })
   const docPath = "rich-original"
   const base = `${harness.apiUrl}/api/spaces/annotations/docs`
-  const blocks = (text: string) => [
+  const blocks = (...text: string[]) => [
     { type: "heading", props: { level: 1 }, content: "Rich Original" },
-    { type: "paragraph", content: text },
+    ...text.map((content) => ({ type: "paragraph", content })),
+    { type: "paragraph", content: "Also: the launch date moves to May." },
   ]
   expect(
     (
@@ -387,19 +396,32 @@ test("a rich Doc marks commented text, and a comment whose text is gone shows it
     .poll(() => highlighted(page, "worktable-comment"))
     .toEqual(["launch date moves"])
 
-  // The sentence is rewritten; the comment waits under Text Changed.
-  const { revision } = (await (
-    await page.request.get(`${base}/${docPath}`)
-  ).json()) as { revision: string }
-  expect(
-    (
-      await page.request.fetch(`${base}/${docPath}`, {
-        method: "PUT",
-        data: { content: blocks("We ship in June."), expectedRevision: revision },
-      })
-    ).ok()
-  ).toBe(true)
+  const rewrite = async (...text: string[]) => {
+    const { revision } = (await (
+      await page.request.get(`${base}/${docPath}`)
+    ).json()) as { revision: string }
+    expect(
+      (
+        await page.request.fetch(`${base}/${docPath}`, {
+          method: "PUT",
+          data: { content: blocks(...text), expectedRevision: revision },
+        })
+      ).ok()
+    ).toBe(true)
+  }
+
+  // The sentence is rewritten: the comment goes with it.
+  await rewrite("We ship in June.")
   await expect(editor).toContainText("We ship in June.")
+  await expect
+    .poll(() => highlighted(page, "worktable-comment"))
+    .toEqual(["We ship in June"])
+
+  // The sentence is removed: the comment waits under Text Changed, though
+  // the words it was written on are still in the next paragraph.
+  await rewrite()
+  await expect(editor).not.toContainText("We ship in June.")
+  await expect.poll(() => highlighted(page, "worktable-comment")).toEqual([])
   await page.getByRole("button", { name: /open comments/ }).click()
   const changed = page.getByRole("region", { name: /Text Changed/ })
   await expect(changed.getByText("Confirm with finance.")).toBeVisible({

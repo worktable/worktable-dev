@@ -2,8 +2,19 @@ import { useEffect, type RefObject } from "react"
 import type { Annotation, PassageSelector } from "@worktable/types"
 import { listDocVersions, readDocVersion } from "@/lib/docs-api"
 import { rangeForPassage, readPassageText, setHighlight } from "./passage-text"
+import { annotationPassage } from "./use-passage-comments"
 
 const ORIGINAL = "worktable-comment-original"
+
+/**
+ * The words a comment was written on, with the text either side: its first
+ * words, when edits have carried it to others since.
+ */
+export function originalPassage(annotation: Annotation): PassageSelector | null {
+  const target = annotation.target
+  if ("original" in target && target.original) return target.original
+  return annotationPassage(annotation)
+}
 
 /**
  * The version a comment was written on: the last one saved before it, or
@@ -25,8 +36,7 @@ export async function versionCommentedOn(
     .filter((version) => version.createdAt <= annotation.createdAt)
     .reverse()
   const candidates = before.length ? before : byTime.slice(0, 1)
-  const target = annotation.target
-  const quote = "quote" in target ? target.quote : undefined
+  const quote = originalPassage(annotation)?.quote
   if (quote) {
     const words = plain(quote)
     for (const version of candidates.slice(0, 5)) {

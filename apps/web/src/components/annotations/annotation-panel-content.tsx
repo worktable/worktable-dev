@@ -510,6 +510,7 @@ function CommentThread({
   const replyRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useScrollFade<HTMLDivElement>();
   const isResolved = annotation.status === "resolved";
+  const edited = "original" in annotation.target && Boolean(annotation.target.original);
   const selfId = useWorkspace().data?.person?.id;
   const recipients = recipientsLine(annotation, selfId);
   const notShown = isResolved ? [] : agentsNotShown(annotation);
@@ -565,13 +566,22 @@ function CommentThread({
               )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={onSelect}
-              className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Quote className="text-xs">{quote}</Quote>
-            </button>
+            // Edits may have changed the words since; Original shows the
+            // ones it was written on.
+            <div className="flex items-start gap-2">
+              <button
+                type="button"
+                onClick={onSelect}
+                className="block min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Quote className="text-xs">{quote}</Quote>
+              </button>
+              {onOriginal && edited && (
+                <Button size="xs" variant="ghost" className="-my-1 shrink-0" onClick={onOriginal}>
+                  Original
+                </Button>
+              )}
+            </div>
           ))}
         <CommentMessage
           id={annotation.id}

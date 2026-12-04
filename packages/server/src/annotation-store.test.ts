@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { writeDoc } from "./store.ts";
 import { setWorkspaceRootOverride } from "./workspace.ts";
+import { runWithTeamIdentity } from "./team-policy.ts";
+import type { TokenIdentity } from "./token-store.ts";
 import {
   createAnnotation,
   getAnnotationContext,
@@ -13,6 +15,7 @@ import {
   replyAnnotation,
   resolveAnnotation,
 } from "./annotation-store.ts";
+import { commentsCarried } from "./comment-carry.ts";
 
 let dir: string;
 
@@ -151,6 +154,54 @@ describe("annotation store", () => {
     const context = await getAnnotationContext("space", created.annotation.id);
     expect(context).toMatchObject({ targetExists: true, selectorMatch: "exact" });
     expect((context.block as { id: string }).id).toBe("second");
+  });
+
+  it("keeps a comment named by its words alone on its own copy when that copy changes", async () => {
+    await writeDoc("space", "notes", "# Notes\n\nWe charge per month.\n\nSupport: we charge per month.\n");
+    const created = await createAnnotation("space", {
+      target: { type: "doc", docPath: "notes", quote: "charge per month" },
+      category: "comment",
+      body: "Is this still true?",
+    });
+    expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({ targetExists: true, startLine: 3 });
+
+    await writeDoc("space", "notes", "# Notes\n\nWe charge per year.\n\nSupport: we charge per month.\n");
+    await commentsCarried("space");
+    expect(await getAnnotationContext("space", created.annotation.id)).toMatchObject({
+      targetExists: true,
+      startLine: 3,
+      excerpt: "We charge per year.",
+    });
+  });
+
+  it("keeps the text beside a quote named alone, table cells too, for a writer who may read the Doc", async () => {
+    const table = {
+      id: "prices",
+      type: "table",
+      props: {},
+      content: {
+        type: "tableContent",
+        rows: [{ cells: [[{ type: "text", text: "Team", styles: {} }], [{ type: "text", text: "$49", styles: {} }]] }],
+      },
+      children: [],
+    };
+    await writeDoc("space", "doc", [table, { ...block, id: "after", content: [{ type: "text", text: "Billed monthly.", styles: {} }] }]);
+    const comment = () =>
+      createAnnotation("space", {
+        target: { type: "block", docPath: "doc", blockId: "after", quote: "Billed" },
+        category: "comment",
+        body: "Yearly too?",
+      });
+    expect((await comment()).annotation.target).toMatchObject({ prefix: "Team\n$49\n", suffix: " monthly." });
+    const writer: TokenIdentity = {
+      user: "owner",
+      workspace: "test",
+      scopes: ["annotations:read", "annotations:write"],
+      agent: "claude-code@work",
+      principal: { id: "token:writer", type: "agent", displayName: "Writer", authorizedBy: "local:owner" },
+    };
+    const blind = await runWithTeamIdentity(writer, comment);
+    expect(blind.annotation.target).not.toHaveProperty("prefix");
   });
 
   it("moves annotation sidecars when a doc is renamed", async () => {

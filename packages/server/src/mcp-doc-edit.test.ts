@@ -270,11 +270,9 @@ describe("worktable_docs_write action edit", () => {
 
     const listed = await tool("worktable_annotations_read", { action: "list", spaceId, docPath: "plan" })
     expect(listed.ok).toBe(true)
-    expect(listed.data.annotations.map((annotation: { target: unknown }) => annotation.target)).toContainEqual({
-      type: "doc",
-      docPath: "plan",
-      quote: "Budget stays flat",
-    })
+    expect(listed.data.annotations.map((annotation: { target: unknown }) => annotation.target)).toContainEqual(
+      expect.objectContaining({ type: "doc", docPath: "plan", quote: "Budget stays flat" })
+    )
   }, 20_000)
 
   it("numbers the snippet by the stored text, even when Worktable normalizes the edit", async () => {

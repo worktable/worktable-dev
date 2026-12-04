@@ -37,6 +37,7 @@ import {
   useResolvedDocumentHandle,
 } from "./document-query.ts"
 import { withDocPathLock } from "./doc-path-lock.ts"
+import { noteCommentMade } from "./comment-carry-queue.ts"
 import { FingerprintCache, fingerprintOf } from "./file-fingerprint.ts"
 import { readModelEnabled } from "./workspace-read-model.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
@@ -347,6 +348,8 @@ export async function createDocumentAnnotationForPath(options: {
     const annotation = newAnnotation(options.spaceId, owner, options.input)
     owner.annotations.push(annotation)
     await writeOwner(options.spaceId, owner)
+    // Edits after it carry it from the text it was made on.
+    noteCommentMade(options.spaceId, owner.document.path, annotation.id)
     noteChanged(options.spaceId, owner, annotation)
     return { annotation, created: true, path: owner.document.path, documentId: owner.document.documentId }
   }, { materializeIdentity: true })
@@ -635,6 +638,43 @@ export async function setDocumentAnnotationsMetadataV2(options: {
       if (!projected)
         throw new Error("Annotation selector requires the common API")
       return projected
+    })
+  })
+}
+
+/**
+ * Moves comments on one document to where an edit put their text, reading
+ * and writing its comments once. Nothing else about them changes, not even
+ * when they were last updated: the comments themselves weren't touched.
+ * Returns the comments it moved; one gone since is left out.
+ */
+export async function retargetDocumentAnnotationsV2(options: {
+  spaceId: string
+  path: string
+  targets: ReadonlyMap<string, AnnotationTarget>
+}): Promise<Annotation[]> {
+  await requireV2AnnotationWrites()
+  return useDurableDocument(options.spaceId, options.path, async (document) => {
+    const owner = await ownerForDocument(options.spaceId, document)
+    const changed: DocumentAnnotationV2[] = []
+    owner.annotations = owner.annotations.map((annotation) => {
+      const wanted = options.targets.get(annotation.id)
+      if (!wanted) return annotation
+      const target = translateLegacyDocumentAnnotationTarget(wanted, {
+        documentId: owner.document.documentId,
+        logicalPath: owner.document.path,
+      })
+      if (!target) return annotation
+      const next: DocumentAnnotationV2 = { ...annotation, target }
+      changed.push(next)
+      return next
+    })
+    if (changed.length === 0) return []
+    await writeOwner(options.spaceId, owner)
+    return changed.flatMap((annotation) => {
+      noteChanged(options.spaceId, owner, annotation)
+      const projected = legacyAnnotation(owner, annotation)
+      return projected ? [projected] : []
     })
   })
 }
@@ -957,6 +997,7 @@ export async function createLegacyCompatibleAnnotationV2(
     }
     owner.annotations.push(annotation)
     await writeOwner(spaceId, owner, beforeWrite)
+    noteCommentMade(spaceId, owner.document.path, annotation.id)
     noteChanged(spaceId, owner, annotation)
     return { annotation: projected, created: true, documentId: owner.document.documentId }
     // The first comment on a Doc gives it its ID; commenting needs no more.

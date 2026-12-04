@@ -17,7 +17,7 @@ import {
 } from "@worktable/ui/components/tooltip"
 import { cn } from "@worktable/ui/lib/utils"
 import { Composer } from "@/components/composer"
-import { ContextPanelHeader } from "@/components/desktop-context-panel"
+import { ContextPanelHeader, contextPanelDrawerHeader } from "@/components/desktop-context-panel"
 import { PassageQuote } from "./passage-quote"
 import { RelativeTime } from "@/lib/time"
 import { authorName } from "./comment-author"
@@ -178,6 +178,10 @@ export function AnnotationPanelContent({
       <X className="size-4" />
     </Button>
   );
+  const backToComments = () => {
+    setOpenId(null)
+    onDeselectAnnotation?.()
+  }
   const listActions = (
     <>
       {onCompose && !readOnly && (
@@ -197,19 +201,31 @@ export function AnnotationPanelContent({
     >
       {thread ? (
         <ContextPanelHeader
-          title={
+          className={contextPanelDrawerHeader}
+          icon={
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="-ms-2"
-              onClick={() => {
-                setOpenId(null)
-                onDeselectAnnotation?.()
-              }}
+              className="-ms-2 hidden in-data-[slot=drawer-content]:inline-flex"
+              aria-label="All Comments"
+              onClick={backToComments}
             >
               <ChevronLeft className="size-4" />
-              All Comments
             </Button>
+          }
+          title={
+            <>
+              <span className="hidden in-data-[slot=drawer-content]:inline">Comment</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-ms-2 in-data-[slot=drawer-content]:hidden"
+                onClick={backToComments}
+              >
+                <ChevronLeft className="size-4" />
+                All Comments
+              </Button>
+            </>
           }
           actions={
             <>
@@ -237,6 +253,7 @@ export function AnnotationPanelContent({
         header
       ) : (
         <ContextPanelHeader
+          className={contextPanelDrawerHeader}
           title="Comments"
           icon={<MessageSquareText className="size-4 shrink-0 text-primary" />}
           meta={
@@ -266,7 +283,7 @@ export function AnnotationPanelContent({
         <>
           <div
             ref={scrollRef}
-            className="scroll-fade min-h-0 flex-1 overflow-auto px-2 pb-3"
+            className="scroll-fade min-h-0 flex-1 overflow-auto px-2 pb-3 in-data-[slot=drawer-content]:pt-1"
           >
             {visible.length === 0 && changed.length === 0 ? (
               <div className="flex h-full min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-border p-6 text-center">
@@ -546,7 +563,7 @@ function CommentThread({
       <article
         ref={scrollRef}
         aria-label={`Comment by ${authorName(annotation.author)}`}
-        className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4"
+        className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4 in-data-[slot=drawer-content]:pt-3"
       >
         <CommentMessage
           id={annotation.id}

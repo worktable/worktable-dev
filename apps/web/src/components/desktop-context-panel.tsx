@@ -9,6 +9,9 @@ const PANEL_GUTTER = 12
 /** Width of a context panel collapsed to its rail. */
 export const CONTEXT_PANEL_RAIL_WIDTH = 48
 
+export const contextPanelDrawerHeader =
+  "in-data-[slot=drawer-content]:border-b in-data-[slot=drawer-content]:border-border in-data-[slot=drawer-content]:py-3"
+
 export function ContextPanelHeader({
   title,
   icon,

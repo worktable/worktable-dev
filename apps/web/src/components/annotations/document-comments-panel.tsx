@@ -14,6 +14,7 @@ import {
   CommentComposeButton,
 } from "./annotation-panel-content"
 import { VisitorCommentsPanel } from "./visitor-comments-panel"
+import { contextPanelDrawerHeader } from "@/components/desktop-context-panel"
 
 export function DocumentCommentsPanel(props: AnnotationPanelProps) {
   const hash = useLocation({ select: (location) => location.hash })
@@ -43,7 +44,7 @@ export function DocumentCommentsPanel(props: AnnotationPanelProps) {
       {/* Preserve the tab list and its keyboard state when a thread replaces the heading. */}
       <div
         data-comments-header
-        className="flex shrink-0 items-center justify-between gap-2 p-4 pb-2"
+        className={`flex shrink-0 items-center justify-between gap-2 p-4 pb-2 ${contextPanelDrawerHeader}`}
       >
         <TabsList aria-label="Document comments">
           <TabsTrigger value="comments">

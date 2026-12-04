@@ -21,7 +21,7 @@ import {
 import { setHighlight } from "./passage-text";
 import { PassageQuote } from "./passage-quote";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { ContextPanelHeader } from "@/components/desktop-context-panel";
+import { ContextPanelHeader, contextPanelDrawerHeader } from "@/components/desktop-context-panel";
 
 const Composer = lazy(() =>
   import("@/components/composer").then((module) => ({ default: module.Composer }))
@@ -248,14 +248,14 @@ export function AnnotationComposer({
   if (isMobile || !anchor) {
     return (
       <ResponsiveDialog open={open} onOpenChange={onOpenChange} keyboardFriendly>
-        <ResponsiveDialogContent>
+        <ResponsiveDialogContent mobileBodyClassName="px-0 pt-0">
           <ResponsiveDialogHeader className={isMobile ? "pb-0" : "sr-only"}>
             {isMobile ? (
               <ContextPanelHeader
                 title={label}
                 titleAs={ResponsiveDialogTitle}
                 icon={<MessageSquareText className="size-4 shrink-0 text-primary" />}
-                className="px-0 pt-0"
+                className={contextPanelDrawerHeader}
                 actions={
                   <Button
                     type="button"
@@ -275,7 +275,7 @@ export function AnnotationComposer({
               {draft?.quote ? "About the selected text." : "About this part of the Doc."}
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
-          <ResponsiveDialogBody className="space-y-4 pb-4">
+          <ResponsiveDialogBody className={isMobile ? "mx-0 px-4 pt-3 [scrollbar-gutter:auto]" : undefined}>
             {draft?.quote && (
               <PassageQuote className="line-clamp-3">{draft.quote}</PassageQuote>
             )}

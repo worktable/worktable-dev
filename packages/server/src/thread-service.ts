@@ -54,17 +54,23 @@ import {
   queueThreadDelivery,
   readThreadActivities,
   closeCommentDelivery,
+  closeReplyDelivery,
   commentBatchReplied,
   commitCommentBatchReply,
   reconcileCommentDeliveries,
+  reconcileReplyDeliveries,
   reconcileThreadDeliveries,
+  reportThreadDelivery,
   requireThreadDeliveryLease,
   takesComments,
+  takesReplies,
   requiresManagedDeliveryLease,
   ThreadDeliveryError,
   type ReconcileThreadDeliveryInput,
+  type ReplyDeliveryInput,
   type ClaimedDelivery,
   type ThreadActivityLookup,
+  type ThreadDeliveryReport,
 } from "./thread-delivery-store.ts"
 import {
   appendThreadMessage,
@@ -99,7 +105,9 @@ import {
   onPendingChange,
   pendingFor,
   pendingFrom,
+  pendingReplyIsOpen,
   pendingRevision,
+  settlePendingReplies,
 } from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { askingTextHash } from "./annotation-requests.ts"
@@ -585,22 +593,10 @@ export async function postThreadMessageWithStored(
       }
       const selectedAuthorIdentityId =
         selectedAuthorIdentity?.id ?? defaultConversationIdentityId(actor.id)
-      if (
-        !responseTo &&
-        input.inReplyTo &&
-        (await requiresManagedDeliveryLease({
-          participantId: actor.id,
-          messageId: input.inReplyTo,
-          threadId: existing.id,
-          location,
-        }))
-      ) {
-        throw new ThreadDeliveryError(
-          "LEASE_LOST",
-          "Grok Bot replies must name the assignment in responseTo and include its current lease"
-        )
-      }
-      const grok = responseTo ? await grokBotPolicy(actor.id) : undefined
+      const managedTargetMessageId = responseTo ?? input.inReplyTo
+      const grok = managedTargetMessageId
+        ? await grokBotPolicy(actor.id)
+        : undefined
       if (grok && grok.principalId !== identity.principal.id) {
         throw new ThreadError(
           "FORBIDDEN",
@@ -608,17 +604,19 @@ export async function postThreadMessageWithStored(
         )
       }
       const managedReply =
-        responseTo &&
+        managedTargetMessageId !== undefined &&
         (await requiresManagedDeliveryLease({
           participantId: actor.id,
-          messageId: responseTo,
+          messageId: managedTargetMessageId,
           threadId: existing.id,
           location,
         }))
       if (managedReply && !input.deliveryLeaseId) {
         throw new ThreadDeliveryError(
           "LEASE_LOST",
-          "Grok Bot replies require the current delivery lease"
+          responseTo
+            ? "Grok Bot replies require the current delivery lease"
+            : "Grok Bot replies must name the assignment in responseTo and include its current lease"
         )
       }
       if (input.deliveryLeaseId && responseTo && !managedReply) {
@@ -663,15 +661,16 @@ export async function postThreadMessageWithStored(
         })
       }
       result =
-        managedReply && responseTo && input.deliveryLeaseId
+        managedReply && managedTargetMessageId && input.deliveryLeaseId
           ? await commitThreadDeliveryReply(
               {
                 location,
                 threadId: existing.id,
-                messageId: responseTo,
+                messageId: managedTargetMessageId,
                 identityId: selectedAuthorIdentityId,
                 participantId: actor.id,
                 leaseId: input.deliveryLeaseId,
+                expectReply: !responseTo,
               },
               append,
               async () =>
@@ -1780,8 +1779,8 @@ export async function waitForThreadReply(
 export async function reconcileParticipantDeliveries(
   participantId: string,
   knownScan?: ThreadDigestScan,
-  /** This claim asks for comments, so they join even before it is recorded. */
-  options: { comments?: boolean } = {}
+  /** This claim asks for comments or replies, so they join even before it is recorded. */
+  options: { comments?: boolean; replies?: boolean } = {}
 ): Promise<ThreadActivityLookup> {
   const deliveries: ReconcileThreadDeliveryInput[] = []
   const scan = knownScan ?? (await scanAllThreadDigests())
@@ -1807,30 +1806,84 @@ export async function reconcileParticipantDeliveries(
       })
     }
   }
-  // Comments sent to an agent whose runtime takes them join its deliveries;
-  // nobody else claims them. The revision is read first, so anything the
-  // list sees after it is newer than the snapshot.
-  if (options.comments || (await takesComments(participantId))) {
-  const seenRevision = await pendingRevision(participantId)
-  await reconcileCommentDeliveries(
-    participantId,
-    (await pendingFor(participantId)).flatMap((entry) =>
-      entry.source.kind === "comment"
-        ? [
-            {
-              spaceId: entry.source.spaceId,
-              annotationId: entry.source.annotationId,
-              requestId: entry.source.requestId,
-              page: entry.source.documentId ?? entry.source.path,
-              authorId: entry.source.from.id,
-              createdAt: entry.createdAt,
-              pendingRevision: entry.revision,
-            },
-          ]
-        : []
-    ),
-    seenRevision
-  )
+  // Comments and replies sent to an agent whose runtime takes them join its
+  // deliveries in the same store; nobody else claims them. The revision is
+  // read first, so anything the list sees after it is newer than the snapshot.
+  const wantComments = options.comments || (await takesComments(participantId))
+  const wantReplies = options.replies || (await takesReplies(participantId))
+  if (wantComments || wantReplies) {
+    const seenRevision = await pendingRevision(participantId)
+    const entries = await pendingFor(participantId)
+    if (wantComments) {
+      await reconcileCommentDeliveries(
+        participantId,
+        entries.flatMap((entry) =>
+          entry.source.kind === "comment"
+            ? [
+                {
+                  spaceId: entry.source.spaceId,
+                  annotationId: entry.source.annotationId,
+                  requestId: entry.source.requestId,
+                  page: entry.source.documentId ?? entry.source.path,
+                  authorId: entry.source.from.id,
+                  createdAt: entry.createdAt,
+                  pendingRevision: entry.revision,
+                },
+              ]
+            : []
+        ),
+        seenRevision
+      )
+    }
+    if (wantReplies) {
+      const completed = await reconcileReplyDeliveries(
+        participantId,
+        entries.flatMap((entry): ReplyDeliveryInput[] => {
+          const source = entry.source
+          if (source.kind === "threadReply") {
+            return [
+              {
+                itemId: entry.itemId,
+                on: "thread",
+                location: source.location,
+                threadId: source.threadId,
+                messageId: source.messageId,
+                authorId: source.from.id,
+                answers: source.answers,
+                from: source.from,
+                excerpt: source.excerpt,
+                threadTitle: source.threadTitle,
+                createdAt: source.createdAt,
+                pendingRevision: entry.revision,
+              },
+            ]
+          }
+          if (source.kind === "commentReply") {
+            return [
+              {
+                itemId: entry.itemId,
+                on: "comment",
+                location: { kind: "space", spaceId: source.spaceId },
+                threadId: source.annotationId,
+                messageId: source.messageId,
+                authorId: source.from.id,
+                answers: source.answers,
+                from: source.from,
+                excerpt: source.excerpt,
+                spaceId: source.spaceId,
+                annotationId: source.annotationId,
+                path: source.path,
+                createdAt: source.createdAt,
+                pendingRevision: entry.revision,
+              },
+            ]
+          }
+          return []
+        }),
+        seenRevision
+      )
+      if (completed.length) settlePendingReplies(completed)
+    }
   }
   return reconcileThreadDeliveries(participantId, deliveries, {
     retireMissing: scan.complete,
@@ -1880,8 +1933,182 @@ export interface ClaimedCommentDelivery
 
 type ClaimedThreadMessage = Exclude<
   Awaited<ReturnType<typeof claimNextDelivery>>,
-  ClaimedCommentDelivery | null
+  ClaimedCommentDelivery | ClaimedReplyWithContext | null
 >
+
+/** A reply handed to a runtime, with the lease its reports name. */
+export interface ClaimedReply {
+  kind: "reply"
+  /** The reply. */
+  messageId: string
+  leaseId: string
+  leaseExpiresAt: string
+  /** Where it is: a thread message, or a reply on a comment. */
+  on: "thread" | "comment"
+  location?: ThreadLocation
+  spaceId?: string | null
+  threadId?: string
+  threadTitle?: string
+  annotationId?: string
+  path?: string
+  /** The agent's message it answers. */
+  answers: string
+  from: { kind: "person" | "agent" | "system"; id: string; name?: string }
+  excerpt: string
+  createdAt: string
+}
+
+/** A reply with what a runtime needs to run a turn for it. */
+export type ClaimedReplyWithContext = ClaimedReply & {
+  /** Who connected the agent, and the reply's author when an agent. */
+  connectedBy: ConnectedBy
+} & (
+    | {
+        /** The agent's identity that wrote the answered message. */
+        identityId: string
+        thread: ThreadReadResult["thread"]
+        message: ThreadReadResult["messages"][number]
+      }
+    | {
+        comment: {
+          annotationId: string
+          body: string
+          from: {
+            id: string
+            kind: "human" | "agent"
+            name: string
+            connectedBy?: ConnectedBy["author"]
+          }
+        }
+      }
+  )
+
+function claimedReplyBase(claim: ClaimedDelivery): ClaimedReply {
+  const ref = claim.reply!
+  return {
+    kind: "reply",
+    messageId: claim.messageId,
+    leaseId: claim.leaseId,
+    leaseExpiresAt: claim.leaseExpiresAt,
+    answers: ref.answers,
+    from: ref.from,
+    excerpt: ref.excerpt,
+    createdAt: ref.createdAt,
+    ...(ref.on === "thread"
+      ? {
+          on: "thread" as const,
+          location: claim.location,
+          spaceId:
+            claim.location.kind === "space" ? claim.location.spaceId : null,
+          threadId: claim.threadId,
+          ...(ref.threadTitle !== undefined
+            ? { threadTitle: ref.threadTitle }
+            : {}),
+        }
+      : {
+          on: "comment" as const,
+          spaceId: ref.spaceId ?? (claim.location.kind === "space" ? claim.location.spaceId : null),
+          annotationId: ref.annotationId ?? claim.threadId,
+          ...(ref.path !== undefined ? { path: ref.path } : {}),
+        }),
+  }
+}
+
+/**
+ * A reply as a runtime needs it to run a turn: for a thread, the thread and
+ * the reply as a thread message's delivery has them; for a comment, the reply
+ * and who wrote it. Both say who connected the agents, for the owner rule.
+ * Null when the reply is no longer there.
+ */
+async function replyWithContext(
+  claim: ClaimedDelivery,
+  participantId: string
+): Promise<ClaimedReplyWithContext | "unavailable" | null> {
+  const reply = claimedReplyBase(claim)
+  try {
+    if (reply.on === "thread") {
+      const thread = await readThread(reply.location!, reply.threadId!)
+      const message = thread.messages.find(
+        (candidate) => candidate.id === reply.messageId
+      )
+      const answered = thread.messages.find(
+        (candidate) => candidate.id === reply.answers
+      )
+      if (!message || !answered) return null
+      const author = thread.members.find(
+        (candidate) => candidate.id === message.authorMemberId
+      )
+      const connectedBy = await deliveryConnectedBy(
+        participantId,
+        author?.kind === "agent" ? author.id : null
+      )
+      return {
+        ...reply,
+        threadId: thread.id,
+        threadTitle: thread.title,
+        // The agent's identity that wrote the answered message.
+        identityId: answered.authorIdentityId,
+        thread,
+        message,
+        connectedBy,
+      }
+    }
+    const annotation = await readAnnotation(reply.spaceId!, reply.annotationId!)
+    const message = annotation.thread.find(
+      (candidate) => candidate.id === reply.messageId
+    )
+    if (!message) return null
+    const from = await commentWriterParticipant(message)
+    if (!from) return null
+    const connectedBy = await deliveryConnectedBy(
+      participantId,
+      from.kind === "agent" ? from.id : null
+    )
+    return {
+      ...reply,
+      comment: {
+        annotationId: annotation.id,
+        body: message.body,
+        from: {
+          ...from,
+          ...(from.kind === "agent" ? { connectedBy: connectedBy.author } : {}),
+        },
+      },
+      connectedBy,
+    }
+  } catch (error) {
+    if (error instanceof TeamAccessError) {
+      await reportThreadDelivery({
+        status: "failed",
+        messageId: claim.messageId,
+        leaseId: claim.leaseId,
+        participantId,
+        retryable: true,
+        spendAttempt: false,
+        code: "ACCESS_CHANGED",
+        message: "Access to this reply changed while it was being delivered.",
+      })
+      return "unavailable"
+    }
+    if (
+      commentMissing(error) ||
+      (error instanceof ThreadError &&
+        (error.code === "THREAD_NOT_FOUND" || error.code === "THREAD_SPACE_MISMATCH"))
+    )
+      return null
+    await reportThreadDelivery({
+      status: "failed",
+      messageId: claim.messageId,
+      leaseId: claim.leaseId,
+      participantId,
+      retryable: true,
+      spendAttempt: false,
+      code: "CONNECTED_BY_UNAVAILABLE",
+      message: "Worktable could not load the context for this reply.",
+    }).catch(() => undefined)
+    throw error
+  }
+}
 
 /** A thread message for this identity, never a comment. */
 export async function claimNextThreadDelivery(
@@ -1896,13 +2123,14 @@ export async function claimNextThreadDelivery(
   )) as ClaimedThreadMessage | null
 }
 
-/** The next thread message or, when the runtime takes them, page of comments. */
+/** The next thread message, comment batch, or reply for a runtime that claims them. */
 export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,
   supportedThreadLocationVersion?: 2,
-  options: { comments?: boolean } = {}
+  options: { comments?: boolean; replies?: boolean } = {}
 ): Promise<
+  | ClaimedReplyWithContext
   | ClaimedCommentDelivery
   | (ClaimedDelivery & {
       thread: ThreadReadResult["thread"]
@@ -1930,6 +2158,7 @@ export async function claimNextDelivery(
   let signalRevision = inboxSignalRevision(participant.id)
   await reconcileParticipantDeliveries(participant.id, undefined, {
     comments: options.comments === true,
+    replies: options.replies === true,
   })
   const deadline = Date.now() + boundedWaitSeconds(waitSeconds) * 1000
   // Requests in threads this identity cannot currently reply in stay queued;
@@ -1938,19 +2167,46 @@ export async function claimNextDelivery(
     location.kind === "space"
       ? canAccessSpace(location.spaceId, "edit")
       : canAccessWorktableThreads("edit")
+  const isReplyDeliverable = (
+    location: ThreadLocation,
+    on: "thread" | "comment"
+  ) =>
+    on === "comment"
+      ? location.kind === "space" && canAccessSpace(location.spaceId, "read")
+      : isDeliverable(location)
   while (true) {
     const allowWorktable = threadLocationVersion === 2
     const claim = await claimThreadDelivery(participant.id, {
       allowWorktable,
       isDeliverable,
+      isReplyDeliverable,
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
+      allowReplies: options.replies === true,
+      isReplyOpen: pendingReplyIsOpen,
     })
     if (claim?.comments) {
       const handed = await commentClaim(claim, participant.id)
       // A page that can't be read now waits for a later claim, not this one.
       if (handed === "unavailable") return null
       if (handed) return handed
+      continue
+    }
+    if (claim?.reply) {
+      const handed = await replyWithContext(claim, participant.id)
+      if (handed === "unavailable") return null
+      if (handed) return handed
+      // Gone since it was listed: close the delivery and settle the pending item.
+      await reportThreadDelivery({
+        status: "failed",
+        messageId: claim.messageId,
+        leaseId: claim.leaseId,
+        participantId: participant.id,
+        retryable: false,
+        code: "THREAD_NOT_FOUND",
+        message: "The reply for this delivery no longer exists.",
+      })
+      settlePendingReplies([claim.reply.itemId])
       continue
     }
     if (claim) {
@@ -2060,7 +2316,10 @@ export async function claimNextDelivery(
     const eligibleAt = await nextThreadDeliveryEligibleAt(participant.id, {
       allowWorktable,
       isDeliverable,
+      isReplyDeliverable,
       allowComments: options.comments === true,
+      allowReplies: options.replies === true,
+      isReplyOpen: pendingReplyIsOpen,
     })
     if (eligibleAt !== undefined && eligibleAt <= Date.now()) continue
     const waitMs = Math.min(
@@ -2077,6 +2336,7 @@ export async function claimNextDelivery(
       signalRevision = inboxSignalRevision(participant.id)
       await reconcileParticipantDeliveries(participant.id, undefined, {
         comments: options.comments === true,
+        replies: options.replies === true,
       })
     }
   }
@@ -2296,11 +2556,25 @@ export async function commentWriterParticipant(message: {
   return { id: from.id, kind: from.kind, name: from.name }
 }
 
-// A comment sent to an agent wakes its waiting claim at once, and one that
-// stops waiting closes its delivery with the reason.
+// A comment or reply sent to an agent wakes its waiting claim at once, and
+// one that stops waiting closes its delivery with the reason.
 onPendingChange((change) => {
-  if (change.entry.kind !== "comment") return
   const participantId = change.entry.recipient.participantId
+  if (
+    change.entry.kind === "threadReply" ||
+    change.entry.kind === "commentReply"
+  ) {
+    if (change.type === "added") {
+      signalInbox(participantId)
+      return
+    }
+    if (change.type !== "closed") return
+    void closeReplyDelivery(participantId, change.entry.itemId).catch(() => {
+      console.error("[Worktable] A reply delivery could not be closed")
+    })
+    return
+  }
+  if (change.entry.kind !== "comment") return
   if (change.type === "added") {
     signalInbox(participantId)
     return
@@ -2399,6 +2673,36 @@ export async function replyToCommentBatch(
 
 async function deliveryActor(identity: ThreadIdentity): Promise<string> {
   return (await participantForIdentity(identity)).participant.id
+}
+
+/**
+ * Report progress, acceptance, failure, or completion on any claimed delivery
+ * (thread message, comment batch, or reply) through the single delivery store.
+ */
+export async function reportDeliveryStatus(
+  identity: ThreadIdentity,
+  input: ThreadDeliveryReport
+): Promise<
+  | { activity: ThreadActivity }
+  | { reply: { messageId: string; status: "held" | "handled" | "released" } }
+> {
+  const participantId = await deliveryActor(identity)
+  const outcome = await reportThreadDelivery({
+    ...input,
+    participantId,
+  })
+  if (outcome.kind === "reply") {
+    if (outcome.reply.status === "handled") {
+      settlePendingReplies([outcome.reply.itemId])
+    }
+    return {
+      reply: {
+        messageId: outcome.reply.messageId,
+        status: outcome.reply.status,
+      },
+    }
+  }
+  return { activity: outcome.activity }
 }
 
 export async function acceptDelivery(

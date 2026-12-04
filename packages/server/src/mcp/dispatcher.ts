@@ -363,18 +363,16 @@ import {
   isGettingStartedSpaceId,
 } from "../getting-started.ts"
 import {
-  acceptDelivery,
   assignResponseRequest,
   claimNextDelivery,
   replyToCommentBatch,
-  failDelivery,
+  reportDeliveryStatus,
   listThreadParticipants,
   isSummaryArchived,
   listThreadSummaries,
   postThreadMessage,
   renameThreadTitle,
   reactToMessage,
-  progressDelivery,
   readThreadMessages,
   readThreadMessage,
   waitForThreadReply,
@@ -1460,31 +1458,43 @@ async function _dispatchOperationInner(
             comments:
               parsed.comments === true &&
               hasScope(identity.scopes, "annotations:read"),
+            replies: parsed.replies === true && context.surface === "preview",
           }
         ),
       }
     }
+    case "thread_delivery.handled": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      const parsed = AcceptThreadDeliveryInput.parse(args)
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "handled",
+        allowReply: true,
+      })
+    }
     case "thread_delivery.accept": {
       const parsed = AcceptThreadDeliveryInput.parse(args)
-      return {
-        activity: await acceptDelivery(
-          identity,
-          parsed.messageId,
-          parsed.leaseId
-        ),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "accepted",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.progress": {
       const parsed = ProgressThreadDeliveryInput.parse(args)
-      return {
-        activity: await progressDelivery(identity, parsed),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "progress",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.fail": {
       const parsed = FailThreadDeliveryInput.parse(args)
-      return {
-        activity: await failDelivery(identity, parsed),
-      }
+      return await reportDeliveryStatus(identity, {
+        ...parsed,
+        status: "failed",
+        allowReply: context.surface === "preview",
+      })
     }
     case "thread_delivery.reply": {
       const parsed = ReplyThreadDeliveryInput.parse(args)

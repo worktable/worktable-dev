@@ -94,6 +94,7 @@ export async function listAgentConnections(
     grokBots: paired?.grokBots,
     grokBotCandidates: paired?.grokBotCandidates,
     grokBotMcpUrl: paired?.grokBotMcpUrl,
+    grokBotReplies: paired?.grokBotReplies,
     connections: [
       ...(paired?.connections ?? []).map((connection) => ({
         ...connection,

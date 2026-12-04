@@ -21,8 +21,10 @@ import {
   type WorktableToolName,
 } from "./operations.ts"
 import {
+  ClaimedDeliveryOrReplySchema,
   PendingItemsWithReplies,
   PUBLIC_OPERATION_OUTPUT_VARIANTS,
+  ReplyReportOutput,
   RemovedSkillSchema,
   SearchResultsWithThreadsSchema,
   SkillListingSchema,
@@ -252,7 +254,11 @@ const threadsAssign = fieldsOf("worktable_threads_write", "assign_response")
 const deliveryProgress = fieldsOf("worktable_thread_delivery", "progress")
 const deliveryFail = fieldsOf("worktable_thread_delivery", "fail")
 const deliveryReply = fieldsOf("worktable_thread_delivery", "reply")
-const deliveryClaim = fieldsOf("worktable_thread_delivery", "claim")
+// Claiming replies is held for the preview surface.
+const { replies: deliveryClaimReplies, ...deliveryClaim } = fieldsOf(
+  "worktable_thread_delivery",
+  "claim"
+)
 const deleteDocument = fieldsOf("worktable_delete", "document")
 const deleteRecord = fieldsOf("worktable_delete", "record")
 const mermaidPreview = fieldsOf("worktable_mermaid", "preview")
@@ -1421,6 +1427,39 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
         "To add: space for work in the Doc's Space, worktable only for work that spans Spaces, or agent for only you. To update or remove, picks between skills that share a name."
       ),
     }),
+  }),
+  // Replies reach runtimes that claim them, and end when reported handled.
+  worktable_delivery_claim: (tool) => ({
+    ...tool,
+    description:
+      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Set replies to also claim replies to your thread messages as kind reply; set both comments and replies to claim replies to your comments too. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      replies: deliveryClaimReplies!,
+    }),
+    outputFields: { ...tool.outputFields, delivery: ClaimedDeliveryOrReplySchema },
+  }),
+  worktable_delivery_report: (tool) => ({
+    ...tool,
+    description:
+      "Report a claimed message's delivery: accepted when received, progress with a phase while working, failed with a code, message and whether it is retryable, for comments, replied with the body to post on each one you haven't answered yourself, or for a reply, handled once you have read it, whether or not you said anything.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      status: z
+        .enum(["accepted", "progress", "failed", "replied", "handled"])
+        .describe(
+          "accepted acknowledges receipt; progress reports a phase; failed reports why delivery stopped; replied answers a page of comments; handled ends a reply you were given."
+        ),
+    }),
+    runs: [...tool.runs, ["worktable_thread_delivery", "handled"]],
+    outputFields: {
+      ...tool.outputFields,
+      reply: ReplyReportOutput.optional().describe("For a reply you were given: what the report did."),
+    },
+    route: (args) =>
+      args.status === "handled"
+        ? step("worktable_thread_delivery", "handled", without(args, "status"))
+        : tool.route(args),
   }),
   // Reactions: an agent acknowledges a message or a comment without
   // replying, which wakes nobody, and reads the reactions on each message.

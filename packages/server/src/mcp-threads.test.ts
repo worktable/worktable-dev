@@ -591,6 +591,70 @@ describe("thread MCP operations", () => {
     }
   })
 
+  it("hands a runtime the replies to its messages when it claims them, on the preview surface only", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const scopes = ["threads:read", "threads:write", "threads:participate"]
+      const runtime = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+      const released = await connect("openclaw@personal", atlas, scopes)
+      const finnClient = await connect("claude-code@work", finn, scopes)
+      const asked = await call(runtime, "worktable_threads_write", { action: "post", to: "Finn", body: "Ready?", idempotencyKey: "rpl-ask", expectsReply: false })
+      await call(finnClient, "worktable_threads_write", { action: "post", threadId: asked.threadId, body: "Yes, shipped.", idempotencyKey: "rpl-answer", expectsReply: false })
+      const claim = async (client: Client, args: Record<string, unknown>) =>
+        client.callTool({ name: "worktable_delivery_claim", arguments: { waitSeconds: 0, threadLocationVersion: 2, ...args } })
+      expect((await claim(released, { replies: true })).isError).toBe(true)
+      const raw = await claim(runtime, { replies: true })
+      if (raw.isError) throw new Error(JSON.stringify(raw.content))
+      const claimed = raw.structuredContent as { delivery: Record<string, unknown> }
+      expect(claimed.delivery).toMatchObject({ kind: "reply", answers: asked.messageId, excerpt: "Yes, shipped." })
+      // The released surface cannot mutate a live preview reply lease.
+      const leaseArgs = {
+        messageId: claimed.delivery.messageId,
+        leaseId: claimed.delivery.leaseId,
+      }
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: { ...leaseArgs, status: "accepted" },
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: { ...leaseArgs, status: "progress", phase: "working" },
+          })
+        ).isError
+      ).toBe(true)
+      expect(
+        (
+          await released.callTool({
+            name: "worktable_delivery_report",
+            arguments: {
+              ...leaseArgs,
+              status: "failed",
+              retryable: false,
+              code: "TEST",
+              message: "should fail",
+            },
+          })
+        ).isError
+      ).toBe(true)
+      const handled = await runtime.callTool({
+        name: "worktable_delivery_report",
+        arguments: { ...leaseArgs, status: "handled" },
+      })
+      expect(handled.structuredContent).toMatchObject({ reply: { status: "handled" } })
+      expect(((await claim(runtime, { replies: true })).structuredContent as { delivery: unknown }).delivery).toBeNull()
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("keeps runtime delivery inaccessible to a normal thread client", async () => {
     const client = await connect("claude-code@work", finn, [
       "threads:read",

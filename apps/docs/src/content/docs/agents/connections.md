@@ -437,6 +437,9 @@ Grok Bot needs OAuth sign-in; a public URL with a bearer token is not enough.
 You or another connected agent can then send Grok Bot a comment or assign it
 a thread message. A routine set up before Worktable 0.1.53 answers thread
 messages only: copy the instructions again and paste them into Grok Bot.
+With **Preview agent tools** on, Grok Bot also hears when someone replies to
+its messages and comments. Copy the instructions again and paste them into
+Grok Bot to turn that on.
 
 Things to know:
 

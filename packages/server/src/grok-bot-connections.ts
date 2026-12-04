@@ -1,3 +1,4 @@
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import type { AgentConnection, GrokBotConnection } from "@worktable/types"
 import { currentTeamWorktable } from "./team-database.ts"
 import { linkedStatus } from "./linked-runtime.ts"
@@ -103,5 +104,8 @@ export async function grokBotInventory(connections: AgentConnection[]) {
       )
     ),
     grokBotMcpUrl: link.state === "online" ? (link.mcpUrl ?? null) : null,
+    // Replies reach Grok on the preview surface, so only there does its
+    // routine claim them.
+    grokBotReplies: configuredMcpSurface() === "preview",
   }
 }

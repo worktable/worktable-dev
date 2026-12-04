@@ -843,6 +843,13 @@ export const ClaimThreadDeliveryInput = z.object({
     .describe(
       "Also claim comments sent to you. Comments on one page come together, as kind comments; answer them with status replied."
     ),
+  // Held for the preview surface (PREVIEW_CHANGES).
+  replies: z
+    .boolean()
+    .optional()
+    .describe(
+      "Also claim replies to your thread messages as kind reply, after anything that asks you. Claiming replies to your comments requires both comments: true and replies: true. A reply asks nothing: read it, act if it needs something, and report status handled whether or not you said anything."
+    ),
 })
 
 export const ThreadManagementBaseInput = z.object({
@@ -1634,6 +1641,8 @@ export const ThreadDeliveryInput = z.strictObject({
     actionSchema("progress", ProgressThreadDeliveryInput.shape),
     actionSchema("fail", FailThreadDeliveryInput.shape),
     actionSchema("reply", ReplyThreadDeliveryInput.shape),
+    // Answered on the preview surface only.
+    actionSchema("handled", AcceptThreadDeliveryInput.shape),
   ]),
 })
 

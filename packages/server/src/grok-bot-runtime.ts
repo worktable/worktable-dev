@@ -2,8 +2,10 @@ import {
   expireGrokBotDeliveries,
   grokBotDeliveries,
   takesComments,
+  takesReplies,
 } from "./thread-delivery-store.ts"
 import { onPendingChange } from "./pending-list.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import {
   applyGrokBotIdentityDefaults,
   onGrokBotChange,
@@ -67,10 +69,11 @@ export function startGrokBotRuntime(
         await reconcileParticipantDeliveries(original.participantId, scan)
         reconciled.set(key, revision)
       }
-      await expireGrokBotDeliveries(original.participantId)
+      const now = Date.now()
+      await expireGrokBotDeliveries(original.participantId, now)
       const deliveries = await grokBotDeliveries(original.participantId)
       const active = deliveries.find((d) => isActive(d.state))
-      if (active?.leaseExpiresAt) schedule(Date.parse(active.leaseExpiresAt))
+      if (active?.leaseExpiresAt) schedule(Date.parse(active.leaseExpiresAt) + 1)
       if (!original.enabled) continue
       let connection = original
       const probe =
@@ -112,12 +115,22 @@ export function startGrokBotRuntime(
           ["threads:read", "threads:write", "threads:participate"].every(
             (scope) => hasScope(agent.scopeCeiling!, scope)
           ))
-      // A comment rings Grok only once its routine asks for comments.
-      const comments = await takesComments(connection.participantId)
+      // Comments and replies ring Grok only once its routine claims them.
+      const canReadComments =
+        !team ||
+        (agent &&
+          (agent.scopeCeiling === null ||
+            hasScope(agent.scopeCeiling, "annotations:read")))
+      const comments =
+        canReadComments && (await takesComments(connection.participantId))
+      const replies =
+        configuredMcpSurface() === "preview" &&
+        (await takesReplies(connection.participantId))
       const queued = deliveries.filter(
         (d) =>
           d.state === "queued" &&
           (!d.comment || comments) &&
+          (!d.reply || (replies && (d.reply !== "comment" || comments))) &&
           (connection.verifiedAt ||
             connection.probe?.messageId === d.messageId) &&
           (!team
@@ -125,7 +138,11 @@ export function startGrokBotRuntime(
               localKeyReaches(connection.participantKey, d.location)
             : hasThreads &&
               (d.location.kind === "space"
-                ? teamAgentHasSpaceAccess(agent!, d.location.spaceId, "edit")
+                ? teamAgentHasSpaceAccess(
+                    agent!,
+                    d.location.spaceId,
+                    d.reply === "comment" ? "read" : "edit"
+                  )
                 : agentWorktableThreadAccess(agent!) === "edit"))
       )
       if (!queued.length) {
@@ -138,12 +155,12 @@ export function startGrokBotRuntime(
           d.nextAttemptAt ? Date.parse(d.nextAttemptAt) : 0
         )
       )
-      if (eligible > Date.now()) {
+      if (eligible > now) {
         schedule(eligible)
         continue
       }
       const wake = connection.wake ?? { attempts: 0, nextAt: 0 }
-      if (wake.nextAt > Date.now()) {
+      if (wake.nextAt > now) {
         schedule(wake.nextAt)
         continue
       }
@@ -240,9 +257,14 @@ export function startGrokBotRuntime(
   }
   const offConfig = onGrokBotChange(nudge)
   const offPolicy = onTeamPolicyChange(nudge)
-  // A comment sent to Grok is work, as a thread message is.
+  // A comment or reply sent to Grok is work, as a thread message is.
   const offPending = onPendingChange((change) => {
-    if (change.type === "added" && change.entry.kind === "comment") {
+    if (
+      change.type === "added" &&
+      (change.entry.kind === "comment" ||
+        change.entry.kind === "threadReply" ||
+        change.entry.kind === "commentReply")
+    ) {
       canonicalRevision += 1
       nudge()
     }

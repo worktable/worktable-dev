@@ -423,6 +423,8 @@ export interface AgentConnectionInventory {
   grokBotCandidates?: GrokBotCandidate[]
   /** OAuth resource for the Grok connector, including a Worktable Link resource. */
   grokBotMcpUrl?: string | null
+  /** Whether the Grok routine claims replies to its messages (preview agent tools). */
+  grokBotReplies?: boolean
   /**
    * Provider inventories that could not be loaded. Connections from other
    * auth kinds remain complete and actionable.

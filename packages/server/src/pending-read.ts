@@ -7,6 +7,7 @@
 // to see them. Opening an item marks it read (see markOpened).
 
 import { resolveParticipant } from "./participant-store.ts"
+import { settleUnclaimedReplies } from "./thread-delivery-store.ts"
 import {
   acquirePendingHolds,
   clearPendingReleased,
@@ -217,8 +218,21 @@ export async function markOpened(
   try {
     const { participant } = await resolveParticipant(reader)
     const mine = await pendingFor(participant.id)
-    // A reply only asked to be seen: reading it ends it. A request waits on.
-    if (shownMessages) settlePendingReplies(repliesOpened(mine, opened))
+    // A reply only asked to be seen: reading it ends it, unless a runtime
+    // currently holds an active delivery lease on it (reading the thread
+    // mid-turn must not drop the reply from redelivery if the turn fails).
+    if (shownMessages) {
+      const openedReplies = repliesOpened(mine, opened)
+      if (openedReplies.length > 0) {
+        await settleUnclaimedReplies(
+          participant.id,
+          openedReplies,
+          settlePendingReplies
+        ).catch(() => {
+          // Keep replies pending if their leases cannot be checked.
+        })
+      }
+    }
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {

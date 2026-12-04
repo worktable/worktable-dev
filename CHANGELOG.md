@@ -25,10 +25,11 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 
-## [0.1.54] - 2026-12-03
+## [0.1.55] - 2026-12-04
 
 ### Added
 
+- **Share links** can show a picture of a shared HTML Doc when you paste the link into a chat. Choose **Show page picture** in the link settings. Links with a password keep the picture private. Where short links are available, new links and their QR codes use the shorter address.
 - **Admins in Teams:** People in a team can be an Admin as well as an Owner or Member. Admins manage people, agents and every Space as owners do, but not billing, clearing or replacing the Worktable, password resets, or who the owners are. Choose the role from **Settings → Team**.
 - **Record history:** A Record keeps every change made to it: who made it, when, the page it was made through, and what each changed field held before. Open **History** under Record information to see what an agent or a person changed and what it replaced. Changes are kept as long as Doc versions are, under the same setting.
 - **Add to Rules when connecting an agent:** Connecting a coding agent that reads a rules file offers to add Worktable's line for you, ticked by default in **Add Agent** and Getting Started (`--rules` on the command, or `--no-rules` to leave it out). Disconnecting the agent's last Worktable takes the line back out.
@@ -50,11 +51,17 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- In **Settings → Agents** on desktop, you can choose an app while your existing agents load. The setup you started stays open when the list appears.
+- Owners of hosted Worktables can send Team invitations when the workspace sits behind a proxy.
 - **Tunneled requests:** A local Worktable no longer treats requests arriving through a tunnel or reverse proxy as the local owner, even when the tunnel rewrites the Host header to loopback.
 - **HTML Doc bridge:** Only the page Worktable loaded in an HTML Doc's frame can use its bridge to Records and navigation.
 - **Agent setup:** Running `worktable mcp setup <client>` no longer rotates tokens for other already-connected agents unless they still share an older token, and empty client JSON config files no longer stop setup.
 - **Temporary Doc tooltips:** The archive tooltip on a temporary Doc stays visible near the sidebar edge.
 - **Retried comment replies:** Retrying a comment reply with the same key no longer posts a second copy.
+
+## [0.1.54] - 2026-12-03
+
+This tagged candidate was held. Its changes are included in 0.1.55.
 
 ## [0.1.53] - 2026-12-01
 

@@ -643,7 +643,7 @@ function CommentThread({
       </article>
       </ThreadMarkdownProvider>
       {mayReply && (
-        <div className="shrink-0 border-t border-border px-3 pt-2.5 pb-3">
+        <div className="shrink-0 border-t border-border px-3 pt-2.5 pb-3 in-data-[slot=drawer-content]:border-t-0">
           <Composer
             ref={replyRef}
             value={reply}

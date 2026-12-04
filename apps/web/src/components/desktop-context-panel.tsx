@@ -10,7 +10,7 @@ const PANEL_GUTTER = 12
 export const CONTEXT_PANEL_RAIL_WIDTH = 48
 
 export const contextPanelDrawerHeader =
-  "in-data-[slot=drawer-content]:border-b in-data-[slot=drawer-content]:border-border in-data-[slot=drawer-content]:py-3"
+  "in-data-[slot=drawer-content]:border-b in-data-[slot=drawer-content]:border-border/50 in-data-[slot=drawer-content]:py-3 in-data-[slot=drawer-content]:[&_:is(h2,[role=tab])]:text-base"
 
 export function ContextPanelHeader({
   title,

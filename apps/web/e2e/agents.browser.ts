@@ -166,6 +166,48 @@ test("the agent list starts while the connection read is still on its way, with 
   ).toBeVisible()
 })
 
+test("a slow agent list leaves the picker usable and keeps the app the person picked", async ({
+  page,
+}) => {
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/agent-connections", async (route) => {
+    await ready
+    await route.fulfill({
+      json: {
+        connections: [
+          {
+            id: "agent:studio",
+            displayName: "Studio",
+            platform: "codex",
+            authKind: "local-token",
+            target: { kind: "mcp-client", clientId: "codex" },
+            scopes: [],
+            access: "edit",
+          },
+        ],
+      },
+    })
+  })
+  try {
+    await openAgents(page)
+    await apps(page)
+      .getByRole("button", { name: "OpenClaw", exact: true })
+      .click()
+    const steps = addAgent(page).getByRole("region", {
+      name: "Connect OpenClaw",
+    })
+    await expect(steps).toBeVisible()
+    release()
+    await expect(agentRow(page, "Studio")).toBeVisible()
+    await expect(steps).toBeVisible()
+  } finally {
+    release()
+  }
+})
+
 test("a connected Grok account stays editable while another account is added", async ({
   page,
 }, testInfo) => {

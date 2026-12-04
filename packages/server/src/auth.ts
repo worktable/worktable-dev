@@ -14,6 +14,7 @@ import { getWorkspaceRoot } from "./workspace.ts"
 import { verifyOwnerSessionCookie } from "./session-store.ts"
 import { getServerSettings, settingsFailClosed } from "./settings-store.ts"
 import { asHttpOrigin } from "./public-origin.ts"
+import { resolveConfiguredWorkspaceOrigin } from "./workspace-origin.ts"
 import { hostedWorktableCredential, isHosted } from "./hosted.ts"
 import {
   trustedGatewayPrincipal,
@@ -460,7 +461,11 @@ export function sameOriginRequestAllowed(request: Request, allowProxy = publicSu
   const target = new URL(request.url)
   if (parsed === target.origin.replace(/^ws/, "http")) return true
   if (!allowProxy) return false
-  const configured = process.env["WORKTABLE_PUBLIC_URL"]?.trim() || getServerSettings().network.publicUrl
+  // A hosted tenant's public origin can come from its canonical MCP resource.
+  // The last proxy hop sees only the tenant address.
+  const configured = isHosted()
+    ? resolveConfiguredWorkspaceOrigin()?.origin
+    : process.env["WORKTABLE_PUBLIC_URL"]?.trim() || getServerSettings().network.publicUrl
   if (configured && parsed === asHttpOrigin(configured)) return true
   // Exposed deployments already trust their reverse proxy's forwarded headers.
   const host = request.headers.get("X-Forwarded-Host")?.split(",")[0]?.trim()

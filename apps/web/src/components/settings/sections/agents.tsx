@@ -87,7 +87,7 @@ import {
 import {
   agentConnectionPlatform,
   disconnectAgentConnection,
-  listAgentConnections,
+  connectionsQuery,
   type ListedAgentConnection,
   type ListedAgentInventory,
 } from "@/lib/agent-connections-api"
@@ -121,8 +121,8 @@ export function AgentsSection() {
   const deployment = useDeploymentInfo()
   const cloud = deployment.data?.mode === "cloud"
   const agents = useQuery({
-    queryKey: ["agent-connections", cloud],
-    queryFn: () => listAgentConnections({ workspaceAgentsOnCloud: cloud }),
+    ...connectionsQuery(cloud),
+    staleTime: 30_000,
     // Settings shows this section only once it has the deployment, kept
     // even when a later refresh of it fails.
     enabled: sectionActive && deployment.data !== undefined,
@@ -139,12 +139,13 @@ export function AgentsSection() {
   const hidden = new Set(pending.map((item) => item.connectionId))
   const entries = agentEntries(agents.data, viewer, hidden)
   // Beside the list, the first agent stands in until one is picked, and Add
-  // Agent when there are none. On a phone only what was opened shows.
+  // Agent while the list loads or when it is empty. On a phone only what
+  // was opened shows.
   const chosen = entries.find((entry) => entry.key === selected) ?? null
   const fallback =
     selected === ADD || selected === ADVANCED
       ? selected
-      : (chosen?.key ?? (agents.isSuccess ? (entries[0]?.key ?? ADD) : null))
+      : (chosen?.key ?? entries[0]?.key ?? (agents.isError ? null : ADD))
   const showing = isMobile ? (opened ? selected : null) : fallback
   const current =
     showing && showing !== ADD && showing !== ADVANCED
@@ -260,15 +261,17 @@ export function AgentsSection() {
       phone={isMobile}
     />
   )
-  // The pane waits for both reads, in the shape of an agent's page.
   const pane =
-    !connectionQuery.data || (agents.isPending && !isMobile) ? (
+    !connectionQuery.data ? (
       <div className="flex flex-col gap-4">
         {back ? <BackToAgents onBack={back} /> : null}
         <PaneSkeleton />
       </div>
     ) : showing === ADD ? (
       <AddAgentPane
+        onInteract={
+          selected !== ADD ? () => select(ADD) : undefined
+        }
         active={sectionActive}
         onBack={back}
         onPendingChange={setPending}

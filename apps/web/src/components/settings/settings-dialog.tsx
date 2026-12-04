@@ -27,7 +27,8 @@ import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
 import { useServerSettings } from "@/hooks/use-server-settings"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { connectionsQuery } from "@/lib/agent-connections-api"
 import { getConnection } from "@/lib/system-api"
 import {
   DEFAULT_SETTINGS_SECTION_ID,
@@ -129,6 +130,7 @@ function SettingsBody({
   const { isMobile } = useResponsiveDialog()
   useEffect(() => markSettingsSectionVisible(activeId), [activeId])
   const deploymentQuery = useDeploymentInfo()
+  const queryClient = useQueryClient()
   // Shared reads start on open, alongside the remaining section code, so a
   // first visit to General, Data, or Agents can reuse the same query cache.
   useServerSettings()
@@ -246,6 +248,12 @@ function SettingsBody({
           Manage this Worktable install.
         </ResponsiveDialogDescription>
         <SettingsNavRail
+          onAgentsIntent={() => {
+            void queryClient.prefetchQuery({
+              ...connectionsQuery(deploymentQuery.data.mode === "cloud"),
+              staleTime: 30_000,
+            })
+          }}
           sections={sections}
           activeId={active.id}
           onSelect={onSelect}
@@ -364,6 +372,7 @@ function SettingsDeploymentState({
 // slides behind the active row (measured, not index math, so it tracks real
 // layout); everything else moves only through color transitions.
 function SettingsNavRail({
+  onAgentsIntent,
   sections,
   activeId,
   onSelect,
@@ -373,6 +382,7 @@ function SettingsNavRail({
   activeId: SettingsSectionId
   onSelect: (id: SettingsSectionId) => void
   updateAvailable: boolean
+  onAgentsIntent: () => void
 }) {
   const itemRefs = useRef(new Map<SettingsSectionId, HTMLButtonElement>())
   const [pill, setPill] = useState<{ top: number; height: number } | null>(null)
@@ -421,6 +431,7 @@ function SettingsNavRail({
               {groupSections.map((section) => {
                 const Icon = section.icon
                 const isActive = section.id === activeId
+                const warm = section.id === "agents" && !isActive ? onAgentsIntent : undefined
                 return (
                   <button
                     key={section.id}
@@ -431,6 +442,8 @@ function SettingsNavRail({
                     type="button"
                     aria-pressed={isActive}
                     data-perf="settings-tab"
+                    onPointerEnter={warm}
+                    onFocus={warm}
                     onClick={() => onSelect(section.id)}
                     className={cn(
                       "relative flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors duration-180",

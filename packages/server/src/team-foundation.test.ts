@@ -2999,6 +2999,7 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
     hosted: process.env.WORKTABLE_HOSTED,
     issuer: process.env.WORKTABLE_AUTH_SERVER_URL,
     resource: process.env.WORKTABLE_RESOURCE_URL,
+    publicUrl: process.env.WORKTABLE_PUBLIC_URL,
     owner: process.env.WORKTABLE_OWNER_SUBJECT,
   }
   process.env.WORKTABLE_HOSTED = "1"
@@ -3229,6 +3230,7 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
     // The hosted relay rewrites the forwarded address. A browser invitation
     // still originates at the public Worktable named by its MCP resource.
     const publicOrigin = "https://worktable.example.test"
+    delete process.env.WORKTABLE_PUBLIC_URL
     process.env.WORKTABLE_RESOURCE_URL = publicOrigin + "/api/mcp"
     const team = new Hono()
     team.use("*", async (c, next) => {
@@ -3363,6 +3365,7 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       ["WORKTABLE_HOSTED", previous.hosted],
       ["WORKTABLE_AUTH_SERVER_URL", previous.issuer],
       ["WORKTABLE_RESOURCE_URL", previous.resource],
+      ["WORKTABLE_PUBLIC_URL", previous.publicUrl],
       ["WORKTABLE_OWNER_SUBJECT", previous.owner],
     ] as const) {
       if (value === undefined) delete process.env[key]

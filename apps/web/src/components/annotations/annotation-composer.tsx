@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityActor } from "@worktable/types";
+import { MessageSquareText, X } from "lucide-react";
+import { Button } from "@worktable/ui/components/button";
 import { Popover, PopoverContent, PopoverTitle } from "@worktable/ui/components/popover";
 import {
   ResponsiveDialog,
@@ -19,6 +21,7 @@ import {
 import { setHighlight } from "./passage-text";
 import { PassageQuote } from "./passage-quote";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { ContextPanelHeader } from "@/components/desktop-context-panel";
 
 const Composer = lazy(() =>
   import("@/components/composer").then((module) => ({ default: module.Composer }))
@@ -246,9 +249,29 @@ export function AnnotationComposer({
     return (
       <ResponsiveDialog open={open} onOpenChange={onOpenChange} keyboardFriendly>
         <ResponsiveDialogContent>
-          <ResponsiveDialogHeader className="sr-only">
-            <ResponsiveDialogTitle>{label}</ResponsiveDialogTitle>
-            <ResponsiveDialogDescription>
+          <ResponsiveDialogHeader className={isMobile ? "pb-0" : "sr-only"}>
+            {isMobile ? (
+              <ContextPanelHeader
+                title={label}
+                titleAs={ResponsiveDialogTitle}
+                icon={<MessageSquareText className="size-4 shrink-0 text-primary" />}
+                className="px-0 pt-0"
+                actions={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Close comment composer"
+                    onClick={() => onOpenChange(false)}
+                  >
+                    <X />
+                  </Button>
+                }
+              />
+            ) : (
+              <ResponsiveDialogTitle>{label}</ResponsiveDialogTitle>
+            )}
+            <ResponsiveDialogDescription className="sr-only">
               {draft?.quote ? "About the selected text." : "About this part of the Doc."}
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>

@@ -153,7 +153,12 @@ for (const mobile of [true, false]) {
       await selectQuote("header")
       await expectQuote()
       await expect(composer.getByRole("textbox")).toBeFocused()
-      await page.keyboard.press("Escape")
+      if (mobile) {
+        await expect(composer.getByRole("heading", { name: "Add Comment" })).toBeVisible()
+        await composer.getByRole("button", { name: "Close comment composer" }).tap()
+      } else {
+        await page.keyboard.press("Escape")
+      }
       await expect(composer).not.toBeVisible()
       if (mobile) await expect(headerComment).toHaveCount(0)
       expect(await savedAnnotations()).toEqual([])

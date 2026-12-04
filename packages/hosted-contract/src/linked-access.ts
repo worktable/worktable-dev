@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ShareCode, ShareName } from "./share-names.ts"
 import { ANALYTICS_CLIENTS } from "@worktable/types/analytics"
 import { LISTED_MARK_FIELDS } from "./listed-mark.ts"
 
@@ -125,6 +126,7 @@ export const LINKED_CAPABILITIES = {
   SHARE_COMMENTS: "share-comments",
   /** `GET` and `HEAD /public/share/card`, with a preview ticket. */
   SHARE_CARD: "share-card",
+  SHARE_SHORT: "share-short",
   /** Signed continuation markers on visitor-comment reads. */
   SHARE_COMMENT_PAGES: "share-comment-pages",
   /**
@@ -242,6 +244,7 @@ const LinkedHostReplyBase = z.object({
   marks: z.boolean().optional(),
   /** Cloud saved the `mark` this heartbeat carried. */
   markSaved: z.boolean().optional(),
+  shareName: ShareName.optional().catch(undefined),
 })
 /** MCP-only deployments need no public document-sharing origins. */
 export const LinkedHostReply = z.union([
@@ -391,6 +394,12 @@ export const LinkedRequestGrant = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
+      kind: z.literal("share-code"),
+      code: ShareCode,
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("file-link"),
       capability: FileLinkToken,
       offset: FileLinkOffset,
@@ -414,6 +423,7 @@ export const LinkedRequestClaims = z
       "/public/share/bridge",
       "/public/share/comments",
       "/public/share/card",
+      "/public/share/short",
       "/linked/health",
       "/linked/file-links/upload",
       "/linked/file-links/download",

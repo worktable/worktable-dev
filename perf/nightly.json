@@ -1,25 +1,23 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-04T05:25:08.461Z",
+  "updatedAt": "2026-12-05T00:05:01.046Z",
   "unmeasuredNights": 0,
   "detail": null,
   "lastFinished": {
-    "head": "20a471ce940d19e93fd8e22727a59a5a7b2cbf5b",
-    "at": "2026-12-04T05:25:08.461Z",
+    "head": "1a6d26360d04c00f291f723eb9c354d537bc6de9",
+    "at": "2026-12-05T00:05:01.046Z",
     "regressions": [
+      "click:phone:revisit:search",
+      "click:desktop:first:search",
       "click:phone:warm:open_space",
       "click:phone:warm:open_a_thread",
       "click:phone:warm:search",
-      "click:desktop:first:search",
-      "click:desktop:first:open_settings_agents",
+      "click:desktop:revisit:search",
       "click:phone:first:open_space",
       "click:phone:first:open_threads",
       "click:phone:first:open_a_thread",
       "click:phone:first:search",
       "click:phone:first:open_settings_agents",
-      "click:desktop:revisit:search",
-      "pass:desktop:warm",
-      "click:phone:revisit:search",
       "server:p95:threads"
     ]
   }

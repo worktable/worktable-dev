@@ -272,7 +272,7 @@ Locally it needs a fixture, a web build and Playwright's Chromium:
 ```sh
 bun run perf:fixtures --profile 100
 WORKTABLE_BUILD_ID=local bun run --cwd apps/web build
-bunx playwright@1.61.1 install --with-deps chromium
+bunx playwright@1.65.2 install --with-deps chromium
 bun run perf:clicks --profile 100 --rounds 1 --networks local,phone-h1
 ```
 

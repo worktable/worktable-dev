@@ -34,7 +34,7 @@ export class PreviewBrowserError extends Error {
     this.code = code
   }
 }
-const DRIVER_VERSION = "1.61.1"
+const DRIVER_VERSION = "1.65.2"
 let launchStatus: "not_checked" | "ready" | "failed" = "not_checked"
 /** When the browser last failed to start, by Date.now(). */
 let launchFailedAt = 0

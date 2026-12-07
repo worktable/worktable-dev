@@ -1,4 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
+import { TIPS } from "../src/lib/help/registry"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -32,6 +33,13 @@ test.beforeAll(async () => {
   })
   await create(`/spaces/${spaceId}/docs/notes`, "PUT", {
     content: [{ type: "paragraph", content: "Loaded document" }],
+  })
+  // The first HTML Doc points a tip at Comment, over the top of the page;
+  // these journeys start past it.
+  await create("/profile/help", "PUT", {
+    id: TIPS.htmlComment.id,
+    event: "closed",
+    version: TIPS.htmlComment.version,
   })
 })
 

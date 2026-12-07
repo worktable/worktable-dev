@@ -90,7 +90,7 @@ const previewBrowser = join(
 if (
   !existsSync(previewBrowser) ||
   previewManifest.platform !== "darwin" ||
-  previewManifest.playwrightVersion !== "1.61.1"
+  previewManifest.playwrightVersion !== "1.65.2"
 )
   throw new Error("Desktop preview browser is missing or mismatched")
 run(["codesign", "--verify", "--strict", "--verbose=2", previewBrowser])

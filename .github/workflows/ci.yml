@@ -165,7 +165,7 @@ jobs:
       - name: Install preview Chromium
         # Server and compiled-package renderer tests use the pinned headless
         # shell; this job has an independent runner from browser journeys.
-        run: bunx playwright@1.61.1 install --with-deps --only-shell chromium
+        run: bunx playwright@1.65.2 install --with-deps --only-shell chromium
       - name: Install restic
         # Backup worker tests run maintenance against a real repository, with
         # the restic release Cloud machines install.
@@ -270,7 +270,7 @@ jobs:
         # The runner's preferred Azure mirror can stall package downloads.
         run: sudo sed -i '\|^http://azure\.archive\.ubuntu\.com/ubuntu/|d' /etc/apt/apt-mirrors.txt
       - name: Install Chromium
-        run: bunx playwright@1.61.1 install --with-deps chromium
+        run: bunx playwright@1.65.2 install --with-deps chromium
       - name: Provision pinned product font
         # Journeys render with the General Sans that releases ship.
         run: bun scripts/provision-product-font.ts

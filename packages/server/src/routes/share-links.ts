@@ -51,13 +51,13 @@ import {
   useResolvedDocumentHandle,
 } from "../document-query.ts"
 import { getDocumentSharingConfig } from "../linked-sharing.ts"
+import { shareUrl } from "../share-link-address.ts"
 import {
   createShareLink,
   getShareLink,
   listDocumentShareLinks,
   listShareLinks,
   readShareLinkTokens,
-  shortCodeForShareToken,
   revokeShareLink,
   ShareLinksStoreError,
   updateShareLink,
@@ -106,45 +106,6 @@ type Place = { path: string; title: string } | null
 
 function iso(time: number | null): string | null {
   return time === null ? null : new Date(time).toISOString()
-}
-
-type SharingConfig = NonNullable<ReturnType<typeof getDocumentSharingConfig>>
-
-/**
- * A page's name as words for its short address: plain letters and digits
- * joined by hyphens, at most 40 characters. Empty when nothing is left, such
- * as for a name in a script with no Latin letters. The gateway ignores the
- * words, so they never have to match the page's current name.
- */
-export function shareLinkWords(title: string): string {
-  const words = title
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-  let out = ""
-  for (const word of words) {
-    const next = out ? `${out}-${word}` : word
-    if (next.length > 40) break
-    out = next
-  }
-  return out || (words[0]?.slice(0, 40) ?? "")
-}
-
-function shareUrl(
-  config: SharingConfig,
-  token: string,
-  short: boolean,
-  /** The page's name, when the link carries it. */
-  title?: string | null
-): string {
-  if (short && config.shareName) {
-    const words = title ? shareLinkWords(title) : ""
-    const code = shortCodeForShareToken(token)
-    return `${config.shareOrigin}/${config.shareName}/${words ? `${words}-${code}` : code}`
-  }
-  return `${config.shareOrigin}/s/${encodeURIComponent(config.workspaceId)}/${token}`
 }
 
 /**

@@ -17,6 +17,7 @@ import {
   expandHtmlIcons,
   htmlCodeIconsScript,
 } from "./html-icons.ts"
+import { expandHtmlQr } from "./html-qr.ts"
 
 export type WidgetTheme = "light" | "dark"
 
@@ -860,7 +861,8 @@ export function injectWidgetRuntime(
   html: string,
   spaceId: string,
   widgetId: string,
-  options?: { mode: "share" }
+  /** `share` is the address of the share link serving the page. */
+  options?: { mode: "share"; share?: string | null }
 ): string {
   // Icons page code adds come from the page as written, not the runtime.
   const runtime =
@@ -870,17 +872,20 @@ export function injectWidgetRuntime(
   let output = `${html.slice(0, runtimeInsertionIndex)}${runtime}${html.slice(runtimeInsertionIndex)}`
   return injectWidgetHostStyles(
     output,
-    options?.mode === "share" ? { fontStyles: SHARE_FONT_CSS } : undefined
+    options?.mode === "share"
+      ? { fontStyles: SHARE_FONT_CSS, share: options.share ?? null }
+      : undefined
   )
 }
 
 /** The same typography and host styles are used for live and static previews. */
 export function injectWidgetHostStyles(
   html: string,
-  options?: { fontStyles: string }
+  options?: { fontStyles: string; share?: string | null }
 ): string {
-  // Library icons are drawn in with the theme, on every path that serves it.
-  let output = expandHtmlIcons(html)
+  // Library icons and QR codes are drawn in with the theme, on every path
+  // that serves it.
+  let output = expandHtmlQr(expandHtmlIcons(html), options?.share ?? null)
   let shell = inspectWidgetHtmlShell(output)
   if (!shell.hasViewport) {
     const viewport = `<meta name="viewport" content="width=device-width, initial-scale=1">`

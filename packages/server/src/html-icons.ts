@@ -77,7 +77,6 @@ const SCAN = new RegExp(
   `<!--[\\s\\S]*?(?:-->|$)|<(script|style|title|textarea)(?=[\\s/>])${TAG}([\\s\\S]*?)(?:<\\/\\1\\s*>|$)|(<svg(?=[\\s/>])${TAG})|<[a-z][^\\s/>]*${TAG}`,
   "gi"
 )
-const NAMED = /\sdata-icon\s*=/i
 const CLOSE = /\s*<\/svg\s*>/iy
 
 /** The key a name is looked up by: case, dashes and underscores ignored. */
@@ -109,7 +108,7 @@ const DEFAULTS: Array<[string, string]> = [
   ["stroke-linejoin", "round"],
 ]
 
-interface IconElement {
+export interface IconElement {
   /** Where the empty element starts and ends in the text, its end exclusive. */
   at: number
   end: number
@@ -136,6 +135,19 @@ function tagAttributes(tag: string): Record<string, string> {
  * svg with content is the page's own drawing, so it isn't one.
  */
 function iconElements(html: string, max: number): IconElement[] {
+  return emptySvgElements(html, "data-icon", max)
+}
+
+/**
+ * The page's empty svg elements carrying `attribute` (lower case), up to
+ * `max` of them, with its value as `name`. QR codes are found the same way.
+ */
+export function emptySvgElements(
+  html: string,
+  attribute: string,
+  max: number
+): IconElement[] {
+  const NAMED = new RegExp(`\\s${attribute}\\s*=`, "i")
   const found: IconElement[] = []
   // A page repeats the same few tags; each is parsed once.
   const parsed = new Map<string, Record<string, string>>()
@@ -148,7 +160,7 @@ function iconElements(html: string, max: number): IconElement[] {
       attributes = tagAttributes(openTag)
       parsed.set(openTag, attributes)
     }
-    const name = attributes["data-icon"]
+    const name = attributes[attribute]
     if (name === undefined) continue
     const at = match.index
     let end = at + openTag.length

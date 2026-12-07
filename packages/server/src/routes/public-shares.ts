@@ -5,6 +5,7 @@ import {
   type EmbeddedFile,
 } from "../share-images.ts"
 import { htmlIconsEnabled } from "../html-icons.ts"
+import { HTML_QR_VERSION } from "../html-qr.ts"
 import { createPublicVisitorCommentsRouter } from "./public-visitor-comments.ts"
 import { createPublicShareViewsRouter } from "./public-share-views.ts"
 import { visitorCommentNamespace } from "../visitor-comment-access.ts"
@@ -704,7 +705,7 @@ export function createPublicSharesRouter(
     // Whether icons are drawn is part of the render.
     const icons = htmlIconsEnabled() ? "icons" : "plain"
     const page = await renderedPage(
-      `content:${resolved.token}:${icons}`,
+      `content:${resolved.token}:${icons}:${HTML_QR_VERSION}`,
       resolved,
       () => renderPublicHtmlProjection(artifact.html)
     )

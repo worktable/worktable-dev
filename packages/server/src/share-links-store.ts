@@ -99,6 +99,8 @@ export interface StoredShareLink {
   /** Whether link previews show a picture of the page (HTML links only; starts on). */
   previewImage: boolean
   hasShortCode: boolean
+  /** Whether the short address carries the page's name (starts off). */
+  pageNameInLink: boolean
   comments: ShareLinkCommentSettings
   revokedAt: number | null
   revokedReason: string | null
@@ -140,6 +142,7 @@ interface LinkRow {
   migrated_from: string | null
   preview_off: number
   has_short_code: number
+  page_name: number
 }
 
 const LINK_COLUMN_NAMES = [
@@ -176,7 +179,8 @@ const JOINED_LINK_COLUMNS = `${LINK_COLUMN_NAMES.map((name) => `l.${name}`).join
 
 function shareLinkOptionColumns(linkTable: "share_links" | "l"): string {
   return `EXISTS (SELECT 1 FROM share_link_preview_off WHERE link_id = ${linkTable}.id) AS preview_off,
-    EXISTS (SELECT 1 FROM share_link_short_codes WHERE link_id = ${linkTable}.id) AS has_short_code`
+    EXISTS (SELECT 1 FROM share_link_short_codes WHERE link_id = ${linkTable}.id) AS has_short_code,
+    EXISTS (SELECT 1 FROM share_link_page_names WHERE link_id = ${linkTable}.id) AS page_name`
 }
 
 const flag = (value: number): boolean | null =>
@@ -268,6 +272,7 @@ function storedLink(row: LinkRow): StoredShareLink {
     grantRevision: storedGrant(row.grant_json).revision,
     linkKey: row.link_key,
     hasShortCode: row.has_short_code === 1,
+    pageNameInLink: row.page_name === 1,
     previewImage: row.kind === "html" && row.preview_off === 0,
     // The visitor columns are constants (see `normalizeVisitorSettings`).
     comments: { acceptComments: row.accept_comments === 1 },
@@ -444,6 +449,9 @@ function openDatabase(create: boolean): Database | null {
     )`)
     db.exec(`CREATE TABLE IF NOT EXISTS share_link_short_codes (
       link_id TEXT PRIMARY KEY, code_hash BLOB NOT NULL UNIQUE
+    )`)
+    db.exec(`CREATE TABLE IF NOT EXISTS share_link_page_names (
+      link_id TEXT PRIMARY KEY
     )`)
     normalizeVisitorSettings(db)
     settleSharingPreviewPolicy(db)
@@ -668,6 +676,13 @@ function setPreviewImage(db: Database, linkId: string, enabled: boolean): void {
   const sql = enabled
     ? "DELETE FROM share_link_preview_off WHERE link_id = ?"
     : "INSERT OR IGNORE INTO share_link_preview_off (link_id) VALUES (?)"
+  db.query(sql).run(linkId)
+}
+
+function setPageNameInLink(db: Database, linkId: string, on: boolean): void {
+  const sql = on
+    ? "INSERT OR IGNORE INTO share_link_page_names (link_id) VALUES (?)"
+    : "DELETE FROM share_link_page_names WHERE link_id = ?"
   db.query(sql).run(linkId)
 }
 
@@ -952,6 +967,7 @@ export interface ShareLinkChange {
   label?: string
   expiresAt?: number | null
   previewImage?: boolean
+  pageNameInLink?: boolean
   comments?: Partial<ShareLinkCommentSettings>
 }
 
@@ -992,7 +1008,11 @@ export function updateShareLink(
   if (comments.acceptComments !== undefined) {
     set("accept_comments", bit(comments.acceptComments))
   }
-  if (sets.length > 0 || change.previewImage !== undefined) {
+  if (
+    sets.length > 0 ||
+    change.previewImage !== undefined ||
+    change.pageNameInLink !== undefined
+  ) {
     let changed = false
     db.transaction(() => {
       if (sets.length > 0) {
@@ -1013,6 +1033,17 @@ export function updateShareLink(
           .get(id)
         if (active?.kind === "html") {
           setPreviewImage(db, id, change.previewImage)
+          changed = true
+        }
+      }
+      if (change.pageNameInLink !== undefined) {
+        const active = db
+          .query<{ id: string }, [string]>(
+            "SELECT id FROM share_links WHERE id = ? AND revoked_at IS NULL"
+          )
+          .get(id)
+        if (active) {
+          setPageNameInLink(db, id, change.pageNameInLink)
           changed = true
         }
       }
@@ -1496,6 +1527,9 @@ export function sweepRevokedShareLinks(now = Date.now()): number {
       if (removed) {
         db.exec(
           "DELETE FROM share_link_preview_off WHERE link_id NOT IN (SELECT id FROM share_links)"
+        )
+        db.exec(
+          "DELETE FROM share_link_page_names WHERE link_id NOT IN (SELECT id FROM share_links)"
         )
       }
       return removed

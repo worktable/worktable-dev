@@ -25,6 +25,10 @@ To change it, open the link's menu and choose **Edit Link**.
   it as an image, or choose **Full Screen** to show it to a room with the link
   written under it. Other links have **QR Code** in their menu. Copy Image
   needs Worktable on an `https` address, and iPhones don't offer Full Screen.
+- **Name in link** puts the page's name in a short link, so
+  `…/k7q2/x4ptw8zrnc` reads `…/k7q2/launch-plan-x4ptw8zrnc`. It's off at
+  first, because anyone who sees the link sees the name. Links already sent
+  keep working either way, even after a rename.
 - **Password** makes readers enter a password first. Changing it asks readers
   who already unlocked the link for the new one.
 - Renaming or moving a document keeps its links working.

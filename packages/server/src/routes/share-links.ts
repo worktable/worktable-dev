@@ -110,9 +110,39 @@ function iso(time: number | null): string | null {
 
 type SharingConfig = NonNullable<ReturnType<typeof getDocumentSharingConfig>>
 
-function shareUrl(config: SharingConfig, token: string, short: boolean): string {
+/**
+ * A page's name as words for its short address: plain letters and digits
+ * joined by hyphens, at most 40 characters. Empty when nothing is left, such
+ * as for a name in a script with no Latin letters. The gateway ignores the
+ * words, so they never have to match the page's current name.
+ */
+export function shareLinkWords(title: string): string {
+  const words = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  let out = ""
+  for (const word of words) {
+    const next = out ? `${out}-${word}` : word
+    if (next.length > 40) break
+    out = next
+  }
+  return out || (words[0]?.slice(0, 40) ?? "")
+}
+
+function shareUrl(
+  config: SharingConfig,
+  token: string,
+  short: boolean,
+  /** The page's name, when the link carries it. */
+  title?: string | null
+): string {
   if (short && config.shareName) {
-    return `${config.shareOrigin}/${config.shareName}/${shortCodeForShareToken(token)}`
+    const words = title ? shareLinkWords(title) : ""
+    const code = shortCodeForShareToken(token)
+    return `${config.shareOrigin}/${config.shareName}/${words ? `${words}-${code}` : code}`
   }
   return `${config.shareOrigin}/s/${encodeURIComponent(config.workspaceId)}/${token}`
 }
@@ -122,20 +152,32 @@ function shareUrl(config: SharingConfig, token: string, short: boolean): string 
  * given one, and a revoked link has none.
  */
 function manageableUrls(
-  links: ReadonlyArray<{ link: StoredShareLink; canManage: boolean }>
+  links: ReadonlyArray<{
+    link: StoredShareLink
+    canManage: boolean
+    title?: string | null
+  }>
 ): Map<string, string> {
   const config = getDocumentSharingConfig()
   const manageable = new Map(
     links
       .filter(({ link, canManage }) => canManage && link.revokedAt === null)
-      .map(({ link }) => [link.id, link.hasShortCode])
+      .map(({ link, title }) => [
+        link.id,
+        { link, title: link.pageNameInLink ? title : null },
+      ])
   )
   const ids = [...manageable.keys()]
   if (!config || ids.length === 0) return new Map()
   return new Map(
     [...readShareLinkTokens(ids)].map(([id, token]) => [
       id,
-      shareUrl(config, token, manageable.get(id) === true),
+      shareUrl(
+        config,
+        token,
+        manageable.get(id)?.link.hasShortCode === true,
+        manageable.get(id)?.title
+      ),
     ])
   )
 }
@@ -193,6 +235,7 @@ function publicLink(
     ...(canManage && url ? { url } : {}),
     canManage,
     previewImage: link.previewImage,
+    pageNameInLink: link.pageNameInLink,
     comments: { ...link.comments, autoPaused },
   }
 }
@@ -344,6 +387,7 @@ shareLinksRouter.get("/", async (c) => {
   const now = Date.now()
   const managed = links.map((link) => ({
     link,
+    title: resolution.place.title,
     canManage: authorizeShareAction(identity, "manage", spaceId, {
       policy,
       creatorId: link.createdById,
@@ -761,6 +805,9 @@ shareLinksRouter.patch("/:linkId", async (c) => {
     ...(input.data.previewImage !== undefined
       ? { previewImage: input.data.previewImage }
       : {}),
+    ...(input.data.pageNameInLink !== undefined
+      ? { pageNameInLink: input.data.pageNameInLink }
+      : {}),
     ...(input.data.comments ? { comments: input.data.comments } : {}),
   })
   if (!updated) return notFound(c)
@@ -784,7 +831,13 @@ shareLinksRouter.patch("/:linkId", async (c) => {
       currentSharingPolicy(),
       Date.now(),
       pauses.get(updated.id) === "spike",
-      manageableUrls([{ link: updated, canManage: true }]).get(updated.id),
+      manageableUrls([
+        {
+          link: updated,
+          canManage: true,
+          title: places.get(updated.id)?.title,
+        },
+      ]).get(updated.id),
       viewsOf([updated]).get(updated.id)
     ),
   })
@@ -864,6 +917,7 @@ shareLinksRouter.get("/all", async (c) => {
     .filter((link) => stillEverything || visibleIds.has(link.spaceId))
     .map((link) => ({
       link,
+      title: places.get(link.id)?.title,
       canManage: authorizeShareAction(identity, "manage", link.spaceId, {
         policy,
         creatorId: link.createdById,

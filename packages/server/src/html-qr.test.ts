@@ -26,6 +26,8 @@ describe("QR codes in HTML Docs", () => {
       `<svg data-qr="javascript:alert(1)"></svg>`,
       `<svg data-qr="not an address"></svg>`,
       `<svg data-qr="https://example.com/${"a".repeat(1_000)}"></svg>`,
+      // Under the length limit, but more bytes than a code holds.
+      `<svg data-qr="https://example.com/${"界".repeat(900)}"></svg>`,
       // An svg with content is the page's own drawing.
       `<svg data-qr="https://example.com"><circle r="4"/></svg>`,
       `<script>const qr = '<svg data-qr="https://example.com"></svg>'</script>`,

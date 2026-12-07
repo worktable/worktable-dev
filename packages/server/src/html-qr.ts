@@ -87,11 +87,15 @@ export function expandHtmlQr(html: string, share: string | null): string {
   for (const element of emptySvgElements(html, "data-qr", MAX_CODES)) {
     const address = addressFor(element.name, share)
     if (!address) continue
-    edits.push({
-      at: element.at,
-      length: element.end - element.at,
-      text: drawn(element, address),
-    })
+    let text: string
+    try {
+      text = drawn(element, address)
+    } catch {
+      // More bytes than a code holds, such as a long address in another
+      // script: the spot stays empty and the page still opens.
+      continue
+    }
+    edits.push({ at: element.at, length: element.end - element.at, text })
   }
   return edits.length === 0 ? html : applySpanEdits(html, edits)
 }

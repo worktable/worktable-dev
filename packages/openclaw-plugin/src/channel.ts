@@ -27,6 +27,9 @@ import type {
 
 const CHANNEL_ID = "worktable"
 
+/** Each running account's Library skills, by account. */
+const runningLibraries = new Map<string, { refresh(): Promise<boolean> }>()
+
 export function resolveWorktableAccount(
   cfg: OpenClawConfig,
   accountId?: string | null
@@ -398,7 +401,6 @@ export const worktableChannel = createChatChannelPlugin({
         // check that fails waits for the next start. Then, with agent
         // previews on, one entry reaches every Worktable (tool-entry.ts).
         const accounts = connectedWorktableAccounts(ctx.cfg)
-        let library: { refresh(): Promise<boolean>; stop(): void } | undefined
         void keepToolsOnConnection({
           cfg: ctx.cfg,
           account: ctx.account,
@@ -418,8 +420,10 @@ export const worktableChannel = createChatChannelPlugin({
               label: await worktableLabel(ctx.account),
               log: ctx.log,
             })
-            // Pointers name the entry their skills are read through.
-            if (changed) await library?.refresh()
+            // Pointers name the entry their skills are read through, and
+            // the entries are shared: every account's are written again.
+            if (changed)
+              await Promise.all([...runningLibraries.values()].map((running) => running.refresh()))
           })
           .catch((error: unknown) => {
             ctx.log?.warn?.(
@@ -489,11 +493,12 @@ export const worktableChannel = createChatChannelPlugin({
           undefined,
           () => routedHandle(ctx.cfg, ctx.accountId)
         )
-        library = skills
+        runningLibraries.set(ctx.accountId, skills)
         try {
           await connector.run(ctx.abortSignal)
         } finally {
           skills.stop()
+          if (runningLibraries.get(ctx.accountId) === skills) runningLibraries.delete(ctx.accountId)
           ctx.setStatus({
             ...ctx.getStatus(),
             running: false,

@@ -47,6 +47,8 @@ function fakeWorktable(handle: string, name: string, spaces: string[]): FakeWork
         })
       if (rpc.method === "tools/list") return reply({ tools: TOOLS })
       const call = rpc.params as { name: string; arguments: Record<string, unknown> }
+      if (!TOOLS.some((tool) => tool.name === call.name))
+        return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32602, message: `Unknown tool: ${call.name}` } })
       fake.calls.push({ name: call.name, args: call.arguments, token: request.headers.get("authorization") })
       const data =
         call.name === "worktable_state"
@@ -152,6 +154,14 @@ describe("the OpenClaw router", () => {
       { args: { threadId: "thr_one", body: "Done" }, token: "Bearer wt_token_1" },
       { args: { threadId: "thr_p3x8w2ra_abcdefghijklmnop", body: "Again" }, token: "Bearer wt_token_1" },
     ])
+
+    // A Worktable that answers with an error has answered: the error is the
+    // result, and the next create still reaches it.
+    const unknown = await router.call("worktable_records_create", { collectionId: "tasks" })
+    expect(unknown.isError).toBe(true)
+    expect(unknown.content[0]!.text).toContain("Unknown tool: worktable_records_create")
+    await router.call("worktable_docs_write", { docPath: "after-error" })
+    expect(writes(own).at(-1)!.args).toEqual({ docPath: "after-error" })
 
     // With the Default down, a create that names no Worktable stops and says so.
     own.down = true

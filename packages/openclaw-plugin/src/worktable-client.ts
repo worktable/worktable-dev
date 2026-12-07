@@ -119,6 +119,8 @@ function rpcError(error: NonNullable<JsonRpcMessage["error"]>): Error {
     {
       code: error.code,
       data: error.data,
+      /** Worktable answered, with an error: not a failure to reach it. */
+      rpc: true,
     }
   )
 }
@@ -362,7 +364,15 @@ export class McpWorktableClient implements WorktableClient {
     signal?: AbortSignal
   ): Promise<ToolCallResult> {
     await this.#ensureInitialized(signal)
-    const { result } = await this.#request("tools/call", { name, arguments: args }, signal)
+    let result: unknown
+    try {
+      ;({ result } = await this.#request("tools/call", { name, arguments: args }, signal))
+    } catch (error) {
+      // An error the Worktable answered with is its answer to this call.
+      if ((error as { rpc?: unknown }).rpc === true)
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] }
+      throw error
+    }
     const answer = (result ?? {}) as Partial<ToolCallResult>
     if (!Array.isArray(answer.content)) throw new Error(`Worktable MCP returned no result for ${name}`)
     return answer as ToolCallResult

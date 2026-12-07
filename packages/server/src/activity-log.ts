@@ -673,7 +673,10 @@ function dayKey(at: string, offsetMinutes: number): string {
 /** Records one Activity entry names, at most. */
 const RECORDS_PER_ENTRY = 50
 
-/** Actions whose same-day repeats read as one line. */
+/** How long one line runs: repeats further from its newest event start another. */
+const LINE_SPAN_MS = 60 * 60 * 1000
+
+/** Actions whose repeats within LINE_SPAN_MS on one day read as one line. */
 const COMBINABLE: ReadonlySet<ActivityAction> = new Set<ActivityAction>([
   "doc.edited",
   "thread.replied",
@@ -761,7 +764,11 @@ export async function listActivity(
       continue
     }
     const key = combineKey(event, offset)
-    const existing = key ? open.get(key) : undefined
+    // Newest first: a repeat joins the line while it is within the line's
+    // span of the line's newest event; one further back starts a new line.
+    const line = key ? open.get(key) : undefined
+    const existing =
+      line && Date.parse(line.at) - Date.parse(event.at) < LINE_SPAN_MS ? line : undefined
     if (existing) {
       existing.repeats += 1
       if (event.count || existing.count) {

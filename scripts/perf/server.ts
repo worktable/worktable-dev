@@ -86,13 +86,13 @@ export interface ServerResult {
   diagnostics: unknown
 }
 
-type Endpoint = { name: string; paths: (round: number) => string[] }
+export type Endpoint = { name: string; paths: (round: number) => string[] }
 
 /**
  * What the web client requests for these screens today. Opening a document is
  * the route's page request followed by the renderer's content requests.
  */
-function endpoints(fixture: FixtureManifest): Endpoint[] {
+export function endpoints(fixture: FixtureManifest): Endpoint[] {
   const { rich2000, markdown, html } = fixture.probes
   const space = fixture.spaces[0]!
   const docContent = ({ spaceId, path }: { spaceId: string; path: string }) => [

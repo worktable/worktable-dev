@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { ComponentType, ReactNode } from "react"
 import { ChevronsLeft } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
 import { cn } from "@worktable/ui/lib/utils"
@@ -9,22 +9,29 @@ const PANEL_GUTTER = 12
 /** Width of a context panel collapsed to its rail. */
 export const CONTEXT_PANEL_RAIL_WIDTH = 48
 
+export const contextPanelDrawerHeader =
+  "in-data-[slot=drawer-content]:border-b in-data-[slot=drawer-content]:border-border/50 in-data-[slot=drawer-content]:py-3 in-data-[slot=drawer-content]:[&_:is(h2,[role=tab])]:text-base"
+
 export function ContextPanelHeader({
   title,
   icon,
   meta,
   actions,
+  titleAs: Title = "h2",
+  className,
 }: {
   title: ReactNode
   icon?: ReactNode
   meta?: ReactNode
   actions: ReactNode
+  titleAs?: "h2" | ComponentType<{ className?: string; children?: ReactNode }>
+  className?: string
 }) {
   return (
-    <div className="flex shrink-0 items-center justify-between gap-3 p-4 pb-2">
+    <div className={cn("flex shrink-0 items-center justify-between gap-3 p-4 pb-2", className)}>
       <div className="flex min-w-0 items-center gap-2">
         {icon}
-        <h2 className="text-sm font-medium text-foreground">{title}</h2>
+        <Title className="text-sm leading-5 font-medium text-foreground">{title}</Title>
         {meta}
       </div>
       <div className="flex shrink-0 items-center gap-1">{actions}</div>

@@ -1,5 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActivityActor } from "@worktable/types";
+import { MessageSquareText, X } from "lucide-react";
+import { Button } from "@worktable/ui/components/button";
 import { Popover, PopoverContent, PopoverTitle } from "@worktable/ui/components/popover";
 import {
   ResponsiveDialog,
@@ -17,8 +19,9 @@ import {
   useCommentRecipients,
 } from "@/lib/comment-recipients";
 import { setHighlight } from "./passage-text";
-import { Quote } from "@/components/quote";
+import { PassageQuote } from "./passage-quote";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { ContextPanelHeader, contextPanelDrawerHeader } from "@/components/desktop-context-panel";
 
 const Composer = lazy(() =>
   import("@/components/composer").then((module) => ({ default: module.Composer }))
@@ -41,6 +44,9 @@ export interface AnnotationDraft {
   blockId: string;
   blockType?: string;
   quote?: string;
+  /** The text either side of the quote, to find it again. */
+  prefix?: string;
+  suffix?: string;
   /** What the comment box opens next to: the selection, or what was pressed. */
   anchor?: Range | Element | CommentAnchor;
 }
@@ -242,15 +248,37 @@ export function AnnotationComposer({
   if (isMobile || !anchor) {
     return (
       <ResponsiveDialog open={open} onOpenChange={onOpenChange} keyboardFriendly>
-        <ResponsiveDialogContent>
-          <ResponsiveDialogHeader className="sr-only">
-            <ResponsiveDialogTitle>{label}</ResponsiveDialogTitle>
-            <ResponsiveDialogDescription>
+        <ResponsiveDialogContent mobileBodyClassName="px-0 pt-0">
+          <ResponsiveDialogHeader className={isMobile ? "pb-0" : "sr-only"}>
+            {isMobile ? (
+              <ContextPanelHeader
+                title={label}
+                titleAs={ResponsiveDialogTitle}
+                icon={<MessageSquareText className="size-4 shrink-0 text-primary" />}
+                className={contextPanelDrawerHeader}
+                actions={
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Close comment composer"
+                    onClick={() => onOpenChange(false)}
+                  >
+                    <X />
+                  </Button>
+                }
+              />
+            ) : (
+              <ResponsiveDialogTitle>{label}</ResponsiveDialogTitle>
+            )}
+            <ResponsiveDialogDescription className="sr-only">
               {draft?.quote ? "About the selected text." : "About this part of the Doc."}
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
-          <ResponsiveDialogBody className="space-y-4 pb-4">
-            {draft?.quote && <Quote className="line-clamp-3">{draft.quote}</Quote>}
+          <ResponsiveDialogBody className={isMobile ? "mx-0 px-4 pt-3 [scrollbar-gutter:auto]" : undefined}>
+            {draft?.quote && (
+              <PassageQuote className="line-clamp-3">{draft.quote}</PassageQuote>
+            )}
             {composer}
           </ResponsiveDialogBody>
         </ResponsiveDialogContent>
@@ -279,7 +307,8 @@ export function AnnotationComposer({
         align="start"
         sideOffset={8}
         initialFocus={noteRef}
-        className="w-80 p-2"
+        // The box's corners follow the field's, a padding's width out.
+        className="w-80 rounded-[1.5rem] p-2"
       >
         <PopoverTitle className="sr-only">{label}</PopoverTitle>
         {composer}

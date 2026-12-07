@@ -16,9 +16,12 @@ export interface PassageText {
   starts: number[]
 }
 
-/** What the page adds around the content: controls, captions, the byline. */
+/**
+ * What the page adds around the content: controls, captions, the byline,
+ * and the name a rich Doc shows when it has no title of its own.
+ */
 const SKIP =
-  "button, svg, style, script, [aria-hidden='true'], [data-doc-byline], .worktable-code-header, .worktable-caption"
+  "button, svg, style, script, [aria-hidden='true'], [data-doc-byline], .worktable-code-header, .worktable-caption, .worktable-title-stand-in"
 
 const BLOCKS = new Set([
   "ARTICLE",
@@ -177,12 +180,16 @@ function pointAt(
     : [node, node.data.length]
 }
 
-/** Where a passage is on screen now, if it is still there. */
+/**
+ * Where a passage is on screen now, if it is still there; `within` keeps it
+ * to one part of the text, such as its block.
+ */
 export function rangeForPassage(
   model: PassageText,
-  selector: PassageSelector
+  selector: PassageSelector,
+  within?: { start: number; end: number }
 ): Range | null {
-  const found = findPassage(model.text, selector)
+  const found = findPassage(model.text, selector, within)
   if (!found) return null
   const start = pointAt(model, found.start, "start")
   const end = pointAt(model, found.end, "end")

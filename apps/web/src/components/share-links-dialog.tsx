@@ -606,7 +606,8 @@ export function ShareLinksDialog({
         className="overflow-clip sm:max-w-md"
       >
         <ResponsiveDialogHeader className="pb-2">
-          <div className="flex min-w-0 items-center gap-2">
+          {/* Room for the close button, so a long name never slides the help icon under it. */}
+          <div className="flex min-w-0 items-center gap-2 pr-8">
             <ResponsiveDialogTitle className="truncate">
               {title ? `Share “${title}”` : "Share"}
             </ResponsiveDialogTitle>

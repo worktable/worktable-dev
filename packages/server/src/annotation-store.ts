@@ -1,4 +1,4 @@
-import { assertSpaceAccess, commentAccess } from "./team-policy.ts";
+import { assertSpaceAccess, commentAccess, currentRequestIdentity } from "./team-policy.ts";
 import type { AnnotationWriteGuard } from "./annotation-origin.ts";
 import { noteCommentActivity } from "./activity-log.ts"
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
@@ -19,12 +19,13 @@ import type {
   AnnotationStatus,
   AnnotationTarget,
 } from "@worktable/types";
-import { AnnotationFileSchema, WidgetIdSchema, findPassageBlock } from "@worktable/types";
+import { AnnotationFileSchema, WidgetIdSchema, annotationTextRemoved, findPassage, findPassageBlock, passageSelector } from "@worktable/types";
 import { getSpacesBaseDir, readDoc } from "./store.ts";
 import { readWidget, readWidgetHtml } from "./widget-store.ts";
+import { noteCommentMade } from "./comment-carry-queue.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
 import { hasScope } from "./token-store.ts";
-import { locateMarkdownPassage, markdownPassageLines } from "./markdown-passage.ts";
+import { locateMarkdownPassage, markdownPassageLines, markdownReadingText } from "./markdown-passage.ts";
 import { withDocPathLock } from "./doc-path-lock.ts";
 import { assertWorkspaceAvailable } from "./workspace-safety.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
@@ -42,6 +43,7 @@ import {
   reactLegacyCompatibleAnnotationV2,
   replyLegacyCompatibleAnnotationV2,
   resolveLegacyCompatibleAnnotationV2,
+  retargetDocumentAnnotationsV2,
   setDocumentAnnotationsMetadataV2,
   updateLegacyCompatibleAnnotationV2,
 } from "./document-annotation-service.ts"
@@ -402,6 +404,8 @@ async function createAnnotationRecord(spaceId: string, input: CreateAnnotationIn
     };
     file.annotations.push(annotation);
     await writeAnnotationFile(spaceId, key, file, beforeWrite);
+    // Edits after it carry it from the text it was made on.
+    if ("docPath" in annotation.target) noteCommentMade(spaceId, annotation.target.docPath, annotation.id);
     noteLegacyComment(spaceId, annotation);
     return { annotation, created: true };
   };
@@ -522,6 +526,37 @@ export async function updateAnnotation(spaceId: string, annotationId: string, pa
  * Merge the same metadata into several comments on one Doc or HTML Doc,
  * reading and writing its comments once.
  */
+/**
+ * Moves comments on one Doc to where an edit put their text; see
+ * comment-carry.ts. Returns the comments it moved.
+ */
+export async function retargetDocComments(
+  spaceId: string,
+  docPath: string,
+  targets: ReadonlyMap<string, AnnotationTarget>
+): Promise<Annotation[]> {
+  assertSpaceAccess(spaceId, commentAccess());
+  if (await usesDocumentDataV2()) {
+    return retargetDocumentAnnotationsV2({ spaceId, path: docPath, targets });
+  }
+  return withAnnotationStoreLock(spaceId, async () => {
+    const key: AnnotationKey = { root: "docs", key: sanitizeDocPath(docPath) };
+    const file = await readAnnotationFile(spaceId, key);
+    const changed: Annotation[] = [];
+    file.annotations = file.annotations.map((annotation) => {
+      const target = targets.get(annotation.id);
+      if (!target) return annotation;
+      const next: Annotation = { ...annotation, target };
+      changed.push(next);
+      return next;
+    });
+    if (changed.length === 0) return [];
+    await writeAnnotationFile(spaceId, key, file);
+    for (const annotation of changed) noteLegacyComment(spaceId, annotation);
+    return changed;
+  });
+}
+
 export async function setDocumentCommentsMetadata(
   spaceId: string,
   target: AnnotationTarget,
@@ -631,9 +666,47 @@ async function noteAnnotationActivity(spaceId: string, annotation: Annotation, a
   if (path) await noteDocumentActivity(spaceId, [path], { access })
 }
 
+/**
+ * A passage named by its words alone, as an agent names one, gets the text
+ * either side of where those words are now: once the Doc changes, the same
+ * words elsewhere are then never taken for it. A block's passage is looked
+ * for in its block.
+ */
+async function withPassageContext(spaceId: string, target: AnnotationTarget): Promise<AnnotationTarget> {
+  if (target.type !== "doc" && target.type !== "block" && target.type !== "text") return target;
+  if (!target.quote || target.prefix || target.suffix) return target;
+  // The comment shows its context to whoever wrote it: only to one who may
+  // read the Doc, as for readAnnotationContext.
+  const identity = currentRequestIdentity();
+  if (identity && !hasScope(identity.scopes, "docs:read") && !hasScope(identity.scopes, "documents:read")) return target;
+  const doc = await readDoc(spaceId, target.docPath);
+  if (doc.error || doc.data === null) return target;
+  let text: string;
+  let within: { start: number; end: number } | undefined;
+  if (typeof doc.data === "string") {
+    text = markdownReadingText(doc.data).text;
+  } else {
+    const blocks = flattenBlocks(Array.isArray(doc.data) ? doc.data : []);
+    text = blocks.map((entry) => entry.text).join("\n");
+    const index = "blockId" in target ? blocks.findIndex((entry) => entry.block.id === target.blockId) : -1;
+    if (index >= 0) {
+      const start = blocks.slice(0, index).reduce((length, entry) => length + entry.text.length + 1, 0);
+      within = { start, end: start + blocks[index]!.text.length };
+    }
+  }
+  const found = findPassage(text, { quote: target.quote }, within);
+  if (!found) return target;
+  const { prefix, suffix } = passageSelector(text, found.start, found.end);
+  return { ...target, prefix, suffix };
+}
+
 export async function createAnnotation(spaceId: string, input: CreateAnnotationInput, beforeWrite?: AnnotationWriteGuard): Promise<{ annotation: Annotation; created: boolean }> {
   assertSpaceAccess(spaceId, commentAccess());
-  const result = await createAnnotationRecord(spaceId, input, beforeWrite)
+  const result = await createAnnotationRecord(
+    spaceId,
+    { ...input, target: await withPassageContext(spaceId, input.target) },
+    beforeWrite
+  )
   if (result.created && (input.author ?? DEFAULT_AUTHOR).type !== "system") {
     await noteAnnotationActivity(spaceId, result.annotation, commentAccess())
     const path = annotatedDocumentPath(result.annotation)
@@ -740,6 +813,7 @@ export async function resolveAnnotation(spaceId: string, annotationId: string, r
 
 function textFromInline(content: unknown): string {
   if (typeof content === "string") return content;
+  if (content && typeof content === "object" && !Array.isArray(content)) return textFromTable(content);
   if (!Array.isArray(content)) return "";
   return content.map((item) => {
     if (!item || typeof item !== "object") return "";
@@ -749,7 +823,25 @@ function textFromInline(content: unknown): string {
   }).join("");
 }
 
-function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unknown>; text: string }> = []): Array<{ block: Record<string, unknown>; text: string }> {
+/**
+ * A table's text: each cell with words on a line of its own, as a reader
+ * on the page sees them, so passages beside a table are found by the same
+ * text there and here. Keep in step with the editor's blockToPlainText.
+ */
+function textFromTable(content: object): string {
+  const rows = (content as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) return "";
+  return rows
+    .flatMap((row) => {
+      const cells = (row as { cells?: unknown } | null)?.cells;
+      return Array.isArray(cells) ? cells : [];
+    })
+    .map((cell) => textFromInline(Array.isArray(cell) ? cell : (cell as { content?: unknown } | null)?.content))
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unknown>; text: string }> = []): Array<{ block: Record<string, unknown>; text: string }> {
   for (const block of blocks) {
     if (!block || typeof block !== "object") continue;
     const record = block as Record<string, unknown>;
@@ -757,23 +849,6 @@ function flattenBlocks(blocks: unknown[], out: Array<{ block: Record<string, unk
     if (Array.isArray(record.children)) flattenBlocks(record.children, out);
   }
   return out;
-}
-
-// Block-level re-anchoring: when a stored blockId no longer resolves (e.g. a doc
-// was rewritten as markdown and BlockNote minted fresh block ids), locate the
-// block by its quoted text instead. Keep this normalization + first-match rule
-// identical to the client's resolver in apps/web editor.tsx so both agree.
-function normalizeQuote(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-function findBlockIndexByQuote(
-  flattened: Array<{ block: Record<string, unknown>; text: string }>,
-  quote: string | undefined
-): number {
-  const needle = quote ? normalizeQuote(quote) : "";
-  if (!needle) return -1;
-  return flattened.findIndex((entry) => normalizeQuote(entry.text).includes(needle));
 }
 
 function blockContext(
@@ -819,6 +894,8 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
     return { targetExists: true, selectorMatch: "exact", excerpt };
   }
   if (!("docPath" in target)) return { targetExists: true, selectorMatch: "exact" };
+  // An edit removed its words: the same words elsewhere aren't it.
+  if (annotationTextRemoved(target)) return { targetExists: false, selectorMatch: "stale", docPath: target.docPath };
   const doc = await readDoc(spaceId, target.docPath);
   if (doc.error || doc.data === null) return { targetExists: false, selectorMatch: "missing", docPath: target.docPath };
   const quote = "quote" in target ? target.quote : undefined;
@@ -857,13 +934,15 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
   if (idx >= 0) {
     return blockContext(flattened, idx, target.docPath, "exact");
   }
-  // blockId drifted — fall back to locating the block by its stored quote.
+  // The block is gone, as when a Doc is rewritten as Markdown and its
+  // blocks get new ids: the block that holds its passage now, found as the
+  // editor finds it.
   if (quote) {
-    const fuzzyIdx = findBlockIndexByQuote(flattened, quote);
-    if (fuzzyIdx >= 0) {
-      return blockContext(flattened, fuzzyIdx, target.docPath, "fuzzy");
-    }
-    // The quote no longer appears anywhere — the anchored text is gone.
+    const passage = findPassageBlock(
+      flattened.map((entry) => entry.text),
+      { quote, prefix: target.prefix, suffix: target.suffix }
+    );
+    if (passage) return blockContext(flattened, passage.index, target.docPath, "fuzzy");
     return { targetExists: false, selectorMatch: "stale", docPath: target.docPath };
   }
   return { targetExists: false, selectorMatch: "missing", docPath: target.docPath };
@@ -872,18 +951,38 @@ export async function getAnnotationContext(spaceId: string, annotationOrTarget: 
 /**
  * A comment as a reader may see it. What describes an element of an HTML
  * Doc's page is taken from the page: its opening tag, its attributes and its
- * place. It goes only to a reader who may read HTML Docs. The quoted text
- * stays with the comment, as a passage's does.
+ * place. It goes only to a reader who may read HTML Docs. Likewise the text
+ * around a passage, and the words edits carried it to, are the Doc's own
+ * text: a reader who may not read Docs sees only the words it was made on.
  */
 export function annotationForReader<T extends { target: AnnotationTarget }>(
   annotation: T,
   scopes: readonly string[]
 ): T {
-  const target = annotation.target;
-  if (target.type !== "widget" || !target.element || hasScope([...scopes], "widgets:read")) return annotation;
+  const target = passageTargetForReader(annotation.target, readsDocs(scopes));
+  if (target.type !== "widget" || !target.element || hasScope([...scopes], "widgets:read")) {
+    return target === annotation.target ? annotation : { ...annotation, target };
+  }
   const shown = { ...target };
   delete shown.element;
   return { ...annotation, target: shown };
+}
+
+export function readsDocs(scopes: readonly string[]): boolean {
+  return hasScope([...scopes], "docs:read") || hasScope([...scopes], "documents:read");
+}
+
+/** A passage's target for a reader who may not read Docs: see annotationForReader. */
+export function passageTargetForReader<T extends object>(target: T, docs: boolean): T {
+  if (docs || !("docPath" in target)) return target;
+  const shown = { ...target } as Record<string, unknown>;
+  if (!("prefix" in shown) && !("suffix" in shown) && !("original" in shown)) return target;
+  const original = shown["original"] as { quote?: unknown } | undefined;
+  if (typeof original?.quote === "string") shown["quote"] = original.quote;
+  delete shown["prefix"];
+  delete shown["suffix"];
+  delete shown["original"];
+  return shown as T;
 }
 
 /**

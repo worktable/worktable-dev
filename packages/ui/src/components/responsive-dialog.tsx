@@ -116,11 +116,13 @@ function ResponsiveDialog({
 function ResponsiveDialogContent({
   className,
   children,
+  mobileBodyClassName,
   showCloseButton,
   onEscapeKeyDown,
   ...props
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
+  mobileBodyClassName?: string
   onEscapeKeyDown?: (event: KeyboardEvent) => void
 }) {
   const { isMobile, keyboardFriendly } = useResponsiveDialog()
@@ -138,7 +140,7 @@ function ResponsiveDialogContent({
           keyboardFriendly ? { ...aboveKeyboard(), ...props.style } : props.style
         }
       >
-        <div className="flex min-h-0 flex-1 flex-col px-5 pt-7 pb-0">
+        <div className={cn("flex min-h-0 flex-1 flex-col px-5 pt-7 pb-0", mobileBodyClassName)}>
           {children}
         </div>
       </DrawerContent>

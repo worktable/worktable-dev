@@ -34,7 +34,7 @@ import {
   freezeSavedHtmlPreviewSnapshotLocked,
   type HtmlPreviewSnapshot,
 } from "../html-preview.ts"
-import type { DocumentPreviewOptions } from "@worktable/types"
+import type { Annotation, DocumentPreviewOptions } from "@worktable/types"
 import { dispatchDrawingOperation } from "./drawings.ts"
 import { DRAWING_GUIDE } from "./drawing-guide.ts"
 // ============================================================
@@ -732,22 +732,10 @@ function repairEditTexts(edits: TextEdit[]): {
   return { edits: repaired, repairs }
 }
 
-/**
- * Open annotations whose anchored text an edit changed or removed. `affected`
- * returns null for an untouched annotation, else whether its quote survives.
- */
-async function annotationsAffectedByEdit(
-  spaceId: string,
-  docPath: string,
-  affected: (target: {
-    blockId?: string
-    quote?: string
-    prefix?: string
-    suffix?: string
-  }) => boolean | null
-): Promise<Array<{ annotationId: string; quoteStillPresent: boolean }>> {
+/** A Doc's open annotations, read before an edit carries them to new text. */
+async function openAnnotationsOf(spaceId: string, docPath: string): Promise<Annotation[]> {
   try {
-    const annotations = []
+    const annotations: Annotation[] = []
     for (let offset: number | undefined = 0; offset !== undefined; ) {
       const page = await listAnnotations(spaceId, {
         target: { docPath },
@@ -757,22 +745,39 @@ async function annotationsAffectedByEdit(
       annotations.push(...page.annotations)
       offset = page.nextOffset
     }
-    return annotations.flatMap((annotation) => {
-      const target = annotation.target as {
-        blockId?: string
-        quote?: string
-        prefix?: string
-        suffix?: string
-      }
-      const quoteStillPresent = affected(target)
-      return quoteStillPresent === null
-        ? []
-        : [{ annotationId: annotation.id, quoteStillPresent }]
-    })
+    return annotations
   } catch {
     // Reporting must never fail a successful edit.
     return []
   }
+}
+
+/**
+ * Open annotations whose anchored text an edit changed or removed, judged
+ * by what they named before the edit. `affected` returns null for an
+ * untouched annotation, else whether its quote survives.
+ */
+function annotationsAffectedByEdit(
+  annotations: readonly Annotation[],
+  affected: (target: {
+    blockId?: string
+    quote?: string
+    prefix?: string
+    suffix?: string
+  }) => boolean | null
+): Array<{ annotationId: string; quoteStillPresent: boolean }> {
+  return annotations.flatMap((annotation) => {
+    const target = annotation.target as {
+      blockId?: string
+      quote?: string
+      prefix?: string
+      suffix?: string
+    }
+    const quoteStillPresent = affected(target)
+    return quoteStillPresent === null
+      ? []
+      : [{ annotationId: annotation.id, quoteStillPresent }]
+  })
 }
 
 /** Blocks with a fresh id wherever one is missing. */
@@ -3771,6 +3776,8 @@ async function _dispatchOperationInner(
         false
       )
       const stored = current.base
+      // Comments as they were: the write carries them on to the new text.
+      const annotationsBefore = await openAnnotationsOf(spaceId, docPath)
       const writeOptions = {
         updatedBy: actorId,
         source: "mcp",
@@ -3817,9 +3824,8 @@ async function _dispatchOperationInner(
           storedAs: written.storedAs,
           snippet: editSnippet(edit.text, edit.editedRanges),
           formattingDropped: [],
-          annotationsAffected: await annotationsAffectedByEdit(
-            spaceId,
-            docPath,
+          annotationsAffected: annotationsAffectedByEdit(
+            annotationsBefore,
             ({ quote, prefix, suffix }) =>
               quote && passageEdited({ quote, prefix, suffix })
                 ? locateMarkdownPassage(
@@ -3896,9 +3902,8 @@ async function _dispatchOperationInner(
         changed: splice.changed,
         snippet: regionSnippet(finalProjection, splice.regions),
         formattingDropped: splice.formattingDropped,
-        annotationsAffected: await annotationsAffectedByEdit(
-          spaceId,
-          docPath,
+        annotationsAffected: annotationsAffectedByEdit(
+          annotationsBefore,
           ({ blockId, quote }) => {
             if (blockId && changedIds.has(blockId)) {
               const block = finalById.get(blockId)

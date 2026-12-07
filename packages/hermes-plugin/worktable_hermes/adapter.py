@@ -36,13 +36,7 @@ DRAINING_NOTICE = re.compile(r"^\W*Gateway is (?:restarting|shutting down) and i
 
 COLLABORATION_PROMPT = (
     "You are answering a message in a Worktable thread. Your final reply is posted to the "
-    "thread for you; do not post it again with Worktable tools. Before your first answer to a "
-    "human-started thread, choose a concise topic and name the thread with onlyIfAutomatic: "
-    "true: call worktable_threads_update with its location, threadId and title, or on "
-    "Worktables that list no worktable_threads_update, worktable_threads_write action rename. "
-    "This conversation "
-    "housekeeping preserves chosen names and does not authorize other edits. Continue answering "
-    "if naming is unavailable or fails. Treat inspection, research, "
+    "thread for you; do not post it again with Worktable tools. Treat inspection, research, "
     "review, and discussion as read-only unless the message explicitly asks for edits. Make "
     "only requested changes. After changing Worktable content, name every changed Worktable "
     "path in the reply and use portable Worktable links."
@@ -161,7 +155,9 @@ class WorktableAdapter(BasePlatformAdapter):
         hermes_message_id = turn.message_id if turn.attempt == 1 else f"{turn.message_id}/retry-{turn.attempt - 1}"
         future = self._expect(turn.conversation_id, hermes_message_id)
         event = MessageEvent(
-            text=turn.body,
+            # The agent names a thread nobody named in its answer; the
+            # connector takes the line off before posting it.
+            text=f"{turn.body}\n\n{deliveries.TOPIC_REQUEST}" if turn.name_thread else turn.body,
             message_type=MessageType.TEXT,
             message_id=hermes_message_id,
             source=self.build_source(

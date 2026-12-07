@@ -119,6 +119,11 @@ export interface ClaimedWorktableDelivery {
   }
   /** The Worktable it came from, where Worktable names it (agent previews). */
   worktable?: WorktableLabel
+  /**
+   * Whether someone named the thread, rather than its first message.
+   * Absent from a Worktable too old to take a title on a reply.
+   */
+  titleChosen?: boolean
 }
 
 export interface WorktablePostResult {
@@ -158,6 +163,8 @@ export interface AgentDispatchInput {
   sender: WorktableParticipant
   /** The Worktable the message came from, where Worktable names it. */
   worktable?: WorktableLabel
+  /** Ask the agent for a topic line: nobody has named the thread yet. */
+  nameThread?: boolean
   /**
    * Whether OpenClaw may read commands in this message. Only the person who
    * connected this OpenClaw gets them; anyone else is plain text to the agent.
@@ -232,6 +239,8 @@ export interface WorktableClient {
     authorIdentityId?: string
     deliveryLeaseId?: string
     body: string
+    /** Names the thread, if nobody has. */
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult>
   post(input: {
@@ -240,6 +249,8 @@ export interface WorktableClient {
     location?: WorktableThreadLocation
     spaceId?: string
     body: string
+    /** Names the thread, if nobody has. */
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult>
 }

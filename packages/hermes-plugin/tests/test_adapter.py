@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -16,6 +17,7 @@ from worktable_hermes import adapter as adapter_module  # noqa: E402
 from worktable_hermes import pairing  # noqa: E402
 from worktable_hermes.adapter import WorktableAdapter  # noqa: E402
 from worktable_hermes.connector import Connector, Turn, TurnError  # noqa: E402
+from worktable_hermes.delivery import TOPIC_REQUEST  # noqa: E402
 from worktable_hermes.store import DeliveryStore, MemoryState  # noqa: E402
 
 
@@ -145,10 +147,12 @@ async def test_a_teammate_reaches_hermes_only_once_the_owner_trusts_the_worktabl
 
 async def test_a_turn_ends_with_hermes_final_reply_and_ignores_notices(subject):
     adapter, events = subject
-    running = asyncio.create_task(adapter.dispatch(turn(attempt=2)))
+    running = asyncio.create_task(adapter.dispatch(replace(turn(attempt=2), name_thread=True)))
     await asyncio.sleep(0)
 
     event = events[0]
+    # Asked for a topic line after the message, which Hermes reads as plain text.
+    assert event.text == f"Summarize the launch plan\n\n{TOPIC_REQUEST}"
     assert event.message_id == "msg_1/retry-1"
     assert event.source.chat_id == "atlas/thr_1"
     assert event.source.user_name == "Maya"

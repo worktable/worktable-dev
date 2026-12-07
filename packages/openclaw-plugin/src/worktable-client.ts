@@ -546,6 +546,7 @@ export class McpWorktableClient implements WorktableClient {
     authorIdentityId?: string
     deliveryLeaseId?: string
     body: string
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult> {
     return (await this.#call("worktable_threads_write", {
@@ -564,6 +565,7 @@ export class McpWorktableClient implements WorktableClient {
     location?: import("./types.js").WorktableThreadLocation
     spaceId?: string
     body: string
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult> {
     return (await this.#call("worktable_threads_write", {

@@ -6,6 +6,7 @@ import pytest
 from worktable_hermes.access import Access
 from worktable_hermes.client import WorktableError
 from worktable_hermes.connector import Connector, Turn, TurnError
+from worktable_hermes.delivery import split_topic
 from worktable_hermes.store import DeliveryStore, MemoryState
 
 
@@ -292,6 +293,36 @@ async def test_rewrites_links_to_this_worktables_docs_as_portable_paths():
     )
 
 
+async def test_names_a_thread_nobody_named_from_the_answers_topic_line_and_asks_only_then():
+    tools = FakeTools()
+    answer = "**Topic:** Launch plan summary\n\nHere is the summary."
+    dispatcher = FakeDispatcher([answer] * 3)
+    subject = connector(tools, dispatcher)
+
+    await subject.handle({**claimed(), "titleChosen": False})
+    await subject.handle({**claimed("msg_2"), "titleChosen": True})
+    # An older Worktable says nothing, and takes no title on a reply.
+    await subject.handle(claimed("msg_3"))
+
+    assert [turn.name_thread for turn in dispatcher.turns] == [True, False, False]
+    assert tools.replies[0]["title"] == "Launch plan summary"
+    assert tools.replies[0]["body"] == "Here is the summary."
+    for reply in tools.replies[1:]:
+        assert "title" not in reply and reply["body"] == answer
+
+
+def test_a_topic_fits_worktables_limit_as_it_counts_it():
+    # Worktable counts UTF-16 units: an emoji is two, and stays whole.
+    topic, body = split_topic("Topic: 🚀" + "a" * 170 + "\nBody")
+    assert len(topic.encode("utf-16-le")) // 2 <= 160 and topic.startswith("🚀")
+    assert body == "Body"
+    assert split_topic("Topic: " + "a" * 159 + "🚀\nBody")[0] == "a" * 159 + "…"
+    assert split_topic("Topic: Setup\n\n    npm ci\n    npm test")[1] == "    npm ci\n    npm test"
+    # An answer that is only a topic line, or starts any other way, stays whole.
+    for answer in ["Topic: Release checklist", "It is ready.\nTopic: Release checklist"]:
+        assert split_topic(answer) == (None, answer)
+
+
 async def test_a_failed_turn_runs_again_with_a_new_hermes_message():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())
@@ -350,6 +381,15 @@ async def test_a_redelivered_message_takes_the_resumed_reply_while_waiting():
 
     assert dispatcher.turns == []
     assert tools.replies[0]["body"] == "Answer after restart."
+
+    # A turn asked for a topic is read that way when it resumes, though the
+    # thread was named while Hermes restarted.
+    store.begin("atlas/thr_1", "atlas/thr_1/msg_2", {"nameThread": True})
+    dispatcher.resumed = "Topic: Launch plan\n\nAnswer after restart."
+    await connector(tools, dispatcher, store).handle({**claimed("msg_2"), "titleChosen": True})
+
+    assert tools.replies[1]["title"] == "Launch plan"
+    assert tools.replies[1]["body"] == "Answer after restart."
 
 
 async def test_runs_the_message_again_when_hermes_does_not_resume_it():

@@ -705,6 +705,46 @@ describe("thread service", () => {
     ).toHaveLength(2)
   })
 
+  it("names a thread from the first reply that brings a title, and keeps that name", async () => {
+    const first = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Can you look at the failing login page",
+      idempotencyKey: "reply-topic",
+    })
+    const claimed = await claimNextThreadDelivery(atlas, 0, 2)
+    expect(claimed).toMatchObject({ messageId: first.messageId, titleChosen: false })
+    const reply = {
+      location: first.location,
+      threadId: first.threadId,
+      inReplyTo: first.messageId,
+      responseTo: first.messageId,
+      deliveryLeaseId: claimed!.leaseId,
+      body: "The session cookie expires too early.",
+      title: "Login page failures",
+      idempotencyKey: "reply-topic-answer",
+    }
+    await postThreadMessage(atlas, reply)
+    // A retried reply is the same message, whatever title it brings.
+    await postThreadMessage(atlas, { ...reply, title: "Another topic" })
+    await postThreadMessage(owner, {
+      location: first.location,
+      threadId: first.threadId,
+      body: "Thanks, what next?",
+      idempotencyKey: "reply-topic-follow-up",
+    })
+    expect(await claimNextThreadDelivery(atlas, 0, 2)).toMatchObject({ titleChosen: true })
+    await postThreadMessage(atlas, {
+      location: first.location,
+      threadId: first.threadId,
+      body: "Lengthen the session.",
+      title: "A later topic",
+      idempotencyKey: "reply-topic-second",
+    })
+    const read = await readThreadMessages(owner, first.threadId, { location: first.location })
+    expect(read.thread.title).toBe("Login page failures")
+    expect(read.messages).toHaveLength(4)
+  })
+
   it("recognizes legacy fallback titles while preserving legacy chosen titles", async () => {
     for (const chosen of [false, true]) {
       const first = await postThreadMessage(finn, {

@@ -32,6 +32,8 @@ class Turn:
     sender: dict
     group: bool
     attempt: int = 1
+    # Ask the agent for a topic line: nobody has named the thread yet.
+    name_thread: bool = False
 
 
 class TurnError(Exception):
@@ -263,8 +265,10 @@ class Connector:
                 body=(claimed.get("message") or {}).get("body") or "",
                 sender=deliveries.sender(claimed),
                 group=len((claimed.get("thread") or {}).get("members") or []) > 2,
+                name_thread=deliveries.names_thread(claimed),
             )
         body: Optional[str] = None
+        shape = self._reply_shape(claimed)
         pending = self._store.pending(conversation)
         if pending and pending.get("event") == event:
             # This message was running when the gateway stopped.
@@ -272,12 +276,19 @@ class Connector:
             retained = self._store.retained(event)
             if retained:
                 return retained
+            if body is not None:
+                # Read as the turn that wrote it was asked: the thread may
+                # have been named since.
+                asked = bool((pending.get("delivery") or {}).get("nameThread"))
+                shape = {key: value for key, value in shape.items() if key != "nameThread"}
+                if asked:
+                    shape["nameThread"] = True
         if body is None:
-            attempt = self._store.begin(conversation, event, self._reply_shape(claimed))
+            attempt = self._store.begin(conversation, event, shape)
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         if not body.strip():
             raise TurnError("EMPTY_REPLY", "Hermes returned an empty reply", retryable=False)
-        reply = self._reply(self._reply_shape(claimed), body)
+        reply = self._reply(shape, body)
         self._store.retain(event, reply)
         return reply
 
@@ -290,12 +301,15 @@ class Connector:
                 "messageId": claimed["messageId"],
                 "location": {"kind": "space", "spaceId": claimed["page"]["spaceId"]},
             }
-        return {
+        shape = {
             "messageId": claimed["messageId"],
             "threadId": claimed["threadId"],
             "identityId": claimed["identityId"],
             "location": deliveries.location(claimed),
         }
+        if deliveries.names_thread(claimed):
+            shape["nameThread"] = True
+        return shape
 
     def _reply(self, shape: dict, body: str) -> dict:
         where = shape["location"]
@@ -305,10 +319,12 @@ class Connector:
         if shape.get("comments"):
             # Posted on the page's waiting comments under the lease it comes back with.
             return {"comments": True, "body": portable}
+        topic, portable = deliveries.split_topic(portable) if shape.get("nameThread") else (None, portable)
         return deliveries.reply_for(
             shape,
             portable,
             f"hermes:{shape['messageId']}:{shape['identityId']}:reply",
+            topic,
         )
 
     def retain_resumed_reply(self, conversation: str, body: str) -> bool:

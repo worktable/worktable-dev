@@ -1426,12 +1426,25 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       ),
     }),
   }),
+  // Naming: a reply names its thread with title, so naming a thread someone
+  // else started takes no call of its own.
+  worktable_threads_post: (tool) => ({
+    ...tool,
+    description:
+      "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays.",
+    inputSchema: z.strictObject({
+      ...tool.inputSchema.shape,
+      title: (tool.inputSchema.shape.title as z.ZodType).describe(
+        "A short, specific topic. It names a new thread, or a thread you reply in that nobody has named yet."
+      ),
+    }),
+  }),
   // Reactions: an agent acknowledges a message or a comment without
   // replying, which wakes nobody, and reads the reactions on each message.
   worktable_threads_update: (tool) => ({
     ...tool,
     description:
-      "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Before your first answer to a human-started conversation, set a short title with onlyIfAutomatic: true, which keeps a title a person or another agent already chose. Rename unconditionally only when asked to change a title. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
+      "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
     inputSchema: z.strictObject({
       ...tool.inputSchema.shape,
       messageId: z.string().optional().describe("With emoji: the message to react to."),

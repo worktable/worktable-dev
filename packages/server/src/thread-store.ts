@@ -81,6 +81,11 @@ export class ThreadError extends Error {
 export interface AppendThreadMessageInput {
   /** Only new threads accept an explicit creation title. */
   title?: string
+  /**
+   * A reply's topic for its thread. It names the thread only while the thread
+   * still carries its first message's words; a chosen name stays.
+   */
+  nameIfUnnamed?: string
   author: ParticipantRef
   authorIdentityId?: string
   recipient?: ParticipantRef
@@ -212,6 +217,23 @@ function hasAutomaticTitle(thread: Thread): boolean {
     thread[TITLE_STATE_KEY] === undefined ||
     titleState(thread)?.source === "message"
   )
+}
+
+/** Whether a person or agent named the thread, rather than its first message. */
+export function threadTitleChosen(thread: Thread): boolean {
+  return !hasAutomaticTitle(thread)
+}
+
+/** The thread under a name someone chose. */
+function withChosenTitle(thread: Thread, title: string): Thread {
+  const state = titleState(thread)
+  return {
+    ...thread,
+    title,
+    ...(thread[TITLE_STATE_KEY] === undefined || state
+      ? { [TITLE_STATE_KEY]: { ...state, version: 1, source: "named" } }
+      : {}),
+  }
 }
 
 async function writeThreadFile(thread: Thread): Promise<void> {
@@ -1371,8 +1393,12 @@ export async function appendThreadMessage(
       }
       return withRequestWithdrawn(candidate, request.identityId, now)
     })
+    const named =
+      input.nameIfUnnamed !== undefined && hasAutomaticTitle(thread)
+        ? withChosenTitle(thread, ThreadTitleSchema.parse(input.nameIfUnnamed))
+        : thread
     const next: Thread = {
-      ...thread,
+      ...named,
       revision: stored.revision + 1,
       messages: [...messages, message],
       updatedAt: now,
@@ -1457,13 +1483,8 @@ export async function renameThread(
         "The thread name changed. Close and reopen Rename to use the latest name."
       )
     }
-    const state = titleState(thread)
     return {
-      ...thread,
-      title,
-      ...(thread[TITLE_STATE_KEY] === undefined || state
-        ? { [TITLE_STATE_KEY]: { ...state, version: 1, source: "named" } }
-        : {}),
+      ...withChosenTitle(thread, title),
       revision: thread.revision + 1,
       updatedAt: now,
     }

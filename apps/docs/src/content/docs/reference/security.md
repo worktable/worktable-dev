@@ -72,7 +72,9 @@ A non-loopback bind, reachable mode, or public workspace URL requires protection
   member accounts when Teams is enabled.
 - MCP uses bearer authentication. Pairing issues separate scoped credentials
   for remote agents; codes are single-use and expire after 15 minutes.
-- `/health` remains available without authentication.
+- `/health` remains available without authentication. It reports the version
+  and whether the Worktable is being served (`ready`, with a `readiness` code
+  when it is not), and never a folder path or any content.
 
 The server refuses to start in this posture without an owner password or
 initialized Teams authentication.

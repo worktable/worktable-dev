@@ -261,10 +261,14 @@ import {
   stopWorkspaceRequestAdmissionAndDrain,
 } from "./workspace-request-lifecycle.ts";
 import {
+  beginWorkspaceStartup,
+  markWorkspaceClosed,
+  markWorkspaceOpened,
   runWorkspaceStartupRecovery,
   clearWorkspaceRecoveryRequirement,
   onWorkspaceRecoveryRequired,
   requireWorkspaceRecovery,
+  trackWorkspaceStartupWork,
   workspaceRecoveryRequired,
 } from "./workspace-safety.ts"
 import { startWorkspaceTransferMaintenance } from "./workspace-transfer-jobs.ts";
@@ -1309,6 +1313,7 @@ export function startServer(
   }
 
   let workspaceRejected = false;
+  beginWorkspaceStartup();
   let recoveredWorkspaceReset: Promise<void> | null = null;
   let recoveredDocuments: ReturnType<
     typeof recoverInterruptedDocumentLifecycles
@@ -1356,7 +1361,9 @@ export function startServer(
       }).filter((job) => job.resetRequired)
       if (recovered.length > 0) {
         retireWorkspaceDerivedFiles();
-        recoveredWorkspaceReset = notifyWorkspaceChangeAndWaitOrThrow({
+        // Requests wait for this reset, so the Worktable is not ready until
+        // it settles.
+        recoveredWorkspaceReset = trackWorkspaceStartupWork(notifyWorkspaceChangeAndWaitOrThrow({
           type: "workspaceReset",
         })
           .then(async () => {
@@ -1375,11 +1382,12 @@ export function startServer(
           })
           .catch((error) => {
             workspaceRejected = true
+            markWorkspaceClosed("recovery-failed")
             console.error(
               "[workspace] recovered state could not be initialized",
               logError(error)
             )
-          })
+          }))
         console.warn(
           `[Worktable] recovered ${recovered.length} interrupted workspace replacement${recovered.length === 1 ? "" : "s"}`
         );
@@ -1419,8 +1427,12 @@ export function startServer(
       return startStorageUpgradeServer(port, hostname, options, recoveredWorkspaceReset);
     }
     setWorkspaceStorageUpgradeState("ready");
+    markWorkspaceOpened();
   } catch (err) {
     workspaceRejected = true;
+    markWorkspaceClosed(
+      err instanceof WorkspaceAdoptionError ? "not-adopted" : "setup-failed"
+    );
     if (err instanceof WorkspaceAdoptionError) {
       console.error(`[Worktable] refusing to start workspace: ${err.message}`);
     } else {

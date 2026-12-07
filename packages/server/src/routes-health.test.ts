@@ -17,6 +17,8 @@ describe("health route", () => {
     // The CLI's healthCheck requires this marker to avoid treating a foreign
     // process answering /health with {"ok":true} as a running Worktable.
     expect(body.service).toBe("worktable")
+    // No server has opened a workspace in this process, so none is ready.
+    expect(body).toMatchObject({ ready: false, readiness: "starting" })
     expect(body.desktopConnection).toEqual({
       protocolVersion: DESKTOP_CONNECTION_PROTOCOL_VERSION,
       provider: "selfHosted",

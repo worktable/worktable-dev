@@ -1680,10 +1680,16 @@ export async function undoRecordChange(
           if (value.beforeTooLarge || value.afterTooLarge) {
             return { data: null, error: `${name(key)} was too large to keep, so this change can't be undone.` };
           }
+          // Changed again since, even back to the same value, or on disk.
+          const touchedSince = (since: RecordChange) => Boolean(since[touches]?.[key]);
           const holds = Object.hasOwn(target, key);
           const left = Object.hasOwn(value, "after");
-          if (holds !== left || (holds && !isDeepStrictEqual(target[key], value.after))) {
-            return { data: null, error: await changedSince(later, (since) => Boolean(since[touches]?.[key]), name(key)) };
+          if (
+            later.some((since) => touchedSince(since) || since.detailTooLarge) ||
+            holds !== left ||
+            (holds && !isDeepStrictEqual(target[key], value.after))
+          ) {
+            return { data: null, error: await changedSince(later, touchedSince, name(key)) };
           }
           if (Object.hasOwn(value, "before")) target[key] = value.before;
           else delete target[key];

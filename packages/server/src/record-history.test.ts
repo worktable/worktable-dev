@@ -268,6 +268,15 @@ describe("record history", () => {
     const { json } = await request<{ record: { data: Record<string, unknown> } }>("GET", `${queue}/reply-1`)
     expect(json.record.data).toMatchObject({ status: "posted", final_text: "Polished" })
 
+    // Changed and changed back is still changed since: the undo would write
+    // over a newer decision.
+    // Status is "posted" now; set back to "approved", it holds what the
+    // change left, yet the undo is still refused.
+    await runAsActivityActor(agent, () =>
+      updateRecord("outreach", "queue", "reply-1", { data: { status: "approved" }, updatedBy: agent.id })
+    )
+    expect((await undo(redo.id)).status).toBe(409)
+
     // An archive undoes to a restore, and an added record is not undone yet.
     await request("POST", `${queue}/reply-1/archive`, { reason: "Duplicate" })
     const archive = (await history("reply-1"))[0]!

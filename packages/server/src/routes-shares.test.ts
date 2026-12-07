@@ -29,7 +29,8 @@ import { publicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
 import { closeShareLinkStores } from "./share-links-store.ts"
-import { shareLinkWords } from "./routes/share-links.ts"
+import { shareLinkWords } from "./share-link-address.ts"
+import { expandHtmlQr } from "./html-qr.ts"
 import { setWidgetArchived, updateWidgetMetadata } from "./widget-store.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
@@ -582,6 +583,32 @@ describe("Cloud document share HTTP boundary", () => {
       { "*": { read: true } }
     )
     expect(await documentLinks(computed)).toMatchObject({ toolReadsAny: true })
+  })
+
+  it("draws each share link's own address where its page asks for the share QR code", async () => {
+    const artifact = await writeHtml(
+      "deck",
+      `<h1>Scan to follow along</h1><svg data-qr="share"></svg>`,
+      "Deck"
+    )
+    const codeOf = async (token: string) => {
+      const outer = (await (await publicRequest(token)).json()) as {
+        contentTicket: string
+      }
+      const html = await (
+        await publicRequest(outer.contentTicket, "/public/share/content")
+      ).text()
+      return /<svg data-qr="share"[^>]*>(.*?)<\/svg>/.exec(html)?.[1]
+    }
+    const first = await created(artifact)
+    const second = await created(artifact)
+    const firstCode = await codeOf(first.token)
+    expect(firstCode).toBe(
+      /<svg[^>]*>(.*?)<\/svg>/.exec(
+        expandHtmlQr(`<svg data-qr="${first.url}"></svg>`, null)
+      )?.[1]
+    )
+    expect(await codeOf(second.token)).not.toBe(firstCode)
   })
 
   it("rejects direct tenant requests and keeps HEAD bodies empty", async () => {

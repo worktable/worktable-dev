@@ -5,6 +5,9 @@ import {
 import { createHash } from "node:crypto"
 import { createLinkKey, type LinkKey } from "./link-grant-view.ts"
 import { htmlIconsRevision } from "./html-icons.ts"
+import { HTML_QR_VERSION } from "./html-qr.ts"
+import { getDocumentSharingConfig } from "./linked-sharing.ts"
+import { shareLinkAddress } from "./share-link-address.ts"
 import { injectWidgetRuntime } from "./widget-authoring.ts"
 import {
   htmlImagesStamp,
@@ -81,7 +84,9 @@ export async function readLinkTool(
   const imageMode = htmlSpaceImagesEnabled() ? "images" : "plain"
   // So is whether they draw the icons they name.
   const iconMode = htmlIconsRevision() ?? "plain"
-  const key = `${workspaceCacheKey()}\0${view.link.id}\0${view.link.spaceId}\0${view.link.documentId}\0${view.path}\0${view.link.grantRevision}\0${generation}\0${schemaGeneration}\0${imageMode}\0${iconMode}`
+  // And the link's own address, which a page's share QR code draws.
+  const address = `${getDocumentSharingConfig()?.shareName ?? ""}\0${view.link.pageNameInLink ? view.title : ""}\0${HTML_QR_VERSION}`
+  const key = `${workspaceCacheKey()}\0${view.link.id}\0${view.link.spaceId}\0${view.link.documentId}\0${view.path}\0${view.link.grantRevision}\0${generation}\0${schemaGeneration}\0${imageMode}\0${iconMode}\0${address}`
   const cached = tools.get(key)
   if (cached && (await imagesUnchanged(view, cached))) return cached.value
   // Another request may have replaced the stale entry while this one checked.
@@ -130,7 +135,10 @@ export async function readLinkTool(
       const sourceSha256 = createHash("sha256")
         .update(data.sourceBytes)
         .digest("hex")
-      const page = injectWidgetRuntime(data.html, "", "", { mode: "share" })
+      const page = injectWidgetRuntime(data.html, "", "", {
+        mode: "share",
+        share: shareLinkAddress(view.link, view.title),
+      })
       // Only a page whose writer could read the Space's files shows them.
       const shows = data.widget.spaceImages === true
       const images = shows

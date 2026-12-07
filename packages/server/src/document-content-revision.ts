@@ -47,6 +47,7 @@ import {
   usesHtmlDocumentStorageV2,
 } from "./html-document-storage-v2.ts"
 import { htmlIconsRevision } from "./html-icons.ts"
+import { HTML_QR_VERSION } from "./html-qr.ts"
 import { previewFontVersion } from "./preview-fonts.ts"
 import { showableSpaceFiles } from "./space-images.ts"
 import { servedBuildId } from "./static-assets.ts"
@@ -109,6 +110,7 @@ export function htmlContentRevision(input: {
     input.sourceSha256,
     ...(input.images === undefined ? [] : [`images\0${input.images}`]),
     ...(icons === undefined ? [] : [`icons\0${icons}`]),
+    HTML_QR_VERSION,
   ])
 }
 

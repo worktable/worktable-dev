@@ -12,7 +12,7 @@ export function resolveHeadlessPreviewExecutable(
   driverRoot: string
 ): string {
   const pkg = JSON.parse(readFileSync(join(driverRoot, "package.json"), "utf8"))
-  if (pkg.version !== "1.61.1")
+  if (pkg.version !== "1.65.2")
     throw new Error("Preview driver version mismatch")
   const descriptors = JSON.parse(
     readFileSync(join(driverRoot, "browsers.json"), "utf8")
@@ -38,7 +38,7 @@ export function resolveHeadlessPreviewExecutable(
   // Exact archive layouts verified against the pinned driver and release staging.
   const executables: Record<string, string> = {
     "linux-x64": "chrome-headless-shell-linux64/chrome-headless-shell",
-    "linux-arm64": "chrome-linux/headless_shell",
+    "linux-arm64": "chrome-headless-shell-linux-arm64/chrome-headless-shell",
     "darwin-x64": "chrome-headless-shell-mac-x64/chrome-headless-shell",
     "darwin-arm64": "chrome-headless-shell-mac-arm64/chrome-headless-shell",
   }

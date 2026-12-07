@@ -78,8 +78,8 @@ if [ "$TOOL" = io-count ]; then
     sudo -n apt-get update -qq && sudo -n apt-get install -y -qq strace
   fi
 else
-  bun x playwright@1.61.1 install --with-deps chromium ||
-    bun x playwright@1.61.1 install chromium
+  bun x playwright@1.65.2 install --with-deps chromium ||
+    bun x playwright@1.65.2 install chromium
   # Workaround: a web build without a fixed id writes a build-id.txt that
   # differs from the id compiled into the client, and the tab reloads itself
   # on every navigation. Remove WORKTABLE_BUILD_ID once the product fix lands.

@@ -230,9 +230,3 @@ Tauri signs the shell and the bundled server with
 `com.apple.security.cs.allow-jit`: under the hardened runtime, the server's
 JavaScriptCore otherwise runs without a JIT and without `SharedArrayBuffer`.
 Bundle verification checks that the server carries it.
-
-The pinned Linux ARM64 headless archive omits standalone notices. Release
-assembly therefore obtains the full Chromium archive at the exact same revision
-and extracts its generated credits from `resources.pak`. Only those credits and
-their source/hash provenance are added to the headless runtime; the full browser
-is retained in the build cache rather than shipped.

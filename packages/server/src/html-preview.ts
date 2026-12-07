@@ -898,7 +898,7 @@ window.addEventListener('message',async event=>{
     observedAt,
     completedAt: new Date().toISOString(),
     capturedAt: new Date().toISOString(),
-    rendererVersion: "worktable-html-1/playwright-1.61.1",
+    rendererVersion: "worktable-html-1/playwright-1.65.2",
     fontVersion: previewFontVersion(),
     ...(input.observeRecordReads ? { observed } : {}),
   }

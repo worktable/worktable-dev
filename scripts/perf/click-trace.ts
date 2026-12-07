@@ -12,7 +12,7 @@
  *
  * Needs a perf fixture (`bun run perf:fixtures --profile 1k`), a production
  * web build (`bun run --cwd apps/web build`), Playwright's Chromium
- * (`bunx playwright@1.61.1 install --with-deps chromium`) and, for the
+ * (`bunx playwright@1.65.2 install --with-deps chromium`) and, for the
  * desktop and phone profiles, Caddy on PATH (or `--caddy <path>`).
  *
  * Boots the server from a checkout (`--checkout`, default this one, with its

@@ -361,7 +361,8 @@ function AgentSettings({
         </DetailSection>
       ) : null}
 
-      {connection?.autoReply ? (
+      {/* Its auto-reply can't start before it may work here. */}
+      {connection?.autoReply && !connection.joinRequestedAt ? (
         <AutoReplySection connection={connection} />
       ) : null}
 

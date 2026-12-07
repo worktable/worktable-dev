@@ -221,6 +221,7 @@ test("on a Team, a member's agent asking to join opens first for an admin, with 
     access: "edit",
     spaceIds: null,
     joinRequestedAt: "2026-12-06T10:00:00Z",
+    autoReply: { kind: "session", state: "off" },
     canManage: false,
     canManageAccess: true,
   }
@@ -272,6 +273,7 @@ test("on a Team, a member's agent asking to join opens first for an admin, with 
   expect(priya).toContain(">Waiting<")
   expect(priya).toContain("Waiting for approval")
   expect(priya).not.toContain('aria-label="Access"')
+  expect(priya).not.toContain('aria-label="Auto-reply"')
   expect(priya).not.toContain(">Approve<")
   expect(priya).toContain(">Remove Agent<")
 })

@@ -173,6 +173,7 @@ export function openTeamDatabase(create = false): Database | null {
         ownership TEXT NOT NULL CHECK (ownership IN ('personal', 'team')),
         member_id TEXT, space_ids TEXT, scope_ceiling TEXT, icon TEXT, mode TEXT NOT NULL DEFAULT 'on-demand', active INTEGER NOT NULL DEFAULT 1,
         worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit')),
+        join_requested_at INTEGER, access_cap TEXT,
         UNIQUE (worktable_id, actor_id)
       );
       CREATE TABLE IF NOT EXISTS wt_agent_credentials (
@@ -226,6 +227,14 @@ export function openTeamDatabase(create = false): Database | null {
         db.exec(
           "ALTER TABLE wt_agents ADD COLUMN worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit'))"
         )
+      // When a member's agent asked to join; NULL once an owner or admin
+      // approves it, and for every agent that joined before approval existed.
+      if (!agentColumns.has("join_requested_at"))
+        db.exec("ALTER TABLE wt_agents ADD COLUMN join_requested_at INTEGER")
+      // The most a member may give their own agent: the access an owner or
+      // admin chose for it, at approval or later. NULL leaves it to them.
+      if (!agentColumns.has("access_cap"))
+        db.exec("ALTER TABLE wt_agents ADD COLUMN access_cap TEXT")
       const credentialColumns = new Set(
         db
           .query<{ name: string }, []>(

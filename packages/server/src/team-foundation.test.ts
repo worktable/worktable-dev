@@ -16,12 +16,14 @@ import { createHash } from "node:crypto"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { Hono } from "hono"
 import { trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { apiErrorResponse } from "./api-error-response.ts"
 import { teamRouter } from "./routes/team.ts"
 import { teamAuthRouter } from "./routes/team-auth.ts"
 import { documentsRouter } from "./routes/documents.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
+  accessForScopes,
   DEFAULT_ACCESS_LEVEL,
   defaultConversationIdentityId,
   permissionGroupsForLevel,
@@ -61,7 +63,8 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { existsSync, writeFileSync } from "node:fs"
-import { updateAgentConnection } from "./agent-connection-store.ts"
+import { approveAgentConnection, updateAgentConnection } from "./agent-connection-store.ts"
+import { handleRemoteMcpRequest, mcpRouter } from "./routes/mcp.ts"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
@@ -1846,6 +1849,206 @@ test("a member's Cloud sign-in that they disconnected reconnects only after the 
     clock.mockRestore()
     if (previous === undefined) delete process.env["WORKTABLE_AGENT_AUTO_RECONNECT"]
     else process.env["WORKTABLE_AGENT_AUTO_RECONNECT"] = previous
+  }
+})
+
+test("a member's agent asks to join and works only once an owner or admin approves it, at the access they chose", async () => {
+  const { auth, owner, ownerHeaders, member } = await setup()
+  const issuer = "https://identity.example.test"
+  const worktable = currentTeamWorktable()!
+  requireTeamDatabase()
+    .query(
+      "INSERT INTO wt_identity_bindings(worktable_id, issuer, subject, user_id, company_id) VALUES (?, ?, ?, ?, NULL)"
+    )
+    .run(worktable.id, issuer, "user_bob", member.team!.userId!)
+  advanceTeamPolicy(worktable.id)
+  const signIn = (app: string): TokenIdentity => ({
+    ...owner,
+    team: undefined,
+    agent: app,
+    scopes: scopesForLevel("edit"),
+    credentialIssuedAt: Date.now() - 1_000,
+    principal: {
+      id: `oauth:${app}:user_bob`,
+      type: "agent",
+      displayName: app,
+      authorizedBy: "workos:user_bob",
+    },
+  })
+  const call = async (identity: TokenIdentity, name: string, args = {}) => {
+    const response = await handleRemoteMcpRequest(
+      new Request(`${origin}/api/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }),
+      identity,
+      origin
+    )
+    return (
+      (await response.json()) as {
+        result: {
+          isError?: boolean
+          content: Array<{ text: string }>
+          structuredContent?: Record<string, unknown>
+        }
+      }
+    ).result
+  }
+  const names = ["WORKTABLE_AGENT_JOIN_APPROVAL", "WORKTABLE_MCP_PREVIEW"]
+  const previous = names.map((name) => process.env[name])
+  process.env["WORKTABLE_AGENT_JOIN_APPROVAL"] = "1"
+  process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+  try {
+    // Bob's Claude Code signs in: it asks to join instead of joining.
+    const waiting = (await resolveCloudTeamAgentCredential(signIn("claude-code"), issuer))!
+    expect(waiting.team?.joinPending).toBe(true)
+    expect(waiting.scopes).toEqual([])
+    const refused = await call(waiting, "worktable_search", { query: "plan" })
+    expect(refused.isError).toBe(true)
+    expect(JSON.parse(refused.content[0]!.text)).toEqual({
+      error:
+        "An owner or admin of this Worktable needs to approve this agent before it can work here.",
+      code: "join_pending",
+    })
+    // A token Bob makes in Settings waits too. Over the MCP endpoint its
+    // tools say so; over REST, as OpenClaw and Hermes ask, so does the API.
+    const made = await runWithTeamIdentity(member, () =>
+      createTeamAgentConnection({ label: "codex", scopes: scopesForLevel("edit") })
+    )
+    expect(made.connection.joinRequestedAt).toBeString()
+    const app = new Hono()
+      .route("/api/mcp", mcpRouter)
+      .use("/api/*", trustedLocalIdentity())
+      .route("/api/spaces/:spaceId/documents", documentsRouter)
+    app.onError(apiErrorResponse)
+    const overMcp = await app.request(`${origin}/api/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${made.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "worktable_search", arguments: { query: "plan" } },
+      }),
+    })
+    expect(overMcp.status).toBe(200)
+    expect((await overMcp.json()).result.content[0].text).toContain("join_pending")
+    const overRest = await app.request(`${origin}/api/spaces/original/documents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${made.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        path: "waiting-write",
+        format: { id: "worktable.markdown", sourceVersion: 1 },
+        source: "Written before approval",
+      }),
+    })
+    expect(overRest.status).toBe(403)
+    expect(await overRest.json()).toMatchObject({ code: "join_pending" })
+    // Its own list shows the Worktable, marked as waiting, with nothing in it.
+    const state = await call(waiting, "worktable_state")
+    expect(state.isError).toBeUndefined()
+    expect(state.structuredContent?.["spaces"]).toEqual([])
+    expect(state.structuredContent?.["worktables"]).toMatchObject([
+      { kind: "team", access: "none", spaces: [], waiting: true },
+    ])
+    const agentId = waiting.team!.agentId!
+    // Bob sees it waiting; Alice sees the request. Bob can't approve it.
+    const listed = async (identity: TokenIdentity) =>
+      (await runWithTeamIdentity(identity, listTeamAgentConnections)).find(
+        (connection) => connection.id === agentId
+      )
+    expect((await listed(member))?.joinRequestedAt).toBeString()
+    expect((await listed(owner))?.joinRequestedAt).toBeString()
+    await expect(
+      runWithTeamIdentity(member, () =>
+        approveAgentConnection(agentId, permissionGroupsForLevel("edit"))
+      )
+    ).rejects.toThrow(TeamAccessError)
+
+    // Alice approves it at Read Only.
+    const approved = await runWithTeamIdentity(owner, () =>
+      approveAgentConnection(agentId, permissionGroupsForLevel("read-only"))
+    )
+    expect(approved).toMatchObject({ access: "read-only" })
+    expect(approved?.joinRequestedAt).toBeUndefined()
+    const working = (await resolveCloudTeamAgentCredential(signIn("claude-code"), issuer))!
+    expect(working.team?.joinPending).toBeUndefined()
+    expect(accessForScopes(working.scopes)).toBe("read-only")
+    const oriented = await call(working, "worktable_state")
+    expect(oriented.isError).toBeUndefined()
+    expect(oriented.structuredContent?.["worktables"]).toMatchObject([
+      { access: "read-only" },
+    ])
+    expect(
+      (oriented.structuredContent?.["worktables"] as Array<Record<string, unknown>>)[0]
+    ).not.toHaveProperty("waiting")
+    // Alice's choice holds: Bob may narrow it, not widen it.
+    await expect(
+      runWithTeamIdentity(member, () =>
+        updateAgentConnection(agentId, { groups: permissionGroupsForLevel("edit") })
+      )
+    ).rejects.toThrow("Only an owner or admin can give this agent more access")
+    expect(accessForScopes((await resolveCloudTeamAgentCredential(signIn("claude-code"), issuer))!.scopes)).toBe("read-only")
+    // Approving again changes nothing.
+    await expect(
+      runWithTeamIdentity(owner, () =>
+        approveAgentConnection(agentId, permissionGroupsForLevel("edit"))
+      )
+    ).rejects.toThrow(TeamAccessError)
+
+    // A second agent of Bob's is declined: it is refused from then on.
+    const declined = (await resolveCloudTeamAgentCredential(signIn("codex"), issuer))!
+    expect(declined.team?.joinPending).toBe(true)
+    await runWithTeamIdentity(owner, () =>
+      disconnectTeamAgentConnection(declined.team!.agentId!)
+    )
+    expect(await resolveCloudTeamAgentCredential(signIn("codex"), issuer)).toBeNull()
+    expect(await listed(owner)).toBeDefined()
+
+    // Alice's own agents never wait.
+    const alices = createTeamAgent(
+      { name: "Alice Codex", platform: "codex", ownership: "personal" },
+      owner
+    )
+    expect(alices.joinRequestedAt).toBeNull()
+
+    // A request still waiting when Bob leaves goes with him.
+    const third = (await resolveCloudTeamAgentCredential(signIn("cursor"), issuer))!
+    await auth.api.removeMember({
+      headers: ownerHeaders,
+      body: {
+        organizationId: worktable.organizationId,
+        memberIdOrEmail: member.team!.memberId!,
+      },
+    })
+    expect(resolveTeamAgentCredential(signIn("claude-code"))).toBeNull()
+    expect(resolveTeamAgentCredential(signIn("cursor"))).toBeNull()
+    const left = await runWithTeamIdentity(owner, listTeamAgentConnections)
+    expect(left.some((connection) => connection.id === third.team!.agentId)).toBe(false)
+    expect(left.some((connection) => connection.id === agentId)).toBe(false)
+  } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name]
+      else process.env[name] = previous[index]
+    })
   }
 })
 

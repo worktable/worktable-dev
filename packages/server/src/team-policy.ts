@@ -186,6 +186,8 @@ interface AgentRow {
   scope_ceiling: string | null
   icon: string | null
   worktable_threads: WorktableThreadAccess
+  join_requested_at: number | null
+  access_cap: string | null
 }
 
 function parseAgent(row: AgentRow): TeamAgent {
@@ -209,6 +211,8 @@ function parseAgent(row: AgentRow): TeamAgent {
     scopeCeiling: teamScopeCeiling(row.scope_ceiling),
     icon: row.icon,
     worktableThreads: row.worktable_threads ?? "none",
+    joinRequestedAt: row.join_requested_at ?? null,
+    accessCap: teamScopeCeiling(row.access_cap ?? null),
   }
 }
 
@@ -225,6 +229,17 @@ export function teamScopeCeiling(stored: string | null): string[] | null {
 export function teamAgentForIdentity(
   identity: TokenIdentity
 ): TeamAgent | null {
+  return agentForIdentity(identity, false)
+}
+
+/**
+ * The agent behind an identity, as it stands now: one that may work here, or
+ * with `waiting`, one that still waits for approval.
+ */
+function agentForIdentity(
+  identity: TokenIdentity,
+  waiting: boolean
+): TeamAgent | null {
   if (linkVisitor.getStore()) return null
   const worktable = currentTeamWorktable()
   if (
@@ -236,7 +251,12 @@ export function teamAgentForIdentity(
     return null
   const current = accessSnapshot()!
   const row = current.agents.get(identity.team.agentId)
-  if (!row || row.active !== 1 || row.actor_id !== identity.principal.id)
+  if (
+    !row ||
+    row.active !== 1 ||
+    (row.join_requested_at !== null) !== waiting ||
+    row.actor_id !== identity.principal.id
+  )
     return null
   if (!identity.team.credentialKey) return null
   const credential = current.credentials.get(identity.team.credentialKey)
@@ -271,7 +291,7 @@ export function teamAgentForParticipantKey(key: string): TeamAgent | null {
   const row = [...snapshot.agents.values()].find(
     (agent) => agent.participant_key === key
   )
-  if (!row || row.active !== 1) return null
+  if (!row || row.active !== 1 || row.join_requested_at !== null) return null
   const agent = parseAgent(row)
   if (
     agent.ownership === "personal" &&
@@ -291,7 +311,15 @@ export function teamAgentForParticipantKey(key: string): TeamAgent | null {
   return agent
 }
 
-export function assertCurrentTeamIdentity(identity: TokenIdentity): void {
+/**
+ * Whether an identity is a current member or agent here. An agent waiting
+ * for approval is refused with join_pending, except where `waiting` lets it
+ * through: the MCP endpoint, whose tools then tell it so in their answers.
+ */
+export function assertCurrentTeamIdentity(
+  identity: TokenIdentity,
+  { waiting = false }: { waiting?: boolean } = {}
+): void {
   if (linkVisitor.getStore()) throw new TeamAccessError()
   if (!currentTeamWorktable() || identity.operatorVerification) return
   if (
@@ -299,8 +327,12 @@ export function assertCurrentTeamIdentity(identity: TokenIdentity): void {
     identity.credentialExpiresAt <= Date.now()
   )
     throw new TeamAccessError("The connection has expired")
-  if (!teamMemberForIdentity(identity) && !teamAgentForIdentity(identity))
-    throw new TeamAccessError("Worktable membership is required")
+  if (teamMemberForIdentity(identity) || teamAgentForIdentity(identity)) return
+  if (isJoinPending(identity) && agentForIdentity(identity, true)) {
+    if (waiting) return
+    throw new TeamAccessError(JOIN_PENDING_MESSAGE, "join_pending")
+  }
+  throw new TeamAccessError("Worktable membership is required")
 }
 
 export function requireTeamHuman(identity: TokenIdentity): TeamMember {
@@ -679,10 +711,19 @@ export function createTeamAgent(
     scopeCeiling: null,
     icon: null,
     worktableThreads: "none",
+    // A member's own agent waits for an owner or admin, who would approve
+    // their own agents anyway.
+    joinRequestedAt:
+      input.ownership === "personal" &&
+      !managesTeam(member.role) &&
+      agentJoinApprovalEnabled()
+        ? Date.now()
+        : null,
+    accessCap: null,
   }
   requireTeamDatabase()
     .query(
-      "INSERT INTO wt_agents(id, worktable_id, actor_id, participant_key, name, platform, ownership, member_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO wt_agents(id, worktable_id, actor_id, participant_key, name, platform, ownership, member_id, join_requested_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     .run(
       agent.id,
@@ -692,7 +733,8 @@ export function createTeamAgent(
       agent.name,
       agent.platform,
       agent.ownership,
-      agent.memberId
+      agent.memberId,
+      agent.joinRequestedAt
     )
   advanceTeamPolicy(worktable.id)
   return agent
@@ -781,12 +823,16 @@ export function resolveTeamAgentCredential(
     (!agent.memberId || !findTeamMemberById(agent.memberId))
   )
     return null
+  // An agent waiting for approval is known, so it can be told it waits,
+  // but may do nothing: no scopes, and every check that names it says no.
+  const waiting = agent.joinRequestedAt !== null
   return {
     ...identity,
     user: agent.memberId ?? "team",
     agent: agent.platform,
-    scopes:
-      agent.scopeCeiling === null
+    scopes: waiting
+      ? []
+      : agent.scopeCeiling === null
         ? identity.scopes
         : agent.scopeCeiling.filter((scope) =>
             hasScope(identity.scopes, scope)
@@ -802,8 +848,61 @@ export function resolveTeamAgentCredential(
       agentId: agent.id,
       credentialKey: identity.principal.id,
       ...(agent.memberId ? { memberId: agent.memberId } : {}),
+      ...(waiting ? { joinPending: true as const } : {}),
     },
   }
+}
+
+/**
+ * Whether a member's agents wait for approval before working here. Off
+ * unless WORKTABLE_AGENT_JOIN_APPROVAL is 1, until Settings can approve them.
+ */
+export function agentJoinApprovalEnabled(): boolean {
+  return process.env["WORKTABLE_AGENT_JOIN_APPROVAL"]?.trim() === "1"
+}
+
+/** What every call from an agent waiting for approval is told. */
+export const JOIN_PENDING_MESSAGE =
+  "An owner or admin of this Worktable needs to approve this agent before it can work here."
+
+/** Whether this caller is an agent still waiting for approval. */
+export function isJoinPending(identity: TokenIdentity | undefined): boolean {
+  return identity?.team?.joinPending === true
+}
+
+/** A member's agent waiting for approval, for an owner or admin to decide on. */
+export function requireWaitingTeamAgent(
+  agentId: string,
+  identity: TokenIdentity
+): TeamAgent {
+  requireTeamManager(identity)
+  const row = requireTeamDatabase()
+    .query<
+      AgentRow,
+      [string, string]
+    >("SELECT * FROM wt_agents WHERE worktable_id = ? AND id = ? AND active = 1")
+    .get(currentTeamWorktable()!.id, agentId)
+  if (!row || row.join_requested_at === null)
+    throw new TeamAccessError("This agent isn't waiting for approval", "NOT_PENDING")
+  return parseAgent(row)
+}
+
+/**
+ * An owner or admin lets a member's waiting agent work here. Its access is
+ * set first, by the caller, so it never works with more than was chosen.
+ */
+export function approveTeamAgent(
+  agentId: string,
+  identity: TokenIdentity
+): TeamAgent {
+  const agent = requireWaitingTeamAgent(agentId, identity)
+  const worktable = currentTeamWorktable()!
+  const db = requireTeamDatabase()
+  db.query(
+    "UPDATE wt_agents SET join_requested_at = NULL WHERE worktable_id = ? AND id = ?"
+  ).run(worktable.id, agentId)
+  advanceTeamPolicy(worktable.id)
+  return { ...agent, joinRequestedAt: null }
 }
 
 export function requireTeamAgentAdministrator(
@@ -887,11 +986,28 @@ export function updateTeamAgent(
   if (patch.spaceIds)
     for (const spaceId of patch.spaceIds)
       assertSpaceAccess(spaceId, "read", identity)
-  const next = { ...agent, ...patch }
+  // A member's agent's access is what an owner or admin chose for it, at
+  // approval or since: its member may narrow it, never widen it.
+  let accessCap = agent.accessCap
+  if (patch.scopeCeiling !== undefined && agent.ownership === "personal") {
+    const actor = teamMemberForIdentity(identity)
+    if (actor && managesTeam(actor.role) && actor.id !== agent.memberId)
+      accessCap = patch.scopeCeiling
+    else if (
+      accessCap !== null &&
+      (patch.scopeCeiling === null ||
+        patch.scopeCeiling.some((scope) => !hasScope(accessCap!, scope)))
+    )
+      throw new TeamAccessError(
+        "Only an owner or admin can give this agent more access",
+        "ACCESS_CAP"
+      )
+  }
+  const next = { ...agent, ...patch, accessCap }
   const db = requireTeamDatabase()
   db.transaction(() => {
     db.query(
-      "UPDATE wt_agents SET name = ?, space_ids = ?, scope_ceiling = ?, icon = ?, active = ?, worktable_threads = ? WHERE worktable_id = ? AND id = ?"
+      "UPDATE wt_agents SET name = ?, space_ids = ?, scope_ceiling = ?, icon = ?, active = ?, worktable_threads = ?, access_cap = ? WHERE worktable_id = ? AND id = ?"
     ).run(
       next.name,
       next.spaceIds === null ? null : JSON.stringify(next.spaceIds),
@@ -899,6 +1015,7 @@ export function updateTeamAgent(
       next.icon,
       next.active ? 1 : 0,
       next.worktableThreads,
+      next.accessCap === null ? null : JSON.stringify(next.accessCap),
       worktable.id,
       agentId
     )

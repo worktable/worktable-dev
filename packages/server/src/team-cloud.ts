@@ -52,6 +52,7 @@ import {
 import { accessSnapshot } from "./team-access.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { listSpaces } from "./store.ts"
+import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { isHosted } from "./hosted.ts"
 import { installForSignInPrincipal } from "@worktable/types"
 import { cloudInstallMembersEnabled } from "./oauth-jwt.ts"
@@ -387,6 +388,9 @@ export async function resolveCloudTeamAgentCredential(
       if (install) completeInstall(install.id, agent.id, machine)
       // An agent that signed in is connected, before it does anything else.
       await noteAgentPairedForSetup(setupKeyForIdentity(sponsor))
+      // A request to join shows in Settings for owners and admins at once.
+      if (agent.joinRequestedAt !== null)
+        notifyWorkspaceChange({ type: "participants" })
       return resolveTeamAgentCredential(identity)
     }
   )

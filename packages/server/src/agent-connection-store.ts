@@ -5,6 +5,11 @@ import {
   listTeamAgentConnections,
   updateTeamAgentConnection,
 } from "./team-agent-connections.ts"
+import {
+  approveTeamAgent,
+  currentRequestIdentity,
+  requireWaitingTeamAgent,
+} from "./team-policy.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -889,6 +894,28 @@ async function updateLinkedAppSpaces(
  * icon, its access, and the Spaces it may work in (null for every Space).
  * Returns the updated agent, or null if it is gone.
  */
+/**
+ * On a Team, an owner or admin approves a member's agent that asked to join,
+ * at the access chosen. The access is saved first, so it never works with
+ * more. Declining is removing it.
+ */
+export async function approveAgentConnection(
+  id: string,
+  groups: AgentPermissionGroup[]
+): Promise<AgentConnection | null> {
+  if (!teamsEnabled())
+    throw new AgentConnectionUpdateError("Only a Team's agents wait for approval")
+  const identity = currentRequestIdentity()!
+  requireWaitingTeamAgent(id, identity)
+  await updateAgentConnection(id, { groups })
+  approveTeamAgent(id, identity)
+  await notifyThreadParticipantsChanged()
+  return (
+    (await listAgentConnections()).find((connection) => connection.id === id) ??
+    null
+  )
+}
+
 export async function updateAgentConnection(
   id: string,
   changes: {

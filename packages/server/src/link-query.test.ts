@@ -210,14 +210,17 @@ const SCOPE_EXPORTS = {
   actions: [
     "runWithTeamIdentity", "registerTeamSpace", "getSpaceAccessPolicy", "setSpaceAccessPolicy", "createTeamAgent", "listTeamAgents",
     "bindTeamAgentCredential", "requireTeamAgentAdministrator", "requireTeamAgentAccessManager", "updateTeamAgent", "teamAgentForCredentialAdministration", "reconnectCloudPersonalAgent",
+    "requireWaitingTeamAgent", "approveTeamAgent",
   ],
   // Grant no access: the scope itself, trusted work that keeps the scope,
   // lifecycle maintenance no request identity reaches, commentAccess, which
   // only names the level assertSpaceAccess then checks, teamScopeCeiling,
-  // which only reads a stored ceiling, and changesOnlyAccess, which only
-  // reads a change.
+  // which only reads a stored ceiling, changesOnlyAccess, which only
+  // reads a change, isJoinPending, which only reads a flag that takes access
+  // away, and agentJoinApprovalEnabled, which reads the environment.
   other: [
     "TeamAccessError", "commentAccess", "teamScopeCeiling", "changesOnlyAccess", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
+    "isJoinPending", "agentJoinApprovalEnabled",
     "resetTeamSpacePoliciesAfterContentReplacement", "prepareTeamSpacePolicyResetForMissingRootRecovery",
     "finalizePendingTeamSpacePolicyReset", "retireTeamSpacePolicy",
   ],
@@ -285,6 +288,8 @@ function actionProbes(owner: TokenIdentity, agentId: string): Probe[] {
     ["updateTeamAgent", () => p.updateTeamAgent(agentId, { name: "Renamed" }, owner)],
     ["teamAgentForCredentialAdministration", () => p.teamAgentForCredentialAdministration("local-token:agent", owner)],
     ["reconnectCloudPersonalAgent", () => (p.reconnectCloudPersonalAgent(agentId, owner), true)],
+    ["requireWaitingTeamAgent", () => p.requireWaitingTeamAgent(agentId, owner)],
+    ["approveTeamAgent", () => p.approveTeamAgent(agentId, owner)],
   ];
 }
 

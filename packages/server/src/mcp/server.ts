@@ -30,6 +30,8 @@ export interface WorktableMcpServerOptions {
   skillsExtension?: boolean
   /** Internal: hold identity for a relayed MCP task wait read. */
   pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
+  /** An agent waiting for an owner or admin to approve it here: every call says so. */
+  joinPending?: boolean
 }
 
 /**
@@ -74,7 +76,8 @@ export function createWorktableMcpServer(
   options: WorktableMcpServerOptions
 ): McpServer {
   const { info, instructions } = serverIdentity(options)
-  const skills = options.skillsExtension === true
+  // A waiting agent sees no skills until it may work here.
+  const skills = options.skillsExtension === true && !options.joinPending
   const server = new McpServer(info, {
     // The team's skills over MCP too, for apps that load them. Tools are not
     // declared here: McpServer installs its tool handlers when a capability
@@ -94,6 +97,7 @@ export function createWorktableMcpServer(
     surface: options.surface,
     fileLinkBase: options.fileLinkBase,
     pendingWaitHold: options.pendingWaitHold,
+    joinPending: options.joinPending ?? false,
   })
   return server
 }

@@ -903,7 +903,7 @@ export async function listThreadParticipants(
         },
         [string]
       >(
-        "SELECT a.* FROM wt_agents a WHERE a.worktable_id = ? AND a.active = 1 AND EXISTS (SELECT 1 FROM wt_agent_credentials c WHERE c.agent_id = a.id AND c.active = 1)"
+        "SELECT a.* FROM wt_agents a WHERE a.worktable_id = ? AND a.active = 1 AND a.join_requested_at IS NULL AND EXISTS (SELECT 1 FROM wt_agent_credentials c WHERE c.agent_id = a.id AND c.active = 1)"
       )
       .all(team.id)
       .filter(

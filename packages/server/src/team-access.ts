@@ -29,6 +29,8 @@ export interface AgentRecord {
   scope_ceiling: string | null
   icon: string | null
   worktable_threads: WorktableThreadAccess
+  join_requested_at: number | null
+  access_cap: string | null
 }
 
 export interface CredentialRecord {

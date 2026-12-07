@@ -7,7 +7,7 @@ import { currentRequestIdentity } from "../team-policy.ts"
 import { passageTargetForReader, readsDocs } from "../annotation-store.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { McpSurface } from "./surface.ts"
-import { ok, mkAccessErr, mkErr } from "./helpers.ts"
+import { ok, mkAccessErr, mkErr, mkJoinPendingErr, JOIN_PENDING_MESSAGE } from "./helpers.ts"
 import {
   allowsScope,
   hasScope,
@@ -37,6 +37,7 @@ import {
   oauthToolMetadata,
 } from "./openai-tool-auth.ts"
 import { logError } from "../debug-log.ts"
+import { ensureWorkspaceManifest, workspaceProvenanceMode } from "../workspace.ts"
 import { isHosted } from "../hosted.ts"
 import {
   catalogTools,
@@ -347,6 +348,8 @@ export function registerTools(
     surface?: McpSurface
     fileLinkBase?: string | null
     pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
+    /** An agent waiting for an owner or admin to approve it here. */
+    joinPending?: boolean
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -395,6 +398,16 @@ export function registerTools(
   ) => {
     const analyticsStarted = performance.now()
     const analyticsOperation = operations.length === 1 ? operations[0]!.id : "compound"
+    // A waiting agent learns only that it waits, and where.
+    if (options?.joinPending) {
+      captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted)
+      const listing =
+        surface === "preview" &&
+        operations.length === 1 &&
+        operations[0]!.id === "workspace.state" &&
+        operations[0]!.args["spaceId"] === undefined
+      return listing ? waitingState() : mkJoinPendingErr()
+    }
     for (const operation of operations) {
       const missingScope = missingOperationScope(operation, scopes)
       if (missingScope) {
@@ -514,6 +527,7 @@ export function registerTools(
 
   registerCompanyKnowledgeTools(server, {
     scopes,
+    joinPending: options?.joinPending ?? false,
     surface,
     urlOrigin: urlOriginFor(),
     // Agents often start with search, so it carries the skills line too.
@@ -575,6 +589,36 @@ type CallExtra = {
       message?: string
     }
   }) => Promise<void>
+}
+
+/**
+ * Orientation for an agent waiting for approval: this Worktable in its list,
+ * marked as waiting, with nothing inside it yet.
+ */
+function waitingState() {
+  const here = worktableLabel()
+  const manifest = ensureWorkspaceManifest()
+  const response = ok({
+    workspace: { name: here?.name ?? manifest.name, mode: workspaceProvenanceMode(manifest) },
+    spaces: [],
+    hint: JOIN_PENDING_MESSAGE,
+    worktables: here
+      ? [
+          {
+            ...here,
+            kind: "team" as const,
+            isDefault: false,
+            access: "none" as const,
+            spaces: [],
+            waiting: true,
+          },
+        ]
+      : [],
+    ...(here ? { worktable: here } : {}),
+  })
+  return here
+    ? { ...response, content: [...response.content, { type: "text" as const, text: worktableLine(here) }] }
+    : response
 }
 
 function errorResult(error: unknown) {

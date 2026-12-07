@@ -69,6 +69,8 @@ export interface TokenIdentity {
     memberId?: string
     agentId?: string
     credentialKey?: string
+    /** An agent waiting for an owner or admin to approve it here. */
+    joinPending?: true
   }
   /** Ephemeral native-host verification authority, never a minted credential. */
   operatorVerification?: boolean

@@ -1106,12 +1106,16 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
             kind: z.enum(["personal", "team"]),
             isDefault: z.boolean().describe("Your Default Worktable: where new work goes when you don't name a Worktable."),
             access: z
-              .enum(["edit", "read-reply", "read-only", "custom"])
+              .enum(["edit", "read-reply", "read-only", "custom", "none"])
               .describe(
-                "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; or custom."
+                "What you may do there: edit; read-reply (read, take part in threads, reply to comments sent to you); read-only; custom; or none while you wait for approval."
               ),
             spaces: z.array(z.object({ id: z.string(), name: z.string() })),
             available: z.boolean().optional().describe("False when it can't be reached right now."),
+            waiting: z
+              .boolean()
+              .optional()
+              .describe("True while an owner or admin of this Team Worktable hasn't approved you. Until then every call there answers join_pending."),
           })
         )
         .optional()

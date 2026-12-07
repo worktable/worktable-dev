@@ -83,6 +83,7 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         icon: string | null
         machine: string | null
         install_id: string | null
+        join_requested_at: number | null
       },
       [string]
     >(
@@ -185,6 +186,9 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
           row.owner_user_id === member?.userId
         ),
         access: accessForScopes(scopes),
+        ...(row.join_requested_at !== null
+          ? { joinRequestedAt: new Date(row.join_requested_at).toISOString() }
+          : {}),
         target,
         mode: row.mode,
         participant: participants.get(row.participant_key) ?? null,

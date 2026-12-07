@@ -140,6 +140,11 @@ describe("OpenClawAgentDispatcher", () => {
     const long = splitTopic(`Topic: ${"word ".repeat(60)}\nBody`)
     expect(long.topic!.length).toBeLessThanOrEqual(160)
     expect(long.topic!.endsWith("…")).toBe(true)
+    // Worktable counts UTF-16 units, so an emoji counts twice and stays whole.
+    const emoji = splitTopic(`Topic: 🚀${"a".repeat(170)}\nBody`).topic!
+    expect(emoji.length).toBeLessThanOrEqual(160)
+    expect(emoji.startsWith("🚀")).toBe(true)
+    expect(splitTopic(`Topic: ${"a".repeat(159)}🚀\nBody`).topic).toBe(`${"a".repeat(159)}…`)
   })
 
   test("names the Worktable a wake came from for the agent, never for commands", async () => {

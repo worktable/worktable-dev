@@ -249,6 +249,8 @@ export interface WorktableClient {
     location?: WorktableThreadLocation
     spaceId?: string
     body: string
+    /** Names the thread, if nobody has. */
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult>
 }

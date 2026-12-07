@@ -41,16 +41,32 @@ interface RetainedReplyEntry {
   retainedAt: string
 }
 
+interface TopicRequestEntry {
+  threadTarget: string
+  askedAt: string
+}
+
 interface ReplyOutboxFile {
   type: "worktable.openclaw-reply-outbox"
   version: 1
   replies: RetainedReplyEntry[]
+  /**
+   * Threads whose agent was asked to start its answer with a topic line. An
+   * answer OpenClaw delivers after a restart reaches Worktable through the
+   * channel's outbound route, not the turn, and reads this to name the thread.
+   */
+  topics?: TopicRequestEntry[]
 }
 
 export interface ReplyOutbox {
   get(eventId: string): Promise<RetainedWorktableReply | undefined>
   put(eventId: string, reply: RetainedWorktableReply): Promise<void>
   delete(eventId: string): Promise<void>
+  /** Record that the agent answering in this thread was asked for a topic. */
+  askTopic(threadTarget: string): Promise<void>
+  /** Whether the agent answering in this thread was asked for a topic. */
+  askedTopic(threadTarget: string): Promise<boolean>
+  forgetTopic(threadTarget: string): Promise<void>
 }
 
 function emptyOutbox(): ReplyOutboxFile {
@@ -113,15 +129,38 @@ function parseOutbox(value: unknown): ReplyOutboxFile {
       code: "DURABLE_REPLY_OUTBOX_UNAVAILABLE",
     })
   }
-  return value as ReplyOutboxFile
+  const file = value as ReplyOutboxFile
+  // Kept only for naming threads: an entry that doesn't read is dropped,
+  // never a reason to refuse the replies beside it.
+  const topics = (value as { topics?: unknown }).topics
+  file.topics = Array.isArray(topics)
+    ? topics.filter(
+        (entry): entry is TopicRequestEntry =>
+          !!entry &&
+          typeof entry === "object" &&
+          typeof (entry as { threadTarget?: unknown }).threadTarget ===
+            "string" &&
+          typeof (entry as { askedAt?: unknown }).askedAt === "string" &&
+          Number.isFinite(Date.parse((entry as { askedAt: string }).askedAt))
+      )
+    : []
+  return file
 }
 
 function pruneExpired(file: ReplyOutboxFile, now = Date.now()): boolean {
   const retained = file.replies.filter(
     (entry) => now - Date.parse(entry.retainedAt) <= OUTBOX_TTL_MS
   )
-  if (retained.length === file.replies.length) return false
+  const topics = (file.topics ?? []).filter(
+    (entry) => now - Date.parse(entry.askedAt) <= OUTBOX_TTL_MS
+  )
+  if (
+    retained.length === file.replies.length &&
+    topics.length === (file.topics ?? []).length
+  )
+    return false
   file.replies = retained
+  file.topics = topics
   return true
 }
 
@@ -227,12 +266,53 @@ export function createOpenClawReplyOutbox(
         }
       })
     },
+    askTopic(threadTarget) {
+      return locked(async (file) => {
+        pruneExpired(file)
+        const topics = (file.topics ?? []).filter(
+          (entry) => entry.threadTarget !== threadTarget
+        )
+        topics.push({ threadTarget, askedAt: new Date().toISOString() })
+        file.topics = topics.slice(-MAX_RETAINED_REPLIES)
+        await writeJsonFileAtomically(filePath, file)
+      })
+    },
+    askedTopic(threadTarget) {
+      return locked(async (file) =>
+        (file.topics ?? []).some(
+          (entry) =>
+            entry.threadTarget === threadTarget &&
+            Date.now() - Date.parse(entry.askedAt) <= OUTBOX_TTL_MS
+        )
+      )
+    },
+    forgetTopic(threadTarget) {
+      return locked(async (file) => {
+        const before = (file.topics ?? []).length
+        file.topics = (file.topics ?? []).filter(
+          (entry) => entry.threadTarget !== threadTarget
+        )
+        if (pruneExpired(file) || file.topics.length !== before) {
+          await writeJsonFileAtomically(filePath, file)
+        }
+      })
+    },
   }
 }
 
 export function createMemoryReplyOutbox(): ReplyOutbox {
   const replies = new Map<string, RetainedWorktableReply>()
+  const topics = new Set<string>()
   return {
+    askTopic(threadTarget) {
+      topics.add(threadTarget)
+      return Promise.resolve()
+    },
+    askedTopic: (threadTarget) => Promise.resolve(topics.has(threadTarget)),
+    forgetTopic(threadTarget) {
+      topics.delete(threadTarget)
+      return Promise.resolve()
+    },
     get: (eventId) => Promise.resolve(replies.get(eventId)),
     put(eventId, reply) {
       const existing = replies.get(eventId)

@@ -577,6 +577,20 @@ export const worktableChannel = createChatChannelPlugin({
         const threadTarget = target.startsWith("thread:")
           ? resolveWorktableThreadTarget(target)
           : null
+        // An answer to a turn that asked for a topic, finished after a
+        // restart: its first line names the thread, as the turn would have.
+        const [{ createOpenClawReplyOutbox }, { splitTopic }] =
+          await Promise.all([
+            import("./reply-outbox.js"),
+            import("./thread-topic.js"),
+          ])
+        const outbox = createOpenClawReplyOutbox(undefined, account.accountId)
+        const asked =
+          threadTarget !== null &&
+          (await outbox.askedTopic(target).catch(() => false))
+        const { topic, body } = asked
+          ? splitTopic(ctx.text)
+          : { topic: undefined, body: ctx.text }
         const result = await withClient(account, (client) =>
           client.post({
             ...(threadTarget
@@ -587,11 +601,13 @@ export const worktableChannel = createChatChannelPlugin({
                     ? { spaceId: account.defaultSpaceId }
                     : {}),
                 }),
-            body: ctx.text,
+            body,
+            ...(topic ? { title: topic } : {}),
             idempotencyKey:
               ctx.deliveryQueueId ?? `openclaw-out:${crypto.randomUUID()}`,
           })
         )
+        if (asked) await outbox.forgetTopic(target).catch(() => undefined)
         return {
           messageId: result.messageId,
           conversationId: result.threadId,

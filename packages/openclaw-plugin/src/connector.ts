@@ -911,6 +911,12 @@ export class WorktableConnector {
               { code: current.code, authorMessage: current.message }
             )
           }
+          // An answer OpenClaw delivers after a restart takes another route
+          // to Worktable; this tells that route the answer starts with a topic.
+          if (turn.nameThread)
+            await this.#replyOutbox
+              .askTopic(turn.threadTarget)
+              .catch(() => undefined)
           const reply = await this.#dispatcher.dispatch(
             {
               accountId: this.#accountId,
@@ -980,6 +986,10 @@ export class WorktableConnector {
               : {}),
           })
         replyAppended = true
+        if (turn.nameThread)
+          await this.#replyOutbox
+            .forgetTopic(turn.threadTarget)
+            .catch(() => undefined)
       })
       try {
         await this.#dedupe.commit(eventId, { namespace })

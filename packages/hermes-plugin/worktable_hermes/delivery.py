@@ -139,7 +139,8 @@ def reply_for(delivery: dict, body: str, idempotency_key: str, title: Optional[s
 # and sends as the reply's title. Worktable applies it only while the thread is
 # still unnamed.
 
-# Worktable's longest thread name (THREAD_TITLE_MAX_LENGTH).
+# Worktable's longest thread name (THREAD_TITLE_MAX_LENGTH), in UTF-16 code
+# units as the server counts it: an emoji counts twice.
 TITLE_MAX_LENGTH = 160
 
 TOPIC_REQUEST = (
@@ -176,11 +177,21 @@ def _clean_topic(text: str) -> str:
     plain = re.sub(r"[*_`]+", "", text)
     plain = re.sub(r"\s+", " ", plain).strip()
     plain = re.sub(r"^[\"'“‘]+|[\"'”’.]+$", "", plain).strip()
-    if len(plain) <= TITLE_MAX_LENGTH:
+    if _utf16_length(plain) <= TITLE_MAX_LENGTH:
         return plain
-    cut = plain[: TITLE_MAX_LENGTH - 1]
+    # Room for the ellipsis, without splitting a character.
+    cut, units = "", 0
+    for char in plain:
+        units += _utf16_length(char)
+        if units > TITLE_MAX_LENGTH - 1:
+            break
+        cut += char
     space = cut.rfind(" ")
-    return (cut[:space] if space > TITLE_MAX_LENGTH // 2 else cut).rstrip() + "…"
+    return (cut[:space] if space > len(cut) // 2 else cut).rstrip() + "…"
+
+
+def _utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
 
 
 def thread_for_conversation(conversation: str) -> Optional[dict]:

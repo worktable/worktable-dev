@@ -342,16 +342,29 @@ describe("OpenClaw Worktable connector", () => {
     const named = { ...delivery("msg_2", "thr_beta"), titleChosen: true }
     const older = delivery("msg_3", "thr_gamma")
     client.deliveries.push(unnamed, named, older)
+    const stateDir = await mkdtemp(join(tmpdir(), "worktable-topic-outbox-"))
+    tempDirs.push(stateDir)
+    const env = { ...process.env, OPENCLAW_STATE_DIR: stateDir }
     const connector = new WorktableConnector({
       access: () => TRUSTS_AGENTS,
       client,
       dispatcher,
       dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
+      replyOutbox: createOpenClawReplyOutbox(env),
       accountId: "default",
     })
+    // While the turn runs, the ask is on disk for an answer OpenClaw
+    // delivers after a restart, which reaches Worktable another way.
+    const target = "thread:connected-agents/thr_alpha"
+    const askedDuringTurn: boolean[] = []
+    dispatcher.before = async () => {
+      askedDuringTurn.push(await createOpenClawReplyOutbox(env).askedTopic(target))
+    }
     dispatcher.reply = "**Topic:** Login page failures\n\nThe session cookie expires too early."
     expect(await connector.processOne()).toBe(true)
+    dispatcher.before = undefined
+    expect(askedDuringTurn).toEqual([true])
+    expect(await createOpenClawReplyOutbox(env).askedTopic(target)).toBe(false)
     expect(await connector.processOne()).toBe(true)
     expect(await connector.processOne()).toBe(true)
 

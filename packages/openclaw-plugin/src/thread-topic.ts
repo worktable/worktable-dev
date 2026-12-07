@@ -35,8 +35,11 @@ function cleanTopic(text: string): string {
     .trim()
     .replace(/^["'“‘]+|["'”’.]+$/g, "")
     .trim()
+  // Lengths are UTF-16 code units, as Worktable counts them.
   if (plain.length <= TITLE_MAX_LENGTH) return plain
-  const cut = plain.slice(0, TITLE_MAX_LENGTH - 1)
+  let cut = plain.slice(0, TITLE_MAX_LENGTH - 1)
+  // Never half an emoji.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
   const space = cut.lastIndexOf(" ")
   return `${(space > TITLE_MAX_LENGTH / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
 }

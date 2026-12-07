@@ -6,6 +6,7 @@ import pytest
 from worktable_hermes.access import Access
 from worktable_hermes.client import WorktableError
 from worktable_hermes.connector import Connector, Turn, TurnError
+from worktable_hermes.delivery import split_topic
 from worktable_hermes.store import DeliveryStore, MemoryState
 
 
@@ -308,6 +309,17 @@ async def test_names_a_thread_nobody_named_from_the_answers_topic_line_and_asks_
     assert tools.replies[0]["body"] == "Here is the summary."
     for reply in tools.replies[1:]:
         assert "title" not in reply and reply["body"] == answer
+
+
+def test_a_topic_fits_worktables_limit_as_it_counts_it():
+    # Worktable counts UTF-16 units: an emoji is two, and stays whole.
+    topic, body = split_topic("Topic: 🚀" + "a" * 170 + "\nBody")
+    assert len(topic.encode("utf-16-le")) // 2 <= 160 and topic.startswith("🚀")
+    assert body == "Body"
+    assert split_topic("Topic: " + "a" * 159 + "🚀\nBody")[0] == "a" * 159 + "…"
+    # An answer that is only a topic line, or starts any other way, stays whole.
+    for answer in ["Topic: Release checklist", "It is ready.\nTopic: Release checklist"]:
+        assert split_topic(answer) == (None, answer)
 
 
 async def test_a_failed_turn_runs_again_with_a_new_hermes_message():

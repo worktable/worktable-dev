@@ -48,12 +48,22 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
   const inFlight = new Map<Id, AbortController>()
 
   let listed: Promise<{ tools: Tool[]; instructions?: string }> | undefined
+  /**
+   * The tool list. Discovery runs to its end, each Worktable in turn with its
+   * own short limit, whoever stops waiting; `signal` only ends this wait.
+   */
   function tools(signal: AbortSignal) {
-    listed ??= toolList(signal).catch((error: unknown) => {
+    listed ??= toolList(new AbortController().signal).catch((error: unknown) => {
       listed = undefined
       throw error
     })
-    return listed
+    const discovery = listed
+    return new Promise<Awaited<typeof discovery>>((resolve, reject) => {
+      const stop = () => reject(signal.reason)
+      if (signal.aborted) return stop()
+      signal.addEventListener("abort", stop, { once: true })
+      discovery.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+    })
   }
 
   function write(message: Record<string, unknown>): void {
@@ -86,7 +96,7 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
       case "ping":
         return {}
       case "tools/list":
-        return { tools: router.listTools(trustedReadOnly((await tools(AbortSignal.timeout(START_BUDGET_MS))).tools)) }
+        return { tools: router.listTools(trustedReadOnly((await tools(new AbortController().signal)).tools)) }
       case "tools/call": {
         const name = message.params?.name
         if (typeof name !== "string") throw Object.assign(new Error("tools/call needs a name"), { code: -32602 })
@@ -94,8 +104,10 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
         const controller = new AbortController()
         if (message.id !== undefined && message.id !== null) inFlight.set(message.id, controller)
         try {
-          // The router names each Worktable, so the list must be known first.
-          await tools(controller.signal).catch(() => undefined)
+          // The router names each Worktable and learns which tools only read
+          // from the list, so it must be known first.
+          const known = await tools(controller.signal).catch(() => undefined)
+          if (known) router.listTools(trustedReadOnly(known.tools))
           return await router.callTool(name, args, controller.signal)
         } catch (error) {
           if (controller.signal.aborted) throw Object.assign(new Error("Cancelled"), { cancelled: true })
@@ -116,6 +128,10 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
       message = JSON.parse(line) as Message
     } catch {
       write({ id: null, error: { code: -32700, message: "Parse error" } })
+      return
+    }
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      write({ id: null, error: { code: -32600, message: "Invalid Request" } })
       return
     }
     if (message.id === undefined || message.id === null) {

@@ -123,6 +123,8 @@ export const FIRST_RETRY_MS = 5 * 1000
 export class LibrarySkillFolder {
   #timer: ReturnType<typeof setTimeout> | undefined
   #stopped = false
+  /** Refreshes run one after another, so the newest routing is the last written. */
+  #queue: Promise<unknown> = Promise.resolve()
   readonly #folder: string
   readonly #load: () => Promise<LibrarySkill[]>
 
@@ -132,7 +134,13 @@ export class LibrarySkillFolder {
   }
 
   /** Ask Worktable now and match the folder. False when it couldn't answer. */
-  async refresh(): Promise<boolean> {
+  refresh(): Promise<boolean> {
+    const run = this.#queue.then(() => this.#refreshNow())
+    this.#queue = run.catch(() => undefined)
+    return run
+  }
+
+  async #refreshNow(): Promise<boolean> {
     let skills: LibrarySkill[]
     try {
       skills = await this.#load()

@@ -414,8 +414,6 @@ export const worktableChannel = createChatChannelPlugin({
           })
           .then(async () => {
             const changed = await keepToolEntries({
-              cfg: ctx.cfg,
-              accounts,
               accountId: ctx.accountId,
               label: await worktableLabel(ctx.account),
               log: ctx.log,

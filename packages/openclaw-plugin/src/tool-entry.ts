@@ -14,7 +14,14 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core"
 import { mutateConfigFile } from "openclaw/plugin-sdk/config-mutation"
-import { DEFAULT_ACCOUNT_ID, DEFAULT_MCP_SERVER, mcpServerName } from "./accounts.js"
+import {
+  accountSection,
+  channelSection,
+  DEFAULT_ACCOUNT_ID,
+  DEFAULT_MCP_SERVER,
+  listAccountIds,
+  mcpServerName,
+} from "./accounts.js"
 import type { ConnectorLogger } from "./connector.js"
 import { isSameEntry, worktableMcpServer } from "./pairing.js"
 import { encodeRoutes, parseRoutes, ROUTES_VARIABLE, type RoutedWorktable, type Routes } from "./router-host.js"
@@ -199,7 +206,18 @@ export function withAbsorbedEntries(servers: Servers, accounts: readonly Connect
   return next
 }
 
-/** The routes last written, once this Gateway has written any. */
+/** Every enabled account with an address and a token, as a draft of the config has them. */
+export function connectedAccounts(cfg: { channels?: unknown }): ConnectedAccount[] {
+  const section = channelSection(cfg)
+  return listAccountIds(section).flatMap((accountId) => {
+    const { enabled, server, token } = accountSection(section, accountId)
+    return enabled !== false && typeof server === "string" && typeof token === "string" && token
+      ? [{ accountId, server, token }]
+      : []
+  })
+}
+
+/** The routes the file held after this Gateway last checked them. */
 let written: Routes | null | undefined
 
 /**
@@ -226,8 +244,6 @@ let writing: Promise<unknown> = Promise.resolve()
  * change shape.
  */
 export async function keepToolEntries(options: {
-  cfg: OpenClawConfig
-  accounts: readonly ConnectedAccount[]
   accountId: string
   /** Undefined when the Worktable couldn't be asked. */
   label: WorktableLabel | null | undefined
@@ -239,19 +255,24 @@ export async function keepToolEntries(options: {
   const log = (line: string) => (options.log?.info ?? options.log?.warn)?.(line)
   const pass = writing.then(async () => {
     let change: "joined" | "separate" | "updated" | undefined
+    let routes: Routes | null = null
     await mutateConfigFile({
       mutate: (draft) => {
         const mcp = (draft.mcp ?? {}) as { servers?: Servers }
-        const next = plannedServers({ servers: mcp.servers, accounts: options.accounts, labels: learned, command })
+        // The accounts as the file has them now: another may have connected,
+        // or connected again with a new token, since this start began.
+        const next = plannedServers({ servers: mcp.servers, accounts: connectedAccounts(draft), labels: learned, command })
+        routes = routesOf((next ?? mcp.servers)?.[DEFAULT_MCP_SERVER])
         if (!next) return
         const before = isRouterEntry(mcp.servers?.[DEFAULT_MCP_SERVER])
         const after = isRouterEntry(next[DEFAULT_MCP_SERVER])
         change = after && !before ? "joined" : before && !after ? "separate" : "updated"
-        written = routesOf(next[DEFAULT_MCP_SERVER])
         mcp.servers = next
         draft.mcp = mcp as typeof draft.mcp
       },
     })
+    // What the file holds once written, whether or not this start changed it.
+    written = routes
     if (change === "joined")
       log("Worktable: agent previews are on, so the agent's Worktable tools now reach every connected Worktable through one entry, worktable.")
     else if (change === "separate")

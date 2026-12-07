@@ -192,7 +192,9 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
         const profile = profileFrom(result)
         if (profile) profiles.set(handle, { at: Date.now(), ok: true, profile })
       } else if (name === "worktable_spaces_write" && !result.isError) {
-        // A Space just made is named by its plain id next; know where it is first.
+        // A Space just made is named by its plain id next; know where it is
+        // first, from a read that starts after it was made.
+        await refreshing.get(handle)
         await readProfile(worktableFor(handle))
       }
       return result

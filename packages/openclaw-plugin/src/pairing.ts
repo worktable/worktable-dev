@@ -14,12 +14,11 @@ import {
   accountSection,
   channelSection,
   DEFAULT_ACCOUNT_ID,
-  listAccountIds,
   mcpServerName,
   newAccountId,
   withAccountSection,
 } from "./accounts.js"
-import { isRouterEntry, withAbsorbedEntries, type ConnectedAccount } from "./tool-entry.js"
+import { connectedAccounts, isRouterEntry, withAbsorbedEntries } from "./tool-entry.js"
 
 interface RedeemResult {
   mcpUrl: string
@@ -268,15 +267,6 @@ function addAgentConfig(
     })
     draft.channels = channels as typeof draft.channels
   }
-}
-
-/** Every account with an address and a token, as a draft of the config has them. */
-function connectedAccounts(draft: ConfigDraft): ConnectedAccount[] {
-  const section = channelSection(draft)
-  return listAccountIds(section).flatMap((accountId) => {
-    const { server, token } = accountSection(section, accountId)
-    return typeof server === "string" && typeof token === "string" && token ? [{ accountId, server, token }] : []
-  })
 }
 
 export function isSameEntry(

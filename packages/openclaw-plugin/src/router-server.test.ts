@@ -15,6 +15,11 @@ const TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "worktable_docs_read",
+    inputSchema: { type: "object", properties: { docPath: { type: "string" } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "worktable_threads_post",
     inputSchema: { type: "object", properties: { threadId: { type: "string" }, body: { type: "string" } } },
   },
@@ -118,7 +123,8 @@ function start(worktables: FakeWorktable[], defaultIndex: number | null) {
     input.end()
     await served
   })
-  return { request, call }
+  const write = (line: string) => input.write(`${line}\n`)
+  return { request, call, write }
 }
 
 describe("the OpenClaw router", () => {
@@ -181,6 +187,19 @@ describe("the OpenClaw router", () => {
     const router = start([{ url: stalled.url.href, calls: [], stop: async () => undefined, down: false }, acme], 0)
     const listed = (await router.request("tools/list")).result as { tools: Array<{ name: string }> }
     expect(listed.tools.map((tool) => tool.name)).toEqual(TOOLS.map((tool) => tool.name))
+  })
+
+  it("keeps serving after a line that isn't a request, and lets a read go elsewhere before any listing", async () => {
+    const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
+    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
+    running.push(own.stop, acme.stop)
+    own.down = true
+    const router = start([own, acme], 0)
+    router.write("null")
+    // No tools/list first: a read that names no Worktable still goes on to Acme.
+    const read = await router.call("worktable_docs_read", { docPath: "plan" })
+    expect(read.isError).toBeUndefined()
+    expect(acme.calls.some((call) => call.name === "worktable_docs_read")).toBe(true)
   })
 
   it("asks which Worktable when there is no Default and nothing names one", async () => {

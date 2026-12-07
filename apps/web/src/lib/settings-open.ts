@@ -19,6 +19,22 @@ export function openSettings(section?: SettingsSectionId): void {
   )
 }
 
+// An agent Settings → Agents should open at, taken once by whoever shows it.
+let requestedAgent: string | null = null
+
+/** Open Settings → Agents at one agent, such as a request to join. */
+export function openAgentSettings(agentId: string): void {
+  requestedAgent = agentId
+  openSettings("agents")
+}
+
+/** The agent asked for by openAgentSettings, once. */
+export function takeRequestedAgent(): string | null {
+  const agentId = requestedAgent
+  requestedAgent = null
+  return agentId
+}
+
 /** Subscribe to openSettings calls; returns the unsubscribe function. */
 export function onOpenSettings(
   handler: (section?: SettingsSectionId) => void

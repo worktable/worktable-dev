@@ -216,11 +216,11 @@ const SCOPE_EXPORTS = {
   // lifecycle maintenance no request identity reaches, commentAccess, which
   // only names the level assertSpaceAccess then checks, teamScopeCeiling,
   // which only reads a stored ceiling, changesOnlyAccess, which only
-  // reads a change, isJoinPending, which only reads a flag that takes access
-  // away, and agentJoinApprovalEnabled, which reads the environment.
+  // reads a change, and isJoinPending, which only reads a flag that takes access
+  // away.
   other: [
     "TeamAccessError", "commentAccess", "teamScopeCeiling", "changesOnlyAccess", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
-    "isJoinPending", "agentJoinApprovalEnabled",
+    "isJoinPending",
     "resetTeamSpacePoliciesAfterContentReplacement", "prepareTeamSpacePolicyResetForMissingRootRecovery",
     "finalizePendingTeamSpacePolicyReset", "retireTeamSpacePolicy",
   ],

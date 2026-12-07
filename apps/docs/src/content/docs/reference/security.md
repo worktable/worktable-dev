@@ -41,6 +41,7 @@ Space menu or **Settings → Team**. Renaming, archiving, or deleting a Space
 also requires managing its access. Threads inherit their Space's audience;
 participants identify who is involved. Worktable threads are visible to all members.
 
+A member's personal agent works only after an owner or admin approves it.
 Personal agents follow their member's current Space access unless narrowed; a
 narrowed agent cannot use Worktable threads. Owners and admins register team
 agents, which have independent grants. Space managers can grant those agents

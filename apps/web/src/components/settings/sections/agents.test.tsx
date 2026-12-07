@@ -209,6 +209,73 @@ test("on a Team, an admin sets a member's agent's access and removes it, and onl
   }
 })
 
+test("on a Team, a member's agent asking to join opens first for an admin, with access to choose; its member sees it waiting", () => {
+  const waiting = {
+    ...agent,
+    ownership: "personal",
+    id: "agent:priya-claude",
+    displayName: "Claude Code",
+    platform: "claude-code",
+    memberId: "member:priya",
+    ownerName: "Priya",
+    access: "edit",
+    spaceIds: null,
+    joinRequestedAt: "2026-12-06T10:00:00Z",
+    canManage: false,
+    canManageAccess: true,
+  }
+  const listing = {
+    connections: [
+      {
+        ...agent,
+        ownership: "personal",
+        id: "agent:admin-codex",
+        displayName: "Codex",
+        memberId: "member:admin",
+        access: "edit",
+        spaceIds: null,
+        lastSeenAt: "2026-12-06T11:00:00Z",
+        canManage: true,
+        canManageAccess: true,
+      },
+      waiting,
+    ],
+  }
+  const view = (memberId: string, connections: unknown[]) => {
+    initializeBrowserTeamContext({ worktableId: "wt", memberId, policyRevision: 1 })
+    const client = new QueryClient()
+    client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+    client.setQueryData(["agent-connections", false], { connections })
+    try {
+      return render(client)
+    } finally {
+      client.clear()
+      resetBrowserTeamContext()
+    }
+  }
+
+  const admin = view("member:admin", listing.connections)
+  // Requests come before the admin's own agents, and the first opens.
+  expect(admin.indexOf(">Requests<")).toBeGreaterThan(-1)
+  expect(admin.indexOf(">Requests<")).toBeLessThan(admin.indexOf(">Yours<"))
+  expect(admin).toContain("Priya’s agent")
+  expect(admin).toMatch(/Asked (Dec 6|6 Dec)/)
+  expect(accessMenu(admin)).toMatch(/>Edit</)
+  expect(admin).toContain("What it can do once approved.")
+  expect(admin).toContain(">Approve<")
+  expect(admin).toContain(">Decline<")
+  expect(admin).not.toContain(">Remove Agent<")
+
+  // Priya sees her own agent waiting, without access to set yet.
+  const priya = view("member:priya", [{ ...waiting, canManage: true }])
+  expect(priya).not.toContain(">Requests<")
+  expect(priya).toContain(">Waiting<")
+  expect(priya).toContain("Waiting for approval")
+  expect(priya).not.toContain('aria-label="Access"')
+  expect(priya).not.toContain(">Approve<")
+  expect(priya).toContain(">Remove Agent<")
+})
+
 test("a member sees a team agent's access without changing it", () => {
   initializeBrowserTeamContext({
     worktableId: "wt",

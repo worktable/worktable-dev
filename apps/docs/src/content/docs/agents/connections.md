@@ -546,6 +546,12 @@ select one to change its name, icon, access and Spaces, or to remove it. Its
 name is also its name in threads. On a Team, owners and admins set any agent's
 access and remove it; members manage their own.
 
+On a Team, an agent a member connects asks to join first. Owners and admins
+see it under **Requests** in **Settings → Agents** and on Home, choose its
+access, and approve or decline it. Until then the agent can't read or change
+anything, and each of its calls says it is waiting for approval. Owners' and
+admins' own agents join right away.
+
 To disconnect, remove the client configuration and remove the agent in
 **Settings → Agents**. Removing the configuration alone does not revoke
 access. Disconnect apps connected through Worktable Link in Cloud with

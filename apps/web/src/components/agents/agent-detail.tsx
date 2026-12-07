@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Check } from "lucide-react"
 import {
   AGENT_PLATFORMS,
+  DEFAULT_ACCESS_LEVEL,
   type AccessLevel,
   type AgentPlatformId,
   type GrokBotConnection,
@@ -17,7 +18,9 @@ import {
 } from "@worktable/ui/components/popover"
 import { toast } from "@worktable/ui/components/sonner"
 import { cn } from "@worktable/ui/lib/utils"
+import { activityQueryKeys } from "@/lib/activity"
 import {
+  approveAgentConnection,
   saveAgentChanges,
   type ListedAgentConnection,
   type ListedAgentInventory,
@@ -69,12 +72,12 @@ function ownerOf(
   return connection.ownerName ? `${connection.ownerName}’s agent` : undefined
 }
 
-function addedOn(iso: string | null): string | null {
+function addedOn(iso: string | null, verb = "Added"): string | null {
   if (!iso) return null
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return null
   const sameYear = date.getFullYear() === new Date().getFullYear()
-  return `Added ${date.toLocaleDateString(undefined, {
+  return `${verb} ${date.toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -104,6 +107,42 @@ export function AgentDetail({
   onBack?: () => void
   onGrokRemoved: () => void
 }) {
+  if (
+    entry.connection?.joinRequestedAt &&
+    entry.connection.memberId !== viewer
+  )
+    return (
+      <JoinRequestDetail
+        entry={entry}
+        connection={entry.connection}
+        viewer={viewer}
+        declining={removing}
+        onDecline={onRemove}
+        onBack={onBack}
+      />
+    )
+  return (
+    <AgentSettings
+      entry={entry}
+      info={info}
+      viewer={viewer}
+      onRemove={onRemove}
+      removing={removing}
+      onBack={onBack}
+      onGrokRemoved={onGrokRemoved}
+    />
+  )
+}
+
+function AgentSettings({
+  entry,
+  info,
+  viewer,
+  onRemove,
+  removing,
+  onBack,
+  onGrokRemoved,
+}: Parameters<typeof AgentDetail>[0]) {
   const queryClient = useQueryClient()
   const { connection, grok } = entry
   const [saved, setSaved] = useState(0)
@@ -231,7 +270,9 @@ export function AgentDetail({
               connection?.machine,
               connection ? ownerOf(connection, viewer) : null,
               connection?.link ? "Worktable Link" : null,
-              addedOn(connection?.connectedAt ?? null),
+              connection?.joinRequestedAt
+                ? "Waiting for approval"
+                : addedOn(connection?.connectedAt ?? null),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -273,7 +314,8 @@ export function AgentDetail({
         onName={(name) => save.mutate({ name })}
       />
 
-      {connection?.access ? (
+      {/* An owner or admin chooses its access when they approve it. */}
+      {connection?.access && !connection.joinRequestedAt ? (
         <DetailRow
           label="Access"
           description={
@@ -357,6 +399,97 @@ export function AgentDetail({
           onRemove={onRemove}
         />
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A member's agent asking to join, as an owner or admin sees it: who and what
+ * it is, the access it gets, and Approve or Decline.
+ */
+function JoinRequestDetail({
+  entry,
+  connection,
+  viewer,
+  declining,
+  onDecline,
+  onBack,
+}: {
+  entry: AgentEntry
+  connection: ListedAgentConnection
+  viewer: string | null
+  declining: boolean
+  onDecline: () => void
+  onBack?: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [level, setLevel] = useState<AccessLevel>(DEFAULT_ACCESS_LEVEL)
+  const approve = useMutation({
+    mutationFn: () => approveAgentConnection(connection, level),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
+      void queryClient.invalidateQueries({
+        queryKey: activityQueryKeys.pendingIn(),
+        exact: true,
+      })
+    },
+    onError: (error) =>
+      toast.error(
+        error instanceof Error
+          ? `Couldn’t approve the agent. ${error.message}`
+          : "Couldn’t approve the agent."
+      ),
+  })
+  const busy = approve.isPending || declining
+  return (
+    <div className="flex flex-col">
+      {onBack ? (
+        <div className="mb-3">
+          <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
+            <ArrowLeft className="size-4" />
+            Agents
+          </Button>
+        </div>
+      ) : null}
+      <header className="flex items-center gap-3 pb-4">
+        <AgentAvatar
+          name={entry.name}
+          platform={entry.platform}
+          icon={connection.icon}
+          className="size-9 shrink-0"
+        />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-base font-medium text-foreground">
+            {entry.name}
+          </h3>
+          <p className="truncate text-sm text-muted-foreground">
+            {[
+              AGENT_PLATFORMS[entry.platform]?.name,
+              connection.machine,
+              ownerOf(connection, viewer),
+              addedOn(connection.joinRequestedAt ?? null, "Asked"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+      </header>
+      <DetailRow label="Access" description="What it can do once approved.">
+        <AccessMenu
+          value={level}
+          alwaysOn={connection.mode === "always-on"}
+          disabled={busy}
+          onChange={setLevel}
+        />
+      </DetailRow>
+      <div className="flex items-center gap-2 border-t border-border/60 py-4">
+        <Button disabled={busy} onClick={() => approve.mutate()}>
+          {approve.isPending ? "Approving…" : "Approve"}
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={onDecline}>
+          {declining ? "Declining…" : "Decline"}
+        </Button>
+      </div>
     </div>
   )
 }

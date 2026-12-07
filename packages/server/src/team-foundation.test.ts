@@ -90,6 +90,7 @@ import {
 import { findTeamMember, findTeamMemberById } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import {
+  approveTeamAgent,
   bindTeamAgentCredential,
   canAccessSpace,
   canCreateTeamSpace,
@@ -164,6 +165,8 @@ async function connectTeamAgent(
 ): Promise<TokenIdentity> {
   const { createToken } = await import("./token-store.ts")
   const agent = createTeamAgent({ name, platform: "codex", ownership }, by)
+  // A member's own agent works once the owner lets it in.
+  if (agent.joinRequestedAt !== null) approveTeamAgent(agent.id, owner)
   const credential = await createToken({
     agent: "codex",
     scopes: ["threads:read", "threads:write"],
@@ -536,6 +539,7 @@ describe("team foundation", () => {
       { name: "Bob Helper", platform: "codex", ownership: "personal" },
       member
     )
+    approveTeamAgent(personal.id, owner)
     bindTeamAgentCredential(personal.id, "local-token:bob-helper", member)
     const helper = resolveTeamAgentCredential({
       ...owner,
@@ -690,6 +694,7 @@ describe("team foundation", () => {
       { name: "Bob Codex", platform: "codex", ownership: "personal" },
       member
     )
+    approveTeamAgent(bobAgent.id, owner)
     bindTeamAgentCredential(aliceAgent.id, "local-token:alice", owner)
     bindTeamAgentCredential(bobAgent.id, "local-token:bob", member)
     const credential = (id: string): TokenIdentity => ({
@@ -780,6 +785,7 @@ describe("team foundation", () => {
         scopes: scopesForLevel("read-reply"),
       })
     )
+    approveTeamAgent(first.connection.id, owner)
     const content = new Hono()
     content.use("/api/*", trustedLocalIdentity())
     content.route("/api/spaces/:spaceId/documents", documentsRouter)
@@ -1904,9 +1910,7 @@ test("a member's agent asks to join and works only once an owner or admin approv
       }
     ).result
   }
-  const names = ["WORKTABLE_AGENT_JOIN_APPROVAL", "WORKTABLE_MCP_PREVIEW"]
-  const previous = names.map((name) => process.env[name])
-  process.env["WORKTABLE_AGENT_JOIN_APPROVAL"] = "1"
+  const previous = process.env["WORKTABLE_MCP_PREVIEW"]
   process.env["WORKTABLE_MCP_PREVIEW"] = "1"
   try {
     // Bob's Claude Code signs in: it asks to join instead of joining.
@@ -1983,6 +1987,13 @@ test("a member's agent asks to join and works only once an owner or admin approv
       )
     ).rejects.toThrow(TeamAccessError)
 
+    // The request waits in Alice's Inbox, not in Bob's.
+    const requests = async (identity: TokenIdentity) =>
+      (await runWithTeamIdentity(identity, () => listPending(identity))).items
+        .filter((item) => item.kind === "agentJoinRequest")
+        .map((item) => item.kind === "agentJoinRequest" && item.agentId)
+    expect(await requests(owner)).toContain(agentId)
+    expect(await requests(member)).toEqual([])
     // Alice approves it at Read Only.
     const approved = await runWithTeamIdentity(owner, () =>
       approveAgentConnection(agentId, permissionGroupsForLevel("read-only"))
@@ -2000,6 +2011,7 @@ test("a member's agent asks to join and works only once an owner or admin approv
     expect(
       (oriented.structuredContent?.["worktables"] as Array<Record<string, unknown>>)[0]
     ).not.toHaveProperty("waiting")
+    expect(await requests(owner)).not.toContain(agentId)
     // Alice's choice holds: Bob may narrow it, not widen it.
     await expect(
       runWithTeamIdentity(member, () =>
@@ -2045,10 +2057,8 @@ test("a member's agent asks to join and works only once an owner or admin approv
     expect(left.some((connection) => connection.id === third.team!.agentId)).toBe(false)
     expect(left.some((connection) => connection.id === agentId)).toBe(false)
   } finally {
-    names.forEach((name, index) => {
-      if (previous[index] === undefined) delete process.env[name]
-      else process.env[name] = previous[index]
-    })
+    if (previous === undefined) delete process.env["WORKTABLE_MCP_PREVIEW"]
+    else process.env["WORKTABLE_MCP_PREVIEW"] = previous
   }
 })
 
@@ -3653,8 +3663,16 @@ test("linked Cloud agents require an explicit local member binding and follow li
       "workos_bob",
       member.team!.userId!
     )
-  expect((await (await request()).json()).result.isError).toBe(true)
+  // Through Worktable Link too, Bob's agent first asks to join.
+  const asked = (await (await request()).json()).result
+  expect(asked.isError).toBe(true)
+  expect(asked.content[0].text).toContain("join_pending")
   expect((await readDoc("original", "linked-proof")).data).toBeNull()
+  const waiting = (
+    await runWithTeamIdentity(owner, listTeamAgentConnections)
+  ).find((connection) => connection.joinRequestedAt)!
+  approveTeamAgent(waiting.id, owner)
+  expect((await (await request()).json()).result.isError).toBe(true)
   // Signing in is connecting: the member's setup shows it before the agent
   // has done anything.
   expect(
@@ -3745,6 +3763,7 @@ test("operator recovery preserves members and grants while requiring fresh sessi
     { name: "Bob Codex", platform: "codex", ownership: "personal" },
     member
   )
+  approveTeamAgent(agent.id, owner)
   bindTeamAgentCredential(agent.id, "local-token:backup-bob", member)
   bindTeamAgentCredential(agent.id, "oauth:backup-bob", member)
   const cloudCredential: TokenIdentity = {

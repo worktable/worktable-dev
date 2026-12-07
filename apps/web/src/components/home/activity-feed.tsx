@@ -487,19 +487,6 @@ export function ActivityItem({
           </button>
         )}
       </p>
-      {opens && open && entry.target.kind === "collection" && (
-        <Suspense fallback={null}>
-          {/* Its links and buttons sit above the line's link too. */}
-          <div className="relative z-20">
-            <ActivityRecordChanges
-              spaceId={entry.spaceId!}
-              collectionId={entry.target.collectionId}
-              records={entry.records!}
-              calls={entry.calls!}
-            />
-          </div>
-        </Suspense>
-      )}
       {entry.quote && entry.action.startsWith("comment.") && (
         <Quote className="mt-1.5 line-clamp-2">
           {entry.quote}
@@ -516,6 +503,19 @@ export function ActivityItem({
         >
           {spaceName}
         </p>
+      )}
+      {opens && open && entry.target.kind === "collection" && (
+        <Suspense fallback={null}>
+          {/* Its links and buttons sit above the line's link too. */}
+          <div className="relative z-20">
+            <ActivityRecordChanges
+              spaceId={entry.spaceId!}
+              collectionId={entry.target.collectionId}
+              records={entry.records!}
+              calls={entry.calls!}
+            />
+          </div>
+        </Suspense>
       )}
     </ActivityTimelineEntry>
   )

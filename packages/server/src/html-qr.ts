@@ -29,7 +29,7 @@ const MAX_CODES = 50
 const MAX_ADDRESS = 1_000
 
 /** Changes whenever how codes are drawn changes, for frame revisions. */
-export const HTML_QR_VERSION = "qr-2"
+export const HTML_QR_VERSION = "qr-3"
 
 const HINT = /data-qr/i
 

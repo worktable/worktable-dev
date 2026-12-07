@@ -98,7 +98,7 @@ const ICONS = `
 svg[data-icon]{vertical-align:-0.125em;flex-shrink:0}
 svg[data-icon]:not([width]){width:1em}
 svg[data-icon]:not([height]){height:1em}
-svg[data-qr]:not([width]){width:10em}
+svg[data-qr]:not([width]):not([height]){width:10em}
 svg[data-qr]:not([height]){height:auto;aspect-ratio:1}`
 
 /**

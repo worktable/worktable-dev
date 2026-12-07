@@ -169,6 +169,24 @@ function canonical(value: unknown): string {
   )
 }
 
+/**
+ * The router's Worktables given back their own entries, as when previews go
+ * off: for a change that replaces the router entry, such as connecting the
+ * first Worktable again, so the others keep their tools until the next start
+ * joins them again.
+ */
+export function withAbsorbedEntries(servers: Servers, accounts: readonly ConnectedAccount[]): Servers {
+  const stored = routesOf(servers[DEFAULT_MCP_SERVER])
+  if (!stored) return servers
+  const next = { ...servers }
+  for (const { account: accountId } of stored.worktables) {
+    const account = accounts.find((candidate) => candidate.accountId === accountId)
+    const name = mcpServerName(accountId)
+    if (account && name !== DEFAULT_MCP_SERVER && next[name] === undefined) next[name] = ownEntry(account)
+  }
+  return next
+}
+
 /** The routes last written, once this Gateway has written any. */
 let written: Routes | null | undefined
 

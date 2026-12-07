@@ -14,10 +14,12 @@ import {
   accountSection,
   channelSection,
   DEFAULT_ACCOUNT_ID,
+  listAccountIds,
   mcpServerName,
   newAccountId,
   withAccountSection,
 } from "./accounts.js"
+import { isRouterEntry, withAbsorbedEntries, type ConnectedAccount } from "./tool-entry.js"
 
 interface RedeemResult {
   mcpUrl: string
@@ -241,7 +243,12 @@ function addAgentConfig(
   const current = mcp.servers?.[name]
   const own = worktableMcpServer(mcpUrl, token)
   if (current ? !isSameEntry(current, own) : addMissing) {
-    mcp.servers = { ...(mcp.servers ?? {}), [name]: own }
+    // Replacing the router (agent previews) gives the other Worktables it
+    // reached their own entries back; the next start joins them again.
+    const servers = isRouterEntry(current)
+      ? withAbsorbedEntries(mcp.servers ?? {}, connectedAccounts(draft))
+      : (mcp.servers ?? {})
+    mcp.servers = { ...servers, [name]: own }
     draft.mcp = mcp as typeof draft.mcp
   }
   const folder = libraryFolder(undefined, accountId)
@@ -261,6 +268,15 @@ function addAgentConfig(
     })
     draft.channels = channels as typeof draft.channels
   }
+}
+
+/** Every account with an address and a token, as a draft of the config has them. */
+function connectedAccounts(draft: ConfigDraft): ConnectedAccount[] {
+  const section = channelSection(draft)
+  return listAccountIds(section).flatMap((accountId) => {
+    const { server, token } = accountSection(section, accountId)
+    return typeof server === "string" && typeof token === "string" && token ? [{ accountId, server, token }] : []
+  })
 }
 
 export function isSameEntry(

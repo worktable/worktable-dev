@@ -367,9 +367,16 @@ describe("OpenClaw Worktable connector", () => {
     expect(await createOpenClawReplyOutbox(env).askedTopic(target)).toBe(false)
     expect(await connector.processOne()).toBe(true)
     expect(await connector.processOne()).toBe(true)
+    // An ask left by an answer delivered after a restart is cleared by the
+    // thread's next turn that isn't asked.
+    await createOpenClawReplyOutbox(env).askTopic(target)
+    client.deliveries.push({ ...delivery("msg_4", "thr_alpha"), titleChosen: true })
+    expect(await connector.processOne()).toBe(true)
+    expect(await createOpenClawReplyOutbox(env).askedTopic(target)).toBe(false)
 
     expect(dispatcher.calls.map((call) => call.nameThread === true)).toEqual([
       true,
+      false,
       false,
       false,
     ])

@@ -913,9 +913,14 @@ export class WorktableConnector {
           }
           // An answer OpenClaw delivers after a restart takes another route
           // to Worktable; this tells that route the answer starts with a topic.
+          // A turn that isn't asked clears an ask that route left behind.
           if (turn.nameThread)
             await this.#replyOutbox
               .askTopic(turn.threadTarget)
+              .catch(() => undefined)
+          else if (delivery.kind !== "comments")
+            await this.#replyOutbox
+              .forgetTopic(turn.threadTarget)
               .catch(() => undefined)
           const reply = await this.#dispatcher.dispatch(
             {

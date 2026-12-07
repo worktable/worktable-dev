@@ -607,7 +607,8 @@ export const worktableChannel = createChatChannelPlugin({
               ctx.deliveryQueueId ?? `openclaw-out:${crypto.randomUUID()}`,
           })
         )
-        if (asked) await outbox.forgetTopic(target).catch(() => undefined)
+        // The ask stays: OpenClaw may send this again under the same key, and
+        // it must read the same. The thread's next turn clears it.
         return {
           messageId: result.messageId,
           conversationId: result.threadId,

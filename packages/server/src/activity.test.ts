@@ -478,9 +478,9 @@ describe("workspace activity", () => {
 
   it("says when an agent changes an HTML Doc someone else made", async () => {
     const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Board</h1></body></html>`
-    // The agent's two edits must be more than an edit session apart and on
-    // one UTC day to read as one line, so the clock starts at 10:00 UTC: the
-    // last one past, today's or yesterday's.
+    // The agent's edits must be more than an edit session apart and on one
+    // UTC day, so the clock starts at 10:00 UTC: the last one past, today's
+    // or yesterday's.
     const start = new Date()
     start.setUTCHours(10, 0, 0, 0)
     if (start.getTime() > Date.now()) start.setUTCDate(start.getUTCDate() - 1)
@@ -507,20 +507,27 @@ describe("workspace activity", () => {
       ["doc.edited", "agent", "Codex"],
       ["doc.created", "person", "Owner"],
     ])
-    // An hour later, the agent changes the page itself.
-    setSystemTime(new Date(start.getTime() + 61 * 60_000))
-    const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
-    await agentTool("worktable_html_write", {
-      action: "update",
-      spaceId: "company",
-      htmlId: "board",
-      expectedRevision: revision,
-      edits: [{ oldText: "<h1>Board</h1>", newText: "<h1>Hiring board</h1>" }],
-    })
+    const edit = async (from: string, to: string) => {
+      const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
+      await agentTool("worktable_html_write", {
+        action: "update",
+        spaceId: "company",
+        htmlId: "board",
+        expectedRevision: revision,
+        edits: [{ oldText: from, newText: to }],
+      })
+    }
+    // Half an hour later, the agent changes the page itself: within the
+    // hour, the same agent and the same page stay one line.
+    setSystemTime(new Date(start.getTime() + 31 * 60_000))
+    await edit("<h1>Board</h1>", "<h1>Hiring board</h1>")
+    // Past an hour from that, another change starts a line of its own.
+    setSystemTime(new Date(start.getTime() + 95 * 60_000))
+    await edit("<h1>Hiring board</h1>", "<h1>Hiring</h1>")
     setSystemTime()
-    // The same day, the same agent and the same page stay one line.
     const page = await request<ActivityPage>("/api/activity?spaceId=company")
     expect(page.entries.map((entry) => [entry.action, entry.repeats])).toEqual([
+      ["doc.edited", 1],
       ["doc.edited", 2],
       ["doc.created", 1],
     ])

@@ -63,9 +63,13 @@ export function ActorBadge({
 const activityLinkClass =
   "font-medium text-foreground outline-none after:absolute after:inset-0 after:z-10 after:rounded-lg hover:text-primary-text focus-visible:text-primary-text focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
 
-function TargetLink({ entry }: { entry: ActivityEntry }) {
+/** The destination link on a line whose row opens it instead. */
+const activityInlineLinkClass =
+  "relative z-20 font-medium text-foreground outline-none hover:text-primary-text focus-visible:text-primary-text"
+
+function TargetLink({ entry, stretched = true }: { entry: ActivityEntry; stretched?: boolean }) {
   const target = entry.target
-  const className = activityLinkClass
+  const className = stretched ? activityLinkClass : activityInlineLinkClass
   if (target.kind === "doc" && (target.folder || target.missing)) {
     // A folder, or a Doc that is gone: its name, with nothing to open.
     return (
@@ -209,12 +213,12 @@ function records(count: number | undefined): string {
 }
 
 /** One plain sentence: who did what to which thing. */
-function Sentence({ entry }: { entry: ActivityEntry }) {
+function Sentence({ entry, stretched = true }: { entry: ActivityEntry; stretched?: boolean }) {
   const nameOf = useActorName()
   const who = (
     <span className="font-medium text-foreground">{nameOf(entry.actor)}</span>
   )
-  const what = <TargetLink entry={entry} />
+  const what = <TargetLink entry={entry} stretched={stretched} />
   const times = entry.repeats > 1 ? ` ${entry.repeats} times` : ""
   if (entry.actor.kind === "system") {
     const passive: Partial<Record<ActivityEntry["action"], string>> = {
@@ -389,7 +393,7 @@ export function ActivityList({ children }: { children: ReactNode }) {
 
 function ActivityRow({ children }: { children: ReactNode }) {
   return (
-    <li className="relative isolate flex min-h-11 items-baseline gap-3 rounded-lg px-2 py-2.5 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover">
+    <li className="relative isolate flex min-h-11 items-baseline gap-3 rounded-lg px-2 py-2.5 transition-colors has-[a:focus-visible]:bg-surface-hover has-[a:hover]:bg-surface-hover has-[[data-row-toggle]:hover]:bg-surface-hover">
       {children}
     </li>
   )
@@ -473,15 +477,18 @@ export function ActivityItem({
   return (
     <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last}>
       <p className="break-words">
-        <Sentence entry={entry} />
+        <Sentence entry={entry} stretched={!opens} />
         {opens && (
           <button
             type="button"
+            data-row-toggle=""
             aria-expanded={open}
             aria-label={open ? "Hide Changes" : "Show Changes"}
             onClick={() => setOpen(!open)}
-            // Above the line's link, which covers the whole row.
-            className="relative z-20 ml-1 inline-flex size-5 translate-y-1 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            // The whole row opens the line, an easy target on a phone; the
+            // collection's name above it still goes to the collection. No
+            // transform here: it would hold the row-wide target to the button.
+            className="ml-1 inline-flex size-5 align-middle items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground after:absolute after:inset-0 after:z-10 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
           >
             <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
           </button>

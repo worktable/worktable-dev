@@ -48,6 +48,7 @@ import {
 } from "@worktable/ui/components/select"
 import {
   ResponsiveDialog,
+  ResponsiveDialogBody,
   ResponsiveDialogContent,
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
@@ -770,14 +771,17 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
               {qrLink ? documentName(qrLink) : ""}
             </ResponsiveDialogTitle>
           </ResponsiveDialogHeader>
-          {qrLink?.url ? (
-            <Suspense fallback={<Skeleton className="size-52 rounded-xl" />}>
-              <ShareLinkQr
-                url={qrLink.url}
-                title={qrLink.label || documentName(qrLink)}
-              />
-            </Suspense>
-          ) : null}
+          {/* Scrolls on a short screen, so the code's actions stay reachable. */}
+          <ResponsiveDialogBody>
+            {qrLink?.url ? (
+              <Suspense fallback={<Skeleton className="size-52 rounded-xl" />}>
+                <ShareLinkQr
+                  url={qrLink.url}
+                  title={qrLink.label || documentName(qrLink)}
+                />
+              </Suspense>
+            ) : null}
+          </ResponsiveDialogBody>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
     </section>

@@ -90,8 +90,14 @@ describe("startServer with a rejected workspace folder", () => {
     server = startServer(0, "127.0.0.1");
     const base = `http://127.0.0.1:${server.port}`;
 
+    // The process answers, and says the Worktable itself is not being served.
     const health = await fetch(`${base}/health`);
     expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({
+      ok: true,
+      ready: false,
+      readiness: "not-adopted",
+    });
 
     const api = await fetch(`${base}/api/spaces`);
     expect(api.status).toBe(503);
@@ -100,6 +106,22 @@ describe("startServer with a rejected workspace folder", () => {
     // original file remains.
     expect(existsSync(join(root, "spaces"))).toBe(false);
     expect(existsSync(join(root, "worktable.workspace.json"))).toBe(false);
+  });
+
+  it("reports ready only once its workspace is open and served", async () => {
+    root = mkdtempSync(join(tmpdir(), "worktable-ready-boot-"));
+    appDir = mkdtempSync(join(tmpdir(), "worktable-appdir-"));
+    setWorkspaceRootOverride(root);
+    setAppDirOverride(appDir);
+
+    server = startServer(0, "127.0.0.1");
+    const base = `http://127.0.0.1:${server.port}`;
+
+    expect((await fetch(`${base}/api/spaces`)).status).not.toBe(503);
+    expect(await (await fetch(`${base}/health`)).json()).toMatchObject({
+      ready: true,
+      readiness: "ready",
+    });
   });
 
   it("fails closed when interrupted-replacement recovery throws", async () => {
@@ -118,7 +140,12 @@ describe("startServer with a rejected workspace folder", () => {
     server = startServer(0, "127.0.0.1");
     const base = `http://127.0.0.1:${server.port}`;
 
-    expect((await fetch(`${base}/health`)).status).toBe(200);
+    const health = await fetch(`${base}/health`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({
+      ready: false,
+      readiness: "setup-failed",
+    });
     expect((await fetch(`${base}/api/spaces`)).status).toBe(503);
     expect(seedSchedules).toBe(0);
     expect(existsSync(join(root, "spaces"))).toBe(false);

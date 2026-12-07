@@ -5,6 +5,15 @@ import {
   healthPayload,
   healthRouter,
 } from "./routes/health.ts"
+import {
+  beginWorkspaceStartup,
+  resetWorkspaceSafetyForTests,
+} from "./workspace-safety.ts"
+import {
+  scheduleWorkspaceReplacement,
+  setWorkspaceReplacementExecutor,
+  type ScheduledWorkspaceReplacement,
+} from "./workspace-replacement-coordinator.ts"
 
 describe("health route", () => {
   it("returns the worktable service marker so clients can identify the server", async () => {
@@ -21,6 +30,70 @@ describe("health route", () => {
       protocolVersion: DESKTOP_CONNECTION_PROTOCOL_VERSION,
       provider: "selfHosted",
     })
+  })
+
+  it("is not ready until this server start has opened its workspace and finished what requests wait on", async () => {
+    try {
+      // A start that was abandoned with work still running.
+      let finishAbandoned = () => {}
+      beginWorkspaceStartup().track(
+        new Promise<void>((resolve) => {
+          finishAbandoned = resolve
+        })
+      )
+
+      const startup = beginWorkspaceStartup()
+      expect(healthPayload()).toMatchObject({
+        ready: false,
+        readiness: "starting",
+      })
+      let finishSeed = () => {}
+      const seed = startup.track(
+        new Promise<void>((resolve) => {
+          finishSeed = resolve
+        })
+      )
+      startup.opened()
+      // The abandoned start's work settling says nothing about this one.
+      finishAbandoned()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(healthPayload().readiness).toBe("starting")
+
+      finishSeed()
+      await seed
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(healthPayload()).toMatchObject({
+        ready: true,
+        readiness: "ready",
+      })
+    } finally {
+      resetWorkspaceSafetyForTests()
+    }
+  })
+
+  it("says a replacement is running for as long as it refuses workspace requests", async () => {
+    let running: ScheduledWorkspaceReplacement | null = null
+    setWorkspaceReplacementExecutor((replacement) => {
+      running = replacement
+    })
+    try {
+      scheduleWorkspaceReplacement({
+        stagingPath: "",
+        backupPath: "",
+        contentCheckpoint: "",
+        onSucceeded: async () => {},
+        onFailed: async () => {},
+      })
+      expect(healthPayload()).toMatchObject({
+        ready: false,
+        readiness: "replacing",
+      })
+      while (!running) await new Promise((resolve) => setTimeout(resolve, 0))
+      await (running as ScheduledWorkspaceReplacement).onSucceeded()
+      expect(healthPayload().readiness).not.toBe("replacing")
+    } finally {
+      setWorkspaceReplacementExecutor(null)
+    }
   })
 
   it("marks hosted processes for the separate Worktable Cloud provider", () => {

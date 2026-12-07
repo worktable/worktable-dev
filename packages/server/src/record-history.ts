@@ -278,6 +278,8 @@ export interface RecordChangeNote {
   /** One id shared by every Record a single call changed. */
   call?: string
   reason?: string
+  /** The kept change this one puts back. */
+  undoes?: string
 }
 
 /**
@@ -319,6 +321,7 @@ export async function noteRecordChange(
       ...(fields ? { fields } : {}),
       ...(metadata ? { metadata } : {}),
       ...(note.reason ? { reason: note.reason.slice(0, MAX_REASON_CHARS) } : {}),
+      ...(note.undoes ? { undoes: note.undoes } : {}),
       // The state it found and the one it left, so a reader's revision can be
       // followed through the changes to now.
       ...(before ? { from: recordRevision(before) } : {}),

@@ -61,7 +61,7 @@ function columnFor(
 const LIST_TYPES = new Set(["multi_select", "relation", "document", "file"])
 
 /** Every document a kept value names, to look them all up in one request. */
-function documentPaths(
+export function documentPaths(
   changes: readonly RecordChange[],
   schema: RecordCollectionSchema | undefined
 ): string[] {

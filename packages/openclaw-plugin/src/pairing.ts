@@ -18,6 +18,7 @@ import {
   newAccountId,
   withAccountSection,
 } from "./accounts.js"
+import { connectedAccounts, isRouterEntry, withAbsorbedEntries } from "./tool-entry.js"
 
 interface RedeemResult {
   mcpUrl: string
@@ -241,7 +242,12 @@ function addAgentConfig(
   const current = mcp.servers?.[name]
   const own = worktableMcpServer(mcpUrl, token)
   if (current ? !isSameEntry(current, own) : addMissing) {
-    mcp.servers = { ...(mcp.servers ?? {}), [name]: own }
+    // Replacing the router (agent previews) gives the other Worktables it
+    // reached their own entries back; the next start joins them again.
+    const servers = isRouterEntry(current)
+      ? withAbsorbedEntries(mcp.servers ?? {}, connectedAccounts(draft))
+      : (mcp.servers ?? {})
+    mcp.servers = { ...servers, [name]: own }
     draft.mcp = mcp as typeof draft.mcp
   }
   const folder = libraryFolder(undefined, accountId)

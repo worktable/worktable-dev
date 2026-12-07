@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test"
+import { plannedServers } from "./tool-entry.js"
 import {
   copyFile,
   mkdir,
@@ -418,6 +419,34 @@ describe("OpenClaw Worktable pairing completion", () => {
     const completed = await read()
     expect(resolveWorktableAccount(completed, "acme-team-2").pendingPairingCode).toBeUndefined()
     expect(resolveWorktableAccount(completed).pendingPairingCode).toBe("PAIR1-CODE1")
+
+    // With agent previews the router took both Worktables. Connecting the
+    // first again replaces the router, and the second gets its own entry back.
+    const routed = plannedServers({
+      servers: completed.mcp.servers,
+      accounts: connectedWorktableAccounts(completed),
+      labels: new Map([
+        ["default", { handle: "k7q2m9xd", name: "Personal" }],
+        ["acme-team-2", { handle: "p3x8w2ra", name: "Acme Team" }],
+      ]),
+      command: { command: "node", args: ["router.js"] },
+    })!
+    expect(routed).not.toHaveProperty("worktable-acme-team-2")
+    await writeFile(configPath, JSON.stringify({ ...completed, mcp: { servers: routed } }))
+    await pair(personal, "PAIR4-CODE4")
+    expect((await read()).mcp.servers).toEqual({
+      "worktable-acme-team": { url: "https://x.example/mcp" },
+      worktable: {
+        url: `${personal}/mcp`,
+        transport: "streamable-http",
+        headers: { Authorization: "Bearer wtb_personal_2" },
+      },
+      "worktable-acme-team-2": {
+        url: `${team}/mcp`,
+        transport: "streamable-http",
+        headers: { Authorization: "Bearer wtb_acmeteam_2" },
+      },
+    })
   }, OPENCLAW_RUNTIME_TIMEOUT_MS)
 
   it("sends the token to the MCP address only on the Worktable it paired with", async () => {

@@ -21,6 +21,7 @@ export const OPENCLAW_PUBLIC_FILES = [
   "index.ts",
   "openclaw.plugin.json",
   "package.json",
+  "router.ts",
   "scripts/build.ts",
   "scripts/pack-dogfood.ts",
   "scripts/skill-package.ts",
@@ -48,8 +49,15 @@ export const OPENCLAW_PUBLIC_FILES = [
   "src/package-contract.test.ts",
   "src/pairing.test.ts",
   "src/pairing.ts",
+  "src/read-only-tools.ts",
   "src/reply-outbox.ts",
+  "src/router-core.ts",
+  "src/router-host.ts",
+  "src/router-server.test.ts",
+  "src/router-server.ts",
   "src/runtime.ts",
+  "src/tool-entry.test.ts",
+  "src/tool-entry.ts",
   "src/types.ts",
   "src/worktable-client.test.ts",
   "src/worktable-client.ts",
@@ -57,6 +65,35 @@ export const OPENCLAW_PUBLIC_FILES = [
   "src/worktable-contract.ts",
   "tsconfig.json",
 ] as const
+
+/**
+ * @worktable/mcp-router, which the plugin bundles, travels with the public
+ * source under vendor/mcp-router so it builds on its own.
+ */
+const ROUTER_SOURCES = [
+  "LICENSE",
+  "src/cursor.ts",
+  "src/directory.ts",
+  "src/errors.ts",
+  "src/ids.ts",
+  "src/index.ts",
+  "src/merge.ts",
+  "src/route.ts",
+  "src/router.ts",
+  "src/tool.ts",
+].map((file) => ({
+  path: `vendor/mcp-router/${file.replace(/^src\//, "")}`,
+  source: `packages/mcp-router/${file}`,
+}))
+
+export const OPENCLAW_VENDOR_FILES = ROUTER_SOURCES.map(({ path }) => path)
+
+/** The one plugin file that names the router's place, and where it points in the export. */
+const ROUTER_CORE = {
+  path: "src/router-core.ts",
+  from: '"../../mcp-router/src/index.ts"',
+  to: '"../vendor/mcp-router/index.ts"',
+}
 
 const OPENCLAW_SKILL_SOURCES = skillsFor("openclaw", WORKTABLE_SKILLS).flatMap(
   (skill) =>
@@ -120,6 +157,22 @@ export async function exportOpenClawPlugin(
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`Public plugin source must be a regular file: ${path}`)
     }
+    let contents: Uint8Array = await readFile(sourcePath)
+    if (path === ROUTER_CORE.path) {
+      const text = new TextDecoder().decode(contents)
+      if (!text.includes(ROUTER_CORE.from))
+        throw new Error(`${path} no longer imports ${ROUTER_CORE.from}; update the exporter`)
+      contents = new TextEncoder().encode(text.replace(ROUTER_CORE.from, ROUTER_CORE.to))
+    }
+    rendered.set(path, contents)
+    files[path] = sha256(contents)
+  }
+  for (const { path, source } of ROUTER_SOURCES) {
+    const sourcePath = join(skillRepositoryRoot, source)
+    const metadata = await lstat(sourcePath)
+    if (!metadata.isFile() || metadata.isSymbolicLink()) {
+      throw new Error(`Router source must be a regular file: ${path}`)
+    }
     const contents = await readFile(sourcePath)
     rendered.set(path, contents)
     files[path] = sha256(contents)
@@ -178,6 +231,7 @@ async function main(): Promise<void> {
     "--porcelain",
     "--",
     "packages/openclaw-plugin",
+    "packages/mcp-router",
     "plugins/worktable/skill-inventory.json",
     "plugins/worktable/skills",
     "skills",

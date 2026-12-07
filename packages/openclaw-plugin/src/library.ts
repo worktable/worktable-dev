@@ -23,6 +23,8 @@ export interface LibrarySkill {
   library?: string
   /** The `mcp.servers` entry to read it through, for a Worktable after the first. */
   server?: string
+  /** Through the one `worktable` entry (agent previews): the Worktable to name, `@handle`. */
+  worktable?: string
 }
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -47,7 +49,7 @@ const LIBRARIES = new Set(["worktable", "space", "agent"])
 
 /** What worktable_skills_read reads a skill by. */
 function selector(skill: LibrarySkill): Record<string, string> {
-  return { name: skill.name, ...(skill.read ?? {}) }
+  return { name: skill.name, ...(skill.read ?? {}), ...(skill.worktable ? { worktable: skill.worktable } : {}) }
 }
 
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? []
@@ -121,6 +123,8 @@ export const FIRST_RETRY_MS = 5 * 1000
 export class LibrarySkillFolder {
   #timer: ReturnType<typeof setTimeout> | undefined
   #stopped = false
+  /** Refreshes run one after another, so the newest routing is the last written. */
+  #queue: Promise<unknown> = Promise.resolve()
   readonly #folder: string
   readonly #load: () => Promise<LibrarySkill[]>
 
@@ -130,7 +134,13 @@ export class LibrarySkillFolder {
   }
 
   /** Ask Worktable now and match the folder. False when it couldn't answer. */
-  async refresh(): Promise<boolean> {
+  refresh(): Promise<boolean> {
+    const run = this.#queue.then(() => this.#refreshNow())
+    this.#queue = run.catch(() => undefined)
+    return run
+  }
+
+  async #refreshNow(): Promise<boolean> {
     let skills: LibrarySkill[]
     try {
       skills = await this.#load()
@@ -189,7 +199,11 @@ export function startLibrary(
     librarySkills(): Promise<Record<string, unknown>>
     close(): Promise<void>
   }>,
-  env?: NodeJS.ProcessEnv
+  env?: NodeJS.ProcessEnv,
+  /** The Worktable's handle while the one `worktable` entry reaches it (agent previews). */
+  routed: () => string | undefined = () => undefined,
+  /** Settles once the routes are known; the first refresh waits for it. */
+  ready: Promise<unknown> = Promise.resolve()
 ): LibrarySkillFolder {
   const named = account.accountId !== DEFAULT_ACCOUNT_ID
   const folder = new LibrarySkillFolder(
@@ -198,18 +212,24 @@ export function startLibrary(
       const worktable = await client()
       try {
         const skills = librarySkillsFrom(await worktable.librarySkills())
-        return named
-          ? skills.map((skill) => ({
-              ...skill,
-              listed: `${skill.listed}-${account.accountId}`,
-              ...(account.mcpServer ? { server: account.mcpServer } : {}),
-            }))
-          : skills
+        const handle = routed()
+        return skills.map((skill) => ({
+          ...skill,
+          ...(named ? { listed: `${skill.listed}-${account.accountId}` } : {}),
+          // Through the router, the pointer names its Worktable; otherwise
+          // a Worktable after the first is read through its own entry.
+          ...(handle
+            ? { worktable: `@${handle}` }
+            : named && account.mcpServer
+              ? { server: account.mcpServer }
+              : {}),
+        }))
       } finally {
         await worktable.close()
       }
     }
   )
-  folder.start()
+  const start = () => folder.start()
+  void ready.then(start, start)
   return folder
 }

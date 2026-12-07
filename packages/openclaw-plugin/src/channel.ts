@@ -21,10 +21,14 @@ import {
 import type {
   WorktableChannelAccount,
   WorktableClient,
+  WorktableLabel,
   WorktableThreadSummary,
 } from "./types.js"
 
 const CHANNEL_ID = "worktable"
+
+/** Each running account's Library skills, by account. */
+const runningLibraries = new Map<string, { refresh(): Promise<boolean> }>()
 
 export function resolveWorktableAccount(
   cfg: OpenClawConfig,
@@ -138,6 +142,24 @@ export function reconnectMessage(account: WorktableChannelAccount): string {
 async function worktableClient(account: WorktableChannelAccount) {
   const { McpWorktableClient } = await import("./worktable-client.js")
   return new McpWorktableClient(account.server, account.token)
+}
+
+/**
+ * Which Worktable an account reaches, as agent previews name it; null with
+ * previews off, undefined when it couldn't be asked.
+ */
+async function worktableLabel(
+  account: WorktableChannelAccount
+): Promise<WorktableLabel | null | undefined> {
+  const { McpWorktableClient } = await import("./worktable-client.js")
+  const client = new McpWorktableClient(account.server, account.token)
+  try {
+    return await client.worktable(AbortSignal.timeout(10_000))
+  } catch {
+    return undefined
+  } finally {
+    await client.close()
+  }
 }
 
 async function withClient<T>(
@@ -366,25 +388,46 @@ export const worktableChannel = createChatChannelPlugin({
           { createOpenClawReplyOutbox },
           { keepToolsOnConnection },
           { startLibrary },
+          { keepToolEntries, routedHandle },
         ] = await Promise.all([
           import("./openclaw-dispatcher.js"),
           import("./connector.js"),
           import("./reply-outbox.js"),
           import("./own-connection.js"),
           import("./library.js"),
+          import("./tool-entry.js"),
         ])
         // The agent's Worktable tools act as this connection's member; a
-        // check that fails waits for the next start.
-        void keepToolsOnConnection({
+        // check that fails waits for the next start. Then, with agent
+        // previews on, one entry reaches every Worktable (tool-entry.ts).
+        const accounts = connectedWorktableAccounts(ctx.cfg)
+        const routesChecked = keepToolsOnConnection({
           cfg: ctx.cfg,
           account: ctx.account,
-          connections: connectedWorktableAccounts(ctx.cfg),
+          connections: accounts,
           log: ctx.log,
-        }).catch((error: unknown) => {
-          ctx.log?.warn?.(
-            `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
-          )
         })
+          .catch((error: unknown) => {
+            ctx.log?.warn?.(
+              `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
+            )
+          })
+          .then(async () => {
+            const changed = await keepToolEntries({
+              accountId: ctx.accountId,
+              label: await worktableLabel(ctx.account),
+              log: ctx.log,
+            })
+            // Pointers name the entry their skills are read through, and
+            // the entries are shared: every account's are written again.
+            if (changed)
+              await Promise.all([...runningLibraries.values()].map((running) => running.refresh()))
+          })
+          .catch((error: unknown) => {
+            ctx.log?.warn?.(
+              `Worktable: couldn't update the agent's Worktable tools: ${error instanceof Error ? error.message : String(error)}`
+            )
+          })
         const completePairing = pairingCompletionOnce(
           ctx.account.pendingPairingCode,
           async (pairingCode) => {
@@ -442,13 +485,20 @@ export const worktableChannel = createChatChannelPlugin({
           statusState: "connecting",
         })
         // This Worktable's Library skills among OpenClaw's, while it runs.
-        const library = startLibrary(ctx.account, () =>
-          worktableClient(ctx.account)
+        const skills = startLibrary(
+          ctx.account,
+          () => worktableClient(ctx.account),
+          undefined,
+          () => routedHandle(ctx.cfg, ctx.accountId),
+          // Its first pointers wait for this start's route check.
+          routesChecked
         )
+        runningLibraries.set(ctx.accountId, skills)
         try {
           await connector.run(ctx.abortSignal)
         } finally {
-          library.stop()
+          skills.stop()
+          if (runningLibraries.get(ctx.accountId) === skills) runningLibraries.delete(ctx.accountId)
           ctx.setStatus({
             ...ctx.getStatus(),
             running: false,

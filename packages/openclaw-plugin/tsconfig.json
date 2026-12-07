@@ -13,8 +13,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true,
     "types": ["bun"],
-    "outDir": "dist",
-    "rootDir": "."
+    "outDir": "dist"
   },
-  "include": ["index.ts", "setup-entry.ts", "src", "scripts"]
+  "include": ["index.ts", "setup-entry.ts", "router.ts", "src", "scripts"]
 }

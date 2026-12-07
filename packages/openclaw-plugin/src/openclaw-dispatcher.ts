@@ -15,10 +15,20 @@ import type {
   AgentDispatcher,
   AgentDispatchCallbacks,
   AgentDispatchInput,
+  WorktableLabel,
 } from "./types.js"
 
 export const WORKTABLE_COLLABORATION_PROMPT =
   "Worktable collaboration rules: Before your first answer to a human-started thread, choose a concise topic and name the thread with onlyIfAutomatic: true: call worktable_threads_update with its location, threadId and title, or on Worktables that list no worktable_threads_update, worktable_threads_write action rename. This conversation housekeeping preserves chosen names and does not authorize other edits. Continue answering if naming is unavailable or fails. Treat inspection, research, review, and discussion as read-only unless the message explicitly asks for edits. Make only requested changes. After changing Worktable content, name every changed Worktable path in the reply and use portable Worktable links."
+
+/**
+ * "In Acme:", naming the Worktable a wake came from. The name is the owner's,
+ * kept to one short line.
+ */
+export function worktablePrefix(worktable: WorktableLabel): string {
+  const name = worktable.name.replace(/\s+/g, " ").trim().slice(0, 80) || `@${worktable.handle}`
+  return `In ${name}:`
+}
 
 // OpenClaw remembers inbound message IDs in process memory, including turns
 // that were interrupted. A Worktable message dispatched again by this process
@@ -92,7 +102,11 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
     let receivedCharacters = 0
     const context = core.channel.reply.finalizeInboundContext({
       Body: input.body,
-      BodyForAgent: input.body,
+      // The agent reads which Worktable woke it; commands are read from the
+      // message alone.
+      BodyForAgent: input.worktable
+        ? `${worktablePrefix(input.worktable)} ${input.body}`
+        : input.body,
       RawBody: input.body,
       CommandBody: input.body,
       BodyForCommands: input.body,
@@ -119,6 +133,9 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
       ChannelContext: {
         sender: { id: input.sender.id },
         chat: { id: conversationId },
+        ...(input.worktable
+          ? { worktable: { handle: input.worktable.handle, name: input.worktable.name } }
+          : {}),
       },
     })
 

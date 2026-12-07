@@ -9,7 +9,7 @@ await mkdir(outdir, { recursive: true })
 await mkdir(artifactDir, { recursive: true })
 
 const result = await Bun.build({
-  entrypoints: ["./index.ts", "./setup-entry.ts"],
+  entrypoints: ["./index.ts", "./setup-entry.ts", "./router.ts"],
   root,
   outdir,
   target: "node",

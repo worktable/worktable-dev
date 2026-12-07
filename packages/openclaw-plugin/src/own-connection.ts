@@ -10,6 +10,7 @@ import {
 } from "./codex-home.js"
 import type { ConnectorLogger } from "./connector.js"
 import { isSameEntry, worktableMcpServer } from "./pairing.js"
+import { isRouterEntry } from "./tool-entry.js"
 import { worktableMcpEndpoint } from "./worktable-client.js"
 
 /** Who a credential posts as, or the status Worktable refused it with. */
@@ -155,10 +156,12 @@ export async function keepToolsOnConnection(options: {
   const current = (cfg.mcp as { servers?: Record<string, unknown> } | undefined)
     ?.servers?.[name]
   // A server the person turned off gives the agent no tools.
+  // The router (agent previews) holds each Worktable's own token itself.
   if (
     !current ||
     (current as { enabled?: unknown }).enabled === false ||
-    isSameEntry(current, ownEntry)
+    isSameEntry(current, ownEntry) ||
+    isRouterEntry(current)
   ) {
     return
   }

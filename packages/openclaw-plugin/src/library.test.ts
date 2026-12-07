@@ -62,6 +62,7 @@ describe("the team's Library skills as OpenClaw skills", () => {
     const root = await mkdtemp(join(tmpdir(), "worktable-library-"))
     folders.push(root)
     let closed = 0
+    let routed: string | undefined
     const library = startLibrary(
       { accountId: "acme-team", mcpServer: "worktable-acme-team" },
       async () => ({
@@ -72,7 +73,8 @@ describe("the team's Library skills as OpenClaw skills", () => {
           closed += 1
         },
       }),
-      { OPENCLAW_STATE_DIR: root }
+      { OPENCLAW_STATE_DIR: root },
+      () => routed
     )
     library.stop()
     // One refresh run to the end, rather than waiting on the background one.
@@ -85,5 +87,12 @@ describe("the team's Library skills as OpenClaw skills", () => {
     expect(listed).toContain(
       'worktable_skills_read tool of the worktable-acme-team server (name: "release-checklist")'
     )
+
+    // Through the one worktable entry (agent previews), the pointer names its Worktable.
+    routed = "p3x8w2ra"
+    expect(await library.refresh()).toBe(true)
+    const through = await readFile(file, "utf8")
+    expect(through).toContain('worktable_skills_read tool (name: "release-checklist", worktable: "@p3x8w2ra")')
+    expect(through).not.toContain("worktable-acme-team server")
   })
 })

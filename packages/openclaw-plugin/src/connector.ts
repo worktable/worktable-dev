@@ -908,6 +908,7 @@ export class WorktableConnector {
               threadId: turn.threadId,
               messageId: delivery.messageId,
               body: turn.body,
+              ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
               sender,
               commandAuthorized: current.owner,
             },

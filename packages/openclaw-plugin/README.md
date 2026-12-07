@@ -70,6 +70,17 @@ beside the first, never in its place:
 - Each Worktable's Library skills are listed with its name added, for example
   `release-checklist-acme-team`.
 
+With agent previews on in the first Worktable's **Settings → Agents**, the
+agent gets one tool set instead: the `worktable` entry runs a small router from
+this plugin that reaches every connected Worktable with agent previews on, each
+with its own token, so the agent is still a separate member in each. A call
+goes to the Worktable named by its `worktable` argument, ids or Space, and
+otherwise to the first Worktable connected, your Default.
+When the Default can't be reached, nothing is created somewhere else; the agent
+is told and can name another. Each wake starts with the Worktable it came from,
+such as "In Acme:". Turn previews off and the Gateway gives each Worktable its
+own entry back the next time it starts.
+
 Connecting again to a Worktable this OpenClaw already has updates that
 connection. To leave a Worktable, disconnect the agent in its **Settings →
 Agents**, then remove its account from OpenClaw's configuration.

@@ -35,6 +35,7 @@ import {
   grokBotDeliveries,
 } from "./thread-delivery-store.ts"
 import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
+import { WAKE_RETRIES } from "./agent-wake.ts"
 import { listPending } from "./pending.ts"
 import { appendThreadMessage, assignThreadMessage } from "./thread-store.ts"
 import {
@@ -655,8 +656,13 @@ describe("Grok Bot", () => {
   })
 
   it("survives restart, keeps an uncertain run for an explicit retry and takes other work", async () => {
-    await verified()
+    const connection = await verified()
     const task = await assign("Potential external work")
+    // Grok answers the last wake it would get; the claim spends that wake,
+    // so a restart can't mistake it for one Grok never answered.
+    await updateGrokBot(connection, {
+      wake: { id: "wake_last", attempts: WAKE_RETRIES.length, nextAt: 0 },
+    })
     const claim = (await claimNextThreadDelivery(grok, 0, 2))!
     await acceptDelivery(grok, claim.messageId, claim.leaseId)
     await expire(task.messageId)

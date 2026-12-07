@@ -8,7 +8,7 @@ import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { readFileFingerprint } from "./file-fingerprint.ts"
 import { notifyWorkspaceChange, onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
-import { grokBotPolicy } from "./grok-bot-store.ts"
+import { grokBotPolicy, updateGrokBot } from "./grok-bot-store.ts"
 import { newWorktableId } from "./worktable-handle.ts"
 
 type InternalDeliveryState =
@@ -1178,7 +1178,10 @@ export async function claimThreadDelivery(
     allowWorktable: true,
   }
 ): Promise<ClaimedDelivery | null> {
-  return serialized(async () => {
+  // The wake that brought a Grok Bot here is spent once it takes something,
+  // so a later wake starts with its whole retry budget.
+  let spentWake: Awaited<ReturnType<typeof grokBotPolicy>>
+  const claimed = await serialized(async () => {
     const file = await loadFile()
     const policy = await grokBotPolicy(participantId)
     const nowMs = Date.now()
@@ -1333,6 +1336,7 @@ export async function claimThreadDelivery(
     for (const record of exhausted) notify(record)
     if (!candidate) return null
     for (const record of batch) notify(record)
+    if (policy?.wake) spentWake = policy
     return {
       messageId: candidate.messageId,
       threadId: candidate.threadId,
@@ -1352,6 +1356,8 @@ export async function claimThreadDelivery(
         : {}),
     }
   })
+  if (spentWake) await updateGrokBot(spentWake, { wake: undefined })
+  return claimed
 }
 
 /** Every delivery a lease covers: one thread message, or a page of comments. */

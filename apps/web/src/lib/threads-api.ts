@@ -145,6 +145,8 @@ export function postThreadReply(
     responseIdentityId?: string | null
     inReplyTo?: string
     responseTo?: string | null
+    /** The newest message from someone else the person saw: it is the one they answer. */
+    answering?: string
     waitSeconds?: number
   }
 ): Promise<ThreadPostResponse> {

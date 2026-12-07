@@ -102,6 +102,8 @@ export const CreateShareLinkInputSchema = z.strictObject({
   expiresAt: IsoTimestampSchema.nullable().optional(),
   grant: LinkGrantSchema.nullable().optional(),
   password: ShareLinkPasswordSchema.optional(),
+  /** Show the page's own picture on link previews (HTML Docs only; starts on). */
+  previewImage: z.boolean().optional(),
   comments: ShareLinkCommentSettingsSchema.default(
     DEFAULT_SHARE_LINK_COMMENT_SETTINGS
   ),
@@ -115,6 +117,7 @@ export const UpdateShareLinkInputSchema = z.strictObject({
   expiresAt: IsoTimestampSchema.nullable().optional(),
   password: ShareLinkPasswordSchema.nullable().optional(),
   grant: LinkGrantSchema.nullable().optional(),
+  previewImage: z.boolean().optional(),
   comments: CommentSettingsFieldsSchema.partial().optional(),
 })
 export type UpdateShareLinkInput = z.input<typeof UpdateShareLinkInputSchema>
@@ -179,6 +182,8 @@ export interface ShareLink {
    */
   url?: string
   canManage: boolean
+  /** Whether link previews show a picture of the page (HTML Docs without a password). */
+  previewImage: boolean
   comments: ShareLinkComments
 }
 

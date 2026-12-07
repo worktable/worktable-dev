@@ -7,6 +7,8 @@ import {
   ThreadLifetimeStateSchema,
   type ThreadListItem,
   type ThreadLocation,
+  ReactionEmojiSchema,
+  ReactionLimitError,
   ThreadMessageIdSchema,
   ThreadTitleSchema,
   type ThreadSummary,
@@ -22,6 +24,7 @@ import {
   listThreadParticipantsForDisplay,
   listThreadSummaries,
   postThreadMessageWithStored,
+  reactToMessage,
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
@@ -29,6 +32,7 @@ import {
   waitForThreadReply,
 } from "../thread-service.ts"
 import { ThreadError } from "../thread-store.ts"
+import { settleRepliesSeen } from "../pending-read.ts"
 import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 
@@ -47,7 +51,14 @@ const PostThreadSchema = z.object({
   inReplyTo: ThreadMessageIdSchema.optional(),
   responseTo: ThreadMessageIdSchema.nullable().optional(),
   expectsReply: z.boolean().optional(),
+  /** The newest message from someone else the person saw when they sent. */
+  answering: ThreadMessageIdSchema.optional(),
   waitSeconds: z.number().min(0).max(25).optional(),
+})
+
+const ReactSchema = z.object({
+  emoji: ReactionEmojiSchema,
+  remove: z.boolean().optional(),
 })
 
 const AssignMessageSchema = z.object({
@@ -301,6 +312,34 @@ threadsRouter.put("/:threadId/messages/:messageId/assignment", async (c) => {
   }
 })
 
+// Reacting takes what replying takes.
+threadsRouter.post("/:threadId/messages/:messageId/reactions", async (c) => {
+  const denied = requireThreadScope(c, "threads:write")
+  if (denied) return denied
+  const parsed = ReactSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      400
+    )
+  }
+  try {
+    return c.json(
+      await reactToMessage(c.get("identity"), {
+        ...parsed.data,
+        location: routeLocation(c),
+        threadId: c.req.param("threadId"),
+        messageId: c.req.param("messageId"),
+      })
+    )
+  } catch (error) {
+    if (error instanceof ReactionLimitError) {
+      return c.json({ error: error.message, code: error.code }, 400)
+    }
+    return errorResponse(c, error)
+  }
+})
+
 threadsRouter.get("/:threadId", async (c) => {
   const denied = requireThreadScope(c, "threads:read")
   if (denied) return denied
@@ -324,14 +363,21 @@ threadsRouter.get("/:threadId", async (c) => {
     )
   }
   try {
-    return c.json({
-      ...(await readThreadMessages(c.get("identity"), c.req.param("threadId"), {
-        location: routeLocation(c),
-        after,
-        before,
-      })),
-      canRename: canManageThreads(c),
+    const read = await readThreadMessages(c.get("identity"), c.req.param("threadId"), {
+      location: routeLocation(c),
+      after,
+      before,
     })
+    // What a person opens in the app, they have seen: replies to them on
+    // this page wait no more. Agents' reads count through their tools.
+    if (c.get("identity").principal.type === "human") {
+      await settleRepliesSeen(c.get("identity"), {
+        kind: "thread",
+        threadId: read.thread.id,
+        messageIds: read.messages.map((message) => message.id),
+      })
+    }
+    return c.json({ ...read, canRename: canManageThreads(c) })
   } catch (error) {
     return errorResponse(c, error)
   }

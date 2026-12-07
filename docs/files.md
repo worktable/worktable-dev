@@ -994,6 +994,17 @@ an undo would put back.
 - Agents read a Record's history, and archive a Record instead of deleting
   it, on the preview surface only: `worktable_records_query` with `recordId`
   and `history`, `worktable_records_update` with `archived`.
+- On the preview surface an agent's update of one Record sends the
+  `revision` it read: a fingerprint of the stored Record (`record-revision.ts`)
+  that any change, on disk too, replaces. Each kept change records the
+  revision it found and the one it left. The write is refused if a field it
+  writes changed since; when the kept changes don't lead without a gap from
+  the revision read to the Record as stored (a change on disk, one not kept at
+  the storage limit, or older than history is kept), it is refused without
+  naming the change. Pages and the app don't send one yet.
+- On the preview surface `worktable_records_query` with `changedSince` returns
+  the Records written after that time, each with up to ten of its kept
+  changes since then.
 - Keeping a change is best effort: if it fails after the Record is written,
   the write stands and the failure is logged.
 

@@ -35,6 +35,8 @@ import {
   threadLocationKey,
   uniqueConversationIdentityNames,
   upgradeThreadToV3,
+  withReaction,
+  withReactions,
 } from "@worktable/types"
 import { ensureAppDir } from "./app-storage.ts"
 import { mapWithConcurrency } from "./bounded-concurrency.ts"
@@ -89,6 +91,11 @@ export interface AppendThreadMessageInput {
   inReplyTo?: string
   responseTo?: string
   expectsReply?: boolean
+  /**
+   * The message the writer saw as the one they answer, when nothing names
+   * one: in the app, the newest message from someone else above the box.
+   */
+  answering?: string
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -304,6 +311,18 @@ export interface ThreadRequestDigest {
 }
 
 /**
+ * A reply its answered author has not yet answered or reacted to, as far
+ * as the thread file says. Reading it and Done are kept by the pending list.
+ */
+export interface ThreadReplyDigest {
+  /** The reply. */
+  message: ThreadMessage
+  /** The member told of it: the answered message's author. */
+  memberId: string
+  identityId: string
+}
+
+/**
  * What lists, Pending, participant lookups and delivery reconciliation need
  * from one thread file, derived once per version of the file.
  */
@@ -311,6 +330,8 @@ export interface ThreadDigest {
   summary: ThreadSummary
   /** Messages with a response request, oldest first. */
   requests: ThreadRequestDigest[]
+  /** Replies that still tell their answered author, oldest first. */
+  replies: ThreadReplyDigest[]
   /** `idempotencyMatchKey` of every message. */
   idempotencyKeys: ReadonlySet<string>
 }
@@ -374,9 +395,29 @@ function digestThread(thread: Thread): ThreadDigest {
       ...(responseRequest.status === "open" ? { openMessage: message } : {}),
     })
   }
+  // A reply stops telling its author once they write in the thread after
+  // it or react to it.
+  const replies: ThreadReplyDigest[] = []
+  const lastWrote = new Map<string, number>()
+  thread.messages.forEach((message, index) =>
+    lastWrote.set(message.authorMemberId, index)
+  )
+  thread.messages.forEach((message, index) => {
+    const answers = message.answers
+    if (!answers) return
+    const identity = thread.identities.find(
+      (candidate) => candidate.id === answers.identityId
+    )
+    if (!identity) return
+    if ((lastWrote.get(identity.memberId) ?? -1) > index) return
+    if (message.reactions?.some((reaction) => reaction.by === identity.memberId))
+      return
+    replies.push({ message, memberId: identity.memberId, identityId: identity.id })
+  })
   return {
     summary: summarizeThread(thread),
     requests,
+    replies,
     idempotencyKeys: new Set(
       thread.messages.map((message) =>
         idempotencyMatchKey(message.authorMemberId, message.idempotencyKey)
@@ -1268,6 +1309,13 @@ export async function appendThreadMessage(
             )?.id
           : [...thread.messages].reverse().find(waitsOnAuthor)?.id)
     const replyTargetId = namedTargetId ?? answeredId
+    // What the writer saw comes before a request the server infers for them.
+    const answers = answeredAuthor(
+      thread,
+      input.author,
+      namedTargetId ?? input.answering ?? answeredId,
+      intent.responseIdentityId
+    )
     const message: ThreadMessage = {
       id: newWorktableId("msg", nanoid(16)),
       sequence: thread.messages.length + 1,
@@ -1288,6 +1336,7 @@ export async function appendThreadMessage(
         : {}),
       body: input.body,
       ...(replyTargetId ? { inReplyTo: replyTargetId } : {}),
+      ...(answers ? { answers } : {}),
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
     }
@@ -1337,6 +1386,35 @@ export async function appendThreadMessage(
     })
     return { thread: next, message, created: true }
   }))
+}
+
+/**
+ * Whose message a new one answers, so they are told of the reply: the
+ * message it names, else the one its writer saw, else the newest earlier
+ * message from someone else. Nobody is told of their own message, and a
+ * message that already asks its author for a reply tells them nothing more.
+ */
+function answeredAuthor(
+  thread: Thread,
+  author: ParticipantRef,
+  namedId: string | undefined,
+  askedIdentityId: string | null | undefined
+): ThreadMessage["answers"] {
+  const named = namedId
+    ? thread.messages.find((candidate) => candidate.id === namedId)
+    : undefined
+  const answered =
+    named ??
+    [...thread.messages]
+      .reverse()
+      .find((candidate) => candidate.authorMemberId !== author.id)
+  if (!answered || answered.authorMemberId === author.id) return undefined
+  const member = thread.members.find(
+    (candidate) => candidate.id === answered.authorMemberId
+  )
+  if (!member || member.kind === "system") return undefined
+  if (askedIdentityId === answered.authorIdentityId) return undefined
+  return { messageId: answered.id, identityId: answered.authorIdentityId }
 }
 
 async function persistThreadMutation(
@@ -1407,6 +1485,60 @@ export async function setThreadLifetime(
     [THREAD_LIFETIME_KEY]: { state, at: now },
     revision: thread.revision + 1,
   }))
+}
+
+/**
+ * Add or remove one emoji on a message. A reaction says nothing new in the
+ * conversation, so `updatedAt` and the thread's place in lists stay as they
+ * were, and nobody is asked anything. Reacting makes the reactor a member,
+ * as replying does.
+ */
+export async function reactToThreadMessage(
+  location: ThreadLocation | string,
+  threadId: string,
+  input: {
+    messageId: string
+    reactor: ParticipantRef
+    emoji: string
+    remove: boolean
+  }
+): Promise<{ thread: Thread; message: ThreadMessage }> {
+  if (input.reactor.kind === "system") {
+    throw new ThreadError("FORBIDDEN", "Only people and agents react")
+  }
+  const reactor = { ...input.reactor, kind: input.reactor.kind }
+  const thread = await persistThreadMutation(location, threadId, (stored, now) => {
+    const message = stored.messages.find(
+      (candidate) => candidate.id === input.messageId
+    )
+    if (!message) {
+      throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+    }
+    const reactions = withReaction(
+      message.reactions,
+      reactor,
+      input.emoji,
+      input.remove,
+      now
+    )
+    if (reactions === message.reactions) return stored
+    const prepared = input.remove
+      ? stored
+      : threadWithParticipants(stored, [input.reactor], now)
+    return {
+      ...prepared,
+      messages: prepared.messages.map((candidate) =>
+        candidate.id === input.messageId
+          ? withReactions(candidate, reactions)
+          : candidate
+      ),
+      revision: stored.revision + 1,
+    }
+  })
+  return {
+    thread,
+    message: thread.messages.find((candidate) => candidate.id === input.messageId)!,
+  }
 }
 
 /** A thread deleted or moved since the scan no longer needs the new name. */

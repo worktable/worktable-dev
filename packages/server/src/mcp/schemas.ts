@@ -21,6 +21,7 @@ import {
   DocumentFormatClaimSchema,
   DocumentLifetimeInputSchema,
   DocumentPreviewOptionsSchema,
+  ReactionEmojiSchema,
   START_HERE_LIMIT,
   StartHerePinSchema,
   THREAD_IDENTITY_NAME_MAX_LENGTH,
@@ -495,6 +496,14 @@ export const QueryRecordsInput = z.object({
     .array(z.string())
     .optional()
     .describe("Project record data down to these keys"),
+  // Taken from any caller; honoured on the preview surface only.
+  changedSince: z
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "An ISO time. Only Records changed after it, each with its changes since then: who made each, when, and every changed field before and after."
+    ),
   cursor: z
     .string()
     .optional()
@@ -550,6 +559,15 @@ export const UpdateRecordInput = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   archived: ArchivedInput,
   reason: ArchiveReasonInput,
+  // The Record as the agent read it. Taken from any caller; honoured, and
+  // required with data or metadata, on the preview surface only.
+  revision: z
+    .string()
+    .max(64)
+    .optional()
+    .describe(
+      "The revision the Record had when you read it. With data or metadata it is required: the write is refused if someone changed a field you write since, and the refusal says who and to what."
+    ),
 })
 
 /** Records one create_many or update_many call may write. */
@@ -687,6 +705,20 @@ export const ReplyAnnotationInputPreview = ReplyAnnotationInput.extend({
   to: CommentRecipientsInput.describe(
     "Also send the comment to these people or agents, by participant ID or name."
   ),
+  idempotencyKey: z.string().optional(),
+})
+
+/** Preview: react to a comment or one of its replies. */
+export const ReactAnnotationInput = z.object({
+  spaceId: z.string(),
+  annotationId: z.string(),
+  messageId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("A reply's id; the comment itself when omitted."),
+  emoji: ReactionEmojiSchema,
+  remove: z.boolean().optional(),
 })
 
 export const UpdateAnnotationInput = z.object({
@@ -834,6 +866,22 @@ export const AssignResponseRequestInput = ThreadManagementBaseInput.extend({
   identityId: ConversationIdentityIdSchema.nullable(),
 })
 
+const ReactionFields = {
+  emoji: ReactionEmojiSchema.describe(
+    "One emoji, such as 👍. A reaction acknowledges without replying: it wakes nobody and doesn't answer a request for a reply."
+  ),
+  remove: z
+    .boolean()
+    .optional()
+    .describe("true takes your reaction with this emoji off."),
+}
+
+/** Preview: react to a thread message. */
+export const ReactThreadMessageInput = ThreadManagementBaseInput.extend({
+  messageId: ThreadMessageIdSchema,
+  ...ReactionFields,
+})
+
 export const AcceptThreadDeliveryInput = z.object({
   messageId: z.string().min(1),
   leaseId: z.string().min(1),
@@ -906,6 +954,26 @@ export const PendingInput = z.object({
     ),
 })
 
+export const PendingHoldIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/)
+
+export const PendingInputPreview = PendingInput.extend({
+  scope: z
+    .object({
+      spaceId: z.string().min(1).max(128).optional(),
+      docPath: z.string().min(1).max(4096).optional(),
+      threadId: z.string().min(1).max(128).optional(),
+    })
+    .optional()
+    .describe("Only items in this Space, Doc (with spaceId) or thread"),
+  holdId: PendingHoldIdSchema.optional().describe(
+    "Wait identity returned by an earlier wait. Pass it back on your next wait so items handed to you stay held until you answer them, cancel the wait, or the hold expires."
+  ),
+})
+
 export const DiscoverInput = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
@@ -917,7 +985,7 @@ export const DiscoverInput = z.strictObject({
 export const DiscoverInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("state", GetStateInput.shape),
-    actionSchema("pending", PendingInput.shape),
+    actionSchema("pending", PendingInputPreview.shape),
     actionSchema("search", SearchInput.shape),
     actionSchema("space_index", SpaceIndexInput.shape),
   ]),
@@ -1387,12 +1455,12 @@ export const HtmlWriteInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     HtmlCreateAction.extend({
       permissions: WidgetPermissionsInput.optional().describe(
-        "Optional HTML doc bridge permissions. Include per-collection record access for every worktable.records call the HTML doc makes; you can grant only Record access this connection has. network=true asks for outbound https requests, which stay blocked until a person allows them in Worktable."
+        "Optional HTML doc bridge permissions. Include per-collection record access for every worktable.records call the HTML doc makes, naming each collection; you can grant only Record access this connection has. Reading works at once. Create, update and delete wait until a person allows them on the page in Worktable. Worktable finds the websites the page reaches and asks a person for each; network isn't needed."
       ),
     }),
     HtmlUpdateAction.extend({
       permissions: WidgetPermissionsInput.optional().describe(
-        "Optional HTML doc bridge permissions. Omit to keep current permissions; either way they must stay within the Record access this connection has. Every update turns network access off until a person allows it again."
+        "Optional HTML doc bridge permissions. Omit to keep current permissions; either way they must stay within the Record access this connection has. New create, update or delete access waits until a person allows it; what a person allowed holds through your edits."
       ),
     }),
     ...HtmlLifecycleActions,
@@ -1535,6 +1603,8 @@ export const AnnotationsWriteInputPreview = z.strictObject({
     actionSchema("reply", ReplyAnnotationInputPreview.shape),
     actionSchema("update", UpdateAnnotationInput.shape),
     actionSchema("resolve", ResolveAnnotationInput.shape),
+    // Answered on the preview surface only.
+    actionSchema("react", ReactAnnotationInput.shape),
   ]),
 })
 
@@ -1560,6 +1630,8 @@ export const ThreadsWriteInputPreview = z.strictObject({
     actionSchema("post", PostThreadInputPreview.shape),
     actionSchema("assign_response", AssignResponseRequestInput.shape),
     actionSchema("rename", RenameThreadInput.shape),
+    // Answered on the preview surface only.
+    actionSchema("react", ReactThreadMessageInput.shape),
   ]),
 })
 

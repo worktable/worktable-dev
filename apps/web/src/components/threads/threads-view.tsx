@@ -614,6 +614,11 @@ function ThreadDetail({
           responseIdentityId: submissionResponseIdentityId ?? null,
           inReplyTo: replyTo,
           responseTo,
+          // The message above the box from someone else is what this answers,
+          // even if another arrives while it sends.
+          answering: [...(threadQuery.data?.messages ?? [])]
+            .reverse()
+            .find((message) => message.authorMemberId !== threadQuery.data?.viewerMemberId)?.id,
         })
       } else {
         const result = await createMutations.create.mutateAsync({

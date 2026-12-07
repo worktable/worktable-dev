@@ -96,8 +96,10 @@ owner document-tree operations remain owner-only. The realtime collaborative
 editor is reserved for human principals; agents edit through MCP or scoped APIs.
 
 An HTML doc has its own declared permissions. Its runtime also checks caller
-access where applicable. An agent authorized to write HTML can set the doc's
-permissions; these are not necessarily grants made by a human. See
+access where applicable. An agent authorized to write HTML can let the doc read
+the Records the agent can read. Creating, updating or deleting Records, and
+exchanging data with a website, wait until a person signed in to Worktable
+allows them on the doc. See
 [HTML runtime](/reference/html-doc-runtime/) for the sandbox and bridge contract.
 
 ## How HTML Docs are isolated
@@ -112,10 +114,12 @@ are blocked.
 A content security policy blocks external scripts, styles, images and embedded
 pages. Fonts are limited to embedded data and Worktable's font assets. By default,
 direct data requests are limited to the Worktable server, whose authentication
-rejects the frame's opaque origin. The document's network permission additionally
-allows HTTPS and WebSocket connections. Only a person signed in to Worktable can
-turn it on. An agent can ask for it, and every change an agent makes to the
-document's code or permissions turns it off until a person allows it again.
+rejects the frame's opaque origin. A site a person allowed is added for HTTPS and
+WebSocket connections. Worktable finds the sites a document uses, from the
+addresses its scripts name and from requests the frame refuses, and asks a
+person; it keeps only the site's name. Documents a person allowed to reach any
+website before sites were named keep that until an agent next changes their
+code.
 
 Records and document state use a narrow message bridge. It accepts requests from
 the active document frame only, and stops when that frame leaves the document.

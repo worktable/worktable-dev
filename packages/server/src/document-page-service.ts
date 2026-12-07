@@ -4,7 +4,11 @@ import { canAccessSpace, commentAccess } from "./team-policy.ts"
 import { stat } from "node:fs/promises"
 import { extname, resolve } from "node:path"
 import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "@worktable/types"
+import { pageAccessSummary } from "./html-page-access.ts"
+import { readRecordCollectionSchema } from "./record-store.ts"
 import type {
+  PageAccessSummary,
+  WidgetFile,
   Annotation,
   DocumentAnnotationV2,
   DocumentBacklink,
@@ -112,6 +116,7 @@ interface DocumentPageMetadata {
   noHistory?: FileNoHistory
   networkRequested?: true
   networkRequestedBy?: string
+  pageAccess?: PageAccessSummary
 }
 
 /**
@@ -250,11 +255,31 @@ const PAGE_INTEGRATIONS: readonly DocumentPageIntegration[] = [
               ...(document.widget.requests.by ? { networkRequestedBy: document.widget.requests.by } : {}),
             }
           : {}),
+        ...(await pageAccessOf(spaceId, document.widget)),
       }
     },
     listVersions: (spaceId, path) => listWidgetVersions(spaceId, path),
   },
 ]
+
+/** A page's access for people, with each collection by its name. */
+async function pageAccessOf(
+  spaceId: string,
+  widget: WidgetFile
+): Promise<{ pageAccess?: PageAccessSummary }> {
+  const ids = new Set([
+    ...Object.keys(widget.permissions.records),
+    ...Object.keys(widget.requests?.records ?? {}),
+    ...Object.keys(widget.access?.records ?? {}),
+  ])
+  const names = new Map<string, string>()
+  for (const id of ids) {
+    if (id === "*") names.set(id, "Every collection")
+    else names.set(id, (await readRecordCollectionSchema(spaceId, id).catch(() => null))?.data?.name || id)
+  }
+  const summary = pageAccessSummary(widget, (id) => names.get(id) ?? id)
+  return summary ? { pageAccess: summary } : {}
+}
 
 async function pageIntegration(
   handle: ResolvedDocumentHandle
@@ -534,6 +559,7 @@ async function pageForHandle(
     ...(metadata?.byteLength !== undefined ? { byteLength: metadata.byteLength } : {}),
     ...(metadata?.noHistory ? { noHistory: metadata.noHistory } : {}),
     ...(unreadable ? { unreadable: { reason: unreadable } } : {}),
+    ...(metadata?.pageAccess ? { pageAccess: metadata.pageAccess } : {}),
     ...(metadata?.networkRequested
       ? {
           networkRequested: true as const,

@@ -22,6 +22,7 @@ import {
   type RecordQuery,
   type RecordQueryResult,
 } from "@worktable/types";
+import { recordRevision } from "./record-revision.ts";
 
 export type FieldTypeMap = RecordCollectionSchema["fields"];
 
@@ -502,7 +503,7 @@ export async function runQueryV2(
   fields: FieldTypeMap | undefined,
   resolve: CollectionResolver,
   resolveFields?: FieldsResolver,
-  options?: { resolveDocumentPath?: (path: string) => string; groupEachValue?: boolean; onQueryRows?: (rows: readonly RecordFile[]) => void },
+  options?: { resolveDocumentPath?: (path: string) => string; groupEachValue?: boolean; onQueryRows?: (rows: readonly RecordFile[]) => void; revisions?: boolean },
 ): Promise<RecordQueryResult> {
   // Preload every collection the query reaches so evaluation is synchronous.
   const ctx: EvalContext = { fields, targets: new Map(), targetFields: new Map(), resolveDocumentPath: options?.resolveDocumentPath };
@@ -595,6 +596,11 @@ export async function runQueryV2(
     result.backlinks = Object.fromEntries(rows.map((record) => [record.id, byTarget.get(record.id) ?? []]));
   }
 
+  // A record's revision names all of it, so it is taken before select
+  // narrows the values.
+  if (options?.revisions) {
+    result.records = result.records.map((record) => ({ ...record, revision: recordRevision(record) }) as RecordFile);
+  }
   if (query.select) {
     result.records = result.records.map((record) => projectRecord(record, query.select!));
   }

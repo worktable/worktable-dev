@@ -10,6 +10,8 @@ import { nanoid } from "nanoid";
 import type {
   Annotation,
   AnnotationAuthor,
+  AnnotationMessage,
+  AnnotationRequest,
   AnnotationRecipient,
   AnnotationCategory,
   AnnotationContext,
@@ -38,6 +40,7 @@ import {
   listLegacyCompatibleAnnotationsV2,
   dismissDocumentAnnotationRequestsV2,
   readLegacyCompatibleAnnotationV2,
+  reactLegacyCompatibleAnnotationV2,
   replyLegacyCompatibleAnnotationV2,
   resolveLegacyCompatibleAnnotationV2,
   retargetDocumentAnnotationsV2,
@@ -46,6 +49,8 @@ import {
 } from "./document-annotation-service.ts"
 import { readWorkspaceStorageLayoutAt } from "./workspace-storage-v2.ts"
 import { BoundedFileReadError } from "./bounded-file.ts"
+import { commentWithReaction, type CommentReactionInput } from "./comment-reactions.ts"
+import { commentReplyAnswers, commentWaitsOnSomeone } from "./annotation-requests.ts"
 import { addRequests, requestsAfterDone, requestsAfterReply, type CommentReplier } from "./annotation-requests.ts"
 import {
   noteCommentChanged,
@@ -140,6 +145,9 @@ export interface AnnotationReplyOptions {
   to?: AnnotationRecipient[];
   /** A person wrote the reply in the app. */
   byPerson?: boolean;
+  idempotencyKey?: string;
+  /** The message on the comment the writer saw as the one they answer. */
+  answering?: string;
 }
 
 export interface UpdateAnnotationPatch {
@@ -405,7 +413,7 @@ async function createAnnotationRecord(spaceId: string, input: CreateAnnotationIn
     : withAnnotationStoreLock(spaceId, create, commentAccess());
 }
 
-async function replyAnnotationRecord(spaceId: string, annotationId: string, body: string, author: AnnotationAuthor, options: AnnotationReplyOptions = {}): Promise<{ annotation: Annotation; replyId: string }> {
+async function replyAnnotationRecord(spaceId: string, annotationId: string, body: string, author: AnnotationAuthor, options: AnnotationReplyOptions = {}): Promise<{ annotation: Annotation; replyId: string; created: boolean }> {
   if (await usesDocumentDataV2()) {
     return replyLegacyCompatibleAnnotationV2(
       spaceId,
@@ -417,25 +425,78 @@ async function replyAnnotationRecord(spaceId: string, annotationId: string, body
   }
   return withAnnotationStoreLock(spaceId, async () => {
     const found = await findAnnotation(spaceId, annotationId);
-  const now = new Date().toISOString();
-  const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12));
-  const requests = requestsAfterReply(found.annotation.requests ?? [], options.replier, replyId, now, options.to, options.byPerson ? body : undefined);
-  const annotation: Annotation = {
-    ...found.annotation,
-    thread: [...found.annotation.thread, { id: replyId, author, body, createdAt: now }],
-    updatedAt: now,
-    updatedBy: author.id,
-    ...(requests.length ? { requests } : {}),
-  };
-  found.file.annotations[found.index] = annotation;
-  await writeAnnotationFile(spaceId, found.key, found.file);
-  noteLegacyComment(spaceId, annotation);
-  return { annotation, replyId };
-}, commentAccess())
+    const idempotencyKey = options.idempotencyKey?.trim() || undefined;
+    if (idempotencyKey) {
+      const existing = found.annotation.thread.find(
+        (message) =>
+          message.idempotencyKey === idempotencyKey &&
+          message.author.type === author.type &&
+          message.author.id === author.id
+      );
+      if (existing) {
+        return { annotation: found.annotation, replyId: existing.id, created: false };
+      }
+    }
+    const now = new Date().toISOString();
+    const replyId = newWorktableId("msg", nanoid(handleIdsEnabled() ? 16 : 12));
+    const requests = requestsAfterReply(found.annotation.requests ?? [], options.replier, replyId, now, options.to, options.byPerson ? body : undefined);
+    const told = await replyBookkeeping(found.annotation, replyId, requests, options);
+    const annotation: Annotation = {
+      ...found.annotation,
+      thread: [
+        ...found.annotation.thread,
+        {
+          id: replyId,
+          author,
+          body,
+          createdAt: now,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...told,
+        },
+      ],
+      updatedAt: now,
+      updatedBy: author.id,
+      ...(requests.length ? { requests } : {}),
+    };
+    found.file.annotations[found.index] = annotation;
+    await writeAnnotationFile(spaceId, found.key, found.file);
+    noteLegacyComment(spaceId, annotation);
+    return { annotation, replyId, created: true };
+  }, commentAccess())
+}
+
+/**
+ * What a new reply keeps about who wrote it and whom it answers, so the
+ * author of the answered message is told of it.
+ */
+export async function replyBookkeeping(
+  annotation: Pick<Annotation, "id" | "author" | "thread">,
+  replyId: string,
+  requests: readonly AnnotationRequest[],
+  options: AnnotationReplyOptions
+): Promise<{ by?: string; answers?: AnnotationMessage["answers"] }> {
+  const replier = options.replier;
+  if (!replier || replier.kind === "system") return {};
+  const { commentWriterParticipant } = await import("./thread-service.ts");
+  const answers = await commentReplyAnswers(
+    annotation,
+    replier.participantId,
+    // Only what this reply asks: an older ask still open says nothing of it.
+    requests.filter((request) => request.requestedIn === replyId),
+    commentWriterParticipant,
+    options.answering
+  );
+  return { by: replier.participantId, ...(answers ? { answers } : {}) };
 }
 
 export async function updateAnnotation(spaceId: string, annotationId: string, patch: UpdateAnnotationPatch, updatedBy = "worktable"): Promise<Annotation> {
   assertSpaceAccess(spaceId, "edit");
+  if (patch.body !== undefined) {
+    throw new DocumentAnnotationError(
+      "invalid",
+      "Comment text cannot be changed after posting. Reply to add a correction."
+    )
+  }
   if (await usesDocumentDataV2()) {
     return updateLegacyCompatibleAnnotationV2(
       spaceId,
@@ -577,10 +638,11 @@ export async function openCommentsWithRequests(
   const waiting: Array<{ annotation: IndexedComment; place: CommentPlace }> = []
   let offset: number | undefined = 0
   while (offset !== undefined) {
-    const page = await listAnnotations(spaceId, { status: ["open"], limit: 500, offset })
+    // Resolved comments too: a reply on one still tells whoever it answers.
+    const page = await listAnnotations(spaceId, { includeResolved: true, limit: 500, offset })
     for (const annotation of page.annotations) {
       const place = legacyPlace(annotation)
-      if (place && annotation.requests?.some((request) => request.status === "open")) {
+      if (place && commentWaitsOnSomeone(annotation)) {
         waiting.push({ annotation, place })
       }
     }
@@ -663,10 +725,10 @@ export async function createAnnotation(spaceId: string, input: CreateAnnotationI
   return result
 }
 
-export async function replyAnnotation(spaceId: string, annotationId: string, body: string, author: AnnotationAuthor = DEFAULT_AUTHOR, options: AnnotationReplyOptions = {}): Promise<{ annotation: Annotation; replyId: string }> {
+export async function replyAnnotation(spaceId: string, annotationId: string, body: string, author: AnnotationAuthor = DEFAULT_AUTHOR, options: AnnotationReplyOptions = {}): Promise<{ annotation: Annotation; replyId: string; created: boolean }> {
   assertSpaceAccess(spaceId, commentAccess());
   const result = await replyAnnotationRecord(spaceId, annotationId, body, author, options)
-  if (author.type !== "system" && !(await usesDocumentDataV2())) {
+  if (result.created && author.type !== "system" && !(await usesDocumentDataV2())) {
     await noteAnnotationActivity(spaceId, result.annotation, commentAccess())
     const path = annotatedDocumentPath(result.annotation)
     if (path) {
@@ -681,6 +743,26 @@ export async function replyAnnotation(spaceId: string, annotationId: string, bod
     }
   }
   return result
+}
+
+/**
+ * Add or remove one emoji on a comment or one of its replies. Nobody is asked
+ * anything and the comment's requests stay as they were.
+ */
+export async function reactAnnotation(spaceId: string, annotationId: string, reaction: CommentReactionInput): Promise<Annotation> {
+  assertSpaceAccess(spaceId, commentAccess());
+  if (await usesDocumentDataV2()) {
+    return reactLegacyCompatibleAnnotationV2(spaceId, annotationId, reaction)
+  }
+  return withAnnotationStoreLock(spaceId, async () => {
+    const found = await findAnnotation(spaceId, annotationId);
+    const annotation = commentWithReaction(found.annotation, reaction, new Date().toISOString());
+    if (annotation === found.annotation) return annotation;
+    found.file.annotations[found.index] = annotation;
+    await writeAnnotationFile(spaceId, found.key, found.file);
+    noteLegacyComment(spaceId, annotation);
+    return annotation;
+  }, commentAccess())
 }
 
 /**

@@ -191,11 +191,24 @@ const PortableThreadLocationSchema = z
     ThreadLocationSchema.options[1].loose(),
   ])
   .meta({ id: "ThreadLocation" })
-const PortableThreadMessageSchema = ThreadMessageV3Schema.loose().meta({
+// Reactions, and whom a reply answers, are returned on the preview surface
+// only, so the listed output leaves them out; these schemas are loose, so a
+// preview result still fits.
+const ListedThreadMessageSchema = ThreadMessageV3Schema.omit({
+  reactions: true,
+  answers: true,
+})
+const PortableThreadMessageSchema = ListedThreadMessageSchema.loose().meta({
   id: "ThreadMessage",
 })
 const PortableLegacyThreadMessageSchema = LegacyThreadMessageSchema.loose()
-const PortableThreadSchema = ThreadV3Schema.meta({ id: "Thread" })
+const PortableThreadSchema = z
+  .object({
+    ...ThreadV3Schema.shape,
+    messages: z.array(ListedThreadMessageSchema).min(1),
+  })
+  .passthrough()
+  .meta({ id: "Thread" })
 const PortableThreadActivitySchema = ThreadActivitySchema.loose().meta({
   id: "ThreadActivity",
 })
@@ -743,17 +756,24 @@ const PublicAnnotationTargetSchema = z.discriminatedUnion("type", [
   AnnotationTargetSchema.options[6].loose(),
 ])
 
-const PublicAnnotationSchema = AnnotationSchema.extend({
+const PublicAnnotationSchema = AnnotationSchema.omit({ reactions: true }).extend({
   target: PublicAnnotationTargetSchema,
   author: AnnotationAuthorSchema.loose(),
   thread: z.array(
-    AnnotationMessageSchema.extend({
-      author: AnnotationAuthorSchema.loose(),
-    }).loose()
+    AnnotationMessageSchema.omit({ idempotencyKey: true, reactions: true, answers: true, by: true })
+      .extend({
+        author: AnnotationAuthorSchema.loose(),
+      })
+      .loose()
   ),
 })
   .loose()
   .meta({ id: "Annotation" })
+
+const AnnotationUpdateOutputSchema = z.looseObject({
+  ok: z.literal(true),
+  annotation: PublicAnnotationSchema,
+})
 
 const AnnotationContextSchema = z.looseObject({
   targetExists: z.boolean(),
@@ -909,6 +929,19 @@ const PendingOutputSchema = z.looseObject({
   count: z.number().int().nonnegative(),
   items: z.array(PendingNoticeSchema).optional(),
   more: z.number().int().positive().optional(),
+})
+
+/** Pending items on the preview surface: replies to your messages wait there too. */
+export const PendingItemsWithReplies = z
+  .array(
+    PendingNoticeSchema.extend({
+      kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply"]),
+    })
+  )
+  .optional()
+
+const PendingWithRepliesOutputSchema = PendingOutputSchema.extend({
+  items: PendingItemsWithReplies,
 })
 
 /** A file read whose bytes come by its download link. */
@@ -1197,18 +1230,15 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
       annotation: PublicAnnotationSchema,
     }),
   ],
-  "annotations.update": [
-    z.looseObject({
-      ok: z.literal(true),
-      annotation: PublicAnnotationSchema,
-    }),
-  ],
+  "annotations.update": [AnnotationUpdateOutputSchema],
   "annotations.resolve": [
     z.looseObject({
       ok: z.literal(true),
       annotation: PublicAnnotationSchema,
     }),
   ],
+  // The same schema as update, so the released listing's result is unchanged.
+  "annotations.react": [AnnotationUpdateOutputSchema],
   "threads.participants": [
     z.looseObject({ participants: z.array(PortableParticipantSchema) }),
   ],
@@ -1228,6 +1258,9 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
       messageId: z.string(),
       responseRequest: PortableThreadResponseRequestSchema.nullable(),
     }),
+  ],
+  "threads.react": [
+    ThreadMutationReceiptSchema.extend({ message: PortableThreadMessageSchema }),
   ],
   "thread_delivery.register_participant": [ParticipantRegistrationOutputSchema],
   "thread_delivery.claim": [
@@ -1944,6 +1977,8 @@ const ThreadSearchOutputSchema = z.looseObject({
 })
 
 const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.ZodObject[]>> = {
+  // Replies to the agent's messages, on the preview surface.
+  "workspace.pending": [PendingWithRepliesOutputSchema],
   // A Space at a size any agent's app accepts, on the preview surface.
   "workspace.state": [SpaceOrientationSchema],
   // Ranked search with threads, on the preview surface.
@@ -1954,8 +1989,14 @@ const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.Zod
   "docs.grep": [FileGrepOutputSchema],
   "html.create": [HtmlUploadLinkOutputSchema],
   "html.update": [HtmlUploadLinkOutputSchema],
-  // Comments delivered to runtimes, on the preview surface.
-  "thread_delivery.claim": [ClaimedCommentsOutput],
+  // Comments delivered to runtimes, and a thread whose messages carry
+  // reactions, on the preview surface.
+  "thread_delivery.claim": [
+    ClaimedCommentsOutput,
+    z.looseObject({
+      delivery: ClaimedDeliverySchema.extend({ thread: ThreadV3Schema }).nullable(),
+    }),
+  ],
   "thread_delivery.accept": [CommentActivityOutput],
   "thread_delivery.progress": [CommentActivityOutput],
   "thread_delivery.fail": [CommentActivityOutput],

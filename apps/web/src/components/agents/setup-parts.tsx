@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react"
 import { Check, ExternalLink } from "lucide-react"
 import { Button, buttonVariants } from "@worktable/ui/components/button"
+import { Skeleton } from "@worktable/ui/components/skeleton"
 import { useCopy } from "@worktable/ui/hooks/use-copy"
 import { cn } from "@worktable/ui/lib/utils"
 
@@ -125,5 +126,39 @@ export function StatusLine({
       ) : null}
       <span>{children}</span>
     </p>
+  )
+}
+
+/** A setup step on its way: a line or two and its action. */
+export function StepSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="flex flex-col gap-2.5">
+      <Skeleton className="h-4 w-64 max-w-full" />
+      <Skeleton className="h-4 w-48 max-w-full" />
+      <Skeleton className="mt-1 h-9 w-32 rounded-lg" />
+    </div>
+  )
+}
+
+/** The apps on their way: the search box and tiles in their grid. */
+export function AppPickerSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-label="Loading apps"
+      className="flex flex-col gap-4"
+    >
+      <Skeleton className="h-10 w-full rounded-lg" />
+      {[3, 6].map((count, group) => (
+        <div key={group} className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-24" />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {Array.from({ length: count }, (_, index) => (
+              <Skeleton key={index} className="h-11 rounded-xl" />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }

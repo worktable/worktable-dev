@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Worktable",
-  "version": "0.1.53",
+  "version": "0.1.55",
   "identifier": "dev.worktable.desktop",
   "build": {
-    "frontendDist": "../ui",
+    "frontendDist": "../dist/shell",
     "devUrl": "http://127.0.0.1:15321",
-    "beforeDevCommand": "bun run scripts/serve-ui.ts --fontshare",
-    "beforeBuildCommand": "bun run scripts/verify-fonts.ts && bun run scripts/sign-preview-runtime.ts"
+    "beforeDevCommand": "bun run dev:shell",
+    "beforeBuildCommand": "bun run scripts/verify-fonts.ts && bun run build:shell && bun run scripts/sign-preview-runtime.ts"
   },
   "app": {
     "withGlobalTauri": true,
@@ -23,7 +23,7 @@
         "workspace-agent-offer",
         "workspace-open-external"
       ],
-      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' https://api.fontshare.com; script-src 'self'; font-src 'self' https://cdn.fontshare.com"
+      "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws://127.0.0.1:*; img-src 'self' data:; style-src 'self' 'nonce-worktable-shell-dev' https://api.fontshare.com; script-src 'self' 'nonce-worktable-shell-dev'; font-src 'self' https://cdn.fontshare.com"
     }
   },
   "bundle": {

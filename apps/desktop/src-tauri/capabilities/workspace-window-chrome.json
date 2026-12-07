@@ -1,11 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "workspace-window-chrome",
-  "description": "Window dragging for the unprivileged workspace title-bar region.",
+  "description": "Window dragging for the unprivileged workspace title-bar region, and the window appearance the workspace page reports. Rust checks the page is at the current connection's origin.",
   "local": false,
   "remote": {
     "urls": ["http://*:*/*", "https://*:*/*"]
   },
   "webviews": ["workspace"],
-  "permissions": ["core:window:allow-start-dragging"]
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "allow-desktop-workspace-set-appearance"
+  ]
 }

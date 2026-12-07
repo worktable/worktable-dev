@@ -18,6 +18,7 @@
 // nothing waits on, it returns at once. A failure here never fails the call.
 
 import { logError } from "./debug-log.ts"
+import type { McpSurface } from "./mcp/surface.ts"
 import { cachedParticipantForKey, participantKey } from "./participant-store.ts"
 import {
   markPendingDelivered,
@@ -29,6 +30,7 @@ import {
 import {
   noticesFor,
   renderNotices,
+  renderSignal,
   type NoticeTarget,
   type PendingNotice,
 } from "./pending-notices.ts"
@@ -84,7 +86,7 @@ function inSpace(entry: PendingEntry, target: NoticeTarget): boolean {
   const source = entry.source
   if (target.threadId && entry.scope.threadId === target.threadId) return true
   if (!target.spaceId) return false
-  return source.kind === "comment"
+  return source.kind === "comment" || source.kind === "commentReply"
     ? source.spaceId === target.spaceId
     : source.location.kind === "space" &&
         source.location.spaceId === target.spaceId
@@ -104,7 +106,7 @@ function resolvedPath(result: unknown): { docPath?: string } {
 /** Whether an item could be about this call, before looking anything up. */
 function maybeOnTopic(entry: PendingEntry, target: NoticeTarget): boolean {
   const source = entry.source
-  return source.kind === "comment"
+  return source.kind === "comment" || source.kind === "commentReply"
     ? Boolean(target.docPath) && source.path === target.docPath
     : Boolean(target.threadId) && source.threadId === target.threadId
 }
@@ -114,7 +116,8 @@ export async function ambientNotices(
   reader: Reader,
   operationId: string,
   args: Record<string, unknown>,
-  result?: unknown
+  result?: unknown,
+  options?: { surface?: McpSurface }
 ): Promise<string | null> {
   try {
     if (QUIET_OPERATIONS.has(operationId)) return null
@@ -123,18 +126,36 @@ export async function ambientNotices(
     const entries = pendingIfReady(participant.id)
     if (!entries?.length) return null
     const target = noticeTargetFor({ ...args, ...resolvedPath(result) })
+    // Workspace-level state has no Space to scope full notices to. On preview,
+    // carry a one-line count signal without marking anything as shown.
+    if (operationId === "workspace.state" && !target.spaceId) {
+      if (options?.surface !== "preview") return null
+      const visible = await noticesFor(entries, reader)
+      return visible.length > 0 ? renderSignal(visible.length) : null
+    }
     // The comment the call opens or answers is the thing itself, not news.
     const opened = text(args.annotationId)
     // So is the thread message the call answers. The pending list catches up
     // with the reply after it, so it can still list the message right now.
     const answered = text(args.responseTo)
+    // A reply the call answers, by naming it, is the thing itself too.
+    const repliedTo = text(args.inReplyTo) ?? text(args.replyTo)
     // Only items that could print need looking up: unopened, and new or
     // about this call. Items shown before elsewhere are only counted.
     const now = Date.now()
     let older = 0
     const candidates = entries.filter((entry) => {
       if (!inSpace(entry, target)) return false
-      if (entry.source.kind === "comment" && entry.source.annotationId === opened) {
+      if (
+        (entry.source.kind === "comment" || entry.source.kind === "commentReply") &&
+        (entry.source.annotationId === opened || entry.source.annotationId === repliedTo)
+      ) {
+        return false
+      }
+      if (
+        entry.source.kind === "threadReply" &&
+        (entry.source.messageId === repliedTo || entry.source.messageId === answered)
+      ) {
         return false
       }
       if (

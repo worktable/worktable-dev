@@ -106,6 +106,8 @@ interface LinkDraft {
   comments: boolean
   /** Other links show live data with the first link's access. */
   live: boolean
+  /** Whether link previews show a picture of the page (HTML Docs only). */
+  previewImage: boolean
 }
 
 /** `new` makes a labelled link under More links. */
@@ -119,6 +121,7 @@ function newDraft(policy: SharerPolicy | undefined): LinkDraft {
     password: "",
     comments: false,
     live: false,
+    previewImage: true,
   }
 }
 
@@ -251,6 +254,9 @@ export function ShareLinksDialog({
           expiresAt: shareLinkExpiresAt(input.expiry) ?? null,
           ...(input.passwordEnabled || passwordRequired
             ? { password: input.password }
+            : {}),
+          ...(target.kind === "html"
+            ? { previewImage: input.previewImage }
             : {}),
           ...(input.grant ? { grant: input.grant } : {}),
         })
@@ -389,6 +395,7 @@ export function ShareLinksDialog({
             password: "",
             comments: commentsOn(next.link),
             live: Boolean(next.link.grant),
+            previewImage: next.link.previewImage,
           }
         : {
             ...newDraft(policy),
@@ -398,6 +405,7 @@ export function ShareLinksDialog({
               defaultLink !== null &&
               commentsOn(defaultLink),
             live: Boolean(liveGrant),
+            previewImage: true,
           }
     )
   }
@@ -483,6 +491,9 @@ export function ShareLinksDialog({
             : {}),
         ...commentsChange,
         ...liveChange,
+        ...(link.kind === "html" && draft.previewImage !== link.previewImage
+          ? { previewImage: draft.previewImage }
+          : {}),
       },
     })
   }
@@ -501,6 +512,7 @@ export function ShareLinksDialog({
         hasPassword={editingLink?.hasPassword ?? false}
         withComments={commentsAllowed || editingLink?.level === "comment"}
         withLive={liveGrant !== null || Boolean(editingLink?.grant)}
+        withPreview={target.kind === "html"}
         busy={busy}
         submitLabel={kind === "new" ? "Create Link" : "Save"}
         onSubmit={submit}
@@ -726,6 +738,28 @@ export function ShareLinksDialog({
                     />
                   </Disclosure>
                 ) : null}
+                {target.kind === "html" ? (
+                  <Disclosure
+                    variant="row"
+                    title="Link preview"
+                    status={
+                      draft.passwordEnabled ||
+                      passwordRequired ||
+                      !draft.previewImage
+                        ? "Off"
+                        : "On"
+                    }
+                  >
+                    <PreviewImageSwitch
+                      checked={draft.previewImage}
+                      hasPassword={draft.passwordEnabled || passwordRequired}
+                      disabled={busy}
+                      onChange={(previewImage) =>
+                        setDraft({ ...draft, previewImage })
+                      }
+                    />
+                  </Disclosure>
+                ) : null}
               </div>
               <Button type="submit" className="w-full" disabled={busy}>
                 {create.isPending ? (
@@ -860,6 +894,33 @@ export function ShareLinksDialog({
                         link: defaultLink,
                         change: { grant },
                         said: "Fields saved",
+                      })
+                    }
+                  />
+                </Disclosure>
+              ) : null}
+
+              {target.kind === "html" && defaultLink ? (
+                <Disclosure
+                  variant="row"
+                  title="Link preview"
+                  status={
+                    defaultLink.hasPassword || !defaultLink.previewImage
+                      ? "Off"
+                      : "On"
+                  }
+                >
+                  <PreviewImageSwitch
+                    checked={defaultLink.previewImage}
+                    hasPassword={defaultLink.hasPassword}
+                    disabled={busy}
+                    onChange={(previewImage) =>
+                      update.mutate({
+                        link: defaultLink,
+                        said: previewImage
+                          ? "Link preview on"
+                          : "Link preview off",
+                        change: { previewImage },
                       })
                     }
                   />
@@ -1140,6 +1201,39 @@ function LiveSwitch({
   )
 }
 
+/** Whether link previews show a picture of the page (HTML Docs without a password). */
+function PreviewImageSwitch({
+  checked,
+  hasPassword,
+  disabled,
+  onChange,
+}: {
+  checked: boolean
+  hasPassword: boolean
+  disabled: boolean
+  onChange: (previewImage: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <SettingRow
+      label="Show page picture"
+      description={
+        hasPassword
+          ? "Off while a password is set."
+          : "Shows a picture of this page when the link is pasted."
+      }
+      htmlFor={id}
+    >
+      <Switch
+        id={id}
+        checked={hasPassword ? false : checked}
+        disabled={disabled || hasPassword}
+        onCheckedChange={onChange}
+      />
+    </SettingRow>
+  )
+}
+
 /** When a link stops opening, as a row whose status is the choice or date. */
 function ExpiryRow({
   value,
@@ -1399,7 +1493,10 @@ export function DefaultLink({
               className="min-w-0 flex-1 font-mono text-xs"
               onFocus={(event) => event.currentTarget.select()}
             />
-            <Button type="button" onClick={() => void copy(link.url!)}>
+            <Button
+              type="button"
+              onClick={() => void copy(link.url!, link.title)}
+            >
               {copied ? "Copied" : "Copy"}
             </Button>
             {onQr ? (
@@ -1540,7 +1637,9 @@ function LinkMenu({
           </DropdownMenuItem>
         ) : null}
         {link.url ? (
-          <DropdownMenuItem onClick={() => copyShareLink(link.url!)}>
+          <DropdownMenuItem
+            onClick={() => copyShareLink(link.url!, link.title)}
+          >
             <Copy className="mr-2 size-4" />
             Copy Link
           </DropdownMenuItem>
@@ -1571,6 +1670,7 @@ function LinkForm({
   hasPassword,
   withComments,
   withLive,
+  withPreview,
   busy,
   submitLabel,
   onSubmit,
@@ -1587,6 +1687,8 @@ function LinkForm({
   withComments: boolean
   /** Shows live data with the first link's access; off removes it. */
   withLive: boolean
+  /** HTML Docs can include a picture of the page on link previews. */
+  withPreview: boolean
   busy: boolean
   submitLabel: string
   onSubmit: () => void
@@ -1656,6 +1758,14 @@ function LinkForm({
           checked={draft.live}
           disabled={busy}
           onChange={(live) => onChange({ ...draft, live })}
+        />
+      ) : null}
+      {withPreview ? (
+        <PreviewImageSwitch
+          checked={draft.previewImage}
+          hasPassword={draft.passwordEnabled || passwordRequired}
+          disabled={busy}
+          onChange={(previewImage) => onChange({ ...draft, previewImage })}
         />
       ) : null}
       <div className="flex gap-2">

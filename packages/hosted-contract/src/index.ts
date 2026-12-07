@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ShareName } from "./share-names.ts"
 import { ShareTicket } from "./linked-access.ts"
 import { LISTED_MARK_FIELDS } from "./listed-mark.ts"
 import {
@@ -230,6 +231,7 @@ export const ENV = {
   /** Registry id the tenant presents with its gateway secret to that endpoint. */
   INVITATION_MAIL_RUNTIME_ID: "WORKTABLE_INVITATION_MAIL_RUNTIME_ID",
   /** Public origin where unlisted document links are opened. */
+  SHARE_NAME: "WORKTABLE_SHARE_NAME",
   SHARE_BASE_URL: "WORKTABLE_SHARE_BASE_URL",
   /** Separate, disposable origin used only for executable shared HTML. */
   HTML_SHARE_BASE_URL: "WORKTABLE_HTML_SHARE_BASE_URL",
@@ -491,6 +493,18 @@ export const PublicShareLive = z
   .strict()
 export type PublicShareLive = z.infer<typeof PublicShareLive>
 
+/** Optional upstream card metadata. Older gateways ignore the header. */
+export const SHARE_PREVIEW_CARD_HEADER = "x-worktable-share-preview-card"
+
+/** A link's own preview picture: a short-lived ticket and its revision. */
+export const PublicSharePreviewCard = z
+  .object({
+    ticket: ShareTicket,
+    rev: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  })
+  .strict()
+export type PublicSharePreviewCard = z.infer<typeof PublicSharePreviewCard>
+
 /**
  * Scriptless document projection returned by a tenant to the Cloud gateway.
  * The gateway owns the public viewer chrome and constructs the HTML-content
@@ -522,6 +536,7 @@ export const PublicShareProjection = z.discriminatedUnion("kind", [
        */
       contentTicket: ShareTicket.optional(),
       live: PublicShareLive.optional(),
+      previewCard: PublicSharePreviewCard.optional(),
       comments: PublicShareComments.optional(),
     })
     .strict()
@@ -913,6 +928,7 @@ export const TenantProvisionInput = z
     /** Both sharing origins are optional together, keeping rollout disabled by default. */
     shareBaseUrl: httpUrl.optional(),
     htmlShareBaseUrl: httpUrl.optional(),
+    shareName: ShareName.optional(),
     analytics: z.object({
       projectToken: z.string().min(1),
       apiHost: z.string().url().refine((value) => new URL(value).protocol === "https:"),
@@ -1038,6 +1054,7 @@ export function buildTenantEnv(
       ? {
           [ENV.SHARE_BASE_URL]: new URL(parsed.shareBaseUrl).origin,
           [ENV.HTML_SHARE_BASE_URL]: new URL(parsed.htmlShareBaseUrl).origin,
+          ...(parsed.shareName ? { [ENV.SHARE_NAME]: parsed.shareName } : {}),
         }
       : {}),
     ...(parsed.storageLimitBytes
@@ -1046,6 +1063,7 @@ export function buildTenantEnv(
   }
 }
 export * from "./linked-access.ts"
+export * from "./share-names.ts"
 export * from "./listed-mark.ts"
 export * from "./grok-email.ts"
 

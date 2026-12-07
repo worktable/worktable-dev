@@ -472,9 +472,18 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
   await expect(
     claudeCode.getByText("Works in Cloud workspace", { exact: false })
   ).toBeVisible()
+  const cloudCommand = `curl -fsSL '${new URL(mcpUrl).origin}/connect.sh?release=v0.1.52' | sh -s -- --oauth --server ${new URL(mcpUrl).origin} --mcp-url '${mcpUrl}' --client claude-code`
+  // Adding Worktable to the agent's rules is ticked; unticked, the command
+  // leaves them alone.
   await expect(claudeCode.locator("code").first()).toHaveText(
-    `curl -fsSL '${new URL(mcpUrl).origin}/connect.sh?release=v0.1.52' | sh -s -- --oauth --server ${new URL(mcpUrl).origin} --mcp-url '${mcpUrl}' --client claude-code`
+    `${cloudCommand} --rules`
   )
+  const rules = claudeCode.getByRole("checkbox", {
+    name: "Add to Claude Code’s Rules",
+  })
+  await rules.click()
+  await expect(claudeCode.locator("code").first()).toHaveText(cloudCommand)
+  await rules.click()
   await claudeCode.getByRole("button", { name: "Other Ways" }).click()
   await expect(
     claudeCode.getByText("claude plugin install worktable@worktable")
@@ -499,10 +508,33 @@ test("Cloud coding agents on a second Worktable get its own command, and each ap
   ).toHaveCount(0)
 
   // An agent already connected when the step opened isn't new, while one
-  // that signed in since is recognized when its app is chosen.
+  // that signed in since is recognized when its app is chosen. Its command
+  // added Worktable to its rules, which finishes that step of Getting Started.
+  // Later journeys share this server, so the marks are caught here.
+  const marked: unknown[] = []
+  for (const path of ["**/api/profile/help", "**/api/profile/setup"])
+    await page.route(path, async (route) => {
+      const body = route.request().postDataJSON()
+      if (body?.evidence !== "rules-added" && body?.done !== "agent-instructions")
+        return route.continue()
+      marked.push(body)
+      // Answered with the setup as stored, which this mark leaves unchanged.
+      const stored = await page.request.get(`${harness.apiUrl}/api/workspace`)
+      await route.fulfill({
+        json: { setup: ((await stored.json()) as { setup: unknown }).setup },
+      })
+    })
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
   const codex = await pickApp(page, "Codex")
   await expect(codex.getByRole("img", { name: "Connected" })).toBeVisible()
+  await expect
+    .poll(() => marked)
+    .toEqual(
+      expect.arrayContaining([
+        { evidence: "rules-added" },
+        { done: "agent-instructions" },
+      ])
+    )
   await expect(codex.getByLabel("Name", { exact: true })).toHaveValue("Codex")
   await expect(
     page.getByRole("button", { name: "Continue", exact: true })
@@ -576,7 +608,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
   await expect(claudeCode.getByText("On this computer")).toBeVisible()
   await expect(
     claudeCode.getByText(
-      /\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code$/
+      /\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code --rules$/
     )
   ).toBeVisible()
   await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
@@ -584,7 +616,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     pickApp(page, "Codex").then(() => {})
   )
   const codex = page.getByRole("region", { name: "Connect Codex" })
-  await expect(codex.getByText(/--client codex$/)).toBeVisible()
+  await expect(codex.getByText(/--client codex --rules$/)).toBeVisible()
   const codexToken = await completePairing(cliPairing, {
     hostname: "browser-devbox",
     client: "codex",
@@ -738,34 +770,30 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     .getByRole("button", { name: "Agents", exact: true })
     .click()
   await agentSettings
-    .getByRole("listitem")
+    .locator("[data-agent-row]")
     .filter({ hasText: "Hermes" })
-    .getByRole("button", { name: "Hermes", exact: true })
     .click()
-  const editAgent = page.getByRole("dialog", { name: "Hermes" })
-  await editAgent.getByLabel("Name").fill("Ada Lovelace")
-  await editAgent.getByRole("button", { name: "Save" }).click()
-  await expect(editAgent).toHaveCount(0)
+  const agentName = agentSettings.getByRole("textbox", {
+    name: "Name",
+    exact: true,
+  })
+  await agentName.fill("Ada Lovelace")
+  await agentName.press("Enter")
   await expect(
-    agentSettings.getByRole("button", { name: "Ada Lovelace", exact: true })
+    agentSettings.locator("[data-agent-row]").filter({ hasText: "Ada Lovelace" })
   ).toBeVisible()
-  // Its access sits on its row and saves as soon as it's picked.
+  // Its access saves as soon as it's picked.
   const accessSaved = page.waitForResponse(
     (item) =>
       item.request().method() === "PATCH" &&
       new URL(item.url()).pathname.startsWith("/api/agent-connections/")
   )
-  await agentSettings
-    .getByRole("button", { name: "Access for Ada Lovelace", exact: true })
-    .click()
+  await agentSettings.getByRole("button", { name: /^Access / }).click()
   await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
   expect((await accessSaved).ok()).toBe(true)
   await expect(
-    agentSettings.getByRole("button", {
-      name: "Access for Ada Lovelace",
-      exact: true,
-    })
-  ).toHaveText("Read and Reply")
+    agentSettings.locator("[data-agent-row]").filter({ hasText: "Ada Lovelace" })
+  ).toContainText("Read and Reply")
   expect(
     await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
       res.json()

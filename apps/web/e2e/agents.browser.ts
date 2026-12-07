@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -30,16 +30,71 @@ async function openAgents(page: Page): Promise<void> {
     .click()
 }
 
-/** The app choices; picking one folds them into its card. */
-function apps(page: Page) {
-  return page.getByRole("dialog").getByRole("group", { name: "Apps" })
+/** Cloud as the app sees it: its deployment says so, and agents sign in. */
+async function asCloud(page: Page): Promise<void> {
+  await page.route("**/api/system/deployment", async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), mode: "cloud" },
+    })
+  })
+  await page.route("**/api/system/connection", (route) =>
+    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
+  )
 }
 
+/** Add Agent, the pane beside the list that connects an agent. */
+function addAgent(page: Page) {
+  return page
+    .getByRole("dialog", { name: "Settings" })
+    .getByRole("region", { name: "Add Agent", exact: true })
+}
+
+/** Selects Add Agent, the pinned row under the agents. */
+async function openAdd(page: Page) {
+  await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator("[data-agent-row]")
+    .filter({ hasText: "Add Agent" })
+    .click()
+}
+
+/** The app choices in Add Agent. */
+function apps(page: Page) {
+  return addAgent(page).getByRole("group", { name: "Apps" })
+}
+
+/** Opens Add Agent, unless it's open, and picks the app; its steps follow. */
 async function pick(page: Page, app: string) {
-  await apps(page).getByRole("button", { name: app, exact: true }).click()
-  // The apps fold away into the card's header.
+  if (!(await addAgent(page).isVisible())) await openAdd(page)
+  else if (
+    await addAgent(page)
+      .getByRole("button", { name: "Back", exact: true })
+      .isVisible()
+  )
+    await back(page)
+  await expect(apps(page)).toBeVisible()
+  if (app === "Other")
+    await addAgent(page)
+      .getByRole("region", { name: "Other Ways to Connect" })
+      .getByRole("button", { name: "Other", exact: true })
+      .click()
+  else await apps(page).getByRole("button", { name: app, exact: true }).click()
   await expect(apps(page)).toBeHidden()
-  return page.getByRole("dialog").getByRole("region", { name: `Connect ${app}` })
+  return addAgent(page).getByRole("region", { name: `Connect ${app}` })
+}
+
+/** Back to the apps from an app's steps. */
+async function back(page: Page) {
+  await addAgent(page)
+    .getByRole("button", { name: "Back", exact: true })
+    .click()
+}
+
+/** The list of agents beside the open one. */
+function agentRow(page: Page, name: string) {
+  return page.locator("[data-agent-row]").filter({ hasText: name })
 }
 
 /** Plays the agent's machine: redeems a pairing code and finishes it. */
@@ -74,6 +129,83 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await harness?.stop()
+})
+
+test("the agent list starts while the connection read is still on its way, with rows and the pane shown loading", async ({
+  page,
+}) => {
+  // Hold the connection read from the moment Settings opens.
+  const held: Route[] = []
+  let holding = true
+  await page.route("**/api/system/connection", (route) =>
+    holding ? void held.push(route) : route.continue()
+  )
+  const listed = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/agent-connections"
+  )
+  await openAgents(page)
+  await listed
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const loadingPane = settings.getByRole("status", {
+    name: "Loading",
+    exact: true,
+  })
+  await expect(loadingPane).toBeVisible()
+  // The list itself is already there, ending in its pinned rows.
+  await expect(
+    settings.locator("[data-agent-row]").filter({ hasText: /^Add Agent$/ })
+  ).toBeVisible()
+  // Once the connection arrives, the pane opens beside the list.
+  holding = false
+  for (const route of held) await route.continue()
+  await expect(loadingPane).toHaveCount(0)
+  await expect(
+    addAgent(page).or(
+      settings.getByRole("textbox", { name: "Name", exact: true })
+    )
+  ).toBeVisible()
+})
+
+test("a slow agent list leaves the picker usable and keeps the app the person picked", async ({
+  page,
+}) => {
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/agent-connections", async (route) => {
+    await ready
+    await route.fulfill({
+      json: {
+        connections: [
+          {
+            id: "agent:studio",
+            displayName: "Studio",
+            platform: "codex",
+            authKind: "local-token",
+            target: { kind: "mcp-client", clientId: "codex" },
+            scopes: [],
+            access: "edit",
+          },
+        ],
+      },
+    })
+  })
+  try {
+    await openAgents(page)
+    await apps(page)
+      .getByRole("button", { name: "OpenClaw", exact: true })
+      .click()
+    const steps = addAgent(page).getByRole("region", {
+      name: "Connect OpenClaw",
+    })
+    await expect(steps).toBeVisible()
+    release()
+    await expect(agentRow(page, "Studio")).toBeVisible()
+    await expect(steps).toBeVisible()
+  } finally {
+    release()
+  }
 })
 
 test("a connected Grok account stays editable while another account is added", async ({
@@ -144,88 +276,73 @@ test("a connected Grok account stays editable while another account is added", a
     return route.fulfill({ json: { ok: true } })
   })
   await openAgents(page)
-  await page.setViewportSize({ width: 390, height: 844 })
-  const dialog = page.getByRole("dialog")
-  const connected = dialog.getByRole("region", { name: "Agents", exact: true })
-  const comet = connected.getByRole("listitem").filter({ hasText: "Comet" })
-  // An agent's name opens it.
-  await comet.getByRole("button", { name: "Comet", exact: true }).click()
-  await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  // An agent's row opens it beside the list, its routine included.
+  await agentRow(page, "Comet").click()
+  await expect(settings.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Comet"
   )
-  await page.getByRole("button", { name: "Close", exact: true }).click()
   const grokCard = await pick(page, "Grok Bot")
   await expect(grokCard.locator("img").first()).toHaveAttribute(
     "src",
     "/agent-logos/grok-bot.svg"
   )
+  const adding = addAgent(page)
   await expect(
-    dialog.getByText("Send this in Grok Bot, then authorize Worktable.", {
+    adding.getByText("Send this in Grok Bot, then authorize Worktable.", {
       exact: true,
     })
   ).toBeVisible()
-  await dialog.getByRole("button", { name: "Continue", exact: true }).click()
-  await dialog
+  await adding.getByRole("button", { name: "Continue", exact: true }).click()
+  await adding
     .getByRole("button", { name: "Refresh connections", exact: true })
     .click()
   await expect(
-    dialog.getByRole("button", { name: "Refresh connections", exact: true })
+    adding.getByRole("button", { name: "Refresh connections", exact: true })
   ).toBeVisible()
   candidates.push(second)
-  await dialog
+  await adding
     .getByRole("button", { name: "Refresh connections", exact: true })
     .click()
-  await dialog.getByLabel("Bot name", { exact: true }).fill("Orbit")
-  await dialog
+  await adding.getByLabel("Bot name", { exact: true }).fill("Orbit")
+  // On a computer Grok Bot is notified by webhook unless Email is picked.
+  await adding.getByRole("combobox", { name: "Notify Grok using" }).click()
+  await page.getByRole("option", { name: /^Email/ }).click()
+  await adding
     .getByLabel("Bot email address", { exact: true })
     .fill("orbit@mail.grokbot.com")
-  await dialog.getByRole("button", { name: "Continue", exact: true }).click()
-  await dialog
+  await adding.getByRole("button", { name: "Continue", exact: true }).click()
+  await adding
     .getByRole("button", { name: "Save and check", exact: true })
     .click()
-  const orbit = connected.getByRole("listitem").filter({ hasText: "Orbit" })
-  await expect(orbit).toContainText("Connected")
   // Grok Bot is one app, whichever account connects.
-  await grokCard.getByRole("button", { name: "Change", exact: true }).click()
+  await back(page)
   await expect(
     apps(page).getByRole("button", { name: "Grok Bot", exact: true })
   ).toHaveCount(1)
-  await pick(page, "Grok Bot")
-  await expect(
-    connected.getByRole("listitem").filter({ hasText: "Orbit" })
-  ).toHaveCount(1)
-  await expect(
-    dialog.getByRole("textbox", { name: "Bot name", exact: true })
-  ).toHaveCount(0)
-  await expect(comet).toContainText("Connected")
-  await orbit.getByRole("button", { name: "Orbit", exact: true }).click()
-  await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
+  const orbit = agentRow(page, "Orbit")
+  await expect(orbit).toContainText("Connected")
+  await expect(agentRow(page, "Comet")).toContainText("Connected")
+  await orbit.click()
+  await expect(settings.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Orbit"
   )
   await expect(
-    page.getByLabel("Bot email address", { exact: true })
+    settings.getByLabel("Bot email address", { exact: true })
   ).toHaveValue("orbit@mail.grokbot.com")
-  await page.getByLabel("Bot name", { exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({
-    path: testInfo.outputPath("grok-connection-settings-mobile.png"),
+    path: testInfo.outputPath("grok-connection-settings.png"),
     animations: "disabled",
   })
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await comet.getByRole("button", { name: "Comet", exact: true }).click()
-  await expect(page.getByLabel("Bot name", { exact: true })).toHaveValue(
+  // Arrow keys move through the list.
+  await orbit.focus()
+  await page.keyboard.press("ArrowUp")
+  await expect(settings.getByLabel("Bot name", { exact: true })).toHaveValue(
     "Comet"
   )
   await expect(
-    page.getByLabel("Bot email address", { exact: true })
+    settings.getByLabel("Bot email address", { exact: true })
   ).toHaveValue("comet@mail.grokbot.com")
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await expect(
-    page.getByRole("dialog", { name: "Comet", exact: true })
-  ).not.toBeVisible()
-  await page.screenshot({
-    path: testInfo.outputPath("grok-multiple-accounts.png"),
-    animations: "disabled",
-  })
 })
 
 test("Cloud shows equivalent setup and inventory without touching local credential routes", async ({
@@ -247,12 +364,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) topLevelNavigations += 1
   })
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ ...connection, mcpAuthMode: "oauth" }),
-    })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -281,27 +393,30 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   await openAgents(page)
   const navigationsAfterOpen = topLevelNavigations
   const originalUrl = page.url()
-  const dialog = page.getByRole("dialog")
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  await expect(agentRow(page, "Claude")).toBeVisible()
+  await expect(settings.getByRole("button", { name: "New token" })).toHaveCount(
+    0
+  )
 
-  // Every app shows at once, the most used first and Other last.
+  // Every app shows at once, by kind, the most used first.
+  await openAdd(page)
   const tiles = apps(page).getByRole("button")
   const order = [
     "Claude",
     "ChatGPT",
+    "Grok Bot",
+    "Gemini",
+    "Perplexity",
     "Claude Code",
     "Codex",
-    "OpenClaw",
-    "Hermes",
-    "Grok Bot",
     "Cursor",
     "OpenCode",
     "Kilo",
     "VS Code",
     "Copilot CLI",
-    "Gemini",
     "Gemini CLI",
     "Antigravity",
-    "Devin",
     "Junie",
     "Cline",
     "Pi",
@@ -309,22 +424,22 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
     "Amp",
     "Zed",
     "Warp",
-    "Perplexity",
-    "Other",
+    "OpenClaw",
+    "Hermes",
+    "Devin",
   ]
   await expect(tiles).toHaveCount(order.length)
   for (const [index, name] of order.entries())
     await expect(tiles.nth(index)).toHaveAccessibleName(name)
-  await expect(
-    dialog
-      .getByRole("region", { name: "Agents", exact: true })
-      .getByRole("button", { name: "Claude", exact: true })
-  ).toBeVisible()
-  await expect(dialog.getByRole("button", { name: "New token" })).toHaveCount(0)
+  // Search narrows them.
+  await addAgent(page)
+    .getByRole("searchbox", { name: "Search apps" })
+    .fill("gem")
+  await expect(tiles).toHaveCount(2)
+  await addAgent(page).getByRole("searchbox", { name: "Search apps" }).fill("")
 
   // Claude's plugin comes first; leaving for Claude opens a new tab.
   const claude = await pick(page, "Claude")
-  await expect(apps(page)).toBeHidden()
   await expect(
     claude.getByText(
       "In Claude, go to Plugins, Add, Add marketplace, and paste this. Then add Worktable and sign in."
@@ -340,7 +455,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   await expect(
     claude.getByRole("link", { name: "Add Connector", exact: true })
   ).toHaveAttribute("target", "_blank")
-  await claude.getByRole("button", { name: "Change", exact: true }).click()
+  await back(page)
   await expect(apps(page)).toBeVisible()
 
   const grok = await pick(page, "Grok Bot")
@@ -349,13 +464,9 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
       exact: true,
     })
   ).toBeVisible()
-  await grok.getByRole("button", { name: "Change", exact: true }).click()
-  const other = await pick(page, "Other")
-  await expect(
-    other.getByText(connection.remoteMcpUrl, { exact: true })
-  ).toBeVisible()
-  // Manual Setup names where each link goes.
-  const manual = dialog.getByRole("region", { name: "Manual Setup" })
+  await back(page)
+  // Manual Setup, under Other Ways to Connect, names where each link goes.
+  const manual = addAgent(page).getByRole("region", { name: "Manual Setup" })
   await expect(manual.getByText("Skills and the connection")).toBeVisible()
   await expect(
     manual.getByRole("link", { name: "GitHub", exact: true })
@@ -363,6 +474,10 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   await expect(
     manual.getByRole("link", { name: "Guide", exact: true })
   ).toHaveAttribute("target", "_blank")
+  const other = await pick(page, "Other")
+  await expect(
+    other.getByText(connection.remoteMcpUrl, { exact: true })
+  ).toBeVisible()
   expect(forbiddenRequests).toEqual([])
   expect(page.url()).toBe(originalUrl)
   expect(topLevelNavigations).toBe(navigationsAfterOpen)
@@ -385,6 +500,7 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
   let cleanupRequests = 0
   let disconnectAttempts = 0
   await page.route("**/api/grok-bot/**", (route) => {
+    if (route.request().method() !== "DELETE") return route.continue()
     cleanupRequests++
     expect(new URL(route.request().url()).searchParams.get("disconnect")).toBe(
       "1"
@@ -407,31 +523,32 @@ test("Cloud shows equivalent setup and inventory without touching local credenti
       return route.fulfill({ json: { ok: true } })
     }
   )
-  // Remove sits on the row. In its only Worktable, removing an agent
-  // disconnects it, so it asks the way Disconnect does.
-  await dialog
-    .getByRole("button", { name: "Remove Claude", exact: true })
-    .click()
-  const confirm = page.getByRole("dialog", { name: "Disconnect Claude?" })
-  await confirm.getByRole("button", { name: "Disconnect", exact: true }).click()
+  // Remove sits at the bottom of the agent and asks once, in place. In its
+  // only Worktable, removing an agent disconnects it.
+  await agentRow(page, "Claude").click()
+  await settings.getByRole("button", { name: "Remove Agent" }).click()
+  const confirm = settings.getByRole("group", { name: "Remove Claude?" })
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click()
   await expect(
-    page.getByText("Disconnect unavailable", { exact: true })
+    page.getByText("Couldn’t remove the agent. Disconnect unavailable", {
+      exact: true,
+    })
   ).toBeVisible()
   expect(cleanupRequests).toBe(0)
   await expect(
-    confirm.getByRole("button", { name: "Disconnect", exact: true })
+    confirm.getByRole("button", { name: "Remove", exact: true })
   ).toBeEnabled()
-  await confirm.getByRole("button", { name: "Disconnect", exact: true }).click()
-  await expect(confirm).toHaveCount(0)
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click()
+  await expect(agentRow(page, "Claude")).toHaveCount(0)
   await expect(
-    page.getByText("Agent disconnected. Could not remove its Grok routine.", {
+    page.getByText("Agent removed. Couldn’t remove its Grok routine.", {
       exact: true,
     })
   ).toBeVisible()
   expect(disconnected).toBe(true)
 })
 
-test("on Cloud, Done finishes the agent that signed in, so picking the app again waits for the next one", async ({
+test("on Cloud, an agent that signs in closes Add Agent and opens, so adding again waits for the next one", async ({
   page,
 }) => {
   // As Cloud lists sign-in agents: by app name, with no known platform.
@@ -453,26 +570,25 @@ test("on Cloud, Done finishes the agent that signed in, so picking the app again
     permissionGroups: null,
   })
   const connections: ReturnType<typeof agent>[] = []
-  await page.route("**/api/system/connection", (route) =>
-    route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
-  )
+  await asCloud(page)
   await page.route("**/api/agent-connections", (route) =>
     route.fulfill({ json: { connections } })
   )
 
   await openAgents(page)
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const name = settings.getByRole("textbox", { name: "Name", exact: true })
   let other = await pick(page, "Other")
   await expect(other.getByText("Waiting for your agent")).toBeVisible()
   connections.push(agent("agt_opencode", "OpenCode"))
-  await expect(other.getByLabel("Name", { exact: true })).toHaveValue(
-    "OpenCode"
-  )
-  await other.getByRole("button", { name: "Done", exact: true }).click()
+  await expect(addAgent(page)).toBeHidden()
+  await expect(name).toHaveValue("OpenCode")
 
   other = await pick(page, "Other")
   await expect(other.getByText("Waiting for your agent")).toBeVisible()
   connections.push(agent("agt_vscode", "VS Code"))
-  await expect(other.getByLabel("Name", { exact: true })).toHaveValue("VS Code")
+  await expect(addAgent(page)).toBeHidden()
+  await expect(name).toHaveValue("VS Code")
 })
 
 test("on this computer, each app says how it connects here, and Manual Setup says what works", async ({
@@ -507,7 +623,8 @@ test("on this computer, each app says how it connects here, and Manual Setup say
   )
 
   await openAgents(page)
-  const dialog = page.getByRole("dialog")
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  await openAdd(page)
   // The Gemini app and Perplexity connect from their own servers.
   await expect(
     apps(page).getByRole("button", { name: "Gemini", exact: true })
@@ -519,16 +636,21 @@ test("on this computer, each app says how it connects here, and Manual Setup say
   const claudeCode = await pick(page, "Claude Code")
   await expect(claudeCode.getByText("On this computer")).toBeVisible()
   // One command: it installs the skills plugin once the connection works.
+  // It adds Worktable to Claude Code's rules unless that is unticked.
   await expect(claudeCode.locator("code")).toHaveText(
-    /^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code$/
+    /^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/connect\.sh \| sh -s -- [A-Z0-9]{5}-[A-Z0-9]{5} --client claude-code --rules$/
   )
-  await claudeCode.getByRole("button", { name: "Change", exact: true }).click()
+  await claudeCode
+    .getByRole("checkbox", { name: "Add to Claude Code’s Rules" })
+    .click()
+  await expect(claudeCode.locator("code")).toHaveText(/--client claude-code$/)
+  await back(page)
 
   const openclaw = await pick(page, "OpenClaw")
   await expect(
     openclaw.getByText("Run this in your terminal.", { exact: true })
   ).toBeVisible()
-  await openclaw.getByRole("button", { name: "Change", exact: true }).click()
+  await back(page)
 
   // Claude reaches this Worktable through Worktable Link; the Desktop
   // extension stays one step away.
@@ -540,7 +662,8 @@ test("on this computer, each app says how it connects here, and Manual Setup say
     claude.getByRole("region", { name: "Desktop Extension" })
   ).toBeVisible()
 
-  const manual = dialog.getByRole("region", { name: "Manual Setup" })
+  await back(page)
+  const manual = addAgent(page).getByRole("region", { name: "Manual Setup" })
   await expect(
     manual.getByText("Skills and the connection, through Worktable Link")
   ).toBeVisible()
@@ -548,10 +671,12 @@ test("on this computer, each app says how it connects here, and Manual Setup say
     manual.getByRole("link", { name: "Download", exact: true })
   ).toHaveCount(2)
 
-  const accessTokens = dialog.getByRole("button", { name: /^Access tokens/ })
+  // Access tokens are under Advanced, pinned under the agents.
+  await agentRow(page, "Advanced").click()
+  const accessTokens = settings.getByRole("button", { name: /^Access tokens/ })
   await expect(accessTokens).toContainText("1 active token")
   await accessTokens.click()
-  await expect(dialog.getByRole("row", { name: /studio-mac/ })).toBeVisible()
+  await expect(settings.getByRole("row", { name: /studio-mac/ })).toBeVisible()
 })
 
 test("local Desktop Settings manages the two skill targets from allowed operations", async ({
@@ -687,7 +812,7 @@ test("local Desktop Settings manages the two skill targets from allowed operatio
   ).toBeVisible()
 })
 
-test("a one-time token made for an agent survives changing apps and settings sections, its first use connects it, and it joins the list on Done", async ({
+test("a one-time token made for an agent survives changing apps, its first use connects it, and it then opens in the list", async ({
   page,
 }) => {
   // Time runs as usual, but a quiet stretch can pass without a real wait.
@@ -749,10 +874,8 @@ test("a one-time token made for an agent survives changing apps and settings sec
     })
   })
   let used = false
-  let tokenReads = 0
   await page.route("**/api/tokens", (route) => {
     if (route.request().method() !== "GET") return route.continue()
-    tokenReads++
     return route.fulfill({
       json: {
         tokens: [
@@ -772,8 +895,8 @@ test("a one-time token made for an agent survives changing apps and settings sec
   })
 
   await openAgents(page)
-  const dialog = page.getByRole("dialog")
-  const secret = dialog.getByText("wt_123456789abc_manual-secret", {
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const secret = addAgent(page).getByText("wt_123456789abc_manual-secret", {
     exact: true,
   })
   const openToken = async () => {
@@ -794,50 +917,34 @@ test("a one-time token made for an agent survives changing apps and settings sec
   )
   await token.getByRole("button", { name: "Create Token" }).click()
   await expect(secret).toBeVisible()
-  // The list, read again with the new agent in it, stays as it was while the
-  // card is open.
+  // The list, read again with the new agent in it, leaves it out while it is
+  // still being added.
   await relisted
-  const listedAgent = dialog
-    .getByRole("region", { name: "Agents", exact: true })
-    .getByText("My agent", { exact: true })
-  await expect(listedAgent).toHaveCount(0)
+  const listed = agentRow(page, "My agent")
+  await expect(listed).toHaveCount(0)
 
-  await dialog.getByRole("button", { name: "Change", exact: true }).click()
+  await back(page)
   await expect(secret).toBeHidden()
   await openToken()
   await expect(secret).toBeVisible()
 
-  // Another section keeps Agents mounted, but it stops waiting for the agent.
-  await dialog.getByRole("button", { name: "General", exact: true }).click()
-  await expect(secret).toBeHidden()
-  const readsWhileAway = tokenReads
-  await page.clock.runFor(4_000)
-  expect(tokenReads).toBe(readsWhileAway)
-  await dialog.getByRole("button", { name: "Agents", exact: true }).click()
-  await expect(secret).toBeVisible()
-
   used = true
-  const card = dialog.getByRole("region", { name: "Connect Other" })
-  // It looks again every few seconds.
-  await expect(card.getByRole("img", { name: "Connected" })).toBeVisible({
-    timeout: 10_000,
-  })
-  await expect(secret).toBeHidden()
-  await expect(listedAgent).toHaveCount(0)
-  await card.getByRole("button", { name: "Done", exact: true }).click()
-  await expect(listedAgent).toBeVisible()
+  // It looks again every few seconds; once used, the agent opens.
+  await page.clock.runFor(4_000)
+  await expect(addAgent(page)).toBeHidden({ timeout: 10_000 })
+  await expect(listed).toBeVisible()
+  await expect(
+    settings.getByRole("textbox", { name: "Name", exact: true })
+  ).toHaveValue("My agent")
 })
 
-test("an agent connected from its card is named and narrowed there, keeps its logo, and nothing moves", async ({
+test("an agent that connects opens in the list, keeps its logo, and is renamed and narrowed there as it changes", async ({
   page,
 }) => {
   test.setTimeout(90_000)
   await openAgents(page)
-  const dialog = page.getByRole("dialog")
-  const inventory = dialog.getByRole("region", {
-    name: "Agents",
-    exact: true,
-  })
+  const settings = page.getByRole("dialog", { name: "Settings" })
+  const name = settings.getByRole("textbox", { name: "Name", exact: true })
   for (const [app, client, label, logo] of [
     ["Claude Code", "claude-code", "Claude Code", "claude-code.svg"],
     ["Codex", "codex", "Codex CLI", "codex.svg"],
@@ -875,62 +982,32 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
         level: "read-reply",
       })
       created = await again.json()
+      // Steps left open in another section stop checking until Agents is back.
+      const nav = settings.getByRole("navigation", { name: "Settings" })
+      const check = (request: { url(): string }) =>
+        new URL(request.url()).pathname === `/api/pairing/${created.id}`
+      await page.waitForRequest(check)
+      await nav.getByRole("button", { name: "General", exact: true }).click()
+      await expect(
+        settings.getByRole("switch", { name: "Spellcheck" })
+      ).toBeVisible()
+      // Two polling intervals pass without a check.
+      await expect(
+        page.waitForRequest(check, { timeout: 4_500 })
+      ).rejects.toThrow()
+      const resumed = page.waitForRequest(check)
+      await nav.getByRole("button", { name: "Agents", exact: true }).click()
+      await resumed
+      await expect(card).toBeVisible()
     }
-    const before = (await card.boundingBox())?.y
     await completePairing(created.code, { client, hostname: "avatar-review" })
 
-    // Connected in the same card, with the name Worktable gave it.
-    const name = card.getByLabel("Name", { exact: true })
+    // Add Agent closes and the agent opens, with the name Worktable gave it.
+    await expect(addAgent(page)).toBeHidden()
     await expect(name).toHaveValue(label)
-    // Connecting moves nothing above the card.
-    expect((await card.boundingBox())?.y).toBe(before)
-    const saved = () =>
-      page.waitForResponse(
-        (item) =>
-          item.request().method() === "PATCH" &&
-          new URL(item.url()).pathname.startsWith("/api/agent-connections/")
-      )
-    let renamed: ReturnType<typeof saved> | null = null
-    if (app === "Claude Code") {
-      const narrowed = saved()
-      await card.getByRole("button", { name: /^Access / }).click()
-      await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
-      expect((await narrowed).ok()).toBe(true)
-      // A new name saves when the field is left, even straight for Done.
-      renamed = saved()
-      await name.fill("Studio Claude")
-    }
-    await card.getByRole("button", { name: "Done", exact: true }).click()
-    await expect(apps(page)).toBeVisible()
-    if (app === "Codex")
-      expect(
-        await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
-          res.json()
-        )
-      ).toMatchObject({
-        connections: expect.arrayContaining([
-          expect.objectContaining({
-            displayName: "Codex CLI",
-            access: "read-reply",
-          }),
-        ]),
-      })
-    if (renamed) {
-      expect((await renamed).ok()).toBe(true)
-      expect(
-        await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
-          res.json()
-        )
-      ).toMatchObject({
-        connections: expect.arrayContaining([
-          expect.objectContaining({
-            displayName: "Studio Claude",
-            access: "read-reply",
-          }),
-        ]),
-      })
-    }
-    const image = inventory.locator(`img[src="/agent-logos/${logo}"]`)
+    const image = agentRow(page, label).locator(
+      `img[src="/agent-logos/${logo}"]`
+    )
     await expect(image.first()).toBeVisible()
     await expect
       .poll(() =>
@@ -940,26 +1017,88 @@ test("an agent connected from its card is named and narrowed there, keeps its lo
       )
       .toBeGreaterThan(0)
   }
-  await expect(
-    inventory.getByText("Studio Claude", { exact: true })
-  ).toBeVisible()
+  expect(
+    await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
+      res.json()
+    )
+  ).toMatchObject({
+    connections: expect.arrayContaining([
+      expect.objectContaining({
+        displayName: "Codex CLI",
+        access: "read-reply",
+      }),
+    ]),
+  })
+
+  // Its access saves as soon as it is picked; a new name on Enter.
+  await agentRow(page, "Claude Code").click()
+  const saved = () =>
+    page.waitForResponse(
+      (item) =>
+        item.request().method() === "PATCH" &&
+        new URL(item.url()).pathname.startsWith("/api/agent-connections/")
+    )
+  const narrowed = saved()
+  await settings.getByRole("button", { name: /^Access / }).click()
+  await page.getByRole("menuitemradio", { name: /^Read and Reply/ }).click()
+  expect((await narrowed).ok()).toBe(true)
+  await expect(settings.getByText("Saved", { exact: true })).toBeVisible()
+  const renamed = saved()
+  await name.fill("Studio Claude")
+  await name.press("Enter")
+  expect((await renamed).ok()).toBe(true)
+  await expect(agentRow(page, "Studio Claude")).toContainText("Read and Reply")
+  expect(
+    await fetch(`${harness.apiUrl}/api/agent-connections`).then((res) =>
+      res.json()
+    )
+  ).toMatchObject({
+    connections: expect.arrayContaining([
+      expect.objectContaining({
+        displayName: "Studio Claude",
+        access: "read-reply",
+      }),
+    ]),
+  })
+
+  // Escape leaves the name as it was, saving nothing, with Settings open.
+  let patches = 0
+  const countPatches = (request: { method(): string; url(): string }) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname.startsWith("/api/agent-connections/")
+    )
+      patches++
+  }
+  page.on("request", countPatches)
+  await name.fill("Escaped")
+  await name.press("Escape")
+  await expect(name).toHaveValue("Studio Claude")
+  await expect(settings).toBeVisible()
+  expect(patches).toBe(0)
+  page.off("request", countPatches)
+
+  // A name that doesn't save goes back, and says so.
+  await page.route("**/api/agent-connections/*", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 500, json: { error: "Disk full" } })
+      : route.continue()
+  )
+  await name.fill("Never Saved")
+  await name.press("Enter")
+  await expect(page.getByText(/^Couldn’t save the change/)).toBeVisible()
+  await expect(name).toHaveValue("Studio Claude")
+  await page.unroute("**/api/agent-connections/*")
 
   // Any agent can wear another app's logo, found by searching for it.
-  const vscode = inventory
-    .getByRole("listitem")
-    .filter({ has: page.locator('img[src="/agent-logos/vscode.svg"]') })
-  await vscode.getByRole("button", { name: "VS Code", exact: true }).click()
-  const editor = page
-    .getByRole("dialog")
-    .filter({ has: page.getByRole("button", { name: "Save", exact: true }) })
-  await editor.getByPlaceholder("Search icons...").fill("claude")
-  await editor.getByRole("button", { name: "Claude", exact: true }).click()
-  await editor.getByRole("button", { name: "Save", exact: true }).click()
-  await expect(editor).toBeHidden()
+  const vscode = agentRow(page, "VS Code")
+  await vscode.click()
+  await settings.getByRole("button", { name: "Change Icon" }).click()
+  await page.getByPlaceholder("Search icons...").fill("claude")
+  await page.getByRole("button", { name: "Claude", exact: true }).click()
   await expect(
-    inventory.locator('img[src="/agent-logos/claude.svg"]')
+    vscode.locator('img[src="/agent-logos/claude.svg"]')
   ).toBeVisible()
-  await expect(vscode).toHaveCount(0)
 })
 
 test("a failed connection refetch preserves a newly minted one-time token", async ({
@@ -998,6 +1137,10 @@ test("a failed connection refetch preserves a newly minted one-time token", asyn
 
   await openAgents(page)
   const settings = page.getByRole("dialog")
+  await settings
+    .locator("[data-agent-row]")
+    .filter({ hasText: "Advanced" })
+    .click()
   await settings.getByRole("button", { name: "New token" }).click()
   const tokenDialog = page.getByRole("dialog", { name: "New access token" })
   await tokenDialog.getByText("Full access (*)", { exact: true }).click()

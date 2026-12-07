@@ -12,7 +12,6 @@ infrastructure and personal context out of release notes.
 ### Added
 
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
-- **Admins in Teams:** People in a team can be an Admin as well as an Owner or Member. Admins manage people, agents and every Space as owners do, but not billing, clearing or replacing the Worktable, password resets, or who the owners are. Choose the role from **Settings → Team**.
 - **Agents (preview):** With preview tools on, an agent proposing a skill writes its Doc in the Space whose work it guides and uses the Worktable's library only for work across Spaces.
 - **Agents (preview):** With preview tools on, an agent working in a Space sees skills from every Space it can open, that Space's first, so a skill kept in one Space's library still reaches it in another.
 - **Coding agents on each computer (preview):** Where Worktable Cloud has this turned on, Codex and Claude Code added in **Settings → Agents** each get their own address, so the same agent on your laptop and on a server are two members, each shown with the computer it was set up on. Disconnecting one leaves the others connected.
@@ -23,12 +22,50 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent orienting in a Worktable that is close to its storage limit is told so, and a file's history says when older versions were removed to make room.
 - **Agents (preview):** With preview tools on, an agent that asks about a Space gets an answer its app accepts whatever the Space holds: the Space's pins, its folders with how many files each has, and what changed last. Before, the answer listed every file twice with each Doc's headings, and past about forty Docs agents' apps refused it or cut it, so the agent never saw the pins. The file list gives 100 files a page in shorter rows, and `worktable_state` no longer has an index to ask for.
 - **Agents (preview):** With preview tools on, an agent can archive a Record instead of deleting it, and bring it back; before, it could only delete one for good. It can read a Record's history: who changed which fields, when, and what each held before. An update tells the agent which fields it changed, or that it changed nothing.
+- **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
+- **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
+
+### Fixed
+
+- **Grok Bot:** When Grok Bot takes a request and Worktable can't confirm how its run ended, only that request waits for someone to check it and retry. Grok Bot goes on taking new requests. Before, it took nothing more until that one request was retried or unassigned. In the Inbox of the person who asked, the request now reads "No reply from Grok Bot" instead of "Not delivered".
+
+## [0.1.55] - 2026-12-04
+
+### Added
+
+- **Share links** can show a picture of a shared HTML Doc when you paste the link into a chat. Choose **Show page picture** in the link settings. Links with a password keep the picture private. Where short links are available, new links and their QR codes use the shorter address.
+- **Admins in Teams:** People in a team can be an Admin as well as an Owner or Member. Admins manage people, agents and every Space as owners do, but not billing, clearing or replacing the Worktable, password resets, or who the owners are. Choose the role from **Settings → Team**.
+- **Record history:** A Record keeps every change made to it: who made it, when, the page it was made through, and what each changed field held before. Open **History** under Record information to see what an agent or a person changed and what it replaced. Changes are kept as long as Doc versions are, under the same setting.
+- **Add to Rules when connecting an agent:** Connecting a coding agent that reads a rules file offers to add Worktable's line for you, ticked by default in **Add Agent** and Getting Started (`--rules` on the command, or `--no-rules` to leave it out). Disconnecting the agent's last Worktable takes the line back out.
+- **Share links paste as the page's name:** Copy and Copy Link put the document's name on the clipboard as a link, so pasting into mail, docs and other apps that keep formatting shows the name instead of the long address. Plain text still gets the address.
+- **Pictures on shared HTML pages open full screen:** Someone opening a share link to an HTML Doc can click a picture to see it on its own, larger, and move through the page's pictures, as you can in Worktable.
 
 ### Changed
 
+- **Agents:** **Settings → Agents** lists this Worktable's agents, most recently seen first, beside the one you pick, in a larger Settings window whose other sections sit centered. Each agent's name, icon, access, Spaces and auto-reply sit together and save as you change them, and Remove asks once in place. On a Team your agents come first, then the team's; owners and admins can change any agent's access or remove it, while members manage their own. **Add Agent**, pinned under the list, opens the apps by kind with search, then that app's steps; when the agent connects, it opens in the list. **Other Ways to Connect** ends the apps, with any other MCP agent and manual setup. Access tokens are under **Advanced**. On a phone, an agent opens as its own page. **Move Here** is gone; move ChatGPT, Claude or Grok on Cloud's Apps page.
+- **Agent access levels:** An agent's access is now one of three levels: **Edit**, **Read and Reply** or **Read Only**. Read and Reply reads, takes part in threads and replies to comments sent to it, without starting, changing or resolving comments. Read Only reads, including threads, without replying. Agents connected with another mix of the earlier checkboxes show **Custom** and keep exactly their access until you pick a level.
+- **HTML Docs ask before they edit:** An HTML Doc an agent makes reads your Records at once, but adding, changing or deleting them waits until you allow it on the page, and so does exchanging data with a website. Worktable finds the sites a page uses itself. Your answer holds when the agent changes the page later, and **Edit Details** lists what the page edits and the sites it uses, each with a switch. Pages that already edit Records keep working.
+- **HTML Docs don't write over newer changes:** When an HTML Doc changes a Record that someone else changed since the page loaded it, nothing is written and the page is told who changed which field, so a swipe on a board can't undo an agent's change it never saw.
 - **Quieter Desktop updates:** Desktop shows its update at the bottom of the sidebar instead of taking over the window. While a new version downloads you see its progress there, and once it's ready, **Restart to update** opens the version, a few lines on what's new and **Restart**. Quitting still installs it. **Check for Updates…** opens the same place, or shows a short message when a self-hosted Worktable or nothing is open, and **Worktable → Restart to Update** works whenever an update is ready. Worktable Cloud pages in Desktop get this control and the update settings too.
-- **Agents:** **Settings → Agents** now starts with the list of this Worktable's agents, laid out like **Settings → Team**: each agent with its computer, its access, and Remove. On a Team each row says whose agent it is, and owners and admins can change any agent's access or remove it, while members manage their own. Select an agent's name to rename it, change its icon, or set up auto-reply. On a phone, Remove is in the access menu. **Move Here** is gone; move ChatGPT, Claude or Grok on Cloud's Apps page.
-- **Agents:** An agent's access is now one of three levels: **Edit**, **Read and Reply** or **Read Only**. Read and Reply reads, takes part in threads and replies to comments sent to it, without starting, changing or resolving comments. Read Only reads, including threads, without replying. Agents connected with another mix of the earlier checkboxes show **Custom** and keep exactly their access until you pick a level.
+- **Desktop:** The start-up, sign-in, connection and recovery screens now use the same controls as the rest of Worktable and follow its light, dark or system appearance instead of only your Mac's. Removing a connection asks in Worktable's own dialog.
+- **Wider sidebar:** The sidebar starts at 320 pixels instead of 288, so a Worktable's name fits beside the window buttons on a Mac. A width you've set stays; double-click the sidebar's edge to return to the default.
+- **Desktop title bar:** On a Mac, your Worktable's name fills the title bar beside the close, minimize and full-screen buttons, placed where Finder puts them, so the sidebar starts a row higher. The buttons stay lined up while you resize the window or leave full screen.
+- **Team skills:** Agents are told to use a Library skill when it fits the task and say which one they used, while still following what you asked for.
+- **Comments:** A comment's text can't be changed after it's posted, so the conversation stays as it was written.
+
+### Fixed
+
+- In **Settings → Agents** on desktop, you can choose an app while your existing agents load. The setup you started stays open when the list appears.
+- Owners of hosted Worktables can send Team invitations when the workspace sits behind a proxy.
+- **Tunneled requests:** A local Worktable no longer treats requests arriving through a tunnel or reverse proxy as the local owner, even when the tunnel rewrites the Host header to loopback.
+- **HTML Doc bridge:** Only the page Worktable loaded in an HTML Doc's frame can use its bridge to Records and navigation.
+- **Agent setup:** Running `worktable mcp setup <client>` no longer rotates tokens for other already-connected agents unless they still share an older token, and empty client JSON config files no longer stop setup.
+- **Temporary Doc tooltips:** The archive tooltip on a temporary Doc stays visible near the sidebar edge.
+- **Retried comment replies:** Retrying a comment reply with the same key no longer posts a second copy.
+
+## [0.1.54] - 2026-12-03
+
+This tagged candidate was held. Its changes are included in 0.1.55.
 
 ## [0.1.53] - 2026-12-01
 
@@ -40,7 +77,6 @@ infrastructure and personal context out of release notes.
 - **Coding agents in several Worktables:** A coding agent can connect to your own Worktable and your team's at once. The first stays `worktable` in the agent; each other one is named after its Worktable, such as `worktable-acme`, so the agent can tell them apart. Connecting a Worktable again updates its own entry, and connecting or removing one leaves the others as they are.
 - **OpenClaw in several Worktables:** One OpenClaw can now be in your Worktable and your team's at once. Run `openclaw worktable connect` with the other Worktable's address: it is added beside the first, as a separate member there, and its tools carry its name, for example `worktable-acme-team`. Update the OpenClaw plugin.
 - **Done in Pending:** A thread or comment that waits on you has **Done**, which lets it go without an answer. It leaves Pending and stops waiting on you. Point at the row to see it; on a touch screen it always shows.
-- **Record history:** A Record keeps every change made to it: who made it, when, the page it was made through, and what each changed field held before. Open **History** under Record information to see what an agent or a person changed and what it replaced. Changes are kept as long as Doc versions are, under the same setting.
 - **Images in HTML Docs open full screen:** Click a picture on an HTML Doc to see it in the image viewer, as in other Docs: zoom, pan, and move through the page's pictures. A picture the page links or uses as a button keeps its own click.
 - **Comments reach always-on agents:** A comment you send to OpenClaw, Hermes or Grok Bot is now picked up and answered on its own, as a thread message is. The comments waiting on one page come to the agent together, and each gets an answer. Update the OpenClaw and Hermes plugins, and for Grok Bot copy its routine instructions again from **Settings → Agents** and paste them into Grok Bot.
 - **Recent in the sidebar:** The sidebar lists what you opened last on this device, with **See All** to list the rest beside the page. Opening something from Recent leaves the list in the same order.
@@ -51,7 +87,6 @@ infrastructure and personal context out of release notes.
 
 ### Changed
 
-- **Wider sidebar:** The sidebar starts at 320 pixels instead of 288, so a Worktable's name fits beside the window buttons on a Mac. A width you've set stays; double-click the sidebar's edge to return to the default.
 - **Pending, one row per thread:** A thread that asks you more than once shows once in Pending, and replying in the thread clears it. Before, every message was a row of its own, and a row stayed until you used **Respond** on that exact message. An agent waiting on your answer now gets the reply you typed.
 - **Sidebar in large Spaces:** A Space and each of its folders show their newest few rows, with **See All** to list the whole folder beside the page, where its folders unfold in place. Temporary docs stay in their folders with a clock that shows when they archive, and images a Doc shows are no longer rows of their own. **Records** is one row that opens the collection you had open last; switch collections from its name above the table. A Space's archived docs show when you choose **Show Archived** in its menu. A folder's menu in the path at the top lists its newest docs first.
 - **Sidebar follows what you open:** Opening a doc from search, Home or a link opens its Space and folders in the sidebar and brings its row into view. Clicking around the sidebar itself leaves it where it is.
@@ -103,7 +138,6 @@ infrastructure and personal context out of release notes.
 - **Tables in Docs:** A wide table in a Doc keeps its block controls beside it as it grows.
 - **Taken names:** Moving or renaming onto a name an archived Doc holds says that an archived Doc has it.
 - **Records nobody changed:** Saving a Record with the values it already has no longer marks it as updated, moves it up the list or adds a line to Activity.
-- **Desktop title bar:** On a Mac, your Worktable's name sits in the title bar beside the close, minimize and full-screen buttons, as in other Mac apps, so the sidebar starts a row higher. The buttons stay lined up with the name while you resize the window or leave full screen. Before, they jumped to the window's corner.
 
 ## [0.1.52] - 2026-11-19
 

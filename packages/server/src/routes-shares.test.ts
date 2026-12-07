@@ -4,14 +4,27 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gunzipSync } from "node:zlib"
-import { ACTOR_HEADERS, GATEWAY_HEADER } from "@worktable/hosted-contract"
+import {
+  ACTOR_HEADERS,
+  GATEWAY_HEADER,
+  PublicSharePreviewCard,
+  SHARE_PREVIEW_CARD_HEADER,
+  SHARE_CODE_HEADER,
+} from "@worktable/hosted-contract"
 import { JSDOM } from "jsdom"
 import type { CreatedShareLink, DocumentShareLinks } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
+import {
+  PreviewBrowserError,
+  PreviewBrowserPool,
+  runWithPreviewBrowserPool,
+} from "./document-preview-browser.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
 import { ownerIdentity } from "./auth.ts"
 import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
 import { gatewayAdmits } from "./hosted.ts"
+import { linkBudgets } from "./link-budget.ts"
+import { linkGrantOf } from "./link-grant.ts"
 import { publicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
@@ -192,6 +205,7 @@ afterEach(async () => {
   closeShareLinkStores()
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
+
   process.env = { ...originalEnv }
   await Promise.all([
     rm(appDir, { recursive: true, force: true }),
@@ -199,8 +213,39 @@ afterEach(async () => {
   ])
 })
 
-
 describe("Cloud document share HTTP boundary", () => {
+  it("issues a stable short address that resolves through the gateway until revoked", async () => {
+    const artifact: Artifact = { kind: "doc", spaceId: "space", artifactKey: "notes" }
+    await writeDoc("space", "notes", "# Notes\n")
+    const old = await created(artifact)
+    process.env["WORKTABLE_SHARE_NAME"] = "d3m0"
+    const createdResponse = await createLink(artifact, { label: "Short", password: "correct-horse-battery" })
+    expect(createdResponse.status).toBe(201)
+    const short = (await createdResponse.json()) as CreatedShareLink
+    expect(short.url).toMatch(/^https:\/\/share\.worktable\.cloud\/d3m0\/[0-9a-hjkmnp-tv-z]{10}$/)
+    closeShareLinkStores()
+    const listed = await documentLinks(artifact)
+    expect(listed.links.find((link) => link.id === short.link.id)?.url).toBe(short.url)
+    expect(listed.links.find((link) => link.id === old.link.id)?.url).toBe(old.url)
+    const resolve = (admitted: boolean) => app().fetch(
+      new Request("http://tenant/public/share/short", {
+        method: "POST",
+        headers: {
+          ...(admitted ? admittedHeaders() : {}),
+          [SHARE_CODE_HEADER]: short.url.split("/").at(-1)!,
+        },
+      })
+    )
+    expect((await resolve(false)).status).toBe(403)
+    const response = await resolve(true)
+    expect(response.status).toBe(200)
+    const { url } = (await response.json()) as { url: string }
+    expect(url).toMatch(/\/s\/workspace_cloud_123\/[A-Za-z0-9_-]{43}$/)
+    expect((await publicRequest(url.split("/").at(-1)!)).status).toBe(401)
+    expect((await ownerRequest("DELETE", `/${short.link.id}`)).status).toBe(200)
+    expect((await resolve(true)).status).toBe(404)
+  })
+
   it("creates a Doc link, serves the latest save anonymously, copies it again, and permanently stops it", async () => {
     const artifact = {
       kind: "doc" as const,
@@ -541,5 +586,215 @@ describe("Cloud document share HTTP boundary", () => {
     )
     expect(unavailable.status).toBe(404)
     expect(await unavailable.text()).toBe("")
+  })
+
+  it("emits and serves preview cards for unpassworded HTML links with previewImage on, and stops when turned off", async () => {
+    const html = await writeHtml(
+      "pitch-deck",
+      `<h1>Pitch Deck</h1><p>Demo night</p>`,
+      "Pitch Deck"
+    )
+    const docArtifact: Artifact = {
+      kind: "doc",
+      spaceId: "space",
+      artifactKey: "notes",
+    }
+    await writeDoc("space", "notes", "# Notes\n")
+
+    // HTML links default to previewImage: true; text Docs default to false.
+    const htmlLink = await created(html)
+    const docLink = await created(docArtifact)
+    expect(htmlLink.link.previewImage).toBe(true)
+    expect(docLink.link.previewImage).toBe(false)
+
+    const docOuter = await publicRequest(docLink.token)
+    expect(docOuter.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
+
+    const outer = await publicRequest(htmlLink.token)
+    const { ticket: previewTicket } = PublicSharePreviewCard.parse(
+      JSON.parse(outer.headers.get(SHARE_PREVIEW_CARD_HEADER) ?? "null")
+    )
+    expect(previewTicket).toStartWith("p1.")
+    expect(previewTicket).not.toContain(htmlLink.token)
+    const htmlOuter = await outer.json()
+    expect(htmlOuter.previewCard).toBeUndefined()
+
+    // /public/share/card refuses bearer tokens and frame tickets.
+    expect(
+      (await publicRequest(htmlLink.token, "/public/share/card")).status
+    ).toBe(404)
+    expect(
+      (await publicRequest(htmlOuter.contentTicket, "/public/share/card"))
+        .status
+    ).toBe(404)
+
+    // With a working preview pool, /public/share/card returns the captured PNG and caches it.
+    const fakePng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+    ])
+    let captures = 0
+    let requestRecords = true
+    const mainFrame = {}
+    const poolWithFrame = new PreviewBrowserPool({
+      launch: async () => ({
+        browser: {
+          newContext: async () => ({
+            route: async () => {},
+            routeWebSocket: async () => {},
+            addInitScript: async () => {},
+            on: () => {},
+            newPage: async () => {
+              let request:
+                | ((
+                    source: { frame: object },
+                    message: unknown
+                  ) => Promise<unknown>)
+                | undefined
+              return {
+                setDefaultTimeout: () => {},
+                setDefaultNavigationTimeout: () => {},
+                on: () => {},
+                setViewportSize: async () => {},
+                emulateMedia: async () => {},
+                exposeBinding: async (
+                  _name: string,
+                  binding: typeof request
+                ) => {
+                  request = binding
+                },
+                route: async () => {},
+                goto: async () => {
+                  if (requestRecords) {
+                    await request?.(
+                      { frame: mainFrame },
+                      {
+                        type: "request",
+                        path: "/link/records/tasks/query",
+                        method: "POST",
+                      }
+                    )
+                  }
+                },
+                mainFrame: () => mainFrame,
+                frames: () => [
+                  {
+                    parentFrame: () => mainFrame,
+                    waitForLoadState: async () => {},
+                    evaluate: async () => {},
+                  },
+                ],
+                screenshot: async () => {
+                  captures += 1
+                  return fakePng
+                },
+                close: async () => {},
+              }
+            },
+            close: async () => {},
+          }),
+          close: async () => {},
+          isConnected: () => true,
+        } as never,
+        server: { kill: async () => {} },
+      }),
+    })
+    try {
+      await runWithPreviewBrowserPool(poolWithFrame, async () => {
+        const { limits } = linkGrantOf({ kind: "html", grant: null })!
+        linkBudgets.take(htmlLink.link.id, limits.rowsPerHour, limits)
+        const limited = await publicRequest(previewTicket, "/public/share/card")
+        expect(limited.status).toBe(503)
+        expect(captures).toBe(0)
+        requestRecords = false
+        const first = await publicRequest(previewTicket, "/public/share/card")
+        expect(first.status).toBe(200)
+        expect(first.headers.get("Content-Type")).toBe("image/png")
+        expect(new Uint8Array(await first.arrayBuffer())).toEqual(
+          new Uint8Array(fakePng)
+        )
+        const second = await publicRequest(previewTicket, "/public/share/card")
+        expect(second.status).toBe(200)
+        expect(captures).toBe(1)
+      })
+    } finally {
+      await poolWithFrame.close()
+    }
+
+    // When the host cannot start a preview browser, /card signals 503 so Cloud falls back.
+    const brokenPool = new PreviewBrowserPool({
+      launch: async () => {
+        throw new PreviewBrowserError("PREVIEW_UNAVAILABLE", "No Chromium")
+      },
+    })
+    // Use a second link so the cache from the first link isn't hit.
+    const secondRes = await createLink(html, { label: "Room B" })
+    expect(secondRes.status).toBe(201)
+    const secondCreated = (await secondRes.json()) as CreatedShareLink
+    const secondToken = secondCreated.url.split("/").at(-1)!
+    const secondOuter = await publicRequest(secondToken)
+    const { ticket: secondTicket } = PublicSharePreviewCard.parse(
+      JSON.parse(secondOuter.headers.get(SHARE_PREVIEW_CARD_HEADER) ?? "null")
+    )
+    try {
+      await runWithPreviewBrowserPool(brokenPool, async () => {
+        const res = await publicRequest(
+          secondTicket,
+          "/public/share/card"
+        )
+        expect(res.status).toBe(503)
+      })
+    } finally {
+      await brokenPool.close()
+    }
+
+    // Turning previewImage off drops previewCard and immediately invalidates the ticket.
+    const turnedOff = await ownerRequest("PATCH", `/${htmlLink.link.id}`, {
+      previewImage: false,
+    })
+    expect(turnedOff.status).toBe(200)
+    expect(
+      ((await turnedOff.json()) as { link: { previewImage: boolean } }).link
+        .previewImage
+    ).toBe(false)
+    const afterOff = await publicRequest(htmlLink.token)
+    expect(afterOff.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
+    expect(
+      (await publicRequest(previewTicket, "/public/share/card")).status
+    ).toBe(404)
+
+    // Password-protected HTML links never emit previewCard.
+    const lockedRes = await createLink(html, {
+      label: "Private",
+      password: "correct-horse-battery",
+    })
+    expect(lockedRes.status).toBe(201)
+    const locked = (await lockedRes.json()) as CreatedShareLink
+    const lockedToken = locked.url.split("/").at(-1)!
+    const unlockRes = await app().fetch(
+      new Request("http://tenant/public/share/unlock", {
+        method: "POST",
+        headers: {
+          ...admittedHeaders(),
+          "x-worktable-share-capability": lockedToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password: "correct-horse-battery" }),
+      })
+    )
+    expect(unlockRes.status).toBe(200)
+    const { ticket: unlockTicket } = (await unlockRes.json()) as {
+      ticket: string
+    }
+    const unlockedOuter = await app().fetch(
+      new Request("http://tenant/public/share", {
+        headers: {
+          ...admittedHeaders(),
+          "x-worktable-share-capability": lockedToken,
+          "x-worktable-share-unlock": unlockTicket,
+        },
+      })
+    )
+    expect(unlockedOuter.status).toBe(200)
+    expect(unlockedOuter.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
   })
 })

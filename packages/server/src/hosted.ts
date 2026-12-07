@@ -6,6 +6,7 @@ import {
   knownHostedPermissionGroups,
   scopesForHostedPermissionGroups,
   SHARE_CAPABILITY_HEADER,
+  ShareName,
 } from "@worktable/hosted-contract"
 import type { RequestPrincipal } from "./token-store.ts"
 
@@ -51,6 +52,7 @@ export interface HostedDocumentSharingConfig {
   workspaceId: string
   shareOrigin: string
   htmlShareOrigin: string
+  shareName?: string
 }
 
 function configuredHttpsOrigin(name: string): string | null {
@@ -81,7 +83,13 @@ export function getHostedDocumentSharingConfig(): HostedDocumentSharingConfig | 
   ) {
     return null
   }
-  return { workspaceId, shareOrigin, htmlShareOrigin }
+  const name = ShareName.safeParse(process.env["WORKTABLE_SHARE_NAME"])
+  return {
+    workspaceId,
+    shareOrigin,
+    htmlShareOrigin,
+    ...(name.success ? { shareName: name.data } : {}),
+  }
 }
 
 /** The tenant's expected gateway secret, when one is configured. */

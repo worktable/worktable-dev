@@ -115,6 +115,8 @@ export const OPERATION_DEFINITIONS = {
   "annotations.reply": tool("annotations:reply", "workspace"),
   "annotations.update": tool("annotations:write", "workspace"),
   "annotations.resolve": tool("annotations:write", "workspace"),
+  // Reacting takes what replying takes. Preview only.
+  "annotations.react": tool("annotations:reply", "workspace"),
   "threads.participants": tool("threads:read", "none"),
   "threads.list": tool("threads:read", "none"),
   "threads.read": tool("threads:read", "none"),
@@ -123,6 +125,7 @@ export const OPERATION_DEFINITIONS = {
   "threads.post": tool("threads:write", "workspace"),
   "threads.assign_response": tool("threads:write", "workspace"),
   "threads.rename": tool("threads:write", "workspace"),
+  "threads.react": tool("threads:write", "workspace"),
   "thread_delivery.register_participant": tool("threads:participate", "none"),
   "thread_delivery.claim": tool("threads:participate", "none"),
   "thread_delivery.accept": tool("threads:participate", "none"),
@@ -288,6 +291,7 @@ export const WORKTABLE_TOOL_ROUTES: Record<
     reply: "annotations.reply",
     update: "annotations.update",
     resolve: "annotations.resolve",
+    react: "annotations.react",
   },
   worktable_threads_read: {
     participants: "threads.participants",
@@ -300,6 +304,7 @@ export const WORKTABLE_TOOL_ROUTES: Record<
     post: "threads.post",
     assign_response: "threads.assign_response",
     rename: "threads.rename",
+    react: "threads.react",
   },
   worktable_thread_delivery: {
     register_participant: "thread_delivery.register_participant",

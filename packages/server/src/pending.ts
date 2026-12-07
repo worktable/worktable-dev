@@ -18,7 +18,7 @@ import type {
 } from "@worktable/types"
 import { readDocumentIdentities } from "./document-query.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor } from "./pending-list.ts"
+import { pendingFor, settlePendingReplies } from "./pending-list.ts"
 import { canAccessSpace } from "./team-policy.ts"
 import { isPerson, pendingSkillProposals } from "./skill-libraries.ts"
 import { getSpaceArchiveInfo, listSpaces } from "./store.ts"
@@ -196,6 +196,8 @@ export async function markPendingDone(
         : { kind: "worktable" },
       threadId: item.threadId,
     })
+    // Done lets go of the whole thread: replies to the reader there too.
+    await settleRepliesIn(identity, { threadId: item.threadId })
     return {}
   }
   if (item.kind === "commentRequest") {
@@ -209,6 +211,7 @@ export async function markPendingDone(
       item.annotationId,
       reader.id
     )
+    await settleRepliesIn(identity, { annotationId: item.annotationId })
     return {
       comment: {
         spaceId: item.spaceId,
@@ -231,5 +234,31 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
     threadId: failure.threadId,
     threadTitle: failure.threadTitle,
     agentName: failure.recipientName ?? "the agent",
+    ...(failure.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
+      ? { unconfirmed: true as const }
+      : {}),
   }))
+}
+
+/** Every reply to the reader in one thread or on one comment is let go. */
+async function settleRepliesIn(
+  identity: TokenIdentity,
+  where: { threadId: string } | { annotationId: string }
+): Promise<void> {
+  const reader = (await resolveParticipant(identity)).participant
+  const entries = await pendingFor(reader.id)
+  settlePendingReplies(
+    entries.flatMap((entry) => {
+      const source = entry.source
+      if ("threadId" in where) {
+        return source.kind === "threadReply" && source.threadId === where.threadId
+          ? [entry.itemId]
+          : []
+      }
+      return source.kind === "commentReply" &&
+        source.annotationId === where.annotationId
+        ? [entry.itemId]
+        : []
+    })
+  )
 }

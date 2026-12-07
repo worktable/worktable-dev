@@ -21,6 +21,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type {
   AnnotationAuthor,
+  AnnotationMessage,
   AnnotationRequest,
   AnnotationStatus,
   SpaceFile,
@@ -31,6 +32,7 @@ import { isThreadArchived, threadLocationKey } from "@worktable/types"
 import { getAppDir } from "./app-storage.ts"
 import { askingTextHash } from "./annotation-requests.ts"
 import { logError } from "./debug-log.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import { listSpaces } from "./store.ts"
 import { runWithoutTeamIdentity } from "./team-policy.ts"
 import {
@@ -39,13 +41,14 @@ import {
   threadPath,
   type ThreadDigest,
 } from "./thread-store.ts"
+import { DEFAULT_EXECUTION_DEADLINE_MS } from "./thread-delivery-store.ts"
 import {
   onWorkspaceChange,
   threadEventLocation,
 } from "./workspace-events.ts"
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 
-export type PendingKind = "comment" | "threadRequest"
+export type PendingKind = "comment" | "threadRequest" | "threadReply" | "commentReply"
 
 export type PendingActor = {
   kind: "person" | "agent" | "system"
@@ -91,6 +94,48 @@ export interface PendingThreadRequestSource {
   excerpt: string
 }
 
+/**
+ * Someone replied to the recipient's message in a thread. It asks nothing:
+ * it leaves when the recipient reads the reply, reacts to it, writes in the
+ * thread after it, or lets it go.
+ */
+export interface PendingThreadReplySource {
+  kind: "threadReply"
+  location: ThreadLocation
+  threadId: string
+  threadTitle: string
+  /** The reply. */
+  messageId: string
+  /** The recipient's message it answers. */
+  answers: string
+  createdAt: string
+  from: PendingActor
+  excerpt: string
+}
+
+/** Someone replied to the recipient's comment or reply, on a comment. */
+export interface PendingCommentReplySource {
+  kind: "commentReply"
+  spaceId: string
+  annotationId: string
+  documentId?: string
+  path: string
+  /** The reply. */
+  messageId: string
+  /** The recipient's message it answers: the comment's id for the comment. */
+  answers: string
+  createdAt: string
+  from: PendingActor
+  excerpt: string
+  quote?: string
+}
+
+export type PendingSource =
+  | PendingCommentSource
+  | PendingThreadRequestSource
+  | PendingThreadReplySource
+  | PendingCommentReplySource
+
 export interface PendingEntry {
   /** Stable for the request it stands for; a new request is a new item. */
   itemId: string
@@ -100,7 +145,7 @@ export interface PendingEntry {
   /** The recipient's revision when the list first saw this item. */
   revision: number
   createdAt: string
-  source: PendingCommentSource | PendingThreadRequestSource
+  source: PendingSource
   /**
    * On a thread request to an agent: its thread's newest message and lifetime
    * choice. Once the thread archives the request stops waiting, and waits
@@ -114,6 +159,7 @@ export type PendingCloseReason = "replied" | "resolved" | "withdrawn"
 
 export type PendingChange =
   | { type: "added"; entry: PendingEntry }
+  | { type: "released"; entry: PendingEntry }
   | { type: "closed"; entry: PendingEntry; reason: PendingCloseReason }
 
 type Derived = Omit<PendingEntry, "revision">
@@ -125,6 +171,13 @@ interface Marks {
   readAt?: string
   /** When a call about its Doc or thread first showed it in full. */
   onTopicAt?: string
+  /** Wait identity currently holding this item so other sessions skip it. */
+  heldBy?: string
+  /** Acquiring task nonce for the current hold, so cancelling an old task leaves a successor's hold intact. */
+  heldByNonce?: string
+  holdExpiresAt?: string
+  /** Set when a prior hold expired or was cancelled, making the item open to a first wait again. */
+  releasedAt?: string
 }
 
 interface MarksFile {
@@ -132,10 +185,17 @@ interface MarksFile {
   version: 1
   revisions: Record<string, number>
   items: Record<string, Marks>
+  /**
+   * Replies their recipient read, or let go, or a runtime handled: the
+   * source still shows them, so they are kept here as seen, by when.
+   */
+  settled?: Record<string, string>
 }
 
 interface ListState {
   root: string
+  /** Whether replies told their authors when the list was built. */
+  replies: boolean
   entries: Map<string, PendingEntry>
   /** Item IDs by the source group that produced them. */
   groups: Map<string, Set<string>>
@@ -145,6 +205,7 @@ interface ListState {
   /** While building, nothing is announced: the backlog is not news. */
   building: boolean
   saveTimer: ReturnType<typeof setTimeout> | null
+  holdTimer: ReturnType<typeof setTimeout> | null
 }
 
 let state: ListState | null = null
@@ -181,6 +242,7 @@ async function loadMarks(): Promise<MarksFile> {
         version: 1,
         revisions: parsed.revisions ?? {},
         items: parsed.items ?? {},
+        ...(parsed.settled ? { settled: parsed.settled } : {}),
       }
     }
   } catch (error) {
@@ -246,9 +308,11 @@ function close(
   if (!entry) return
   current.entries.delete(itemId)
   current.byRecipient.get(entry.recipient.participantId)?.delete(itemId)
+  const wasHeld = Boolean(current.marks.items[itemId]?.heldBy)
   // Closed items never open again: a later request is a new item.
   delete current.marks.items[itemId]
   scheduleSave(current)
+  if (wasHeld) scheduleHoldExpiry(current)
   if (!current.building) emit({ type: "closed", entry, reason })
 }
 
@@ -262,6 +326,15 @@ function replaceGroup(
   items: readonly Derived[],
   reasonFor: (itemId: string) => PendingCloseReason
 ): void {
+  // A reply its recipient has seen stays in its source but waits no more.
+  const settled = current.marks.settled
+  if (settled) {
+    items = items.filter((item) => {
+      if (!settled[item.itemId]) return true
+      settledStillShown.add(item.itemId)
+      return false
+    })
+  }
   const next = new Set(items.map((item) => item.itemId))
   for (const itemId of [...(current.groups.get(group) ?? [])]) {
     if (!next.has(itemId)) close(current, group, itemId, reasonFor(itemId))
@@ -311,6 +384,17 @@ function replaceGroups(
   }
 }
 
+/** Settled replies a source still shows, so a full build keeps their marks. */
+const settledStillShown = new Set<string>()
+
+/**
+ * Whether replies tell the author of what they answer. Held for the preview
+ * surface: every way an item reaches an agent follows this list.
+ */
+function repliesTell(): boolean {
+  return configuredMcpSurface() === "preview"
+}
+
 function excerpt(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim()
   return flat.length <= 160 ? flat : `${flat.slice(0, 159).trimEnd()}…`
@@ -337,7 +421,11 @@ export interface IndexedComment {
   author: AnnotationAuthor
   body: string
   requests?: AnnotationRequest[]
-  thread?: Array<{ id: string; author: AnnotationAuthor; body: string }>
+  thread?: Array<
+    { id: string; author: AnnotationAuthor; body: string } & Partial<
+      Pick<AnnotationMessage, "createdAt" | "by" | "answers" | "reactions">
+    >
+  >
   passageAuthor?: { by: string; kind: "person" | "agent"; at: string }
 }
 
@@ -407,10 +495,55 @@ function commentItems(
   )
 }
 
+/** Replies on one comment that still tell the author of what they answer. */
+function commentReplyItems(
+  spaceId: string,
+  annotation: IndexedComment,
+  { path, documentId, quote }: CommentPlace
+): Derived[] {
+  if (!repliesTell()) return []
+  const thread = annotation.thread ?? []
+  return thread.flatMap((reply, index): Derived[] => {
+    const answers = reply.answers
+    if (!answers || !reply.createdAt) return []
+    const to = answers.to.id
+    // Writing on the comment after it, or reacting to it, answers it.
+    if (thread.slice(index + 1).some((later) => later.by === to)) return []
+    if (reply.reactions?.some((reaction) => reaction.by === to)) return []
+    return [
+      {
+        itemId: `rpl:${annotation.id}:${reply.id}:${to}`,
+        kind: "commentReply",
+        recipient: { participantId: to },
+        scope: { spaceId, ...(documentId ? { documentId } : {}) },
+        createdAt: reply.createdAt,
+        source: {
+          kind: "commentReply",
+          spaceId,
+          annotationId: annotation.id,
+          ...(documentId ? { documentId } : {}),
+          path,
+          messageId: reply.id,
+          answers: answers.messageId,
+          createdAt: reply.createdAt,
+          from: {
+            kind: reply.author.type === "user" ? "person" : reply.author.type,
+            id: reply.author.id,
+            ...(reply.author.name ? { name: reply.author.name } : {}),
+          },
+          excerpt: excerpt(reply.body),
+          ...(quote ? { quote: excerpt(quote) } : {}),
+        },
+      },
+    ]
+  })
+}
+
 function commentCloseReason(annotation: IndexedComment | null) {
   return (itemId: string): PendingCloseReason => {
     if (!annotation || annotation.status === "resolved") return "resolved"
     const requestId = itemId.slice(itemId.lastIndexOf(":") + 1)
+    if (itemId.startsWith("rpl:")) return "replied"
     const request = annotation.requests?.find(
       (candidate) => candidate.id === requestId
     )
@@ -434,7 +567,10 @@ export function noteCommentChanged(
     replaceGroup(
       current,
       commentGroup(spaceId, annotation.id),
-      commentItems(spaceId, annotation, place),
+      [
+        ...commentItems(spaceId, annotation, place),
+        ...commentReplyItems(spaceId, annotation, place),
+      ],
       commentCloseReason(annotation)
     )
   })
@@ -480,20 +616,16 @@ export async function moveCommentGroups(
       const entry = current.entries.get(itemId)
       return entry ? [entry] : []
     })
-    if (
-      !entries.some(
-        (entry) =>
-          entry.source.kind === "comment" &&
-          entry.source.documentId === documentId
-      )
-    ) {
-      continue
-    }
+    const onDocument = (entry: PendingEntry) =>
+      (entry.source.kind === "comment" || entry.source.kind === "commentReply") &&
+      entry.source.documentId === documentId
+    if (!entries.some(onDocument)) continue
     const target = commentGroup(toSpaceId, group.slice(prefix.length))
     const moved = current.groups.get(target) ?? new Set<string>()
     for (const entry of entries) {
       moved.add(entry.itemId)
-      if (entry.source.kind !== "comment") continue
+      if (entry.source.kind !== "comment" && entry.source.kind !== "commentReply")
+        continue
       current.entries.set(entry.itemId, {
         ...entry,
         scope: { ...entry.scope, spaceId: toSpaceId },
@@ -521,10 +653,10 @@ async function rebuildSpaceComments(
   const comments = await openCommentsWithRequests(spaceId)
   const groups = new Map<string, Derived[]>()
   for (const { annotation, place } of comments) {
-    groups.set(
-      commentGroup(spaceId, annotation.id),
-      commentItems(spaceId, annotation, place)
-    )
+    groups.set(commentGroup(spaceId, annotation.id), [
+      ...commentItems(spaceId, annotation, place),
+      ...commentReplyItems(spaceId, annotation, place),
+    ])
   }
   // Comments written since the files were read keep what the write said.
   const newer = (group: string) => (commentChangedAt.get(group) ?? 0) > started
@@ -607,8 +739,60 @@ function threadItems(digest: ThreadDigest): Derived[] {
   })
 }
 
+/** Replies in one thread that still tell the author of what they answer. */
+function threadReplyItems(digest: ThreadDigest): Derived[] {
+  if (!repliesTell()) return []
+  const thread = digest.summary
+  return digest.replies.flatMap(({ message, memberId, identityId }): Derived[] => {
+    const member = thread.members.find(
+      (candidate) => candidate.id === message.authorMemberId
+    )
+    const author = thread.identities.find(
+      (candidate) => candidate.id === message.authorIdentityId
+    )
+    const recipient = thread.members.find((candidate) => candidate.id === memberId)
+    return [
+      {
+        itemId: `rpl:${thread.id}:${message.id}:${identityId}`,
+        kind: "threadReply",
+        recipient: { participantId: memberId, identityId },
+        ...(recipient?.kind === "agent"
+          ? {
+              lapsesWith: {
+                lastMessageAt: thread.lastMessage.createdAt,
+                ...(thread.lifetime ? { lifetime: thread.lifetime } : {}),
+              },
+            }
+          : {}),
+        scope: {
+          spaceId:
+            thread.location.kind === "space" ? thread.location.spaceId : null,
+          threadId: thread.id,
+        },
+        createdAt: message.createdAt,
+        source: {
+          kind: "threadReply",
+          location: thread.location,
+          threadId: thread.id,
+          threadTitle: thread.title,
+          messageId: message.id,
+          answers: message.answers!.messageId,
+          createdAt: message.createdAt,
+          from: {
+            kind: member?.kind === "human" ? "person" : (member?.kind ?? "agent"),
+            id: message.authorMemberId,
+            name: author?.name ?? member?.name ?? "Someone",
+          },
+          excerpt: excerpt(message.body),
+        },
+      },
+    ]
+  })
+}
+
 function threadCloseReason(digest: ThreadDigest | undefined) {
   return (itemId: string): PendingCloseReason => {
+    if (itemId.startsWith("rpl:")) return "replied"
     const messageId = itemId.split(":")[2]
     const request = digest?.requests.find(
       (candidate) => candidate.messageId === messageId
@@ -629,7 +813,7 @@ function applyThreadDigests(
   for (const digest of threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     digests.set(group, digest)
-    groups.set(group, threadItems(digest))
+    groups.set(group, [...threadItems(digest), ...threadReplyItems(digest)])
   }
   replaceGroups(current, prefix, groups, (group, itemId) =>
     threadCloseReason(digests.get(group))(itemId)
@@ -652,7 +836,12 @@ async function rescanThreadLocation(
   for (const digest of scan.threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     read.add(group)
-    replaceGroup(current, group, threadItems(digest), threadCloseReason(digest))
+    replaceGroup(
+      current,
+      group,
+      [...threadItems(digest), ...threadReplyItems(digest)],
+      threadCloseReason(digest)
+    )
   }
   for (const group of [...current.groups.keys()]) {
     if (!group.startsWith(prefix) || read.has(group)) continue
@@ -666,6 +855,7 @@ async function rescanThreadLocation(
 
 async function build(current: ListState): Promise<void> {
   current.marks = await loadMarks()
+  settledStillShown.clear()
   const spaces: SpaceFile[] = await listSpaces()
   const scan = await runWithoutTeamIdentity(() => scanAllThreadDigests(spaces))
   for (const location of scan.locations) {
@@ -692,17 +882,36 @@ async function build(current: ListState): Promise<void> {
     for (const itemId of Object.keys(current.marks.items)) {
       if (!current.entries.has(itemId)) delete current.marks.items[itemId]
     }
+    // With previews off no reply is read from its source, so none can be
+    // told apart from one that is gone: keep them all until they are back.
+    if (current.replies) {
+      for (const itemId of Object.keys(current.marks.settled ?? {})) {
+        if (!settledStillShown.has(itemId)) delete current.marks.settled![itemId]
+      }
+    }
   }
+  settledStillShown.clear()
   scheduleSave(current)
 }
 
-/** The list for the current workspace, built on first use. */
+/** Whether the list was built for this workspace and these settings. */
+function listIsCurrent(): boolean {
+  return state?.root === getWorkspaceRoot() && state.replies === repliesTell()
+}
+
+/**
+ * The list for the current workspace, built on first use, and again when
+ * the preview tools are turned on or off: replies come and go with them.
+ */
 export function pendingList(): Promise<void> {
   const root = getWorkspaceRoot()
-  if (state?.root === root) return state.ready
+  if (state && listIsCurrent()) return state.ready
+  const previous = state?.root === root ? state : null
   if (state?.saveTimer) clearTimeout(state.saveTimer)
+  if (state?.holdTimer) clearTimeout(state.holdTimer)
   const current: ListState = {
     root,
+    replies: repliesTell(),
     entries: new Map(),
     groups: new Map(),
     byRecipient: new Map(),
@@ -710,14 +919,24 @@ export function pendingList(): Promise<void> {
     ready: Promise.resolve(),
     building: true,
     saveTimer: null,
+    holdTimer: null,
   }
   state = current
-  current.ready = runWithoutTeamIdentity(() => build(current))
+  // The previous list's marks are saved before this one reads them.
+  const saved = previous
+    ? saveMarks(previous).catch((error: unknown) => {
+        console.error("[pending] could not save:", logError(error))
+      })
+    : Promise.resolve()
+  current.ready = saved
+    .then(() => (state === current ? previous?.ready : undefined))
+    .then(() => runWithoutTeamIdentity(() => build(current)))
     .catch((error: unknown) => {
       console.error("[pending] could not build the list:", logError(error))
     })
     .finally(() => {
       current.building = false
+      if (state === current) scheduleHoldExpiry(current)
     })
   return current.ready
 }
@@ -728,8 +947,8 @@ export function pendingList(): Promise<void> {
  */
 export function pendingIfReady(participantId: string): PendingEntry[] | null {
   const current = state
-  if (!current || current.building || current.root !== getWorkspaceRoot()) {
-    if (!current || current.root !== getWorkspaceRoot()) void pendingList()
+  if (!current || current.building || !listIsCurrent()) {
+    if (!current || !listIsCurrent()) void pendingList()
     return null
   }
   const ids = current.byRecipient.get(participantId)
@@ -787,18 +1006,43 @@ export async function pendingRevision(participantId: string): Promise<number> {
   return state!.marks.revisions[participantId] ?? 0
 }
 
+/** Synchronous snapshot of a participant's current revision after the list is ready. */
+export function pendingRevisionSync(participantId: string): number {
+  return state?.marks.revisions[participantId] ?? 0
+}
+
 /** Delivered and Read marks for one item, when it is open. */
 export function pendingMarks(
   itemId: string
-): { deliveredAt?: string; readAt?: string; onTopicAt?: string } | null {
+): {
+  deliveredAt?: string
+  readAt?: string
+  onTopicAt?: string
+  releasedAt?: string
+} | null {
   const marks = state?.marks.items[itemId]
   return marks
     ? {
         ...(marks.deliveredAt ? { deliveredAt: marks.deliveredAt } : {}),
         ...(marks.readAt ? { readAt: marks.readAt } : {}),
         ...(marks.onTopicAt ? { onTopicAt: marks.onTopicAt } : {}),
+        ...(marks.releasedAt ? { releasedAt: marks.releasedAt } : {}),
       }
     : null
+}
+
+/** Clear the released mark once a wait has handed the item out again. */
+export function clearPendingReleased(itemIds: readonly string[]): void {
+  const current = state
+  if (!current) return
+  let changed = false
+  for (const itemId of itemIds) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.releasedAt) continue
+    delete marks.releasedAt
+    changed = true
+  }
+  if (changed) scheduleSave(current)
 }
 
 /**
@@ -839,6 +1083,261 @@ function mark(
   return marked
 }
 
+function activeHold(
+  marks: Marks | undefined,
+  nowMs: number
+): { heldBy: string; expiresAtMs: number } | null {
+  if (!marks?.heldBy || !marks.holdExpiresAt) return null
+  const expiresAtMs = Date.parse(marks.holdExpiresAt)
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return null
+  return { heldBy: marks.heldBy, expiresAtMs }
+}
+
+function scheduleHoldExpiry(current: ListState): void {
+  if (current.holdTimer) clearTimeout(current.holdTimer)
+  current.holdTimer = null
+  let earliest = Number.POSITIVE_INFINITY
+  for (const itemId of current.entries.keys()) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.heldBy || !marks.holdExpiresAt) continue
+    const expiresAtMs = Date.parse(marks.holdExpiresAt)
+    if (!Number.isFinite(expiresAtMs)) {
+      earliest = 0
+      break
+    }
+    if (expiresAtMs < earliest) earliest = expiresAtMs
+  }
+  if (!Number.isFinite(earliest)) return
+  current.holdTimer = setTimeout(() => {
+    current.holdTimer = null
+    if (state !== current) return
+    expirePendingHolds(current)
+  }, Math.max(earliest - Date.now(), 0))
+  current.holdTimer.unref?.()
+}
+
+function releaseHeldEntry(
+  current: ListState,
+  itemId: string,
+  entry: PendingEntry,
+  marks: Marks,
+  nowMs: number
+): PendingEntry | null {
+  delete marks.heldBy
+  delete marks.heldByNonce
+  delete marks.holdExpiresAt
+  if (!stillWaiting(entry, nowMs)) {
+    delete marks.releasedAt
+    return null
+  }
+  marks.releasedAt = new Date(nowMs).toISOString()
+  const participantId = entry.recipient.participantId
+  const revision = (current.marks.revisions[participantId] ?? 0) + 1
+  current.marks.revisions[participantId] = revision
+  marks.revision = revision
+  const updated: PendingEntry = { ...entry, revision }
+  current.entries.set(itemId, updated)
+  return updated
+}
+
+function expirePendingHolds(current: ListState): void {
+  const nowMs = Date.now()
+  const expired: PendingEntry[] = []
+  let changed = false
+  for (const [itemId, entry] of current.entries) {
+    const marks = current.marks.items[itemId]
+    if (!marks?.heldBy) continue
+    if (activeHold(marks, nowMs)) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) expired.push(updated)
+  }
+  if (changed) scheduleSave(current)
+  if (!current.building) {
+    for (const entry of expired) emit({ type: "released", entry })
+  }
+  scheduleHoldExpiry(current)
+}
+
+/** Whether another active wait currently holds this item. */
+export function isPendingHeldByOther(
+  itemId: string,
+  holdId?: string,
+  nowMs = Date.now()
+): boolean {
+  const hold = activeHold(state?.marks.items[itemId], nowMs)
+  return Boolean(hold && hold.heldBy !== holdId)
+}
+
+const VALID_HOLD_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export interface AcquirePendingHoldsResult {
+  /** Claimed item IDs mapped to their live revision at the moment of claim. */
+  claimedRevisions: Map<string, number>
+  /** Subset of claimed IDs that were newly acquired (not already held by this holdId). */
+  newlyAcquired: string[]
+  /** Eligible unheld candidates that remained after reaching `limit`. */
+  remainingEligible: number
+}
+
+/**
+ * Synchronously walk ordered candidates and claim holds on open items not
+ * already held by another wait, up to `limit`. Returns live revisions for
+ * every claimed item and counts remaining eligible items for `more`.
+ */
+export function acquirePendingHolds(
+  itemIds: readonly string[],
+  holdId: string,
+  options: { limit?: number; durationMs?: number; nonce?: string } = {}
+): AcquirePendingHoldsResult {
+  const current = state
+  const claimedRevisions = new Map<string, number>()
+  const newlyAcquired: string[] = []
+  let remainingEligible = 0
+  if (!current || !VALID_HOLD_ID.test(holdId)) {
+    return { claimedRevisions, newlyAcquired, remainingEligible }
+  }
+  if (options.nonce !== undefined && !VALID_HOLD_ID.test(options.nonce)) {
+    return { claimedRevisions, newlyAcquired, remainingEligible }
+  }
+  const nowMs = Date.now()
+  const limit = options.limit ?? itemIds.length
+  const durationMs = options.durationMs ?? DEFAULT_EXECUTION_DEADLINE_MS
+  const eligible: Array<{
+    itemId: string
+    entry: PendingEntry
+    marks: Marks
+    existing: { heldBy: string; expiresAtMs: number } | null
+  }> = []
+  const seen = new Set<string>()
+  for (const itemId of itemIds) {
+    if (seen.has(itemId)) continue
+    seen.add(itemId)
+    const marks = current.marks.items[itemId]
+    const entry = current.entries.get(itemId)
+    if (!marks || !entry) continue
+    const existing = activeHold(marks, nowMs)
+    if (existing && existing.heldBy !== holdId) continue
+    eligible.push({ itemId, entry, marks, existing })
+  }
+  // Order by live revision so the claimed batch's last revision never skips a
+  // remaining eligible item whose live revision is still below a bumped item.
+  eligible.sort((a, b) => a.entry.revision - b.entry.revision)
+  let changed = false
+  for (const { itemId, entry, marks, existing } of eligible) {
+    if (claimedRevisions.size >= limit) {
+      remainingEligible += 1
+      continue
+    }
+    if (!existing) {
+      marks.heldBy = holdId
+      if (options.nonce) marks.heldByNonce = options.nonce
+      else delete marks.heldByNonce
+      marks.holdExpiresAt = new Date(nowMs + durationMs).toISOString()
+      delete marks.releasedAt
+      newlyAcquired.push(itemId)
+      changed = true
+    }
+    claimedRevisions.set(itemId, entry.revision)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  return { claimedRevisions, newlyAcquired, remainingEligible }
+}
+
+/**
+ * Release holds acquired by one specific task nonce (used by tasks/cancel so
+ * cancelling a predecessor task never drops a successor task's holds).
+ */
+export function releasePendingHoldsByNonce(
+  participantId: string,
+  nonce: string
+): PendingEntry[] {
+  const current = state
+  if (!current || !VALID_HOLD_ID.test(nonce)) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  let changed = false
+  for (const itemId of current.byRecipient.get(participantId) ?? []) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks || marks.heldByNonce !== nonce) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
+}
+
+/**
+ * Roll back newly acquired holds for specific items (e.g. when a wait's
+ * request aborts right after claiming), leaving any prior holds untouched.
+ */
+export function releasePendingHoldsForItems(
+  itemIds: readonly string[],
+  holdId: string
+): PendingEntry[] {
+  const current = state
+  if (!current || itemIds.length === 0 || !VALID_HOLD_ID.test(holdId)) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  let changed = false
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks || marks.heldBy !== holdId) continue
+    changed = true
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (changed) {
+    scheduleSave(current)
+    scheduleHoldExpiry(current)
+  }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
+}
+
+/**
+ * Replies their recipient has seen: read, let go, or handled by its runtime.
+ * They leave the list and stay gone; requests are never settled this way, as
+ * only an answer or Done ends a request. Returns the items it closed.
+ */
+export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[] {
+  const current = state
+  if (!current) return []
+  const at = new Date().toISOString()
+  const closed: PendingEntry[] = []
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    if (
+      !entry ||
+      (entry.source.kind !== "threadReply" && entry.source.kind !== "commentReply")
+    )
+      continue
+    current.marks.settled = { ...current.marks.settled, [itemId]: at }
+    const group =
+      entry.source.kind === "threadReply"
+        ? threadGroup(entry.source.location, entry.source.threadId)
+        : commentGroup(entry.source.spaceId, entry.source.annotationId)
+    close(current, group, itemId, "withdrawn")
+    closed.push(entry)
+  }
+  if (closed.length > 0) scheduleSave(current)
+  return closed
+}
+
 /** Write the revisions and marks now, as at shutdown. */
 export async function savePendingList(): Promise<void> {
   const current = state
@@ -872,6 +1371,7 @@ function queueThreadRescan(location: ThreadLocation): void {
 onWorkspaceChange((event) => {
   if (event.type === "workspaceReset") {
     if (state?.saveTimer) clearTimeout(state.saveTimer)
+    if (state?.holdTimer) clearTimeout(state.holdTimer)
     state = null
     return
   }

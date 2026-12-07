@@ -215,6 +215,82 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       ])
     })
 
+    it("takes reactions on a comment and its replies without asking anyone", async () => {
+      const created = await post("", {
+        target: { type: "block", docPath: "explorer", blockId: "tiers" },
+        category: "comment",
+        body: "Feels high for three people.",
+        to: ["Finn"],
+      })
+      const id = created.json.annotation.id
+      const finnId = (await resolveParticipant(finn)).participant.id
+      caller = finn
+      const reply = await post(`/${id}/replies`, { body: "Lowered it to $39." })
+      const replyId = reply.json.annotation.thread[0]!.id
+      const settled = reply.json.annotation
+
+      caller = ownerIdentity()
+      const owner = (await resolveParticipant(ownerIdentity())).participant
+      const onReply = await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId })
+      expect(onReply.status).toBe(200)
+      expect(onReply.json.annotation.thread[0]?.reactions).toMatchObject([
+        { emoji: "👍", by: owner.id, kind: "human" },
+      ])
+      // Twice is still one, and the comment itself takes its own.
+      await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId })
+      const onComment = await post(`/${id}/reactions`, { emoji: "✅" })
+      expect(onComment.json.annotation.thread[0]?.reactions).toHaveLength(1)
+      expect(onComment.json.annotation.reactions).toMatchObject([{ emoji: "✅", by: owner.id }])
+
+      // A reaction is not a reply: Finn isn't asked again, and the comment
+      // didn't change for anyone.
+      expect(statuses(onComment.json.annotation)).toEqual(statuses(settled))
+      expect(await pendingFor(finnId)).toEqual([])
+      expect(onComment.json.annotation.updatedAt).toBe(settled.updatedAt)
+
+      expect((await post(`/${id}/reactions`, { emoji: "yes" })).status).toBe(400)
+      expect((await post(`/${id}/reactions`, { emoji: "👍", messageId: "msg_nothing_here" })).status).toBe(404)
+
+      const removed = await post(`/${id}/reactions`, { emoji: "👍", messageId: replyId, remove: true })
+      expect(removed.json.annotation.thread[0]).not.toHaveProperty("reactions")
+      expect((await list())[0]?.reactions).toMatchObject([{ emoji: "✅" }])
+
+      // An agent reacts through its tool on the preview surface; the released
+      // surface doesn't show reactions.
+      const agent = async (surface: "released" | "preview") => {
+        const principal = finn.principal
+        const server = createWorktableMcpServer({
+          version: "test",
+          surface,
+          scopes: finn.scopes,
+          identity: { agent: finn.agent, principal },
+          principal,
+        })
+        const client = new Client({ name: "claude-code", version: "1" })
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+        return client
+      }
+      const preview = await agent("preview")
+      const reacted = await preview.callTool({
+        name: "worktable_annotations_write",
+        arguments: { spaceId: "pricing", annotationId: id, emoji: "🎉" },
+      })
+      expect(reacted.isError ?? false).toBe(false)
+      expect((reacted.structuredContent as { annotation: Annotation }).annotation.reactions).toMatchObject([
+        { emoji: "✅" },
+        { emoji: "🎉", by: finnId, kind: "agent" },
+      ])
+      await preview.close()
+      const released = await agent("released")
+      const read = await released.callTool({
+        name: "worktable_annotations_read",
+        arguments: { spaceId: "pricing", annotationId: id },
+      })
+      expect((read.structuredContent as { annotation: Annotation }).annotation).not.toHaveProperty("reactions")
+      await released.close()
+    })
+
     it("refuses an unavailable recipient and allows addressed comments on released tools", async () => {
       const refused = await post("", {
         target: { type: "doc", docPath: "explorer" },
@@ -271,7 +347,10 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       // As at boot: the list is built before anything is sent.
       await pendingList()
       const changes: PendingChange[] = []
-      const stop = onPendingChange((change) => changes.push(change))
+      // Finn's items: the owner is told of Finn's reply in a list of their own.
+      const stop = onPendingChange((change) => {
+        if (change.entry.kind === "comment") changes.push(change)
+      })
       try {
         const finnId = (await resolveParticipant(finn)).participant.id
         const created = await post("", {
@@ -478,6 +557,192 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       })
       const read = await readPending(finn, { mode: "notices", scope: { spaceId: "pricing", docPath } })
       expect(read.items?.map((item) => item.docPath)).toEqual([docPath])
+    })
+
+    it("refuses body edits on comments while keeping title, labels, status, reply and resolve allowed", async () => {
+      const created = await post("", {
+        target: { type: "doc", docPath: "explorer" },
+        category: "comment",
+        body: "Original comment text.",
+      })
+      expect(created.status).toBe(200)
+      const id = created.json.annotation.id
+
+      // PATCH with body is refused (400) and leaves text untouched.
+      const patchBody = await app.fetch(
+        new Request(`http://localhost/api/spaces/pricing/annotations/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: "Rewritten text." }),
+        })
+      )
+      expect(patchBody.status).toBe(400)
+      expect(((await patchBody.json()) as { code?: string }).code).toBe("VALIDATION_ERROR")
+      expect((await list())[0]?.body).toBe("Original comment text.")
+
+      // Title, labels, and status updates still succeed.
+      const patchMeta = await app.fetch(
+        new Request(`http://localhost/api/spaces/pricing/annotations/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Pricing question", labels: ["review"], status: "open" }),
+        })
+      )
+      expect(patchMeta.status).toBe(200)
+      expect((await list())[0]).toMatchObject({
+        body: "Original comment text.",
+        title: "Pricing question",
+        labels: ["review"],
+        status: "open",
+      })
+
+      // Agent tool refuses body edits on both released and preview surfaces,
+      // and still allows metadata updates, replies, and resolving.
+      for (const surface of ["released", "preview"] as const) {
+        const server = createWorktableMcpServer({
+          version: "test",
+          surface,
+          scopes: ["*"],
+          identity: finn,
+          principal: finn.principal,
+        })
+        const client = new Client({ name: "agent", version: "1" })
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+        try {
+          const denied = await client.callTool({
+            name: "worktable_annotations_write",
+            arguments: { spaceId: "pricing", annotationId: id, patch: { body: "Agent rewrite." } },
+          })
+          expect(denied.isError).toBe(true)
+          expect((await list())[0]?.body).toBe("Original comment text.")
+
+          const allowed = await client.callTool({
+            name: "worktable_annotations_write",
+            arguments: { spaceId: "pricing", annotationId: id, patch: { labels: ["checked"] } },
+          })
+          expect(allowed.isError).toBeFalsy()
+        } finally {
+          await client.close()
+        }
+      }
+
+      const replied = await post(`/${id}/replies`, { body: "Correction in reply." })
+      expect(replied.status).toBe(200)
+      const resolved = await post(`/${id}/resolve`, { reason: "Done" })
+      expect(resolved.status).toBe(200)
+      expect(resolved.json.annotation).toMatchObject({
+        body: "Original comment text.",
+        status: "resolved",
+      })
+    })
+
+    it("deduplicates retried comment replies by author and idempotencyKey without rerunning request bookkeeping", async () => {
+      const finnId = (await resolveParticipant(finn)).participant.id
+      const created = await post("", {
+        target: { type: "doc", docPath: "explorer" },
+        category: "comment",
+        body: "Can we trim this tier?",
+        to: [finnId],
+      })
+      expect(created.status).toBe(200)
+      const id = created.json.annotation.id
+
+      // Released surface still refuses idempotencyKey on replies rather than ignoring it.
+      const releasedServer = createWorktableMcpServer({
+        version: "test",
+        surface: "released",
+        scopes: ["*"],
+        identity: finn,
+        principal: finn.principal,
+      })
+      const releasedClient = new Client({ name: "agent", version: "1" })
+      const [rc, rs] = InMemoryTransport.createLinkedPair()
+      await Promise.all([releasedServer.connect(rs), releasedClient.connect(rc)])
+      try {
+        const refused = await releasedClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Done.",
+            idempotencyKey: "reply-key-1",
+          },
+        })
+        expect(refused.isError).toBe(true)
+        expect((await list())[0]?.thread).toHaveLength(0)
+      } finally {
+        await releasedClient.close()
+      }
+
+      // Preview surface honors idempotencyKey on replies.
+      const previewServer = createWorktableMcpServer({
+        version: "test",
+        surface: "preview",
+        scopes: ["*"],
+        identity: finn,
+        principal: finn.principal,
+      })
+      const previewClient = new Client({ name: "agent", version: "1" })
+      const [pc, ps] = InMemoryTransport.createLinkedPair()
+      await Promise.all([previewServer.connect(ps), previewClient.connect(pc)])
+      try {
+        const first = (await previewClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Trimmed it.",
+            idempotencyKey: "reply-key-1",
+          },
+        })) as { isError?: boolean; structuredContent?: { replyId?: string; annotation?: Annotation } }
+        expect(first.isError).toBeFalsy()
+        const firstReplyId = first.structuredContent?.replyId
+        expect(firstReplyId).toBeString()
+        expect(statuses(first.structuredContent!.annotation!)).toEqual([["Finn", "replied"]])
+
+        // A person replies using the SAME idempotencyKey: different author, so it posts
+        // and re-asks Finn.
+        const followUp = await post(`/${id}/replies`, {
+          body: "Also check the annual price.",
+          idempotencyKey: "reply-key-1",
+        })
+        expect(followUp.status).toBe(200)
+        expect(followUp.json.annotation.thread).toHaveLength(2)
+        expect(statuses(followUp.json.annotation)).toEqual([
+          ["Finn", "replied"],
+          ["Finn", "open"],
+        ])
+
+        // Retrying Finn's original reply with the same key returns the first replyId,
+        // does not append a duplicate, and does NOT close the new open request.
+        const retry = (await previewClient.callTool({
+          name: "worktable_annotations_write",
+          arguments: {
+            spaceId: "pricing",
+            replyTo: id,
+            body: "Trimmed it.",
+            idempotencyKey: "reply-key-1",
+          },
+        })) as { isError?: boolean; structuredContent?: { replyId?: string; annotation?: Annotation } }
+        expect(retry.isError).toBeFalsy()
+        expect(retry.structuredContent?.replyId).toBe(firstReplyId)
+        expect(retry.structuredContent?.annotation?.thread).toHaveLength(2)
+        expect(statuses(retry.structuredContent!.annotation!)).toEqual([
+          ["Finn", "replied"],
+          ["Finn", "open"],
+        ])
+
+        // Retrying the person's REST reply with the same key is also idempotent.
+        const restRetry = await post(`/${id}/replies`, {
+          body: "Also check the annual price.",
+          idempotencyKey: "reply-key-1",
+        })
+        expect(restRetry.status).toBe(200)
+        expect(restRetry.json.annotation.thread).toHaveLength(2)
+      } finally {
+        await previewClient.close()
+      }
     })
   })
 }

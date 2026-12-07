@@ -10,6 +10,7 @@ import { currentActivityActor, recordActivity } from "./activity-log.ts"
 import { deliveryConnectedBy, type ConnectedBy } from "./agent-owner.ts"
 import type {
   AgentPlatformId,
+  AnnotationRecipient,
   ParticipantRef,
   SpaceFile,
   ThreadActivity,
@@ -70,6 +71,7 @@ import {
   assignThreadMessage,
   withdrawThreadRequests,
   createThread,
+  reactToThreadMessage,
   findThreadAppendRetry,
   findThreadCreationRetry,
   findThread,
@@ -83,6 +85,7 @@ import {
   type ThreadRequestDigest,
 } from "./thread-store.ts"
 import {
+  findParticipant,
   listParticipantBindings,
   participantForPrincipal,
   participantKey,
@@ -140,6 +143,8 @@ export interface PostThreadInput {
   /** Explicitly names the response request this message satisfies. */
   responseTo?: string | null
   expectsReply?: boolean
+  /** The message the writer saw as the one they answer (the app sends it). */
+  answering?: string
   waitSeconds?: number
 }
 
@@ -652,6 +657,7 @@ export async function postThreadMessageWithStored(
           inReplyTo: input.inReplyTo,
           responseTo,
           expectsReply: input.expectsReply,
+          ...(input.answering ? { answering: input.answering } : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -1565,6 +1571,35 @@ export async function assignResponseRequest(
   return updated
 }
 
+/**
+ * Add or remove the caller's emoji on a message. It wakes nobody, asks
+ * nothing and closes nothing: a request for a reply waits for a reply.
+ */
+export async function reactToMessage(
+  identity: ThreadIdentity,
+  input: {
+    location?: ThreadLocation
+    threadId: string
+    messageId: string
+    emoji: string
+    remove?: boolean
+  }
+): Promise<{ threadId: string; revision: number; message: ThreadMessage }> {
+  const existing = await findThread(input.threadId, input.location)
+  const actor = (await participantForIdentity(identity)).participant
+  const { thread, message } = await reactToThreadMessage(
+    threadLocation(existing),
+    existing.id,
+    {
+      messageId: input.messageId,
+      reactor: actor,
+      emoji: input.emoji,
+      remove: input.remove ?? false,
+    }
+  )
+  return { threadId: thread.id, revision: thread.revision, message }
+}
+
 /** The reader lets go of what a thread asked them, without replying. */
 export async function dismissThreadRequests(
   identity: ThreadIdentity,
@@ -2242,6 +2277,25 @@ async function commentAuthor(author: {
   return { id: author.id, kind, name }
 }
 
+/**
+ * Who wrote a message on a comment, as a person or agent a reply can be
+ * told to: the participant a newer reply names, or the author mapped to one.
+ */
+export async function commentWriterParticipant(message: {
+  author: { type: string; id: string; name?: string }
+  by?: string
+}): Promise<AnnotationRecipient | null> {
+  if (message.by) {
+    const participant = await findParticipant(message.by).catch(() => null)
+    if (participant && participant.kind !== "system") {
+      return { id: participant.id, kind: participant.kind, name: participant.name }
+    }
+  }
+  const from = await commentAuthor(message.author)
+  if (from.kind === "system" || !from.id.startsWith("ptc_")) return null
+  return { id: from.id, kind: from.kind, name: from.name }
+}
+
 // A comment sent to an agent wakes its waiting claim at once, and one that
 // stops waiting closes its delivery with the reason.
 onPendingChange((change) => {
@@ -2251,6 +2305,7 @@ onPendingChange((change) => {
     signalInbox(participantId)
     return
   }
+  if (change.type !== "closed") return
   const source = change.entry.source
   if (source.kind !== "comment") return
   void closeCommentDelivery(participantId, source.requestId, change.reason).catch(

@@ -14,6 +14,7 @@ import { widgetsRouter } from "./routes/widgets.ts";
 import { documentsRouter } from "./routes/documents.ts";
 import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journal.ts";
 import { dispatchOperation } from "./mcp/dispatcher.ts";
+import { buildRecordCollectionSchema, createRecord, updateRecord, writeRecordCollectionSchema } from "./record-store.ts";
 
 function buildTestApp() {
   const app = new Hono();
@@ -238,6 +239,54 @@ describe("widget REST routes", () => {
     expect(runtime.agentdash).toBe(runtime.worktable);
     const diagnostics = (dom.window as unknown as { __worktableDiagnostics: Array<{ code: string }> }).__worktableDiagnostics;
     expect(diagnostics.some((diagnostic) => diagnostic.code === "form_submit_intercepted")).toBe(true);
+  });
+
+  it("refuses a page's write over a field someone changed since the page read it", async () => {
+    await writeRecordCollectionSchema("meta", buildRecordCollectionSchema({ id: "queue", fields: { status: { type: "string" }, note: { type: "string" } }, createdBy: "test" }));
+    await createRecord("meta", "queue", { id: "q1", data: { status: "pending", note: "" } });
+    await req(app, "POST", "/api/spaces/meta/widgets", {
+      id: "board", name: "Board", html: "<!doctype html><p>Board</p>",
+      permissions: { records: { queue: { read: true, update: true } } },
+    });
+    const read = await req(app, "POST", "/api/spaces/meta/widgets/board/records/queue/query", {});
+    const revision = read.json.records[0].revision as string;
+    expect(revision).toBeString();
+    // Someone else changes the status after the page read it.
+    expect((await updateRecord("meta", "queue", "q1", { data: { status: "posted" }, updatedBy: "agent:codex" })).error).toBeNull();
+
+    const skip = await req(app, "PATCH", "/api/spaces/meta/widgets/board/records/queue/q1", { data: { status: "skipped" }, ifRevision: revision });
+    expect(skip.status).toBe(409);
+    expect(skip.json.code).toBe("RECORD_CHANGED");
+    expect(skip.json.error).toContain("status was changed");
+    expect(skip.json.record.data.status).toBe("posted");
+    // A field nobody changed since still saves.
+    const note = await req(app, "PATCH", "/api/spaces/meta/widgets/board/records/queue/q1", { data: { note: "seen" }, ifRevision: revision });
+    expect(note.status).toBe(200);
+    expect(note.json.record.data).toEqual({ status: "posted", note: "seen" });
+    expect(note.json.record.revision).toBeString();
+  });
+
+  it("takes the frame's key off its address before the page reads it, and names it in the handshake", async () => {
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><script>window.seenHash = location.hash</script></body></html>`;
+    await req(app, "POST", "/api/spaces/meta/widgets", { id: "keyed", name: "Keyed", html });
+    const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/keyed/content?theme=light");
+    const key = "0123456789abcdef0123456789abcdef";
+    let handshake: (data: { frameKey?: string }) => void = () => {};
+    const handshook = new Promise<{ frameKey?: string }>((resolve) => { handshake = resolve; });
+    const dom = new JSDOM(contentRes.text, {
+      url: `http://localhost/api/spaces/meta/widgets/keyed/content#wtk-${key}~3`,
+      runScripts: "dangerously",
+      beforeParse(window: Window) {
+        // The frame's parent is the app; here it is the window itself.
+        window.addEventListener("message", (event) => {
+          const data = event.data as { type?: string; frameKey?: string };
+          if (data?.type === "worktable.navigation.handshake") handshake(data);
+        });
+      },
+    } as ConstructorParameters<typeof JSDOM>[1]);
+    expect(await handshook).toEqual(expect.objectContaining({ frameKey: key }));
+    // The page sees its own place, not the key.
+    expect((dom.window as unknown as { seenHash: string }).seenHash).toBe("#3");
   });
 
   it("reports exact missing widget permissions from runtime API failures", async () => {

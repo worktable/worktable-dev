@@ -7,6 +7,7 @@ import { readableForwardAfterMiss } from "../doc-departures.ts"
 import { runAsActivityActor } from "../activity-log.ts"
 import {
   assertMayReply,
+  commentReactor,
   commentReplier,
   commentRecipients,
 } from "../comment-recipients.ts"
@@ -119,7 +120,7 @@ import { logError } from "../debug-log.ts"
 import type { WidgetValidationIssue } from "../widget-authoring.ts"
 import {
   authorizeHtmlPermissions,
-  NETWORK_REQUEST_WARNING,
+  pageAccessWarnings,
 } from "../html-permission-authority.ts"
 import {
   CanonicalIdSchema,
@@ -157,7 +158,7 @@ import {
   type CurrentFile,
 } from "../document-page-service.ts"
 import { FILE_NO_HISTORY_MESSAGE, fileNoHistory } from "../file-limits.ts"
-import type { FileNoHistory, RecordFile } from "@worktable/types"
+import type { FileNoHistory, RecordChange, RecordFile } from "@worktable/types"
 import { randomUUID } from "node:crypto"
 import { diffDocumentText, docBlocksAtRevision } from "../document-diff.ts"
 import {
@@ -303,6 +304,7 @@ import {
   readAnnotationContext,
   listAnnotations,
   readAnnotation,
+  reactAnnotation,
   replyAnnotation,
   resolveAnnotation,
   updateAnnotation,
@@ -314,8 +316,11 @@ import {
   ReadAnnotationInput,
   CreateAnnotationInputPreview,
   PendingInput,
+  PendingInputPreview,
   ReplyAnnotationInputPreview,
   UpdateAnnotationInput,
+  ReactAnnotationInput,
+  ReactThreadMessageInput,
   ResolveAnnotationInput,
   GetAnnotationContextInput,
   ListThreadsInput,
@@ -341,6 +346,9 @@ import {
   ProposeSkillInput,
 } from "./schemas.ts"
 import { orientItems, SPACE_ORIENT_HINT, type OrientItem } from "./space-orientation.ts"
+import { recordRevision } from "../record-revision.ts"
+import { changesAfter } from "../record-history.ts"
+import { agentNamesByPrincipal } from "../agent-connection-store.ts"
 
 import { ensureParticipant, resolveParticipant } from "../participant-store.ts"
 import { listSkills } from "../skill-notices.ts"
@@ -365,6 +373,7 @@ import {
   listThreadSummaries,
   postThreadMessage,
   renameThreadTitle,
+  reactToMessage,
   progressDelivery,
   readThreadMessages,
   readThreadMessage,
@@ -852,6 +861,11 @@ export async function syncDocAfterToolWrite(
   })
 }
 
+/** Changes a changedSince query returns for each Record. */
+const CHANGED_SINCE_PER_RECORD = 10
+/** Records whose history one changedSince query reads, at most. */
+const CHANGED_SINCE_HISTORIES = 25
+
 /** The most of a Record's history one read returns, past its first change. */
 const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
 
@@ -887,6 +901,11 @@ function recordWriteOutcome(
   return written.unchanged && !moved
     ? { unchanged: true }
     : { changed: written.changed ?? [] }
+}
+
+/** A Record with the revision an update of it sends back (preview surface). */
+function withRevision<T extends Parameters<typeof recordRevision>[0]>(record: T): T & { revision: string } {
+  return { ...record, revision: recordRevision(record) }
 }
 
 /**
@@ -1027,6 +1046,7 @@ interface ToolDispatchContext {
    * or null where links can't reach it (stdio or an older gateway/device).
    */
   fileLinkOrigin?: string | null
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   onThreadProgress?: (update: ThreadProgressUpdate) => void | Promise<void>
 }
 
@@ -1175,6 +1195,14 @@ async function addsToSpace(
       return false
   }
 }
+
+/** Held for the preview surface, after the threads and comments guides. */
+const REPLIES_GUIDE = `## Replies and reactions
+
+When someone replies to you, you're woken. To acknowledge, react. Reply only when you have something to say: your reply wakes whoever you answer.`
+
+/** Refused on the released surface, which does not list it. */
+const NOT_RELEASED = "This Worktable doesn't offer that yet."
 
 export async function dispatchOperation(
   operationId: OperationId,
@@ -1357,15 +1385,22 @@ async function _dispatchOperationInner(
     }
     case "threads.wait": {
       const parsed = WaitThreadInput.parse(args)
-      return await waitForThreadReply(identity, {
+      const waited = await waitForThreadReply(identity, {
         ...parsed,
         location: threadLocationInput(parsed.location, parsed.spaceId),
         onProgress: context.onThreadProgress,
       })
+      // What the wait returned, the agent has read.
+      await markOpened(identity, {
+        kind: "thread",
+        threadId: parsed.threadId,
+        messageIds: waited.messages.map((message) => message.id),
+      })
+      return waited
     }
     case "threads.post": {
       const parsed = PostThreadInputPreview.parse(args)
-      return await postThreadMessage(
+      const posted = await postThreadMessage(
         identity,
         {
           ...parsed,
@@ -1373,9 +1408,22 @@ async function _dispatchOperationInner(
         },
         context.onThreadProgress
       )
+      // Replies it waited for and returned, the agent has read.
+      if (posted.replies.length > 0) {
+        await markOpened(identity, {
+          kind: "thread",
+          threadId: posted.threadId,
+          messageIds: posted.replies.map((message) => message.id),
+        })
+      }
+      return posted
     }
     case "threads.rename": {
       return await renameThreadTitle(RenameThreadInput.parse(args))
+    }
+    case "threads.react": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      return await reactToMessage(identity, ReactThreadMessageInput.parse(args))
     }
     case "threads.assign_response": {
       const parsed = AssignResponseRequestInput.parse(args)
@@ -2224,7 +2272,7 @@ async function _dispatchOperationInner(
             revision,
             ...download,
             html: data.html,
-            warnings: validateWidgetHtml(data.html, data.widget.permissions),
+            warnings: validateWidgetHtml(data.html, data.widget.permissions, data.widget.requests),
           }
         })
       })
@@ -2311,12 +2359,47 @@ async function _dispatchOperationInner(
       // An agent that asks for records without a limit gets one page, not
       // the whole collection in one response; nextCursor continues it.
       const pageByDefault = args["limit"] === undefined && !args["aggregate"]
+      // Each record's revision, and what changed since a moment, are held
+      // on the preview surface.
+      const preview = context.surface === "preview"
+      const changedSince = preview ? (args["changedSince"] as string | undefined) : undefined
+      const queryArgs = Object.fromEntries(
+        Object.entries(args).filter(([key]) => key !== "changedSince")
+      )
       const result = await queryRecords(
         spaceId,
         collectionId,
-        pageByDefault ? { ...args, limit: MCP_DEFAULT_RECORD_PAGE } : args,
-        { groupEachValue: true }
+        pageByDefault ? { ...queryArgs, limit: MCP_DEFAULT_RECORD_PAGE } : queryArgs,
+        {
+          groupEachValue: true,
+          revisions: preview,
+          ...(changedSince !== undefined ? { updatedAfter: changedSince } : {}),
+        }
       )
+      if (changedSince !== undefined && Array.isArray(result.records)) {
+        const names = await agentNamesByPrincipal().catch(() => new Map<string, string>())
+        const changes: Record<string, { changes: RecordChange[]; total: number }> = {}
+        // One budget for every Record's changes, as a history read has, and a
+        // bound on how many histories one call reads: past either, the rest
+        // of the Records have no entry, and their history read says it.
+        let bytes = 0
+        for (const record of result.records.slice(0, CHANGED_SINCE_HISTORIES)) {
+          if (bytes > RECORD_HISTORY_PAGE_BYTES) break
+          const kept = await changesAfter(spaceId, collectionId, record.id, changedSince, CHANGED_SINCE_PER_RECORD)
+          const shown: RecordChange[] = []
+          for (const kept1 of kept.changes) {
+            const change =
+              kept1.by.kind === "agent" && names.has(kept1.by.id)
+                ? { ...kept1, by: { ...kept1.by, name: names.get(kept1.by.id)! } }
+                : kept1
+            bytes += Buffer.byteLength(JSON.stringify(change))
+            if (bytes > RECORD_HISTORY_PAGE_BYTES) break
+            shown.push(change)
+          }
+          changes[record.id] = { total: kept.total, changes: shown }
+        }
+        ;(result as typeof result & { changes?: typeof changes }).changes = changes
+      }
       const warnings = [...(result.warnings ?? [])]
       if (pageByDefault && result.nextCursor) {
         warnings.push(
@@ -2337,9 +2420,9 @@ async function _dispatchOperationInner(
       const recordId = args["recordId"] as string
       const { data, error } = await readRecord(spaceId, collectionId, recordId)
       if (error || !data) throw new Error(error ?? "Record not found")
-      // A Record's history is held on the preview surface.
-      if (context.surface !== "preview" || args["history"] !== true)
-        return { record: data }
+      // A Record's revision and history are held on the preview surface.
+      if (context.surface !== "preview") return { record: data }
+      if (args["history"] !== true) return { record: withRevision(data) }
       const page = await readRecordChangesPage(spaceId, collectionId, recordId, {
         before: args["historyCursor"] as string | undefined,
         limit: (args["historyLimit"] as number | undefined) ?? RECORD_HISTORY_DEFAULT,
@@ -2348,7 +2431,7 @@ async function _dispatchOperationInner(
       if (page.error || !page.data) throw new Error(page.error ?? "Record not found")
       const { changes, total, next, fromStart } = page.data
       return {
-        record: data,
+        record: withRevision(data),
         history: {
           changes,
           total,
@@ -2375,9 +2458,11 @@ async function _dispatchOperationInner(
         throw new Error(result.error ?? "Write failed")
       // An existing id is left untouched: return the stored record so the
       // agent can skip it, or call update if it meant to change it.
+      // A Record's revision is held on the preview surface.
+      const shown = context.surface === "preview" ? withRevision(result.data) : result.data
       if (!result.created)
         return {
-          record: result.data,
+          record: shown,
           created: false,
           ...(result.matchedBy ? { matchedBy: result.matchedBy } : {}),
         }
@@ -2420,7 +2505,7 @@ async function _dispatchOperationInner(
         duplicateMatchCount: existingRecords.length,
       })
       return {
-        record: result.data,
+        record: shown,
         created: true,
         ...(warnings.length > 0 ? { warnings } : {}),
       }
@@ -2435,12 +2520,23 @@ async function _dispatchOperationInner(
       // Archiving alone checks no values, so a Record whose values no longer
       // fit its collection can still be put away.
       const values = data !== undefined || metadata !== undefined || !archive
+      // On the preview surface a write of values says which revision of the
+      // Record it read, so it can't write over a change it hasn't seen.
+      const revision = args["revision"] as string | undefined
+      const writes = data !== undefined || metadata !== undefined
+      if (context.surface === "preview" && writes && revision === undefined)
+        throw new Error(
+          "Nothing was written: read this Record first (worktable_records_query with recordId) and pass its revision, so a change someone made since isn't written over."
+        )
       const result = values
         ? await updateRecord(spaceId, collectionId, recordId, {
             strictFields: true,
             data,
             metadata,
             updatedBy: actorId,
+            ...(context.surface === "preview" && revision !== undefined
+              ? { ifRevision: revision }
+              : {}),
           })
         : null
       if (result && (result.error || !result.data))
@@ -2460,7 +2556,7 @@ async function _dispatchOperationInner(
       // What the write changed is told on the preview surface.
       if (context.surface !== "preview") return { record }
       return {
-        record,
+        record: withRevision(record),
         ...recordWriteOutcome(result, record),
         ...(archive ? { archived: Boolean(record.archive) } : {}),
       }
@@ -2710,6 +2806,7 @@ async function _dispatchOperationInner(
         person: false,
         identity,
         scopes: identity.scopes,
+        ...(typeof html === "string" ? { html } : {}),
       })
       const permissions = granted.permissions
       const explicitId = args["id"] as string | undefined
@@ -2736,11 +2833,11 @@ async function _dispatchOperationInner(
         })
       }
       if (typeof html !== "string") throw new Error("A new HTML Doc needs html.")
-      const warnings = validateWidgetHtml(html, permissions)
+      const warnings = validateWidgetHtml(html, permissions, granted.requests)
       const blockingIssue = getBlockingWidgetIssue(warnings)
       if (blockingIssue)
         throw new Error(`${blockingIssue.code}: ${blockingIssue.message}`)
-      if (granted?.requests?.network) warnings.push(NETWORK_REQUEST_WARNING)
+      warnings.push(...pageAccessWarnings(granted))
       let previewSnapshot: HtmlPreviewSnapshot | undefined
       let previewError: unknown
       const captureSaved = async (saved: {
@@ -3292,6 +3389,9 @@ async function _dispatchOperationInner(
     }
     case "annotations.reply": {
       const parsed = ReplyAnnotationInputPreview.parse(args)
+      if (parsed.idempotencyKey !== undefined && context.surface !== "preview") {
+        throw new Error('Unrecognized key: "idempotencyKey"')
+      }
       const replier = await commentReplier(identity)
       await assertMayReply(
         identity,
@@ -3311,17 +3411,22 @@ async function _dispatchOperationInner(
             parsed.spaceId,
             (parsed as { to?: string[] }).to
           ),
+          ...(context.surface === "preview" && parsed.idempotencyKey
+            ? { idempotencyKey: parsed.idempotencyKey }
+            : {}),
         }
       )
-      wsManager.broadcast(parsed.spaceId, {
-        type: "annotation_update",
-        spaceId: parsed.spaceId,
-        data: {
-          annotationId: result.annotation.id,
-          annotation: result.annotation,
-          event: "replied",
-        },
-      })
+      if (result.created) {
+        wsManager.broadcast(parsed.spaceId, {
+          type: "annotation_update",
+          spaceId: parsed.spaceId,
+          data: {
+            annotationId: result.annotation.id,
+            annotation: result.annotation,
+            event: "replied",
+          },
+        })
+      }
       return {
         ok: true,
         replyId: result.replyId,
@@ -3341,6 +3446,31 @@ async function _dispatchOperationInner(
         type: "annotation_update",
         spaceId: parsed.spaceId,
         data: { annotationId: annotation.id, annotation, event: "updated" },
+      })
+      return { ok: true, annotation }
+    }
+    case "annotations.react": {
+      if (context.surface !== "preview") throw new Error(NOT_RELEASED)
+      const parsed = ReactAnnotationInput.parse(args)
+      const reactor = await commentReactor(identity)
+      await assertMayReply(identity, parsed.spaceId, parsed.annotationId, {
+        participantId: reactor.id,
+        kind: reactor.kind,
+      })
+      const annotation = await reactAnnotation(
+        parsed.spaceId,
+        parsed.annotationId,
+        {
+          messageId: parsed.messageId,
+          reactor,
+          emoji: parsed.emoji,
+          remove: parsed.remove ?? false,
+        }
+      )
+      wsManager.broadcast(parsed.spaceId, {
+        type: "annotation_update",
+        spaceId: parsed.spaceId,
+        data: { annotationId: annotation.id, annotation, event: "reacted" },
       })
       return { ok: true, annotation }
     }
@@ -3371,10 +3501,12 @@ async function _dispatchOperationInner(
           `Reading what a comment is about needs the ${read.missingScope} scope.`
         )
       }
-      await markOpened(identity, {
-        kind: "comment",
-        annotationId: parsed.annotationId,
-      })
+      // The passage, not the conversation: replies there aren't seen yet.
+      await markOpened(
+        identity,
+        { kind: "comment", annotationId: parsed.annotationId },
+        { shownMessages: false }
+      )
       return { context: read.context }
     }
     case "docs.read": {
@@ -3894,14 +4026,52 @@ async function _dispatchOperationInner(
       const full = currentRequestIdentity()
       const reader =
         full && full.principal.id === identity.principal.id ? full : identity
-      const { wait, mode, ...input } = PendingInput.parse(args)
-      return wait
-        ? await waitForPending(
-            reader,
-            { scope: input.scope, since: input.since },
-            { signal: context.signal }
-          )
-        : await readPending(reader, { ...input, mode })
+      const parsed =
+        context.surface === "preview"
+          ? PendingInputPreview.parse(args)
+          : (() => {
+              if (args["holdId"] !== undefined) {
+                throw new Error('Unrecognized key: "holdId"')
+              }
+              return { ...PendingInput.parse(args), holdId: undefined }
+            })()
+      const { wait, mode, holdId, ...input } = parsed
+      if (wait) {
+        const result = await waitForPending(
+          reader,
+          {
+            scope: input.scope,
+            since: input.since,
+            ...(context.surface === "preview" && holdId ? { holdId } : {}),
+          },
+          { signal: context.signal, hold: context.surface === "preview" }
+        )
+        if (context.surface !== "preview") {
+          return {
+            revision: result.revision,
+            count: result.count,
+            ...(result.items !== undefined ? { items: result.items } : {}),
+            ...(result.more !== undefined ? { more: result.more } : {}),
+          }
+        }
+        return result
+      }
+      const waitHold = context.pendingWaitHold
+      const result = await readPending(reader, {
+        ...input,
+        mode,
+        signal: context.signal,
+        ...(waitHold
+          ? {
+              holdId: waitHold.holdId,
+              holdNonce: waitHold.nonce,
+              includeReleased: waitHold.includeReleased,
+            }
+          : {}),
+      })
+      return waitHold?.holdId && context.surface === "preview"
+        ? { ...result, holdId: waitHold.holdId }
+        : result
     }
     case "workspace.space_index": {
       const parsed = SpaceIndexInput.parse(args)
@@ -3930,7 +4100,15 @@ async function _dispatchOperationInner(
       }
     case "guidance.workflow": {
       const { name } = args as { name: WorkflowGuideName }
-      return { guide: WORKFLOW_GUIDES[name] }
+      // Replies wake their author and reactions acknowledge, on the preview
+      // surface.
+      const replies =
+        context.surface === "preview" &&
+        (name === "worktable-collaborate-threads" ||
+          name === "worktable-review-with-annotations")
+      return {
+        guide: replies ? `${WORKFLOW_GUIDES[name]}\n\n${REPLIES_GUIDE}` : WORKFLOW_GUIDES[name],
+      }
     }
     case "guidance.format_spec": {
       const spec = `${FORMAT_SPEC.trim()}\n\n${FILES_SPEC}${

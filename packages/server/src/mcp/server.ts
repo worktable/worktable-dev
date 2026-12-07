@@ -28,6 +28,8 @@ export interface WorktableMcpServerOptions {
    * the extension, which then sees tools only.
    */
   skillsExtension?: boolean
+  /** Internal: hold identity for a relayed MCP task wait read. */
+  pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
 }
 
 /**
@@ -91,6 +93,7 @@ export function createWorktableMcpServer(
     identity: options.identity,
     surface: options.surface,
     fileLinkBase: options.fileLinkBase,
+    pendingWaitHold: options.pendingWaitHold,
   })
   return server
 }

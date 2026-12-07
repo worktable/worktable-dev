@@ -210,6 +210,7 @@ const UpdateDocumentAnnotationSchema = z.object({
 
 const ReplyDocumentAnnotationSchema = z.object({
   body: z.string().min(1),
+  idempotencyKey: z.string().optional(),
 })
 
 const ResolveDocumentAnnotationSchema = z.object({
@@ -263,7 +264,8 @@ function broadcastAnnotation(
   })
 }
 
-function documentAnnotationStatus(error: DocumentAnnotationError): 404 | 409 {
+function documentAnnotationStatus(error: DocumentAnnotationError): 400 | 404 | 409 {
+  if (error.reason === "invalid") return 400
   return error.reason === "not-found" ? 404 : 409
 }
 
@@ -1336,7 +1338,13 @@ documentsRouter.post(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1371,7 +1379,13 @@ documentsRouter.patch(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1406,18 +1420,31 @@ documentsRouter.post(
           ...(principal.displayName ? { name: principal.displayName } : {}),
         },
         replier: await commentReplier(c.get("identity")),
+        idempotencyKey: parsed.data.idempotencyKey,
       })
-      broadcastAnnotation(
-        spaceId,
-        result.annotation.id,
-        "replied",
-        result.annotation
-      )
-      return c.json({ ok: true, ...result })
+      if (result.created) {
+        broadcastAnnotation(
+          spaceId,
+          result.annotation.id,
+          "replied",
+          result.annotation
+        )
+      }
+      return c.json({
+        ok: true,
+        replyId: result.replyId,
+        annotation: result.annotation,
+      })
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }
@@ -1452,7 +1479,13 @@ documentsRouter.post(
     } catch (error) {
       if (error instanceof DocumentAnnotationError) {
         return c.json(
-          { error: error.message, code: error.reason.toUpperCase() },
+          {
+            error: error.message,
+            code:
+              error.reason === "invalid"
+                ? "VALIDATION_ERROR"
+                : error.reason.toUpperCase(),
+          },
           documentAnnotationStatus(error)
         )
       }

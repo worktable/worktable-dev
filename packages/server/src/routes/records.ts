@@ -1,6 +1,7 @@
 import { requireScope, restWriteActor } from "../auth.ts";
 import { Hono } from "hono";
 import { z } from "zod";
+import type { RecordChange, RecordFile } from "@worktable/types";
 import { readSpace } from "../store.ts";
 import { agentNamesByPrincipal } from "../agent-connection-store.ts";
 import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, setRecordArchive, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
@@ -237,6 +238,44 @@ recordsRouter.get("/:collectionId/:recordId", requireScope("records:read"), asyn
   const { data, error } = await readRecord(spaceId, collectionId, recordId);
   if (error || !data) return c.json({ error: error ?? "Record not found", code: "NOT_FOUND" }, 404);
   return c.json({ record: data });
+});
+
+// What one Activity line covers: for each of its records, the changes the
+// line's calls made, newest first. Asked for when a person opens the line. A
+// record no longer there is left out.
+const ActivityChangesSchema = z.object({
+  records: z.array(z.string().min(1)).min(1).max(50),
+  calls: z.array(z.string().min(1)).min(1).max(50),
+});
+/** Changes the route returns for each record, at most. */
+const ACTIVITY_CHANGES_PER_RECORD = 20;
+
+recordsRouter.post("/:collectionId/changes", requireScope("records:read"), async (c) => {
+  const spaceId = c.req.param("spaceId") ?? "";
+  const collectionId = c.req.param("collectionId") ?? "";
+  const parsed = ActivityChangesSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
+  const { records } = parsed.data;
+  const calls = new Set(parsed.data.calls);
+  const names = await agentNamesByPrincipal().catch(() => new Map<string, string>());
+  const found: { id: string; record: RecordFile; changes: RecordChange[] }[] = [];
+  for (const id of new Set(records)) {
+    const [{ data: record }, { data: changes }] = await Promise.all([
+      readRecord(spaceId, collectionId, id),
+      readRecordChanges(spaceId, collectionId, id),
+    ]);
+    if (!record || !changes) continue;
+    const made = changes
+      .filter((change) => change.call !== undefined && calls.has(change.call))
+      .slice(0, ACTIVITY_CHANGES_PER_RECORD)
+      .map((change) =>
+        change.by.kind === "agent" && names.has(change.by.id)
+          ? { ...change, by: { ...change.by, name: names.get(change.by.id)! } }
+          : change
+      );
+    found.push({ id, record, changes: made });
+  }
+  return c.json({ records: found });
 });
 
 // A record's kept changes, newest first. Asked for when a person opens its

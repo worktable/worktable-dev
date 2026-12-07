@@ -724,6 +724,8 @@ function launch(): void {
                     LINKED_CAPABILITIES.SHARE_BRIDGE,
                     LINKED_CAPABILITIES.SHARE_READ_HINTS,
                     LINKED_CAPABILITIES.SHARE_COMMENTS,
+                    LINKED_CAPABILITIES.SHARE_CARD,
+                    LINKED_CAPABILITIES.SHARE_SHORT,
                     LINKED_CAPABILITIES.FILE_LINKS,
                     LINKED_CAPABILITIES.ANALYTICS_REPORT,
                     ...(mcpModernEraOverLink()
@@ -901,6 +903,7 @@ function launch(): void {
                       workspaceId: `d-${reply.destinationId}`,
                       shareOrigin: reply.shareOrigin,
                       htmlShareOrigin: reply.htmlShareOrigin,
+                      ...(reply.shareName ? { shareName: reply.shareName } : {}),
                     }
                   : null
               )

@@ -10,7 +10,6 @@ import {
   Archive,
   Code,
   ExternalLink,
-  Globe,
   History,
   Info,
   Loader2,
@@ -67,10 +66,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react"
 import type { ViewerImage } from "@/components/viewer/image-viewer"
 import { frameImages } from "@/lib/frame-images"
 import { Toaster, toast } from "@worktable/ui/components/sonner"
+import { PageAccessRequests, type PageAccessAnswer } from "@/components/html-page-access"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -102,8 +103,16 @@ import type {
   Annotation,
   DocumentPage,
   DocumentSharingSummary,
+  PageUse,
   WidgetFile,
 } from "@worktable/types"
+
+// Edit Details' list of what a page can use loads when the dialog opens.
+const PageAccessList = lazy(() =>
+  import("@/components/html-page-access-list").then((module) => ({
+    default: module.PageAccessList,
+  }))
+)
 
 // The image viewer loads when the page first opens an image.
 const ImageViewer = lazy(() =>
@@ -156,6 +165,13 @@ function useValidation(validated: boolean): Promise<void> {
 /** An address fragment a reloaded page may open at. */
 const FRAME_HASH = /^#[^\s#]{1,255}$/
 
+/** A key naming one frame to the page it loads, as the PDF viewer's does. */
+function newFrameKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("")
+}
+
 function WidgetDetailPage({
   spaceId,
   widgetId,
@@ -170,6 +186,11 @@ function WidgetDetailPage({
 }) {
   const navigate = useNavigate()
   const readOnly = !page || page.capabilities.edit === false
+  // Read by the frame's message handler, which outlives the page check.
+  const readOnlyRef = useRef(readOnly)
+  useEffect(() => {
+    readOnlyRef.current = readOnly
+  }, [readOnly])
   const spaceEvents = useSpaceEvents(spaceId)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   // The frame may load from a row's revision before the route's check. Its
@@ -283,14 +304,36 @@ function WidgetDetailPage({
   // Null until the page reports a place: a page that has not been scrolled
   // yet opens wherever its address puts it.
   const frameScroll = useRef<{ x: number; y: number } | null>(null)
+  // Sites the open page tried and was refused, and those already passed on.
+  // The page reports each site once, maybe before the page check says
+  // whether this person may ask, so reports wait for that.
+  const blockedSites = useRef(new Set<string>())
+  const reportedSites = useRef(new Set<string>())
+  const reportBlockedSites = useCallback(() => {
+    if (readOnlyRef.current) return
+    for (const site of blockedSites.current) {
+      if (reportedSites.current.has(site)) continue
+      reportedSites.current.add(site)
+      void patchWidget(spaceId, widgetId, { triedSite: site })
+        .then(() => recheckPage())
+        .catch(() => reportedSites.current.delete(site))
+    }
+  }, [recheckPage, spaceId, widgetId])
+  useEffect(() => {
+    if (!readOnly) reportBlockedSites()
+  }, [readOnly, reportBlockedSites])
   const [frameOpening, setFrameOpening] = useState({
     base: baseFrameSrc,
     hash: "",
   })
   if (frameOpening.base !== baseFrameSrc)
     setFrameOpening({ base: baseFrameSrc, hash: frameHash })
+  // The key only the page this frame loads learns; see the runtime.
+  const [frameKey] = useState(newFrameKey)
   const frameSrc =
-    baseFrameSrc === null ? null : `${baseFrameSrc}${frameOpening.hash}`
+    baseFrameSrc === null
+      ? null
+      : `${baseFrameSrc}#wtk-${frameKey}${frameOpening.hash ? `~${frameOpening.hash.slice(1)}` : ""}`
   const [loadedFrameSrc, setLoadedFrameSrc] = useState<string | null>(null)
   const [commentButton, setCommentButton] = useState<HTMLButtonElement | null>(
     null
@@ -513,7 +556,9 @@ function WidgetDetailPage({
         requestGeneration === navigationGeneration &&
         event.source === iframeRef.current?.contentWindow
       if (data?.type === "worktable.navigation.handshake") {
-        if (!acceptingNavigationHandshake) return
+        // A document something navigated the frame to doesn't know the key,
+        // and can't take the bridge before the page this frame loaded speaks.
+        if (!acceptingNavigationHandshake || (data as { frameKey?: unknown }).frameKey !== frameKey) return
         acceptingNavigationHandshake = false
         if (
           data.spaceId === spaceId &&
@@ -576,6 +621,20 @@ function WidgetDetailPage({
       if (data?.type === "worktable.image.open") {
         if (data.spaceId === spaceId && data.widgetId === widgetId)
           onFrameImages(data)
+        return
+      }
+      if (data?.type === "worktable.network.blocked") {
+        // A site the page tried and its policy refused becomes a request a
+        // person answers.
+        const site = (data as { site?: unknown }).site
+        if (
+          typeof site === "string" &&
+          data.spaceId === spaceId &&
+          data.widgetId === widgetId
+        ) {
+          blockedSites.current.add(site)
+          reportBlockedSites()
+        }
         return
       }
       if (data?.type === "worktable.ui.notify") {
@@ -731,7 +790,7 @@ function WidgetDetailPage({
       window.removeEventListener("message", handleApiRequest)
       iframeElement?.removeEventListener("load", handleIframeLoad)
     }
-  }, [frameSrc, navigate, recheckPage, spaceId, validation, widgetId])
+  }, [frameKey, frameSrc, navigate, recheckPage, reportBlockedSites, spaceId, validation, widgetId])
 
   const importantDiagnostics = useMemo(
     () =>
@@ -743,7 +802,6 @@ function WidgetDetailPage({
   )
 
   const [restoring, setRestoring] = useState(false)
-  const [allowingNetwork, setAllowingNetwork] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
@@ -844,13 +902,12 @@ function WidgetDetailPage({
     }
   }, [recheckPage, spaceId, widgetId])
 
-  const handleAllowNetwork = useCallback(async () => {
-    setAllowingNetwork(true)
+  // The older "any website" answer, for the code the person saw.
+  const handleNetwork = useCallback(async (allow: boolean) => {
     try {
-      await patchWidget(spaceId, widgetId, {
-        allowNetwork: true,
-        revision: page?.revision,
-      })
+      await patchWidget(spaceId, widgetId, allow
+        ? { allowNetwork: true, revision: page?.revision }
+        : { allowNetwork: false })
       await recheckPage()
     } catch (err) {
       if (err instanceof HttpError && err.status === 409) {
@@ -858,12 +915,27 @@ function WidgetDetailPage({
         toast.error("This HTML doc changed. Check it before allowing.")
         return
       }
-      console.error("Failed to allow HTML doc network access:", err)
-      toast.error("Failed to allow network access")
-    } finally {
-      setAllowingNetwork(false)
+      console.error("Failed to answer HTML doc network access:", err)
+      toast.error("Could not save that. Try again.")
     }
   }, [page?.revision, recheckPage, spaceId, widgetId])
+
+  const handleAccess = useCallback(async (access: PageAccessAnswer) => {
+    try {
+      await patchWidget(spaceId, widgetId, { access })
+      await recheckPage()
+    } catch (err) {
+      // The page may have asked for something else since; show what it asks now.
+      await recheckPage()
+      const reason = err instanceof HttpError && err.status === 409 ? (err.body as { error?: unknown } | null)?.error : null
+      if (typeof reason === "string" && reason) {
+        toast.error(reason)
+        return
+      }
+      console.error("Failed to answer HTML doc access:", err)
+      toast.error("Could not save that. Try again.")
+    }
+  }, [recheckPage, spaceId, widgetId])
 
   const handleRename = useCallback(
     async (name: string, description?: string | null) => {
@@ -1011,11 +1083,13 @@ function WidgetDetailPage({
           disabled={!validated}
         />
       ) : null}
-      {page?.networkRequested && !readOnly ? (
-        <NetworkRequestBanner
-          requestedBy={page.networkRequestedBy}
-          onAllow={handleAllowNetwork}
-          allowing={allowingNetwork}
+      {!readOnly ? (
+        <PageAccessRequests
+          asks={page?.pageAccess?.asks}
+          networkRequested={page?.networkRequested === true}
+          networkRequestedBy={page?.networkRequestedBy}
+          onAnswer={handleAccess}
+          onNetwork={handleNetwork}
         />
       ) : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1297,6 +1371,9 @@ function WidgetDetailPage({
         spaceId={spaceId}
         widgetId={widgetId}
         onRename={handleRename}
+        uses={page?.pageAccess?.uses ?? []}
+        onAccess={handleAccess}
+        onNetwork={handleNetwork}
       />
       <WidgetDeleteDialog
         open={deleteOpen}
@@ -1428,38 +1505,6 @@ function showPageNotice(message: unknown, tone: unknown, fullscreen: boolean) {
   else toast(text, options)
 }
 
-function NetworkRequestBanner({
-  requestedBy,
-  onAllow,
-  allowing,
-}: {
-  requestedBy?: string
-  onAllow: () => void
-  allowing: boolean
-}) {
-  return (
-    <div
-      role="status"
-      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-foreground print:hidden"
-    >
-      <Globe className="size-4 shrink-0 text-warning" aria-hidden />
-      <span className="min-w-0 flex-1">
-        {requestedBy ?? "An agent"} asked to let this HTML doc exchange data
-        with other websites.
-      </span>
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-7"
-        disabled={allowing}
-        onClick={() => void onAllow()}
-      >
-        {allowing ? "Allowing…" : "Allow"}
-      </Button>
-    </div>
-  )
-}
-
 function WidgetDiagnostics({
   diagnostics,
 }: {
@@ -1531,12 +1576,18 @@ function WidgetRenameDialog({
   spaceId,
   widgetId,
   onRename,
+  uses,
+  onAccess,
+  onNetwork,
 }: {
   open: boolean
   onClose: () => void
   spaceId: string
   widgetId: string
   onRename: (name: string, description?: string | null) => Promise<void>
+  uses: PageUse[]
+  onAccess: (answer: PageAccessAnswer) => Promise<void>
+  onNetwork: (allow: boolean) => Promise<void>
 }) {
   return (
     <ResponsiveDialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -1544,7 +1595,9 @@ function WidgetRenameDialog({
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle>Edit HTML doc details</ResponsiveDialogTitle>
           <ResponsiveDialogDescription>
-            Change its name and description.
+            {uses.length > 0
+              ? "Its name, description and what it can use."
+              : "Change its name and description."}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
         <WidgetDetailsEditor
@@ -1552,6 +1605,11 @@ function WidgetRenameDialog({
           widgetId={widgetId}
           onRename={onRename}
           onClose={onClose}
+          access={
+            <Suspense fallback={null}>
+              <PageAccessList uses={uses} onAnswer={onAccess} onNetwork={onNetwork} />
+            </Suspense>
+          }
         />
       </ResponsiveDialogContent>
     </ResponsiveDialog>
@@ -1564,11 +1622,13 @@ function WidgetDetailsEditor({
   widgetId,
   onRename,
   onClose,
+  access,
 }: {
   spaceId: string
   widgetId: string
   onRename: (name: string, description?: string | null) => Promise<void>
   onClose: () => void
+  access: ReactNode
 }) {
   // Read afresh each time the dialog opens and forget it when it closes, so a
   // form never starts from details someone has since changed.
@@ -1584,6 +1644,7 @@ function WidgetDetailsEditor({
         widget={details.data}
         onRename={onRename}
         onClose={onClose}
+        access={access}
       />
     )
   }
@@ -1624,10 +1685,12 @@ function WidgetRenameDialogForm({
   widget,
   onRename,
   onClose,
+  access,
 }: {
   widget: WidgetFile
   onRename: (name: string, description?: string | null) => Promise<void>
   onClose: () => void
+  access: ReactNode
 }) {
   const [name, setName] = useState(widget.name)
   const [description, setDescription] = useState(widget.description ?? "")
@@ -1675,6 +1738,7 @@ function WidgetRenameDialogForm({
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
+        {access}
       </ResponsiveDialogBody>
       <ResponsiveDialogFooter>
         <Button variant="outline" onClick={onClose}>

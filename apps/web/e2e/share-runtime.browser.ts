@@ -196,3 +196,84 @@ test("a live share SDK starts first in an opaque frame and uses only the visitor
   await respond(40, "Refreshed data")
   await expect(frame.locator("#subscription")).toHaveText("Refreshed data")
 })
+
+test("a visitor opens a shared page's pictures full screen, over the page", async ({
+  page,
+}, testInfo) => {
+  const image = (alt: string, size: number, attributes = "") =>
+    `<img alt="${alt}" ${attributes} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size * 1.5}' height='${size}'%3E%3Crect width='100%25' height='100%25' fill='%23369'/%3E%3C/svg%3E">`
+  const html = `<!doctype html><html><head>${buildWidgetShareRuntimeScript()}<script>
+    window.keys = 0;
+    for (const type of ['keydown', 'keyup']) window.addEventListener(type, () => { window.keys++ });
+    // The page keeps this picture's click, from a listener that runs last.
+    window.addEventListener('click', event => { if (event.target.id === 'kept') event.preventDefault() });
+    window.addEventListener('DOMContentLoaded', () => {
+      document.querySelector('#card').addEventListener('click', () => { document.querySelector('#status').textContent = 'Card opened' });
+    });
+  </script></head><body>${image("Harbor", 120)}${image("Badge", 16)}${image("Hills", 120)}
+  ${image("Map", 1200)}<a href="#linked">${image("Linked", 120)}</a>${image("Card", 120, 'id="card" style="cursor:pointer"')}${image("Kept", 120, 'id="kept"')}<p id="status"></p></body></html>`
+  await page.route("https://html.example.test/gallery", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      headers: {
+        "Content-Security-Policy":
+          "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; frame-ancestors https://share.example.test",
+      },
+      body: html,
+    })
+  )
+  await page.route("https://share.example.test/gallery", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><iframe title="Gallery" sandbox="allow-scripts" src="https://html.example.test/gallery" style="width:900px;height:600px"></iframe>`,
+    })
+  )
+  await page.goto("https://share.example.test/gallery")
+  const frame = page.frameLocator('iframe[title="Gallery"]')
+  const keys = () =>
+    page
+      .frames()
+      .find((candidate) => candidate !== page.mainFrame())!
+      .evaluate(() => (window as unknown as { keys: number }).keys)
+
+  await frame.getByRole("img", { name: "Harbor" }).click()
+  const harbor = frame.getByRole("dialog", { name: "Harbor" })
+  await expect(harbor).toBeVisible()
+  // The badge, the link and the page's own button are left out.
+  await expect(harbor.getByText("1 of 4")).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("share-image-viewer.png") })
+  await harbor.getByRole("button", { name: "Next image" }).click()
+  const hills = frame.getByRole("dialog", { name: "Hills" })
+  await expect(hills.getByText("2 of 4")).toBeVisible()
+  // Keys go to the viewer, not the page underneath.
+  const before = await keys()
+  await page.keyboard.press("ArrowLeft")
+  await expect(frame.getByRole("dialog", { name: "Harbor" })).toBeVisible()
+  // Tab goes round the viewer's buttons and never leaves it.
+  const viewer = frame.getByRole("dialog", { name: "Harbor" })
+  await expect(viewer.getByRole("button", { name: "Next image" })).toBeFocused()
+  for (const name of ["Close", "Next image"]) {
+    await page.keyboard.press("Tab")
+    await expect(viewer.getByRole("button", { name })).toBeFocused()
+  }
+  await page.keyboard.press("Shift+Tab")
+  await expect(viewer.getByRole("button", { name: "Close" })).toBeFocused()
+  // A picture larger than the page zooms from the keyboard too.
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowRight")
+  const map = frame.getByRole("dialog", { name: "Map" })
+  await expect(map.getByText("3 of 4")).toBeVisible()
+  await map.getByRole("button", { name: "Zoom in" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(map.getByRole("button", { name: "Zoom out" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(frame.getByRole("dialog")).toHaveCount(0)
+  expect(await keys()).toBe(before)
+
+  // Pictures the page uses for something else keep their click.
+  await frame.getByRole("img", { name: "Card" }).click()
+  await expect(frame.locator("#status")).toHaveText("Card opened")
+  await frame.getByRole("img", { name: "Linked" }).click()
+  await frame.getByRole("img", { name: "Kept" }).click()
+  await expect(frame.getByRole("dialog")).toHaveCount(0)
+})

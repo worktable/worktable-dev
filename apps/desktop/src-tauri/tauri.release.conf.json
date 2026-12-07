@@ -4,6 +4,6 @@
     "createUpdaterArtifacts": true
   },
   "build": {
-    "beforeBuildCommand": "bun run scripts/verify-fonts.ts && bun run scripts/sign-preview-runtime.ts --release"
+    "beforeBuildCommand": "bun run scripts/verify-fonts.ts && bun run build:shell && bun run scripts/sign-preview-runtime.ts --release"
   }
 }

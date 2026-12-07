@@ -81,7 +81,7 @@ outputs without rewriting them.
 
 ## Control finishes
 
-Primary keys remain physical objects. Secondary actions and fields are flat neutral surfaces. Utilities live outside `@layer`. The button and field finishes (`.btn-key`, `.btn-key-outline`, `.well`, `.well-interactive`) are in `packages/ui/src/styles/control-finishes.css`, which `globals.css` imports and Desktop's trusted shell loads directly; the rest are in `globals.css`:
+Primary keys remain physical objects. Secondary actions and fields are flat neutral surfaces. Utilities live outside `@layer`. The button and field finishes (`.btn-key`, `.btn-key-outline`, `.well`, `.well-interactive`) are in `packages/ui/src/styles/control-finishes.css`, which `globals.css` imports; the rest are in `globals.css`. Desktop's trusted shell is a small React app that imports `globals.css` and the shared components, so it paints the same controls:
 
 | Class                 | What it does                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -171,7 +171,7 @@ Choose the smallest state treatment that preserves the user’s sense of place:
 
 A full transition screen uses the filled Worktable icon, one Fraunces heading, one General Sans live-status line, and one indeterminate cobalt progress line over the faded drafting backdrop. Keep the heading stable. Change the status only when naming a genuinely distinct phase helps the user; do not restate the heading in a second line. Replace progress with recovery actions when the state needs intervention, and honor reduced-motion preferences.
 
-This is a cross-runtime product contract, not a requirement for one shared component. Desktop’s trusted shell is the reference implementation, and the Gateway mirrors it in its self-contained HTML response. Add a shared React primitive only when a concrete React surface needs this full-screen lifecycle; ordinary web route, content, and action loading states continue to use their scoped treatments above.
+This is a cross-runtime product contract, not a requirement for one shared component. Desktop’s trusted shell is the reference implementation (`apps/desktop/ui/src/screens/progress.tsx`), and the Gateway mirrors it in its self-contained HTML response. Add a shared React primitive only when a concrete React surface needs this full-screen lifecycle; ordinary web route, content, and action loading states continue to use their scoped treatments above.
 
 ## Glass System
 

@@ -5,6 +5,7 @@ import {
   appsFor,
   bringsSkills,
   connectCommand,
+  rulesFileOf,
   placeOf,
   sharedAddressLandsHere,
   SKILL_CATALOG,
@@ -205,6 +206,18 @@ describe("agent app ways", () => {
     expect(command).toBe(
       "curl -fsSL 'https://app.worktable.cloud/connect.sh?release=v0.1.52-dev.529' | sh -s -- --oauth --server https://app.worktable.cloud --mcp-url 'https://app.worktable.cloud/api/mcp/w/wt_123' --client codex"
     )
+    // Ticked, the command adds Worktable to the agent's rules without asking.
+    expect(
+      connectCommand(pairing, {
+        connectScript: "http://127.0.0.1:7480/connect.sh",
+        code: "ABCDE-FGHJK",
+        rules: true,
+      })
+    ).toEndWith("--client claude-code --rules")
+    expect(rulesFileOf(pairing)).toBe("~/.claude/CLAUDE.md")
+    const cursor = best("cursor", at("computer"))
+    if (cursor.kind !== "pairing") throw new Error("expected a pairing")
+    expect(rulesFileOf(cursor)).toBeNull()
     // A build that isn't a release runs the latest connector.
     expect(
       connectCommand(cloud, {

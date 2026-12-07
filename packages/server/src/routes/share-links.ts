@@ -57,6 +57,7 @@ import {
   listDocumentShareLinks,
   listShareLinks,
   readShareLinkTokens,
+  shortCodeForShareToken,
   revokeShareLink,
   ShareLinksStoreError,
   updateShareLink,
@@ -109,7 +110,10 @@ function iso(time: number | null): string | null {
 
 type SharingConfig = NonNullable<ReturnType<typeof getDocumentSharingConfig>>
 
-function shareUrl(config: SharingConfig, token: string): string {
+function shareUrl(config: SharingConfig, token: string, short: boolean): string {
+  if (short && config.shareName) {
+    return `${config.shareOrigin}/${config.shareName}/${shortCodeForShareToken(token)}`
+  }
   return `${config.shareOrigin}/s/${encodeURIComponent(config.workspaceId)}/${token}`
 }
 
@@ -121,14 +125,17 @@ function manageableUrls(
   links: ReadonlyArray<{ link: StoredShareLink; canManage: boolean }>
 ): Map<string, string> {
   const config = getDocumentSharingConfig()
-  const ids = links
-    .filter(({ link, canManage }) => canManage && link.revokedAt === null)
-    .map(({ link }) => link.id)
+  const manageable = new Map(
+    links
+      .filter(({ link, canManage }) => canManage && link.revokedAt === null)
+      .map(({ link }) => [link.id, link.hasShortCode])
+  )
+  const ids = [...manageable.keys()]
   if (!config || ids.length === 0) return new Map()
   return new Map(
     [...readShareLinkTokens(ids)].map(([id, token]) => [
       id,
-      shareUrl(config, token),
+      shareUrl(config, token, manageable.get(id) === true),
     ])
   )
 }
@@ -185,6 +192,7 @@ function publicLink(
     tokenHint: link.tokenHint,
     ...(canManage && url ? { url } : {}),
     canManage,
+    previewImage: link.previewImage,
     comments: { ...link.comments, autoPaused },
   }
 }
@@ -588,6 +596,7 @@ shareLinksRouter.post("/", async (c) => {
         config,
         ...createShareLink({
           workspaceEpoch,
+          issueShortCode: Boolean(config.shareName),
           spaceId: target.spaceId,
           documentId: handle.documentId,
           kind: target.kind,
@@ -596,6 +605,9 @@ shareLinksRouter.post("/", async (c) => {
           createdBy: sharerOf(identity!),
           expiresAt,
           comments,
+          ...(input.data.previewImage !== undefined
+            ? { previewImage: input.data.previewImage }
+            : {}),
           ...(passwordHash ? { passwordHash } : {}),
           ...(grant ? { grant } : {}),
         }),
@@ -624,7 +636,7 @@ shareLinksRouter.post("/", async (c) => {
     )
     return notFound(c)
   }
-  const url = shareUrl(created.config, created.token)
+  const url = shareUrl(created.config, created.token, created.link.hasShortCode)
   const body: CreatedShareLink = {
     link: publicLink(
       created.link,
@@ -746,6 +758,9 @@ shareLinksRouter.patch("/:linkId", async (c) => {
     ...(passwordHash !== undefined ? { passwordHash } : {}),
     ...(input.data.label !== undefined ? { label: input.data.label } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(input.data.previewImage !== undefined
+      ? { previewImage: input.data.previewImage }
+      : {}),
     ...(input.data.comments ? { comments: input.data.comments } : {}),
   })
   if (!updated) return notFound(c)

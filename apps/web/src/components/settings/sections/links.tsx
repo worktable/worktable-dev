@@ -772,7 +772,9 @@ function LinkMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         {link.url ? (
-          <DropdownMenuItem onClick={() => copyShareLink(link.url!)}>
+          <DropdownMenuItem
+            onClick={() => copyShareLink(link.url!, link.title)}
+          >
             <Copy className="mr-2 size-4" />
             Copy Link
           </DropdownMenuItem>

@@ -606,10 +606,30 @@ export function setupClients(
   return results
 }
 
-function managedTransactionClients(
+export interface ManagedTransactionPlan {
+  clientIds: ConnectorInstallableMcpClientId[]
+  retireSharedToken: boolean
+}
+
+async function hasActiveSharedManagedToken(): Promise<boolean> {
+  const workspace = getWorkspaceRoot()
+  const tokens = await listTokens()
+  return tokens.some(
+    (token) =>
+      token.agent === MANAGED_AGENT_LABEL &&
+      token.workspace === workspace &&
+      !token.revokedAt
+  )
+}
+
+async function managedTransactionClients(
   config: WorktableConfig,
   requested: ConnectorInstallableMcpClientId[]
-): ConnectorInstallableMcpClientId[] {
+): Promise<ManagedTransactionPlan> {
+  const uniqueRequested = [...new Set(requested)]
+  if (!(await hasActiveSharedManagedToken())) {
+    return { clientIds: uniqueRequested, retireSharedToken: false }
+  }
   const desired = CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.filter((clientId) => {
     const stored = config.mcp.clients[clientId]
     return (
@@ -617,7 +637,10 @@ function managedTransactionClients(
       (stored.state === "configured" || stored.state === "drift")
     )
   })
-  return [...new Set([...requested, ...desired])]
+  return {
+    clientIds: [...new Set([...uniqueRequested, ...desired])],
+    retireSharedToken: true,
+  }
 }
 
 async function rollbackManagedClientTransaction(
@@ -682,21 +705,24 @@ async function abortManagedClientTransaction(
 
 /**
  * Rotate per-client same-machine credentials as a two-phase config transaction.
- * Every previously configured or drifted desired client is included because it
- * may still carry a legacy shared token even when the command names only one.
- * Pending/missing clients have no known managed bearer and must not block an
- * unrelated repair merely because their setup previously failed.
+ * Other previously configured or drifted desired clients are included only when
+ * an active legacy shared `managed` token still exists in this workspace, so
+ * retiring it cannot leave them on a revoked key. Pending/missing clients have
+ * no known managed bearer and must not block an unrelated repair merely because
+ * their setup previously failed.
  */
 export async function setupManagedClients(
   requested: ConnectorInstallableMcpClientId[],
   quiet = false,
   /** Filled with each client's key, for setup to speak to the Worktable as that agent. */
-  keys?: Map<ConnectorInstallableMcpClientId, string>
+  keys?: Map<ConnectorInstallableMcpClientId, string>,
+  options?: { onPlan?: (plan: ManagedTransactionPlan) => void }
 ): Promise<McpClientStatus[]> {
   const config = readConfig()
   applyRuntimeConfig(config)
   if (teamsEnabled()) throw new UsageError("Connect your agents from Settings → Agents when Teams is enabled.")
-  const clientIds = managedTransactionClients(config, requested)
+  const plan = await managedTransactionClients(config, requested)
+  const { clientIds, retireSharedToken } = plan
   if (clientIds.length === 0) {
     return []
   }
@@ -704,7 +730,8 @@ export async function setupManagedClients(
     config,
     clientIds,
     clientIds.map((clientId) => ownEntry(config, clientId)),
-    [MANAGED_AGENT_LABEL]
+    retireSharedToken ? [MANAGED_AGENT_LABEL] : [],
+    { beforeWrite: () => options?.onPlan?.(plan) }
   )
   for (const [clientId, key] of given) keys?.set(clientId, key)
   const committed = readConfig()
@@ -933,7 +960,7 @@ async function giveClientsOwnKeys(
   clientIds: ConnectorInstallableMcpClientId[],
   requestedEntries: string[],
   retireAgentLabels: string[],
-  options: { keepKeys?: boolean } = {}
+  options: { keepKeys?: boolean; beforeWrite?: () => void } = {}
 ): Promise<Map<ConnectorInstallableMcpClientId, string>> {
   const routing = await planRouting(config, clientIds)
   const foldOf = (clientId: ConnectorInstallableMcpClientId) =>
@@ -948,6 +975,8 @@ async function giveClientsOwnKeys(
       `No agents were changed because ${MCP_CLIENTS[blocked.id].label} could not be updated: ${blocked.message ?? "its setup could not be checked"}`
     )
   }
+
+  options.beforeWrite?.()
 
   const snapshots = preflights.map((outcome) => outcome.snapshot!)
   const turnedOff = new Map<ConnectorInstallableMcpClientId, string[]>()

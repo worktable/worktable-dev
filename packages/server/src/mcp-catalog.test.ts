@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -10,6 +10,7 @@ import {
   ToolArgumentError,
   routeCatalogCall,
 } from "./mcp/catalog.ts"
+import { updateRecord } from "./record-store.ts"
 import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { worktableLabel } from "./worktable-handle.ts"
@@ -440,9 +441,11 @@ describe("the preview tools", () => {
     }
 
     // A write says which fields it changed, or that it changed nothing.
+    const revisionOf = async (recordId: string) =>
+      ((await call("worktable_records_query", { ...at, recordId })).record as { revision: string }).revision
     const approve = { ...at, recordId: "r1", data: { title: "r1", status: "approved" } }
-    expect(await call("worktable_records_update", approve)).toMatchObject({ changed: ["status"] })
-    expect(await call("worktable_records_update", approve)).toMatchObject({ unchanged: true })
+    expect(await call("worktable_records_update", { ...approve, revision: await revisionOf("r1") })).toMatchObject({ changed: ["status"] })
+    expect(await call("worktable_records_update", { ...approve, revision: await revisionOf("r1") })).toMatchObject({ unchanged: true })
 
     // Archiving keeps the Record and takes it out of queries; it is brought back the same way.
     const archived = await call("worktable_records_update", { ...at, recordId: "r1", archived: true, reason: "Posted elsewhere" })
@@ -483,9 +486,82 @@ describe("the preview tools", () => {
     expect(await call("worktable_records_query", { ...at, recordId: "r1" })).not.toHaveProperty("history")
     await expect(call("worktable_records_query", { ...at, history: true })).rejects.toThrow("history reads one Record")
     // Values already stored, but the Record is archived: the call changed something.
-    const put = await call("worktable_records_update", { ...at, recordId: "r2", data: { title: "r2" }, archived: true })
+    const put = await call("worktable_records_update", { ...at, recordId: "r2", data: { title: "r2" }, archived: true, revision: await revisionOf("r2") })
     expect(put).toMatchObject({ archived: true, changed: [] })
     expect(put).not.toHaveProperty("unchanged")
+  })
+
+  it("refuse an agent's write over a field someone changed since it read the Record, and say who", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Queue" })
+    const at = { spaceId, collectionId: "replies" }
+    await call("worktable_records_upsert_collection", {
+      ...at,
+      name: "Replies",
+      fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
+    })
+    const created = await call("worktable_records_create", { ...at, recordId: "r1", data: { title: "Draft", status: "pending" } })
+    const read = (created.record as { revision: string }).revision
+    expect(read).toBeTruthy()
+
+    // A person decides while the agent still holds what it read.
+    await updateRecord(spaceId as string, "replies", "r1", { data: { status: "skipped" }, updatedBy: "user" })
+
+    // The agent's write to that field is refused, and told who changed it and to what.
+    const stale = call("worktable_records_update", { ...at, recordId: "r1", data: { status: "approved" }, revision: read })
+    await expect(stale).rejects.toThrow(/status was changed by .* from \\"pending\\" to \\"skipped\\"/)
+    expect(((await call("worktable_records_query", { ...at, recordId: "r1" })).record as { data: { status: string } }).data.status).toBe("skipped")
+    // A field nobody changed since is written.
+    expect(await call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Final" }, revision: read })).toMatchObject({ changed: ["title"] })
+    // Without the revision it read, nothing is written.
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" } })).rejects.toThrow("pass its revision")
+    // A revision this Record never had is refused too.
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: "r0" })).rejects.toThrow("changed since you read it")
+
+    // A change made on disk keeps no history, so a write from before it is refused.
+    const latest = ((await call("worktable_records_query", { ...at, recordId: "r1" })).record as { revision: string }).revision
+    const file = join(root, "spaces", spaceId as string, "records", "replies", "r1.yaml")
+    await writeFile(file, (await readFile(file, "utf8")).replace("skipped", "approved"))
+    await expect(call("worktable_records_update", { ...at, recordId: "r1", data: { title: "Again" }, revision: latest })).rejects.toThrow("changed since you read it")
+  })
+
+  it("tell an agent which Records changed since a time, and how", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Queue" })
+    const at = { spaceId, collectionId: "replies" }
+    await call("worktable_records_upsert_collection", {
+      ...at,
+      name: "Replies",
+      fields: { title: { type: "string" }, status: { type: "select", values: ["pending", "approved", "skipped"] } },
+    })
+    let since = ""
+    for (const recordId of ["r1", "r2", "r3"]) {
+      const made = await call("worktable_records_create", { ...at, recordId, data: { title: recordId, status: "pending" } })
+      // The time the last of them was written: changes after it are "since".
+      since = (made.record as { updatedAt: string }).updatedAt
+    }
+    // A person decides two of them while the agent is away.
+    await updateRecord(spaceId as string, "replies", "r1", { data: { status: "approved" }, updatedBy: "user" })
+    await updateRecord(spaceId as string, "replies", "r2", { data: { status: "skipped" }, updatedBy: "user" })
+
+    const changed = await call("worktable_records_query", { ...at, changedSince: since })
+    expect((changed.records as Array<{ id: string }>).map((record) => record.id).sort()).toEqual(["r1", "r2"])
+    const changes = changed.changes as Record<string, { changes: Array<Record<string, unknown>>; total: number }>
+    expect(changes.r1).toMatchObject({ total: 1, changes: [{ kind: "changed", fields: { status: { before: "pending", after: "approved" } } }] })
+    expect(changes.r1!.changes[0]!.by).toHaveProperty("kind")
+    expect(changes.r2!.changes[0]).toMatchObject({ fields: { status: { after: "skipped" } } })
+    // It composes with a filter, and asks for a collection, not one Record.
+    expect(((await call("worktable_records_query", { ...at, changedSince: since, where: { status: "skipped" } })).records as Array<{ id: string }>).map((record) => record.id)).toEqual(["r2"])
+    await expect(call("worktable_records_query", { ...at, recordId: "r1", changedSince: since })).rejects.toThrow("changedSince queries a collection")
+
+    // Large changes share one budget: past it a Record keeps its total and says no more.
+    const large = "word ".repeat(9000)
+    for (const recordId of ["r1", "r2", "r3"]) {
+      await updateRecord(spaceId as string, "replies", recordId, { data: { title: `${recordId} ${large}` }, updatedBy: "user" })
+    }
+    const big = (await call("worktable_records_query", { ...at, changedSince: since, select: ["status"] })).changes as Record<string, { changes: unknown[]; total: number }>
+    expect(JSON.stringify(big).length).toBeLessThan(80 * 1024)
+    expect(Object.values(big).some((entry) => entry.changes.length < entry.total)).toBe(true)
+    // Once that budget is spent, no further history is read: a Record past it has no entry.
+    expect(Object.keys(big).length).toBeLessThan(3)
   })
 
   it("name the Worktable a result came from and take a Space by its handle", async () => {

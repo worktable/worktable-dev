@@ -8,7 +8,7 @@ import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { readFileFingerprint } from "./file-fingerprint.ts"
 import { notifyWorkspaceChange, onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
-import { grokBotPolicy } from "./grok-bot-store.ts"
+import { grokBotPolicy, updateGrokBot } from "./grok-bot-store.ts"
 import { newWorktableId } from "./worktable-handle.ts"
 
 type InternalDeliveryState =
@@ -103,6 +103,11 @@ export interface ClaimedDelivery {
   /** The comments' batch, the same on every retry of it. */
   batchId?: string
 }
+
+/** Default execution deadline before an unanswered claim or wait hold lapses. */
+export const DEFAULT_EXECUTION_DEADLINE_MINUTES = 30
+export const DEFAULT_EXECUTION_DEADLINE_MS =
+  DEFAULT_EXECUTION_DEADLINE_MINUTES * 60_000
 
 const LEASE_MS = 60_000
 const MAX_ATTEMPTS = 3
@@ -560,8 +565,8 @@ export async function grokBotDeliveries(participantId: string) {
 
 /**
  * A comment delivery still waiting on its agent. One whose run was never
- * confirmed counts too: it holds the agent's other work until it is retried
- * or its comment stops waiting.
+ * confirmed counts too: it stays the agent's until it is retried or its
+ * comment stops waiting.
  */
 function commentWaiting(record: DeliveryRecord): boolean {
   return (
@@ -1118,7 +1123,6 @@ export async function nextThreadDeliveryEligibleAt(
   if (policy) {
     if (!policy.enabled || policy.error) return undefined
     const records = (await readDeliveryState()).deliveries.filter((r) => r.participantId === participantId)
-    if (records.some((r) => r.error?.code === "REMOTE_EXECUTION_UNCONFIRMED")) return undefined
     const running = records.find(active)
     if (running) return running.leaseExpiresAt ? Date.parse(running.leaseExpiresAt) : now
   }
@@ -1174,7 +1178,10 @@ export async function claimThreadDelivery(
     allowWorktable: true,
   }
 ): Promise<ClaimedDelivery | null> {
-  return serialized(async () => {
+  // The wake that brought a Grok Bot here is spent once it takes something,
+  // so a later wake starts with its whole retry budget.
+  let spentWake: Awaited<ReturnType<typeof grokBotPolicy>>
+  const claimed = await serialized(async () => {
     const file = await loadFile()
     const policy = await grokBotPolicy(participantId)
     const nowMs = Date.now()
@@ -1197,8 +1204,7 @@ export async function claimThreadDelivery(
         await saveFile(file)
         for (const record of expired) notify(record)
       }
-      if ((options.authenticatedPrincipalId && options.authenticatedPrincipalId !== policy.principalId) || !policy.enabled || policy.error || file.deliveries.some((r) => r.participantId === participantId &&
-        (active(r) || r.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"))) {
+      if ((options.authenticatedPrincipalId && options.authenticatedPrincipalId !== policy.principalId) || !policy.enabled || policy.error || file.deliveries.some((r) => r.participantId === participantId && active(r))) {
         if (learned) await saveFile(file)
         return null
       }
@@ -1330,6 +1336,7 @@ export async function claimThreadDelivery(
     for (const record of exhausted) notify(record)
     if (!candidate) return null
     for (const record of batch) notify(record)
+    if (policy?.wake) spentWake = policy
     return {
       messageId: candidate.messageId,
       threadId: candidate.threadId,
@@ -1349,6 +1356,8 @@ export async function claimThreadDelivery(
         : {}),
     }
   })
+  if (spentWake) await updateGrokBot(spentWake, { wake: undefined })
+  return claimed
 }
 
 /** Every delivery a lease covers: one thread message, or a page of comments. */

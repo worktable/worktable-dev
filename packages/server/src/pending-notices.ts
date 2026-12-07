@@ -35,7 +35,7 @@ export interface NoticeTarget {
 /** One item waiting on an agent, as tools return it. */
 export interface PendingNotice {
   itemId: string
-  kind: "comment" | "threadRequest"
+  kind: "comment" | "threadRequest" | "threadReply" | "commentReply"
   revision: number
   at: string
   spaceId: string | null
@@ -116,7 +116,7 @@ export async function noticesFor(
   if (entries.length === 0) return []
   const spaceIds = new Set(
     entries.flatMap((entry) =>
-      entry.source.kind === "comment"
+      entry.source.kind === "comment" || entry.source.kind === "commentReply"
         ? [entry.source.spaceId]
         : entry.source.location.kind === "space"
           ? [entry.source.location.spaceId]
@@ -130,7 +130,9 @@ export async function noticesFor(
   )
   const commentSpaces = new Set(
     entries.flatMap((entry) =>
-      entry.source.kind === "comment" ? [entry.source.spaceId] : []
+      entry.source.kind === "comment" || entry.source.kind === "commentReply"
+        ? [entry.source.spaceId]
+        : []
     )
   )
   const documents = new Map(
@@ -159,6 +161,48 @@ export async function noticesFor(
   return entries.flatMap((entry): PendingNotice[] => {
     const source = entry.source
     const from = { kind: source.from.kind, name: label(nameOf(source.from), NAME_LIMIT) }
+    if (source.kind === "commentReply") {
+      const space = spaces.get(source.spaceId)
+      if (
+        !readsComments ||
+        !space ||
+        space.archived ||
+        !canAccessSpace(source.spaceId, "read", reader as TokenIdentity)
+      )
+        return []
+      const current = source.documentId
+        ? documents.get(source.spaceId)?.current.get(source.documentId)
+        : undefined
+      if (source.documentId && !current) return []
+      const docPath = current?.path ?? source.path
+      return [
+        {
+          itemId: entry.itemId,
+          kind: "commentReply",
+          revision: entry.revision,
+          at: entry.createdAt,
+          spaceId: source.spaceId,
+          spaceName: label(space.name, TITLE_LIMIT),
+          docPath,
+          ...(current?.title ? { docTitle: label(current.title, TITLE_LIMIT) } : {}),
+          annotationId: source.annotationId,
+          messageId: source.messageId,
+          from,
+          // Not quoted unasked: a reply keeps no proof a person wrote it in
+          // the app, and a connected app's words wait until they are opened.
+          personWords: false,
+          personPassage: false,
+          excerpt: source.excerpt,
+          ...(source.quote ? { quote: source.quote } : {}),
+          onTopic:
+            target.spaceId === source.spaceId && target.docPath === docPath,
+          open: {
+            tool: "worktable_annotations_read",
+            arguments: { spaceId: source.spaceId, annotationId: source.annotationId },
+          },
+        },
+      ]
+    }
     if (source.kind === "comment") {
       const space = spaces.get(source.spaceId)
       if (
@@ -214,7 +258,7 @@ export async function noticesFor(
     return [
       {
         itemId: entry.itemId,
-        kind: "threadRequest",
+        kind: source.kind,
         revision: entry.revision,
         at: entry.createdAt,
         spaceId,
@@ -223,7 +267,9 @@ export async function noticesFor(
         threadTitle: label(source.threadTitle, TITLE_LIMIT),
         messageId: source.messageId,
         from,
-        personWords: source.from.kind === "person",
+        // A reply is never quoted unasked, as with comment replies.
+        personWords:
+          source.kind === "threadRequest" && source.from.kind === "person",
         personPassage: false,
         excerpt: source.excerpt,
         onTopic: target.threadId === source.threadId,
@@ -293,7 +339,7 @@ function day(at: string): string {
  */
 function where(notice: PendingNotice, mode: "ambient" | "requested"): string {
   const title =
-    notice.kind === "comment"
+    notice.kind === "comment" || notice.kind === "commentReply"
       ? (notice.docTitle ?? label(notice.docPath ?? "a Doc", TITLE_LIMIT))
       : (notice.threadTitle ?? "a thread")
   return `${quoted(title)}${mode === "requested" && notice.spaceName ? ` in ${quoted(notice.spaceName)}` : ""}`
@@ -316,15 +362,29 @@ function line(notice: PendingNotice, mode: "ambient" | "requested"): string {
         : `on ${place}`
     return `- ${from} sent you a comment ${on}${said(notice, mode)} Comment ${notice.annotationId}.`
   }
+  if (notice.kind === "commentReply") {
+    const on = notice.onTopic ? "here" : `on ${where(notice, mode)}`
+    return `- ${from} replied to you on a comment ${on}${said(notice, mode)} Comment ${notice.annotationId}, reply ${notice.messageId}.`
+  }
   const at = notice.onTopic ? "here" : `in ${where(notice, mode)}`
+  if (notice.kind === "threadReply") {
+    return `- ${from} replied to your message ${at}${said(notice, mode)} Message ${notice.messageId}.`
+  }
   return `- ${from} asked you ${at}${said(notice, mode)} Message ${notice.messageId}.`
 }
 
 /** A shown, unopened item about what the call is working on, in brief. */
 function reminder(notice: PendingNotice): string {
-  return notice.kind === "comment"
-    ? `- A comment from ${quoted(notice.from.name)} here is still open: Comment ${notice.annotationId}.`
-    : `- A message from ${quoted(notice.from.name)} here still waits on you: Message ${notice.messageId}.`
+  switch (notice.kind) {
+    case "comment":
+      return `- A comment from ${quoted(notice.from.name)} here is still open: Comment ${notice.annotationId}.`
+    case "commentReply":
+      return `- ${quoted(notice.from.name)} replied to you on a comment here: Comment ${notice.annotationId}.`
+    case "threadReply":
+      return `- ${quoted(notice.from.name)} replied to your message here: Message ${notice.messageId}.`
+    default:
+      return `- A message from ${quoted(notice.from.name)} here still waits on you: Message ${notice.messageId}.`
+  }
 }
 
 /**

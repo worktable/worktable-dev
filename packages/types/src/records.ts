@@ -147,6 +147,9 @@ export const RecordChangeSchema = z.object({
   reason: z.string().optional(),
   /** So many fields changed that which ones could not be kept. */
   detailTooLarge: z.boolean().optional(),
+  /** The Record's revision before this change, and after it. */
+  from: z.string().optional(),
+  revision: z.string().optional(),
 });
 
 export type RecordValueChange = z.infer<typeof RecordValueChangeSchema>;

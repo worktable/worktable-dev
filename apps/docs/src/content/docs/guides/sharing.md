@@ -12,6 +12,10 @@ Worktable Link access. Anyone with the link can view it without signing in.
 2. Choose **Share** in its header or page menu.
 3. Choose **Create Link**, then **Copy**.
 
+Pasted where formatting is kept, such as mail or a document, the link shows
+the document's name. Plain text gets the address. Where short links are
+available, new links and their QR codes use the shorter address.
+
 A new link expires in 14 days, or sooner if the owner sets a shorter maximum.
 To change it, open the link's menu and choose **Edit Link**.
 

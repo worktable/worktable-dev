@@ -43,10 +43,22 @@ separate entry and never prompt for the release app's credential. macOS
 identifies each ad hoc build separately, so a rebuilt local app may ask once to
 use its own entry; choose Always Allow.
 
-Desktop development serves the shell at `http://127.0.0.1:15321` and loads
-General Sans from Fontshare. Internet access is needed to load that font;
-otherwise the system-font fallback is used. Packaged builds remain offline and
-require the local font described in [font setup](ui/fonts/README.md).
+The bundled shell is a small React app in `ui/`, built with the web app's
+components and theme from `@worktable/ui`. Development serves it with Vite at
+`http://127.0.0.1:15321`, reloading as you edit; `bun run --cwd apps/desktop
+build:shell` builds it into `dist/shell`, which the app bundles. It reads native
+status through the commands in `capabilities/trusted-shell.json` and re-reads
+when native announces a change, so it never polls. It follows the window's
+appearance, which Desktop sets from the light, dark or system choice in the
+Worktable, and which follows macOS until a Worktable has reported one.
+
+Without the local General Sans file, development loads it from Fontshare and
+needs internet access for it; otherwise the system-font fallback is used.
+Packaged builds remain offline and require the local font described in
+[font setup](ui/fonts/README.md). The shell runs under the same content
+security policy as packaged builds, which allows no inline scripts or styles;
+in development, Vite's own inline tags carry a fixed nonce that only the
+development policy allows.
 
 ## Build and verify
 

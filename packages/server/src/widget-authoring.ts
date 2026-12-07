@@ -5,6 +5,7 @@ import {
   SHARE_FONT_CSS,
 } from "./widget-share-runtime.ts"
 import { WIDGET_COMMENT_RUNTIME } from "./widget-comment-runtime.ts"
+import { HTML_IMAGE_PICKER } from "./html-image-runtime.ts"
 import type { WidgetFile } from "@worktable/types"
 import { parseDocument, Parser } from "htmlparser2"
 import { filesEnabled } from "./files-enabled.ts"
@@ -160,9 +161,9 @@ ${theme}Available APIs:
 - worktable.ui.getViewport()
 - worktable.diagnostics.report({ level, code, message, hint, detail })
 
-Every worktable.records call requires explicit per-collection permissions. Cross-collection expansion, backlinks, and relation-path filters also require read permission on target collections. Worktable warns when literal calls reveal missing permissions; dynamic collection ids require explicit coverage.
+Every worktable.records call requires explicit per-collection permissions. Cross-collection expansion, backlinks, and relation-path filters also require read permission on target collections. Worktable warns when literal calls reveal missing permissions; dynamic collection ids require explicit coverage. Reading works as soon as the page is saved. Creating, updating and deleting Records in a collection wait until a person allows it on the page; until then those calls reject with NEEDS_APPROVAL, so tell the person, and handle it the way you handle a missing permission. A person's answer holds through your later edits. Name each collection the page edits: a page can't edit every collection.
 
-Outbound fetch requires network permission. Without permission, the sandbox blocks it. Runtime APIs are brokered through the parent and do not need network permission.
+A page can exchange data with a website only once a person allows that site. Worktable finds the sites itself, from the addresses the page's scripts name when it is saved and from requests it tries while open, and asks the person; you don't set network. A request to a site nobody allowed is blocked. Runtime APIs are brokered through the parent and need no site.
 
 openDocument accepts a Space-root document path such as plans/brief and must be called from a button or link click. Worktable follows moved-path aliases and opens the canonical document. Docs with registered viewers use their specialized view; other supported formats open a read-only download fallback. Missing or conflicting documents reject without leaving the current HTML Doc.
 
@@ -188,7 +189,7 @@ Generated HTML is often one long line. worktable_search with exact finds text in
 
 With a shell, a large page can move outside the call. worktable_html_read gives a downloadUrl for the source it read. worktable_html_write with upload gives a one-time link that takes a page with curl -T and saves it as the call would have; to replace a page that way, pass htmlId and expectedRevision. A link the page was refused through is used up: ask for a new one.
 
-Name, description and permissions change without html. Every agent change to the page's html or permissions turns network access off until a person allows it again; a new name or description doesn't.`
+Name, description and permissions change without html. What a person allowed holds through your edits; asking for more is a new request for that part only.`
 
 /** Space images in HTML Docs (html-space-images.ts). */
 export const HTML_GUIDE_SPACE_IMAGES = `## Images from the Space
@@ -269,6 +270,19 @@ export function hasDynamicRecordCollection(html: string): boolean {
     (match) => !(match[2] === "`" && match[3]?.includes("${"))
   ).length
   return calls > literals
+}
+
+/** The page's permissions with the edits it asked for, which aren't missing. */
+function withPendingEdits(
+  permissions: WidgetFile["permissions"] | undefined,
+  pending: WidgetFile["requests"] | undefined
+): WidgetFile["permissions"] | undefined {
+  if (!permissions || !pending?.records) return permissions
+  const records = { ...permissions.records }
+  for (const [collectionId, actions] of Object.entries(pending.records)) {
+    records[collectionId] = { ...(records[collectionId] ?? {}), ...Object.fromEntries(actions.map((action) => [action, true])) }
+  }
+  return { ...permissions, records }
 }
 
 function addRecordPermissionWarnings(
@@ -362,7 +376,9 @@ function addThemeHints(html: string, issues: WidgetValidationIssue[]) {
 
 export function validateWidgetHtml(
   html: string,
-  permissions?: WidgetFile["permissions"]
+  permissions?: WidgetFile["permissions"],
+  /** Edits the page asked for that wait on a person; not missing. */
+  pending?: WidgetFile["requests"]
 ): WidgetValidationIssue[] {
   const issues: WidgetValidationIssue[] = []
   if (!/<meta\b[^>]*name\s*=\s*["']viewport["']/i.test(html)) {
@@ -408,9 +424,8 @@ export function validateWidgetHtml(
   }
   if (RAW_FETCH_RE.test(html)) {
     const isDirectApi = DIRECT_WORKTABLE_API_FETCH_RE.test(html)
-    const rawFetchMessage = permissions?.network
-      ? "This widget makes external fetch calls; the network permission is granted so they are allowed. Handle failures gracefully."
-      : "Raw fetch calls to external origins are blocked by the sandbox unless the network permission is granted. Prefer Worktable runtime APIs, or request network access."
+    const rawFetchMessage =
+      "A fetch reaches a site only once a person allows it; Worktable asks them for each site the page uses. Handle a refused fetch gracefully."
     issues.push({
       severity: "warning",
       code: isDirectApi ? "direct_worktable_api_fetch" : "raw_fetch",
@@ -428,7 +443,7 @@ export function validateWidgetHtml(
     })
   }
   addThemeHints(html, issues)
-  addRecordPermissionWarnings(html, permissions, issues)
+  addRecordPermissionWarnings(html, withPendingEdits(permissions, pending), issues)
   return issues
 }
 
@@ -561,6 +576,16 @@ const originalFetch=typeof window.fetch==='function'?window.fetch.bind(window):a
 // the gesture-gated SDK from authored code posting the broker message directly.
 const postToParent=window.parent.postMessage.bind(window.parent);
 const navigationToken=Array.from(crypto.getRandomValues(new Uint32Array(4)),function(value){return value.toString(16).padStart(8,'0')}).join('-');
+// The app names this frame with a key at the front of its address fragment.
+// Only the document it loaded knows it: a document something else navigated
+// the frame to can't. Take it off before the page's own code reads the address.
+let frameKey='';
+(function(){
+  const found=/^#wtk-([0-9a-f]{32})(?:~(.*))?$/.exec(location.hash);
+  if(!found)return;
+  frameKey=found[1];
+  try{history.replaceState(history.state,'',found[2]?'#'+found[2]:location.pathname+location.search)}catch{}
+})();
 const userActivation=navigator.userActivation;
 const userActivationGetter=userActivation&&Object.getOwnPropertyDescriptor(Object.getPrototypeOf(userActivation),'isActive')?.get;
 const eventIsTrustedGetter=Object.getOwnPropertyDescriptor(Event.prototype,'isTrusted')?.get;
@@ -613,7 +638,7 @@ window.addEventListener('message',function(event){
   if(!d||(d.type!=='worktable.api.response'&&d.type!=='worktable.navigation.response')||typeof d.id!=='string') return;
   const cb=__wtPending[d.id]; if(!cb) return; delete __wtPending[d.id]; cb(d);
 });
-postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken},'*');
+postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,frameKey:frameKey},'*');
 // Reveal parsed markup without waiting for images or other non-blocking assets.
 function announceDocumentReady(){
   postToParent({type:'worktable.document.ready',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken},'*');
@@ -645,8 +670,9 @@ async function req(path,opts,context){
     err.status=status;
     err.missingPermission=body.missingPermission;
     err.suggestedPermissions=body.suggestedPermissions;
+    if(body.record)err.record=body.record;
     const code=body.missingPermission?'missing_widget_permission':err.code;
-    emitDiagnostic(status>=500?'error':'warning',code,err.message,permissionHint(body),{path,status,missingPermission:body.missingPermission||null,suggestedPermissions:body.suggestedPermissions||null,context:context||null});
+    emitDiagnostic(status>=500?'error':body.code==='NEEDS_APPROVAL'?'info':'warning',code,err.message,permissionHint(body),{path,status,missingPermission:body.missingPermission||null,suggestedPermissions:body.suggestedPermissions||null,context:context||null});
     throw err;
   }
   return body;
@@ -658,6 +684,17 @@ window.fetch=function(input,init){
   if(isWorktableApiUrl(input)) emitDiagnostic('warning','direct_worktable_api_fetch','This widget called Worktable REST directly.','Prefer worktable.records, worktable.state, or a brokered runtime API so permissions and errors stay smooth.',{input:String(typeof input==='string'?input:(input&&input.url)||'')});
   return originalFetch(input,init);
 };
+// A request the frame's policy refused names its site to the app, which
+// asks a person. Only the site's name leaves; an address can carry a key.
+const reportedSites={};
+document.addEventListener('securitypolicyviolation',function(event){
+  if(event.isTrusted!==true||event.effectiveDirective!=='connect-src')return;
+  let site='';
+  try{site=new URL(event.blockedURI).host.toLowerCase()}catch{return}
+  if(!site||reportedSites[site])return;
+  reportedSites[site]=true;
+  postToParent({type:'worktable.network.blocked',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,site:site},'*');
+},true);
 window.addEventListener('submit',function(event){
   if(event.defaultPrevented) return;
   event.preventDefault();
@@ -669,11 +706,20 @@ function normalizeStateSetArgs(key,value){
   if(key&&typeof key==='object') return {mode:'patch',patch:key};
   return {mode:'replace',state:{}};
 }
+// The revision of each Record as the page last read it, sent back with an
+// update so the page never writes over a change it hasn't seen.
+const seenRevisions=new Map();
+function noteSeen(collection,list){for(const record of list||[]){if(record&&typeof record.id==='string'&&typeof record.revision==='string')seenRevisions.set(collection+' '+record.id,record.revision)}}
+function readRecords(collection,query){return req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}).then(r=>{noteSeen(collection,r.records);return r})}
 const records={
-  query:(collection,query)=>req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}).then(r=>r.records),
-  queryDetailed:(collection,query)=>req(cfg.apiBase+'/records/'+collection+'/query',{method:'POST',body:JSON.stringify(query||{})},{api:'records',collection,action:'read'}),
+  query:(collection,query)=>readRecords(collection,query).then(r=>r.records),
+  queryDetailed:(collection,query)=>readRecords(collection,query),
   create:(collection,data,opts)=>req(cfg.apiBase+'/records/'+collection,{method:'POST',body:JSON.stringify({data,id:opts&&opts.id,metadata:opts&&opts.metadata})},{api:'records',collection,action:'create'}).then(r=>r.record),
-  update:(collection,id,patch)=>req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'PATCH',body:JSON.stringify({data:patch})},{api:'records',collection,action:'update',recordId:id}).then(r=>r.record),
+  update:(collection,id,patch)=>{
+    const ifRevision=seenRevisions.get(collection+' '+id);
+    return req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'PATCH',body:JSON.stringify(ifRevision?{data:patch,ifRevision}:{data:patch})},{api:'records',collection,action:'update',recordId:id})
+      .then(r=>{noteSeen(collection,[r.record]);return r.record},err=>{if(err&&err.code==='RECORD_CHANGED'&&err.record)noteSeen(collection,[err.record]);throw err});
+  },
   delete:(collection,id)=>req(cfg.apiBase+'/records/'+collection+'/'+id,{method:'DELETE'},{api:'records',collection,action:'delete',recordId:id}),
   subscribe:(collection,query,callback)=>subscribeWith(collection,query,callback,(c,q)=>records.query(c,q)),
   subscribeDetailed:(collection,query,callback)=>subscribeWith(collection,query,callback,(c,q)=>records.queryDetailed(c,q)),
@@ -792,50 +838,11 @@ window.addEventListener('keydown',function(event){
   event.preventDefault();
   window.print();
 });
-// A picture on the page opens in Worktable's image viewer, as a Doc's do,
-// when a click on it has nothing else to do. The page shows images only as
-// data URLs, which the app can show too.
-(function(){
-  const ACTIVE='a,button,label,summary,select,input,textarea,[role="button"],[role="link"],[onclick],[contenteditable]';
-  const CLICKABLE=/^(pointer|zoom-in)$/;
-  let commenting=false,marked=null,markedCursor='';
-  function unmark(){if(marked){marked.style.cursor=markedCursor;marked=null}}
-  window.addEventListener('message',function(event){
-    if(event.source!==window.parent)return;
-    const d=event.data;
-    if(d&&d.type==='worktable.comment.set'){commenting=d.mode===true;if(commenting)unmark()}
-  });
-  function opens(el){
-    if(!(el instanceof HTMLImageElement)||el.closest(ACTIVE))return false;
-    const src=el.currentSrc||el.src;
-    if(src.slice(0,11).toLowerCase()!=='data:image/'||!el.complete||!el.naturalWidth)return false;
-    // Shown smaller than 40px, an image is a mark, such as a badge.
-    const box=el.getBoundingClientRect();
-    if(box.width<40||box.height<40)return false;
-    // A page that shows its image as clickable keeps the click.
-    return el===marked||!CLICKABLE.test(getComputedStyle(el).cursor);
-  }
-  window.addEventListener('pointerover',function(event){
-    if(commenting||event.pointerType!=='mouse'||event.target===marked)return;
-    unmark();
-    if(!opens(event.target))return;
-    marked=event.target;markedCursor=marked.style.cursor;marked.style.cursor='zoom-in';
-  },true);
-  window.addEventListener('pointerout',function(event){if(event.target===marked)unmark()},true);
-  window.addEventListener('click',function(event){
-    // isTrusted is the event's own, and page code can't change it.
-    if(event.isTrusted!==true||commenting||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-    const image=event.target;
-    if(!opens(image))return;
-    event.preventDefault();
-    let shown=Array.prototype.filter.call(document.images,opens).slice(0,200);
-    if(shown.indexOf(image)<0)shown=[image];
-    postToParent({type:'worktable.image.open',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,index:shown.indexOf(image),images:shown.map(function(each){
-      const path=each.getAttribute('data-worktable-src')||'';
-      return {src:each.currentSrc||each.src,alt:each.alt||path.slice(path.lastIndexOf('/')+1),width:each.naturalWidth,height:each.naturalHeight};
-    })},'*');
-  });
-})();
+// A picture on the page opens in the app's image viewer.
+${HTML_IMAGE_PICKER}
+watchImages(function(images,index){
+  postToParent({type:'worktable.image.open',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,index:index,images:images},'*');
+});
 // Interaction ping: user gestures inside the sandboxed frame never bubble to
 // the parent window, so inferred review ("reading = review" needs dwell AND an
 // interaction) would otherwise never fire for HTML docs. Post a throttled,

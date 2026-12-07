@@ -35,6 +35,8 @@ import {
   grokBotDeliveries,
 } from "./thread-delivery-store.ts"
 import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
+import { WAKE_RETRIES } from "./agent-wake.ts"
+import { listPending } from "./pending.ts"
 import { appendThreadMessage, assignThreadMessage } from "./thread-store.ts"
 import {
   drainWorkspaceChanges,
@@ -206,7 +208,7 @@ describe("Grok Bot", () => {
   )
 
   it.each(["runtime", "claim"])(
-    "fences pre-configuration work after its lease expires (%s)",
+    "marks pre-configuration work unconfirmed after its lease expires, and still checks the connection (%s)",
     async (path) => {
       const assigned = await assign("Work claimed before routine setup")
       const claim = (await claimNextThreadDelivery(grok, 0, 2))!
@@ -218,8 +220,12 @@ describe("Grok Bot", () => {
       const now = Date.parse(claim.leaseExpiresAt) + 1
       const clock = jest.spyOn(Date, "now").mockReturnValue(now)
       try {
+        const probe = (await readGrokBots())[0]!.probe!
         if (path === "runtime") await expireGrokBotDeliveries(participantId)
-        else expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
+        else
+          expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(
+            probe.messageId
+          )
         expect(
           (await grokBotDeliveries(participantId)).find(
             (d) => d.messageId === assigned.messageId
@@ -228,9 +234,8 @@ describe("Grok Bot", () => {
           state: "failed",
           error: { code: "REMOTE_EXECUTION_UNCONFIRMED" },
         })
-        expect(
-          await nextThreadDeliveryEligibleAt(participantId)
-        ).toBeUndefined()
+        if (path === "runtime")
+          expect(await nextThreadDeliveryEligibleAt(participantId)).toBe(now)
         expect(
           (await grokBotInventory([])).grokBots[0]?.uncertain?.messageId
         ).toBe(assigned.messageId)
@@ -650,9 +655,14 @@ describe("Grok Bot", () => {
     ).toBe(0o600)
   })
 
-  it("survives restart, fences uncertain runs and requires an explicit retry", async () => {
-    await verified()
+  it("survives restart, keeps an uncertain run for an explicit retry and takes other work", async () => {
+    const connection = await verified()
     const task = await assign("Potential external work")
+    // Grok answers the last wake it would get; the claim spends that wake,
+    // so a restart can't mistake it for one Grok never answered.
+    await updateGrokBot(connection, {
+      wake: { id: "wake_last", attempts: WAKE_RETRIES.length, nextAt: 0 },
+    })
     const claim = (await claimNextThreadDelivery(grok, 0, 2))!
     await acceptDelivery(grok, claim.messageId, claim.leaseId)
     await expire(task.messageId)
@@ -668,6 +678,42 @@ describe("Grok Bot", () => {
     expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
     expect((await grokBotInventory([])).grokBots[0]).toMatchObject({
       status: "needs-attention",
+      uncertain: { messageId: task.messageId },
+    })
+    // The person who asked is told no reply came, not that it never arrived.
+    expect((await listPending(owner)).items).toContainEqual(
+      expect.objectContaining({ kind: "deliveryFailed", unconfirmed: true })
+    )
+    // A later request in the same thread wakes the Bot and is claimed; the
+    // uncertain one is never handed out again on its own.
+    const later = await postThreadMessage(owner, {
+      location: claim.location,
+      threadId: claim.threadId,
+      to: participantId,
+      body: "The next hourly search",
+      idempotencyKey: "next-search",
+      expectsReply: true,
+    })
+    const woken = Promise.withResolvers<void>()
+    stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
+    await woken.promise
+    await stop()
+    stop = undefined
+    const next = (await claimNextThreadDelivery(grok, 0, 2))!
+    expect(next.messageId).toBe(later.messageId)
+    await acceptDelivery(grok, next.messageId, next.leaseId)
+    await postThreadMessage(grok, {
+      location: next.location,
+      threadId: next.threadId,
+      authorIdentityId: next.identityId,
+      responseTo: next.messageId,
+      responseIdentityId: null,
+      body: "Next search done",
+      idempotencyKey: "next-search-reply",
+      deliveryLeaseId: next.leaseId,
+    })
+    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
+    expect((await grokBotInventory([])).grokBots[0]).toMatchObject({
       uncertain: { messageId: task.messageId },
     })
     const reply = {

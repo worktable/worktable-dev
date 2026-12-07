@@ -204,12 +204,55 @@ function publicizeHtmlDoc(widget: unknown): unknown {
   return htmlDoc
 }
 
+/** What thread messages, comments and replies carry on the preview surface only. */
+const PREVIEW_MESSAGE_FIELDS = new Set(["reactions", "answers", "by"])
+
+/**
+ * A thread or comment result without what only the preview surface returns
+ * on its messages: reactions, and whom a reply answers. Each message keeps
+ * the rest of what it had.
+ */
+function withoutReactions(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const stripped = withoutReactions(item)
+      if (stripped !== item) changed = true
+      return stripped
+    })
+    return changed ? next : value
+  }
+  if (!value || typeof value !== "object") return value
+  const record = value as Record<string, unknown>
+  // A message, comment or reply: the only things that carry reactions.
+  const isMessage =
+    typeof record.id === "string" && typeof record.body === "string"
+  let next: Record<string, unknown> | null = null
+  for (const [key, item] of Object.entries(record)) {
+    if (key === "metadata") continue
+    const stripped =
+      isMessage && PREVIEW_MESSAGE_FIELDS.has(key)
+        ? undefined
+        : withoutReactions(item)
+    if (stripped === item) continue
+    next ??= { ...record }
+    if (stripped === undefined) delete next[key]
+    else next[key] = stripped
+  }
+  return next ?? value
+}
+
+const CARRIES_REACTIONS = /^(threads|annotations|thread_delivery)\./
+
 function publicizeResult(
   operationId: keyof typeof OPERATION_DEFINITIONS,
   result: unknown,
   scopes: string[],
   surface: McpSurface
 ): unknown {
+  if (surface !== "preview" && CARRIES_REACTIONS.test(operationId)) {
+    result = withoutReactions(result)
+  }
   if (operationId.startsWith("annotations.")) {
     return publicizeAnnotationResult(
       result,
@@ -303,6 +346,7 @@ export function registerTools(
     identity?: Pick<TokenIdentity, "agent" | "credentialClass" | "principal">
     surface?: McpSurface
     fileLinkBase?: string | null
+    pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -380,6 +424,7 @@ export function registerTools(
           surface,
           legacyFileRead: call.legacyFileRead ?? false,
           fileLinkOrigin,
+          pendingWaitHold: options?.pendingWaitHold,
           onThreadProgress: async ({ activity }) => {
             const progressToken = extra._meta?.progressToken
             if (progressToken === undefined) return
@@ -426,7 +471,8 @@ export function registerTools(
                 reader,
                 last.operation.id,
                 last.operation.args,
-                last.result
+                last.result,
+                { surface }
               ),
               await skillChangeNotice(skillReaderFor(reader), last.operation.id, last.operation.args),
             ]

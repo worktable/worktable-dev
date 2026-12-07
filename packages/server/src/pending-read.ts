@@ -8,12 +8,17 @@
 
 import { resolveParticipant } from "./participant-store.ts"
 import {
+  acquirePendingHolds,
+  clearPendingReleased,
+  isPendingHeldByOther,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
   pendingFor,
   pendingMarks,
   pendingRevision,
+  releasePendingHoldsForItems,
+  settlePendingReplies,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
@@ -36,6 +41,18 @@ export interface PendingReadInput {
   undelivered?: boolean
   /** "count" marks nothing; "notices" returns the items and marks them delivered. */
   mode?: "count" | "notices"
+  /** Wait identity holding items returned by this read. */
+  holdId?: string
+  /** Acquiring task nonce, so tasks/cancel only releases its own holds. */
+  holdNonce?: string
+  /** Internal override for hold duration; defaults to the delivery execution deadline. */
+  holdDurationMs?: number
+  /** Include items whose prior hold was released/expired even when `undelivered` is true. */
+  includeReleased?: boolean
+  /** Abort signal: avoid acquiring holds or marking delivered once aborted. */
+  signal?: AbortSignal
+  /** Internal hook reporting item IDs newly claimed by this call (for abort rollback). */
+  onNewlyAcquired?: (itemIds: string[]) => void
 }
 
 export interface PendingReadResult {
@@ -43,6 +60,7 @@ export interface PendingReadResult {
   count: number
   items?: PendingNotice[]
   more?: number
+  holdId?: string
 }
 
 type Reader = Pick<TokenIdentity, "agent" | "principal" | "scopes"> &
@@ -102,11 +120,20 @@ export async function readPending(
   const unknownSince = input.since !== undefined && input.since > revision
   const since = unknownSince ? 0 : (input.since ?? 0)
   const undelivered = input.undelivered === true || unknownSince
-  const entries = (await pendingFor(participant.id)).filter(
-    (entry) =>
-      entry.revision > since &&
-      (!undelivered || !pendingMarks(entry.itemId)?.deliveredAt)
-  )
+  const skipOtherHolds = Boolean(input.holdId)
+  const entries = (await pendingFor(participant.id)).filter((entry) => {
+    if (entry.revision <= since) return false
+    if (undelivered) {
+      const marks = pendingMarks(entry.itemId)
+      if (marks?.deliveredAt && !(input.includeReleased && marks.releasedAt)) {
+        return false
+      }
+    }
+    if (skipOtherHolds && isPendingHeldByOther(entry.itemId, input.holdId)) {
+      return false
+    }
+    return true
+  })
   const scope = input.scope ?? {}
   const notices = (await noticesFor(entries, reader, scope)).filter((notice) =>
     inScope(notice, scope)
@@ -115,18 +142,61 @@ export async function readPending(
     noteCheckIn(participant.id)
     return { revision, count: notices.length }
   }
+  if (input.signal?.aborted) {
+    return { revision, count: 0, items: [] }
+  }
   // Oldest first, so passing the returned revision as since reads the rest.
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
-  const items = ordered.slice(0, PENDING_READ_LIMIT)
+  let items: PendingNotice[]
+  let more: number
+  if (skipOtherHolds && input.holdId) {
+    const claimed = acquirePendingHolds(
+      ordered.map((item) => item.itemId),
+      input.holdId,
+      {
+        limit: PENDING_READ_LIMIT,
+        ...(input.holdDurationMs !== undefined
+          ? { durationMs: input.holdDurationMs }
+          : {}),
+        ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
+      }
+    )
+    if (input.signal?.aborted) {
+      releasePendingHoldsForItems(claimed.newlyAcquired, input.holdId)
+      return { revision, count: 0, items: [] }
+    }
+    input.onNewlyAcquired?.(claimed.newlyAcquired)
+    items = ordered
+      .flatMap((item) => {
+        const liveRevision = claimed.claimedRevisions.get(item.itemId)
+        return liveRevision === undefined
+          ? []
+          : [
+              liveRevision === item.revision
+                ? item
+                : { ...item, revision: liveRevision },
+            ]
+      })
+      .sort((a, b) => a.revision - b.revision)
+    more = claimed.remainingEligible
+  } else {
+    items = ordered.slice(0, PENDING_READ_LIMIT)
+    more = ordered.length - items.length
+  }
+  if (items.length === 0) {
+    noteCheckIn(participant.id)
+    return { revision, count: 0, items: [] }
+  }
   // Told in full here, so a call on their Doc reminds in a line.
   const itemIds = items.map((item) => item.itemId)
   markPendingOnTopic(itemIds)
   announceSeen(markPendingDelivered(itemIds))
+  clearPendingReleased(itemIds)
   noteCheckIn(participant.id)
-  const more = ordered.length - items.length
+  const lastRevision = items.at(-1)!.revision
   return {
-    revision: more > 0 ? items.at(-1)!.revision : revision,
-    count: notices.length,
+    revision: more > 0 ? lastRevision : Math.max(revision, lastRevision),
+    count: items.length + more,
     items,
     ...(more > 0 ? { more } : {}),
   }
@@ -140,11 +210,15 @@ export async function markOpened(
   reader: Reader,
   opened:
     | { kind: "comment"; annotationId: string }
-    | { kind: "thread"; threadId: string; messageIds: readonly string[] }
+    | { kind: "thread"; threadId: string; messageIds: readonly string[] },
+  /** Whether what was opened showed its messages, so replies there are seen. */
+  { shownMessages = true }: { shownMessages?: boolean } = {}
 ): Promise<void> {
   try {
     const { participant } = await resolveParticipant(reader)
     const mine = await pendingFor(participant.id)
+    // A reply only asked to be seen: reading it ends it. A request waits on.
+    if (shownMessages) settlePendingReplies(repliesOpened(mine, opened))
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {
@@ -162,5 +236,44 @@ export async function markOpened(
     announceSeen(markPendingRead(itemIds))
   } catch {
     // Marks are telemetry for people; the read itself already succeeded.
+  }
+}
+
+/** The replies among these items that an opened comment or page shows. */
+export function repliesOpened(
+  entries: readonly PendingEntry[],
+  opened:
+    | { kind: "comment"; annotationId: string }
+    | { kind: "thread"; threadId: string; messageIds: readonly string[] }
+): string[] {
+  return entries.flatMap((entry) => {
+    const source = entry.source
+    if (opened.kind === "comment") {
+      return source.kind === "commentReply" &&
+        source.annotationId === opened.annotationId
+        ? [entry.itemId]
+        : []
+    }
+    return source.kind === "threadReply" &&
+      source.threadId === opened.threadId &&
+      opened.messageIds.includes(source.messageId)
+      ? [entry.itemId]
+      : []
+  })
+}
+
+/**
+ * A person read a thread page or a comment in the app: the replies it showed
+ * them are seen. Never throws.
+ */
+export async function settleRepliesSeen(
+  reader: Reader,
+  opened: Parameters<typeof repliesOpened>[1]
+): Promise<void> {
+  try {
+    const { participant } = await resolveParticipant(reader)
+    settlePendingReplies(repliesOpened(await pendingFor(participant.id), opened))
+  } catch {
+    // Seeing a reply must never fail the read that showed it.
   }
 }

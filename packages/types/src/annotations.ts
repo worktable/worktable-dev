@@ -5,6 +5,7 @@ import {
   HTML_ELEMENT_QUOTE_LENGTH,
   type HtmlElement,
 } from "./html-element";
+import type { Reaction } from "./reactions";
 
 export const AnnotationCategorySchema = z.enum(["comment", "instruction"]);
 
@@ -114,11 +115,45 @@ export const AnnotationTargetSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+/**
+ * A reaction on a comment or reply: the same shape as ReactionSchema, stated
+ * here so the app's comment code doesn't load the threads' reaction module
+ * (each would otherwise share a chunk of its own).
+ */
+const CommentReactionSchema = z
+  .object({
+    emoji: z.string().min(1).max(32),
+    by: z.string().min(1),
+    kind: z.enum(["human", "agent"]),
+    name: z.string(),
+    at: z.string(),
+  })
+  .strict() satisfies z.ZodType<Reaction>;
+
 export const AnnotationMessageSchema = z.object({
   id: z.string(),
   author: AnnotationAuthorSchema,
   body: z.string(),
   createdAt: z.string(),
+  idempotencyKey: z.string().optional(),
+  reactions: z.array(CommentReactionSchema).optional(),
+  /** The replier, as a Threads participant, for replies written since it was kept. */
+  by: z.string().min(1).optional(),
+  /**
+   * The earlier message on the comment this reply answers (the comment's own
+   * id for the comment), and its author, who is told of the reply. Absent
+   * when the reply asks that author already, or answers nobody else.
+   */
+  answers: z
+    .object({
+      messageId: z.string().min(1),
+      to: z.object({
+        id: z.string().min(1),
+        kind: z.enum(["human", "agent"]),
+        name: z.string(),
+      }),
+    })
+    .optional(),
 });
 
 export const AnnotationRequestStatusSchema = z.enum(["open", "replied", "withdrawn"]);
@@ -197,6 +232,8 @@ export const AnnotationSchema = z.object({
   requests: z.array(AnnotationRequestSchema).optional(),
   /** Who wrote the text it is about, when it was sent to someone. */
   passageAuthor: AnnotationPassageAuthorSchema.optional(),
+  /** Emoji on the comment itself; a reply's are on the reply. */
+  reactions: z.array(CommentReactionSchema).optional(),
 });
 
 /**

@@ -1,3 +1,4 @@
+import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import {
   embeddedFilesUnchanged,
   inlineSharedImages,
@@ -10,8 +11,12 @@ import { visitorCommentNamespace } from "../visitor-comment-access.ts"
 import { commentPause } from "../visitor-comment-store.ts"
 import { linkBridge } from "../link-bridge.ts"
 import { LinkToolChanged, readLinkTool } from "../link-tool.ts"
+import { previewBrowserFailed } from "../document-preview-browser.ts"
+import { captureShareCard, shareCardRevision } from "../share-card-preview.ts"
 import {
   SHARE_UNLOCK_HEADER,
+  SHARE_CODE_HEADER,
+  ShareCode,
   SHARE_VIEW_HEADERS,
   ShareUnlockRequest,
 } from "@worktable/hosted-contract"
@@ -28,6 +33,7 @@ import { SOURCE_URL } from "../release-info.ts"
 import { Hono, type Context } from "hono"
 import {
   PUBLIC_SHARE_STATUS,
+  SHARE_PREVIEW_CARD_HEADER,
   PublicShareProjection,
 } from "@worktable/hosted-contract"
 import {
@@ -54,6 +60,7 @@ import {
 import {
   noteShareLinkUsed,
   shareUnlockSecret,
+  readShareTokenForShortCode,
   onShareLinksChanged,
   ShareLinksStoreError,
 } from "../share-links-store.ts"
@@ -531,6 +538,7 @@ export function createPublicSharesRouter(
     const frameTicket = view.link.kind === "html"
     if (!content && (frameTicket || view.link.level === "comment")) {
       const projection = JSON.parse(page.body)
+      const headers = projectionHeaders()
       if (view.link.level === "comment") {
         const context = await visitorCommentNamespace()
         if (context.epoch !== view.link.workspaceEpoch)
@@ -557,12 +565,33 @@ export function createPublicSharesRouter(
         if (!ticket) return unavailable(c.req.raw)
         projection.contentTicket = ticket.ticket
         projection.live = { rev: page.revision, poll: 30 }
+        if (
+          !view.link.hasPassword &&
+          view.link.previewImage &&
+          !previewBrowserFailed()
+        ) {
+          const preview = mintShareTicket(
+            view.ticketSecret,
+            view.link,
+            "preview",
+            view.expiresAt
+          )
+          if (preview) {
+            headers.set(
+              SHARE_PREVIEW_CARD_HEADER,
+              JSON.stringify({
+                ticket: preview.ticket,
+                rev: shareCardRevision(view, page.revision),
+              })
+            )
+          }
+        }
       }
       // Tickets are minted per response; cached projections contain no ticket
       // that could expire while the document's content revision stays current.
       response = new Response(
         c.req.method === "HEAD" ? null : JSON.stringify(projection),
-        { headers: projectionHeaders() }
+        { headers }
       )
     } else if (content) {
       const headers = contentHeaders(shareOrigin, true)
@@ -690,6 +719,33 @@ export function createPublicSharesRouter(
       : unavailable(c.req.raw, true, shareOrigin)
   }
 
+  router.post("/short", async (c) => {
+    const config = getDocumentSharingConfig()
+    const code = ShareCode.safeParse(c.req.header(SHARE_CODE_HEADER))
+    if (!config?.shareName || !getShareOrigin() || !code.success)
+      return unavailable(c.req.raw)
+    try {
+      const token = readShareTokenForShortCode(code.data)
+      if (!token) return unavailable(c.req.raw)
+      const view = await resolveShareLinkView(token, {
+        allowLocked: true,
+        revision: false,
+      })
+      if (
+        !view ||
+        typeof view === "string" ||
+        !shareLinkStillOpens(view.link, view.policyRevision)
+      )
+        return unavailable(c.req.raw)
+      const url = `${config.shareOrigin}/s/${encodeURIComponent(config.workspaceId)}/${token}`
+      return c.json({ url }, 200, { "Cache-Control": "no-store" })
+    } catch (error) {
+      if (error instanceof ShareLinksStoreError)
+        return busy(c.req.raw, false, config.shareOrigin)
+      throw error
+    }
+  })
+
   router.post("/unlock", async (c) => {
     if (!getShareOrigin()) return unavailable(c.req.raw)
     const input = ShareUnlockRequest.safeParse(
@@ -734,8 +790,57 @@ export function createPublicSharesRouter(
       : unavailable(c.req.raw)
   })
 
+  async function renderShareCard(c: Context): Promise<Response> {
+    if (!getShareOrigin()) return unavailable(c.req.raw)
+    const capability = c.req.header(SHARE_CAPABILITY_HEADER) ?? ""
+    let view: Awaited<ReturnType<typeof resolveShareLinkView>>
+    try {
+      view = await resolveShareLinkView(capability, {
+        preview: true,
+        revision: false,
+      })
+    } catch (error) {
+      if (error instanceof ShareLinksStoreError) return unavailable(c.req.raw)
+      throw error
+    }
+    if (!view || typeof view === "string") return unavailable(c.req.raw)
+    if (c.req.method === "HEAD") {
+      if (previewBrowserFailed()) {
+        return new Response(null, {
+          status: PUBLIC_SHARE_STATUS.BUSY,
+          headers: { ...COMMON_HEADERS, "Retry-After": "5" },
+        })
+      }
+      return new Response(null, {
+        status: 200,
+        headers: {
+          ...COMMON_HEADERS,
+          "Content-Type": "image/png",
+          "Cross-Origin-Resource-Policy": "cross-origin",
+        },
+      })
+    }
+    const card = await captureShareCard(view)
+    if (card === null) return unavailable(c.req.raw)
+    if (card === "unavailable") {
+      return new Response(null, {
+        status: PUBLIC_SHARE_STATUS.BUSY,
+        headers: { ...COMMON_HEADERS, "Retry-After": "5" },
+      })
+    }
+    return new Response(Buffer.from(card), {
+      status: 200,
+      headers: {
+        ...COMMON_HEADERS,
+        "Content-Type": "image/png",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+      },
+    })
+  }
+
   router.on(["GET", "HEAD"], "/", renderOuterShare)
   router.on(["GET", "HEAD"], "/content", renderHtmlContent)
+  router.on(["GET", "HEAD"], "/card", renderShareCard)
   router.all("*", (c) =>
     unavailable(
       c.req.raw,

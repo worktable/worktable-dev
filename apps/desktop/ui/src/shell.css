@@ -1,0 +1,61 @@
+/* The web app's tokens, control finishes, backdrop and Tailwind setup. */
+@import "@worktable/ui/globals.css";
+
+/* globals.css scans every app for utilities; the shell needs only its own
+   sources and the shared components. */
+@source not "../../../web";
+@source not "../../../docs";
+@source not "../../../cli";
+@source not "../../../skill-installer";
+@source not "../../../../node_modules/@blocknote";
+
+/* Fraunces and JetBrains Mono ship with Desktop; see fonts/README.md. */
+@font-face {
+  font-family: Fraunces;
+  src: url("../fonts/fraunces-variable-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/jetbrains-mono-variable-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+@keyframes progress-travel {
+  from {
+    transform: translateX(-15%);
+  }
+  to {
+    transform: translateX(155%);
+  }
+}
+
+/* The indeterminate cobalt line of a full transition screen and of an
+   update whose size is unknown. */
+.progress-travel {
+  width: 42%;
+  animation: progress-travel 1.6s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

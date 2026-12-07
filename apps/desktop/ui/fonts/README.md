@@ -1,6 +1,6 @@
 # Desktop shell fonts
 
-Development loads General Sans directly from the [Fontshare API](https://www.fontshare.com/fonts/general-sans). The font file is not included in public source. Initial loading requires internet access; the existing system-font fallback is used when it is unavailable. The development server replaces only `general-sans.css`; the other fonts remain local.
+Without the local file, development loads General Sans directly from the [Fontshare API](https://www.fontshare.com/fonts/general-sans). The font file is not included in public source. Initial loading then requires internet access; the existing system-font fallback is used when it is unavailable. The development server replaces only `general-sans.css`; the other fonts remain local.
 
 Packaged Desktop builds use local fonts for offline startup. Before building from public source, run the provisioning command below. It obtains the unmodified General Sans variable WOFF2 from Fontshare under its [ITF Free Font License](https://www.fontshare.com/licenses/itf-ffl) and writes `general-sans-variable.woff2` here. Keep that file out of public Git and source archives. Packaging checks that the required WOFF2 files are present. Obtaining the font does not grant unrestricted redistribution rights; follow its own terms when distributing builds.
 

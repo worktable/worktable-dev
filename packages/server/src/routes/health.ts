@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto"
 import { isHosted } from "../hosted.ts"
 import { LOCAL_PROOF_HEADER } from "../local-host.ts"
 import { VERSION } from "../release-info.ts"
+import { isWorkspaceReplacementScheduled } from "../workspace-replacement-coordinator.ts"
 import { workspaceReadiness, type WorkspaceReadiness } from "../workspace-safety.ts"
 import { workspaceStorageUpgradeState, type WorkspaceStorageUpgradeState } from "../workspace-storage-upgrade.ts"
 
@@ -15,7 +16,11 @@ export interface DesktopConnectionHealth {
 }
 
 /** Why the Worktable is not being served, as a code. */
-export type HealthReadiness = WorkspaceReadiness | "upgrading" | "upgrade-blocked"
+export type HealthReadiness =
+  | WorkspaceReadiness
+  | "upgrading"
+  | "upgrade-blocked"
+  | "replacing"
 
 export interface HealthResponse {
   /** The process answers. It says nothing about the Worktable; `ready` does. */
@@ -34,6 +39,8 @@ export interface HealthResponse {
 function healthReadiness(storage: WorkspaceStorageUpgradeState): HealthReadiness {
   if (storage === "upgrading") return "upgrading"
   if (storage === "blocked") return "upgrade-blocked"
+  // An import, restore or clear refuses workspace requests while it runs.
+  if (isWorkspaceReplacementScheduled()) return "replacing"
   return workspaceReadiness()
 }
 

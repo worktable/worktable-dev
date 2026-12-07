@@ -5,6 +5,11 @@ import {
   healthPayload,
   healthRouter,
 } from "./routes/health.ts"
+import {
+  scheduleWorkspaceReplacement,
+  setWorkspaceReplacementExecutor,
+  type ScheduledWorkspaceReplacement,
+} from "./workspace-replacement-coordinator.ts"
 
 describe("health route", () => {
   it("returns the worktable service marker so clients can identify the server", async () => {
@@ -23,6 +28,31 @@ describe("health route", () => {
       protocolVersion: DESKTOP_CONNECTION_PROTOCOL_VERSION,
       provider: "selfHosted",
     })
+  })
+
+  it("says a replacement is running for as long as it refuses workspace requests", async () => {
+    let running: ScheduledWorkspaceReplacement | null = null
+    setWorkspaceReplacementExecutor((replacement) => {
+      running = replacement
+    })
+    try {
+      scheduleWorkspaceReplacement({
+        stagingPath: "",
+        backupPath: "",
+        contentCheckpoint: "",
+        onSucceeded: async () => {},
+        onFailed: async () => {},
+      })
+      expect(healthPayload()).toMatchObject({
+        ready: false,
+        readiness: "replacing",
+      })
+      while (!running) await new Promise((resolve) => setTimeout(resolve, 0))
+      await (running as ScheduledWorkspaceReplacement).onSucceeded()
+      expect(healthPayload().readiness).not.toBe("replacing")
+    } finally {
+      setWorkspaceReplacementExecutor(null)
+    }
   })
 
   it("marks hosted processes for the separate Worktable Cloud provider", () => {

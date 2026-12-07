@@ -54,7 +54,8 @@ export type WorkspaceClosedReason =
 
 /**
  * Whether this server is serving its workspace: "ready" exactly when a
- * workspace request would be answered rather than refused or held.
+ * workspace request would be answered rather than refused or held. Every
+ * start-up task the request path awaits is tracked here as pending work.
  */
 export type WorkspaceReadiness =
   | "ready"

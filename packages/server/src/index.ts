@@ -1630,6 +1630,8 @@ export function startServer(
       console.error("[Worktable] Space color error:", logError(err))
     );
     starterSeedTask = task;
+    // Requests wait for the seed, so the Worktable is not ready until it lands.
+    trackWorkspaceStartupWork(task);
     timeBootTask("starter seed", task);
     trackServerTask(task);
     void task.finally(() => {
@@ -1848,6 +1850,7 @@ export function startServer(
         );
       });
       recoveredDocumentTask = task;
+      trackWorkspaceStartupWork(task);
       trackServerTask(task);
       void task.finally(() => {
         if (recoveredDocumentTask === task) recoveredDocumentTask = null;

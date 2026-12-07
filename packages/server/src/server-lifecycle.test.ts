@@ -238,6 +238,11 @@ describe("server lifecycle", () => {
       )
       expect(listSettled).toBe(false)
       expect(createSettled).toBe(false)
+      // Health answers meanwhile, and says requests are still being held.
+      expect(await (await fetch(`${origin}/health`)).json()).toMatchObject({
+        ready: false,
+        readiness: "starting",
+      })
 
       releaseSeed()
       const [listResponse, createResponse] = await Promise.all([
@@ -246,6 +251,10 @@ describe("server lifecycle", () => {
       ])
       expect(listResponse.status).toBe(200)
       expect(createResponse.status).toBe(201)
+      expect(await (await fetch(`${origin}/health`)).json()).toMatchObject({
+        ready: true,
+        readiness: "ready",
+      })
       expect(
         ((await listResponse.json()) as { spaces: Array<{ id: string }> }).spaces
           .map((space) => space.id)

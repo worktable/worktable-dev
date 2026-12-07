@@ -30,6 +30,7 @@ export interface AgentRecord {
   icon: string | null
   worktable_threads: WorktableThreadAccess
   join_requested_at: number | null
+  access_cap: string | null
 }
 
 export interface CredentialRecord {

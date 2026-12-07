@@ -2000,6 +2000,13 @@ test("a member's agent asks to join and works only once an owner or admin approv
     expect(
       (oriented.structuredContent?.["worktables"] as Array<Record<string, unknown>>)[0]
     ).not.toHaveProperty("waiting")
+    // Alice's choice holds: Bob may narrow it, not widen it.
+    await expect(
+      runWithTeamIdentity(member, () =>
+        updateAgentConnection(agentId, { groups: permissionGroupsForLevel("edit") })
+      )
+    ).rejects.toThrow("Only an owner or admin can give this agent more access")
+    expect(accessForScopes((await resolveCloudTeamAgentCredential(signIn("claude-code"), issuer))!.scopes)).toBe("read-only")
     // Approving again changes nothing.
     await expect(
       runWithTeamIdentity(owner, () =>

@@ -187,6 +187,7 @@ interface AgentRow {
   icon: string | null
   worktable_threads: WorktableThreadAccess
   join_requested_at: number | null
+  access_cap: string | null
 }
 
 function parseAgent(row: AgentRow): TeamAgent {
@@ -211,6 +212,7 @@ function parseAgent(row: AgentRow): TeamAgent {
     icon: row.icon,
     worktableThreads: row.worktable_threads ?? "none",
     joinRequestedAt: row.join_requested_at ?? null,
+    accessCap: teamScopeCeiling(row.access_cap ?? null),
   }
 }
 
@@ -717,6 +719,7 @@ export function createTeamAgent(
       agentJoinApprovalEnabled()
         ? Date.now()
         : null,
+    accessCap: null,
   }
   requireTeamDatabase()
     .query(
@@ -983,11 +986,28 @@ export function updateTeamAgent(
   if (patch.spaceIds)
     for (const spaceId of patch.spaceIds)
       assertSpaceAccess(spaceId, "read", identity)
-  const next = { ...agent, ...patch }
+  // A member's agent's access is what an owner or admin chose for it, at
+  // approval or since: its member may narrow it, never widen it.
+  let accessCap = agent.accessCap
+  if (patch.scopeCeiling !== undefined && agent.ownership === "personal") {
+    const actor = teamMemberForIdentity(identity)
+    if (actor && managesTeam(actor.role) && actor.id !== agent.memberId)
+      accessCap = patch.scopeCeiling
+    else if (
+      accessCap !== null &&
+      (patch.scopeCeiling === null ||
+        patch.scopeCeiling.some((scope) => !hasScope(accessCap!, scope)))
+    )
+      throw new TeamAccessError(
+        "Only an owner or admin can give this agent more access",
+        "ACCESS_CAP"
+      )
+  }
+  const next = { ...agent, ...patch, accessCap }
   const db = requireTeamDatabase()
   db.transaction(() => {
     db.query(
-      "UPDATE wt_agents SET name = ?, space_ids = ?, scope_ceiling = ?, icon = ?, active = ?, worktable_threads = ? WHERE worktable_id = ? AND id = ?"
+      "UPDATE wt_agents SET name = ?, space_ids = ?, scope_ceiling = ?, icon = ?, active = ?, worktable_threads = ?, access_cap = ? WHERE worktable_id = ? AND id = ?"
     ).run(
       next.name,
       next.spaceIds === null ? null : JSON.stringify(next.spaceIds),
@@ -995,6 +1015,7 @@ export function updateTeamAgent(
       next.icon,
       next.active ? 1 : 0,
       next.worktableThreads,
+      next.accessCap === null ? null : JSON.stringify(next.accessCap),
       worktable.id,
       agentId
     )

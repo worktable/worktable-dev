@@ -60,6 +60,11 @@ export interface TeamAgent {
    * admin to approve it; null once it may work here.
    */
   joinRequestedAt: number | null
+  /**
+   * The most access its member may give it: what an owner or admin chose.
+   * null when the member decides.
+   */
+  accessCap: string[] | null
 }
 
 export interface TeamStatus {

@@ -4,6 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BOOT_FACTS_MARKER } from "./boot-facts.ts"
 
+// Each test starts a real server process and waits up to ten seconds for it
+// to listen, so the default five-second test limit ends a slow start as a
+// failure of whatever request was in flight.
+const SPAWNED_SERVER_TEST_MS = 30_000
+
 const children: Array<ReturnType<typeof Bun.spawn>> = []
 const roots: string[] = []
 
@@ -117,7 +122,7 @@ describe("production brand asset serving", () => {
     const page = await fetch(`${serverUrl}/spaces/notes`)
     expect(page.headers.get("content-type")).toContain("text/html")
     expect(await page.text()).toBe("<!doctype html>")
-  })
+  }, SPAWNED_SERVER_TEST_MS)
 })
 
 describe("production page shell", () => {
@@ -173,5 +178,5 @@ describe("production page shell", () => {
     expect(await foreign.text()).toBe(shell)
     expect(foreign.headers.get("cache-control")).toBe("no-cache")
     expect(foreign.headers.get("etag")).toBeTruthy()
-  })
+  }, SPAWNED_SERVER_TEST_MS)
 })

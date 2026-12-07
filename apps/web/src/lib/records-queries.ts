@@ -8,6 +8,7 @@ import {
   deleteRecord,
   reconcileRecordCollection,
   restoreRecord,
+  undoRecordChange,
   updateRecord,
 } from "./records-api"
 import { toastRecordError } from "./records"
@@ -110,6 +111,14 @@ export function useRecordMutations(spaceId: string, collectionId: string) {
     onError: (err) => toastRecordError(err, "Failed to restore record"),
   })
 
+  const undo = useMutation({
+    mutationFn: ({ recordId, changeId }: { recordId: string; changeId: string }) =>
+      undoRecordChange(spaceId, collectionId, recordId, changeId),
+    onSuccess: (record, { recordId }) => applyChange(recordId, record),
+    // A refusal says what changed since, and who changed it.
+    onError: (err) => toastRecordError(err, "Couldn't undo the change"),
+  })
+
   const remove = useMutation({
     mutationFn: (recordId: string) => deleteRecord(spaceId, collectionId, recordId),
     onSuccess: (_result, recordId) => {
@@ -133,7 +142,7 @@ export function useRecordMutations(spaceId: string, collectionId: string) {
     onError: (err) => toastRecordError(err, "Failed to reconcile collection"),
   })
 
-  return { updateField, create, duplicate, archive, restore, remove, reconcile }
+  return { updateField, create, duplicate, archive, restore, undo, remove, reconcile }
 }
 
 type PageSnapshot = Array<[readonly unknown[], unknown]>

@@ -9,6 +9,7 @@ import type {
 } from "@worktable/types"
 import { normalizeRecordFieldType } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
+import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import {
   Select,
   SelectContent,
@@ -17,8 +18,8 @@ import {
   SelectValue,
 } from "@worktable/ui/components/select"
 import { cn } from "@worktable/ui/lib/utils"
-import { ArrowRight } from "lucide-react"
-import { queryKeys, useActorName } from "@/lib/queries"
+import { ArrowRight, Undo2 } from "lucide-react"
+import { queryKeys, useActorName, useSpace } from "@/lib/queries"
 import {
   columnLabel,
   formatRecordDate,
@@ -26,6 +27,7 @@ import {
   type RecordFieldColumn,
 } from "@/lib/records"
 import { readRecordHistory } from "@/lib/records-api"
+import { useRecordMutations } from "@/lib/records-queries"
 import { humanizeSegment } from "@/lib/tree"
 import { groupByDay } from "@/lib/activity-format"
 import {
@@ -333,6 +335,70 @@ export function RecordChangeRows({
   )
 }
 
+/** Whether any value of a change was too large to keep, so it can't go back. */
+const keptWhole = (change: RecordChange) =>
+  !change.detailTooLarge &&
+  [...Object.values(change.fields ?? {}), ...Object.values(change.metadata ?? {})].every(
+    (value) => !value.beforeTooLarge && !value.afterTooLarge
+  )
+
+/**
+ * The changes that can be undone: those nothing newer has touched since. An
+ * added record can't be undone yet. Changes outside Worktable are caught when
+ * the undo is asked for.
+ */
+function undoableChanges(changes: readonly RecordChange[]): Set<string> {
+  const undoable = new Set<string>()
+  const fields = new Set<string>()
+  const metadata = new Set<string>()
+  let archive = false
+  let everything = false
+  // Newest first: what each change touched counts against the older ones.
+  for (const change of changes) {
+    const keys = (values: RecordChange["fields"]) => Object.keys(values ?? {})
+    if (change.kind === "changed") {
+      if (
+        !everything &&
+        keptWhole(change) &&
+        !keys(change.fields).some((key) => fields.has(key)) &&
+        !keys(change.metadata).some((key) => metadata.has(key))
+      ) {
+        undoable.add(change.id)
+      }
+      if (change.detailTooLarge) everything = true
+      for (const key of keys(change.fields)) fields.add(key)
+      for (const key of keys(change.metadata)) metadata.add(key)
+    } else if (change.kind === "archived" || change.kind === "restored") {
+      if (!archive) undoable.add(change.id)
+      archive = true
+    }
+  }
+  return undoable
+}
+
+/** A change turned around: what undoing it will set. */
+function reversed(change: RecordChange): RecordChange {
+  const flip = (values: RecordChange["fields"]) =>
+    values &&
+    Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [
+        key,
+        {
+          ...(Object.hasOwn(value, "after") ? { before: value.after } : {}),
+          ...(Object.hasOwn(value, "before") ? { after: value.before } : {}),
+        },
+      ])
+    )
+  return {
+    ...change,
+    // An archive's reason is not part of what goes back.
+    reason: undefined,
+    kind: change.kind === "archived" ? "restored" : change.kind === "restored" ? "archived" : change.kind,
+    fields: flip(change.fields),
+    metadata: flip(change.metadata),
+  }
+}
+
 /** Changes shown at first, and how many more each Show Older adds. */
 const SHOWN = 20
 
@@ -359,6 +425,10 @@ export function RecordHistory({
   onSeen?: () => void
 }) {
   const nameOf = useActorName()
+  const { data: space } = useSpace(spaceId)
+  const editable = Boolean(space && space.space.permissions?.edit !== false)
+  const { undo } = useRecordMutations(spaceId, record.collectionId)
+  const [undoing, setUndoing] = useState<RecordChange | null>(null)
   // One field's changes only, picked from the menu or a field's name.
   const [only, setOnly] = useState<string | null>(null)
   const [limit, setLimit] = useState(SHOWN)
@@ -401,6 +471,7 @@ export function RecordHistory({
     [data]
   )
   const paths = useMemo(() => documentPaths(changes, schema), [changes, schema])
+  const undoable = useMemo(() => undoableChanges(changes), [changes])
   const rowsOf = (change: RecordChange) => changeRows(change, schema)
   // The fields these changes touched, each with how many changed it.
   const touched = new Map<string, { name: string; count: number }>()
@@ -487,13 +558,21 @@ export function RecordHistory({
                 actor={change.by}
                 last={index === group.items.length - 1}
               >
-                <p className="break-words">
-                  <span className="font-medium text-foreground">{nameOf(change.by)}</span>
-                  {change.page && <> on {pageTitle(change.page)}</>}
-                  {change.kind !== "changed" && field === null && (
-                    <> · {KIND_WORDS[change.kind]}</>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="min-w-0 break-words">
+                    <span className="font-medium text-foreground">{nameOf(change.by)}</span>
+                    {change.page && <> on {pageTitle(change.page)}</>}
+                    {change.kind !== "changed" && field === null && (
+                      <> · {KIND_WORDS[change.kind]}</>
+                    )}
+                    {change.undoes && change.kind === "changed" && <> · Undo</>}
+                  </p>
+                  {editable && undoable.has(change.id) && (
+                    <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setUndoing(change)}>
+                      Undo
+                    </Button>
                   )}
-                </p>
+                </div>
                 {change.reason && field === null && (
                   <p className="mt-1.5 break-words text-foreground/90">{change.reason}</p>
                 )}
@@ -542,6 +621,26 @@ export function RecordHistory({
         {picker}
       </div>
       {body}
+      <ConfirmDialog
+        open={undoing !== null}
+        onOpenChange={(open) => !open && setUndoing(null)}
+        title="Undo change"
+        icon={<Undo2 className="size-5 text-primary" />}
+        description="The record goes back to how it was before this change."
+        confirmLabel="Undo"
+        loading={undo.isPending}
+        onConfirm={async () => {
+          if (!undoing) return
+          await undo.mutateAsync({ recordId: record.id, changeId: undoing.id }).catch(() => undefined)
+          setUndoing(null)
+        }}
+      >
+        {undoing && (
+          <div className="space-y-3 text-sm">
+            <RecordChangeRows change={reversed(undoing)} schema={schema} spaceId={spaceId} />
+          </div>
+        )}
+      </ConfirmDialog>
     </section>
   )
   return paths.length > 0 ? (

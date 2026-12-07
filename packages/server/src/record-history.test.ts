@@ -208,6 +208,76 @@ describe("record history", () => {
     expect(existsSync(path)).toBe(false)
   })
 
+  it("undoes one change as a new change, and never over a newer one", async () => {
+    await runAsActivityActor(agent, () =>
+      createRecord("outreach", "queue", {
+        id: "reply-1",
+        data: { title: "Reply to a thread", status: "pending" },
+        createdBy: agent.id,
+      })
+    )
+    await runAsActivityActor(agent, () =>
+      updateRecord("outreach", "queue", "reply-1", {
+        data: { status: "approved", final_text: "Polished" },
+        updatedBy: agent.id,
+      })
+    )
+    const agentChange = (await history("reply-1"))[0]!
+    // The person retitles it; that field is not the agent's change.
+    await request("PATCH", `${queue}/reply-1`, { data: { title: "Edited title" } })
+    const undo = (changeId: string) =>
+      request<{ record?: { data: Record<string, unknown>; archive: unknown }; error?: string }>(
+        "POST",
+        `${queue}/reply-1/history/${changeId}/undo`
+      )
+
+    // Undo puts back what the change replaced, removes what it added, and
+    // leaves the rest.
+    const undone = await undo(agentChange.id)
+    expect(undone.status).toBe(200)
+    expect(undone.json.record?.data).toEqual({ title: "Edited title", status: "pending" })
+    const [undoChange] = await history("reply-1")
+    expect(undoChange).toMatchObject({
+      kind: "changed",
+      by: { kind: "person" },
+      undoes: agentChange.id,
+      fields: {
+        status: { before: "approved", after: "pending" },
+        final_text: { before: "Polished" },
+      },
+    })
+    // The undo is a change like any other, and can be undone.
+    expect((await undo(undoChange!.id)).json.record?.data).toEqual({
+      title: "Edited title",
+      status: "approved",
+      final_text: "Polished",
+    })
+
+    // Once a value it set changes again, it stays as it is and says who.
+    const redo = (await history("reply-1"))[0]!
+    await runAsActivityActor(agent, () =>
+      updateRecord("outreach", "queue", "reply-1", {
+        data: { status: "posted" },
+        updatedBy: agent.id,
+      })
+    )
+    const refused = await undo(redo.id)
+    expect(refused.status).toBe(409)
+    expect(refused.json.error).toContain("status was changed again by Codex")
+    // Nothing of it went back, not even the value no one touched.
+    const { json } = await request<{ record: { data: Record<string, unknown> } }>("GET", `${queue}/reply-1`)
+    expect(json.record.data).toMatchObject({ status: "posted", final_text: "Polished" })
+
+    // An archive undoes to a restore, and an added record is not undone yet.
+    await request("POST", `${queue}/reply-1/archive`, { reason: "Duplicate" })
+    const archive = (await history("reply-1"))[0]!
+    expect((await undo(archive.id)).json.record?.archive).toBeNull()
+    expect((await undo(archive.id)).status).toBe(409)
+    const added = (await history("reply-1")).at(-1)!
+    expect(added.kind).toBe("added")
+    expect((await undo(added.id)).status).toBe(409)
+  })
+
   it("stays bounded: a value too large is not kept, and a history loses its oldest changes first", async () => {
     await runAsActivityActor(agent, () =>
       createRecord("outreach", "queue", {

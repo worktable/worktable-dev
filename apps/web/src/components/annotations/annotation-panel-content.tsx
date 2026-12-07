@@ -17,8 +17,8 @@ import {
 } from "@worktable/ui/components/tooltip"
 import { cn } from "@worktable/ui/lib/utils"
 import { Composer } from "@/components/composer"
-import { ContextPanelHeader } from "@/components/desktop-context-panel"
-import { Quote } from "@/components/quote"
+import { ContextPanelHeader, contextPanelDrawerHeader } from "@/components/desktop-context-panel"
+import { PassageQuote } from "./passage-quote"
 import { RelativeTime } from "@/lib/time"
 import { authorName } from "./comment-author"
 import { CommentAvatar, CommentMessage } from "./comment-message"
@@ -178,6 +178,10 @@ export function AnnotationPanelContent({
       <X className="size-4" />
     </Button>
   );
+  const backToComments = () => {
+    setOpenId(null)
+    onDeselectAnnotation?.()
+  }
   const listActions = (
     <>
       {onCompose && !readOnly && (
@@ -197,19 +201,31 @@ export function AnnotationPanelContent({
     >
       {thread ? (
         <ContextPanelHeader
-          title={
+          className={contextPanelDrawerHeader}
+          icon={
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="-ms-2"
-              onClick={() => {
-                setOpenId(null)
-                onDeselectAnnotation?.()
-              }}
+              className="-ms-2 hidden in-data-[slot=drawer-content]:inline-flex"
+              aria-label="All Comments"
+              onClick={backToComments}
             >
               <ChevronLeft className="size-4" />
-              All Comments
             </Button>
+          }
+          title={
+            <>
+              <span className="hidden in-data-[slot=drawer-content]:inline">Comment</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-ms-2 in-data-[slot=drawer-content]:hidden"
+                onClick={backToComments}
+              >
+                <ChevronLeft className="size-4" />
+                All Comments
+              </Button>
+            </>
           }
           actions={
             <>
@@ -237,6 +253,7 @@ export function AnnotationPanelContent({
         header
       ) : (
         <ContextPanelHeader
+          className={contextPanelDrawerHeader}
           title="Comments"
           icon={<MessageSquareText className="size-4 shrink-0 text-primary" />}
           meta={
@@ -266,7 +283,7 @@ export function AnnotationPanelContent({
         <>
           <div
             ref={scrollRef}
-            className="scroll-fade min-h-0 flex-1 overflow-auto px-2 pb-3"
+            className="scroll-fade min-h-0 flex-1 overflow-auto px-2 pb-3 in-data-[slot=drawer-content]:pt-1"
           >
             {visible.length === 0 && changed.length === 0 ? (
               <div className="flex h-full min-h-40 flex-col items-center justify-center rounded-xl border border-dashed border-border p-6 text-center">
@@ -427,34 +444,31 @@ function ThreadRow({
       type="button"
       onClick={onOpen}
       className={cn(
-        "grid w-full gap-1.5 rounded-lg px-3 py-2.5 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
+        "grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-lg px-3 py-2.5 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
         annotation.status === "resolved" && "opacity-70"
       )}
     >
-      {quote ? (
-        <span
-          className={cn(
-            "quoted block truncate text-xs",
-            detached && "line-through decoration-muted-foreground/50"
-          )}
-        >
-          {quote}
+      <CommentAvatar author={latest.author} />
+      <span className="grid min-w-0 gap-1">
+        <span className="flex min-h-6 items-center text-sm/6 font-medium text-foreground">
+          <span className="truncate">{authorName(latest.author)}</span>
         </span>
-      ) : (
-        annotation.title && (
-          <span className="block truncate text-sm font-medium text-foreground">
-            {annotation.title}
-          </span>
-        )
-      )}
-      <span className="flex items-start gap-2">
-        <CommentAvatar author={latest.author} />
-        <span className="line-clamp-2 min-w-0 pt-0.5 text-[0.84375rem] leading-5 text-foreground/85">
-          <span className="font-medium text-foreground">{authorName(latest.author)}</span>{" "}
-          <span>{previewText(latest.body)}</span>
+        {quote ? (
+          <PassageQuote as="span" presentation="inline" removed={detached} className="line-clamp-2">
+            {quote}
+          </PassageQuote>
+        ) : (
+          annotation.title && (
+            <span className="truncate text-sm font-medium text-foreground">
+              {annotation.title}
+            </span>
+          )
+        )}
+        <span className="line-clamp-2 text-[0.84375rem] leading-5 text-foreground/85">
+          {previewText(latest.body)}
         </span>
       </span>
-      <span className="flex min-h-5 items-center gap-2 ps-8 text-xs text-muted-foreground">
+      <span className="col-start-2 mt-1 flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
         {status ? (
           <>
             <span className="size-1.5 shrink-0 rounded-full bg-accent-bronze" aria-hidden />
@@ -510,6 +524,7 @@ function CommentThread({
   const replyRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useScrollFade<HTMLDivElement>();
   const isResolved = annotation.status === "resolved";
+  const edited = "original" in annotation.target && Boolean(annotation.target.original);
   const selfId = useWorkspace().data?.person?.id;
   const recipients = recipientsLine(annotation, selfId);
   const notShown = isResolved ? [] : agentsNotShown(annotation);
@@ -548,37 +563,49 @@ function CommentThread({
       <article
         ref={scrollRef}
         aria-label={`Comment by ${authorName(annotation.author)}`}
-        className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4"
+        className="scroll-fade min-h-0 flex-1 space-y-4 overflow-auto px-4 pt-1 pb-4 in-data-[slot=drawer-content]:pt-3"
       >
-        {quote &&
-          (detached ? (
-            // The words are no longer in the Doc; Original shows them where
-            // they were.
-            <div className="flex items-start gap-2">
-              <Quote className="min-w-0 flex-1 text-xs line-through decoration-muted-foreground/50">
-                {quote}
-              </Quote>
-              {onOriginal && (
-                <Button size="xs" variant="ghost" className="-my-1 shrink-0" onClick={onOriginal}>
-                  Original
-                </Button>
-              )}
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onSelect}
-              className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Quote className="text-xs">{quote}</Quote>
-            </button>
-          ))}
         <CommentMessage
           id={annotation.id}
           author={annotation.author}
           body={annotation.body}
           createdAt={annotation.createdAt}
           title={annotation.title}
+          onSelectPassage={quote && !detached ? onSelect : undefined}
+          passage={quote && (
+            <div className="flex items-start gap-2">
+              {detached ? (
+                <PassageQuote presentation="inline" removed className="min-w-0 flex-1">
+                  {quote}
+                </PassageQuote>
+              ) : (
+                <button
+                  type="button"
+                  data-select-passage
+                  onClick={onSelect}
+                  className="min-w-0 flex-1 text-left outline-none"
+                >
+                  <PassageQuote as="span" presentation="inline" className="line-clamp-4">
+                    {quote}
+                  </PassageQuote>
+                </button>
+              )}
+              {onOriginal && (detached || edited) && (
+                // Reserve the button's width without letting its hit area
+                // determine the spacing below a one-line quote.
+                <div className="flex h-0 shrink-0 items-start">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="relative -top-1.5 text-primary-text"
+                    onClick={onOriginal}
+                  >
+                    Original
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         >
           {(recipients || isResolved) && (
             <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
@@ -616,7 +643,7 @@ function CommentThread({
       </article>
       </ThreadMarkdownProvider>
       {mayReply && (
-        <div className="shrink-0 border-t border-border px-3 pt-2.5 pb-3">
+        <div className="shrink-0 border-t border-border px-3 pt-2.5 pb-3 in-data-[slot=drawer-content]:border-t-0">
           <Composer
             ref={replyRef}
             value={reply}
@@ -627,7 +654,7 @@ function CommentThread({
             placeholder={replyPlaceholder(annotation, selfId)}
             label="Reply"
             sendLabel="Send reply"
-            size="inline"
+            size="compact"
             placement="inline"
           />
         </div>

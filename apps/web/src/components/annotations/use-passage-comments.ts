@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
-import type { Annotation, PassageSelector } from "@worktable/types"
+import {
+  annotationTextRemoved,
+  type Annotation,
+  type PassageSelector,
+} from "@worktable/types"
 import { rangeForPassage, readPassageText, setHighlight } from "./passage-text"
 
 const HIGHLIGHT = "worktable-comment"
@@ -67,7 +71,10 @@ export function usePassageComments({
       const next = new Map<string, Range>()
       const gone = new Set<string>()
       for (const annotation of open) {
-        const range = rangeForPassage(model, annotationPassage(annotation)!)
+        // An edit removed its words: the same words elsewhere aren't it.
+        const range = annotationTextRemoved(annotation.target)
+          ? null
+          : rangeForPassage(model, annotationPassage(annotation)!)
         if (range) next.set(annotation.id, range)
         else gone.add(annotation.id)
       }

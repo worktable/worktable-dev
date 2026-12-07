@@ -40,6 +40,8 @@ export function CommentMessage({
   body,
   createdAt,
   title,
+  passage,
+  onSelectPassage,
   children,
 }: {
   id: string
@@ -47,21 +49,41 @@ export function CommentMessage({
   body: string
   createdAt: string
   title?: string
+  /** The quoted passage, between the author and the message. */
+  passage?: ReactNode
+  onSelectPassage?: () => void
   /** Under the message, such as who it was sent to. */
   children?: ReactNode
 }) {
   return (
-    <div className="min-w-0">
-      <div className="flex min-h-7 items-center gap-2">
+    <div
+      className={cn(
+        "min-w-0",
+        passage && "grid gap-1.5",
+        onSelectPassage &&
+          "-mx-2 cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-hover has-[[data-select-passage]:focus-visible]:ring-2 has-[[data-select-passage]:focus-visible]:ring-ring"
+      )}
+      onClick={onSelectPassage && ((event) => {
+        const { target, currentTarget } = event
+        if (event.defaultPrevented || !(target instanceof Element) || !currentTarget.contains(target)) return
+        // The quote button handles keyboard activation. Links, other actions
+        // and selecting the message text keep their own behavior.
+        if (target.closest("a, button, input, select, textarea, summary, [role=button], [role=link]")) return
+        if (!window.getSelection()?.isCollapsed) return
+        onSelectPassage()
+      })}
+    >
+      <div className={cn("flex min-w-0 items-center gap-2", passage ? "min-h-6" : "min-h-7")}>
         <CommentAvatar author={author} />
-        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+        <span className="min-w-0 truncate text-sm/6 font-medium text-foreground">
           {authorName(author)}
         </span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           <RelativeTime iso={createdAt} />
         </span>
       </div>
-      <div className="ps-8">
+      {passage && <div className="min-w-0 ps-8">{passage}</div>}
+      <div className="min-w-0 ps-8">
         {title && (
           <h3 className="mb-1 text-sm font-medium text-foreground">{title}</h3>
         )}

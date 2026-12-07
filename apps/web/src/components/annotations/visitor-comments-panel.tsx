@@ -42,6 +42,7 @@ import {
 import { updateShareLink } from "@/lib/share-link-management-api"
 import type { AnnotationPanelProps } from "./annotation-panel"
 import { Quote } from "@/components/quote"
+import { Composer } from "@/components/composer"
 import {
   NO_RECIPIENT,
   useCommentRecipients,
@@ -861,42 +862,45 @@ function ReplyForm({
 }) {
   const [body, setBody] = useState("")
   const id = useId()
+  const replyRef = useRef<HTMLTextAreaElement>(null)
   return (
-    <form
-      className="space-y-3"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (body.trim()) void onSubmit(body.trim())
-      }}
-    >
-      <label htmlFor={id} className="text-sm font-medium">
+    <div className="space-y-2">
+      <label htmlFor={id} className="block text-sm font-medium">
         Reply to visitor
       </label>
-      <Textarea
-        id={id}
-        value={body}
-        onChange={(event) => setBody(event.target.value)}
-        maxLength={VISITOR_COMMENT_MAX_LENGTH}
-        disabled={busy}
-      />
-      <p className="text-xs text-muted-foreground">
+      <p id={`${id}-visibility`} className="text-xs text-muted-foreground">
         Replies appear on this link with the visitor’s comment.
       </p>
-      <div className="flex justify-end gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={busy || !body.trim()}>
-          {busy ? "Sending…" : "Reply"}
-        </Button>
-      </div>
-    </form>
+      <Composer
+        ref={replyRef}
+        textareaId={id}
+        descriptionId={`${id}-visibility`}
+        label="Visitor reply"
+        placeholder="Write a reply…"
+        sendLabel="Reply"
+        value={body}
+        onChange={setBody}
+        onSubmit={() => void onSubmit(body.trim())}
+        pending={busy}
+        disabled={busy}
+        maxLength={VISITOR_COMMENT_MAX_LENGTH}
+        submitOnEnter={false}
+        size="compact"
+        placement="inline"
+        toolbarActions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="max-sm:h-11"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+        }
+      />
+    </div>
   )
 }
 

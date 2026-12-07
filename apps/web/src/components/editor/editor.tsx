@@ -38,7 +38,7 @@ import { ySyncPluginKey } from "y-prosemirror"
 import { TextSelection } from "@tiptap/pm/state"
 import type { Awareness } from "y-protocols/awareness"
 import type { Annotation } from "@worktable/types"
-import { findPassageBlock } from "@worktable/types"
+import { annotationTextRemoved, findPassageBlock } from "@worktable/types"
 import { MessageSquarePlus } from "lucide-react"
 import {
   useCallback,
@@ -56,8 +56,10 @@ import { useServerSettings } from "@/hooks/use-server-settings"
 import {
   rangeForPassage,
   readPassageText,
+  selectorForRange,
   setHighlight,
 } from "@/components/annotations/passage-text"
+import { annotationPassage } from "@/components/annotations/use-passage-comments"
 import { initMermaidTouchHandler } from "./mermaid-touch-handler"
 import {
   afterTitleKey,
@@ -162,6 +164,9 @@ interface AnnotationCreateRequest {
   blockId: string
   blockType?: string
   quote?: string
+  /** The text either side of the selected words, to find them again. */
+  prefix?: string
+  suffix?: string
   /** What the comment box opens next to: the selection, or the block. */
   anchor?: Range | Element
 }
@@ -1065,11 +1070,12 @@ function MobileEditorToolbarController({
   return portalTarget ? createPortal(toolbar, portalTarget) : toolbar
 }
 
-// Mirror of the server's textFromInline / re-anchoring in
-// packages/server/src/annotation-store.ts — keep the normalization and
-// first-match rule identical so badge placement and agent context agree.
+// Mirror of the server's textFromInline in packages/server/src/annotation-store.ts:
+// both find a comment's block from the same text, so badges and agent context agree.
 function blockToPlainText(content: unknown): string {
   if (typeof content === "string") return content
+  if (content && typeof content === "object" && !Array.isArray(content))
+    return tableToPlainText(content)
   if (!Array.isArray(content)) return ""
   return content
     .map((item) => {
@@ -1081,11 +1087,27 @@ function blockToPlainText(content: unknown): string {
     .join("")
 }
 
-function normalizeQuote(value: string): string {
-  return value.replace(/\s+/g, " ").trim()
+// A table's cells with words, a line each, as the page reads them.
+function tableToPlainText(content: object): string {
+  const rows = (content as { rows?: unknown }).rows
+  if (!Array.isArray(rows)) return ""
+  return rows
+    .flatMap((row) => {
+      const cells = (row as { cells?: unknown } | null)?.cells
+      return Array.isArray(cells) ? (cells as unknown[]) : []
+    })
+    .map((cell) =>
+      blockToPlainText(
+        Array.isArray(cell)
+          ? cell
+          : (cell as { content?: unknown } | null)?.content
+      )
+    )
+    .filter(Boolean)
+    .join("\n")
 }
 
-// Depth-first, document-order flatten so the first quote match is deterministic.
+// Depth-first, in reading order, as the server flattens a Doc's blocks.
 function flattenEditorBlocks(blocks: Block[], out: Block[] = []): Block[] {
   for (const block of blocks) {
     if (!block || typeof block !== "object") continue
@@ -1096,20 +1118,31 @@ function flattenEditorBlocks(blocks: Block[], out: Block[] = []): Block[] {
   return out
 }
 
-// When a stored blockId no longer exists in the current document (e.g. a doc was
-// rewritten as markdown and block ids changed), relocate by the stored quote.
-function resolveBlockIdByQuote(
-  blocks: Block[],
-  quote: string | undefined
-): string | undefined {
-  const needle = quote ? normalizeQuote(quote) : ""
-  if (!needle) return undefined
-  const match = flattenEditorBlocks(blocks).find((block) =>
-    normalizeQuote(
-      blockToPlainText((block as { content?: unknown }).content)
-    ).includes(needle)
-  )
-  return match?.id
+/** The reading text of the Doc on screen, and where each text node is in it. */
+function readEditorText(root: Element) {
+  const model = readPassageText(root)
+  return { ...model, index: new Map(model.nodes.map((node, at) => [node, at])) }
+}
+
+/** Where an element's text is in the reading text, when it has any. */
+function textWithin(
+  model: ReturnType<typeof readEditorText>,
+  element: Element
+): { start: number; end: number } | undefined {
+  let first: number | undefined
+  let last: number | undefined
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = model.index.get(node as Text)
+    if (at === undefined) continue
+    first ??= at
+    last = at
+  }
+  if (first === undefined || last === undefined) return undefined
+  return {
+    start: model.starts[first]!,
+    end: model.starts[last]! + model.nodes[last]!.data.length,
+  }
 }
 
 function AnnotationBadges({
@@ -1157,17 +1190,31 @@ function AnnotationBadges({
       setHighlight(ACTIVE_PASSAGE_HIGHLIGHT, [])
     }
     // No badges means no model traversal, forced layout, timer, or resize work.
-    // A passage comment (no block id, as made on Markdown) sits on the
-    // block that holds its passage, found as the server finds it.
-    const blockIdOf = (annotation: Annotation, blocks: Block[]) => {
+    // A comment sits on its block. A passage comment without one (as made on
+    // Markdown), or whose block is gone (as when the Doc was rewritten as
+    // Markdown and its blocks got new ids), sits on the block that holds its
+    // passage, found as the server finds it.
+    const blockIdOf = (
+      annotation: Annotation,
+      blocks: Block[],
+      liveBlockIds: ReadonlySet<string>
+    ) => {
       const target = annotation.target
-      if ("blockId" in target) return target.blockId || undefined
-      if (target.type !== "doc" || !target.quote) return undefined
+      // An edit removed its words: it is about no text now.
+      if (annotationTextRemoved(target)) return undefined
+      if (
+        "blockId" in target &&
+        target.blockId &&
+        liveBlockIds.has(target.blockId)
+      )
+        return target.blockId
+      const passage = annotationPassage(annotation)
+      if (!passage) return undefined
       const found = findPassageBlock(
         blocks.map((block) =>
           blockToPlainText((block as { content?: unknown }).content)
         ),
-        { quote: target.quote, prefix: target.prefix, suffix: target.suffix }
+        passage
       )
       return found ? blocks[found.index]!.id : undefined
     }
@@ -1182,6 +1229,8 @@ function AnnotationBadges({
       if (markPassages) report(new Set())
       return
     }
+    // The Doc's reading text, kept until the text on the page changes.
+    let reading: ReturnType<typeof readEditorText> | undefined
     const update = () => {
       const container = containerRef.current
       if (!container) return
@@ -1189,9 +1238,12 @@ function AnnotationBadges({
       const grouped = new Map<string, Annotation[]>()
       const blocks = flattenEditorBlocks(editor.document)
       const gone = new Set<string>()
+      // Block IDs actually present in the document. A block whose node is
+      // only missing from the page this tick keeps its comments.
+      const liveBlockIds = new Set(blocks.map((block) => block.id))
       for (const annotation of annotations) {
         if (!anchored(annotation)) continue
-        const blockId = blockIdOf(annotation, blocks)
+        const blockId = blockIdOf(annotation, blocks, liveBlockIds)
         if (!blockId) {
           gone.add(annotation.id)
           continue
@@ -1200,44 +1252,17 @@ function AnnotationBadges({
         list.push(annotation)
         grouped.set(blockId, list)
       }
-      // Block IDs actually present in the document. Used to tell genuine ID drift
-      // apart from a block whose DOM node is only transiently missing mid-render.
-      const liveBlockIds = new Set(blocks.map((block) => block.id))
       const next: Array<{
         blockId: string
         top: number
         annotations: Annotation[]
       }> = []
       const ranges = new Map<string, Range>()
-      // Read only when a passage isn't within its own block.
-      let wholeDoc: ReturnType<typeof readPassageText> | undefined
       for (const [blockId, blockAnnotations] of grouped) {
-        let node = container.querySelector(
+        const node = container.querySelector(
           `[data-id="${CSS.escape(blockId)}"]`
         ) as HTMLElement | null
-        // Re-anchor by quote only when the block is genuinely gone from the
-        // document — not when the stored ID still exists but its node is missing
-        // from the DOM this tick, since a transient miss could otherwise relocate
-        // the badge to a different block whose text happens to match the quote.
-        const blockGone = !node && !liveBlockIds.has(blockId)
-        if (blockGone) {
-          const quote = blockAnnotations
-            .map((annotation) =>
-              "quote" in annotation.target ? annotation.target.quote : undefined
-            )
-            .find(Boolean)
-          const resolvedId = resolveBlockIdByQuote(editor.document, quote)
-          if (resolvedId) {
-            node = container.querySelector(
-              `[data-id="${CSS.escape(resolvedId)}"]`
-            ) as HTMLElement | null
-          }
-        }
-        if (!node) {
-          if (blockGone)
-            for (const annotation of blockAnnotations) gone.add(annotation.id)
-          continue
-        }
+        if (!node) continue
         const rect = node.getBoundingClientRect()
         next.push({
           blockId,
@@ -1245,28 +1270,34 @@ function AnnotationBadges({
           annotations: blockAnnotations,
         })
         if (!markPassages) continue
-        // The quoted words, looked for in their block first.
-        const content =
-          node.querySelector(".bn-block-content") ?? (node as Element)
-        const model = readPassageText(content)
+        const wholeDoc = (reading ??= readEditorText(
+          container.querySelector(".bn-editor") ?? container
+        ))
+        const content = node.querySelector(".bn-block-content") ?? node
+        const block = textWithin(wholeDoc, content)
         for (const annotation of blockAnnotations) {
-          const target = annotation.target
-          const quote = "quote" in target ? target.quote : undefined
-          if (!quote) continue
-          // A passage that runs on into the next blocks is found in the
-          // whole Doc, from its words and what surrounds them.
+          const passage = annotationPassage(annotation)
+          if (!passage) continue
+          // In its block, by its words and what surrounds them. A passage
+          // that runs on into the next blocks is found in the whole Doc by
+          // its surroundings; one kept without them (as older comments
+          // were) only where it starts in its block, since the same words
+          // alone could be anywhere.
+          const acrossBlocks = () => {
+            if (passage.prefix || passage.suffix)
+              return rangeForPassage(wholeDoc, passage)
+            if (!block) return null
+            const found = rangeForPassage(wholeDoc, passage, {
+              start: block.start,
+              end: wholeDoc.text.length,
+            })
+            return found && content.contains(found.startContainer)
+              ? found
+              : null
+          }
           const range =
-            rangeForPassage(model, { quote }) ??
-            rangeForPassage(
-              (wholeDoc ??= readPassageText(
-                container.querySelector(".bn-editor") ?? container
-              )),
-              {
-                quote,
-                prefix: "prefix" in target ? target.prefix : undefined,
-                suffix: "suffix" in target ? target.suffix : undefined,
-              }
-            )
+            (block && rangeForPassage(wholeDoc, passage, block)) ||
+            acrossBlocks()
           if (range) ranges.set(annotation.id, range)
           else gone.add(annotation.id)
         }
@@ -1284,10 +1315,20 @@ function AnnotationBadges({
       setHighlight(ACTIVE_PASSAGE_HIGHLIGHT, active ? [active] : [])
       report(gone)
     }
+    const changes = new MutationObserver(() => {
+      reading = undefined
+    })
+    if (containerRef.current)
+      changes.observe(containerRef.current, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      })
     update()
     window.addEventListener("resize", update)
     const timer = window.setInterval(update, 1000)
     return () => {
+      changes.disconnect()
       window.removeEventListener("resize", update)
       window.clearInterval(timer)
     }
@@ -1342,7 +1383,7 @@ function AnnotationBadges({
             onClick={() => onSelectAnnotation?.(primary)}
             className={`pointer-events-auto absolute right-0 flex h-7 min-w-7 items-center justify-center rounded-full border px-2 text-xs font-medium transition-colors ${
               active
-                ? "border-primary bg-surface-selected text-primary"
+                ? "border-primary-text/50 bg-surface-selected text-primary-text"
                 : "border-border bg-popover text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
             style={{ top }}
@@ -1390,11 +1431,25 @@ function createAnnotationFromEditor(
     editor.getSelection?.()?.blocks[0] ??
     editor.getTextCursorPosition().block
   const quote = editor.getSelectedText?.() || undefined
+  const anchor = annotationAnchor(editor, target.id, Boolean(quote && !block))
+  // Selected words keep the text around them, as on a Markdown Doc, so a
+  // copy of the same words elsewhere is never taken for them.
+  const selector =
+    anchor instanceof Range && editor.domElement
+      ? selectorForRange(readPassageText(editor.domElement), anchor)
+      : null
   onAnnotate({
     blockId: target.id,
     blockType: target.type,
     quote,
-    anchor: annotationAnchor(editor, target.id, Boolean(quote && !block)),
+    ...(selector
+      ? {
+          quote: selector.quote,
+          prefix: selector.prefix,
+          suffix: selector.suffix,
+        }
+      : {}),
+    anchor,
   })
 }
 

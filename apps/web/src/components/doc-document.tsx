@@ -98,12 +98,10 @@ import type { AnnotationDraft } from "@/components/annotations/annotation-compos
 import { CommentBox } from "@/components/annotations/comment-box"
 import { PassageCommenting } from "@/components/annotations/passage-commenting"
 import { docContributors } from "@/lib/comment-recipients"
-import {
-  annotationPassage,
-  usePassageComments,
-} from "@/components/annotations/use-passage-comments"
+import { usePassageComments } from "@/components/annotations/use-passage-comments"
 import {
   useMarkOriginal,
+  originalPassage,
   versionCommentedOn,
 } from "@/components/annotations/original-passage"
 import { Button } from "@worktable/ui/components/button"
@@ -973,7 +971,7 @@ function MarkdownDocPage({
       try {
         const versionId = await versionCommentedOn(spaceId, docPath, annotation)
         if (!versionId) throw new Error("No versions")
-        setOriginal(annotationPassage(annotation))
+        setOriginal(originalPassage(annotation))
         setPreviewVersionId(versionId)
         // Narrower, the version takes the screen; the lists would cover it.
         setVersionsOpen(!belowXl)
@@ -1766,7 +1764,7 @@ function BlockNoteDocPage({
       try {
         const versionId = await versionCommentedOn(spaceId, docPath, annotation)
         if (!versionId) throw new Error("No versions")
-        setOriginal(annotationPassage(annotation))
+        setOriginal(originalPassage(annotation))
         setPreviewVersionId(versionId)
         // Narrower, the version takes the screen; the lists would cover it.
         setVersionsOpen(!belowXl)
@@ -2196,6 +2194,8 @@ function BlockNoteDocPage({
               blockId: composerDraft.blockId,
               blockType: composerDraft.blockType,
               quote: composerDraft.quote,
+              prefix: composerDraft.prefix,
+              suffix: composerDraft.suffix,
             },
             category: "comment",
             body,

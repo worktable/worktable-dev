@@ -925,6 +925,8 @@ async function publishLegacyDocProjection(input: {
   source: string
   versionId: string
   contentChanged: boolean
+  /** The source the write replaced, for comments to follow the change. */
+  before?: SourceContent
 }): Promise<void> {
   if (input.registration.legacyVersionKind !== "docs") return
   try {
@@ -934,6 +936,7 @@ async function publishLegacyDocProjection(input: {
       source: input.source,
       versionId: input.versionId,
       contentChanged: input.contentChanged,
+      ...(input.before instanceof Uint8Array ? { before: input.before } : {}),
     })
   } catch (error) {
     // Source and V2 history are already canonical. This compatibility
@@ -2062,6 +2065,7 @@ async function replaceRegisteredDocumentWithRoom(options: {
         source: options.source,
         versionId,
         contentChanged: true,
+        before,
       })
       if (agentMutation)
         await finishAgentReceipt({

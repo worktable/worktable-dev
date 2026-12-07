@@ -109,6 +109,7 @@ This tagged candidate was held. Its changes are included in 0.1.55.
 
 ### Fixed
 
+- **Comments follow their text:** When the text a comment is about is edited, whether in the app, by an agent or in the file itself, the comment moves with it, and **Original** shows the words it was written on. When that text is deleted, the comment waits under **Text Changed** instead of jumping to the same words elsewhere in the Doc. Comments on rich Docs keep the text around the selection, as on Markdown Docs, so a word repeated in one paragraph keeps its comment on the right one.
 - **Coding agents use their own Worktable connection:** When Worktable sets up Claude Code or Codex, it turns off the Worktable connection they get from your claude.ai or ChatGPT account, so the agent works only as itself. Your other apps and connectors stay on, and removing the agent from Worktable turns it back on. Before, the agent had two sets of Worktable tools and sometimes posted as Claude or ChatGPT.
 - **Each local agent is its own member:** `worktable mcp setup` on a local Worktable gives every agent its own key, so each shows under its own name. Before, they all shared one, `worktable-agent`. If you change a local Worktable's workspace, run `worktable mcp repair` to update them.
 - **Agents set up by earlier versions:** After you update, agents an earlier version connected on this computer get their own key, and Claude Code and Codex stop using the Worktable connection from your claude.ai or ChatGPT account. There is nothing to do. Entries you added yourself stay as they are.

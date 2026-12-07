@@ -13,6 +13,7 @@ const appLicenses = [
   "packages/ui/LICENSE",
   "packages/types/LICENSE",
   "packages/hosted-contract/LICENSE",
+  "packages/mcp-router/LICENSE",
 ]
 const drawingLicenses = [
   "apps/desktop/ui/fonts/GeneralSans-LICENSE.txt",

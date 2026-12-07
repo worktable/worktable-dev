@@ -30,7 +30,10 @@ export interface HealthResponse {
   uptime: number
   desktopConnection: DesktopConnectionHealth
   workspaceStorage: WorkspaceStorageUpgradeState
-  /** True only while requests for the Worktable are being served. */
+  /**
+   * True while the Worktable is open and served. A brief write pause for a
+   * snapshot does not change it; see WorkspaceReadiness.
+   */
   ready: boolean
   readiness: HealthReadiness
 }

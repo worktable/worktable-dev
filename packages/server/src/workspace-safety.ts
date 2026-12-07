@@ -53,9 +53,13 @@ export type WorkspaceClosedReason =
   | "recovery-failed"
 
 /**
- * Whether this server is serving its workspace: "ready" exactly when a
- * workspace request would be answered rather than refused or held. Every
+ * Whether this server has its workspace open and is serving it: "ready"
+ * unless workspace requests are refused or held because it is not. Every
  * start-up task the request path awaits is tracked here as pending work.
+ *
+ * A short pause in writes while a snapshot is captured is ordinary service,
+ * not a closed workspace: reads go on and writers are told to retry. It does
+ * not change readiness, or every backup would report the Worktable as down.
  */
 export type WorkspaceReadiness =
   | "ready"

@@ -227,6 +227,17 @@ export function teamScopeCeiling(stored: string | null): string[] | null {
 export function teamAgentForIdentity(
   identity: TokenIdentity
 ): TeamAgent | null {
+  return agentForIdentity(identity, false)
+}
+
+/**
+ * The agent behind an identity, as it stands now: one that may work here, or
+ * with `waiting`, one that still waits for approval.
+ */
+function agentForIdentity(
+  identity: TokenIdentity,
+  waiting: boolean
+): TeamAgent | null {
   if (linkVisitor.getStore()) return null
   const worktable = currentTeamWorktable()
   if (
@@ -241,7 +252,7 @@ export function teamAgentForIdentity(
   if (
     !row ||
     row.active !== 1 ||
-    row.join_requested_at !== null ||
+    (row.join_requested_at !== null) !== waiting ||
     row.actor_id !== identity.principal.id
   )
     return null
@@ -298,7 +309,15 @@ export function teamAgentForParticipantKey(key: string): TeamAgent | null {
   return agent
 }
 
-export function assertCurrentTeamIdentity(identity: TokenIdentity): void {
+/**
+ * Whether an identity is a current member or agent here. An agent waiting
+ * for approval is refused with join_pending, except where `waiting` lets it
+ * through: the MCP endpoint, whose tools then tell it so in their answers.
+ */
+export function assertCurrentTeamIdentity(
+  identity: TokenIdentity,
+  { waiting = false }: { waiting?: boolean } = {}
+): void {
   if (linkVisitor.getStore()) throw new TeamAccessError()
   if (!currentTeamWorktable() || identity.operatorVerification) return
   if (
@@ -306,8 +325,12 @@ export function assertCurrentTeamIdentity(identity: TokenIdentity): void {
     identity.credentialExpiresAt <= Date.now()
   )
     throw new TeamAccessError("The connection has expired")
-  if (!teamMemberForIdentity(identity) && !teamAgentForIdentity(identity))
-    throw new TeamAccessError("Worktable membership is required")
+  if (teamMemberForIdentity(identity) || teamAgentForIdentity(identity)) return
+  if (isJoinPending(identity) && agentForIdentity(identity, true)) {
+    if (waiting) return
+    throw new TeamAccessError(JOIN_PENDING_MESSAGE, "join_pending")
+  }
+  throw new TeamAccessError("Worktable membership is required")
 }
 
 export function requireTeamHuman(identity: TokenIdentity): TeamMember {

@@ -15,7 +15,8 @@ import {
 import { createHash } from "node:crypto"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { Hono } from "hono"
-import { requireScope, trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { apiErrorResponse } from "./api-error-response.ts"
 import { teamRouter } from "./routes/team.ts"
 import { teamAuthRouter } from "./routes/team-auth.ts"
 import { documentsRouter } from "./routes/documents.ts"
@@ -63,7 +64,7 @@ import {
 import { tmpdir } from "node:os"
 import { existsSync, writeFileSync } from "node:fs"
 import { approveAgentConnection, updateAgentConnection } from "./agent-connection-store.ts"
-import { handleRemoteMcpRequest } from "./routes/mcp.ts"
+import { handleRemoteMcpRequest, mcpRouter } from "./routes/mcp.ts"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
@@ -1919,16 +1920,48 @@ test("a member's agent asks to join and works only once an owner or admin approv
         "An owner or admin of this Worktable needs to approve this agent before it can work here.",
       code: "join_pending",
     })
-    // Over REST, as OpenClaw and Hermes ask, the same answer.
-    const rest = new Hono<{ Variables: { identity: TokenIdentity } }>()
-      .use(async (c, next) => {
-        c.set("identity", waiting)
-        await next()
-      })
-      .get("/pending", requireScope("threads:read"), (c) => c.json({ items: [] }))
-    const restRefusal = await rest.request(`${origin}/pending`)
-    expect(restRefusal.status).toBe(403)
-    expect(await restRefusal.json()).toMatchObject({ code: "join_pending" })
+    // A token Bob makes in Settings waits too. Over the MCP endpoint its
+    // tools say so; over REST, as OpenClaw and Hermes ask, so does the API.
+    const made = await runWithTeamIdentity(member, () =>
+      createTeamAgentConnection({ label: "codex", scopes: scopesForLevel("edit") })
+    )
+    expect(made.connection.joinRequestedAt).toBeString()
+    const app = new Hono()
+      .route("/api/mcp", mcpRouter)
+      .use("/api/*", trustedLocalIdentity())
+      .route("/api/spaces/:spaceId/documents", documentsRouter)
+    app.onError(apiErrorResponse)
+    const overMcp = await app.request(`${origin}/api/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${made.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "worktable_search", arguments: { query: "plan" } },
+      }),
+    })
+    expect(overMcp.status).toBe(200)
+    expect((await overMcp.json()).result.content[0].text).toContain("join_pending")
+    const overRest = await app.request(`${origin}/api/spaces/original/documents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${made.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        path: "waiting-write",
+        format: { id: "worktable.markdown", sourceVersion: 1 },
+        source: "Written before approval",
+      }),
+    })
+    expect(overRest.status).toBe(403)
+    expect(await overRest.json()).toMatchObject({ code: "join_pending" })
     // Its own list shows the Worktable, marked as waiting, with nothing in it.
     const state = await call(waiting, "worktable_state")
     expect(state.isError).toBeUndefined()

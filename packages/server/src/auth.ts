@@ -490,7 +490,7 @@ export function requireIdentity() {
           return unauthorized(c)
         }
         c.set("identity", identity)
-        assertCurrentTeamIdentity(identity)
+        assertCurrentTeamIdentity(identity, { waiting: true })
         return runWithTeamIdentity(identity, next)
       }
       const identity = await verifyBearer(bearer, c.req.raw)
@@ -507,7 +507,7 @@ export function requireIdentity() {
           c.req.path === "/api/team/accept-invitation"
         )
       )
-        assertCurrentTeamIdentity(resolved)
+        assertCurrentTeamIdentity(resolved, { waiting: true })
       const changed = changedBrowserMember(c, resolved)
       if (changed) return changed
       c.set("identity", resolved)

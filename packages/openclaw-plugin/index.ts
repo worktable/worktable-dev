@@ -7,7 +7,7 @@ import {
   upgradeAgentConfig,
 } from "./src/pairing.js"
 import { connectedWorktableAccounts, worktableChannel } from "./src/channel.js"
-import { setWorktableRuntime } from "./src/runtime.js"
+import { setPluginRoot, setWorktableRuntime } from "./src/runtime.js"
 import { DEFAULT_ACCOUNT_ID } from "./src/accounts.js"
 
 /**
@@ -147,6 +147,7 @@ export default defineChannelPluginEntry({
     )
   },
   registerFull(api) {
+    setPluginRoot(api.rootDir)
     upgradeConnections(api)
   },
 })

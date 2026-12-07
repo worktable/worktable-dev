@@ -259,6 +259,11 @@ describe("checking the agent's tools when the channel starts", () => {
     await unreachable.run({})
     expect(await unreachable.worktableServer()).toEqual(foreign)
     expect(unreachable.lines.filter((line) => line.includes("acting"))).toEqual([])
+    // The router (agent previews) holds each Worktable's own token itself.
+    const routerEntry = { command: "node", args: ["router.js"], env: { WORKTABLE_OPENCLAW_ROUTES: "e30" } }
+    const routed = await setup(routerEntry)
+    await routed.run({ [connection.token]: self })
+    expect(await routed.worktableServer()).toEqual(routerEntry)
   })
 
   it("leaves Codex settings it can't change safely as they are, and says what to change by hand", async () => {

@@ -103,6 +103,36 @@ describe("OpenClawAgentDispatcher", () => {
     ).toBe(false)
   })
 
+  test("names the Worktable a wake came from for the agent, never for commands", async () => {
+    let context: Record<string, unknown> | undefined
+    const runtime = fakeRuntime(async (params) => {
+      context = params.ctxPayload as Record<string, unknown>
+      const delivery = params.delivery as {
+        deliver: (payload: Record<string, unknown>) => Promise<void>
+      }
+      await delivery.deliver({ text: "Done." })
+    })
+    await new OpenClawAgentDispatcher({} as OpenClawConfig, runtime).dispatch(
+      {
+        accountId: "acme",
+        threadId: "thr_p3x8w2ra_one",
+        messageId: "msg_one",
+        body: "/model fast\nShip the launch notes",
+        worktable: { handle: "p3x8w2ra", name: "Acme\nTeam" },
+        sender: { id: "ptc_ana", kind: "human", name: "Ana" },
+        commandAuthorized: true,
+      },
+      { onWorking: async () => undefined, onReceiving: async () => undefined }
+    )
+    expect(context?.BodyForAgent).toBe("In Acme Team: /model fast\nShip the launch notes")
+    expect(context?.BodyForCommands).toBe("/model fast\nShip the launch notes")
+    expect(context?.CommandBody).toBe("/model fast\nShip the launch notes")
+    expect((context?.ChannelContext as Record<string, unknown>).worktable).toEqual({
+      handle: "p3x8w2ra",
+      name: "Acme\nTeam",
+    })
+  })
+
   test("raises for an interrupted turn and runs its retry under a new ID", async () => {
     // Like OpenClaw, skip a message ID that already reached the agent.
     const seen = new Set<string>()

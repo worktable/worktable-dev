@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- With agent previews on, the agent gets one Worktable tool set for every Worktable it's connected to. The Gateway points the `worktable` entry at a router this plugin ships, which reaches each Worktable with its own account's token, so the agent stays a separate member in each, and drops the `worktable-…` entries it replaces. A call goes where its `worktable` argument, ids or Space say, and otherwise to the first Worktable connected, the Default. When the Default can't be reached, nothing is created anywhere else. A Worktable without previews keeps its own entry, and with previews off in the first Worktable every Worktable gets its own entry back at the next start.
+- With agent previews on, every wake names its Worktable: the agent reads "In Acme:" before the message or comments, and OpenClaw's inbound context carries `worktable: {handle, name}`. Commands are still read from the message alone.
+
 ## 0.0.26
 
 - One OpenClaw can be in several Worktables at once. Connecting another Worktable adds it beside the first instead of replacing it. The agent is a separate member in each, with its own token and owner rule, and each Worktable's messages are answered there, in conversations of their own. Its tools are under `worktable-` and its name, for example `worktable-acme-team`, and its Library skills are listed with that name added. A connection you already have keeps working as it is.

@@ -32,6 +32,8 @@ export function verifyPackedArtifact(
     throw new Error("Packed plugin is missing package/dist/index.js")
   if (!entries.includes("package/dist/setup-entry.js"))
     throw new Error("Packed plugin is missing package/dist/setup-entry.js")
+  if (!entries.includes("package/dist/router.js"))
+    throw new Error("Packed plugin is missing package/dist/router.js")
 
   for (const entry of entries) {
     if (ALLOWED_ROOT_FILES.has(entry)) continue

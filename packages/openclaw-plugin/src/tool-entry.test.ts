@@ -1,0 +1,100 @@
+import { describe, expect, it } from "bun:test"
+import { parseRoutes, ROUTES_VARIABLE } from "./router-host.js"
+import { defaultAccount, isRouterEntry, plannedServers } from "./tool-entry.js"
+
+const command = { command: "/usr/bin/node", args: ["/plugins/worktable/dist/router.js"] }
+const accounts = [
+  { accountId: "default", server: "https://own.example", token: "wt_own" },
+  { accountId: "acme", server: "https://acme.example", token: "wt_acme" },
+  { accountId: "north", server: "https://north.example", token: "wt_north" },
+]
+const own = (server: string, token: string) => ({
+  url: `${server}/mcp`,
+  transport: "streamable-http",
+  headers: { Authorization: `Bearer ${token}` },
+})
+const separate = {
+  worktable: own("https://own.example", "wt_own"),
+  "worktable-acme": own("https://acme.example", "wt_acme"),
+  "worktable-north": own("https://north.example", "wt_north"),
+  github: { command: "github-mcp" },
+}
+
+function routes(entry: unknown) {
+  return parseRoutes((entry as { env: Record<string, string> }).env[ROUTES_VARIABLE])
+}
+
+describe("the agent's Worktable tools entries", () => {
+  it("joins Worktables on agent previews into one entry, and gives them back their own when previews go off", () => {
+    // The first Worktable is on previews, Acme too; North is before previews.
+    const labels = new Map([
+      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
+      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
+      ["north", null],
+    ])
+    const joined = plannedServers({ servers: separate, accounts, labels, command })!
+    expect(Object.keys(joined).sort()).toEqual(["github", "worktable", "worktable-north"])
+    expect(joined["worktable-north"]).toEqual(separate["worktable-north"])
+    expect(isRouterEntry(joined.worktable)).toBe(true)
+    expect(joined.worktable).toMatchObject(command)
+    expect(routes(joined.worktable)).toEqual({
+      default: "k7q2m9xd",
+      worktables: [
+        { account: "default", handle: "k7q2m9xd", name: "Ana's Worktable", server: "https://own.example", token: "wt_own" },
+        { account: "acme", handle: "p3x8w2ra", name: "Acme", server: "https://acme.example", token: "wt_acme" },
+      ],
+    })
+    // Nothing new learned: nothing to write.
+    expect(plannedServers({ servers: joined, accounts, labels, command })).toBeNull()
+    // A start that couldn't reach a Worktable keeps what the entry knew.
+    expect(plannedServers({ servers: joined, accounts, labels: new Map(), command })).toBeNull()
+
+    // A token changed by hand reaches the router at the next start.
+    const changed = accounts.map((account) => (account.accountId === "acme" ? { ...account, token: "wt_acme_2" } : account))
+    const rewritten = plannedServers({ servers: joined, accounts: changed, labels, command })!
+    expect(routes(rewritten.worktable)!.worktables[1]!.token).toBe("wt_acme_2")
+
+    // Previews off in the first Worktable: back to one entry each.
+    const off = new Map([...labels, ["default", null]])
+    expect(plannedServers({ servers: joined, accounts, labels: off, command })).toEqual({
+      worktable: separate.worktable,
+      "worktable-north": separate["worktable-north"],
+      github: separate.github,
+      "worktable-acme": separate["worktable-acme"],
+    })
+    // And with previews off from the start, nothing changes.
+    expect(plannedServers({ servers: separate, accounts, labels: off, command })).toBeNull()
+  })
+
+  it("keeps entries the person turned off, off", () => {
+    const servers = {
+      worktable: { ...separate.worktable, enabled: false },
+      "worktable-acme": { ...separate["worktable-acme"], enabled: false },
+    }
+    const labels = new Map([
+      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
+      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
+    ])
+    const joined = plannedServers({ servers, accounts: accounts.slice(0, 2), labels, command })!
+    expect(joined.worktable).toMatchObject({ enabled: false })
+    expect(joined["worktable-acme"]).toEqual(servers["worktable-acme"])
+    expect(routes(joined.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
+  })
+
+  it("picks the first Worktable connected as the Default, else the only one, else none", () => {
+    expect(defaultAccount(accounts)).toBe("default")
+    expect(defaultAccount(accounts.slice(1, 2))).toBe("acme")
+    expect(defaultAccount(accounts.slice(1))).toBeUndefined()
+    // With none, the router still joins them; a create that names no Worktable asks.
+    const joined = plannedServers({
+      servers: {},
+      accounts: accounts.slice(1),
+      labels: new Map([
+        ["acme", { handle: "p3x8w2ra", name: "Acme" }],
+        ["north", { handle: "q9z8y7x6", name: "North" }],
+      ]),
+      command,
+    })!
+    expect(routes(joined.worktable)!.default).toBeNull()
+  })
+})

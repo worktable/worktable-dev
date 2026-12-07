@@ -21,6 +21,7 @@ import {
 import type {
   WorktableChannelAccount,
   WorktableClient,
+  WorktableLabel,
   WorktableThreadSummary,
 } from "./types.js"
 
@@ -138,6 +139,24 @@ export function reconnectMessage(account: WorktableChannelAccount): string {
 async function worktableClient(account: WorktableChannelAccount) {
   const { McpWorktableClient } = await import("./worktable-client.js")
   return new McpWorktableClient(account.server, account.token)
+}
+
+/**
+ * Which Worktable an account reaches, as agent previews name it; null with
+ * previews off, undefined when it couldn't be asked.
+ */
+async function worktableLabel(
+  account: WorktableChannelAccount
+): Promise<WorktableLabel | null | undefined> {
+  const { McpWorktableClient } = await import("./worktable-client.js")
+  const client = new McpWorktableClient(account.server, account.token)
+  try {
+    return await client.worktable(AbortSignal.timeout(10_000))
+  } catch {
+    return undefined
+  } finally {
+    await client.close()
+  }
 }
 
 async function withClient<T>(
@@ -366,25 +385,44 @@ export const worktableChannel = createChatChannelPlugin({
           { createOpenClawReplyOutbox },
           { keepToolsOnConnection },
           { startLibrary },
+          { keepToolEntries },
         ] = await Promise.all([
           import("./openclaw-dispatcher.js"),
           import("./connector.js"),
           import("./reply-outbox.js"),
           import("./own-connection.js"),
           import("./library.js"),
+          import("./tool-entry.js"),
         ])
         // The agent's Worktable tools act as this connection's member; a
-        // check that fails waits for the next start.
+        // check that fails waits for the next start. Then, with agent
+        // previews on, one entry reaches every Worktable (tool-entry.ts).
+        const accounts = connectedWorktableAccounts(ctx.cfg)
         void keepToolsOnConnection({
           cfg: ctx.cfg,
           account: ctx.account,
-          connections: connectedWorktableAccounts(ctx.cfg),
+          connections: accounts,
           log: ctx.log,
-        }).catch((error: unknown) => {
-          ctx.log?.warn?.(
-            `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
-          )
         })
+          .catch((error: unknown) => {
+            ctx.log?.warn?.(
+              `Worktable: couldn't check which connection the agent's tools use: ${error instanceof Error ? error.message : String(error)}`
+            )
+          })
+          .then(async () =>
+            keepToolEntries({
+              cfg: ctx.cfg,
+              accounts,
+              accountId: ctx.accountId,
+              label: await worktableLabel(ctx.account),
+              log: ctx.log,
+            })
+          )
+          .catch((error: unknown) => {
+            ctx.log?.warn?.(
+              `Worktable: couldn't update the agent's Worktable tools: ${error instanceof Error ? error.message : String(error)}`
+            )
+          })
         const completePairing = pairingCompletionOnce(
           ctx.account.pendingPairingCode,
           async (pairingCode) => {

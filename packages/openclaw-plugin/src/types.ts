@@ -4,6 +4,28 @@ export interface WorktableParticipant {
   name: string
 }
 
+/** Which Worktable something is in, as agent previews name it. */
+export interface WorktableLabel {
+  handle: string
+  name: string
+}
+
+/** An MCP tool as a Worktable lists it. */
+export interface ToolDefinition {
+  name: string
+  inputSchema: object
+  annotations?: { readOnlyHint?: boolean; [key: string]: unknown }
+  [key: string]: unknown
+}
+
+/** An MCP tool result as a Worktable returns it. */
+export interface ToolCallResult {
+  content: Array<{ type: string; text?: string; [key: string]: unknown }>
+  structuredContent?: Record<string, unknown>
+  isError?: boolean
+  [key: string]: unknown
+}
+
 export interface WorktableMessage {
   id: string
   sequence: number
@@ -70,6 +92,8 @@ export interface ClaimedWorktableComments {
     replies: Array<{ from: string; body: string }>
   }>
   connectedBy?: ClaimedWorktableDelivery["connectedBy"]
+  /** The Worktable it came from, where Worktable names it (agent previews). */
+  worktable?: WorktableLabel
 }
 
 export interface ClaimedWorktableDelivery {
@@ -93,6 +117,8 @@ export interface ClaimedWorktableDelivery {
     recipient?: string | null
     author?: string | null
   }
+  /** The Worktable it came from, where Worktable names it (agent previews). */
+  worktable?: WorktableLabel
 }
 
 export interface WorktablePostResult {
@@ -130,6 +156,8 @@ export interface AgentDispatchInput {
   messageId: string
   body: string
   sender: WorktableParticipant
+  /** The Worktable the message came from, where Worktable names it. */
+  worktable?: WorktableLabel
   /**
    * Whether OpenClaw may read commands in this message. Only the person who
    * connected this OpenClaw gets them; anyone else is plain text to the agent.

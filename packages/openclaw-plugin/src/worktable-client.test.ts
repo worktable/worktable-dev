@@ -232,6 +232,43 @@ describe("OpenClaw Worktable client", () => {
     }
   })
 
+  it("carries the Worktable a claim names, on agent previews only", async () => {
+    let named = true
+    const delivery = { messageId: "msg_one", threadId: "thr_one", leaseId: "lease_one" }
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const rpc = (await request.json()) as { id?: number; method: string }
+        if (rpc.id === undefined) return new Response(null, { status: 202 })
+        const data = {
+          delivery,
+          ...(named ? { worktable: { handle: "p3x8w2ra", name: "Acme" } } : {}),
+        }
+        return Response.json({
+          jsonrpc: "2.0",
+          id: rpc.id,
+          result:
+            rpc.method === "initialize"
+              ? { protocolVersion: "2025-11-25", capabilities: { tools: {} } }
+              : { content: [{ type: "text", text: JSON.stringify(data) }] },
+        })
+      },
+    })
+    const client = new McpWorktableClient(server.url.href, "test-token")
+    try {
+      expect(await client.claim(0)).toMatchObject({
+        ...delivery,
+        worktable: { handle: "p3x8w2ra", name: "Acme" },
+      })
+      named = false
+      expect(await client.claim(0)).toEqual(delivery as never)
+    } finally {
+      await client.close()
+      await server.stop(true)
+    }
+  })
+
   it("advertises location support while claiming deliveries", async () => {
     const requests: Array<Record<string, unknown>> = []
     const result = await claimWithThreadLocations(async (request) => {

@@ -1,5 +1,8 @@
 import { name as packageName, version as packageVersion } from "../package.json"
 import type {
+  ToolCallResult,
+  ToolDefinition,
+  WorktableLabel,
   ClaimedWorktableComments,
   ClaimedWorktableDelivery,
   WorktableClient,
@@ -13,6 +16,12 @@ export function worktableMcpEndpoint(server: string): URL {
   const basePath = url.pathname.replace(/\/+$/, "")
   if (!basePath.endsWith("/mcp")) url.pathname = `${basePath}/mcp`
   return url
+}
+
+/** A Worktable's handle and name as a result gives them, or null. */
+export function worktableLabelOf(result: Record<string, unknown>): WorktableLabel | null {
+  const { handle, name } = (result.worktable ?? {}) as { handle?: unknown; name?: unknown }
+  return typeof handle === "string" && handle && typeof name === "string" ? { handle, name } : null
 }
 
 /** Comments a recovered answer already reached, for OpenClaw's retries. */
@@ -175,6 +184,7 @@ export class McpWorktableClient implements WorktableClient {
   #initializing?: Promise<void>
   #protocolVersion?: string
   #sessionId?: string
+  #instructions?: string
   #nextId = 1
 
   constructor(server: string, token: string) {
@@ -269,6 +279,8 @@ export class McpWorktableClient implements WorktableClient {
       )
     this.#protocolVersion = negotiated
     this.#sessionId = response.headers.get("mcp-session-id") ?? undefined
+    const instructions = (result as { instructions?: unknown }).instructions
+    this.#instructions = typeof instructions === "string" ? instructions : undefined
     const notified = await this.#post({ method: "notifications/initialized" })
     await notified.body?.cancel()
   }
@@ -317,6 +329,52 @@ export class McpWorktableClient implements WorktableClient {
       signal
     )
     return textResult(result)
+  }
+
+  /** What this Worktable tells an agent on connecting. */
+  async instructions(signal?: AbortSignal): Promise<string | undefined> {
+    await this.#ensureInitialized(signal)
+    return this.#instructions
+  }
+
+  /** Every tool this Worktable lists, as it lists them. */
+  async listTools(signal?: AbortSignal): Promise<ToolDefinition[]> {
+    await this.#ensureInitialized(signal)
+    const tools: ToolDefinition[] = []
+    let cursor: string | undefined
+    do {
+      const { result } = await this.#request("tools/list", cursor ? { cursor } : {}, signal)
+      const page = (result ?? {}) as { tools?: unknown; nextCursor?: unknown }
+      if (!Array.isArray(page.tools)) throw new Error("Worktable MCP listed no tools")
+      tools.push(...(page.tools as ToolDefinition[]))
+      cursor = typeof page.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
+    } while (cursor)
+    return tools
+  }
+
+  /**
+   * A tool call passed through as it is: the Worktable's own result, refusals
+   * included. Throws only when the Worktable didn't answer.
+   */
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<ToolCallResult> {
+    await this.#ensureInitialized(signal)
+    const { result } = await this.#request("tools/call", { name, arguments: args }, signal)
+    const answer = (result ?? {}) as Partial<ToolCallResult>
+    if (!Array.isArray(answer.content)) throw new Error(`Worktable MCP returned no result for ${name}`)
+    return answer as ToolCallResult
+  }
+
+  /**
+   * Which Worktable this is, as agent previews name it beside every result.
+   * Null where it doesn't say: before agent previews. Asked with the same
+   * quiet call as the Library skills (see librarySkills).
+   */
+  async worktable(signal?: AbortSignal): Promise<WorktableLabel | null> {
+    return worktableLabelOf(await this.librarySkills(signal))
   }
 
   async close(): Promise<void> {
@@ -372,12 +430,14 @@ export class McpWorktableClient implements WorktableClient {
       waitSeconds,
       this.#asks
     )
-    return (
+    const delivery =
       (result.delivery as
         | ClaimedWorktableDelivery
         | ClaimedWorktableComments
         | null) ?? null
-    )
+    // Agent previews name the Worktable beside every result.
+    const worktable = worktableLabelOf(result)
+    return delivery && worktable ? { ...delivery, worktable } : delivery
   }
 
   async answerComments(input: {

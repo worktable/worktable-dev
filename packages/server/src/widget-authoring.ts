@@ -210,7 +210,7 @@ Where a word only labels, such as a status, a type, a direction or a step, use a
 /** QR codes in HTML Docs (html-qr.ts), taught on the preview surface. */
 export const HTML_GUIDE_QR = `## QR codes
 
-To show a QR code, write an empty svg with the address, such as <svg data-qr="https://example.com/book"></svg>, and Worktable draws it whenever the page is served: dark squares on white with the margin scanners need, 10em square unless you size it. <svg data-qr="share"></svg> shows the share link a visitor opened the page with, such as on a slide that asks the room to open it. Inside Worktable that spot stays empty; to show the room a link from there, the person uses Share's QR Code. Don't draw a QR code yourself.`
+To show a QR code for a web address (http or https), write an empty svg with the address, such as <svg data-qr="https://example.com/book"></svg>, and Worktable draws it whenever the page is served: dark squares on white with the margin scanners need, 10em square unless you give it a width or height. <svg data-qr="share"></svg> shows the share link a visitor opened the page with, such as on a slide that asks the room to open it. Inside Worktable that spot stays empty; to show the room a link from there, the person uses Share's QR Code. Don't draw a QR code yourself.`
 
 export const HTML_GUIDE_SLIDES = `## Slides
 

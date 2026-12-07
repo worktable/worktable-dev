@@ -100,6 +100,7 @@ function mockLink(
     url: index === 0 ? SHARED_URL : `${SHARED_URL.slice(0, -1)}${index}`,
     canManage: true,
     previewImage: target.kind === "html" && body.previewImage !== false,
+    pageNameInLink: false,
     comments: { ...COMMENTS },
     ...(body.grant ? { grant: body.grant as ShareLink["grant"] } : {}),
   }
@@ -114,6 +115,14 @@ function patched(link: ShareLink, body: Record<string, unknown>): ShareLink {
   if (body.password !== undefined) next.hasPassword = body.password !== null
   if (typeof body.previewImage === "boolean" && next.kind === "html")
     next.previewImage = body.previewImage
+  if (typeof body.pageNameInLink === "boolean" && next.url) {
+    next.pageNameInLink = body.pageNameInLink
+    const code = next.url.split("/").at(-1)!.split("-").at(-1)!
+    next.url = next.url.replace(
+      /[^/]+$/,
+      body.pageNameInLink ? `${next.path}-${code}` : code
+    )
+  }
   if (body.grant !== undefined) {
     if (body.grant) next.grant = body.grant as ShareLink["grant"]
     else delete next.grant
@@ -553,6 +562,35 @@ test("shares a page that reads no Records with no live data to choose", async ({
       body: { previewImage: false },
     })
   await expect(preview).toContainText("Off")
+})
+
+test("puts the page's name in a short link when the owner turns it on", async ({
+  page,
+}) => {
+  const { mutations } = await mockSharing(page, {
+    links: [
+      {
+        ...mockLink(0, { kind: "doc", path: "launch-plan" }, {}),
+        url: "https://share.worktable.cloud/k7q2/x4ptw8zrnc",
+      },
+    ],
+  })
+  await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
+    waitUntil: "domcontentloaded",
+  })
+  await page.getByRole("button", { name: "Share document" }).click()
+  const dialog = page.getByRole("dialog", { name: "Share “Launch plan”" })
+  const row = dialog.getByRole("button", { name: /^Name in link/ })
+  await expect(row).toContainText("Off")
+  await row.click()
+  await dialog.getByRole("switch", { name: "Add page name" }).click()
+  await expect
+    .poll(() => mutations[0])
+    .toMatchObject({ method: "PATCH", body: { pageNameInLink: true } })
+  await expect(row).toContainText("On")
+  await expect(dialog.getByRole("textbox", { name: "Link", exact: true })).toHaveValue(
+    "https://share.worktable.cloud/k7q2/launch-plan-x4ptw8zrnc"
+  )
 })
 
 test("tells the sharer when visitors won't see the Records a tool reads", async ({

@@ -11,6 +11,16 @@ import { formatArchiveDate } from "./lifetime"
 
 // What the share dialog says about links, and the expiries it offers.
 
+/** Whether a link has a short address, which can carry the page's name. */
+export function hasShortAddress(link: ShareLink): boolean {
+  if (!link.url) return false
+  try {
+    return !new URL(link.url).pathname.startsWith("/s/")
+  } catch {
+    return false
+  }
+}
+
 /**
  * Copy a link's URL from its menu, which closes as it copies. With the
  * document's name, it pastes as that name where formatting is kept.

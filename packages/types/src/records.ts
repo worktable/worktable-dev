@@ -145,6 +145,8 @@ export const RecordChangeSchema = z.object({
   metadata: z.record(z.string(), RecordValueChangeSchema).optional(),
   /** The reason given with an archive. */
   reason: z.string().optional(),
+  /** The change this one undid, by its id. */
+  undoes: z.string().optional(),
   /** So many fields changed that which ones could not be kept. */
   detailTooLarge: z.boolean().optional(),
   /** The Record's revision before this change, and after it. */

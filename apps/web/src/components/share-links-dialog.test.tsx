@@ -34,6 +34,7 @@ function link(overrides: Partial<ShareLink>): ShareLink {
     tokenHint: "abcd",
     canManage: true,
     previewImage: false,
+    pageNameInLink: false,
     comments: {
       acceptComments: true,
       autoPaused: false,

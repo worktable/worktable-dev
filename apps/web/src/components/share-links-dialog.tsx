@@ -77,6 +77,7 @@ import {
   shareLinkExpiryChoices,
   shareLinkSummary,
   shareLinkViewsLine,
+  hasShortAddress,
   type ShareLinkDetail,
   type ShareLinkExpiry,
   unsharedCollections,
@@ -108,6 +109,8 @@ interface LinkDraft {
   live: boolean
   /** Whether link previews show a picture of the page (HTML Docs only). */
   previewImage: boolean
+  /** Whether the short address carries the page's name. */
+  pageName: boolean
 }
 
 /** `new` makes a labelled link under More links. */
@@ -122,6 +125,7 @@ function newDraft(policy: SharerPolicy | undefined): LinkDraft {
     comments: false,
     live: false,
     previewImage: true,
+    pageName: false,
   }
 }
 
@@ -396,6 +400,7 @@ export function ShareLinksDialog({
             comments: commentsOn(next.link),
             live: Boolean(next.link.grant),
             previewImage: next.link.previewImage,
+            pageName: next.link.pageNameInLink,
           }
         : {
             ...newDraft(policy),
@@ -406,6 +411,7 @@ export function ShareLinksDialog({
               commentsOn(defaultLink),
             live: Boolean(liveGrant),
             previewImage: true,
+            pageName: false,
           }
     )
   }
@@ -494,6 +500,9 @@ export function ShareLinksDialog({
         ...(link.kind === "html" && draft.previewImage !== link.previewImage
           ? { previewImage: draft.previewImage }
           : {}),
+        ...(draft.pageName !== link.pageNameInLink
+          ? { pageNameInLink: draft.pageName }
+          : {}),
       },
     })
   }
@@ -513,6 +522,7 @@ export function ShareLinksDialog({
         withComments={commentsAllowed || editingLink?.level === "comment"}
         withLive={liveGrant !== null || Boolean(editingLink?.grant)}
         withPreview={target.kind === "html"}
+        withPageName={editingLink !== null && hasShortAddress(editingLink)}
         busy={busy}
         submitLabel={kind === "new" ? "Create Link" : "Save"}
         onSubmit={submit}
@@ -928,6 +938,28 @@ export function ShareLinksDialog({
                 </Disclosure>
               ) : null}
 
+              {defaultLink && hasShortAddress(defaultLink) ? (
+                <Disclosure
+                  variant="row"
+                  title="Name in link"
+                  status={defaultLink.pageNameInLink ? "On" : "Off"}
+                >
+                  <PageNameSwitch
+                    checked={defaultLink.pageNameInLink}
+                    disabled={busy}
+                    onChange={(pageNameInLink) =>
+                      update.mutate({
+                        link: defaultLink,
+                        said: pageNameInLink
+                          ? "Page name added"
+                          : "Page name removed",
+                        change: { pageNameInLink },
+                      })
+                    }
+                  />
+                </Disclosure>
+              ) : null}
+
               {moreShown ? (
                 <Disclosure
                   variant="row"
@@ -1229,6 +1261,33 @@ function PreviewImageSwitch({
         id={id}
         checked={hasPassword ? false : checked}
         disabled={disabled || hasPassword}
+        onCheckedChange={onChange}
+      />
+    </SettingRow>
+  )
+}
+
+/** Whether the short address carries the page's name. */
+function PageNameSwitch({
+  checked,
+  disabled,
+  onChange,
+}: {
+  checked: boolean
+  disabled: boolean
+  onChange: (pageNameInLink: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <SettingRow
+      label="Add page name"
+      description="Anyone who sees the link sees the name."
+      htmlFor={id}
+    >
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={disabled}
         onCheckedChange={onChange}
       />
     </SettingRow>
@@ -1672,6 +1731,7 @@ function LinkForm({
   withComments,
   withLive,
   withPreview,
+  withPageName,
   busy,
   submitLabel,
   onSubmit,
@@ -1690,6 +1750,8 @@ function LinkForm({
   withLive: boolean
   /** HTML Docs can include a picture of the page on link previews. */
   withPreview: boolean
+  /** A link with a short address can carry the page's name. */
+  withPageName: boolean
   busy: boolean
   submitLabel: string
   onSubmit: () => void
@@ -1767,6 +1829,13 @@ function LinkForm({
           hasPassword={draft.passwordEnabled || passwordRequired}
           disabled={busy}
           onChange={(previewImage) => onChange({ ...draft, previewImage })}
+        />
+      ) : null}
+      {withPageName ? (
+        <PageNameSwitch
+          checked={draft.pageName}
+          disabled={busy}
+          onChange={(pageName) => onChange({ ...draft, pageName })}
         />
       ) : null}
       <div className="flex gap-2">

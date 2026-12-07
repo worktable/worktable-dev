@@ -118,6 +118,8 @@ export const UpdateShareLinkInputSchema = z.strictObject({
   password: ShareLinkPasswordSchema.nullable().optional(),
   grant: LinkGrantSchema.nullable().optional(),
   previewImage: z.boolean().optional(),
+  /** Put the page's name in the short address (starts off). */
+  pageNameInLink: z.boolean().optional(),
   comments: CommentSettingsFieldsSchema.partial().optional(),
 })
 export type UpdateShareLinkInput = z.input<typeof UpdateShareLinkInputSchema>
@@ -184,6 +186,8 @@ export interface ShareLink {
   canManage: boolean
   /** Whether link previews show a picture of the page (HTML Docs without a password). */
   previewImage: boolean
+  /** Whether the short address carries the page's name, as `<name>/<words>-<code>`. */
+  pageNameInLink: boolean
   comments: ShareLinkComments
 }
 

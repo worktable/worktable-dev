@@ -34,6 +34,7 @@ function link(
     tokenHint: "abcd",
     canManage: true,
     previewImage: false,
+    pageNameInLink: false,
     comments: {
       acceptComments: true,
       autoPaused: false,

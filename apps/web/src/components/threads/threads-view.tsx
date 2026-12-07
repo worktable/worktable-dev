@@ -64,6 +64,7 @@ import {
   useThreads,
 } from "@/lib/threads-queries"
 import { useWorkspace } from "@/lib/queries"
+import { withOwnReaction } from "@/lib/reactions"
 import { createClientId } from "@/lib/client-id"
 import {
   loadThreadDrafts,
@@ -889,6 +890,35 @@ function ThreadDetail({
                 "Could not update assignment"
               )
             }
+            onReact={(messageId, emoji, remove) => {
+              const data = threadQuery.data
+              const viewer = data.thread.members.find(
+                (member) => member.id === data.viewerMemberId
+              )
+              const message = data.messages.find(
+                (candidate) => candidate.id === messageId
+              )
+              void threadAction(
+                () =>
+                  replyMutations.react.mutateAsync({
+                    threadId,
+                    messageId,
+                    emoji,
+                    remove,
+                    reactions: withOwnReaction(
+                      message?.reactions,
+                      {
+                        id: data.viewerMemberId,
+                        name: viewer?.name ?? "You",
+                        kind: "human",
+                      },
+                      emoji,
+                      remove
+                    ),
+                  }),
+                "Could not react"
+              )
+            }}
             hasOlder={threadQuery.data.hasOlder}
             loadingOlder={replyMutations.loadOlder.isPending}
             onLoadOlder={() =>

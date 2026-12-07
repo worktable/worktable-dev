@@ -75,8 +75,12 @@ export function readRecordHistory(spaceId: string, collectionId: string, recordI
 }
 
 /** What one Activity line covers: its records, with the changes its calls made. */
+export type ActivityChanges = {
+  records: Array<{ id: string; record: RecordFile; changes: RecordChange[] }>
+}
+
 export function readActivityChanges(spaceId: string, collectionId: string, records: readonly string[], calls: readonly string[]) {
-  return fetchJSON<{ records: Array<{ id: string; record: RecordFile; changes: RecordChange[] }> }>(
+  return fetchJSON<ActivityChanges>(
     `/api/spaces/${spaceId}/records/${collectionId}/changes`,
     { method: "POST", body: JSON.stringify({ records, calls }) }
   )

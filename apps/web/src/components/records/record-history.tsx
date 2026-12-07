@@ -61,7 +61,7 @@ function columnFor(
 const LIST_TYPES = new Set(["multi_select", "relation", "document", "file"])
 
 /** Every document a kept value names, to look them all up in one request. */
-export function documentPaths(
+function documentPaths(
   changes: readonly RecordChange[],
   schema: RecordCollectionSchema | undefined
 ): string[] {
@@ -77,6 +77,26 @@ export function documentPaths(
     }
   }
   return [...paths]
+}
+
+/** `children`, with every document the changes name looked up in one request. */
+export function RecordChangesDocuments({
+  spaceId,
+  schema,
+  changes,
+  children,
+}: {
+  spaceId: string
+  schema: RecordCollectionSchema | undefined
+  changes: readonly RecordChange[]
+  children: ReactNode
+}) {
+  const paths = useMemo(() => documentPaths(changes, schema), [changes, schema])
+  return (
+    <DocumentReferenceScope spaceId={spaceId} paths={paths}>
+      {children}
+    </DocumentReferenceScope>
+  )
 }
 
 /**

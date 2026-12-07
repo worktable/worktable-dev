@@ -115,6 +115,18 @@ export function plannedServers(input: {
   if (previews && !isRouterEntry(current) && (disabled(current) || firstRemoved)) return null
 
   if (previews) {
+    // Each Worktable says its own handle. Two that say the same one can't
+    // both be routed by it: the Default keeps it, and any other claiming it
+    // keeps its own entry, so no Worktable can take another's calls.
+    const claims = new Map<string, string[]>()
+    for (const account of input.accounts) {
+      const known = label(account.accountId)
+      if (known) claims.set(known.handle, [...(claims.get(known.handle) ?? []), account.accountId])
+    }
+    const contested = (accountId: string, handle: string) => {
+      const claimants = claims.get(handle) ?? []
+      return claimants.length > 1 && !(accountId === first && claimants.includes(first))
+    }
     const routed: RoutedWorktable[] = []
     for (const account of input.accounts) {
       const known = label(account.accountId)
@@ -125,7 +137,7 @@ export function plannedServers(input: {
       const optedOut =
         name !== DEFAULT_MCP_SERVER &&
         (disabled(servers[name]) || (servers[name] === undefined && !stored.has(account.accountId)))
-      if (!known || optedOut) {
+      if (!known || optedOut || contested(account.accountId, known.handle)) {
         if (name !== DEFAULT_MCP_SERVER && stored.has(account.accountId) && servers[name] === undefined)
           servers[name] = ownEntry(account)
         continue

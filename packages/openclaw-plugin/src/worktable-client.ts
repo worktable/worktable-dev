@@ -1,4 +1,5 @@
 import { name as packageName, version as packageVersion } from "../package.json"
+import { isWorktableHandle } from "./router-core.js"
 import type {
   ToolCallResult,
   ToolDefinition,
@@ -21,7 +22,7 @@ export function worktableMcpEndpoint(server: string): URL {
 /** A Worktable's handle and name as a result gives them, or null. */
 export function worktableLabelOf(result: Record<string, unknown>): WorktableLabel | null {
   const { handle, name } = (result.worktable ?? {}) as { handle?: unknown; name?: unknown }
-  return typeof handle === "string" && handle && typeof name === "string" ? { handle, name } : null
+  return typeof handle === "string" && isWorktableHandle(handle) && typeof name === "string" ? { handle, name } : null
 }
 
 /** Comments a recovered answer already reached, for OpenClaw's retries. */

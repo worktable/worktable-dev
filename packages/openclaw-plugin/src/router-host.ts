@@ -105,7 +105,9 @@ export function trustedReadOnly<T extends Tool>(tools: T[]): T[] {
 export function createRouterHost(routes: Routes, options: RouterHostOptions) {
   const log = options.log ?? (() => undefined)
   const send = options.fetch ?? fetch
-  const byHandle = new Map(routes.worktables.map((worktable) => [worktable.handle, worktable]))
+  // A handle names one Worktable: a later entry never takes an earlier one's place.
+  const byHandle = new Map<string, RoutedWorktable>()
+  for (const worktable of routes.worktables) if (!byHandle.has(worktable.handle)) byHandle.set(worktable.handle, worktable)
   const clients = new Map<string, RoutedClient>()
   const profiles = new Map<string, { at: number; ok: boolean; profile?: Profile }>()
   const refreshing = new Map<string, Promise<void>>()
@@ -154,7 +156,7 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
     async directory() {
       const now = Date.now()
       const waits: Promise<unknown>[] = []
-      for (const worktable of routes.worktables) {
+      for (const worktable of byHandle.values()) {
         const known = profiles.get(worktable.handle)
         if (!known || (!known.ok && now - known.at > PROFILE_RETRY_MS)) waits.push(readProfile(worktable))
         else if (known.ok && now - known.at > PROFILE_TTL_MS) void readProfile(worktable)
@@ -168,7 +170,7 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
         clearTimeout(timer)
       }
       const directory: Directory = {
-        worktables: routes.worktables.map((worktable) => {
+        worktables: [...byHandle.values()].map((worktable) => {
           const known = profiles.get(worktable.handle)
           return {
             handle: worktable.handle,
@@ -220,7 +222,7 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
    */
   async function toolList(signal: AbortSignal): Promise<{ tools: Tool[]; instructions?: string }> {
     const order = claimOrder({
-      worktables: routes.worktables.map((worktable) => ({
+      worktables: [...byHandle.values()].map((worktable) => ({
         handle: worktable.handle,
         name: worktable.name,
         kind: "personal",

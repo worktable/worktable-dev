@@ -156,6 +156,14 @@ export function archiveRecord(spaceId: string, collectionId: string, recordId: s
   ).then((r) => r.record)
 }
 
+/** Put a record back the way it was before one of its kept changes. */
+export function undoRecordChange(spaceId: string, collectionId: string, recordId: string, changeId: string) {
+  return fetchJSON<{ record: RecordFile }>(
+    `/api/spaces/${spaceId}/records/${collectionId}/${encodeURIComponent(recordId)}/history/${encodeURIComponent(changeId)}/undo`,
+    { method: "POST" }
+  ).then((r) => r.record)
+}
+
 export function restoreRecord(spaceId: string, collectionId: string, recordId: string) {
   return fetchJSON<{ ok: boolean; record: RecordFile }>(
     `/api/spaces/${spaceId}/records/${collectionId}/${encodeURIComponent(recordId)}/restore`,

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { RecordChange, RecordFile } from "@worktable/types";
 import { readSpace } from "../store.ts";
 import { agentNamesByPrincipal } from "../agent-connection-store.ts";
-import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, setRecordArchive, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
+import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, setRecordArchive, undoRecordChange, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
 import { recordIndex, recordIndexEnabled } from "../record-index.ts";
 import { noteRecordMutated } from "../search-index.ts";
 import { wsManager } from "../ws.ts";
@@ -301,6 +301,25 @@ recordsRouter.get("/:collectionId/:recordId/history", requireScope("records:read
       : change
   );
   return c.json({ changes, total: data.length });
+});
+
+// Put a record back the way it was before one of its kept changes. A person
+// undoes; an agent writes the earlier value back as an ordinary change.
+recordsRouter.post("/:collectionId/:recordId/history/:changeId/undo", requireScope("records:write"), async (c) => {
+  if (c.get("identity")?.principal?.type === "agent") {
+    return c.json({ error: "Agents write an earlier value back as an ordinary change.", code: "FORBIDDEN" }, 403);
+  }
+  const spaceId = c.req.param("spaceId") ?? "";
+  const collectionId = c.req.param("collectionId") ?? "";
+  const recordId = c.req.param("recordId") ?? "";
+  const changeId = c.req.param("changeId") ?? "";
+  const result = await undoRecordChange(spaceId, collectionId, recordId, changeId, restWriteActor(c));
+  if (result.error || !result.data) return c.json({ error: result.error ?? "Undo failed", code: "CONFLICT" }, 409);
+  if (!result.unchanged) {
+    noteRecordMutated();
+    wsManager.broadcast(spaceId, { type: "record_update", spaceId, collectionId, recordId, data: result.data });
+  }
+  return c.json({ record: result.data });
 });
 
 recordsRouter.patch("/:collectionId/:recordId", requireScope("records:write"), async (c) => {

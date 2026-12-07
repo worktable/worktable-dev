@@ -93,11 +93,13 @@ input,select,textarea,progress,meter{accent-color:var(--primary)}
 
 // While icons are drawn (html-icons.ts), one is 1em square even before it is
 // drawn, so a name the library lacks leaves an icon-sized gap, not an svg's
-// default 300 by 150.
+// default 300 by 150. A QR code (html-qr.ts) is 10em square unless sized.
 const ICONS = `
 svg[data-icon]{vertical-align:-0.125em;flex-shrink:0}
 svg[data-icon]:not([width]){width:1em}
-svg[data-icon]:not([height]){height:1em}`
+svg[data-icon]:not([height]){height:1em}
+svg[data-qr]:not([width]){width:10em}
+svg[data-qr]:not([height]){height:auto;aspect-ratio:1}`
 
 /**
  * The theme and base styles every HTML Doc gets, in the lowest cascade layer,

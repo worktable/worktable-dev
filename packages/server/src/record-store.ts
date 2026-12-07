@@ -1169,30 +1169,33 @@ export async function writeRecord(spaceId: string, record: RecordFile, opts?: Wr
  *  that derive ids from a natural key get add-or-skip for free. Changing an
  *  existing record goes through updateRecord. */
 export async function createRecord(spaceId: string, collectionId: string, input: { id?: string; data: Record<string, unknown>; metadata?: Record<string, unknown>; createdBy?: string; strictFields?: boolean }): Promise<{ data: RecordFile | null; error: string | null; created?: boolean; matchedBy?: string }> {
-  assertSpaceAccess(spaceId, "edit");
-  if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
-  if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
-  // A unique field works like the id: a value another record already holds
-  // returns that record unchanged instead of adding a second one. An id that
-  // already exists wins, so a retry gets the record it named.
-  const result = await withUniqueLock(spaceId, collectionId, async (schema) => {
-    if (input.id && isCanonicalId(input.id) && existsSync(recordPath(spaceId, collectionId, input.id))) {
+  // One write is one call: its change and its Activity line share an id.
+  return batchRecordActivity(async () => {
+    assertSpaceAccess(spaceId, "edit");
+    if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
+    if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
+    // A unique field works like the id: a value another record already holds
+    // returns that record unchanged instead of adding a second one. An id that
+    // already exists wins, so a retry gets the record it named.
+    const result = await withUniqueLock(spaceId, collectionId, async (schema) => {
+      if (input.id && isCanonicalId(input.id) && existsSync(recordPath(spaceId, collectionId, input.id))) {
+        return createRecordInner(spaceId, collectionId, input);
+      }
+      const clash = await findUniqueClash(spaceId, collectionId, schema, input.data);
+      if (clash) {
+        const { data: existing, error } = await readRecord(spaceId, collectionId, clash.recordId);
+        if (!existing) return { data: null, error: error ?? `Record ${clash.recordId} could not be read` };
+        return { data: existing, error: null, created: false, matchedBy: clash.field };
+      }
       return createRecordInner(spaceId, collectionId, input);
+    });
+    if (result.data && result.created) {
+      noteRecordActivity(spaceId, collectionId, "records.added", result.data.id);
+      captureRecordSaved(null, result.data);
+      await noteRecordChange(spaceId, { kind: "added", before: null, after: result.data, call: currentRecordCall() });
     }
-    const clash = await findUniqueClash(spaceId, collectionId, schema, input.data);
-    if (clash) {
-      const { data: existing, error } = await readRecord(spaceId, collectionId, clash.recordId);
-      if (!existing) return { data: null, error: error ?? `Record ${clash.recordId} could not be read` };
-      return { data: existing, error: null, created: false, matchedBy: clash.field };
-    }
-    return createRecordInner(spaceId, collectionId, input);
+    return result;
   });
-  if (result.data && result.created) {
-    noteRecordActivity(spaceId, collectionId, "records.added");
-    captureRecordSaved(null, result.data);
-    await noteRecordChange(spaceId, { kind: "added", before: null, after: result.data, call: currentRecordCall() });
-  }
-  return result;
 }
 
 type RecordActivityAction = "records.added" | "records.updated" | "records.removed" | "records.archived" | "records.restored";
@@ -1202,6 +1205,8 @@ interface RecordActivityCount {
   collectionId: string;
   action: RecordActivityAction;
   count: number;
+  /** The records it covers, up to the first 50. */
+  records: string[];
 }
 
 interface RecordCall {
@@ -1227,8 +1232,8 @@ export async function batchRecordActivity<T>(work: () => Promise<T>): Promise<T>
   try {
     return await recordActivityBatch.run(call, work);
   } finally {
-    for (const { spaceId, collectionId, action, count } of counts.values()) {
-      recordActivity({ spaceId, action, target: { kind: "collection", collectionId }, count });
+    for (const { spaceId, collectionId, action, count, records } of counts.values()) {
+      recordActivity({ spaceId, action, target: { kind: "collection", collectionId }, count, records, calls: [call.id] });
     }
   }
 }
@@ -1237,14 +1242,17 @@ export async function batchRecordActivity<T>(work: () => Promise<T>): Promise<T>
 function noteRecordActivity(
   spaceId: string,
   collectionId: string,
-  action: RecordActivityAction
+  action: RecordActivityAction,
+  recordId: string
 ): void {
   const batch = recordActivityBatch.getStore()?.counts;
   if (batch) {
     const key = `${spaceId}\0${collectionId}\0${action}`;
     const noted = batch.get(key);
-    if (noted) noted.count += 1;
-    else batch.set(key, { spaceId, collectionId, action, count: 1 });
+    if (noted) {
+      noted.count += 1;
+      if (noted.records.length < 50) noted.records.push(recordId);
+    } else batch.set(key, { spaceId, collectionId, action, count: 1, records: [recordId] });
     return;
   }
   recordActivity({
@@ -1252,6 +1260,7 @@ function noteRecordActivity(
     action,
     target: { kind: "collection", collectionId },
     count: 1,
+    records: [recordId],
   });
 }
 
@@ -1380,10 +1389,13 @@ function randomRecordId(): string {
  *  writes nothing: the stored record comes back with `unchanged`, its
  *  "updated by" and time as they were, and Activity says nothing. */
 export async function updateRecord(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown>; ifRevision?: string }): Promise<RecordWriteResult> {
-  assertSpaceAccess(spaceId, "edit");
-  const result = await updateRecordInner(spaceId, collectionId, recordId, patch);
-  if (result.data && !result.unchanged) noteRecordActivity(spaceId, collectionId, "records.updated");
-  return result;
+  // One write is one call: its change and its Activity line share an id.
+  return batchRecordActivity(async () => {
+    assertSpaceAccess(spaceId, "edit");
+    const result = await updateRecordInner(spaceId, collectionId, recordId, patch);
+    if (result.data && !result.unchanged) noteRecordActivity(spaceId, collectionId, "records.updated", recordId);
+    return result;
+  });
 }
 
 async function updateRecordInner(spaceId: string, collectionId: string, recordId: string, patch: { data?: Record<string, unknown>; metadata?: Record<string, unknown>; updatedBy?: string; strictFields?: boolean; ifData?: Record<string, unknown>; ifRevision?: string }): Promise<RecordWriteResult> {
@@ -1525,60 +1537,66 @@ export async function setRecordArchive(
   archive: { archivedBy?: string; reason?: string } | null,
   restoredBy = "user"
 ): Promise<{ data: RecordFile | null; error: string | null }> {
-  assertSpaceAccess(spaceId, "edit");
-  if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
-  if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
-  if (!isCanonicalId(recordId)) return { data: null, error: invalidIdError("record", recordId) };
-  return withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
-    const { data: existing, error } = await readRecord(spaceId, collectionId, recordId);
-    if (error || !existing) return { data: null, error: error ?? `Record not found: ${recordId}` };
-    // Archiving an archived record, or restoring a live one, changes nothing.
-    // Checked under the lock and never written, so of two calls at once the
-    // second leaves who archived it, when and why as the first set them.
-    if (Boolean(existing.archive) === Boolean(archive)) return { data: existing, error: null };
-    const record: RecordFile = {
-      ...existing,
-      // Restamp identity from the ADDRESSED path: this lifecycle write is
-      // meant to work on drifted files, and a stale embedded id/collectionId
-      // (manual move or edit) would otherwise steer writeRecordInner to write
-      // a different path than the one being archived.
-      id: recordId,
-      collectionId,
-      updatedAt: new Date().toISOString(),
-      updatedBy: archive ? archive.archivedBy ?? "user" : restoredBy,
-      archive: archive
-        ? {
-            archivedAt: new Date().toISOString(),
-            archivedBy: archive.archivedBy ?? "user",
-            ...(archive.reason ? { reason: archive.reason } : {}),
-          }
-        : null,
-    };
-    const written = await writeRecordInner(spaceId, record, { skipDataValidation: true });
-    if (written.data) {
-      noteRecordActivity(spaceId, collectionId, archive ? "records.archived" : "records.restored");
-      await noteRecordChange(spaceId, {
-        kind: archive ? "archived" : "restored",
-        before: existing,
-        after: written.data,
-        call: currentRecordCall(),
-        ...(archive?.reason ? { reason: archive.reason } : {}),
-      });
-    }
-    return written;
+  // One write is one call: its change and its Activity line share an id.
+  return batchRecordActivity(async () => {
+    assertSpaceAccess(spaceId, "edit");
+    if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
+    if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
+    if (!isCanonicalId(recordId)) return { data: null, error: invalidIdError("record", recordId) };
+    return withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
+      const { data: existing, error } = await readRecord(spaceId, collectionId, recordId);
+      if (error || !existing) return { data: null, error: error ?? `Record not found: ${recordId}` };
+      // Archiving an archived record, or restoring a live one, changes nothing.
+      // Checked under the lock and never written, so of two calls at once the
+      // second leaves who archived it, when and why as the first set them.
+      if (Boolean(existing.archive) === Boolean(archive)) return { data: existing, error: null };
+      const record: RecordFile = {
+        ...existing,
+        // Restamp identity from the ADDRESSED path: this lifecycle write is
+        // meant to work on drifted files, and a stale embedded id/collectionId
+        // (manual move or edit) would otherwise steer writeRecordInner to write
+        // a different path than the one being archived.
+        id: recordId,
+        collectionId,
+        updatedAt: new Date().toISOString(),
+        updatedBy: archive ? archive.archivedBy ?? "user" : restoredBy,
+        archive: archive
+          ? {
+              archivedAt: new Date().toISOString(),
+              archivedBy: archive.archivedBy ?? "user",
+              ...(archive.reason ? { reason: archive.reason } : {}),
+            }
+          : null,
+      };
+      const written = await writeRecordInner(spaceId, record, { skipDataValidation: true });
+      if (written.data) {
+        noteRecordActivity(spaceId, collectionId, archive ? "records.archived" : "records.restored", recordId);
+        await noteRecordChange(spaceId, {
+          kind: archive ? "archived" : "restored",
+          before: existing,
+          after: written.data,
+          call: currentRecordCall(),
+          ...(archive?.reason ? { reason: archive.reason } : {}),
+        });
+      }
+      return written;
+    });
   });
 }
 
 export async function deleteRecord(spaceId: string, collectionId: string, recordId: string): Promise<{ error: string | null }> {
-  assertSpaceAccess(spaceId, "edit");
-  const existed =
-    isCanonicalId(spaceId) &&
-    isCanonicalId(collectionId) &&
-    isCanonicalId(recordId) &&
-    existsSync(recordPath(spaceId, collectionId, recordId));
-  const result = await deleteRecordInner(spaceId, collectionId, recordId);
-  if (existed && !result.error) noteRecordActivity(spaceId, collectionId, "records.removed");
-  return result;
+  // One write is one call: its change and its Activity line share an id.
+  return batchRecordActivity(async () => {
+    assertSpaceAccess(spaceId, "edit");
+    const existed =
+      isCanonicalId(spaceId) &&
+      isCanonicalId(collectionId) &&
+      isCanonicalId(recordId) &&
+      existsSync(recordPath(spaceId, collectionId, recordId));
+    const result = await deleteRecordInner(spaceId, collectionId, recordId);
+    if (existed && !result.error) noteRecordActivity(spaceId, collectionId, "records.removed", recordId);
+    return result;
+  });
 }
 
 async function deleteRecordInner(spaceId: string, collectionId: string, recordId: string): Promise<{ error: string | null }> {

@@ -9,6 +9,7 @@ import type {
   RecordQueryResult,
 } from "@worktable/types"
 import { queryKeys, type RecordPageParams } from "./queries"
+import type { ActivityChanges } from "./records-api"
 
 export const recordPagesKey = (spaceId: string, collectionId: string) =>
   [...queryKeys.records(spaceId, collectionId), "pages"] as const
@@ -188,6 +189,21 @@ export function applyRecordChange(
     if (shows || throughRelations) {
       refresh.push({ queryKey: query.queryKey, exact: true })
     }
+  }
+  // Opened Activity lines name the record: show its new title, or drop it
+  // once it is deleted. The changes they hold never change.
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: [...queryKeys.records(spaceId, collectionId), "activity-changes"],
+  })) {
+    const data = query.state.data as ActivityChanges | undefined
+    if (!data?.records.some((entry) => entry.id === recordId)) continue
+    queryClient.setQueryData<ActivityChanges>(query.queryKey, {
+      records: record
+        ? data.records.map((entry) =>
+            entry.id === recordId ? { ...entry, record } : entry
+          )
+        : data.records.filter((entry) => entry.id !== recordId),
+    })
   }
   const pointKey = recordPointKey(spaceId, collectionId, recordId)
   if (record) {

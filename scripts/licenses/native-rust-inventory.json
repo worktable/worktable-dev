@@ -518,9 +518,9 @@
     },
     {
       "name": "cookie",
-      "version": "0.18.2",
+      "version": "0.18.3",
       "license": "MIT OR Apache-2.0",
-      "crateSha256": "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87",
+      "crateSha256": "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a",
       "notices": [
         {
           "file": "LICENSE-APACHE",
@@ -1350,9 +1350,9 @@
     },
     {
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "license": "MIT OR Apache-2.0",
-      "crateSha256": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+      "crateSha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
       "notices": [
         {
           "file": "LICENSE-APACHE",
@@ -4067,9 +4067,9 @@
     },
     {
       "name": "tauri",
-      "version": "2.12.5",
+      "version": "2.12.7",
       "license": "Apache-2.0 OR MIT",
-      "crateSha256": "5fb0244332cfb9cee7e2a568bf5da29a36ed8fdbd717f6f47a66b6b7b358c072",
+      "crateSha256": "30fbfbb9dc9a2697b0e96d909ddc295fb18d2d82a58ed542ab8d9eba2edbe6da",
       "notices": [
         {
           "file": "LICENSE-APACHE-2.0",
@@ -4836,9 +4836,9 @@
     },
     {
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "license": "MIT OR Apache-2.0",
-      "crateSha256": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+      "crateSha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
       "notices": [
         {
           "file": "LICENSE-APACHE",

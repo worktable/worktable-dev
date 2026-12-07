@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import {
   cpSync,
+  lstatSync,
+  renameSync,
   closeSync,
   openSync,
   readSync,
@@ -20,7 +22,15 @@ import {
   writeFileSync,
 } from "node:fs"
 import { createRequire } from "node:module"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 import type { ReleaseTarget } from "./release-targets"
 
 const require = createRequire(import.meta.url)
@@ -34,6 +44,14 @@ export function previewHostPlatform(
     ? `mac14${target.arch === "arm64" ? "-arm64" : ""}`
     : `ubuntu24.04-${target.arch}`
 }
+/** Where each Linux release keeps its browser. `worktable preview setup`
+ * writes an AppArmor rule naming this path in every release, so an update
+ * must not move it, whatever layout the upstream archive has. */
+export const LINUX_PREVIEW_EXECUTABLES: Record<ReleaseTarget["arch"], string> =
+  {
+    x64: "browser/chrome-headless-shell-linux64/chrome-headless-shell",
+    arm64: "browser/chrome-linux/headless_shell",
+  }
 function files(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     const path = join(root, entry.name)
@@ -132,6 +150,17 @@ export function assemblePreviewRuntime(
     dereference: true,
   })
   cpSync(source, join(root, "browser"), { recursive: true, dereference: true })
+  let shipped = join(root, "browser", relative(source, executable))
+  if (target.platform === "linux") {
+    const kept = join(root, LINUX_PREVIEW_EXECUTABLES[target.arch])
+    if (shipped !== kept) {
+      if (existsSync(dirname(kept)))
+        throw new Error("Preview browser path is already taken")
+      renameSync(dirname(shipped), dirname(kept))
+      renameSync(join(dirname(kept), basename(shipped)), kept)
+      shipped = kept
+    }
+  }
   if (productFontsRoot) stageProductFonts(productFontsRoot, root)
   const digest = createHash("sha256")
     .update(readFileSync(executable))
@@ -148,7 +177,7 @@ export function assemblePreviewRuntime(
         browserVersion: descriptor.browserVersion,
         platform: target.platform,
         arch: target.arch,
-        executable: join("browser", relative(source, executable)),
+        executable: relative(root, shipped),
         executableSha256: digest,
         installedBytes: shippedFiles.reduce(
           (total, path) => total + statSync(path).size,
@@ -218,7 +247,15 @@ export function verifyPreviewRuntime(
       (manifest.platform !== target.platform || manifest.arch !== target.arch))
   )
     throw new Error("Preview runtime target or version mismatch")
+  if (
+    manifest.platform === "linux" &&
+    manifest.executable !==
+      LINUX_PREVIEW_EXECUTABLES[manifest.arch as ReleaseTarget["arch"]]
+  )
+    throw new Error("Preview browser moved from where AppArmor rules find it")
   const executable = required(manifest.executable)
+  if (lstatSync(join(root, manifest.executable)).isSymbolicLink())
+    throw new Error("Preview browser executable must not be a link")
   if (
     !(statSync(executable).mode & 0o111) ||
     hash(executable) !== manifest.executableSha256

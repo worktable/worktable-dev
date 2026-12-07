@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test"
 import {
   mkdtempSync,
+  lstatSync,
   mkdirSync,
+  renameSync,
+  symlinkSync,
   writeFileSync,
   readFileSync,
   rmSync,
 } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 import { createHash } from "node:crypto"
 import { assemblePreviewRuntime, verifyPreviewRuntime } from "./preview-runtime"
@@ -17,7 +20,9 @@ test("release staging retains a portable driver, exact browser identity and upst
     const driver = join(root, "source-driver")
     const browser = join(root, "source-browser")
     mkdirSync(driver)
-    mkdirSync(join(browser, "linux"), { recursive: true })
+    mkdirSync(join(browser, "chrome-headless-shell-linux64"), {
+      recursive: true,
+    })
     writeFileSync(
       join(driver, "package.json"),
       JSON.stringify({ version: "1.65.2" })
@@ -62,12 +67,12 @@ test("release staging retains a portable driver, exact browser identity and upst
       )
     )
     writeFileSync(
-      join(browser, "linux", "chrome-headless-shell"),
+      join(browser, "chrome-headless-shell-linux64", "chrome-headless-shell"),
       "synthetic executable",
       { mode: 0o755 }
     )
     writeFileSync(
-      join(browser, "linux", "LICENSE.headless_shell"),
+      join(browser, "chrome-headless-shell-linux64", "LICENSE.headless_shell"),
       "Browser notices"
     )
     const destination = join(root, "release")
@@ -91,7 +96,9 @@ test("release staging retains a portable driver, exact browser identity and upst
     expect(readFileSync(join(runtime, "driver", "index.js"), "utf8")).toContain(
       "chromium"
     )
-    expect(manifest.licenses).toContain("browser/linux/LICENSE.headless_shell")
+    expect(manifest.licenses).toContain(
+      "browser/chrome-headless-shell-linux64/LICENSE.headless_shell"
+    )
     expect(manifest.licenses).toContain("driver/LICENSE")
     expect(() =>
       verifyPreviewRuntime(runtime, { platform: "linux", arch: "x64" })
@@ -118,7 +125,38 @@ test("release staging retains a portable driver, exact browser identity and upst
     expect(() => verifyPreviewRuntime(runtime)).toThrow("identity")
     writeFileSync(driverPackage, JSON.stringify({ version: "1.65.2" }))
     expect(() => verifyPreviewRuntime(runtime)).not.toThrow()
-    rmSync(join(browser, "linux", "LICENSE.headless_shell"))
+    // Linux ARM64's archive changed layout upstream. The release keeps the
+    // path installed AppArmor rules name, as a real file.
+    const arm = join(root, "source-arm", "chrome-headless-shell-linux-arm64")
+    mkdirSync(arm, { recursive: true })
+    writeFileSync(join(arm, "chrome-headless-shell"), "arm executable", {
+      mode: 0o755,
+    })
+    writeFileSync(join(arm, "LICENSE.headless_shell"), "Browser notices")
+    const armRelease = join(root, "arm-release")
+    assemblePreviewRuntime(
+      { platform: "linux", arch: "arm64" },
+      armRelease,
+      driver,
+      dirname(arm),
+      fonts
+    )
+    const armRuntime = join(armRelease, "preview-runtime")
+    const armManifest = JSON.parse(
+      readFileSync(join(armRuntime, "manifest.json"), "utf8")
+    )
+    expect(armManifest.executable).toBe("browser/chrome-linux/headless_shell")
+    const armExecutable = join(armRuntime, armManifest.executable)
+    expect(lstatSync(armExecutable).isFile()).toBe(true)
+    expect(armManifest.licenses).toContain(
+      "browser/chrome-linux/LICENSE.headless_shell"
+    )
+    renameSync(armExecutable, `${armExecutable}.real`)
+    symlinkSync(`${armExecutable}.real`, armExecutable)
+    expect(() => verifyPreviewRuntime(armRuntime)).toThrow("link")
+    rmSync(
+      join(browser, "chrome-headless-shell-linux64", "LICENSE.headless_shell")
+    )
     expect(() =>
       assemblePreviewRuntime(
         { platform: "linux", arch: "x64" },

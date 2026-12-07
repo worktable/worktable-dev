@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { hostedOAuthPrincipalId } from "@worktable/hosted-contract"
 import {
   agentConnectionPlatform,
+  DEFAULT_ACCESS_LEVEL,
   isAgentPlatformId,
   isDirectAgentLabel,
   requestedGroups,
@@ -11,6 +12,7 @@ import {
 import { Hono, type Context } from "hono"
 import { requireAgentManager } from "../auth.ts"
 import {
+  approveAgentConnection,
   createAgentCredential,
   findAppAgent,
   disconnectAgentConnection,
@@ -245,6 +247,27 @@ agentConnectionsRouter.patch("/:id", async (c) => {
         404
       )
     }
+    return c.json({ ok: true as const, connection })
+  } catch (error) {
+    if (error instanceof AgentConnectionUpdateError) {
+      return c.json(badRequest(error.message), 400)
+    }
+    throw error
+  }
+})
+
+// On a Team, an owner or admin approves a member's agent that asked to join,
+// choosing its access. Declining is DELETE.
+agentConnectionsRouter.post("/:id/approve", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    level?: unknown
+  } | null
+  const groups = requestedGroups(body?.level ?? DEFAULT_ACCESS_LEVEL, undefined)
+  if (!groups) return c.json(badRequest(BAD_ACCESS), 400)
+  try {
+    const connection = await approveAgentConnection(c.req.param("id"), groups)
+    if (!connection)
+      return c.json({ error: "Agent connection not found", code: "NOT_FOUND" }, 404)
     return c.json({ ok: true as const, connection })
   } catch (error) {
     if (error instanceof AgentConnectionUpdateError) {

@@ -42,6 +42,7 @@ import {
   type EventsCaller,
 } from "../mcp-events.ts"
 import { SKILLS_EXTENSION } from "./skills-extension.ts"
+import { JOIN_PENDING_MESSAGE } from "./helpers.ts"
 import {
   createWorktableMcpServer,
   serverIdentity,
@@ -124,7 +125,9 @@ export async function handleModernMcpRequest(
 
 function createModernServer(exchange: ModernMcpExchange): Server {
   const { info, instructions } = serverIdentity(exchange.server)
-  const skills = exchange.server.skillsExtension === true
+  // A waiting agent sees no skills until it may work here.
+  const skills =
+    exchange.server.skillsExtension === true && !exchange.server.joinPending
   // Pending waits are released. Both tool surfaces use the same task path.
   const server = new Server(info, {
     capabilities: {
@@ -150,7 +153,8 @@ function createModernServer(exchange: ModernMcpExchange): Server {
     relay(exchange, request, ctx)
   )
   server.setRequestHandler("tools/call", (request, ctx) => {
-    const wait = runsTasks(ctx)
+    // A waiting agent's wait answers at once, with join_pending.
+    const wait = runsTasks(ctx) && !exchange.server.joinPending
       ? pendingWait(request, exchange.server.surface)
       : undefined
     return wait
@@ -192,6 +196,7 @@ async function eventsCall<T>(
   if (!partial) {
     throw new ProtocolError(-32600, "Subscribe with an agent's sign-in")
   }
+  if (exchange.server.joinPending) throw new ProtocolError(-32600, JOIN_PENDING_MESSAGE)
   // The request's whole identity when it is this caller's: on Teams,
   // deliveries check access with its team binding.
   const full = currentRequestIdentity()

@@ -1,5 +1,6 @@
 import { levelForScope } from "@worktable/types/agent-connections"
 import type { RequestPrincipal } from "../token-store.ts"
+import { JOIN_PENDING_MESSAGE } from "../team-policy.ts"
 
 export const AGENT_ID = "worktable-agent"
 export const DEFAULT_AGENT_PRINCIPAL: RequestPrincipal = {
@@ -23,6 +24,18 @@ export function ok(data: unknown) {
     ],
     ...(structuredContent ? { structuredContent } : {}),
   }
+}
+
+export { JOIN_PENDING_MESSAGE }
+
+/**
+ * The answer to every call from an agent an owner or admin hasn't approved
+ * yet, in the shape other refusals with a code take.
+ */
+export function mkJoinPendingErr() {
+  return mkErr(
+    JSON.stringify({ error: JOIN_PENDING_MESSAGE, code: "join_pending" }, null, 2)
+  )
 }
 
 export function mkErr(message: string) {

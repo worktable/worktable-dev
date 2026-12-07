@@ -38,8 +38,8 @@ import { teamsEnabled } from "./team-database.ts"
 import { verifyTeamSession } from "./team-session.ts"
 import { hasTeamOperatorAuthority } from "./team-members.ts"
 import {
-  assertCurrentTeamIdentity, assertSpaceAccess, requireTeamHuman,
-  resolveTeamAgentCredential, runWithTeamIdentity, teamMemberForIdentity,
+  assertCurrentTeamIdentity, assertSpaceAccess, isJoinPending, JOIN_PENDING_MESSAGE,
+  requireTeamHuman, resolveTeamAgentCredential, runWithTeamIdentity, teamMemberForIdentity,
 } from "./team-policy.ts"
 
 // ============================================================
@@ -699,6 +699,9 @@ export function requireScope(
     spaceAccess?.(identity) ?? (scope.endsWith(":write") ? "edit" : "read")
   return async (c: Context, next: Next) => {
     const identity = c.get("identity")
+    // An agent waiting for approval is told so, whatever it asked for.
+    if (isJoinPending(identity))
+      return c.json({ error: JOIN_PENDING_MESSAGE, code: "join_pending" }, 403)
     if (!identity || !allowsScope(identity.scopes, scope)) {
       return c.json({ error: "Forbidden", required: scope }, 403)
     }

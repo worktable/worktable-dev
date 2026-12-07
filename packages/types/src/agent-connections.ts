@@ -383,6 +383,11 @@ export interface AgentConnection {
    */
   canManageAccess?: boolean
   canReconnect?: boolean
+  /**
+   * On a Team: when a member's agent asked to join, while it waits for an
+   * owner or admin to approve it. Absent once it may work here.
+   */
+  joinRequestedAt?: string
   id: string
   authKind: AgentConnectionAuthKind
   /** The agent's name, which is also its name in threads. The owner can change it. */

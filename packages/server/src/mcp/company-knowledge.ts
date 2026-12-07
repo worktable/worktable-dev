@@ -22,7 +22,7 @@ import {
 } from "../store.ts"
 import { hasScope } from "../token-store.ts"
 import { docUrlToSendInChat, recordUrlToSendInChat, mcpContentUrl } from "./chat-links.ts"
-import { mkAccessErr, mkErr, ok } from "./helpers.ts"
+import { mkAccessErr, mkErr, mkJoinPendingErr, ok } from "./helpers.ts"
 import type { McpSurface } from "./surface.ts"
 import { isWorktableHandle } from "@worktable/mcp-router"
 import {
@@ -242,6 +242,8 @@ export function registerCompanyKnowledgeTools(
     surface?: McpSurface
     /** For an identified caller: the skills line for this call, if any. */
     notice?: (operationId: string) => Promise<string | null>
+    /** An agent waiting for an owner or admin to approve it here. */
+    joinPending?: boolean
   }
 ): void {
   const worktable = () => (options.surface === "preview" ? worktableLabel() : null)
@@ -266,6 +268,7 @@ export function registerCompanyKnowledgeTools(
       ...oauthToolMetadata(),
     },
     async ({ query }) => measureMcpCall("search", "search.query", async () => withNotice(namingWorktable(await (async () => {
+      if (options.joinPending) return mkJoinPendingErr()
       const denied = requireScope(options.scopes, "search:read", "search")
       if (denied) return denied
       try {
@@ -365,6 +368,7 @@ export function registerCompanyKnowledgeTools(
       ...oauthToolMetadata(),
     },
     async ({ id }) => measureMcpCall("fetch", "company_knowledge.fetch", async () => withNotice(namingWorktable(await (async () => {
+      if (options.joinPending) return mkJoinPendingErr()
       try {
         const target = decodeCompanyKnowledgeId(id)
         const requiredScope =

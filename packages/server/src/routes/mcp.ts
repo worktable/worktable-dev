@@ -24,7 +24,7 @@ import { earlierToolFor } from "../mcp/legacy-calls.ts"
 import { resolveWorkspaceOriginForRequest } from "../workspace-origin.ts"
 import type { TokenIdentity } from "../token-store.ts"
 import type { AnalyticsGrant } from "@worktable/hosted-contract"
-import { runWithTeamIdentity } from "../team-policy.ts"
+import { isJoinPending, runWithTeamIdentity } from "../team-policy.ts"
 import { logError } from "../debug-log.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillsBrief } from "../skill-notices.ts"
@@ -46,7 +46,10 @@ async function connectionSkills(
   identity: TokenIdentity,
   messages: JsonRpcMessage[]
 ): Promise<string | null> {
-  if (!messages.some((message) => message.method === "initialize" || message.method === "server/discover")) {
+  if (
+    isJoinPending(identity) ||
+    !messages.some((message) => message.method === "initialize" || message.method === "server/discover")
+  ) {
     return null
   }
   // As the tools see the caller: the loopback bridge and the legacy token
@@ -72,6 +75,7 @@ function remoteMcpServerOptions(
   return {
     version: "0.0.1",
     scopes: identity.scopes,
+    ...(isJoinPending(identity) ? { joinPending: true } : {}),
     urlOrigin,
     fileLinkBase: hostedFileLinkBase(request),
     surface: configuredMcpSurface(),

@@ -55,6 +55,11 @@ export interface TeamAgent {
   icon: string | null
   /** Team agents only; personal agents follow their member unless narrowed. */
   worktableThreads: WorktableThreadAccess
+  /**
+   * When a member's agent asked to join, while it waits for an owner or
+   * admin to approve it; null once it may work here.
+   */
+  joinRequestedAt: number | null
 }
 
 export interface TeamStatus {

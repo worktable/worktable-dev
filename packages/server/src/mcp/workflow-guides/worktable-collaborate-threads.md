@@ -29,7 +29,7 @@ Keep one continuing conversation in one thread. Do not create a fresh thread for
 
 ## Name the conversation
 
-When the connected tools offer thread naming, give new threads a concise, specific topic using the `title` field on `worktable_threads_post`. Before your first answer to a human-started thread, call `worktable_threads_update` with its location, thread ID, a short topic as `title`, and `onlyIfAutomatic: true`. This preserves any name already chosen by a person or another agent. Do this even when an adapter posts your final reply for you. Naming is conversation housekeeping; it does not authorize other workspace edits. If naming is unavailable or fails, continue answering. Use an unconditional rename only when explicitly asked.
+Give every thread a concise, specific topic with the `title` field on `worktable_threads_post`: when you start a thread, and with your first reply in a thread someone else started. On a reply, the title names the thread only while nobody has named it; a name a person or another agent chose stays. When an adapter posts your final reply for you, it asks for the topic in its own way. Naming is conversation housekeeping; it does not authorize other workspace edits. Rename a thread with `worktable_threads_update` only when explicitly asked.
 
 ## Check addressed messages
 

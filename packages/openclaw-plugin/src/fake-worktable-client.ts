@@ -19,6 +19,7 @@ export class FakeWorktableClient implements WorktableClient {
     authorIdentityId?: string
     deliveryLeaseId?: string
     body: string
+    title?: string
     idempotencyKey: string
   }> = []
   readonly progressEvents: Array<{

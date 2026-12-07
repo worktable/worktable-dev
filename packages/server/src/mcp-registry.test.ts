@@ -454,7 +454,8 @@ describe("released tool surface", () => {
     // A Record read gives its history, an update archives and says what it
     // changed, and delete says where a Record is archived instead. A file
     // update can move one file to another Space. A proposed skill goes in
-    // the Space whose work it guides.
+    // the Space whose work it guides. A reply's title names a thread nobody
+    // has named yet.
     // Every other tool is listed the same on both.
     const waiting = [
       "worktable_state",
@@ -467,7 +468,8 @@ describe("released tool surface", () => {
       "worktable_records_update",
       "worktable_delete",
       "worktable_skills_write",
-      // Reactions.
+      // Reactions, and naming a thread with a reply.
+      "worktable_threads_post",
       "worktable_threads_update",
       "worktable_annotations_write",
       "worktable_annotations_read",

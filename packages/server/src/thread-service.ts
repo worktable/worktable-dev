@@ -77,6 +77,7 @@ import {
   findThread,
   normalizeThreadLocation,
   readThread,
+  threadTitleChosen,
   renameThread,
   scanAllThreadDigests,
   setThreadLifetime,
@@ -512,13 +513,9 @@ export async function postThreadMessageWithStored(
   input: PostThreadInput,
   onProgress?: (update: ThreadProgressUpdate) => void | Promise<void>
 ): Promise<{ result: ThreadPostResult; message: ThreadMessage }> {
+  // On a reply, the title names a thread that still carries its first
+  // message's words, and leaves a chosen name as it is.
   if (input.title !== undefined) {
-    if (input.threadId) {
-      throw new ThreadError(
-        "FORBIDDEN",
-        "Use the rename action to name an existing thread"
-      )
-    }
     input = { ...input, title: ThreadTitleSchema.parse(input.title) }
   }
   const actorBinding = await participantForIdentity(identity)
@@ -658,6 +655,7 @@ export async function postThreadMessageWithStored(
           responseTo,
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
+          ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -1913,6 +1911,8 @@ export async function claimNextDelivery(
        * decides from these whose messages it runs.
        */
       connectedBy: ConnectedBy
+      /** Whether someone named the thread, rather than its first message. */
+      titleChosen: boolean
     })
   | null
 > {
@@ -2053,7 +2053,14 @@ export async function claimNextDelivery(
         })
         throw error
       }
-      return { ...claim, thread, message, connectedBy }
+      return {
+        ...claim,
+        thread,
+        message,
+        connectedBy,
+        // An adapter asks its agent for a topic only while none was chosen.
+        titleChosen: threadTitleChosen(thread),
+      }
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) return null

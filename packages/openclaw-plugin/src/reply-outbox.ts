@@ -30,6 +30,8 @@ export interface RetainedWorktableReply {
   responseTo?: string
   authorIdentityId?: string
   body: string
+  /** The thread's topic, from the answer's first line, for a thread nobody named. */
+  title?: string
   idempotencyKey: string
 }
 
@@ -74,6 +76,7 @@ function isRetainedReply(value: unknown): value is RetainedWorktableReply {
       typeof reply.authorIdentityId === "string") ||
       typeof reply.to === "string") &&
     typeof reply.body === "string" &&
+    (reply.title === undefined || typeof reply.title === "string") &&
     typeof reply.idempotencyKey === "string"
   )
 }

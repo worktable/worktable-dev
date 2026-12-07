@@ -115,7 +115,7 @@ def sender(delivery: dict) -> dict:
     return {"id": member_id, "kind": (member or {}).get("kind") or "unknown", "name": name}
 
 
-def reply_for(delivery: dict, body: str, idempotency_key: str) -> dict:
+def reply_for(delivery: dict, body: str, idempotency_key: str, title: Optional[str] = None) -> dict:
     where = location(delivery)
     reply = {
         "location": where,
@@ -126,9 +126,61 @@ def reply_for(delivery: dict, body: str, idempotency_key: str) -> dict:
         "body": body,
         "idempotencyKey": idempotency_key,
     }
+    if title:
+        reply["title"] = title
     if where.get("kind") == "space":
         reply["spaceId"] = where["spaceId"]
     return reply
+
+
+# A thread nobody has named yet carries its first message's words as its name.
+# Hermes posts the agent's answer through this plugin, so the agent names the
+# thread in that answer: a first line "Topic: ...", which the plugin takes off
+# and sends as the reply's title. Worktable applies it only while the thread is
+# still unnamed.
+
+# Worktable's longest thread name (THREAD_TITLE_MAX_LENGTH).
+TITLE_MAX_LENGTH = 160
+
+TOPIC_REQUEST = (
+    'This thread has no topic yet. Begin your reply with one line: "Topic:" and a few words on '
+    "what the thread is about. Worktable names the thread with it and leaves that line out of "
+    "your reply."
+)
+
+_TOPIC_LINE = re.compile(r"^[\s>#*_]*topic[\s*_]*[:：][\s*_]*(.*)$", re.IGNORECASE)
+
+
+def names_thread(delivery: dict) -> bool:
+    """Whether to ask for a topic: Worktable says nobody named the thread.
+    An older Worktable says nothing and takes no title on a reply."""
+    return delivery.get("titleChosen") is False
+
+
+def split_topic(answer: str) -> tuple[Optional[str], str]:
+    """The topic line an answer starts with, and the answer without it. An
+    answer that is only a topic line, or starts any other way, stays as it is."""
+    lines = answer.split("\n")
+    first = next((index for index, line in enumerate(lines) if line.strip()), None)
+    match = _TOPIC_LINE.match(lines[first]) if first is not None else None
+    if not match:
+        return None, answer
+    body = "\n".join(lines[first + 1 :]).strip()
+    topic = _clean_topic(match.group(1))
+    if not topic or not body:
+        return None, answer
+    return topic, body
+
+
+def _clean_topic(text: str) -> str:
+    plain = re.sub(r"[*_`]+", "", text)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    plain = re.sub(r"^[\"'“‘]+|[\"'”’.]+$", "", plain).strip()
+    if len(plain) <= TITLE_MAX_LENGTH:
+        return plain
+    cut = plain[: TITLE_MAX_LENGTH - 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > TITLE_MAX_LENGTH // 2 else cut).rstrip() + "…"
 
 
 def thread_for_conversation(conversation: str) -> Optional[dict]:

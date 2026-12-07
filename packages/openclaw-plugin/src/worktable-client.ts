@@ -546,6 +546,7 @@ export class McpWorktableClient implements WorktableClient {
     authorIdentityId?: string
     deliveryLeaseId?: string
     body: string
+    title?: string
     idempotencyKey: string
   }): Promise<WorktablePostResult> {
     return (await this.#call("worktable_threads_write", {

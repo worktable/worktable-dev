@@ -292,6 +292,24 @@ async def test_rewrites_links_to_this_worktables_docs_as_portable_paths():
     )
 
 
+async def test_names_a_thread_nobody_named_from_the_answers_topic_line_and_asks_only_then():
+    tools = FakeTools()
+    answer = "**Topic:** Launch plan summary\n\nHere is the summary."
+    dispatcher = FakeDispatcher([answer] * 3)
+    subject = connector(tools, dispatcher)
+
+    await subject.handle({**claimed(), "titleChosen": False})
+    await subject.handle({**claimed("msg_2"), "titleChosen": True})
+    # An older Worktable says nothing, and takes no title on a reply.
+    await subject.handle(claimed("msg_3"))
+
+    assert [turn.name_thread for turn in dispatcher.turns] == [True, False, False]
+    assert tools.replies[0]["title"] == "Launch plan summary"
+    assert tools.replies[0]["body"] == "Here is the summary."
+    for reply in tools.replies[1:]:
+        assert "title" not in reply and reply["body"] == answer
+
+
 async def test_a_failed_turn_runs_again_with_a_new_hermes_message():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())

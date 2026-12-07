@@ -6,6 +6,7 @@ import {
   type WorktableAccess,
 } from "./access.js"
 import type { ReplyOutbox, RetainedWorktableReply } from "./reply-outbox.js"
+import { splitTopic } from "./thread-topic.js"
 import { createHash } from "node:crypto"
 import type {
   AgentDispatcher,
@@ -190,6 +191,7 @@ function upgradeRetainedReply(
     responseTo: delivery.messageId,
     authorIdentityId: delivery.identityId,
     body: reply.body,
+    ...(reply.title ? { title: reply.title } : {}),
     idempotencyKey: reply.idempotencyKey,
   }
 }
@@ -207,6 +209,8 @@ interface DeliveryTurn {
   threadId: string
   /** What the agent reads. */
   body: string
+  /** Whether the agent is asked to name the thread in its answer. */
+  nameThread: boolean
   /** Whose words start the turn; each must pass the owner rule. */
   authors: Array<{
     id: string
@@ -225,27 +229,37 @@ function threadTurn(
   worktableOrigin: string | undefined
 ): DeliveryTurn {
   const location = deliveryLocation(delivery)
+  // Only a Worktable that says nobody named the thread takes a title on a
+  // reply; an older one says nothing.
+  const nameThread = delivery.titleChosen === false
   return {
     conversationId: deliveryConversationId(delivery),
     eventId: deliveryEventId(delivery),
     threadTarget: deliveryThreadTarget(delivery),
     threadId: delivery.threadId,
     body: delivery.message.body,
+    nameThread,
     authors: [deliveryAuthor(delivery)],
-    retain: (reply) => ({
-      location,
-      ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-      threadId: delivery.threadId,
-      inReplyTo: delivery.messageId,
-      responseTo: delivery.messageId,
-      authorIdentityId: delivery.identityId,
-      body: portableWorktableDocLinks(
-        reply,
-        location.kind === "space" ? location.spaceId : "",
-        worktableOrigin
-      ),
-      idempotencyKey: `openclaw:${delivery.messageId}:${delivery.identityId}:reply`,
-    }),
+    retain: (answer) => {
+      const { topic, body } = nameThread
+        ? splitTopic(answer)
+        : { topic: undefined, body: answer }
+      return {
+        location,
+        ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
+        threadId: delivery.threadId,
+        inReplyTo: delivery.messageId,
+        responseTo: delivery.messageId,
+        authorIdentityId: delivery.identityId,
+        body: portableWorktableDocLinks(
+          body,
+          location.kind === "space" ? location.spaceId : "",
+          worktableOrigin
+        ),
+        ...(topic ? { title: topic } : {}),
+        idempotencyKey: `openclaw:${delivery.messageId}:${delivery.identityId}:reply`,
+      }
+    },
     upgrade: (reply) => upgradeRetainedReply(delivery, reply),
   }
 }
@@ -301,6 +315,7 @@ function commentsTurn(delivery: ClaimedWorktableComments): DeliveryTurn {
       .join(",")}`,
     threadId: `comments:${path}`,
     body: commentsText(delivery),
+    nameThread: false,
     authors: delivery.comments.map((comment) => ({
       id: comment.from.id,
       listed: comment.from,
@@ -909,6 +924,7 @@ export class WorktableConnector {
               messageId: delivery.messageId,
               body: turn.body,
               ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
+              ...(turn.nameThread ? { nameThread: true } : {}),
               sender,
               commandAuthorized: current.owner,
             },

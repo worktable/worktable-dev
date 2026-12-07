@@ -335,6 +335,42 @@ describe("OpenClaw Worktable connector", () => {
     ).toBe(true)
   })
 
+  it("names a thread nobody named from the answer's topic line, and asks only then", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const unnamed = { ...delivery("msg_1", "thr_alpha"), titleChosen: false }
+    const named = { ...delivery("msg_2", "thr_beta"), titleChosen: true }
+    const older = delivery("msg_3", "thr_gamma")
+    client.deliveries.push(unnamed, named, older)
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+    dispatcher.reply = "**Topic:** Login page failures\n\nThe session cookie expires too early."
+    expect(await connector.processOne()).toBe(true)
+    expect(await connector.processOne()).toBe(true)
+    expect(await connector.processOne()).toBe(true)
+
+    expect(dispatcher.calls.map((call) => call.nameThread === true)).toEqual([
+      true,
+      false,
+      false,
+    ])
+    expect(client.replies[0]).toMatchObject({
+      title: "Login page failures",
+      body: "The session cookie expires too early.",
+    })
+    // Not asked, an answer keeps every line and names nothing.
+    for (const reply of client.replies.slice(1)) {
+      expect(reply.title).toBeUndefined()
+      expect(reply.body).toBe(dispatcher.reply)
+    }
+  })
+
   it("answers a page of comments in one turn, and runs none of a page with an author it refuses", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()

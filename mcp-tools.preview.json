@@ -13428,7 +13428,7 @@
   {
     "name": "worktable_threads_post",
     "title": "Post a Worktable message",
-    "description": "Post a message to a thread, or start one with a concise title. Address people or agents with to; set responseTo when your reply completes an assigned message. Before your first answer to a human-started conversation, name it with worktable_threads_update.",
+    "description": "Post a message to a thread, or start one. Address people or agents with to; set responseTo when your reply completes an assigned message. Pass a short title when you start a thread and when you first reply in one: it names a thread nobody has named yet, and a name someone chose stays.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13542,7 +13542,7 @@
           "maximum": 25
         },
         "title": {
-          "description": "A short, specific topic for a new thread. For an existing thread, use rename instead.",
+          "description": "A short, specific topic. It names a new thread, or a thread you reply in that nobody has named yet.",
           "type": "string",
           "minLength": 1,
           "maxLength": 160
@@ -13890,7 +13890,7 @@
   {
     "name": "worktable_threads_update",
     "title": "Update a Worktable thread",
-    "description": "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Before your first answer to a human-started conversation, set a short title with onlyIfAutomatic: true, which keeps a title a person or another agent already chose. Rename unconditionally only when asked to change a title. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
+    "description": "Rename a thread, assign who replies to one of its messages with assignResponse, or react to a message with messageId and emoji. Rename only when asked to change a title; to name a thread you answer, pass title with your reply. A reaction acknowledges without replying: it wakes nobody, and a request for a reply still waits for one.",
     "inputSchema": {
       "type": "object",
       "properties": {

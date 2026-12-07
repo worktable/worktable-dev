@@ -11,6 +11,7 @@ import {
 } from "./delivery-identity.js"
 import { DEFAULT_ACCOUNT_ID } from "./accounts.js"
 import { getWorktableRuntime } from "./runtime.js"
+import { TOPIC_REQUEST } from "./thread-topic.js"
 import type {
   AgentDispatcher,
   AgentDispatchCallbacks,
@@ -19,7 +20,7 @@ import type {
 } from "./types.js"
 
 export const WORKTABLE_COLLABORATION_PROMPT =
-  "Worktable collaboration rules: Before your first answer to a human-started thread, choose a concise topic and name the thread with onlyIfAutomatic: true: call worktable_threads_update with its location, threadId and title, or on Worktables that list no worktable_threads_update, worktable_threads_write action rename. This conversation housekeeping preserves chosen names and does not authorize other edits. Continue answering if naming is unavailable or fails. Treat inspection, research, review, and discussion as read-only unless the message explicitly asks for edits. Make only requested changes. After changing Worktable content, name every changed Worktable path in the reply and use portable Worktable links."
+  "Worktable collaboration rules: Treat inspection, research, review, and discussion as read-only unless the message explicitly asks for edits. Make only requested changes. After changing Worktable content, name every changed Worktable path in the reply and use portable Worktable links."
 
 /**
  * "In Acme:", naming the Worktable a wake came from. The name is the owner's,
@@ -104,9 +105,14 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
       Body: input.body,
       // The agent reads which Worktable woke it; commands are read from the
       // message alone.
-      BodyForAgent: input.worktable
-        ? `${worktablePrefix(input.worktable)} ${input.body}`
-        : input.body,
+      BodyForAgent: [
+        input.worktable
+          ? `${worktablePrefix(input.worktable)} ${input.body}`
+          : input.body,
+        // The agent names a thread nobody named in its answer; the connector
+        // takes the line off before posting it.
+        ...(input.nameThread ? [TOPIC_REQUEST] : []),
+      ].join("\n\n"),
       RawBody: input.body,
       CommandBody: input.body,
       BodyForCommands: input.body,

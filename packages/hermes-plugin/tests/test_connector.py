@@ -317,6 +317,7 @@ def test_a_topic_fits_worktables_limit_as_it_counts_it():
     assert len(topic.encode("utf-16-le")) // 2 <= 160 and topic.startswith("🚀")
     assert body == "Body"
     assert split_topic("Topic: " + "a" * 159 + "🚀\nBody")[0] == "a" * 159 + "…"
+    assert split_topic("Topic: Setup\n\n    npm ci\n    npm test")[1] == "    npm ci\n    npm test"
     # An answer that is only a topic line, or starts any other way, stays whole.
     for answer in ["Topic: Release checklist", "It is ready.\nTopic: Release checklist"]:
         assert split_topic(answer) == (None, answer)
@@ -380,6 +381,15 @@ async def test_a_redelivered_message_takes_the_resumed_reply_while_waiting():
 
     assert dispatcher.turns == []
     assert tools.replies[0]["body"] == "Answer after restart."
+
+    # A turn asked for a topic is read that way when it resumes, though the
+    # thread was named while Hermes restarted.
+    store.begin("atlas/thr_1", "atlas/thr_1/msg_2", {"nameThread": True})
+    dispatcher.resumed = "Topic: Launch plan\n\nAnswer after restart."
+    await connector(tools, dispatcher, store).handle({**claimed("msg_2"), "titleChosen": True})
+
+    assert tools.replies[1]["title"] == "Launch plan"
+    assert tools.replies[1]["body"] == "Answer after restart."
 
 
 async def test_runs_the_message_again_when_hermes_does_not_resume_it():

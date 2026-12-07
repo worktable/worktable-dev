@@ -166,9 +166,10 @@ def split_topic(answer: str) -> tuple[Optional[str], str]:
     match = _TOPIC_LINE.match(lines[first]) if first is not None else None
     if not match:
         return None, answer
-    body = "\n".join(lines[first + 1 :]).strip()
+    # Blank lines go, the indentation of the first line kept (a code block).
+    body = re.sub(r"^(?:[ \t]*\n)+", "", "\n".join(lines[first + 1 :])).rstrip()
     topic = _clean_topic(match.group(1))
-    if not topic or not body:
+    if not topic or not body.strip():
         return None, answer
     return topic, body
 

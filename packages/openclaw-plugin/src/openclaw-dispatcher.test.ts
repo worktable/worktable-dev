@@ -134,6 +134,7 @@ describe("OpenClawAgentDispatcher", () => {
       topic: "Release checklist",
       body: "It is ready.",
     })
+    expect(splitTopic("Topic: Setup\n\n    npm ci\n    npm test").body).toBe("    npm ci\n    npm test")
     for (const answer of ["Topic: Release checklist", "It is ready.\nTopic: Release checklist"]) {
       expect(splitTopic(answer)).toEqual({ body: answer })
     }

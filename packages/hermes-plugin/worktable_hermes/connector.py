@@ -268,6 +268,7 @@ class Connector:
                 name_thread=deliveries.names_thread(claimed),
             )
         body: Optional[str] = None
+        shape = self._reply_shape(claimed)
         pending = self._store.pending(conversation)
         if pending and pending.get("event") == event:
             # This message was running when the gateway stopped.
@@ -275,12 +276,19 @@ class Connector:
             retained = self._store.retained(event)
             if retained:
                 return retained
+            if body is not None:
+                # Read as the turn that wrote it was asked: the thread may
+                # have been named since.
+                asked = bool((pending.get("delivery") or {}).get("nameThread"))
+                shape = {key: value for key, value in shape.items() if key != "nameThread"}
+                if asked:
+                    shape["nameThread"] = True
         if body is None:
-            attempt = self._store.begin(conversation, event, self._reply_shape(claimed))
+            attempt = self._store.begin(conversation, event, shape)
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         if not body.strip():
             raise TurnError("EMPTY_REPLY", "Hermes returned an empty reply", retryable=False)
-        reply = self._reply(self._reply_shape(claimed), body)
+        reply = self._reply(shape, body)
         self._store.retain(event, reply)
         return reply
 

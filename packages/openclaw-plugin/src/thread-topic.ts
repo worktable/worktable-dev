@@ -22,9 +22,14 @@ export function splitTopic(reply: string): { topic?: string; body: string } {
   const first = lines.findIndex((line) => line.trim() !== "")
   const match = first === -1 ? null : TOPIC_LINE.exec(lines[first]!)
   if (!match) return { body: reply }
-  const body = lines.slice(first + 1).join("\n").trim()
+  // Blank lines go, the indentation of the first line kept (a code block).
+  const body = lines
+    .slice(first + 1)
+    .join("\n")
+    .replace(/^(?:[ \t]*\n)+/, "")
+    .trimEnd()
   const topic = cleanTopic(match[1]!)
-  if (!topic || !body) return { body: reply }
+  if (!topic || !body.trim()) return { body: reply }
   return { topic, body }
 }
 

@@ -19,6 +19,8 @@ export interface RouterHost {
 export interface RouterOptions {
   /** How long search waits for every Worktable before leaving the late ones out. */
   searchBudgetMs?: number
+  /** How long each Worktable gets to say whether it has an old id, before it counts as not answering. */
+  locateBudgetMs?: number
 }
 
 /** A router error as a tool result, in the form a Worktable returns its own. */
@@ -48,6 +50,7 @@ const DELIVERED_KEPT = 512
  */
 export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const searchBudgetMs = options.searchBudgetMs ?? 1500
+  const locateBudgetMs = options.locateBudgetMs ?? 5000
   const readOnly = new Map<string, boolean>()
   const located = new Map<string, string[]>()
   const lastCall = new Map<string, { ok: boolean; at: number }>()
@@ -110,10 +113,16 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   async function locate(ids: string[], dir: Directory, signal: AbortSignal): Promise<Record<string, string[]>> {
     const answers = await Promise.all(
       dir.worktables.map(async ({ handle }) => {
-        const answer = await host.locate(handle, ids, signal).catch(() => {
-          if (signal.aborted) throw signal.reason
-          return null
-        })
+        // A stalled Worktable must not hold up the one that has the id.
+        const attempt = linked(signal)
+        const timer = setTimeout(() => attempt.abort(new Error("No answer in time")), locateBudgetMs)
+        const answer = await host
+          .locate(handle, ids, attempt.signal)
+          .catch(() => {
+            if (signal.aborted) throw signal.reason
+            return null
+          })
+          .finally(() => clearTimeout(timer))
         return { handle, here: answer ? new Set(answer.here) : null }
       })
     )

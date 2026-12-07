@@ -28,6 +28,7 @@ interface Item {
  */
 class FakeWorktable {
   up = true
+  stallLocate = false
   delay = 0
   /** How long an answer takes to arrive after its items were marked shown. */
   answerDelay = 0
@@ -134,7 +135,7 @@ function entry(handle: string, name: string, isDefault = false): WorktableEntry 
   }
 }
 
-function setup(options: { searchBudgetMs?: number } = {}) {
+function setup(options: { searchBudgetMs?: number; locateBudgetMs?: number } = {}) {
   const worktables = {
     ana: new FakeWorktable(entry(ANA, "Ana's Worktable", true)),
     acme: new FakeWorktable(entry(ACME, "Acme")),
@@ -157,9 +158,10 @@ function setup(options: { searchBudgetMs?: number } = {}) {
         inFlightClaims -= 1
       }
     },
-    locate: async (handle, ids) => {
+    locate: async (handle, ids, signal) => {
       locates.push(ids)
       const worktable = at(handle)
+      if (worktable.stallLocate) await sleep(60_000, signal)
       return worktable.up ? { here: ids.filter((id) => worktable.threads.has(id)) } : null
     },
   }
@@ -371,6 +373,14 @@ describe("a router across three Worktables", () => {
     const { call } = setup()
     await call("search", { query: "plan" })
     expect(error(await call("fetch", { id: SAME_ID }))).toMatchObject({ code: "ambiguous_worktable" })
+  })
+
+  it("finds an old thread id while another Worktable never answers where it is", async () => {
+    const { acme, northwind, call } = setup({ locateBudgetMs: 50 })
+    const old = `thr_${"r".repeat(16)}`
+    northwind.threads.add(old)
+    acme.stallLocate = true
+    expect(data(await call("worktable_threads_read", { threadId: old }))).toMatchObject({ answeredBy: "Northwind" })
   })
 
   it("finds an old thread id once and remembers where it is", async () => {

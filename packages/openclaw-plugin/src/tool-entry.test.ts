@@ -80,6 +80,19 @@ describe("the agent's Worktable tools entries", () => {
     expect(plannedServers({ servers, accounts: accounts.slice(0, 2), labels, command })).toBeNull()
   })
 
+  it("keeps entries the person removed, removed", () => {
+    const labels = new Map([
+      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
+      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
+    ])
+    const { "worktable-acme": _acme, ...withoutAcme } = separate
+    const joined = plannedServers({ servers: withoutAcme, accounts: accounts.slice(0, 2), labels, command })!
+    expect(routes(joined.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
+    expect(joined).not.toHaveProperty("worktable-acme")
+    const { worktable: _first, ...withoutFirst } = separate
+    expect(plannedServers({ servers: withoutFirst, accounts: accounts.slice(0, 2), labels, command })).toBeNull()
+  })
+
   it("keeps entries the person turned off, off", () => {
     const servers = {
       worktable: { ...separate.worktable, enabled: false },
@@ -90,7 +103,7 @@ describe("the agent's Worktable tools entries", () => {
       ["acme", { handle: "p3x8w2ra", name: "Acme" }],
     ])
     // A router the person turns off stays off; a Worktable turned off stays out of it.
-    const router = plannedServers({ servers: { "worktable-acme": servers["worktable-acme"] }, accounts: accounts.slice(0, 2), labels, command })!
+    const router = plannedServers({ servers: { worktable: separate.worktable, "worktable-acme": servers["worktable-acme"] }, accounts: accounts.slice(0, 2), labels, command })!
     const off = plannedServers({ servers: { ...router, worktable: { ...(router.worktable as object), enabled: false } }, accounts: accounts.slice(0, 2), labels, command })
     expect(off).toBeNull()
     expect(router["worktable-acme"]).toEqual(servers["worktable-acme"])

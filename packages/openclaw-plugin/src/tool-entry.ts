@@ -108,9 +108,11 @@ export function plannedServers(input: {
         : undefined
   // Not known yet: leave everything as it is until it is.
   if (previews === undefined) return null
-  // The person turned the first Worktable's own tools off: the others keep
-  // their own entries rather than joining a router that is off.
-  if (previews && disabled(current) && !isRouterEntry(current)) return null
+  // The person turned the first Worktable's own tools off, or removed them:
+  // the others keep their own entries rather than joining a router that is
+  // off, and a removed entry stays removed.
+  const firstRemoved = current === undefined && input.accounts.some((account) => account.accountId === DEFAULT_ACCOUNT_ID)
+  if (previews && !isRouterEntry(current) && (disabled(current) || firstRemoved)) return null
 
   if (previews) {
     const routed: RoutedWorktable[] = []
@@ -119,8 +121,11 @@ export function plannedServers(input: {
       const name = mcpServerName(account.accountId)
       // Before previews or not known yet: it keeps its own entry, and gets
       // back one the router took. One the person turned off stays off and
-      // out of the router.
-      if (!known || (name !== DEFAULT_MCP_SERVER && disabled(servers[name]))) {
+      // out of the router, and one they removed stays removed.
+      const optedOut =
+        name !== DEFAULT_MCP_SERVER &&
+        (disabled(servers[name]) || (servers[name] === undefined && !stored.has(account.accountId)))
+      if (!known || optedOut) {
         if (name !== DEFAULT_MCP_SERVER && stored.has(account.accountId) && servers[name] === undefined)
           servers[name] = ownEntry(account)
         continue

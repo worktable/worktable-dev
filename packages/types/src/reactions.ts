@@ -4,9 +4,6 @@ import { z } from "zod";
 // replying: one emoji, on a thread message, a comment or a reply in one. It
 // never wakes anyone and never posts a message.
 
-/** The quick picks the app offers. Any other single emoji is kept as sent. */
-export const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
-
 /** Different emoji one person or agent may put on one message. */
 export const MAX_REACTIONS_PER_REACTOR = 20;
 

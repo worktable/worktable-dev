@@ -68,6 +68,14 @@ export async function replyAnnotation(spaceId: string, annotationId: string, bod
   );
 }
 
+/** Adds or takes away the caller's emoji on a comment, or on one of its replies by messageId. */
+export function reactToAnnotation(spaceId: string, annotationId: string, input: { emoji: string; remove: boolean; messageId?: string }) {
+  return fetchJSON<{ ok: true; annotation: Annotation }>(
+    `/api/spaces/${spaceId}/annotations/${annotationId}/reactions`,
+    { method: "POST", body: JSON.stringify(input) }
+  );
+}
+
 export async function resolveAnnotation(spaceId: string, annotationId: string, reason?: string) {
   const author = await canonicalUserAuthor();
   return fetchJSON<{ ok: true; annotation: Annotation }>(

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react"
-import type { AnnotationAuthor } from "@worktable/types"
+import type { AnnotationAuthor, Reaction } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { ThreadParticipantAvatar } from "@/components/identity-icons"
+import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown } from "@/components/threads/thread-markdown"
 import { RelativeTime } from "@/lib/time"
 import { authorName } from "./comment-author"
@@ -40,6 +41,9 @@ export function CommentMessage({
   body,
   createdAt,
   title,
+  reactions,
+  selfId,
+  onReact,
   passage,
   onSelectPassage,
   children,
@@ -49,6 +53,11 @@ export function CommentMessage({
   body: string
   createdAt: string
   title?: string
+  reactions?: Reaction[]
+  /** The viewer, as a participant: their own reactions read "You". */
+  selfId?: string
+  /** Adds or takes away the viewer's emoji; absent when they can't react. */
+  onReact?: (emoji: string, remove: boolean) => void
   /** The quoted passage, between the author and the message. */
   passage?: ReactNode
   onSelectPassage?: () => void
@@ -58,7 +67,7 @@ export function CommentMessage({
   return (
     <div
       className={cn(
-        "min-w-0",
+        "group/comment-message min-w-0",
         passage && "grid gap-1.5",
         onSelectPassage &&
           "-mx-2 cursor-pointer rounded-lg px-2 py-1 hover:bg-surface-hover has-[[data-select-passage]:focus-visible]:ring-2 has-[[data-select-passage]:focus-visible]:ring-ring"
@@ -81,6 +90,14 @@ export function CommentMessage({
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           <RelativeTime iso={createdAt} />
         </span>
+        {onReact && (
+          <ReactButton
+            reactions={reactions}
+            selfId={selfId}
+            onReact={onReact}
+            className="ms-auto -my-1 text-muted-foreground hover:text-foreground sm:opacity-0 sm:group-focus-within/comment-message:opacity-100 sm:group-hover/comment-message:opacity-100 sm:has-[[data-popup-open]]:opacity-100"
+          />
+        )}
       </div>
       {passage && <div className="min-w-0 ps-8">{passage}</div>}
       <div className="min-w-0 ps-8">
@@ -93,6 +110,12 @@ export function CommentMessage({
         >
           <ThreadMarkdown messageId={id} body={body} />
         </div>
+        <MessageReactions
+          reactions={reactions}
+          selfId={selfId}
+          onReact={onReact}
+          className="mt-1.5"
+        />
         {children}
       </div>
     </div>

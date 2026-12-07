@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { QUICK_REACTIONS, reactionEmoji, withReaction } from "./reactions"
+import { reactionEmoji, withReaction } from "./reactions"
 
 describe("reactions", () => {
   it("takes exactly one emoji, in one form", () => {
-    for (const emoji of QUICK_REACTIONS) expect(reactionEmoji(emoji)).toBe(emoji)
+    // The app's quick picks are kept as they are.
+    for (const emoji of ["👍", "❤️", "😂", "🎉", "👀", "✅"]) expect(reactionEmoji(emoji)).toBe(emoji)
     expect(reactionEmoji("❤")).toBe("❤️")
     expect(reactionEmoji(" 👍🏽 ")).toBe("👍🏽")
     expect(reactionEmoji("🇩🇪")).toBe("🇩🇪")

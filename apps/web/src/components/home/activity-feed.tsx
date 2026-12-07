@@ -486,8 +486,9 @@ export function ActivityItem({
             aria-label={open ? "Hide Changes" : "Show Changes"}
             onClick={() => setOpen(!open)}
             // The whole row opens the line, an easy target on a phone; the
-            // collection's name above it still goes to the collection.
-            className="ml-1 inline-flex size-5 translate-y-1 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground after:absolute after:inset-0 after:z-10 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+            // collection's name above it still goes to the collection. No
+            // transform here: it would hold the row-wide target to the button.
+            className="ml-1 inline-flex size-5 align-middle items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground after:absolute after:inset-0 after:z-10 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
           >
             <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
           </button>

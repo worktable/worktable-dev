@@ -22,6 +22,7 @@ Outputs go to `.local-dev/perf/`, which Git ignores.
 | `bun run perf:guards`                      | Static speed guards (see `docs/performance.md`)       |
 | `bun scripts/perf/smoke.ts`                | perf-smoke: structural budgets on the 100 fixture     |
 | `bun scripts/perf/gate.ts --results <dir>` | Paired timing gate over click and server results      |
+| `bun scripts/perf/step-back.ts --release` | The last release opens a Worktable this build used    |
 
 ## Fixtures
 
@@ -370,6 +371,27 @@ source) and drives each once with the pull request's harness, untimed, on the
 desktop profile with the release gate's passes. It fails when a journey
 cannot run or never shows its content on either build (`pairing.ts`), never
 on timing.
+
+## One step back
+
+`step-back.ts` is not a speed check. It reuses this lane's fixture and server
+start to hold [rule 17](../../docs/files.md#17-the-previous-release-opens-what-this-one-wrote):
+the previous release must open and serve a Worktable this build has used.
+
+```sh
+git worktree add --detach .local-dev/release v0.1.55
+(cd .local-dev/release && bun install --frozen-lockfile)
+bun scripts/perf/step-back.ts --release .local-dev/release
+```
+
+It generates the `100` fixture with this checkout, starts this checkout's
+server on a copy, requests each endpoint the server timings use and creates a
+Space, stops it, then starts the release's server on the same workspace and
+app folders. It exits 1 when the release does not start, reports itself not
+ready, fails one of those requests or does not list the new Space.
+`.github/workflows/step-back.yml` runs it against the newest `vX.Y.Z` tag on
+pull requests that change `packages/server` or `packages/types`. The fixture is
+never taken from a cache there: this build has to be the one that wrote it.
 
 ## File I/O and SQL per request
 

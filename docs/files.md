@@ -324,8 +324,8 @@ name, A to Z folded, no other Unicode folding), `packages/types/src/file-type-no
 The Doc format registry matches names under the same rule
 (`document-format-registry.ts` uses the table's `foldFileName`).
 
-**Gaps:** nothing yet decides between parts of Worktable on different
-versions.
+Parts of Worktable on different versions are decided by
+[rule 17](#17-the-previous-release-opens-what-this-one-wrote).
 
 ## Writes and versions
 
@@ -909,6 +909,53 @@ Cloud plan's limit, once Cloud passes one, isn't tied to the export cap yet.
 The round trip at the limit is measured on a remote runner, not in a test.
 Share links and visitor comments live in app data, so an export doesn't carry
 them.
+
+## Versions side by side
+
+### 17. The previous release opens what this one wrote
+
+A Worktable that a release has used can still be opened and served by the
+release before it. The older release may not understand something newer, and
+then leaves it alone: it never refuses the Worktable over it, and never deletes
+or rewrites it.
+
+**Why:** an update that goes wrong has to be able to step back to the version
+that worked. That only helps if the older version can run on what the newer
+one left behind. Without this rule, the first start of a new release is a
+one-way door for the whole Worktable.
+
+**What it asks of a change:**
+
+- **Readers ship first.** A new format, store or field that an older release
+  would refuse goes out in two releases: one that can read it, then one that
+  writes it.
+- **Additions over version bumps.** Add a table, a file or an optional field
+  the older release ignores. Raise a store's version only when the older
+  release must not use it, and then by the two-release step above.
+- **Work that cannot be undone waits.** Emptying deleted items, pruning history
+  and one-way storage upgrades start only once the release has been confirmed
+  as the one to keep.
+
+**Where it bites today:** these refuse a version they do not know, so raising
+one is a two-release change: the workspace layout
+(`packages/types/src/workspace-layout.ts`), the team sign-in store
+(`team-database.ts`) and the share links store (`share-links-store.ts`). The
+search index and derived output are rebuilt on a mismatch and need no care.
+
+**Tests:** `scripts/perf/step-back.ts`, run by the `step-back` workflow on
+pull requests that change the server or the shared types. It starts this
+build on a fresh Worktable, serves every screen and creates a Space, then
+starts the latest stable release on the same folders and requires it to serve
+the same screens and list the new Space.
+
+**Gaps:**
+
+- The check uses a Worktable without Teams, share links or visitor comments,
+  so the stores that refuse an unknown version are not exercised by it yet.
+- Nothing confirms a release as the one to keep, so work that cannot be undone
+  still starts on the first run of a new release.
+- One release back only. A Worktable that skips releases going forward has no
+  matching promise going back.
 
 ## Record history
 

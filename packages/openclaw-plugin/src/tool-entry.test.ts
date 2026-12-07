@@ -54,6 +54,11 @@ describe("the agent's Worktable tools entries", () => {
     const rewritten = plannedServers({ servers: joined, accounts: changed, labels, command })!
     expect(routes(rewritten.worktable)!.worktables[1]!.token).toBe("wt_acme_2")
 
+    // Acme leaves previews while the first keeps them: its own entry comes back.
+    const acmeOff = plannedServers({ servers: joined, accounts, labels: new Map([...labels, ["acme", null]]), command })!
+    expect(acmeOff["worktable-acme"]).toEqual(separate["worktable-acme"])
+    expect(routes(acmeOff.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
+
     // Previews off in the first Worktable: back to one entry each.
     const off = new Map([...labels, ["default", null]])
     expect(plannedServers({ servers: joined, accounts, labels: off, command })).toEqual({
@@ -66,6 +71,15 @@ describe("the agent's Worktable tools entries", () => {
     expect(plannedServers({ servers: separate, accounts, labels: off, command })).toBeNull()
   })
 
+  it("leaves the others their own entries while the first Worktable's tools are turned off", () => {
+    const servers = { ...separate, worktable: { ...separate.worktable, enabled: false } }
+    const labels = new Map([
+      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
+      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
+    ])
+    expect(plannedServers({ servers, accounts: accounts.slice(0, 2), labels, command })).toBeNull()
+  })
+
   it("keeps entries the person turned off, off", () => {
     const servers = {
       worktable: { ...separate.worktable, enabled: false },
@@ -75,10 +89,12 @@ describe("the agent's Worktable tools entries", () => {
       ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
       ["acme", { handle: "p3x8w2ra", name: "Acme" }],
     ])
-    const joined = plannedServers({ servers, accounts: accounts.slice(0, 2), labels, command })!
-    expect(joined.worktable).toMatchObject({ enabled: false })
-    expect(joined["worktable-acme"]).toEqual(servers["worktable-acme"])
-    expect(routes(joined.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
+    // A router the person turns off stays off; a Worktable turned off stays out of it.
+    const router = plannedServers({ servers: { "worktable-acme": servers["worktable-acme"] }, accounts: accounts.slice(0, 2), labels, command })!
+    const off = plannedServers({ servers: { ...router, worktable: { ...(router.worktable as object), enabled: false } }, accounts: accounts.slice(0, 2), labels, command })
+    expect(off).toBeNull()
+    expect(router["worktable-acme"]).toEqual(servers["worktable-acme"])
+    expect(routes(router.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
   })
 
   it("picks the first Worktable connected as the Default, else the only one, else none", () => {

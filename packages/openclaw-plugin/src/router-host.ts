@@ -56,6 +56,8 @@ const PROFILE_TTL_MS = 60_000
 /** How long a Worktable that couldn't be read waits before a call tries it again. */
 const PROFILE_RETRY_MS = 30_000
 const STATE_TIMEOUT_MS = 10_000
+/** How long one Worktable gets to list its tools before the next is asked. */
+const LIST_ATTEMPT_MS = 3_000
 /** Ids per locate request, the server's limit. */
 const LOCATE_BATCH = 50
 
@@ -232,7 +234,9 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
     for (const handle of order) {
       try {
         const client = clientFor(handle)
-        const [tools, instructions] = await Promise.all([client.listTools(signal), client.instructions(signal)])
+        // A stalled Worktable leaves time to ask the next one.
+        const attempt = AbortSignal.any([signal, AbortSignal.timeout(LIST_ATTEMPT_MS)])
+        const [tools, instructions] = await Promise.all([client.listTools(attempt), client.instructions(attempt)])
         return { tools: tools as Tool[], ...(instructions ? { instructions } : {}) }
       } catch (error) {
         if (signal.aborted) throw error

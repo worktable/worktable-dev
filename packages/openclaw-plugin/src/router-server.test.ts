@@ -166,6 +166,15 @@ describe("the OpenClaw router", () => {
     expect(writes(acme)).toHaveLength(3)
   })
 
+  it("lists another Worktable's tools while the Default stalls", async () => {
+    const stalled = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => undefined) })
+    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
+    running.push(async () => void stalled.stop(true), acme.stop)
+    const router = start([{ url: stalled.url.href, calls: [], stop: async () => undefined, down: false }, acme], 0)
+    const listed = (await router.request("tools/list")).result as { tools: Array<{ name: string }> }
+    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOLS.map((tool) => tool.name))
+  })
+
   it("asks which Worktable when there is no Default and nothing names one", async () => {
     const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
     const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])

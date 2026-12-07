@@ -23,6 +23,8 @@ export interface LibrarySkill {
   library?: string
   /** The `mcp.servers` entry to read it through, for a Worktable after the first. */
   server?: string
+  /** Through the one `worktable` entry (agent previews): the Worktable to name, `@handle`. */
+  worktable?: string
 }
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -47,7 +49,7 @@ const LIBRARIES = new Set(["worktable", "space", "agent"])
 
 /** What worktable_skills_read reads a skill by. */
 function selector(skill: LibrarySkill): Record<string, string> {
-  return { name: skill.name, ...(skill.read ?? {}) }
+  return { name: skill.name, ...(skill.read ?? {}), ...(skill.worktable ? { worktable: skill.worktable } : {}) }
 }
 
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? []
@@ -189,7 +191,9 @@ export function startLibrary(
     librarySkills(): Promise<Record<string, unknown>>
     close(): Promise<void>
   }>,
-  env?: NodeJS.ProcessEnv
+  env?: NodeJS.ProcessEnv,
+  /** The Worktable's handle while the one `worktable` entry reaches it (agent previews). */
+  routed: () => string | undefined = () => undefined
 ): LibrarySkillFolder {
   const named = account.accountId !== DEFAULT_ACCOUNT_ID
   const folder = new LibrarySkillFolder(
@@ -198,13 +202,18 @@ export function startLibrary(
       const worktable = await client()
       try {
         const skills = librarySkillsFrom(await worktable.librarySkills())
-        return named
-          ? skills.map((skill) => ({
-              ...skill,
-              listed: `${skill.listed}-${account.accountId}`,
-              ...(account.mcpServer ? { server: account.mcpServer } : {}),
-            }))
-          : skills
+        const handle = routed()
+        return skills.map((skill) => ({
+          ...skill,
+          ...(named ? { listed: `${skill.listed}-${account.accountId}` } : {}),
+          // Through the router, the pointer names its Worktable; otherwise
+          // a Worktable after the first is read through its own entry.
+          ...(handle
+            ? { worktable: `@${handle}` }
+            : named && account.mcpServer
+              ? { server: account.mcpServer }
+              : {}),
+        }))
       } finally {
         await worktable.close()
       }

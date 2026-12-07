@@ -108,15 +108,23 @@ export function plannedServers(input: {
         : undefined
   // Not known yet: leave everything as it is until it is.
   if (previews === undefined) return null
+  // The person turned the first Worktable's own tools off: the others keep
+  // their own entries rather than joining a router that is off.
+  if (previews && disabled(current) && !isRouterEntry(current)) return null
 
   if (previews) {
     const routed: RoutedWorktable[] = []
     for (const account of input.accounts) {
       const known = label(account.accountId)
       const name = mcpServerName(account.accountId)
-      // Before previews or not known yet: it keeps its own entry. One the
-      // person turned off stays off and out of the router.
-      if (!known || (name !== DEFAULT_MCP_SERVER && disabled(servers[name]))) continue
+      // Before previews or not known yet: it keeps its own entry, and gets
+      // back one the router took. One the person turned off stays off and
+      // out of the router.
+      if (!known || (name !== DEFAULT_MCP_SERVER && disabled(servers[name]))) {
+        if (name !== DEFAULT_MCP_SERVER && stored.has(account.accountId) && servers[name] === undefined)
+          servers[name] = ownEntry(account)
+        continue
+      }
       routed.push({ account: account.accountId, handle: known.handle, name: known.name, server: account.server, token: account.token })
     }
     const defaultHandle = first ? (routed.find((worktable) => worktable.account === first)?.handle ?? null) : null
@@ -146,7 +154,29 @@ export function plannedServers(input: {
       if (account && name !== DEFAULT_MCP_SERVER && servers[name] === undefined) servers[name] = ownEntry(account)
     }
   }
-  return JSON.stringify(servers) === JSON.stringify(input.servers ?? {}) ? null : servers
+  return canonical(servers) === canonical(input.servers ?? {}) ? null : servers
+}
+
+/** A value as text that ignores key order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    isTable(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : inner
+  )
+}
+
+/** The routes last written, once this Gateway has written any. */
+let written: Routes | null | undefined
+
+/**
+ * The Worktable's handle while the one `worktable` entry reaches this
+ * account, for pointers that must name it; undefined otherwise.
+ */
+export function routedHandle(cfg: OpenClawConfig, accountId: string): string | undefined {
+  const routes =
+    written !== undefined
+      ? written
+      : routesOf((cfg.mcp as { servers?: Servers } | undefined)?.servers?.[DEFAULT_MCP_SERVER])
+  return routes?.worktables.find((worktable) => worktable.account === accountId)?.handle
 }
 
 /** What account starts learned, for the whole Gateway. */
@@ -168,7 +198,7 @@ export async function keepToolEntries(options: {
   label: WorktableLabel | null | undefined
   log?: ConnectorLogger
   command?: RouterCommand
-}): Promise<void> {
+}): Promise<boolean> {
   if (options.label !== undefined) learned.set(options.accountId, options.label)
   const command = options.command ?? routerCommand()
   const log = (line: string) => (options.log?.info ?? options.log?.warn)?.(line)
@@ -182,6 +212,7 @@ export async function keepToolEntries(options: {
         const before = isRouterEntry(mcp.servers?.[DEFAULT_MCP_SERVER])
         const after = isRouterEntry(next[DEFAULT_MCP_SERVER])
         change = after && !before ? "joined" : before && !after ? "separate" : "updated"
+        written = routesOf(next[DEFAULT_MCP_SERVER])
         mcp.servers = next
         draft.mcp = mcp as typeof draft.mcp
       },
@@ -190,12 +221,14 @@ export async function keepToolEntries(options: {
       log("Worktable: agent previews are on, so the agent's Worktable tools now reach every connected Worktable through one entry, worktable.")
     else if (change === "separate")
       log("Worktable: agent previews are off, so each Worktable has its own tools entry again.")
+    return change !== undefined
   })
   writing = pass.catch(() => undefined)
-  await pass
+  return pass
 }
 
 /** For tests: forget what account starts learned. */
 export function forgetLearnedWorktables(): void {
   learned.clear()
+  written = undefined
 }

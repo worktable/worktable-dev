@@ -19,7 +19,9 @@ export function openSettings(section?: SettingsSectionId): void {
   )
 }
 
-// An agent Settings → Agents should open at, taken once by whoever shows it.
+// The agent Settings → Agents should open at. It holds until the person
+// picks something else or Settings closes: on a phone the section mounts
+// again when the sheet takes its phone layout.
 let requestedAgent: string | null = null
 
 /** Open Settings → Agents at one agent, such as a request to join. */
@@ -28,11 +30,12 @@ export function openAgentSettings(agentId: string): void {
   openSettings("agents")
 }
 
-/** The agent asked for by openAgentSettings, once. */
-export function takeRequestedAgent(): string | null {
-  const agentId = requestedAgent
+export function requestedAgentId(): string | null {
+  return requestedAgent
+}
+
+export function clearRequestedAgent(): void {
   requestedAgent = null
-  return agentId
 }
 
 /** Subscribe to openSettings calls; returns the unsubscribe function. */

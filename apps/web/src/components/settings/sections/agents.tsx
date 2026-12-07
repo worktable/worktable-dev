@@ -103,7 +103,11 @@ import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
 import { useSettingsSectionActive } from "../settings-dialog"
-import { onOpenSettings, takeRequestedAgent } from "@/lib/settings-open"
+import {
+  clearRequestedAgent,
+  onOpenSettings,
+  requestedAgentId,
+} from "@/lib/settings-open"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -132,13 +136,13 @@ export function AgentsSection() {
   const [pending, setPending] = useState<PendingAgent[]>([])
   // An agent's key, Add Agent or Advanced: what the pane beside the list
   // shows. Opened from a request in Home's list, that agent.
-  const [selected, setSelected] = useState<string | null>(takeRequestedAgent)
+  const [selected, setSelected] = useState<string | null>(requestedAgentId)
   // On a phone, what's selected is a page of its own.
   const [opened, setOpened] = useState(selected !== null)
   useEffect(
     () =>
       onOpenSettings(() => {
-        const agentId = takeRequestedAgent()
+        const agentId = requestedAgentId()
         if (!agentId) return
         setSelected(agentId)
         setOpened(true)
@@ -242,12 +246,14 @@ export function AgentsSection() {
   }
 
   const select = (key: string) => {
+    clearRequestedAgent()
     if (key !== ADD) setPending([])
     setSelected(key)
     setOpened(true)
   }
   const back = isMobile
     ? () => {
+        clearRequestedAgent()
         setPending([])
         setOpened(false)
       }

@@ -263,7 +263,7 @@ describe("record history", () => {
     )
     const refused = await undo(redo.id)
     expect(refused.status).toBe(409)
-    expect(refused.json.error).toContain("status was changed again by Codex")
+    expect(refused.json.error).toBe("Codex changed status since, so this change can't be undone.")
     // Nothing of it went back, not even the value no one touched.
     const { json } = await request<{ record: { data: Record<string, unknown> } }>("GET", `${queue}/reply-1`)
     expect(json.record.data).toMatchObject({ status: "posted", final_text: "Polished" })

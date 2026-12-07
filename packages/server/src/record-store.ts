@@ -1640,10 +1640,11 @@ export async function undoRecordChange(
       // Newest first: the changes made since.
       return { change: history[at]!, later: history.slice(0, at) };
     };
-    const changedSince = async (later: RecordChange[], touched: (change: RecordChange) => boolean, label: string) => {
+    // Read by the person who asked, beside the history that says when.
+    const changedSince = async (later: RecordChange[], touched: (change: RecordChange) => boolean, what: string, done = "changed") => {
       const since = later.find((change) => touched(change) || change.detailTooLarge);
-      if (!since) return `${label} has changed since, so the change can't be undone.`;
-      return `${label} was changed again by ${await changeMaker(since)} at ${since.at}, so the change can't be undone.`;
+      const who = since ? await changeMaker(since) : "Someone";
+      return `${who} ${done} ${what} since, so this change can't be undone.`;
     };
     if (kind === "archived" || kind === "restored") {
       return withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
@@ -1654,7 +1655,7 @@ export async function undoRecordChange(
         const flipped = (change: RecordChange) => change.kind === "archived" || change.kind === "restored";
         const archived = found.change.kind === "archived";
         if (found.later.some(flipped) || Boolean(existing.archive) !== archived) {
-          return { data: null, error: await changedSince(found.later, flipped, archived ? "It was restored" : "It was archived") };
+          return { data: null, error: await changedSince(found.later, flipped, "it", archived ? "restored" : "archived") };
         }
         return writeArchive(spaceId, collectionId, recordId, existing, archived ? null : { archivedBy: by }, by, changeId);
       });
@@ -1671,13 +1672,13 @@ export async function undoRecordChange(
       // Every value goes back, or none does: part of a change put back makes a
       // Record that never was.
       for (const [values, target, name] of [
-        [change.fields ?? {}, data, (key: string) => key],
-        [change.metadata ?? {}, metadata, (key: string) => `metadata.${key}`],
+        [change.fields ?? {}, data, (key: string) => schema?.fields[key]?.name ?? key],
+        [change.metadata ?? {}, metadata, (key: string) => key],
       ] as const) {
         const touches = values === change.fields ? "fields" : "metadata";
         for (const [key, value] of Object.entries(values)) {
           if (value.beforeTooLarge || value.afterTooLarge) {
-            return { data: null, error: `${name(key)} was too large to keep, so the change can't be undone.` };
+            return { data: null, error: `${name(key)} was too large to keep, so this change can't be undone.` };
           }
           const holds = Object.hasOwn(target, key);
           const left = Object.hasOwn(value, "after");

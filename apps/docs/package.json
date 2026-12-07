@@ -16,10 +16,10 @@
     "preview:host": "DEV_ALLOWED_HOSTS=${DEV_ALLOWED_HOSTS:-docs.worktable.dev,worktable.dev,localhost,127.0.0.1} astro preview --host 0.0.0.0 --port ${WORKTABLE_DOCS_PORT:-7483}"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.1",
+    "@astrojs/starlight": "^0.43.2",
     "@worktable/public-analytics": "workspace:*",
     "@worktable/ui": "workspace:*",
-    "astro": "^7.4.12",
+    "astro": "^7.4.13",
     "starlight-llms-txt": "^0.12.0"
   },
   "devDependencies": {

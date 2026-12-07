@@ -241,7 +241,8 @@ let writing: Promise<unknown> = Promise.resolve()
 /**
  * Record what an account's start learned about its Worktable, and bring the
  * tools entries in line. One line in the Gateway log when the agent's tools
- * change shape.
+ * change shape. True when the routes skill pointers name changed, whether
+ * this start changed the file or found it changed, as connecting again does.
  */
 export async function keepToolEntries(options: {
   accountId: string
@@ -272,12 +273,13 @@ export async function keepToolEntries(options: {
       },
     })
     // What the file holds once written, whether or not this start changed it.
+    const moved = canonical(routes) !== canonical(written ?? null)
     written = routes
     if (change === "joined")
       log("Worktable: agent previews are on, so the agent's Worktable tools now reach every connected Worktable through one entry, worktable.")
     else if (change === "separate")
       log("Worktable: agent previews are off, so each Worktable has its own tools entry again.")
-    return change !== undefined
+    return change !== undefined || moved
   })
   writing = pass.catch(() => undefined)
   return pass

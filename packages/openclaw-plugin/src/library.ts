@@ -201,7 +201,9 @@ export function startLibrary(
   }>,
   env?: NodeJS.ProcessEnv,
   /** The Worktable's handle while the one `worktable` entry reaches it (agent previews). */
-  routed: () => string | undefined = () => undefined
+  routed: () => string | undefined = () => undefined,
+  /** Settles once the routes are known; the first refresh waits for it. */
+  ready: Promise<unknown> = Promise.resolve()
 ): LibrarySkillFolder {
   const named = account.accountId !== DEFAULT_ACCOUNT_ID
   const folder = new LibrarySkillFolder(
@@ -227,6 +229,7 @@ export function startLibrary(
       }
     }
   )
-  folder.start()
+  const start = () => folder.start()
+  void ready.then(start, start)
   return folder
 }

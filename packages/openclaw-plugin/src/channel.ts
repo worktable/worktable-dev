@@ -401,7 +401,7 @@ export const worktableChannel = createChatChannelPlugin({
         // check that fails waits for the next start. Then, with agent
         // previews on, one entry reaches every Worktable (tool-entry.ts).
         const accounts = connectedWorktableAccounts(ctx.cfg)
-        void keepToolsOnConnection({
+        const routesChecked = keepToolsOnConnection({
           cfg: ctx.cfg,
           account: ctx.account,
           connections: accounts,
@@ -489,7 +489,9 @@ export const worktableChannel = createChatChannelPlugin({
           ctx.account,
           () => worktableClient(ctx.account),
           undefined,
-          () => routedHandle(ctx.cfg, ctx.accountId)
+          () => routedHandle(ctx.cfg, ctx.accountId),
+          // Its first pointers wait for this start's route check.
+          routesChecked
         )
         runningLibraries.set(ctx.accountId, skills)
         try {

@@ -56,6 +56,7 @@ export const OPENCLAW_PUBLIC_FILES = [
   "src/router-server.test.ts",
   "src/router-server.ts",
   "src/runtime.ts",
+  "src/thread-topic.ts",
   "src/tool-entry.test.ts",
   "src/tool-entry.ts",
   "src/types.ts",

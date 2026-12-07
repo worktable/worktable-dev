@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@worktable/ui/components/select"
 import { cn } from "@worktable/ui/lib/utils"
-import { ArrowRight, Undo2 } from "lucide-react"
+import { ArrowRight, RotateCcw } from "lucide-react"
 import { queryKeys, useActorName, useSpace } from "@/lib/queries"
 import {
   columnLabel,
@@ -625,7 +625,7 @@ export function RecordHistory({
         open={undoing !== null}
         onOpenChange={(open) => !open && setUndoing(null)}
         title="Undo change"
-        icon={<Undo2 className="size-5 text-primary" />}
+        icon={<RotateCcw className="size-5 text-primary" />}
         description="The record goes back to how it was before this change."
         confirmLabel="Undo"
         loading={undo.isPending}

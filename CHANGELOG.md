@@ -27,6 +27,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Self-hosted Worktables:** `/health` now says whether the Worktable itself is being served, with `ready` and a `readiness` code, as well as that the server answers. Before, it reported `ok` even when the server had refused to open its folder.
 - **Sharing:** In Share, a page with a long name no longer pushes the help icon under the close button.
 - **Grok Bot:** When Grok Bot takes a request and Worktable can't confirm how its run ended, only that request waits for someone to check it and retry. Grok Bot goes on taking new requests. Before, it took nothing more until that one request was retried or unassigned. In the Inbox of the person who asked, the request now reads "No reply from Grok Bot" instead of "Not delivered".
 

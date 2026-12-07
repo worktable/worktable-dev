@@ -261,6 +261,7 @@ import {
   stopWorkspaceRequestAdmissionAndDrain,
 } from "./workspace-request-lifecycle.ts";
 import {
+  beginWorkspaceStartup,
   runWorkspaceStartupRecovery,
   clearWorkspaceRecoveryRequirement,
   onWorkspaceRecoveryRequired,
@@ -1309,6 +1310,7 @@ export function startServer(
   }
 
   let workspaceRejected = false;
+  const workspaceStartup = beginWorkspaceStartup();
   let recoveredWorkspaceReset: Promise<void> | null = null;
   let recoveredDocuments: ReturnType<
     typeof recoverInterruptedDocumentLifecycles
@@ -1356,7 +1358,9 @@ export function startServer(
       }).filter((job) => job.resetRequired)
       if (recovered.length > 0) {
         retireWorkspaceDerivedFiles();
-        recoveredWorkspaceReset = notifyWorkspaceChangeAndWaitOrThrow({
+        // Requests wait for this reset, so the Worktable is not ready until
+        // it settles.
+        recoveredWorkspaceReset = workspaceStartup.track(notifyWorkspaceChangeAndWaitOrThrow({
           type: "workspaceReset",
         })
           .then(async () => {
@@ -1375,11 +1379,12 @@ export function startServer(
           })
           .catch((error) => {
             workspaceRejected = true
+            workspaceStartup.closed("recovery-failed")
             console.error(
               "[workspace] recovered state could not be initialized",
               logError(error)
             )
-          })
+          }))
         console.warn(
           `[Worktable] recovered ${recovered.length} interrupted workspace replacement${recovered.length === 1 ? "" : "s"}`
         );
@@ -1419,8 +1424,12 @@ export function startServer(
       return startStorageUpgradeServer(port, hostname, options, recoveredWorkspaceReset);
     }
     setWorkspaceStorageUpgradeState("ready");
+    workspaceStartup.opened();
   } catch (err) {
     workspaceRejected = true;
+    workspaceStartup.closed(
+      err instanceof WorkspaceAdoptionError ? "not-adopted" : "setup-failed"
+    );
     if (err instanceof WorkspaceAdoptionError) {
       console.error(`[Worktable] refusing to start workspace: ${err.message}`);
     } else {
@@ -1618,6 +1627,8 @@ export function startServer(
       console.error("[Worktable] Space color error:", logError(err))
     );
     starterSeedTask = task;
+    // Requests wait for the seed, so the Worktable is not ready until it lands.
+    workspaceStartup.track(task);
     timeBootTask("starter seed", task);
     trackServerTask(task);
     void task.finally(() => {
@@ -1836,6 +1847,7 @@ export function startServer(
         );
       });
       recoveredDocumentTask = task;
+      workspaceStartup.track(task);
       trackServerTask(task);
       void task.finally(() => {
         if (recoveredDocumentTask === task) recoveredDocumentTask = null;

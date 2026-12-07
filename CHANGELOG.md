@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Sharing:** A short share link can carry the page's name, like `…/k7q2/launch-plan-x4ptw8zrnc`. Turn on **Name in link** in Share; it starts off. Links sent before keep working either way.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
 - **Agents (preview):** With preview tools on, an agent proposing a skill writes its Doc in the Space whose work it guides and uses the Worktable's library only for work across Spaces.
 - **Agents (preview):** With preview tools on, an agent working in a Space sees skills from every Space it can open, that Space's first, so a skill kept in one Space's library still reaches it in another.

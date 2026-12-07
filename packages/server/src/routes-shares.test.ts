@@ -29,6 +29,7 @@ import { publicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
 import { closeShareLinkStores } from "./share-links-store.ts"
+import { shareLinkWords } from "./routes/share-links.ts"
 import { setWidgetArchived, updateWidgetMetadata } from "./widget-store.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import {
@@ -227,6 +228,21 @@ describe("Cloud document share HTTP boundary", () => {
     const listed = await documentLinks(artifact)
     expect(listed.links.find((link) => link.id === short.link.id)?.url).toBe(short.url)
     expect(listed.links.find((link) => link.id === old.link.id)?.url).toBe(old.url)
+    expect(short.link.pageNameInLink).toBe(false)
+    // The page's name goes in only when the owner turns it on; the code stays.
+    const named = async (pageNameInLink: boolean) => {
+      const res = await ownerRequest("PATCH", `/${short.link.id}`, { pageNameInLink })
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { link: { url: string; pageNameInLink: boolean } }).link
+    }
+    const withName = await named(true)
+    expect(withName.pageNameInLink).toBe(true)
+    expect(withName.url).toBe(short.url.replace("/d3m0/", "/d3m0/notes-"))
+    expect((await documentLinks(artifact)).links.find((link) => link.id === short.link.id)?.url).toBe(withName.url)
+    expect((await named(false)).url).toBe(short.url)
+    expect(shareLinkWords("Café: Q4 plan / Draft!")).toBe("cafe-q4-plan-draft")
+    expect(shareLinkWords("計画")).toBe("")
+    expect(shareLinkWords("A very long page name that keeps going on and on")).toBe("a-very-long-page-name-that-keeps-going")
     const resolve = (admitted: boolean) => app().fetch(
       new Request("http://tenant/public/share/short", {
         method: "POST",

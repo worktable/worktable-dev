@@ -97,11 +97,10 @@ export function startGrokBotRuntime(
           await updateGrokBot(connection, { wake: undefined })
         continue
       }
-      if (
-        connection.error ||
-        deliveries.some((d) => d.error?.code === "REMOTE_EXECUTION_UNCONFIRMED")
-      )
-        continue
+      // A run whose outcome is unknown marks only its own request, which
+      // waits for a person to retry it. Once its deadline passed the routine
+      // may not continue it, so the Bot takes other work.
+      if (connection.error) continue
       const team = currentTeamWorktable()
       const agent = team
         ? teamAgentForParticipantKey(connection.participantKey)

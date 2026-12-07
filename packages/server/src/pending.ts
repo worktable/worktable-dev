@@ -234,6 +234,9 @@ function failedDeliveries(failures: ViewerDeliveryFailure[]): PendingItem[] {
     threadId: failure.threadId,
     threadTitle: failure.threadTitle,
     agentName: failure.recipientName ?? "the agent",
+    ...(failure.activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"
+      ? { unconfirmed: true as const }
+      : {}),
   }))
 }
 

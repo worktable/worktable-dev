@@ -63,40 +63,59 @@ export type WorkspaceReadiness =
   | "recovery-required"
   | WorkspaceClosedReason
 
-let workspaceOpened = false
-let workspaceClosedReason: WorkspaceClosedReason | null = null
-let pendingStartupWork = 0
-
-/** A server start begins from nothing known about its workspace. */
-export function beginWorkspaceStartup(): void {
-  workspaceOpened = false
-  workspaceClosedReason = null
-  pendingStartupWork = 0
+type WorkspaceStartupState = {
+  opened: boolean
+  closedReason: WorkspaceClosedReason | null
+  pending: Set<Promise<unknown>>
 }
 
-export function markWorkspaceOpened(): void {
-  workspaceOpened = true
+/** What one server start reports about its workspace. */
+export interface WorkspaceStartup {
+  opened(): void
+  /** The first reason stands: later failures follow from it. */
+  closed(reason: WorkspaceClosedReason): void
+  /** Requests wait on this work, so the workspace is not ready until it settles. */
+  track<T>(work: Promise<T>): Promise<T>
 }
 
-/** The first reason stands: later failures follow from it. */
-export function markWorkspaceClosed(reason: WorkspaceClosedReason): void {
-  workspaceClosedReason ??= reason
-}
+const newStartupState = (): WorkspaceStartupState => ({
+  opened: false,
+  closedReason: null,
+  pending: new Set(),
+})
+let currentStartup = newStartupState()
 
-/** Requests wait on this work, so the workspace is not ready until it settles. */
-export function trackWorkspaceStartupWork<T>(work: Promise<T>): Promise<T> {
-  pendingStartupWork += 1
-  const settle = () => {
-    pendingStartupWork -= 1
+/**
+ * A server start begins from nothing known about its workspace. Each start
+ * reports through its own handle, so work left over from a start that was
+ * abandoned cannot change what the next one reports.
+ */
+export function beginWorkspaceStartup(): WorkspaceStartup {
+  const state = newStartupState()
+  currentStartup = state
+  return {
+    opened() {
+      state.opened = true
+    },
+    closed(reason) {
+      state.closedReason ??= reason
+    },
+    track(work) {
+      state.pending.add(work)
+      const settle = () => {
+        state.pending.delete(work)
+      }
+      work.then(settle, settle)
+      return work
+    },
   }
-  work.then(settle, settle)
-  return work
 }
 
 export function workspaceReadiness(): WorkspaceReadiness {
-  if (workspaceClosedReason) return workspaceClosedReason
+  if (currentStartup.closedReason) return currentStartup.closedReason
   if (recoveryRequiredReason) return "recovery-required"
-  if (!workspaceOpened || pendingStartupWork > 0) return "starting"
+  if (!currentStartup.opened || currentStartup.pending.size > 0)
+    return "starting"
   return "ready"
 }
 

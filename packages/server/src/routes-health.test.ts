@@ -6,6 +6,10 @@ import {
   healthRouter,
 } from "./routes/health.ts"
 import {
+  beginWorkspaceStartup,
+  resetWorkspaceSafetyForTests,
+} from "./workspace-safety.ts"
+import {
   scheduleWorkspaceReplacement,
   setWorkspaceReplacementExecutor,
   type ScheduledWorkspaceReplacement,
@@ -22,12 +26,49 @@ describe("health route", () => {
     // The CLI's healthCheck requires this marker to avoid treating a foreign
     // process answering /health with {"ok":true} as a running Worktable.
     expect(body.service).toBe("worktable")
-    // No server has opened a workspace in this process, so none is ready.
-    expect(body).toMatchObject({ ready: false, readiness: "starting" })
     expect(body.desktopConnection).toEqual({
       protocolVersion: DESKTOP_CONNECTION_PROTOCOL_VERSION,
       provider: "selfHosted",
     })
+  })
+
+  it("is not ready until this server start has opened its workspace and finished what requests wait on", async () => {
+    try {
+      // A start that was abandoned with work still running.
+      let finishAbandoned = () => {}
+      beginWorkspaceStartup().track(
+        new Promise<void>((resolve) => {
+          finishAbandoned = resolve
+        })
+      )
+
+      const startup = beginWorkspaceStartup()
+      expect(healthPayload()).toMatchObject({
+        ready: false,
+        readiness: "starting",
+      })
+      let finishSeed = () => {}
+      const seed = startup.track(
+        new Promise<void>((resolve) => {
+          finishSeed = resolve
+        })
+      )
+      startup.opened()
+      // The abandoned start's work settling says nothing about this one.
+      finishAbandoned()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(healthPayload().readiness).toBe("starting")
+
+      finishSeed()
+      await seed
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(healthPayload()).toMatchObject({
+        ready: true,
+        readiness: "ready",
+      })
+    } finally {
+      resetWorkspaceSafetyForTests()
+    }
   })
 
   it("says a replacement is running for as long as it refuses workspace requests", async () => {

@@ -262,13 +262,10 @@ import {
 } from "./workspace-request-lifecycle.ts";
 import {
   beginWorkspaceStartup,
-  markWorkspaceClosed,
-  markWorkspaceOpened,
   runWorkspaceStartupRecovery,
   clearWorkspaceRecoveryRequirement,
   onWorkspaceRecoveryRequired,
   requireWorkspaceRecovery,
-  trackWorkspaceStartupWork,
   workspaceRecoveryRequired,
 } from "./workspace-safety.ts"
 import { startWorkspaceTransferMaintenance } from "./workspace-transfer-jobs.ts";
@@ -1313,7 +1310,7 @@ export function startServer(
   }
 
   let workspaceRejected = false;
-  beginWorkspaceStartup();
+  const workspaceStartup = beginWorkspaceStartup();
   let recoveredWorkspaceReset: Promise<void> | null = null;
   let recoveredDocuments: ReturnType<
     typeof recoverInterruptedDocumentLifecycles
@@ -1363,7 +1360,7 @@ export function startServer(
         retireWorkspaceDerivedFiles();
         // Requests wait for this reset, so the Worktable is not ready until
         // it settles.
-        recoveredWorkspaceReset = trackWorkspaceStartupWork(notifyWorkspaceChangeAndWaitOrThrow({
+        recoveredWorkspaceReset = workspaceStartup.track(notifyWorkspaceChangeAndWaitOrThrow({
           type: "workspaceReset",
         })
           .then(async () => {
@@ -1382,7 +1379,7 @@ export function startServer(
           })
           .catch((error) => {
             workspaceRejected = true
-            markWorkspaceClosed("recovery-failed")
+            workspaceStartup.closed("recovery-failed")
             console.error(
               "[workspace] recovered state could not be initialized",
               logError(error)
@@ -1427,10 +1424,10 @@ export function startServer(
       return startStorageUpgradeServer(port, hostname, options, recoveredWorkspaceReset);
     }
     setWorkspaceStorageUpgradeState("ready");
-    markWorkspaceOpened();
+    workspaceStartup.opened();
   } catch (err) {
     workspaceRejected = true;
-    markWorkspaceClosed(
+    workspaceStartup.closed(
       err instanceof WorkspaceAdoptionError ? "not-adopted" : "setup-failed"
     );
     if (err instanceof WorkspaceAdoptionError) {
@@ -1631,7 +1628,7 @@ export function startServer(
     );
     starterSeedTask = task;
     // Requests wait for the seed, so the Worktable is not ready until it lands.
-    trackWorkspaceStartupWork(task);
+    workspaceStartup.track(task);
     timeBootTask("starter seed", task);
     trackServerTask(task);
     void task.finally(() => {
@@ -1850,7 +1847,7 @@ export function startServer(
         );
       });
       recoveredDocumentTask = task;
-      trackWorkspaceStartupWork(task);
+      workspaceStartup.track(task);
       trackServerTask(task);
       void task.finally(() => {
         if (recoveredDocumentTask === task) recoveredDocumentTask = null;

@@ -1,5 +1,5 @@
 import { managesTeam } from "@worktable/types"
-import { useRef, useState } from "react"
+import { lazy, Suspense, useRef, useState } from "react"
 import {
   useInfiniteQuery,
   useMutation,
@@ -8,7 +8,14 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query"
-import { Copy, Link2, Loader2, MoreVertical, Unlink } from "lucide-react"
+import {
+  Copy,
+  Link2,
+  Loader2,
+  MoreVertical,
+  QrCode,
+  Unlink,
+} from "lucide-react"
 import type {
   DocumentShareLinks,
   ShareLink,
@@ -39,6 +46,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@worktable/ui/components/select"
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from "@worktable/ui/components/responsive-dialog"
 import { SettingRow } from "@worktable/ui/components/setting-row"
 import { Skeleton } from "@worktable/ui/components/skeleton"
 import { toast } from "@worktable/ui/components/sonner"
@@ -76,6 +89,8 @@ import {
 } from "@/lib/share-links"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
 import { SettingsGroup } from "../settings-group"
+
+const ShareLinkQr = lazy(() => import("@/components/share-link-qr"))
 import { useSettingsSectionActive } from "../settings-dialog"
 
 // Settings → Sharing: every share link the reader may oversee, and for owners
@@ -533,6 +548,7 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
   const [spaceId, setSpaceId] = useState("all")
   const [status, setStatus] = useState<StatusChoice>("all")
   const [revoking, setRevoking] = useState<ShareLink | null>(null)
+  const [qrLink, setQrLink] = useState<ShareLink | null>(null)
   const filters = filtersFor(spaceId, status)
   const pages = useInfiniteQuery({
     queryKey: allShareLinksQueryKey(filters),
@@ -671,6 +687,7 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
                     link={link}
                     space={spacesById.get(link.spaceId)}
                     spaceName={spaceName(link.spaceId)}
+                    onQr={() => setQrLink(link)}
                     onRevoke={() => {
                       revoke.reset()
                       setRevoking(link)
@@ -689,6 +706,7 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
                 key={link.id}
                 link={link}
                 spaceName={spaceName(link.spaceId)}
+                onQr={() => setQrLink(link)}
                 onRevoke={() => {
                   revoke.reset()
                   setRevoking(link)
@@ -740,6 +758,28 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
           </p>
         ) : null}
       </ConfirmDialog>
+      <ResponsiveDialog
+        open={qrLink !== null}
+        onOpenChange={(open) => {
+          if (!open) setQrLink(null)
+        }}
+      >
+        <ResponsiveDialogContent className="sm:max-w-sm">
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle className="truncate pr-8">
+              {qrLink ? documentName(qrLink) : ""}
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          {qrLink?.url ? (
+            <Suspense fallback={<Skeleton className="size-52 rounded-xl" />}>
+              <ShareLinkQr
+                url={qrLink.url}
+                title={qrLink.label || documentName(qrLink)}
+              />
+            </Suspense>
+          ) : null}
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
     </section>
   )
 }
@@ -750,9 +790,11 @@ function documentName(link: ShareLink): string {
 
 function LinkMenu({
   link,
+  onQr,
   onRevoke,
 }: {
   link: ShareLink
+  onQr: () => void
   onRevoke: () => void
 }) {
   if (!link.canManage || link.status === "revoked") return null
@@ -779,6 +821,12 @@ function LinkMenu({
             Copy Link
           </DropdownMenuItem>
         ) : null}
+        {link.url ? (
+          <DropdownMenuItem onClick={onQr}>
+            <QrCode className="mr-2 size-4" />
+            QR Code
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem variant="destructive" onClick={onRevoke}>
           <Unlink className="mr-2 size-4" />
           Revoke Link
@@ -792,11 +840,13 @@ function LinkRow({
   link,
   space,
   spaceName,
+  onQr,
   onRevoke,
 }: {
   link: ShareLink
   space: Parameters<typeof SpaceIcon>[0]["space"] | undefined
   spaceName: string
+  onQr: () => void
   onRevoke: () => void
 }) {
   const expiry = shareLinkExpiry(link)
@@ -869,7 +919,7 @@ function LinkRow({
         </span>
       </TableCell>
       <TableCell className="pr-2 pl-0 text-right align-middle">
-        <LinkMenu link={link} onRevoke={onRevoke} />
+        <LinkMenu link={link} onQr={onQr} onRevoke={onRevoke} />
       </TableCell>
     </TableRow>
   )
@@ -879,10 +929,12 @@ function LinkRow({
 function LinkItem({
   link,
   spaceName,
+  onQr,
   onRevoke,
 }: {
   link: ShareLink
   spaceName: string
+  onQr: () => void
   onRevoke: () => void
 }) {
   return (
@@ -919,7 +971,7 @@ function LinkItem({
           ))}
         </p>
       </div>
-      <LinkMenu link={link} onRevoke={onRevoke} />
+      <LinkMenu link={link} onQr={onQr} onRevoke={onRevoke} />
     </li>
   )
 }

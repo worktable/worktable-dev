@@ -9,7 +9,7 @@
 
 import { createInterface } from "node:readline"
 import type { Readable, Writable } from "node:stream"
-import { createRouter, type Tool, type ToolResult } from "../../mcp-router/src/index.ts"
+import { createRouter, type Tool, type ToolResult } from "./router-core.js"
 import { createRouterHost, trustedReadOnly, type RouterHostOptions, type Routes } from "./router-host.js"
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]

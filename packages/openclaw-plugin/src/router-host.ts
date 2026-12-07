@@ -11,8 +11,8 @@ import type {
   ToolResult,
   WorktableAccess,
   WorktableEntry,
-} from "../../mcp-router/src/index.ts"
-import { claimOrder } from "../../mcp-router/src/index.ts"
+} from "./router-core.js"
+import { claimOrder } from "./router-core.js"
 import { READ_ONLY_TOOLS } from "./read-only-tools.js"
 import type { ToolCallResult, ToolDefinition } from "./types.js"
 

@@ -8,6 +8,7 @@ import {
   exportOpenClawPlugin,
   OPENCLAW_PUBLIC_FILES,
   OPENCLAW_SKILL_FILES,
+  OPENCLAW_VENDOR_FILES,
 } from "./export-openclaw-plugin"
 
 const temporaryDirectories: string[] = []
@@ -34,6 +35,7 @@ describe("OpenClaw public source exporter", () => {
 
       expect(Object.keys(manifest.files)).toEqual([
         ...OPENCLAW_PUBLIC_FILES,
+        ...OPENCLAW_VENDOR_FILES,
         ...OPENCLAW_SKILL_FILES,
       ])
       for (const [path, expected] of Object.entries(manifest.files)) {
@@ -66,12 +68,16 @@ describe("OpenClaw public source exporter", () => {
       )
 
       const build = await Bun.build({
-        entrypoints: [join(output, "index.ts"), join(output, "setup-entry.ts")],
+        entrypoints: [join(output, "index.ts"), join(output, "setup-entry.ts"), join(output, "router.ts")],
         target: "node",
         packages: "external",
         write: false,
       })
       expect(build.success).toBe(true)
+      // The router comes from the export's own copy, not from outside it.
+      expect(await readFile(join(output, "src/router-core.ts"), "utf8")).toContain(
+        '"../vendor/mcp-router/index.ts"'
+      )
     },
     REAL_IO_TIMEOUT_MS
   )

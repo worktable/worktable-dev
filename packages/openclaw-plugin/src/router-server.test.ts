@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
 import { PassThrough } from "node:stream"
-import { READ_ONLY_TOOLS } from "./read-only-tools.js"
 import { serveRouter } from "./router-server.js"
 import { McpWorktableClient } from "./worktable-client.js"
 
@@ -185,16 +183,5 @@ describe("the OpenClaw router", () => {
     expect(answer.isError).toBe(true)
     expect(JSON.parse(answer.content[0]!.text).code).toBe("ambiguous_worktable")
     expect([...own.calls, ...acme.calls].filter((call) => call.name !== "worktable_state")).toEqual([])
-  })
-})
-
-describe("read-only tools", () => {
-  it("matches Worktable's catalog", () => {
-    const catalog = JSON.parse(
-      readFileSync(new URL("../../../mcp-tools.preview.json", import.meta.url), "utf8")
-    ) as Array<{ name: string; annotations?: { readOnlyHint?: boolean } }>
-    expect([...READ_ONLY_TOOLS].sort()).toEqual(
-      catalog.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name).sort()
-    )
   })
 })

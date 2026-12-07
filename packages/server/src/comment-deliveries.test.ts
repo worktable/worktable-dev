@@ -650,8 +650,8 @@ describe("comments delivered to an agent's runtime", () => {
     for (const c of (failing as unknown as { comments: Array<{ requestId: string }> }).comments)
       expect(states.get(c.requestId)?.state).toBe("queued")
 
-    // A run Grok never confirms holds its other work, until its comment is
-    // resolved.
+    // A run Grok never confirms stays on its own comments, for a person to
+    // retry; the Bot goes on to other work.
     const unconfirmed = (await claimNextDelivery(grok, 0, 2, { comments: true }))!
     const owner = await runtime(grok, "released")
     await owner.call("worktable_thread_delivery", {
@@ -667,19 +667,14 @@ describe("comments delivered to an agent's runtime", () => {
         record.leaseExpiresAt = new Date(0).toISOString()
     await writeFile(path, JSON.stringify(file))
     await comment("notes", grokId, "Unrelated work.")
-    expect(await claimNextDelivery(grok, 0, 2, { comments: true })).toBeNull()
-    for (const c of (unconfirmed as unknown as { comments: Array<{ annotationId: string }> })
-      .comments) {
-      const resolved = await app.request(
-        `/api/spaces/demo/annotations/${c.annotationId}/resolve`,
-        { method: "POST" }
-      )
-      expect(resolved.status).toBe(200)
-    }
     const next = (await claimNextDelivery(grok, 0, 2, { comments: true })) as {
       kind?: string
       page?: { path: string }
     } | null
     expect(next).toMatchObject({ kind: "comments", page: { path: "notes" } })
+    const after = await commentDeliveryStates()
+    for (const c of (unconfirmed as unknown as { comments: Array<{ requestId: string }> })
+      .comments)
+      expect(after.get(c.requestId)?.state).toBe("failed")
   }, 30_000)
 })

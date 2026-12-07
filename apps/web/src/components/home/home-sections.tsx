@@ -84,7 +84,9 @@ function PendingRow({
       : item.kind === "commentRequest"
         ? "commented"
         : item.kind === "deliveryFailed"
-          ? `Not delivered to ${item.agentName}`
+          ? item.unconfirmed
+            ? `No reply from ${item.agentName}`
+            : `Not delivered to ${item.agentName}`
           : item.kind === "visitorCommentsPaused"
             ? "Comments paused"
             : item.kind === "skillProposal"

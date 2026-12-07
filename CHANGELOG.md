@@ -25,6 +25,10 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 
+### Fixed
+
+- **Grok Bot:** When Grok Bot takes a request and Worktable can't confirm how its run ended, only that request waits for someone to check it and retry. Grok Bot goes on taking new requests. Before, it took nothing more until that one request was retried or unassigned. In the Inbox of the person who asked, the request now reads "No reply from Grok Bot" instead of "Not delivered".
+
 ## [0.1.55] - 2026-12-04
 
 ### Added

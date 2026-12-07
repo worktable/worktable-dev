@@ -165,6 +165,8 @@ export type PendingItem =
       threadId: string
       threadTitle: string
       agentName: string
+      /** The agent took it and went quiet: whether it ran is unknown. */
+      unconfirmed?: true
     }
   | {
       /** An agent's proposed change to a skill library, for a person who may approve it. */

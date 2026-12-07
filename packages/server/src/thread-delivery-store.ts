@@ -565,8 +565,8 @@ export async function grokBotDeliveries(participantId: string) {
 
 /**
  * A comment delivery still waiting on its agent. One whose run was never
- * confirmed counts too: it holds the agent's other work until it is retried
- * or its comment stops waiting.
+ * confirmed counts too: it stays the agent's until it is retried or its
+ * comment stops waiting.
  */
 function commentWaiting(record: DeliveryRecord): boolean {
   return (
@@ -1123,7 +1123,6 @@ export async function nextThreadDeliveryEligibleAt(
   if (policy) {
     if (!policy.enabled || policy.error) return undefined
     const records = (await readDeliveryState()).deliveries.filter((r) => r.participantId === participantId)
-    if (records.some((r) => r.error?.code === "REMOTE_EXECUTION_UNCONFIRMED")) return undefined
     const running = records.find(active)
     if (running) return running.leaseExpiresAt ? Date.parse(running.leaseExpiresAt) : now
   }
@@ -1202,8 +1201,7 @@ export async function claimThreadDelivery(
         await saveFile(file)
         for (const record of expired) notify(record)
       }
-      if ((options.authenticatedPrincipalId && options.authenticatedPrincipalId !== policy.principalId) || !policy.enabled || policy.error || file.deliveries.some((r) => r.participantId === participantId &&
-        (active(r) || r.error?.code === "REMOTE_EXECUTION_UNCONFIRMED"))) {
+      if ((options.authenticatedPrincipalId && options.authenticatedPrincipalId !== policy.principalId) || !policy.enabled || policy.error || file.deliveries.some((r) => r.participantId === participantId && active(r))) {
         if (learned) await saveFile(file)
         return null
       }

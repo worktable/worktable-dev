@@ -239,7 +239,7 @@ test("on a Team, a member's agent asking to join opens first for an admin, with 
         canManage: true,
         canManageAccess: true,
       },
-      waiting,
+      { ...waiting, canApprove: true },
     ],
   }
   const view = (memberId: string, connections: unknown[]) => {
@@ -276,6 +276,13 @@ test("on a Team, a member's agent asking to join opens first for an admin, with 
   expect(priya).not.toContain('aria-label="Auto-reply"')
   expect(priya).not.toContain(">Approve<")
   expect(priya).toContain(">Remove Agent<")
+
+  // Made an admin while it waited, Priya can approve her own.
+  const promoted = view("member:priya", [
+    { ...waiting, canManage: true, canApprove: true },
+  ])
+  expect(promoted).toContain(">Requests<")
+  expect(promoted).toContain(">Approve<")
 })
 
 test("a member sees a team agent's access without changing it", () => {

@@ -193,6 +193,12 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         ...(row.join_requested_at !== null
           ? { joinRequestedAt: new Date(row.join_requested_at).toISOString() }
           : {}),
+        ...(row.join_requested_at !== null &&
+        row.active === 1 &&
+        member &&
+        managesTeam(member.role)
+          ? { canApprove: true }
+          : {}),
         ...(() => {
           // What an owner or admin chose holds for its member.
           const cap = teamScopeCeiling(row.access_cap)

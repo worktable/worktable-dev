@@ -388,6 +388,8 @@ export interface AgentConnection {
    * owner or admin to approve it. Absent once it may work here.
    */
   joinRequestedAt?: string
+  /** On a Team, the viewer is an owner or admin who may approve this waiting agent. */
+  canApprove?: boolean
   /**
    * On a Team, the most access a member may give their own agent: what an
    * owner or admin chose for it. Absent when the viewer isn't limited.

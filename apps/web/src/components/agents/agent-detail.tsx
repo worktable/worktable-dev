@@ -96,6 +96,7 @@ export function AgentDetail({
   removing,
   onBack,
   onGrokRemoved,
+  onApproved,
 }: {
   entry: AgentEntry
   info: ConnectionInfo | undefined
@@ -106,10 +107,12 @@ export function AgentDetail({
   /** On a phone, back to the list. */
   onBack?: () => void
   onGrokRemoved: () => void
+  /** A request was approved: keep it open, wherever it now sorts. */
+  onApproved?: () => void
 }) {
   if (
     entry.connection?.joinRequestedAt &&
-    entry.connection.memberId !== viewer
+    entry.connection.canApprove
   )
     return (
       <JoinRequestDetail
@@ -118,6 +121,7 @@ export function AgentDetail({
         viewer={viewer}
         declining={removing}
         onDecline={onRemove}
+        onApproved={onApproved}
         onBack={onBack}
       />
     )
@@ -415,6 +419,7 @@ function JoinRequestDetail({
   viewer,
   declining,
   onDecline,
+  onApproved,
   onBack,
 }: {
   entry: AgentEntry
@@ -422,6 +427,7 @@ function JoinRequestDetail({
   viewer: string | null
   declining: boolean
   onDecline: () => void
+  onApproved?: () => void
   onBack?: () => void
 }) {
   const queryClient = useQueryClient()
@@ -429,6 +435,7 @@ function JoinRequestDetail({
   const approve = useMutation({
     mutationFn: () => approveAgentConnection(connection, level),
     onSuccess: () => {
+      onApproved?.()
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
       void queryClient.invalidateQueries({
         queryKey: activityQueryKeys.pendingIn(),

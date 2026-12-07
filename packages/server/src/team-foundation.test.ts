@@ -1981,6 +1981,8 @@ test("a member's agent asks to join and works only once an owner or admin approv
       )
     expect((await listed(member))?.joinRequestedAt).toBeString()
     expect((await listed(owner))?.joinRequestedAt).toBeString()
+    expect((await listed(owner))?.canApprove).toBe(true)
+    expect((await listed(member))?.canApprove).toBeUndefined()
     await expect(
       runWithTeamIdentity(member, () =>
         approveAgentConnection(agentId, permissionGroupsForLevel("edit"))

@@ -103,6 +103,7 @@ import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
 import { useSettingsSectionActive } from "../settings-dialog"
+import { activityQueryKeys } from "@/lib/activity"
 import {
   clearRequestedAgent,
   onOpenSettings,
@@ -219,6 +220,12 @@ export function AgentsSection() {
       }
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
       void queryClient.invalidateQueries({ queryKey: ["tokens"] })
+      // A declined request leaves Home's list too.
+      if (connection.joinRequestedAt)
+        void queryClient.invalidateQueries({
+          queryKey: activityQueryKeys.pendingIn(),
+          exact: true,
+        })
     },
     onError: (error) =>
       toast.error(
@@ -330,6 +337,7 @@ export function AgentsSection() {
           setSelected(null)
           setOpened(false)
         }}
+        onApproved={() => setSelected(current.key)}
       />
     ) : null
 
@@ -450,7 +458,7 @@ function agentEntries(
   // Requests to join first, so one opens beside the list; then the
   // viewer's own; then the rest.
   const rank = (connection: AgentConnection) =>
-    connection.joinRequestedAt && connection.memberId !== viewer
+    connection.canApprove
       ? 0
       : viewer !== null && connection.memberId === viewer
         ? 1
@@ -518,14 +526,9 @@ function routineOf<T extends { participantId: string }>(
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/** On a Team, a member's agent asking an owner or admin to let it in. */
-function isJoinRequest(
-  entry: AgentEntry,
-  viewer: string | null
-): boolean {
-  return Boolean(
-    entry.connection?.joinRequestedAt && entry.connection.memberId !== viewer
-  )
+/** On a Team, a member's agent asking the viewer, an owner or admin, to let it in. */
+function isJoinRequest(entry: AgentEntry): boolean {
+  return Boolean(entry.connection?.canApprove)
 }
 
 /**
@@ -559,8 +562,10 @@ function AgentList({
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>()
   const mine = (entry: AgentEntry) =>
-    viewer !== null && entry.connection?.memberId === viewer
-  const request = (entry: AgentEntry) => isJoinRequest(entry, viewer)
+    viewer !== null &&
+    entry.connection?.memberId === viewer &&
+    !isJoinRequest(entry)
+  const request = (entry: AgentEntry) => isJoinRequest(entry)
   const groups: Array<{ heading: string | null; items: AgentEntry[] }> = team
     ? [
         { heading: "Requests", items: entries.filter(request) },
@@ -768,9 +773,9 @@ function AgentRow({
   // Edit is the usual access, so only the others are marked. A request
   // sits under its own heading; the viewer's own agent says it waits.
   const label = connection?.joinRequestedAt
-    ? connection.memberId === viewer
-      ? "Waiting"
-      : null
+    ? connection.canApprove
+      ? null
+      : "Waiting"
     : connection?.access
     ? connection.access === "edit"
       ? null

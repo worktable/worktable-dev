@@ -388,6 +388,11 @@ export interface AgentConnection {
    * owner or admin to approve it. Absent once it may work here.
    */
   joinRequestedAt?: string
+  /**
+   * On a Team, the most access a member may give their own agent: what an
+   * owner or admin chose for it. Absent when the viewer isn't limited.
+   */
+  maxAccess?: AccessLevel
   id: string
   authKind: AgentConnectionAuthKind
   /** The agent's name, which is also its name in threads. The owner can change it. */

@@ -2018,6 +2018,9 @@ test("a member's agent asks to join and works only once an owner or admin approv
         updateAgentConnection(agentId, { groups: permissionGroupsForLevel("edit") })
       )
     ).rejects.toThrow("Only an owner or admin can give this agent more access")
+    // Bob's Settings shows the levels above it as Alice's to choose.
+    expect((await listed(member))?.maxAccess).toBe("read-only")
+    expect((await listed(owner))?.maxAccess).toBeUndefined()
     expect(accessForScopes((await resolveCloudTeamAgentCredential(signIn("claude-code"), issuer))!.scopes)).toBe("read-only")
     // Approving again changes nothing.
     await expect(

@@ -1,7 +1,9 @@
 import { managesTeam } from "@worktable/types"
 import { APIError } from "better-auth/api"
 import {
+  ACCESS_LEVELS,
   accessForScopes,
+  scopesForLevel,
   agentConnectionPlatform,
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
@@ -29,6 +31,7 @@ import {
   updateTeamAgent,
 } from "./team-policy.ts"
 import {
+  hasScope,
   createToken,
   listTokens,
   revokeToken,
@@ -84,6 +87,7 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         machine: string | null
         install_id: string | null
         join_requested_at: number | null
+        access_cap: string | null
       },
       [string]
     >(
@@ -189,6 +193,15 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         ...(row.join_requested_at !== null
           ? { joinRequestedAt: new Date(row.join_requested_at).toISOString() }
           : {}),
+        ...(() => {
+          // What an owner or admin chose holds for its member.
+          const cap = teamScopeCeiling(row.access_cap)
+          if (!cap || !member || managesTeam(member.role)) return {}
+          const level = ACCESS_LEVELS.find((candidate) =>
+            scopesForLevel(candidate).every((scope) => hasScope(cap, scope))
+          )
+          return level ? { maxAccess: level } : {}
+        })(),
         target,
         mode: row.mode,
         participant: participants.get(row.participant_key) ?? null,

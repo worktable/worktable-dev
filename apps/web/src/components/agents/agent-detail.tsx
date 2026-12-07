@@ -329,6 +329,7 @@ function AgentSettings({
           <AccessMenu
             value={pending?.access ?? connection.access}
             alwaysOn={connection.mode === "always-on"}
+            max={connection.maxAccess}
             disabled={
               !managesAccess(connection) ||
               connection.authKind === "agent-registration" ||

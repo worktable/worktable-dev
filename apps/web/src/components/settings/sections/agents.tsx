@@ -103,6 +103,8 @@ import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
 import { useSettingsSectionActive } from "../settings-dialog"
+import { activityQueryKeys } from "@/lib/activity"
+import { onOpenSettings, settingsAgent } from "@/lib/settings-open"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -129,10 +131,23 @@ export function AgentsSection() {
   })
   // An agent Add Agent made before it connected waits there, not here.
   const [pending, setPending] = useState<PendingAgent[]>([])
-  // An agent's key, Add Agent or Advanced: what the pane beside the list shows.
-  const [selected, setSelected] = useState<string | null>(null)
+  // An agent's key, Add Agent or Advanced: what the pane beside the list
+  // shows. Opened from a request in Home's list, that agent.
+  const [selected, setSelected] = useState<string | null>(
+    () => settingsAgent() ?? null
+  )
   // On a phone, what's selected is a page of its own.
-  const [opened, setOpened] = useState(false)
+  const [opened, setOpened] = useState(selected !== null)
+  useEffect(
+    () =>
+      onOpenSettings(() => {
+        const agentId = settingsAgent()
+        if (!agentId) return
+        setSelected(agentId)
+        setOpened(true)
+      }),
+    []
+  )
   const viewer = browserTeamMemberId()
 
   // Pending agents exist only while Add Agent is open; leaving it clears them.
@@ -203,6 +218,12 @@ export function AgentsSection() {
       }
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
       void queryClient.invalidateQueries({ queryKey: ["tokens"] })
+      // A declined request leaves Home's list too.
+      if (connection.joinRequestedAt)
+        void queryClient.invalidateQueries({
+          queryKey: activityQueryKeys.pendingIn(),
+          exact: true,
+        })
     },
     onError: (error) =>
       toast.error(
@@ -230,12 +251,14 @@ export function AgentsSection() {
   }
 
   const select = (key: string) => {
+    settingsAgent(true)
     if (key !== ADD) setPending([])
     setSelected(key)
     setOpened(true)
   }
   const back = isMobile
     ? () => {
+        settingsAgent(true)
         setPending([])
         setOpened(false)
       }
@@ -312,6 +335,7 @@ export function AgentsSection() {
           setSelected(null)
           setOpened(false)
         }}
+        onApproved={() => setSelected(current.key)}
       />
     ) : null
 
@@ -413,8 +437,8 @@ function byLastSeen(a: AgentConnection, b: AgentConnection): number {
 
 /**
  * The list's rows: each connection with the Grok Bot routine it runs, then
- * routines without one. On a Team, the viewer's own come first; each part
- * is in the order agents were last seen.
+ * routines without one. On a Team, requests to join come first, then the
+ * viewer's own; each part is in the order agents were last seen.
  */
 function agentEntries(
   inventory: ListedAgentInventory | undefined,
@@ -429,10 +453,16 @@ function agentEntries(
   const candidates = inventory.grokBotCandidates ?? []
   const botFor = (connection: AgentConnection) =>
     routineOf(connection, connections, grokBots, (bot) => bot.connectionId)
-  const yours = (connection: AgentConnection) =>
-    viewer !== null && connection.memberId === viewer ? 0 : 1
+  // Requests to join first, so one opens beside the list; then the
+  // viewer's own; then the rest.
+  const rank = (connection: AgentConnection) =>
+    connection.canApprove
+      ? 0
+      : viewer !== null && connection.memberId === viewer
+        ? 1
+        : 2
   const entries: AgentEntry[] = [...connections]
-    .sort((a, b) => yours(a) - yours(b) || byLastSeen(a, b))
+    .sort((a, b) => rank(a) - rank(b) || byLastSeen(a, b))
     .map((connection) => {
       const grok = botFor(connection)
       const candidate = candidates.find(
@@ -494,10 +524,16 @@ function routineOf<T extends { participantId: string }>(
   return matches.length === 1 ? matches[0] : undefined
 }
 
+/** On a Team, a member's agent asking the viewer, an owner or admin, to let it in. */
+function isJoinRequest(entry: AgentEntry): boolean {
+  return Boolean(entry.connection?.canApprove)
+}
+
 /**
  * Every agent here as a row that opens it beside the list; arrow keys move
- * through them. On a Team, the viewer's own come first, then the team's.
- * Add Agent and Advanced stay pinned under the rows, however many there are.
+ * through them. On a Team, requests to join come first, then the viewer's
+ * own agents, then the team's. Add Agent and Advanced stay pinned under the
+ * rows, however many there are.
  */
 function AgentList({
   entries,
@@ -524,11 +560,18 @@ function AgentList({
 }) {
   const scrollRef = useScrollFade<HTMLDivElement>()
   const mine = (entry: AgentEntry) =>
-    viewer !== null && entry.connection?.memberId === viewer
+    viewer !== null &&
+    entry.connection?.memberId === viewer &&
+    !isJoinRequest(entry)
+  const request = (entry: AgentEntry) => isJoinRequest(entry)
   const groups: Array<{ heading: string | null; items: AgentEntry[] }> = team
     ? [
+        { heading: "Requests", items: entries.filter(request) },
         { heading: "Yours", items: entries.filter(mine) },
-        { heading: "Team", items: entries.filter((entry) => !mine(entry)) },
+        {
+          heading: "Team",
+          items: entries.filter((entry) => !mine(entry) && !request(entry)),
+        },
       ].filter((group) => group.items.length > 0)
     : [{ heading: null, items: entries }]
 
@@ -725,8 +768,13 @@ function AgentRow({
   ]
     .filter(Boolean)
     .join(" · ")
-  // Edit is the usual access, so only the others are marked.
-  const label = connection?.access
+  // Edit is the usual access, so only the others are marked. A request
+  // sits under its own heading; the viewer's own agent says it waits.
+  const label = connection?.joinRequestedAt
+    ? connection.canApprove
+      ? null
+      : "Waiting"
+    : connection?.access
     ? connection.access === "edit"
       ? null
       : accessLabel(connection.access)

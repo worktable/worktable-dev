@@ -127,6 +127,20 @@ export function disconnectAgentConnection(
   })
 }
 
+/**
+ * On a Team, an owner or admin lets a member's agent that asked to join work
+ * here, at the access chosen. Declining is removing it.
+ */
+export function approveAgentConnection(
+  connection: ListedAgentConnection,
+  level: AccessLevel
+): Promise<{ ok: true; connection: AgentConnection | null }> {
+  return fetchJSON(
+    `/api/agent-connections/${encodeURIComponent(connection.id)}/approve`,
+    { method: "POST", body: JSON.stringify({ level }) }
+  )
+}
+
 function cloudTaskPath(connection: ListedAgentConnection, action = ""): string {
   return `/api/agent-connections/${encodeURIComponent(connection.id)}/cloud-task${action}${connection.requestScope ? "?scope=workspace" : ""}`
 }

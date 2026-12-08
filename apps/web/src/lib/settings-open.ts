@@ -11,12 +11,27 @@ interface OpenSettingsDetail {
   section?: SettingsSectionId
 }
 
-export function openSettings(section?: SettingsSectionId): void {
+// The agent Settings → Agents should open at, such as a request to join. It
+// holds until the person picks something else, Settings closes or opens
+// again: on a phone the section mounts again in its phone layout.
+let requestedAgent: string | undefined
+
+export function openSettings(
+  section?: SettingsSectionId,
+  agent?: string
+): void {
+  requestedAgent = agent
   window.dispatchEvent(
     new CustomEvent<OpenSettingsDetail>(OPEN_SETTINGS_EVENT, {
       detail: { section },
     })
   )
+}
+
+/** The agent openSettings asked for; `true` forgets it. */
+export function settingsAgent(forget?: true): string | undefined {
+  if (forget) requestedAgent = undefined
+  return requestedAgent
 }
 
 /** Subscribe to openSettings calls; returns the unsubscribe function. */

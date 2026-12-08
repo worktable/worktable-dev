@@ -2,6 +2,7 @@ import { useId } from "react"
 import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { ChevronDown } from "lucide-react"
 import {
+  ACCESS_LEVELS,
   isAccessLevel,
   type AccessLevel,
   type AgentAccess,
@@ -26,12 +27,15 @@ export function AccessMenu({
   value,
   onChange,
   alwaysOn,
+  max,
   disabled,
   "aria-labelledby": labelledBy,
 }: {
   value: AgentAccess
   onChange: (level: AccessLevel) => void
   alwaysOn?: boolean
+  /** The most a member may give their own agent, as an owner or admin chose. */
+  max?: AccessLevel
   disabled?: boolean
   /** The settings row's label, which then names the menu. */
   "aria-labelledby"?: string
@@ -76,7 +80,11 @@ export function AccessMenu({
             }}
           >
             {LEVELS.map((level) => {
-              const locked = alwaysOn && level.value === "read-only"
+              const aboveMax =
+                max !== undefined &&
+                ACCESS_LEVELS.indexOf(level.value) < ACCESS_LEVELS.indexOf(max)
+              const locked =
+                aboveMax || (alwaysOn && level.value === "read-only")
               return (
                 <DropdownMenuRadioItem
                   key={level.value}
@@ -89,7 +97,11 @@ export function AccessMenu({
                       {level.label}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {locked ? "Always-on agents need to reply" : level.detail}
+                      {aboveMax
+                        ? "Only an owner or admin can choose this"
+                        : locked
+                          ? "Always-on agents need to reply"
+                          : level.detail}
                     </span>
                   </span>
                 </DropdownMenuRadioItem>

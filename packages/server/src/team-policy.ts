@@ -714,9 +714,7 @@ export function createTeamAgent(
     // A member's own agent waits for an owner or admin, who would approve
     // their own agents anyway.
     joinRequestedAt:
-      input.ownership === "personal" &&
-      !managesTeam(member.role) &&
-      agentJoinApprovalEnabled()
+      input.ownership === "personal" && !managesTeam(member.role)
         ? Date.now()
         : null,
     accessCap: null,
@@ -851,14 +849,6 @@ export function resolveTeamAgentCredential(
       ...(waiting ? { joinPending: true as const } : {}),
     },
   }
-}
-
-/**
- * Whether a member's agents wait for approval before working here. Off
- * unless WORKTABLE_AGENT_JOIN_APPROVAL is 1, until Settings can approve them.
- */
-export function agentJoinApprovalEnabled(): boolean {
-  return process.env["WORKTABLE_AGENT_JOIN_APPROVAL"]?.trim() === "1"
 }
 
 /** What every call from an agent waiting for approval is told. */

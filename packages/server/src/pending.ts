@@ -5,11 +5,13 @@
 // Only what is addressed to the reader: thread messages assigned to them,
 // comments sent to them, their messages that could not be delivered,
 // visitor comments on links they can answer, and agents' proposed skill
-// library changes they may approve. Work sent to their agents is the
+// library changes they may approve, and on a Team, members' agents asking to
+// join, for owners and admins. Work sent to their agents is the
 // agents' to do, and an agent's reply that asks nothing is not a request.
 // Each source is read only when the reader has the scope that would let them
 // open it.
 
+import { managesTeam } from "@worktable/types"
 import type {
   Annotation,
   PendingItem,
@@ -19,7 +21,9 @@ import type {
 import { readDocumentIdentities } from "./document-query.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingFor, settlePendingReplies } from "./pending-list.ts"
-import { canAccessSpace } from "./team-policy.ts"
+import { canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
+import { accessSnapshot } from "./team-access.ts"
+import { participantsByKey } from "./participant-store.ts"
 import { isPerson, pendingSkillProposals } from "./skill-libraries.ts"
 import { getSpaceArchiveInfo, listSpaces } from "./store.ts"
 import { dismissAnnotationRequests } from "./annotation-store.ts"
@@ -44,8 +48,9 @@ export async function listPending(
     identity.principal.type === "human" &&
     hasScope(identity.scopes, "annotations:read")
   const canReviewSkills = isPerson(identity)
+  const requests = spaceId ? [] : await agentJoinRequests(identity)
   if (!canReadThreads && !canReadAnnotations && !visitorAccess && !canReviewSkills) {
-    return { items: [], total: 0 }
+    return { items: requests, total: requests.length }
   }
   const spaces = await listSpaces()
   const [threadWork, comments, skills] = await Promise.all([
@@ -56,6 +61,7 @@ export async function listPending(
     canReviewSkills ? pendingSkillProposals(identity, spaceId) : [],
   ])
   const all = [
+    ...requests,
     ...threadRequests(threadWork.requests),
     ...failedDeliveries(threadWork.failures),
     ...comments,
@@ -69,6 +75,42 @@ export async function listPending(
   // Skill proposals come after the rest, so one never pushes a request down.
   const items = [...all, ...skills.sort((a, b) => b.at.localeCompare(a.at))]
   return { items, total: items.length }
+}
+
+/**
+ * Members' agents waiting to join, for an owner or admin, who approves them
+ * in Settings → Agents. Read from the access snapshot already in memory.
+ */
+async function agentJoinRequests(identity: TokenIdentity): Promise<PendingItem[]> {
+  const reader = teamMemberForIdentity(identity)
+  if (!reader || !managesTeam(reader.role)) return []
+  const snapshot = accessSnapshot()!
+  const waiting = [...snapshot.agents.values()].filter(
+    (agent) =>
+      agent.active === 1 &&
+      agent.join_requested_at !== null &&
+      agent.member_id !== null &&
+      snapshot.members.has(agent.member_id)
+  )
+  if (waiting.length === 0) return []
+  const participants = await participantsByKey()
+  return waiting.map((agent) => {
+    const member = snapshot.members.get(agent.member_id!)!
+    const key = snapshot.participantKeys.get(member.id)
+    return {
+      kind: "agentJoinRequest",
+      id: `agent-join:${agent.id}`,
+      at: new Date(agent.join_requested_at!).toISOString(),
+      spaceId: null,
+      agentId: agent.id,
+      agentName: agent.name,
+      from: {
+        kind: "person",
+        id: (key && participants.get(key)?.id) ?? member.actorId,
+        name: member.name,
+      },
+    }
+  })
 }
 
 /**

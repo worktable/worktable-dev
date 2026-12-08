@@ -19,6 +19,7 @@ import { shortWhen } from "@/lib/activity-format"
 import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
+import { openSettings } from "@/lib/settings-open"
 
 const rowClass =
   "group flex h-10 min-w-0 items-center gap-3 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent"
@@ -53,14 +54,14 @@ function PendingRow({
 }) {
   const nameOf = useActorName()
   const { data: workspace } = useWorkspace()
-  const from =
-    item.kind === "threadRequest" || item.kind === "commentRequest"
-      ? item.from
-      : null
+  // Requests, comments and agents asking to join say who.
+  const from = "from" in item ? item.from : null
   // The thread or doc names the row; a message's own words can be long, and
   // carry their formatting marks.
   const title =
-    item.kind === "threadRequest" || item.kind === "deliveryFailed"
+    item.kind === "agentJoinRequest"
+      ? item.agentName
+      : item.kind === "threadRequest" || item.kind === "deliveryFailed"
       ? item.threadTitle
       : item.kind === "visitorCommentsPaused"
         ? item.linkLabel || "Untitled link"
@@ -79,7 +80,9 @@ function PendingRow({
             : item.libraryLabel))
         : spaceName
   const what =
-    item.kind === "threadRequest"
+    item.kind === "agentJoinRequest"
+      ? "asked to add this agent"
+      : item.kind === "threadRequest"
       ? "asked you"
       : item.kind === "commentRequest"
         ? "commented"
@@ -147,6 +150,18 @@ function PendingRow({
       </span>
     </>
   )
+  // Approved or declined where agents are managed.
+  if (item.kind === "agentJoinRequest") {
+    return (
+      <button
+        type="button"
+        onClick={() => openSettings("agents", item.agentId)}
+        className={cn(className, "w-full text-left")}
+      >
+        {children}
+      </button>
+    )
+  }
   if (item.kind === "skillProposal") {
     return (
       <Link

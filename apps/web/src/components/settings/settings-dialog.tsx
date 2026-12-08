@@ -1,4 +1,4 @@
-import { markSettingsSectionVisible } from "@/lib/settings-open"
+import { markSettingsSectionVisible, settingsAgent } from "@/lib/settings-open"
 import {
   Suspense,
   createContext,
@@ -129,6 +129,8 @@ function SettingsBody({
 }) {
   const { isMobile } = useResponsiveDialog()
   useEffect(() => markSettingsSectionVisible(activeId), [activeId])
+  // An agent asked for when Settings opened is forgotten when it closes.
+  useEffect(() => () => void settingsAgent(true), [])
   const deploymentQuery = useDeploymentInfo()
   const queryClient = useQueryClient()
   // Shared reads start on open, alongside the remaining section code, so a

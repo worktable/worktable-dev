@@ -162,6 +162,18 @@ export type PendingItem =
       excerpt: string
     }
   | {
+      /** A member's agent asking to join, for an owner or admin to approve. */
+      kind: "agentJoinRequest"
+      id: string
+      /** When it asked. */
+      at: string
+      spaceId: null
+      agentId: string
+      agentName: string
+      /** The member whose agent it is. */
+      from: ActivityActor
+    }
+  | {
       kind: "deliveryFailed"
       id: string
       at: string

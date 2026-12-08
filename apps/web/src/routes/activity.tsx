@@ -45,8 +45,8 @@ function revertable(entry: ActivityEntry): boolean {
 interface Pick {
   spaceId: string
   collectionId: string
-  calls: readonly string[]
-  records: ReadonlySet<string>
+  /** Each record picked, with the line's calls when that record was picked. */
+  records: ReadonlyMap<string, readonly string[]>
 }
 
 /** The pick a line belongs to: same collection, and a call in common. */
@@ -57,7 +57,7 @@ function pickOf(picks: readonly Pick[], entry: ActivityEntry): Pick | undefined 
     (pick) =>
       pick.spaceId === entry.spaceId &&
       pick.collectionId === collectionId &&
-      Boolean(entry.calls?.some((call) => pick.calls.includes(call)))
+      Boolean(entry.calls?.some((call) => [...pick.records.values()].some((calls) => calls.includes(call))))
   )
 }
 
@@ -68,9 +68,9 @@ function revertGroups(picks: readonly Pick[]): RevertGroup[] {
     const key = `${pick.spaceId}/${pick.collectionId}`
     const group = groups.get(key) ?? { spaceId: pick.spaceId, collectionId: pick.collectionId, calls: new Map() }
     groups.set(key, group)
-    for (const id of pick.records) {
+    for (const [id, picked] of pick.records) {
       const calls = group.calls.get(id) ?? new Set<string>()
-      for (const call of pick.calls) calls.add(call)
+      for (const call of picked) calls.add(call)
       group.calls.set(id, calls)
     }
   }
@@ -143,13 +143,16 @@ function ActivityPage() {
       const pick = pickOf(current, entry)
       const rest = current.filter((other) => other !== pick)
       if (records.size === 0 || entry.target.kind !== "collection" || !entry.spaceId) return rest
+      // A record picked before keeps the calls it was picked with; one picked
+      // now takes the line's calls as they are now.
       return [
         ...rest,
         {
           spaceId: entry.spaceId,
           collectionId: entry.target.collectionId,
-          calls: pick?.calls ?? entry.calls ?? [],
-          records,
+          records: new Map(
+            [...records].map((id) => [id, pick?.records.get(id) ?? entry.calls ?? []])
+          ),
         },
       ]
     })
@@ -275,7 +278,7 @@ function ActivityPage() {
               <ActivityList>
                 {group.items.map((entry, index) => {
                   const can = selecting && revertable(entry)
-                  const lineRecords = pickOf(picks, entry)?.records ?? new Set<string>()
+                  const lineRecords = new Set(pickOf(picks, entry)?.records.keys() ?? [])
                   const all = lineRecords.size === (entry.records?.length ?? 0)
                   return (
                     <ActivityItem

@@ -176,7 +176,7 @@ function RecentItems({ variant }: { variant: "column" | "page" }) {
             className={cn(
               listRow,
               active
-                ? "bg-sidebar-accent font-medium text-primary"
+                ? "bg-sidebar-accent font-medium text-sidebar-primary"
                 : "text-foreground/80 hover:bg-accent hover:text-foreground"
             )}
           >
@@ -184,7 +184,7 @@ function RecentItems({ variant }: { variant: "column" | "page" }) {
               open={item}
               className={cn(
                 "size-4 shrink-0",
-                active ? "text-primary" : "text-muted-foreground/60"
+                active ? "text-sidebar-primary" : "text-muted-foreground/60"
               )}
             />
             <TruncatedText text={item.title} className="min-w-0 flex-1" />

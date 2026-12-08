@@ -30,6 +30,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Sidebar:** In dark mode, the open page in a list opened from **See All** is highlighted in the same light blue as in the sidebar.
 - **Agents:** A thread you start now gets a topic from the agent that answers it, instead of keeping your first line as its name. OpenClaw and Hermes agents name it in their answer, and other agents can name it with their reply. A name you or another agent chose stays. OpenClaw and Hermes need their next plugin update.
 - **Self-hosted Worktables:** `/health` now says whether the Worktable itself is being served, with `ready` and a `readiness` code, as well as that the server answers. Before, it reported `ok` even when the server had refused to open its folder.
 - **Sharing:** In Share, a page with a long name no longer pushes the help icon under the close button.

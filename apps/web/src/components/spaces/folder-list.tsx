@@ -253,7 +253,7 @@ function DocumentLink({
       className={cn(
         rowClass,
         active
-          ? "font-medium text-primary"
+          ? "font-medium text-sidebar-primary"
           : "text-foreground/80 group-hover/row:text-foreground"
       )}
       aria-current={active ? "page" : undefined}
@@ -263,7 +263,7 @@ function DocumentLink({
         node={node}
         className={cn(
           "size-4 shrink-0",
-          active ? "text-primary" : "text-muted-foreground/60"
+          active ? "text-sidebar-primary" : "text-muted-foreground/60"
         )}
       />
       <TruncatedText text={node.label} className="min-w-0 flex-1" />

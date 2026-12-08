@@ -551,6 +551,39 @@ describe("thread MCP operations", () => {
     )
     expect(await call(atlasPreview, "worktable_thread_delivery", { action: "claim", waitSeconds: 0 })).toMatchObject({ delivery: null })
 
+    // A runtime still claims work in a thread whose messages carry what only
+    // the preview surface returns: reactions, and whom a reply answers.
+    await call(finnPreview, "worktable_threads_write", {
+      action: "post",
+      ...where,
+      inReplyTo: posted.messageId,
+      body: "Thanks, checking it now.",
+      idempotencyKey: "mcp-react-answer",
+      expectsReply: false,
+    })
+    const ask = await call(finnPreview, "worktable_threads_write", {
+      action: "post",
+      ...where,
+      to: "Atlas",
+      body: "Can you confirm the deploy finished?",
+      idempotencyKey: "mcp-react-ask",
+      expectsReply: true,
+    })
+    // A client checks results against the schemas it was listed, as Grok's does.
+    await atlasPreview.listTools()
+    const claim = await atlasPreview.callTool({
+      name: "worktable_delivery_claim",
+      arguments: { waitSeconds: 0, threadLocationVersion: 2 },
+    })
+    expect(claim.isError ?? false, JSON.stringify(claim.content).slice(0, 400)).toBe(false)
+    const claimed = (claim.structuredContent as Record<string, unknown>).delivery as {
+      messageId: string
+      thread: { messages: Array<Record<string, unknown>> }
+    }
+    expect(claimed.messageId).toBe(ask.messageId as string)
+    expect(claimed.thread.messages.some((m) => "reactions" in m)).toBe(true)
+    expect(claimed.thread.messages.some((m) => "answers" in m)).toBe(true)
+
     // Not one emoji, or nothing to react to: refused.
     expect((await flat(finnPreview, "worktable_threads_update", { ...where, messageId: posted.messageId, emoji: "ok" })).error).toBe(true)
     expect((await flat(finnPreview, "worktable_threads_update", { ...where, emoji: "👍" })).error).toBe(true)

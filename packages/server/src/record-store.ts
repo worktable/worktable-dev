@@ -2,7 +2,7 @@ import { captureWorkSaved, currentAnalyticsContext, isAnalyticsMaintenance } fro
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { existsSync } from "node:fs";
-import { recordActivity } from "./activity-log.ts";
+import { actorFromAttribution, recordActivity } from "./activity-log.ts";
 import { assertSpaceAccess } from "./team-policy.ts";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { reserveStorage } from "./storage-limit.ts";
@@ -1604,8 +1604,9 @@ async function writeArchive(
   return written;
 }
 
-/** Who made a kept change, as a refusal names them. */
-async function changeMaker(change: RecordChange): Promise<string> {
+/** Who made a kept change, as a refusal to `asker` names them. */
+async function changeMaker(change: RecordChange, asker?: string): Promise<string> {
+  if (asker !== undefined && actorFromAttribution(asker).id === change.by.id) return "You";
   const names = await agentNamesByPrincipal().catch(() => new Map<string, string>());
   return (
     (change.by.kind === "agent" ? names.get(change.by.id) : undefined) ??
@@ -1659,7 +1660,7 @@ async function revertRecordInner(
     // Read by the person who asked, beside the history that says when.
     const changedSince = async (since: RecordChange[], touched: (change: RecordChange) => boolean, what: string, done = "changed") => {
       const last = since.find((change) => touched(change) || change.detailTooLarge);
-      return `${last ? await changeMaker(last) : "Someone"} ${done} ${what} since, so this change can't be undone.`;
+      return `${last ? await changeMaker(last, by) : "Someone"} ${done} ${what} since, so this change can't be undone.`;
     };
     /** Changes made since `at` that are not being reverted. */
     const others = (at: number) => history.slice(0, at).filter((change) => !ids.has(change.id));

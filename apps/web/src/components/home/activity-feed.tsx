@@ -212,6 +212,11 @@ function records(count: number | undefined): string {
   return n === 1 ? "a record" : `${n} records`
 }
 
+function changes(count: number | undefined): string {
+  const n = count ?? 1
+  return n === 1 ? "a change" : `${n} changes`
+}
+
 /** One plain sentence: who did what to which thing. */
 function Sentence({ entry, stretched = true }: { entry: ActivityEntry; stretched?: boolean }) {
   const nameOf = useActorName()
@@ -346,7 +351,12 @@ function Sentence({ entry, stretched = true }: { entry: ActivityEntry; stretched
         </>
       )
     case "records.updated":
-      return (
+      return entry.reverted ? (
+        <>
+          {who} reverted {changes(entry.count)}
+          {entry.reverted.of && <> by {nameOf(entry.reverted.of)}</>} in {what}
+        </>
+      ) : (
         <>
           {who} updated {records(entry.count)} in {what}
         </>
@@ -430,16 +440,19 @@ export function ActivityTimelineEntry({
   at,
   actor,
   last = false,
+  leading,
   children,
 }: {
   at?: string
   actor: ActivityActor
   last?: boolean
+  /** Shown in place of the time, such as a tick box while selecting. */
+  leading?: ReactNode
   children: ReactNode
 }) {
   return (
     <ActivityRow>
-      <ActivityTime at={at} />
+      {leading ?? <ActivityTime at={at} />}
       <Rail last={last}>
         <ActorBadge actor={actor} />
       </Rail>
@@ -455,15 +468,29 @@ const ActivityRecordChanges = lazy(
   () => import("@/components/records/activity-record-changes")
 )
 
+/** Picking records in an opened line, while Activity is selecting. */
+export interface ActivityPick {
+  picked: ReadonlySet<string>
+  onPick: (recordId: string) => void
+}
+
 export function ActivityItem({
   entry,
   spaceName,
   last = false,
+  leading,
+  muted = false,
+  pick,
 }: {
   entry: ActivityEntry
   spaceName?: string
   /** The final entry in a run; its badge ends the line. */
   last?: boolean
+  /** Shown in place of the time, such as a tick box while selecting. */
+  leading?: ReactNode
+  /** Dimmed: there is nothing on it to select. */
+  muted?: boolean
+  pick?: ActivityPick
 }) {
   const [open, setOpen] = useState(false)
   // A Records line opens to the records it covers and what changed in them;
@@ -475,7 +502,8 @@ export function ActivityItem({
     Boolean(entry.records?.length) &&
     Boolean(entry.calls?.length)
   return (
-    <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last}>
+    <ActivityTimelineEntry at={entry.at} actor={entry.actor} last={last} leading={leading}>
+      <div className={cn(muted && "opacity-50")}>
       <p className="break-words">
         <Sentence entry={entry} stretched={!opens} />
         {opens && (
@@ -520,10 +548,12 @@ export function ActivityItem({
               collectionId={entry.target.collectionId}
               records={entry.records!}
               calls={entry.calls!}
+              pick={pick}
             />
           </div>
         </Suspense>
       )}
+      </div>
     </ActivityTimelineEntry>
   )
 }

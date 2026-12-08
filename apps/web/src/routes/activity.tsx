@@ -1,6 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { Folder, Users } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
+import type { ActivityEntry } from "@worktable/types"
+import { Checkbox } from "@worktable/ui/components/checkbox"
 import {
   Select,
   SelectContent,
@@ -19,6 +21,48 @@ import { groupByDay } from "@/lib/activity-format"
 import { useActivityAgents, useActivityPages } from "@/lib/activity"
 import { useSpaces } from "@/lib/queries"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
+import type { RevertGroup } from "@/components/records/activity-revert-dialog"
+import { ActivityRevert } from "@/components/records/activity-revert"
+
+/** Lines whose records can be put back: what was changed, archived or restored. */
+function revertable(entry: ActivityEntry): boolean {
+  return (
+    entry.target.kind === "collection" &&
+    entry.spaceId !== null &&
+    (entry.action === "records.updated" ||
+      entry.action === "records.archived" ||
+      entry.action === "records.restored") &&
+    Boolean(entry.records?.length) &&
+    Boolean(entry.calls?.length)
+  )
+}
+
+/** The picked records of each collection, each with every call whose changes go back. */
+function revertGroups(
+  entries: readonly ActivityEntry[],
+  picked: ReadonlyMap<string, ReadonlySet<string>>
+): RevertGroup[] {
+  const groups = new Map<string, { spaceId: string; collectionId: string; calls: Map<string, Set<string>> }>()
+  for (const entry of entries) {
+    const records = picked.get(entry.id)
+    if (!records?.size || entry.target.kind !== "collection" || !entry.spaceId) continue
+    const key = `${entry.spaceId}/${entry.target.collectionId}`
+    const group =
+      groups.get(key) ??
+      { spaceId: entry.spaceId, collectionId: entry.target.collectionId, calls: new Map() }
+    groups.set(key, group)
+    for (const id of records) {
+      const calls = group.calls.get(id) ?? new Set<string>()
+      for (const call of entry.calls ?? []) calls.add(call)
+      group.calls.set(id, calls)
+    }
+  }
+  return [...groups.values()].map(({ spaceId, collectionId, calls }) => ({
+    spaceId,
+    collectionId,
+    records: [...calls].map(([id, set]) => ({ id, calls: [...set] })),
+  }))
+}
 
 interface ActivitySearch {
   spaceId?: string
@@ -72,6 +116,23 @@ function ActivityPage() {
     (space) => !getSpaceArchiveInfo(space) || space.id === search.spaceId
   )
   const entries = pages.data?.pages.flatMap((page) => page.entries) ?? []
+  // Select: tick lines, or records in an opened line, and undo them together.
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
+  const [undoing, setUndoing] = useState(false)
+  const pickedCount = [...picked.values()].reduce((n, set) => n + set.size, 0)
+  const setLine = (entry: ActivityEntry, records: ReadonlySet<string>) =>
+    setPicked((current) => {
+      const next = new Map(current)
+      if (records.size > 0) next.set(entry.id, records)
+      else next.delete(entry.id)
+      return next
+    })
+  const stopSelecting = () => {
+    setSelecting(false)
+    setPicked(new Map())
+    setUndoing(false)
+  }
 
   const setSearch = (next: ActivitySearch) =>
     void navigate({ search: next, replace: true })
@@ -147,6 +208,14 @@ function ActivityPage() {
             ))}
           </SelectContent>
         </Select>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+        >
+          {selecting ? "Done" : "Select"}
+        </Button>
       </div>
 
       {pages.isPending ? (
@@ -179,21 +248,76 @@ function ActivityPage() {
                 {group.label}
               </h2>
               <ActivityList>
-                {group.items.map((entry, index) => (
-                  <ActivityItem
-                    key={entry.id}
-                    entry={entry}
-                    last={index === group.items.length - 1}
-                    spaceName={
-                      entry.spaceId && !search.spaceId
-                        ? names.get(entry.spaceId)
-                        : undefined
-                    }
-                  />
-                ))}
+                {group.items.map((entry, index) => {
+                  const can = selecting && revertable(entry)
+                  const lineRecords = picked.get(entry.id) ?? new Set<string>()
+                  const all = lineRecords.size === (entry.records?.length ?? 0)
+                  return (
+                    <ActivityItem
+                      key={entry.id}
+                      entry={entry}
+                      last={index === group.items.length - 1}
+                      spaceName={
+                        entry.spaceId && !search.spaceId
+                          ? names.get(entry.spaceId)
+                          : undefined
+                      }
+                      {...(selecting
+                        ? {
+                            muted: !can,
+                            leading: (
+                              <span className="relative z-20 flex w-15 shrink-0 self-start pt-0.5">
+                                {can && (
+                                  <Checkbox
+                                    aria-label="Select"
+                                    checked={lineRecords.size > 0 && all}
+                                    indeterminate={lineRecords.size > 0 && !all}
+                                    onCheckedChange={() =>
+                                      setLine(entry, lineRecords.size > 0 && all ? new Set() : new Set(entry.records))
+                                    }
+                                  />
+                                )}
+                              </span>
+                            ),
+                          }
+                        : {})}
+                      {...(can
+                        ? {
+                            pick: {
+                              picked: lineRecords,
+                              onPick: (id: string) => {
+                                const next = new Set(lineRecords)
+                                if (next.has(id)) next.delete(id)
+                                else next.add(id)
+                                setLine(entry, next)
+                              },
+                            },
+                          }
+                        : {})}
+                    />
+                  )
+                })}
               </ActivityList>
             </section>
           ))}
+          {selecting && pickedCount > 0 && (
+            <div className="sticky bottom-0 z-30 mt-6 flex items-center gap-2 border-t border-border bg-background py-3">
+              <span className="mr-auto text-sm text-foreground">{pickedCount} selected</span>
+              <Button variant="ghost" size="sm" onClick={() => setPicked(new Map())}>
+                Clear
+              </Button>
+              <Button size="sm" onClick={() => setUndoing(true)}>
+                Undo
+              </Button>
+            </div>
+          )}
+          {undoing && (
+            <ActivityRevert
+              groups={revertGroups(entries, picked)}
+              onOpenChange={(open) => !open && setUndoing(false)}
+              onDone={stopSelecting}
+            />
+          )}
           {pages.hasNextPage && (
             <Button
               variant="outline"

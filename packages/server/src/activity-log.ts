@@ -696,6 +696,8 @@ function combineKey(event: ActivityEvent, offset: number): string | null {
     event.actor.id,
     event.action,
     targetKey(event),
+    // Changes put back read apart, by whose changes they were.
+    event.reverted ? `reverted:${event.reverted.of?.id ?? ""}` : "",
   ].join("|")
 }
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { RecordChange, RecordFile } from "@worktable/types";
 import { readSpace } from "../store.ts";
 import { agentNamesByPrincipal } from "../agent-connection-store.ts";
-import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, setRecordArchive, undoRecordChange, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
+import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, RECORD_REVERT_LIMIT, revertRecordChanges, setRecordArchive, undoRecordChange, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
 import { recordIndex, recordIndexEnabled } from "../record-index.ts";
 import { noteRecordMutated } from "../search-index.ts";
 import { wsManager } from "../ws.ts";
@@ -301,6 +301,53 @@ recordsRouter.get("/:collectionId/:recordId/history", requireScope("records:read
       : change
   );
   return c.json({ changes, total: data.length });
+});
+
+// Put records back the way they were before some of their kept changes, named
+// by the calls that made them (an Activity line) or by id. With dryRun, what
+// would go back and what would be left, writing nothing. People only.
+const RevertSchema = z.object({
+  records: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        calls: z.array(z.string().min(1)).min(1).max(50).optional(),
+        changes: z.array(z.string().min(1)).min(1).max(50).optional(),
+      })
+    )
+    .min(1)
+    .max(RECORD_REVERT_LIMIT),
+  dryRun: z.boolean().optional(),
+});
+
+recordsRouter.post("/:collectionId/revert", requireScope("records:write"), async (c) => {
+  if (c.get("identity")?.principal?.type === "agent") {
+    return c.json({ error: "Agents write an earlier value back as an ordinary change.", code: "FORBIDDEN" }, 403);
+  }
+  const spaceId = c.req.param("spaceId") ?? "";
+  const collectionId = c.req.param("collectionId") ?? "";
+  const parsed = RevertSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.message, code: "VALIDATION_ERROR" }, 400);
+  const { data, error } = await revertRecordChanges(
+    spaceId,
+    collectionId,
+    parsed.data.records.map((item) => ({
+      recordId: item.id,
+      ...(item.changes ? { changes: item.changes } : {}),
+      ...(item.calls ? { calls: item.calls } : {}),
+    })),
+    restWriteActor(c),
+    parsed.data.dryRun === true
+  );
+  if (error || !data) return c.json({ error: error ?? "Revert failed", code: "VALIDATION_ERROR" }, 400);
+  const reverted = data.filter((item) => item.reverted && item.record);
+  if (reverted.length > 0) {
+    noteRecordMutated();
+    for (const item of reverted) {
+      wsManager.broadcast(spaceId, { type: "record_update", spaceId, collectionId, recordId: item.id, data: item.record });
+    }
+  }
+  return c.json({ records: data });
 });
 
 // Put a record back the way it was before one of its kept changes. A person

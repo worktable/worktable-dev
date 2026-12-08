@@ -89,6 +89,8 @@ export const ActivityEventSchema = z.object({
   records: z.array(z.string().min(1)).max(50).optional(),
   /** Records events: the calls that made it, so its changes can be found. */
   calls: z.array(z.string().min(1)).max(50).optional(),
+  /** Records events that put changes back, and whose changes they were. */
+  reverted: z.object({ of: ActivityActorSchema.optional() }).optional(),
   /**
    * A move: where it moved from and to. The target's own path follows later
    * moves, so the line can still open what moved.

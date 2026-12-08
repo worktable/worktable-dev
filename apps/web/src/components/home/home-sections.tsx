@@ -19,7 +19,7 @@ import { shortWhen } from "@/lib/activity-format"
 import { useActorName, useSpaces, useWorkspace } from "@/lib/queries"
 import { ProgressRing } from "@/components/getting-started/progress-ring"
 import { useGettingStartedShortcut } from "@/lib/setup"
-import { openAgentSettings } from "@/lib/settings-open"
+import { openSettings } from "@/lib/settings-open"
 
 const rowClass =
   "group flex h-10 min-w-0 items-center gap-3 rounded-lg px-2.5 text-sm transition-colors hover:bg-accent"
@@ -54,12 +54,8 @@ function PendingRow({
 }) {
   const nameOf = useActorName()
   const { data: workspace } = useWorkspace()
-  const from =
-    item.kind === "threadRequest" ||
-    item.kind === "commentRequest" ||
-    item.kind === "agentJoinRequest"
-      ? item.from
-      : null
+  // Requests, comments and agents asking to join say who.
+  const from = "from" in item ? item.from : null
   // The thread or doc names the row; a message's own words can be long, and
   // carry their formatting marks.
   const title =
@@ -159,7 +155,7 @@ function PendingRow({
     return (
       <button
         type="button"
-        onClick={() => openAgentSettings(item.agentId)}
+        onClick={() => openSettings("agents", item.agentId)}
         className={cn(className, "w-full text-left")}
       >
         {children}

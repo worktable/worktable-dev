@@ -1,5 +1,6 @@
 import { Hono } from "hono"
 import { auditWorkspaceBackup } from "../workspace-backup-notifier.ts"
+import { runSelfTest } from "../self-test.ts"
 import { writeLiveOperatorWorkspaceSnapshot } from "../operator-snapshot.ts"
 import { restoreLiveWorkspaceSnapshot } from "../workspace-snapshot-restore.ts"
 import {
@@ -13,6 +14,12 @@ operatorRouter.post("/workspace-backup-audit", async (c) => {
   if (!isAuthorizedLocalOperatorRequest(c.req.raw))
     return c.json({ error: "Forbidden" }, 403)
   return c.json(await auditWorkspaceBackup())
+})
+
+operatorRouter.post("/self-test", async (c) => {
+  if (!isAuthorizedLocalOperatorRequest(c.req.raw))
+    return c.json({ error: "Forbidden" }, 403)
+  return c.json(await runSelfTest())
 })
 
 operatorRouter.post("/workspace-snapshot-restore", async (c) => {

@@ -14,6 +14,7 @@ import {
 import { inspectWorkspaceSnapshot } from "./workspace-snapshot.ts"
 import { readWorkspaceStorageLayoutAt } from "./workspace-storage-v2.ts"
 import { LOCAL_OPERATOR_BACKUP_AUDIT_PATH } from "./workspace-backup-notifier.ts"
+import { LOCAL_OPERATOR_SELF_TEST_PATH } from "./self-test.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 import {
   LOCAL_OPERATOR_SNAPSHOT_RESTORE_PATH,
@@ -51,15 +52,24 @@ export async function runServerMaintenance(
   ) => Promise<WorkspaceExportMaintenanceResult> = requestLiveOperatorWorkspaceExport
 ): Promise<boolean> {
   if (await runVisitorCommentCaptureCommand(argv, writeResult)) return true
-  const auditIndex = argv.lastIndexOf("workspace-backup-audit")
-  if (auditIndex !== -1) {
-    if (auditIndex !== argv.length - 1)
-      throw new Error("usage: worktable-server workspace-backup-audit")
+  // Both ask the running server, so they test what it actually has open.
+  const askedIndex = Math.max(
+    argv.lastIndexOf("workspace-backup-audit"),
+    argv.lastIndexOf("self-test")
+  )
+  if (askedIndex !== -1) {
+    const command = argv[askedIndex]!
+    if (askedIndex !== argv.length - 1)
+      throw new Error(`usage: worktable-server ${command}`)
     const port = Number(process.env["PORT"] ?? "7480")
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
       throw new Error("invalid local operator port")
     const response = await fetch(
-      `http://127.0.0.1:${port}${LOCAL_OPERATOR_BACKUP_AUDIT_PATH}`,
+      `http://127.0.0.1:${port}${
+        command === "self-test"
+          ? LOCAL_OPERATOR_SELF_TEST_PATH
+          : LOCAL_OPERATOR_BACKUP_AUDIT_PATH
+      }`,
       {
         method: "POST",
         headers: {
@@ -71,7 +81,7 @@ export async function runServerMaintenance(
       }
     )
     if (!response.ok)
-      throw new Error(`backup audit failed: HTTP ${response.status}`)
+      throw new Error(`${command} failed: HTTP ${response.status}`)
     await writeResult(JSON.stringify(await response.json()))
     return true
   }

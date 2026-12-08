@@ -16,6 +16,7 @@ import { writeWorkspaceExportV2 } from "./workspace-transfer-v2.ts"
 import { LOCAL_OPERATOR_SNAPSHOT_PATH } from "./operator-snapshot.ts"
 import { LOCAL_OPERATOR_SNAPSHOT_RESTORE_PATH } from "./workspace-snapshot-restore.ts"
 import { LOCAL_OPERATOR_BACKUP_AUDIT_PATH } from "./workspace-backup-notifier.ts"
+import { LOCAL_OPERATOR_SELF_TEST_PATH } from "./self-test.ts"
 
 export const LOCAL_OPERATOR_EXPORT_PATH = "/internal/operator/workspace-export"
 export const LOCAL_OPERATOR_TOKEN_HEADER = "x-worktable-local-operator"
@@ -76,6 +77,7 @@ export function isAuthorizedLocalOperatorRequest(request: Request): boolean {
       LOCAL_OPERATOR_SNAPSHOT_PATH,
       LOCAL_OPERATOR_SNAPSHOT_RESTORE_PATH,
       LOCAL_OPERATOR_BACKUP_AUDIT_PATH,
+      LOCAL_OPERATOR_SELF_TEST_PATH,
     ].includes(url.pathname)
   ) {
     return false

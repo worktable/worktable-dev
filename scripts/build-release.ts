@@ -11,6 +11,10 @@ import {
 import { createHash } from "node:crypto"
 import { dirname, join } from "node:path"
 import { jsdomBundlePlugin } from "./jsdom-bundle.ts"
+import {
+  assertNoBuiltinDefaultReexports,
+  builtinReexportsPlugin,
+} from "./builtin-reexports.ts"
 import rootPackage from "../package.json" with { type: "json" }
 import { resolveSourceMetadata } from "./release-source.ts"
 import { resolveBuildVersion } from "./release-version.ts"
@@ -151,7 +155,7 @@ async function buildExecutable(
             : ""
         ),
       },
-      plugins: [jsdomBundlePlugin],
+      plugins: [jsdomBundlePlugin, builtinReexportsPlugin],
     })
   } finally {
     clearInterval(heartbeat)
@@ -161,6 +165,7 @@ async function buildExecutable(
     for (const log of result.logs) console.error(log)
     throw new Error(`bun build --compile failed for ${target.bunTarget}`)
   }
+  if (options.bytecode) await assertNoBuiltinDefaultReexports(outfile)
   const noticesStarted = performance.now()
   const destination = dirname(dirname(outfile))
   const embedsDrawingPreview = Object.keys(result.metafile!.inputs).some(

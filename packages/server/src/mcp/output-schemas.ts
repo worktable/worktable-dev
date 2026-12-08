@@ -205,7 +205,9 @@ const PortableLegacyThreadMessageSchema = LegacyThreadMessageSchema.loose()
 const PortableThreadSchema = z
   .object({
     ...ThreadV3Schema.shape,
-    messages: z.array(ListedThreadMessageSchema).min(1),
+    // Loose like every other thread message here: a claim on the preview
+    // surface returns reactions and whom a reply answers.
+    messages: z.array(PortableThreadMessageSchema).min(1),
   })
   .passthrough()
   .meta({ id: "Thread" })
@@ -1263,19 +1265,16 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
     ThreadMutationReceiptSchema.extend({ message: PortableThreadMessageSchema }),
   ],
   "thread_delivery.register_participant": [ParticipantRegistrationOutputSchema],
+  // A runtime that asks for comments is handed a page of them.
   "thread_delivery.claim": [
     z.looseObject({ delivery: ClaimedDeliverySchema.nullable() }),
+    ClaimedCommentsOutput,
   ],
-  "thread_delivery.accept": DELIVERY_ACTIVITY_OUTPUT,
-  // The same listed shape as the other reports; a page of comments' activity
-  // is held below, with the preview surface.
-  "thread_delivery.reply": DELIVERY_ACTIVITY_OUTPUT,
-  "thread_delivery.progress": [
-    z.looseObject({ activity: PortableThreadActivitySchema }),
-  ],
-  "thread_delivery.fail": [
-    z.looseObject({ activity: PortableThreadActivitySchema }),
-  ],
+  // A report on a page of comments answers with the comment's activity.
+  "thread_delivery.accept": [...DELIVERY_ACTIVITY_OUTPUT, CommentActivityOutput],
+  "thread_delivery.reply": [...DELIVERY_ACTIVITY_OUTPUT, CommentActivityOutput],
+  "thread_delivery.progress": [...DELIVERY_ACTIVITY_OUTPUT, CommentActivityOutput],
+  "thread_delivery.fail": [...DELIVERY_ACTIVITY_OUTPUT, CommentActivityOutput],
   "guidance.format_spec": [z.looseObject({ spec: z.string() })],
   "guidance.drawings": [GUIDE_OUTPUT],
   // The same shape, so the released listing's result is unchanged.
@@ -1989,18 +1988,6 @@ const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.Zod
   "docs.grep": [FileGrepOutputSchema],
   "html.create": [HtmlUploadLinkOutputSchema],
   "html.update": [HtmlUploadLinkOutputSchema],
-  // Comments delivered to runtimes, and a thread whose messages carry
-  // reactions, on the preview surface.
-  "thread_delivery.claim": [
-    ClaimedCommentsOutput,
-    z.looseObject({
-      delivery: ClaimedDeliverySchema.extend({ thread: ThreadV3Schema }).nullable(),
-    }),
-  ],
-  "thread_delivery.accept": [CommentActivityOutput],
-  "thread_delivery.progress": [CommentActivityOutput],
-  "thread_delivery.fail": [CommentActivityOutput],
-  "thread_delivery.reply": [CommentActivityOutput],
 }
 
 export function assertPublicOperationOutput(

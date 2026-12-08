@@ -677,4 +677,42 @@ describe("comments delivered to an agent's runtime", () => {
       .comments)
       expect(after.get(c.requestId)?.state).toBe("failed")
   }, 30_000)
+  it.each(["released", "preview"] as const)(
+    "lets a runtime claim and answer a page of comments through the tools Grok's routine calls (%s)",
+    async (surface) => {
+      const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
+      const sent = await comment("deck", agentId, "Shorten slide one.")
+      const server = createWorktableMcpServer({
+        version: "test",
+        surface,
+        scopes: ["*"],
+        identity: { agent: robin.agent, principal: robin.principal },
+        principal: robin.principal,
+      })
+      const client = new Client({ name: "routine", version: "1" })
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+      await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+      try {
+        // A client checks each result against the schema it was listed.
+        await client.listTools()
+        const tool = async (name: string, args: Record<string, unknown>) => {
+          const result = await client.callTool({ name, arguments: args })
+          expect(result.isError ?? false, JSON.stringify(result.content)).toBe(false)
+          return result.structuredContent as Record<string, unknown>
+        }
+        const { delivery } = (await tool("worktable_delivery_claim", {
+          waitSeconds: 0,
+          threadLocationVersion: 2,
+          comments: true,
+        })) as { delivery: { kind: string; messageId: string; leaseId: string } }
+        expect(delivery.kind).toBe("comments")
+        const lease = { messageId: delivery.messageId, leaseId: delivery.leaseId }
+        await tool("worktable_delivery_report", { ...lease, status: "accepted" })
+        await tool("worktable_delivery_report", { ...lease, status: "replied", body: "Shortened." })
+        expect((await commentDeliveryStates()).get(sent.requests![0]!.id)?.state).toBe("replied")
+      } finally {
+        await client.close()
+      }
+    }
+  )
 })

@@ -30,6 +30,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Sharing:** A share link to a text Doc opens again from a Worktable on your own computer or server. Since 0.1.55 it said the page wasn't available, before or after the password. Worktable Cloud wasn't affected.
 - **Grok Bot:** Grok Bot can take comments sent to it, and requests in threads where someone has replied or reacted. Before, its routine got an error when it asked for that work, the work waited half an hour, and it then showed as unconfirmed.
 - **Sidebar:** In dark mode, the open page in a list opened from **See All** is highlighted in the same light blue as in the sidebar.
 - **Agents:** A thread you start now gets a topic from the agent that answers it, instead of keeping your first line as its name. OpenClaw and Hermes agents name it in their answer, and other agents can name it with their reply. A name you or another agent chose stays. OpenClaw and Hermes need their next plugin update.

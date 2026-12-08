@@ -6,6 +6,7 @@ import {
   appendFile,
   mkdir,
   mkdtemp,
+  readFile,
   readdir,
   rm,
   stat,
@@ -508,6 +509,43 @@ describe("record history", () => {
     const reverted = (await read()).find((entry) => entry.reverted)
     expect(reverted).toMatchObject({ action: "records.updated", count: 2, reverted: { of: { id: agent.id } } })
     expect([...(reverted!.records ?? [])].sort()).toEqual(["a", "b"])
+
+    // Changed on disk between two of the changes picked: that change kept
+    // nothing, so the chain from one to the next is broken, and it stays.
+    await createRecord("outreach", "queue", { id: "d", data: { title: "d", status: "pending" } })
+    const agentCall = async (status: string) => {
+      await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "d", { data: { status }, updatedBy: agent.id }))
+      return (await history("d"))[0]!.call!
+    }
+    const first = await agentCall("approved")
+    const file = join(root, "spaces", "outreach", "records", "queue", "d.yaml")
+    await writeFile(file, (await readFile(file, "utf8")).replace('status: "approved"', 'status: "held"'))
+    const second = await agentCall("posted")
+    const { json: gap } = await request<{ records: Array<{ reverted?: boolean; left?: string }> }>(
+      "POST",
+      `${queue}/revert`,
+      { records: [{ id: "d", calls: [first, second] }] }
+    )
+    expect(gap.records[0]).toMatchObject({ left: "Someone changed status since, so this change can't be undone." })
+    expect((await record("d")).data["status"]).toBe("posted")
+
+    // Changes that cancel out put nothing back, and say nothing.
+    await createRecord("outreach", "queue", { id: "e", data: { title: "e", status: "pending" } })
+    const there = await (async () => {
+      await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "e", { data: { status: "approved" }, updatedBy: agent.id }))
+      return (await history("e"))[0]!.id
+    })()
+    await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "e", { data: { status: "pending" }, updatedBy: agent.id }))
+    const back = (await history("e"))[0]!.id
+    const kept = (await history("e")).length
+    const { json: none } = await request<{ records: Array<{ reverted?: boolean; changes: RecordChange[] }> }>(
+      "POST",
+      `${queue}/revert`,
+      { records: [{ id: "e", changes: [there, back] }] }
+    )
+    expect(none.records[0]).toMatchObject({ changes: [] })
+    expect(none.records[0]!.reverted).toBeUndefined()
+    expect(await history("e")).toHaveLength(kept)
   })
 
   it("marks the records one call changed, and holds history to the retention policy", async () => {

@@ -22,8 +22,11 @@ const changes = (n: number) => (n === 1 ? "a change" : `${n} changes`)
  * what is left as it is, asked of the server without writing; then the
  * records that can go back, as one change by the person for each collection.
  */
+/** Most records one revert request takes; more go in further requests. */
+const BATCH = 50
+
 export default function ActivityRevertDialog({
-  groups,
+  groups: picked,
   onOpenChange,
   onDone,
 }: {
@@ -32,7 +35,13 @@ export default function ActivityRevertDialog({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
-  const picked = groups.reduce((n, group) => n + group.records.length, 0)
+  const groups = picked.flatMap((group) =>
+    Array.from({ length: Math.ceil(group.records.length / BATCH) }, (_, index) => ({
+      ...group,
+      records: group.records.slice(index * BATCH, (index + 1) * BATCH),
+    }))
+  )
+  const total = groups.reduce((n, group) => n + group.records.length, 0)
   const preview = useQuery({
     queryKey: ["activity-revert-preview", groups],
     queryFn: () =>
@@ -48,36 +57,48 @@ export default function ActivityRevertDialog({
     results.filter((item) => !item.left && item.changes.length > 0)
   const count = (preview.data ?? []).reduce((n, results) => n + goes(results).length, 0)
   const revert = useMutation({
+    // Exactly the changes shown: one no longer kept leaves its record as it is.
     mutationFn: () =>
-      Promise.all(
+      Promise.allSettled(
         groups.map((group, index) => {
-          const going = new Set(goes(preview.data?.[index] ?? []).map((item) => item.id))
-          const records = group.records.filter((record) => going.has(record.id))
+          const records = goes(preview.data?.[index] ?? []).map((item) => ({
+            id: item.id,
+            changes: item.undoes ?? [],
+          }))
           return records.length > 0
             ? revertRecords(group.spaceId, group.collectionId, records, false)
             : Promise.resolve([])
         })
       ),
-    onSuccess: (results) => {
+    onSuccess: (outcomes) => {
       for (const group of groups) {
         void queryClient.invalidateQueries({
           queryKey: queryKeys.records(group.spaceId, group.collectionId),
         })
       }
       void queryClient.invalidateQueries({ queryKey: activityQueryKeys.all })
-      // Anything changed between asking and confirming is left, and says why.
-      const left = results.flat().find((item) => item.left)
-      if (left?.left) toast.error(left.left)
+      // Each collection's outcome stands on its own; anything changed between
+      // asking and confirming is left, and says why.
+      outcomes.forEach((outcome, index) => {
+        if (outcome.status === "rejected") {
+          const error = outcome.reason
+          toast.error(error instanceof Error && error.message ? error.message : "Couldn't undo the changes")
+          return
+        }
+        for (const item of outcome.value) {
+          if (!item.left) continue
+          const before = preview.data?.[index]?.find((shown) => shown.id === item.id)?.record
+          toast.error(before ? `${recordTitle(before, undefined)}: ${item.left}` : item.left)
+        }
+      })
       onDone()
     },
-    onError: (error) =>
-      toast.error(error instanceof Error && error.message ? error.message : "Couldn't undo the changes"),
   })
   return (
     <ConfirmDialog
       open
       onOpenChange={onOpenChange}
-      title={`Undo ${changes(picked)}`}
+      title={`Undo ${changes(total)}`}
       icon={<RotateCcw className="size-5 text-primary" />}
       description="These go back to how they were before."
       confirmLabel={count > 0 ? `Undo ${count}` : "Undo"}
@@ -96,7 +117,7 @@ export default function ActivityRevertDialog({
         <div className="max-h-[50vh] space-y-4 overflow-y-auto text-sm">
           {groups.map((group, index) => (
             <RevertPreview
-              key={`${group.spaceId}/${group.collectionId}`}
+              key={`${group.spaceId}/${group.collectionId}/${group.records[0]?.id}`}
               group={group}
               results={preview.data?.[index] ?? []}
             />

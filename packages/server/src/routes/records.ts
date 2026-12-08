@@ -1,7 +1,7 @@
 import { requireScope, restWriteActor } from "../auth.ts";
 import { Hono } from "hono";
 import { z } from "zod";
-import type { RecordChange, RecordFile } from "@worktable/types";
+import { CanonicalIdSchema, type RecordChange, type RecordFile } from "@worktable/types";
 import { readSpace } from "../store.ts";
 import { agentNamesByPrincipal } from "../agent-connection-store.ts";
 import { buildRecordCollectionSchema, createRecord, deleteRecord, getRecordDiagnostics, listIntegrityWarnings, listRecordCollections, listRecords, queryRecords, readRecord, readRecordChanges, readRecordCollectionSchema, RecordQueryError, RECORD_REVERT_LIMIT, revertRecordChanges, setRecordArchive, undoRecordChange, updateRecord, writeRecordCollectionSchema } from "../record-store.ts";
@@ -310,9 +310,10 @@ const RevertSchema = z.object({
   records: z
     .array(
       z.object({
-        id: z.string().min(1),
-        calls: z.array(z.string().min(1)).min(1).max(50).optional(),
-        changes: z.array(z.string().min(1)).min(1).max(50).optional(),
+        id: CanonicalIdSchema,
+        // Lines picked together can name many calls; each is only looked up.
+        calls: z.array(z.string().min(1)).min(1).max(500).optional(),
+        changes: z.array(z.string().min(1)).min(1).max(500).optional(),
       })
     )
     .min(1)

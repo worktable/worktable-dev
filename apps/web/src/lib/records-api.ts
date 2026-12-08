@@ -161,6 +161,8 @@ export interface RecordRevert {
   id: string
   record: RecordFile | null
   changes: RecordChange[]
+  /** The kept changes it puts back, by id. */
+  undoes?: string[]
   reverted?: boolean
   left?: string
 }
@@ -169,7 +171,7 @@ export interface RecordRevert {
 export function revertRecords(
   spaceId: string,
   collectionId: string,
-  records: readonly { id: string; calls: readonly string[] }[],
+  records: readonly { id: string; calls?: readonly string[]; changes?: readonly string[] }[],
   dryRun: boolean
 ) {
   return fetchJSON<{ records: RecordRevert[] }>(

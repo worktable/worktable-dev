@@ -37,23 +37,40 @@ function revertable(entry: ActivityEntry): boolean {
   )
 }
 
+/**
+ * Records picked on one line, with the calls the line had when they were
+ * picked: only those calls' changes go back. Kept apart from the line itself,
+ * which a refresh can renew when more changes join it.
+ */
+interface Pick {
+  spaceId: string
+  collectionId: string
+  calls: readonly string[]
+  records: ReadonlySet<string>
+}
+
+/** The pick a line belongs to: same collection, and a call in common. */
+function pickOf(picks: readonly Pick[], entry: ActivityEntry): Pick | undefined {
+  if (entry.target.kind !== "collection") return undefined
+  const { collectionId } = entry.target
+  return picks.find(
+    (pick) =>
+      pick.spaceId === entry.spaceId &&
+      pick.collectionId === collectionId &&
+      Boolean(entry.calls?.some((call) => pick.calls.includes(call)))
+  )
+}
+
 /** The picked records of each collection, each with every call whose changes go back. */
-function revertGroups(
-  entries: readonly ActivityEntry[],
-  picked: ReadonlyMap<string, ReadonlySet<string>>
-): RevertGroup[] {
+function revertGroups(picks: readonly Pick[]): RevertGroup[] {
   const groups = new Map<string, { spaceId: string; collectionId: string; calls: Map<string, Set<string>> }>()
-  for (const entry of entries) {
-    const records = picked.get(entry.id)
-    if (!records?.size || entry.target.kind !== "collection" || !entry.spaceId) continue
-    const key = `${entry.spaceId}/${entry.target.collectionId}`
-    const group =
-      groups.get(key) ??
-      { spaceId: entry.spaceId, collectionId: entry.target.collectionId, calls: new Map() }
+  for (const pick of picks) {
+    const key = `${pick.spaceId}/${pick.collectionId}`
+    const group = groups.get(key) ?? { spaceId: pick.spaceId, collectionId: pick.collectionId, calls: new Map() }
     groups.set(key, group)
-    for (const id of records) {
+    for (const id of pick.records) {
       const calls = group.calls.get(id) ?? new Set<string>()
-      for (const call of entry.calls ?? []) calls.add(call)
+      for (const call of pick.calls) calls.add(call)
       group.calls.set(id, calls)
     }
   }
@@ -118,19 +135,27 @@ function ActivityPage() {
   const entries = pages.data?.pages.flatMap((page) => page.entries) ?? []
   // Select: tick lines, or records in an opened line, and undo them together.
   const [selecting, setSelecting] = useState(false)
-  const [picked, setPicked] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
+  const [picks, setPicks] = useState<readonly Pick[]>([])
   const [undoing, setUndoing] = useState(false)
-  const pickedCount = [...picked.values()].reduce((n, set) => n + set.size, 0)
+  const pickedCount = picks.reduce((n, pick) => n + pick.records.size, 0)
   const setLine = (entry: ActivityEntry, records: ReadonlySet<string>) =>
-    setPicked((current) => {
-      const next = new Map(current)
-      if (records.size > 0) next.set(entry.id, records)
-      else next.delete(entry.id)
-      return next
+    setPicks((current) => {
+      const pick = pickOf(current, entry)
+      const rest = current.filter((other) => other !== pick)
+      if (records.size === 0 || entry.target.kind !== "collection" || !entry.spaceId) return rest
+      return [
+        ...rest,
+        {
+          spaceId: entry.spaceId,
+          collectionId: entry.target.collectionId,
+          calls: pick?.calls ?? entry.calls ?? [],
+          records,
+        },
+      ]
     })
   const stopSelecting = () => {
     setSelecting(false)
-    setPicked(new Map())
+    setPicks([])
     setUndoing(false)
   }
 
@@ -250,7 +275,7 @@ function ActivityPage() {
               <ActivityList>
                 {group.items.map((entry, index) => {
                   const can = selecting && revertable(entry)
-                  const lineRecords = picked.get(entry.id) ?? new Set<string>()
+                  const lineRecords = pickOf(picks, entry)?.records ?? new Set<string>()
                   const all = lineRecords.size === (entry.records?.length ?? 0)
                   return (
                     <ActivityItem
@@ -303,7 +328,7 @@ function ActivityPage() {
           {selecting && pickedCount > 0 && (
             <div className="sticky bottom-0 z-30 mt-6 flex items-center gap-2 border-t border-border bg-background py-3">
               <span className="mr-auto text-sm text-foreground">{pickedCount} selected</span>
-              <Button variant="ghost" size="sm" onClick={() => setPicked(new Map())}>
+              <Button variant="ghost" size="sm" onClick={() => setPicks([])}>
                 Clear
               </Button>
               <Button size="sm" onClick={() => setUndoing(true)}>
@@ -313,7 +338,7 @@ function ActivityPage() {
           )}
           {undoing && (
             <ActivityRevert
-              groups={revertGroups(entries, picked)}
+              groups={revertGroups(picks)}
               onOpenChange={(open) => !open && setUndoing(false)}
               onDone={stopSelecting}
             />

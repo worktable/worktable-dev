@@ -2,12 +2,12 @@ import { captureWorkSaved, currentAnalyticsContext, isAnalyticsMaintenance } fro
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { existsSync } from "node:fs";
-import { recordActivity } from "./activity-log.ts";
+import { actorFromAttribution, recordActivity } from "./activity-log.ts";
 import { assertSpaceAccess } from "./team-policy.ts";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
-import { reserveStorage } from "./storage-limit.ts";
+import { reserveStorage, StorageLimitError } from "./storage-limit.ts";
 import { dirname, join } from "node:path";
-import { CanonicalIdSchema, isReservedRecordFieldKey, normalizeRecordFieldType, recordTitleFieldKey, TITLE_FIELD_TYPES, parseDocumentReference, RecordCollectionSchemaSchema, RecordFileSchema, RecordQuerySchema, requiresSchemaV2, WidgetIdSchema, type RecordChange, type RecordCollectionSchema, type RecordCollectionSummary, type RecordDiagnostic, type RecordFile, type RecordQuery, type RecordQueryResult } from "@worktable/types";
+import { CanonicalIdSchema, isReservedRecordFieldKey, normalizeRecordFieldType, recordTitleFieldKey, TITLE_FIELD_TYPES, parseDocumentReference, RecordCollectionSchemaSchema, RecordFileSchema, RecordQuerySchema, requiresSchemaV2, WidgetIdSchema, type ActivityActor, type RecordChange, type RecordCollectionSchema, type RecordValueChange, type RecordCollectionSummary, type RecordDiagnostic, type RecordFile, type RecordQuery, type RecordQueryResult } from "@worktable/types";
 import { readDocAliases, resolveDocAliasIn } from "./doc-aliases.ts";
 import { compareFieldValues, compareForOrder, fieldValue, isMissing, recordMatchesSearch, RecordQueryShapeError, referencedCollections, runQueryV2 } from "./record-query.ts";
 import { notifyRecordChanged } from "./record-events.ts";
@@ -1204,6 +1204,8 @@ interface RecordActivityCount {
   spaceId: string;
   collectionId: string;
   action: RecordActivityAction;
+  /** Changes put back, and whose they were. */
+  reverted?: { of?: ActivityActor };
   count: number;
   /** The records it covers, up to the first 50. */
   records: string[];
@@ -1232,8 +1234,8 @@ export async function batchRecordActivity<T>(work: () => Promise<T>): Promise<T>
   try {
     return await recordActivityBatch.run(call, work);
   } finally {
-    for (const { spaceId, collectionId, action, count, records } of counts.values()) {
-      recordActivity({ spaceId, action, target: { kind: "collection", collectionId }, count, records, calls: [call.id] });
+    for (const { spaceId, collectionId, action, reverted, count, records } of counts.values()) {
+      recordActivity({ spaceId, action, target: { kind: "collection", collectionId }, count, records, calls: [call.id], ...(reverted ? { reverted } : {}) });
     }
   }
 }
@@ -1243,16 +1245,19 @@ function noteRecordActivity(
   spaceId: string,
   collectionId: string,
   action: RecordActivityAction,
-  recordId: string
+  recordId: string,
+  extra: { reverted?: { of?: ActivityActor } } = {}
 ): void {
+  const { reverted } = extra;
   const batch = recordActivityBatch.getStore()?.counts;
   if (batch) {
-    const key = `${spaceId}\0${collectionId}\0${action}`;
+    // Changes put back read apart from others, one line for each actor whose they were.
+    const key = `${spaceId}\0${collectionId}\0${action}\0${reverted ? `reverted:${reverted.of?.id ?? ""}` : ""}`;
     const noted = batch.get(key);
     if (noted) {
       noted.count += 1;
       if (noted.records.length < 50) noted.records.push(recordId);
-    } else batch.set(key, { spaceId, collectionId, action, count: 1, records: [recordId] });
+    } else batch.set(key, { spaceId, collectionId, action, ...(reverted ? { reverted } : {}), count: 1, records: [recordId] });
     return;
   }
   recordActivity({
@@ -1261,6 +1266,7 @@ function noteRecordActivity(
     target: { kind: "collection", collectionId },
     count: 1,
     records: [recordId],
+    ...(reverted ? { reverted } : {}),
   });
 }
 
@@ -1563,7 +1569,7 @@ async function writeArchive(
   existing: RecordFile,
   archive: { archivedBy?: string; reason?: string } | null,
   restoredBy: string,
-  undoes?: string
+  options: { undoes?: string; activity?: boolean } = {}
 ): Promise<{ data: RecordFile | null; error: string | null }> {
   const record: RecordFile = {
     ...existing,
@@ -1585,21 +1591,22 @@ async function writeArchive(
   };
   const written = await writeRecordInner(spaceId, record, { skipDataValidation: true });
   if (written.data) {
-    noteRecordActivity(spaceId, collectionId, archive ? "records.archived" : "records.restored", recordId);
+    if (options.activity !== false) noteRecordActivity(spaceId, collectionId, archive ? "records.archived" : "records.restored", recordId);
     await noteRecordChange(spaceId, {
       kind: archive ? "archived" : "restored",
       before: existing,
       after: written.data,
       call: currentRecordCall(),
       ...(archive?.reason ? { reason: archive.reason } : {}),
-      ...(undoes ? { undoes } : {}),
+      ...(options.undoes ? { undoes: options.undoes } : {}),
     });
   }
   return written;
 }
 
-/** Who made a kept change, as a refusal names them. */
-async function changeMaker(change: RecordChange): Promise<string> {
+/** Who made a kept change, as a refusal to `asker` names them. */
+async function changeMaker(change: RecordChange, asker?: string): Promise<string> {
+  if (asker !== undefined && actorFromAttribution(asker).id === change.by.id) return "You";
   const names = await agentNamesByPrincipal().catch(() => new Map<string, string>());
   return (
     (change.by.kind === "agent" ? names.get(change.by.id) : undefined) ??
@@ -1608,13 +1615,237 @@ async function changeMaker(change: RecordChange): Promise<string> {
   );
 }
 
+/** What reverting one record's changes does, or why it leaves the record as it is. */
+export interface RecordRevert {
+  id: string;
+  /** The record as it is now, or as the revert left it. */
+  record: RecordFile | null;
+  /** What goes back, as changes from the record as it is now. */
+  changes: RecordChange[];
+  /** The kept changes it puts back, by id, so a confirm reverts exactly these. */
+  undoes?: string[];
+  /** Written: the record is back the way it was. */
+  reverted?: boolean;
+  /** Why the record is left as it is. */
+  left?: string;
+}
+
 /**
- * Put a Record back the way it was before one of its kept changes, as a new
- * change by `by`. Refused, writing nothing, when anything the change set has
- * changed again since (undo never writes over a newer change), when part of
- * it can't be put back, or when the values no longer fit the collection. An
- * added Record can't be undone yet: deleting it would not keep it anywhere.
+ * Put a record back the way it was before some of its kept changes, as one
+ * change by `by`. Every value they set goes back to what it held before the
+ * earliest of them, or none does: part of it put back makes a record that
+ * never was. Left as it is when anything else changed those values since
+ * (even back to the same value, or on disk), when a value was too large to
+ * keep, or when the values no longer fit the collection. An added record
+ * can't be reverted yet: deleting it would not keep it anywhere.
  */
+async function revertRecordInner(
+  spaceId: string,
+  collectionId: string,
+  recordId: string,
+  ids: ReadonlySet<string>,
+  by: string,
+  dryRun: boolean
+): Promise<RecordRevert> {
+  // Checked and written under the record's lock, where no other write can
+  // come between the check and the revert.
+  return withUniqueLock(spaceId, collectionId, (schema) => withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
+    const { data: existing, error } = await readRecord(spaceId, collectionId, recordId);
+    const leave = (reason: string): RecordRevert => ({ id: recordId, record: existing ?? null, changes: [], left: reason });
+    if (!existing) return leave(error ?? "It is no longer there.");
+    // Newest first.
+    const history = await readRecordHistory(spaceId, collectionId, recordId);
+    const picked = history.flatMap((change, at) => (ids.has(change.id) ? [{ change, at }] : []));
+    if (picked.length < ids.size) return leave("That change is no longer kept.");
+    if (picked.some(({ change }) => change.kind === "added")) return leave("Adding a record can't be undone yet.");
+    if (picked.some(({ change }) => change.detailTooLarge)) return leave("Too many fields changed to undo.");
+    // Read by the person who asked, beside the history that says when.
+    const changedSince = async (since: RecordChange[], touched: (change: RecordChange) => boolean, what: string, done = "changed") => {
+      const last = since.find((change) => touched(change) || change.detailTooLarge);
+      return `${last ? await changeMaker(last, by) : "Someone"} ${done} ${what} since, so this change can't be undone.`;
+    };
+    /** Changes made since `at` that are not being reverted. */
+    const others = (at: number) => history.slice(0, at).filter((change) => !ids.has(change.id));
+    // The newest change not being reverted that touched each value, or kept
+    // no detail of what it touched, indexed once.
+    const newestOther: Record<"fields" | "metadata", Map<string, number>> = { fields: new Map(), metadata: new Map() };
+    let newestUnknown = Infinity;
+    history.forEach((change, at) => {
+      if (ids.has(change.id)) return;
+      if (change.detailTooLarge) newestUnknown = Math.min(newestUnknown, at);
+      for (const touches of ["fields", "metadata"] as const) {
+        for (const key of Object.keys(change[touches] ?? {})) {
+          if (!newestOther[touches].has(key)) newestOther[touches].set(key, at);
+        }
+      }
+    });
+    const data = { ...existing.data };
+    const metadata = { ...existing.metadata };
+    const back: Record<"fields" | "metadata", Record<string, RecordValueChange>> = { fields: {}, metadata: {} };
+    for (const touches of ["fields", "metadata"] as const) {
+      const target = touches === "fields" ? data : metadata;
+      const name = (key: string) => (touches === "fields" ? schema?.fields[key]?.name ?? key : key);
+      for (const key of new Set(picked.flatMap(({ change }) => Object.keys(change[touches] ?? {})))) {
+        const setting = picked.filter(({ change }) => change[touches]?.[key]);
+        const newest = setting[0]!;
+        const oldest = setting.at(-1)!;
+        if (setting.some(({ change }) => change[touches]![key]!.beforeTooLarge || change[touches]![key]!.afterTooLarge)) {
+          return leave(`${name(key)} was too large to keep, so this change can't be undone.`);
+        }
+        const touchedSince = (change: RecordChange) => Boolean(change[touches]?.[key]);
+        const changedLater = (newestOther[touches].get(key) ?? Infinity) < oldest.at || newestUnknown < oldest.at;
+        const left = newest.change[touches]![key]!;
+        const holds = Object.hasOwn(target, key);
+        // Each picked change found what the one before it left: a change
+        // between them that kept nothing, such as on disk, breaks the chain.
+        const unbroken = setting.every(({ change }, index) => {
+          const older = setting[index + 1];
+          if (!older) return true;
+          const found = change[touches]![key]!;
+          const was = older.change[touches]![key]!;
+          return (
+            Object.hasOwn(found, "before") === Object.hasOwn(was, "after") &&
+            (!Object.hasOwn(found, "before") || isDeepStrictEqual(found.before, was.after))
+          );
+        });
+        if (
+          !unbroken ||
+          changedLater ||
+          holds !== Object.hasOwn(left, "after") ||
+          (holds && !isDeepStrictEqual(target[key], left.after))
+        ) {
+          return leave(await changedSince(others(oldest.at), touchedSince, name(key)));
+        }
+        const was = oldest.change[touches]![key]!;
+        // Back to what it holds now: nothing to put back.
+        if (Object.hasOwn(was, "before") === holds && (!holds || isDeepStrictEqual(was.before, target[key]))) continue;
+        back[touches][key] = {
+          ...(holds ? { before: target[key] } : {}),
+          ...(Object.hasOwn(was, "before") ? { after: was.before } : {}),
+        };
+        if (Object.hasOwn(was, "before")) target[key] = was.before;
+        else delete target[key];
+      }
+    }
+    // Archived or restored: back to how it was before the earliest of them.
+    const flipped = (change: RecordChange) => change.kind === "archived" || change.kind === "restored";
+    const flips = picked.filter(({ change }) => flipped(change));
+    let archive: boolean | undefined;
+    if (flips.length > 0) {
+      const since = others(flips.at(-1)!.at);
+      const archived = flips[0]!.change.kind === "archived";
+      // Archived and restored take turns; two alike in a row had one between them that kept nothing.
+      const alternating = flips.every(({ change }, index) => index === 0 || change.kind !== flips[index - 1]!.change.kind);
+      if (!alternating || since.some(flipped) || Boolean(existing.archive) !== archived) {
+        return leave(await changedSince(since, flipped, "it", archived ? "restored" : "archived"));
+      }
+      // Before a restore, it was archived.
+      const was = flips.at(-1)!.change.kind === "restored";
+      if (was !== archived) archive = was;
+    }
+    const fieldsBack = Object.keys(back.fields).length + Object.keys(back.metadata).length > 0;
+    const at = new Date().toISOString();
+    const self = { kind: "person" as const, id: by };
+    const changes: RecordChange[] = [
+      ...(fieldsBack
+        ? [{
+            id: `${recordId}:values`,
+            at,
+            by: self,
+            kind: "changed" as const,
+            ...(Object.keys(back.fields).length > 0 ? { fields: back.fields } : {}),
+            ...(Object.keys(back.metadata).length > 0 ? { metadata: back.metadata } : {}),
+          }]
+        : []),
+      ...(archive === undefined ? [] : [{ id: `${recordId}:archive`, at, by: self, kind: archive ? ("archived" as const) : ("restored" as const) }]),
+    ];
+    if (changes.length === 0) return { id: recordId, record: existing, changes };
+    const touched = new Set(Object.keys(back.fields));
+    if (fieldsBack) {
+      const clash = await findUniqueClash(spaceId, collectionId, schema, data, { excludeId: recordId, onlyKeys: touched });
+      if (clash) return leave(`Record ${clash.recordId} already has this ${schema?.fields[clash.field]?.name ?? clash.field}, which must be unique.`);
+    }
+    if (fieldsBack) {
+      // The checks a write makes, so what is offered is what will go back.
+      const normalized = normalizeDocumentFields(data, schema, touched);
+      const invalid = normalized.error ?? (normalized.data ? validateAgainstSchema(normalized.data, schema, touched) : "Invalid document field");
+      if (invalid) return leave(`It no longer fits the collection: ${invalid}`);
+    }
+    const undoes = picked.map(({ change }) => change.id);
+    if (dryRun) return { id: recordId, record: existing, changes, undoes };
+    // Whose changes they were, when one actor made them all.
+    const makers = new Set(picked.map(({ change }) => change.by.id));
+    const of = makers.size === 1 ? picked[0]!.change.by : undefined;
+    let current = existing;
+    if (fieldsBack) {
+      const record = buildRecordFile({ id: recordId, collectionId, data, metadata, createdBy: by, existing });
+      // A record that can't fit under the storage limit is left; the rest still go.
+      const written = await writeRecordInner(spaceId, record, { onlyKeys: touched, existing }).catch((error: unknown) => {
+        if (error instanceof StorageLimitError) return { data: null, error: "There isn't room to put it back." };
+        throw error;
+      });
+      if (!written.data) return leave(written.error ?? "It couldn't be saved.");
+      if (!written.unchanged) {
+        captureRecordSaved(existing, written.data);
+        await noteRecordChange(spaceId, { kind: "changed", before: existing, after: written.data, call: currentRecordCall(), undoes: undoes[0] });
+      }
+      current = written.data;
+    }
+    // Noted once something is written; the archive mark after it takes no
+    // room and checks nothing, so only a failing disk can stop it.
+    noteRecordActivity(spaceId, collectionId, "records.updated", recordId, { reverted: of ? { of } : {} });
+    if (archive !== undefined) {
+      const written = await writeArchive(spaceId, collectionId, recordId, current, archive ? { archivedBy: by } : null, by, { undoes: undoes[0], activity: false });
+      if (!written.data) return leave(written.error ?? "It couldn't be saved.");
+      current = written.data;
+    }
+    return { id: recordId, record: current, changes, undoes, reverted: true };
+  }));
+}
+
+/** Most records one revert takes. */
+export const RECORD_REVERT_LIMIT = 50;
+
+/**
+ * Revert some of each record's kept changes, named by id or by the calls
+ * that made them, as one call by a person. Each record goes back whole or
+ * is left as it is with the reason; the rest still go. `dryRun` says what
+ * would happen and writes nothing.
+ */
+export async function revertRecordChanges(
+  spaceId: string,
+  collectionId: string,
+  items: readonly { recordId: string; changes?: readonly string[]; calls?: readonly string[] }[],
+  by: string,
+  dryRun = false
+): Promise<{ data: RecordRevert[] | null; error: string | null }> {
+  return batchRecordActivity(async () => {
+    assertSpaceAccess(spaceId, "edit");
+    if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
+    if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
+    // Every id is checked before anything is written.
+    const bad = items.find((item) => !isCanonicalId(item.recordId));
+    if (bad) return { data: null, error: invalidIdError("record", bad.recordId) };
+    const out: RecordRevert[] = [];
+    for (const item of items.slice(0, RECORD_REVERT_LIMIT)) {
+      const calls = new Set(item.calls ?? []);
+      const ids = new Set(
+        item.changes ??
+          (await readRecordHistory(spaceId, collectionId, item.recordId))
+            .filter((change) => change.call !== undefined && calls.has(change.call))
+            .map((change) => change.id)
+      );
+      out.push(
+        ids.size === 0
+          ? { id: item.recordId, record: null, changes: [], left: "That change is no longer kept." }
+          : await revertRecordInner(spaceId, collectionId, item.recordId, ids, by, dryRun)
+      );
+    }
+    return { data: out, error: null };
+  });
+}
+
+/** Put a record back the way it was before one of its kept changes. */
 export async function undoRecordChange(
   spaceId: string,
   collectionId: string,
@@ -1622,92 +1853,11 @@ export async function undoRecordChange(
   changeId: string,
   by: string
 ): Promise<RecordWriteResult> {
-  return batchRecordActivity(async () => {
-    assertSpaceAccess(spaceId, "edit");
-    if (!isCanonicalId(spaceId)) return { data: null, error: invalidIdError("space", spaceId) };
-    if (!isCanonicalId(collectionId)) return { data: null, error: invalidIdError("collection", collectionId) };
-    if (!isCanonicalId(recordId)) return { data: null, error: invalidIdError("record", recordId) };
-    const notKept = "That change is no longer kept.";
-    const kind = (await readRecordHistory(spaceId, collectionId, recordId)).find((change) => change.id === changeId)?.kind;
-    if (!kind) return { data: null, error: notKept };
-    if (kind === "added") return { data: null, error: "Adding a record can't be undone yet." };
-    // The change and everything after it are read again under the record's
-    // lock, where no other write can come between the check and the undo.
-    const undo = async (): Promise<{ change: RecordChange; later: RecordChange[] } | string> => {
-      const history = await readRecordHistory(spaceId, collectionId, recordId);
-      const at = history.findIndex((change) => change.id === changeId);
-      if (at === -1) return notKept;
-      // Newest first: the changes made since.
-      return { change: history[at]!, later: history.slice(0, at) };
-    };
-    // Read by the person who asked, beside the history that says when.
-    const changedSince = async (later: RecordChange[], touched: (change: RecordChange) => boolean, what: string, done = "changed") => {
-      const since = later.find((change) => touched(change) || change.detailTooLarge);
-      const who = since ? await changeMaker(since) : "Someone";
-      return `${who} ${done} ${what} since, so this change can't be undone.`;
-    };
-    if (kind === "archived" || kind === "restored") {
-      return withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
-        const { data: existing, error } = await readRecord(spaceId, collectionId, recordId);
-        if (error || !existing) return { data: null, error: error ?? `Record not found: ${recordId}` };
-        const found = await undo();
-        if (typeof found === "string") return { data: null, error: found };
-        const flipped = (change: RecordChange) => change.kind === "archived" || change.kind === "restored";
-        const archived = found.change.kind === "archived";
-        if (found.later.some(flipped) || Boolean(existing.archive) !== archived) {
-          return { data: null, error: await changedSince(found.later, flipped, "it", archived ? "restored" : "archived") };
-        }
-        return writeArchive(spaceId, collectionId, recordId, existing, archived ? null : { archivedBy: by }, by, changeId);
-      });
-    }
-    return withUniqueLock(spaceId, collectionId, (schema) => withStoreWriteLock(recordPath(spaceId, collectionId, recordId), async () => {
-      const { data: existing, error } = await readRecord(spaceId, collectionId, recordId);
-      if (error || !existing) return { data: null, error: error ?? `Record not found: ${recordId}` };
-      const found = await undo();
-      if (typeof found === "string") return { data: null, error: found };
-      const { change, later } = found;
-      if (change.detailTooLarge) return { data: null, error: "Too many fields changed to undo." };
-      const data = { ...existing.data };
-      const metadata = { ...existing.metadata };
-      // Every value goes back, or none does: part of a change put back makes a
-      // Record that never was.
-      for (const [values, target, name] of [
-        [change.fields ?? {}, data, (key: string) => schema?.fields[key]?.name ?? key],
-        [change.metadata ?? {}, metadata, (key: string) => key],
-      ] as const) {
-        const touches = values === change.fields ? "fields" : "metadata";
-        for (const [key, value] of Object.entries(values)) {
-          if (value.beforeTooLarge || value.afterTooLarge) {
-            return { data: null, error: `${name(key)} was too large to keep, so this change can't be undone.` };
-          }
-          // Changed again since, even back to the same value, or on disk.
-          const touchedSince = (since: RecordChange) => Boolean(since[touches]?.[key]);
-          const holds = Object.hasOwn(target, key);
-          const left = Object.hasOwn(value, "after");
-          if (
-            later.some((since) => touchedSince(since) || since.detailTooLarge) ||
-            holds !== left ||
-            (holds && !isDeepStrictEqual(target[key], value.after))
-          ) {
-            return { data: null, error: await changedSince(later, touchedSince, name(key)) };
-          }
-          if (Object.hasOwn(value, "before")) target[key] = value.before;
-          else delete target[key];
-        }
-      }
-      const touched = new Set(Object.keys(change.fields ?? {}));
-      const clash = await findUniqueClash(spaceId, collectionId, schema, data, { excludeId: recordId, onlyKeys: touched });
-      if (clash) return { data: null, error: `Field ${clash.field} must be unique: record ${clash.recordId} already has this value` };
-      const record = buildRecordFile({ id: recordId, collectionId, data, metadata, createdBy: by, existing });
-      const written = await writeRecordInner(spaceId, record, { onlyKeys: touched, existing });
-      if (written.data && !written.unchanged) {
-        captureRecordSaved(existing, written.data);
-        await noteRecordChange(spaceId, { kind: "changed", before: existing, after: written.data, call: currentRecordCall(), undoes: changeId });
-        noteRecordActivity(spaceId, collectionId, "records.updated", recordId);
-      }
-      return written;
-    }));
-  });
+  const { data, error } = await revertRecordChanges(spaceId, collectionId, [{ recordId, changes: [changeId] }], by);
+  const result = data?.[0];
+  if (error || !result) return { data: null, error: error ?? "That change is no longer kept." };
+  if (result.left || !result.record) return { data: null, error: result.left ?? "That change is no longer kept." };
+  return { data: result.record, error: null, ...(result.reverted ? {} : { unchanged: true }) };
 }
 
 export async function deleteRecord(spaceId: string, collectionId: string, recordId: string): Promise<{ error: string | null }> {

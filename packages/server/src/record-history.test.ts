@@ -6,6 +6,7 @@ import {
   appendFile,
   mkdir,
   mkdtemp,
+  readFile,
   readdir,
   rm,
   stat,
@@ -27,6 +28,7 @@ import {
   batchRecordActivity,
   createRecord,
   readRecordChanges,
+  setRecordArchive,
   updateRecord,
 } from "./record-store.ts"
 import { recordsRouter } from "./routes/records.ts"
@@ -453,6 +455,97 @@ describe("record history", () => {
     expect(byId.b!.map((change) => change.fields?.status?.after)).toEqual(["approved"])
     // The person's change to another record is not the agent's line.
     expect(byId.c).toBeUndefined()
+  })
+
+  it("reverts an Activity line's records together, leaving any changed since", async () => {
+    for (const id of ["a", "b", "c"]) {
+      await createRecord("outreach", "queue", { id, data: { title: id, status: "pending" } })
+    }
+    // The agent approves all three in one call, and archives one of them.
+    await runAsActivityActor(agent, () =>
+      batchRecordActivity(async () => {
+        for (const id of ["a", "b", "c"]) {
+          await updateRecord("outreach", "queue", id, { data: { status: "approved", final_text: `Reply ${id}` }, updatedBy: agent.id })
+        }
+      })
+    )
+    await runAsActivityActor(agent, () => setRecordArchive("outreach", "queue", "b", { archivedBy: agent.id }))
+    // The person changes one of them since.
+    await request("PATCH", `${queue}/c`, { data: { status: "posted" } })
+    await drainActivity()
+    const read = async () =>
+      (await listActivity({ visibleSpaces: new Set(["outreach"]), includeRecords: true, includeThreads: false, includeComments: false, limit: 20 })).entries
+    const lines = (await read()).filter((entry) => entry.actor.id === agent.id)
+    const records = [...new Set(lines.flatMap((entry) => entry.records ?? []))]
+    const calls = lines.flatMap((entry) => entry.calls ?? [])
+    const revert = (dryRun: boolean) =>
+      request<{ records: Array<{ id: string; reverted?: boolean; left?: string; changes: RecordChange[] }> }>(
+        "POST",
+        `${queue}/revert`,
+        { records: records.map((id) => ({ id, calls })), dryRun }
+      )
+
+    // Asked first, it says what goes back and what is left, and writes nothing.
+    const preview = Object.fromEntries((await revert(true)).json.records.map((item) => [item.id, item]))
+    expect(preview.a!.changes[0]!.fields).toEqual({
+      status: { before: "approved", after: "pending" },
+      final_text: { before: "Reply a" },
+    })
+    expect(preview.b!.changes.map((change) => change.kind)).toEqual(["changed", "restored"])
+    expect(preview.c!.left).toBe("You changed status since, so this change can't be undone.")
+    const { json: still } = await request<{ record: { data: Record<string, unknown> } }>("GET", `${queue}/a`)
+    expect(still.record.data["status"]).toBe("approved")
+
+    // Then each goes back whole, as one line that says whose changes it put back.
+    const done = Object.fromEntries((await revert(false)).json.records.map((item) => [item.id, item]))
+    expect([done.a!.reverted, done.b!.reverted, done.c!.reverted]).toEqual([true, true, undefined])
+    const record = async (id: string) =>
+      (await request<{ record: { data: Record<string, unknown>; archive: unknown } }>("GET", `${queue}/${id}`)).json.record
+    expect((await record("a")).data).toEqual({ title: "a", status: "pending" })
+    expect((await record("b")).archive).toBeNull()
+    expect((await record("c")).data["status"]).toBe("posted")
+    expect((await history("a"))[0]).toMatchObject({ by: { kind: "person" }, undoes: expect.any(String) })
+    await drainActivity()
+    const reverted = (await read()).find((entry) => entry.reverted)
+    expect(reverted).toMatchObject({ action: "records.updated", count: 2, reverted: { of: { id: agent.id } } })
+    expect([...(reverted!.records ?? [])].sort()).toEqual(["a", "b"])
+
+    // Changed on disk between two of the changes picked: that change kept
+    // nothing, so the chain from one to the next is broken, and it stays.
+    await createRecord("outreach", "queue", { id: "d", data: { title: "d", status: "pending" } })
+    const agentCall = async (status: string) => {
+      await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "d", { data: { status }, updatedBy: agent.id }))
+      return (await history("d"))[0]!.call!
+    }
+    const first = await agentCall("approved")
+    const file = join(root, "spaces", "outreach", "records", "queue", "d.yaml")
+    await writeFile(file, (await readFile(file, "utf8")).replace('status: "approved"', 'status: "held"'))
+    const second = await agentCall("posted")
+    const { json: gap } = await request<{ records: Array<{ reverted?: boolean; left?: string }> }>(
+      "POST",
+      `${queue}/revert`,
+      { records: [{ id: "d", calls: [first, second] }] }
+    )
+    expect(gap.records[0]).toMatchObject({ left: "Someone changed status since, so this change can't be undone." })
+    expect((await record("d")).data["status"]).toBe("posted")
+
+    // Changes that cancel out put nothing back, and say nothing.
+    await createRecord("outreach", "queue", { id: "e", data: { title: "e", status: "pending" } })
+    const there = await (async () => {
+      await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "e", { data: { status: "approved" }, updatedBy: agent.id }))
+      return (await history("e"))[0]!.id
+    })()
+    await runAsActivityActor(agent, () => updateRecord("outreach", "queue", "e", { data: { status: "pending" }, updatedBy: agent.id }))
+    const back = (await history("e"))[0]!.id
+    const kept = (await history("e")).length
+    const { json: none } = await request<{ records: Array<{ reverted?: boolean; changes: RecordChange[] }> }>(
+      "POST",
+      `${queue}/revert`,
+      { records: [{ id: "e", changes: [there, back] }] }
+    )
+    expect(none.records[0]).toMatchObject({ changes: [] })
+    expect(none.records[0]!.reverted).toBeUndefined()
+    expect(await history("e")).toHaveLength(kept)
   })
 
   it("marks the records one call changed, and holds history to the retention policy", async () => {

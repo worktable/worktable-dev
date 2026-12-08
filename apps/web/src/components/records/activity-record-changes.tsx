@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
+import { Checkbox } from "@worktable/ui/components/checkbox"
+import type { ActivityPick } from "@/components/home/activity-feed"
 import { Link } from "@tanstack/react-router"
 import { clockTime } from "@/lib/activity-format"
 import { queryKeys, useRecordCollectionSchema } from "@/lib/queries"
@@ -16,11 +18,14 @@ export default function ActivityRecordChanges({
   collectionId,
   records,
   calls,
+  pick,
 }: {
   spaceId: string
   collectionId: string
   records: readonly string[]
   calls: readonly string[]
+  /** While selecting: a box beside each record. */
+  pick?: ActivityPick
 }) {
   const schema = useRecordCollectionSchema(spaceId, collectionId)
   const { data, isPending } = useQuery({
@@ -59,13 +64,22 @@ export default function ActivityRecordChanges({
       <ul className="mt-2 space-y-4">
         {shown.map(({ id, record, changes }) => (
           <li key={id} className="space-y-2">
-            <Link
-              to="/spaces/$spaceId/records/$collectionId/$recordId"
-              params={{ spaceId, collectionId, recordId: id }}
-              className="block truncate font-medium text-foreground hover:underline"
-            >
-              {recordTitle(record, schema)}
-            </Link>
+            <div className="flex min-w-0 items-center gap-2">
+              {pick && (
+                <Checkbox
+                  aria-label={`Select ${recordTitle(record, schema)}`}
+                  checked={pick.picked.has(id)}
+                  onCheckedChange={() => pick.onPick(id)}
+                />
+              )}
+              <Link
+                to="/spaces/$spaceId/records/$collectionId/$recordId"
+                params={{ spaceId, collectionId, recordId: id }}
+                className="block truncate font-medium text-foreground hover:underline"
+              >
+                {recordTitle(record, schema)}
+              </Link>
+            </div>
             {changes.map((change) => (
               <div key={change.id} className="space-y-2">
                 {changes.length > 1 && (

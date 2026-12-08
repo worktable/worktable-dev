@@ -156,6 +156,30 @@ export function archiveRecord(spaceId: string, collectionId: string, recordId: s
   ).then((r) => r.record)
 }
 
+/** What reverting a record's changes did, or would do, or why it is left. */
+export interface RecordRevert {
+  id: string
+  record: RecordFile | null
+  changes: RecordChange[]
+  /** The kept changes it puts back, by id. */
+  undoes?: string[]
+  reverted?: boolean
+  left?: string
+}
+
+/** Put records back the way they were before the changes some calls made; dryRun only says what would happen. */
+export function revertRecords(
+  spaceId: string,
+  collectionId: string,
+  records: readonly { id: string; calls?: readonly string[]; changes?: readonly string[] }[],
+  dryRun: boolean
+) {
+  return fetchJSON<{ records: RecordRevert[] }>(
+    `/api/spaces/${spaceId}/records/${collectionId}/revert`,
+    { method: "POST", body: JSON.stringify({ records, dryRun }) }
+  ).then((r) => r.records)
+}
+
 /** Put a record back the way it was before one of its kept changes. */
 export function undoRecordChange(spaceId: string, collectionId: string, recordId: string, changeId: string) {
   return fetchJSON<{ record: RecordFile }>(

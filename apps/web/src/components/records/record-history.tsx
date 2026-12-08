@@ -565,7 +565,7 @@ export function RecordHistory({
                     {change.kind !== "changed" && field === null && (
                       <> · {KIND_WORDS[change.kind]}</>
                     )}
-                    {change.undoes && change.kind === "changed" && <> · Undo</>}
+                    {change.undoes && change.kind === "changed" && <> · Reverted</>}
                   </p>
                   {editable && undoable.has(change.id) && (
                     <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setUndoing(change)}>

@@ -1,6 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import { Folder, Users } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
+import type { ActivityEntry } from "@worktable/types"
+import { Checkbox } from "@worktable/ui/components/checkbox"
 import {
   Select,
   SelectContent,
@@ -19,6 +21,77 @@ import { groupByDay } from "@/lib/activity-format"
 import { useActivityAgents, useActivityPages } from "@/lib/activity"
 import { useSpaces } from "@/lib/queries"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
+import type { RevertGroup } from "@/components/records/activity-revert-dialog"
+import { ActivityRevert } from "@/components/records/activity-revert"
+
+/** Lines whose records can be put back: what was changed, archived or restored. */
+function revertable(entry: ActivityEntry): boolean {
+  return (
+    entry.target.kind === "collection" &&
+    entry.spaceId !== null &&
+    (entry.action === "records.updated" ||
+      entry.action === "records.archived" ||
+      entry.action === "records.restored") &&
+    Boolean(entry.records?.length) &&
+    Boolean(entry.calls?.length)
+  )
+}
+
+/**
+ * One picked record, with the calls whose changes to it go back: those of
+ * each line it was picked on, as the line was then. Kept apart from the
+ * lines, which a refresh can renew when more changes join them.
+ */
+interface Pick {
+  spaceId: string
+  collectionId: string
+  id: string
+  calls: ReadonlySet<string>
+}
+
+type Picks = ReadonlyMap<string, Pick>
+
+function pickKey(entry: ActivityEntry, id: string): string | null {
+  return entry.target.kind === "collection" && entry.spaceId
+    ? `${entry.spaceId}/${entry.target.collectionId}/${id}`
+    : null
+}
+
+/** Whether a record is picked on this line: picked with one of its calls. */
+function pickedOn(picks: Picks, entry: ActivityEntry, id: string): boolean {
+  const key = pickKey(entry, id)
+  const pick = key ? picks.get(key) : undefined
+  return Boolean(pick && entry.calls?.some((call) => pick.calls.has(call)))
+}
+
+/** Pick or unpick some of a line's records, touching only that line's calls. */
+function withPicked(picks: Picks, entry: ActivityEntry, ids: readonly string[], on: boolean): Picks {
+  if (entry.target.kind !== "collection" || !entry.spaceId) return picks
+  const next = new Map(picks)
+  for (const id of ids) {
+    const key = pickKey(entry, id)!
+    const calls = new Set(next.get(key)?.calls ?? [])
+    for (const call of entry.calls ?? []) {
+      if (on) calls.add(call)
+      else calls.delete(call)
+    }
+    if (calls.size > 0) next.set(key, { spaceId: entry.spaceId, collectionId: entry.target.collectionId, id, calls })
+    else next.delete(key)
+  }
+  return next
+}
+
+/** The picked records of each collection, each with the calls whose changes go back. */
+function revertGroups(picks: Picks): RevertGroup[] {
+  const groups = new Map<string, RevertGroup>()
+  for (const pick of picks.values()) {
+    const key = `${pick.spaceId}/${pick.collectionId}`
+    const group = groups.get(key) ?? { spaceId: pick.spaceId, collectionId: pick.collectionId, records: [] }
+    groups.set(key, group)
+    group.records.push({ id: pick.id, calls: [...pick.calls] })
+  }
+  return [...groups.values()]
+}
 
 interface ActivitySearch {
   spaceId?: string
@@ -72,6 +145,16 @@ function ActivityPage() {
     (space) => !getSpaceArchiveInfo(space) || space.id === search.spaceId
   )
   const entries = pages.data?.pages.flatMap((page) => page.entries) ?? []
+  // Select: tick lines, or records in an opened line, and undo them together.
+  const [selecting, setSelecting] = useState(false)
+  const [picks, setPicks] = useState<Picks>(new Map())
+  const [undoing, setUndoing] = useState(false)
+  const pickedCount = picks.size
+  const stopSelecting = () => {
+    setSelecting(false)
+    setPicks(new Map())
+    setUndoing(false)
+  }
 
   const setSearch = (next: ActivitySearch) =>
     void navigate({ search: next, replace: true })
@@ -147,6 +230,14 @@ function ActivityPage() {
             ))}
           </SelectContent>
         </Select>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+        >
+          {selecting ? "Done" : "Select"}
+        </Button>
       </div>
 
       {pages.isPending ? (
@@ -179,18 +270,51 @@ function ActivityPage() {
                 {group.label}
               </h2>
               <ActivityList>
-                {group.items.map((entry, index) => (
-                  <ActivityItem
-                    key={entry.id}
-                    entry={entry}
-                    last={index === group.items.length - 1}
-                    spaceName={
-                      entry.spaceId && !search.spaceId
-                        ? names.get(entry.spaceId)
-                        : undefined
-                    }
-                  />
-                ))}
+                {group.items.map((entry, index) => {
+                  const can = selecting && revertable(entry)
+                  const lineRecords = new Set((entry.records ?? []).filter((id) => pickedOn(picks, entry, id)))
+                  const all = lineRecords.size === (entry.records?.length ?? 0)
+                  return (
+                    <ActivityItem
+                      key={entry.id}
+                      entry={entry}
+                      last={index === group.items.length - 1}
+                      spaceName={
+                        entry.spaceId && !search.spaceId
+                          ? names.get(entry.spaceId)
+                          : undefined
+                      }
+                      {...(selecting
+                        ? {
+                            muted: !can,
+                            leading: (
+                              <span className="relative z-20 flex w-15 shrink-0 self-start pt-0.5">
+                                {can && (
+                                  <Checkbox
+                                    aria-label="Select"
+                                    checked={lineRecords.size > 0 && all}
+                                    indeterminate={lineRecords.size > 0 && !all}
+                                    onCheckedChange={() =>
+                                      setPicks((current) => withPicked(current, entry, entry.records ?? [], !(lineRecords.size > 0 && all)))
+                                    }
+                                  />
+                                )}
+                              </span>
+                            ),
+                          }
+                        : {})}
+                      {...(can
+                        ? {
+                            pick: {
+                              picked: lineRecords,
+                              onPick: (id: string) =>
+                                setPicks((current) => withPicked(current, entry, [id], !lineRecords.has(id))),
+                            },
+                          }
+                        : {})}
+                    />
+                  )
+                })}
               </ActivityList>
             </section>
           ))}
@@ -206,6 +330,25 @@ function ActivityPage() {
             </Button>
           )}
         </div>
+      )}
+      {/* Outside the list, so picks stay in reach when a filter hides their lines. */}
+      {selecting && pickedCount > 0 && (
+        <div className="sticky bottom-0 z-30 mt-6 flex items-center gap-2 border-t border-border bg-background py-3">
+          <span className="mr-auto text-sm text-foreground">{pickedCount} selected</span>
+          <Button variant="ghost" size="sm" onClick={() => setPicks(new Map())}>
+            Clear
+          </Button>
+          <Button size="sm" onClick={() => setUndoing(true)}>
+            Undo
+          </Button>
+        </div>
+      )}
+      {undoing && (
+        <ActivityRevert
+          groups={revertGroups(picks)}
+          onOpenChange={(open) => !open && setUndoing(false)}
+          onDone={stopSelecting}
+        />
       )}
     </div>
   )

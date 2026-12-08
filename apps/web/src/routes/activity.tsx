@@ -328,24 +328,6 @@ function ActivityPage() {
               </ActivityList>
             </section>
           ))}
-          {selecting && pickedCount > 0 && (
-            <div className="sticky bottom-0 z-30 mt-6 flex items-center gap-2 border-t border-border bg-background py-3">
-              <span className="mr-auto text-sm text-foreground">{pickedCount} selected</span>
-              <Button variant="ghost" size="sm" onClick={() => setPicks([])}>
-                Clear
-              </Button>
-              <Button size="sm" onClick={() => setUndoing(true)}>
-                Undo
-              </Button>
-            </div>
-          )}
-          {undoing && (
-            <ActivityRevert
-              groups={revertGroups(picks)}
-              onOpenChange={(open) => !open && setUndoing(false)}
-              onDone={stopSelecting}
-            />
-          )}
           {pages.hasNextPage && (
             <Button
               variant="outline"
@@ -358,6 +340,25 @@ function ActivityPage() {
             </Button>
           )}
         </div>
+      )}
+      {/* Outside the list, so picks stay in reach when a filter hides their lines. */}
+      {selecting && pickedCount > 0 && (
+        <div className="sticky bottom-0 z-30 mt-6 flex items-center gap-2 border-t border-border bg-background py-3">
+          <span className="mr-auto text-sm text-foreground">{pickedCount} selected</span>
+          <Button variant="ghost" size="sm" onClick={() => setPicks([])}>
+            Clear
+          </Button>
+          <Button size="sm" onClick={() => setUndoing(true)}>
+            Undo
+          </Button>
+        </div>
+      )}
+      {undoing && (
+        <ActivityRevert
+          groups={revertGroups(picks)}
+          onOpenChange={(open) => !open && setUndoing(false)}
+          onDone={stopSelecting}
+        />
       )}
     </div>
   )

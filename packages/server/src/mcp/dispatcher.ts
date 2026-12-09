@@ -186,6 +186,7 @@ import {
   setRegisteredDocumentArchived,
 } from "../document-write-service.ts"
 import {
+  allowsScope,
   hasScope,
   type RequestPrincipal,
   type TokenIdentity,
@@ -877,8 +878,8 @@ const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
  */
 function waitTurnKinds(scopes: string[]): TurnKinds {
   return {
-    threads: hasScope(scopes, "threads:participate"),
-    comments: hasScope(scopes, "annotations:reply"),
+    threads: allowsScope(scopes, "threads:participate"),
+    comments: allowsScope(scopes, "annotations:reply"),
   }
 }
 

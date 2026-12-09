@@ -31,6 +31,27 @@ import {
   type SessionTurnRef,
 } from "./thread-delivery-store.ts"
 
+/**
+ * Which items a wait holds as turns (preview): a thread request only for a
+ * credential that may take part in threads, a comment only for one that may
+ * answer comments. A credential that may only read holds nothing a runtime
+ * would wait behind.
+ */
+export interface TurnKinds {
+  threads: boolean
+  comments: boolean
+}
+
+/** The turn an item is held by for a wait of these kinds, when it is. */
+function turnRefFor(
+  entry: PendingEntry,
+  kinds: TurnKinds | undefined
+): SessionTurnRef | null {
+  const ref = turnRef(entry)
+  if (!ref || !kinds) return null
+  return ("requestId" in ref ? kinds.comments : kinds.threads) ? ref : null
+}
+
 /** The turn an item belongs to, when it has one. */
 export function turnRef(entry: PendingEntry): SessionTurnRef | null {
   const source = entry.source
@@ -54,7 +75,7 @@ export async function heldElsewhere(
   participantId: string,
   entries: readonly PendingEntry[],
   holdId: string | undefined,
-  turns: boolean
+  turns: TurnKinds | undefined
 ): Promise<Set<string>> {
   // A conversation's turn, held by a runtime or another session, is skipped
   // by every wait: a released one too, which takes no turns itself.
@@ -67,7 +88,7 @@ export async function heldElsewhere(
   if (holdId)
     for (const entry of entries)
       if (
-        (!turns || !turnRef(entry)) &&
+        !turnRefFor(entry, turns) &&
         isPendingHeldByOther(entry.itemId, holdId)
       )
         elsewhere.add(entry.itemId)
@@ -89,17 +110,17 @@ export async function holdForWait(
     durationMs?: number
     limit: number
     /**
-     * Requests and comments take their conversation's turn (preview). Off,
-     * every item is held by the pending list alone, as before turns.
+     * Which items take their conversation's turn (preview). Unset, every
+     * item is held by the pending list alone, as before turns.
      */
-    turns: boolean
+    turns?: TurnKinds
   }
 ): Promise<{
   revisions: Map<string, number>
   newlyHeld: string[]
   remaining: number
 }> {
-  const ref = (entry: PendingEntry) => (holder.turns ? turnRef(entry) : null)
+  const ref = (entry: PendingEntry) => turnRefFor(entry, holder.turns)
   // A comment sent to a session has a turn once the store knows it. A thread
   // request's was queued when it was asked.
   if (ordered.some((entry) => ref(entry) && entry.source.kind === "comment"))

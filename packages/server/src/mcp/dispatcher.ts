@@ -14,6 +14,7 @@ import {
 import { markOpened, readPending } from "../pending-read.ts"
 import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
+import type { TurnKinds } from "../session-turns.ts"
 import { reservedAnnotationInput } from "../annotation-origin.ts"
 import { assertCurrentTeamIdentity, assertSpaceAccess, currentRequestIdentity } from "../team-policy.ts"
 import {
@@ -868,6 +869,18 @@ const CHANGED_SINCE_HISTORIES = 25
 
 /** The most of a Record's history one read returns, past its first change. */
 const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
+
+/**
+ * What a session's wait holds as turns (preview): only what this credential
+ * could take part in itself. A read-only wait holds no turn a runtime would
+ * wait behind.
+ */
+function waitTurnKinds(scopes: string[]): TurnKinds {
+  return {
+    threads: hasScope(scopes, "threads:participate"),
+    comments: hasScope(scopes, "annotations:reply"),
+  }
+}
 
 /**
  * The archive change an update asks for, if any. Held on the preview surface:
@@ -4064,7 +4077,9 @@ async function _dispatchOperationInner(
           {
             signal: context.signal,
             hold: context.surface === "preview",
-            holdTurns: context.surface === "preview",
+            ...(context.surface === "preview"
+              ? { holdTurns: waitTurnKinds(identity.scopes) }
+              : {}),
           }
         )
         if (context.surface !== "preview") {
@@ -4086,7 +4101,9 @@ async function _dispatchOperationInner(
           ? {
               holdId: waitHold.holdId,
               holdNonce: waitHold.nonce,
-              holdTurns: context.surface === "preview",
+              ...(context.surface === "preview"
+                ? { holdTurns: waitTurnKinds(identity.scopes) }
+                : {}),
               skipHeldTurns: true,
               includeReleased: waitHold.includeReleased,
             }

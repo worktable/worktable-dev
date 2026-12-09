@@ -2853,7 +2853,7 @@ describe("thread service", () => {
       waitForPending(
         atlas,
         holdId ? { holdId } : {},
-        { seconds: 0, hold: true, holdTurns: true }
+        { seconds: 0, hold: true, holdTurns: { threads: true, comments: true } }
       )
     const asked = (body: string, key: string) =>
       postThreadMessage(finn, { to: "Atlas", body, idempotencyKey: key })
@@ -2921,9 +2921,22 @@ describe("thread service", () => {
     const continued = await waitForPending(
       atlas,
       { since: sessionB.revision, holdId: sessionB.holdId },
-      { seconds: 0, hold: true, holdTurns: true }
+      { seconds: 0, hold: true, holdTurns: { threads: true, comments: true } }
     )
     expect(shown(continued)).toEqual([fourth.messageId])
+
+    // A wait by a credential that may only read is shown an ask but takes no
+    // turn: the runtime can still claim it.
+    const fifth = await asked("Check the pricing page.", "one-holder-fifth")
+    const readOnly = await waitForPending(
+      atlas,
+      {},
+      { seconds: 0, hold: true, holdTurns: { threads: false, comments: false } }
+    )
+    expect(shown(readOnly)).toContain(fifth.messageId)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      fifth.messageId
+    )
   })
 
   it("returns the persisted terminal failure on an idempotent post retry", async () => {

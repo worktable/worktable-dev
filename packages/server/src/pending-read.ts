@@ -18,7 +18,12 @@ import {
   settlePendingReplies,
   type PendingEntry,
 } from "./pending-list.ts"
-import { heldElsewhere, holdForWait, releaseForWait } from "./session-turns.ts"
+import {
+  heldElsewhere,
+  holdForWait,
+  releaseForWait,
+  type TurnKinds,
+} from "./session-turns.ts"
 import { settleLapsedSessionTurns } from "./thread-delivery-store.ts"
 import {
   noticesFor,
@@ -46,7 +51,7 @@ export interface PendingReadInput {
    * The hold is a turn for requests and comments, shared with the agent's
    * runtimes (preview). Off, the pending list holds every item for the wait.
    */
-  holdTurns?: boolean
+  holdTurns?: TurnKinds
   /** Acquiring task nonce, so tasks/cancel only releases its own holds. */
   holdNonce?: string
   /** Internal override for hold duration; defaults to the delivery execution deadline. */
@@ -151,7 +156,7 @@ export async function readPending(
         participant.id,
         candidates,
         input.holdId,
-        input.holdTurns === true
+        input.holdTurns
       )
     : new Set<string>()
   const entries = candidates.filter((entry) => !elsewhere.has(entry.itemId))
@@ -178,7 +183,7 @@ export async function readPending(
       {
         holdId: input.holdId,
         limit: PENDING_READ_LIMIT,
-        turns: input.holdTurns === true,
+        ...(input.holdTurns ? { turns: input.holdTurns } : {}),
         ...(input.holdDurationMs !== undefined
           ? { durationMs: input.holdDurationMs }
           : {}),

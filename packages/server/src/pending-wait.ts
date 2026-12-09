@@ -17,7 +17,7 @@
 import { randomBytes } from "node:crypto"
 import { resolveParticipant } from "./participant-store.ts"
 import { onPendingChange } from "./pending-list.ts"
-import { releaseForWait } from "./session-turns.ts"
+import { releaseForWait, type TurnKinds } from "./session-turns.ts"
 import {
   readPending,
   type PendingReadInput,
@@ -109,8 +109,8 @@ export async function waitForPending(
     seconds?: number
     signal?: AbortSignal
     hold?: boolean
-    /** Held requests and comments take their conversation's turn (preview). */
-    holdTurns?: boolean
+    /** Which held items take their conversation's turn (preview). */
+    holdTurns?: TurnKinds
     holdDurationMs?: number
   } = {}
 ): Promise<PendingReadResult & { holdId: string }> {
@@ -142,7 +142,7 @@ export async function waitForPending(
         undelivered: true,
         includeReleased: true,
         holdId: activeHoldId,
-        holdTurns: options.holdTurns === true,
+        holdTurns: options.holdTurns,
         skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,
@@ -186,7 +186,7 @@ export async function waitForPending(
         scope: input.scope,
         since,
         holdId: activeHoldId,
-        holdTurns: options.holdTurns === true,
+        holdTurns: options.holdTurns,
         skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,

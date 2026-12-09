@@ -615,7 +615,10 @@ async function pendingWaitTask(
           fresh[0]!.recipient.participantId,
           fresh,
           holderId,
+          // A pre-check only: the read that follows holds by the caller's scopes.
           exchange.server.surface === "preview"
+            ? { threads: true, comments: true }
+            : undefined
         )
       ).size === fresh.length)
   ) {

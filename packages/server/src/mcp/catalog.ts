@@ -21,6 +21,7 @@ import {
   type WorktableToolName,
 } from "./operations.ts"
 import {
+  ClaimedTurnDeliveryOutput,
   PendingItemsWithReplies,
   PUBLIC_OPERATION_OUTPUT_VARIANTS,
   RemovedSkillSchema,
@@ -887,7 +888,8 @@ const TOOLS: CatalogTool[] = [
     description:
       "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
     annotations: writes(),
-    inputSchema: flatInput([], [deliveryClaim], {
+    // The released listing holds back turns (PREVIEW_CHANGES).
+    inputSchema: flatInput([], [without(deliveryClaim, "turns")], {
       registerAs: described(
         fieldsOf("worktable_thread_delivery", "register_participant").name!,
         "Register the authenticated agent under this participant name first."
@@ -1541,6 +1543,15 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       args.threadId === undefined && !args.participants
         ? tool.route({ ...args, includeArchived: args.includeArchived ?? false })
         : tool.route(args),
+  }),
+  // A runtime can take a thread's turn whole: what waits for it there,
+  // under one lease.
+  worktable_delivery_claim: (tool) => ({
+    ...tool,
+    description:
+      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set turns to take a thread's turn whole: every message waiting for you in one thread, under one lease; a turn that comes back to you comes as it was. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+    inputSchema: tool.inputSchema.extend({ turns: deliveryClaim.turns! }),
+    outputFields: { ...tool.outputFields, delivery: ClaimedTurnDeliveryOutput },
   }),
 }
 

@@ -97,6 +97,45 @@ describe("thread delivery state versions", () => {
     })
   })
 
+  it("hands a turn given back out again as itself, without what came since", async () => {
+    const location = { kind: "worktable" } as const
+    const ask = (messageId: string) =>
+      queueThreadDelivery({
+        location,
+        threadId: "thr_turn_retry",
+        messageId,
+        authorId: "ptc_author",
+        participantId: "ptc_agent",
+        identityId: "idt_agent",
+        threadRevision: 1,
+      })
+    await ask("msg_turn_one")
+    await ask("msg_turn_two")
+    const options = { allowWorktable: true, turns: true }
+    const first = await claimThreadDelivery("ptc_agent", options)
+    expect(first?.messages?.map((item) => item.messageId)).toEqual([
+      "msg_turn_one",
+      "msg_turn_two",
+    ])
+    await ask("msg_turn_later")
+    await failThreadDelivery({
+      messageId: first!.messageId,
+      leaseId: first!.leaseId,
+      participantId: "ptc_agent",
+      retryable: true,
+      spendAttempt: false,
+      code: "ACCESS_CHANGED",
+      message: "Access changed while it was being delivered.",
+    })
+
+    const again = await claimThreadDelivery("ptc_agent", options)
+    expect(again?.turnId).toBe(first!.turnId)
+    expect(again?.messages?.map((item) => item.messageId)).toEqual([
+      "msg_turn_one",
+      "msg_turn_two",
+    ])
+  })
+
   it("does not let an older scan revive a retired assignment", async () => {
     const location = { kind: "worktable" } as const
     const delivery = {

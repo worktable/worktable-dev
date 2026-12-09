@@ -13,6 +13,7 @@ import type {
   AnnotationRecipient,
   ParticipantRef,
   SpaceFile,
+  Thread,
   ThreadActivity,
   ThreadArchiveFilter,
   ThreadDeliveryState,
@@ -49,7 +50,9 @@ import {
   getThreadActivity,
   latestThreadActivity,
   markThreadDeliveryReplied,
+  noteThreadMessage,
   nextThreadDeliveryEligibleAt,
+  releaseFromTurn,
   progressThreadDelivery,
   queueThreadDelivery,
   readThreadActivities,
@@ -496,6 +499,20 @@ function latestThreadSummaryActivity(
   return undefined
 }
 
+/**
+ * Whether a thread message asked this conversation identity for an answer,
+ * answered or not. One the thread doesn't have is left for the append to
+ * refuse.
+ */
+function asksIdentity(
+  thread: Thread,
+  messageId: string,
+  identityId: string
+): boolean {
+  const message = thread.messages.find((candidate) => candidate.id === messageId)
+  return !message || message.responseRequest?.identityId === identityId
+}
+
 export async function postThreadMessage(
   identity: ThreadIdentity,
   input: PostThreadInput,
@@ -520,7 +537,14 @@ export async function postThreadMessageWithStored(
   }
   const actorBinding = await participantForIdentity(identity)
   const actor = actorBinding.participant
-  const responseTo = input.responseTo ?? undefined
+  let responseTo = input.responseTo ?? undefined
+  // The turn message a runtime's reply under its lease is for. A turn also
+  // carries messages that ask this agent nothing; a reply to one of those is
+  // a plain reply to it, and still closes the turn.
+  const turnMessage = input.deliveryLeaseId ? responseTo : undefined
+  // The identity the reply is posted as, whose turn it answers.
+  const replyingAs =
+    input.authorIdentityId ?? defaultConversationIdentityId(actor.id)
 
   if (
     input.location &&
@@ -542,6 +566,26 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
+    // A retry keeps what its saved reply was: an answer to the turn's message
+    // only if it was recorded as one, whatever was assigned since.
+    const saved = existing.messages.find(
+      (message) =>
+        message.authorMemberId === actor.id &&
+        message.idempotencyKey === input.idempotencyKey
+    )
+    if (
+      turnMessage &&
+      !(saved
+        ? existing.messages.some(
+            (message) =>
+              message.id === turnMessage &&
+              message.responseRequest?.respondedBy === saved.id
+          )
+        : asksIdentity(existing, turnMessage, replyingAs))
+    ) {
+      input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
+      responseTo = undefined
+    }
     const replay = findThreadAppendRetry(existing, {
       author: actor,
       authorIdentityId: input.authorIdentityId,
@@ -583,6 +627,7 @@ export async function postThreadMessageWithStored(
       const selectedAuthorIdentityId =
         selectedAuthorIdentity?.id ?? defaultConversationIdentityId(actor.id)
       if (
+        !turnMessage &&
         !responseTo &&
         input.inReplyTo &&
         (await requiresManagedDeliveryLease({
@@ -597,18 +642,19 @@ export async function postThreadMessageWithStored(
           "Grok Bot replies must name the assignment in responseTo and include its current lease"
         )
       }
-      const grok = responseTo ? await grokBotPolicy(actor.id) : undefined
+      const grok = turnMessage ?? responseTo ? await grokBotPolicy(actor.id) : undefined
       if (grok && grok.principalId !== identity.principal.id) {
         throw new ThreadError(
           "FORBIDDEN",
           "This Grok Bot connection belongs to a different authenticated principal"
         )
       }
+      const leased = turnMessage ?? responseTo
       const managedReply =
-        responseTo &&
+        leased &&
         (await requiresManagedDeliveryLease({
           participantId: actor.id,
-          messageId: responseTo,
+          messageId: leased,
           threadId: existing.id,
           location,
         }))
@@ -618,11 +664,11 @@ export async function postThreadMessageWithStored(
           "Grok Bot replies require the current delivery lease"
         )
       }
-      if (input.deliveryLeaseId && responseTo && !managedReply) {
+      if (input.deliveryLeaseId && leased && !managedReply) {
         await requireThreadDeliveryLease({
           location,
           threadId: existing.id,
-          messageId: responseTo,
+          messageId: leased,
           identityId: selectedAuthorIdentityId,
           participantId: actor.id,
           leaseId: input.deliveryLeaseId,
@@ -661,12 +707,12 @@ export async function postThreadMessageWithStored(
         })
       }
       result =
-        managedReply && responseTo && input.deliveryLeaseId
+        managedReply && leased && input.deliveryLeaseId
           ? await commitThreadDeliveryReply(
               {
                 location,
                 threadId: existing.id,
-                messageId: responseTo,
+                messageId: leased,
                 identityId: selectedAuthorIdentityId,
                 participantId: actor.id,
                 leaseId: input.deliveryLeaseId,
@@ -749,6 +795,14 @@ export async function postThreadMessageWithStored(
       participantId: actor.id,
       identityId: responseRequest?.identityId,
     })
+  } else if (turnMessage) {
+    await markThreadDeliveryReplied({
+      messageId: turnMessage,
+      threadId: result.thread.id,
+      location: threadLocation(result.thread),
+      participantId: actor.id,
+      identityId: replyingAs,
+    })
   }
   const resultLocation = threadLocation(result.thread)
   // Replays, including one that lost a race for the thread lock, created
@@ -803,6 +857,15 @@ export async function postThreadMessageWithStored(
         )
       })(result.message.responseRequest)
     : undefined
+  // Agents in the middle of a turn here read it in their next one. A replay
+  // notes it again, in case the first try was saved but stopped before this.
+  await noteThreadMessage({
+    location: resultLocation,
+    threadId: result.thread.id,
+    messageId: result.message.id,
+    authorId: actor.id,
+    createdAt: result.message.createdAt,
+  })
 
   const waitSeconds = boundedWaitSeconds(input.waitSeconds)
   if (!result.message.responseRequest || waitSeconds === 0) {
@@ -1864,12 +1927,27 @@ export interface ClaimedComment {
   replies: Array<{ from: string; body: string }>
 }
 
+/** What every claim hands a runtime: the lead it reports against, and the turn's lease. */
+type HandedDelivery = Omit<ClaimedDelivery, "comments" | "turnId" | "messages">
+
+/** A thread turn, as a runtime that reads turns whole is handed it. */
+export interface ClaimedTurn {
+  /** The same on every retry of this turn. */
+  id: string
+  messages: ThreadMessage[]
+  /** The messages that ask you to answer; answer each with responseTo. */
+  asks: string[]
+  /** Who connected each agent that wrote in the turn, by member id. */
+  connectedBy: Record<string, string | null>
+}
+
 /**
  * The comments waiting for an agent on one page, handed out together under
  * one lease: one turn answers them, through worktable_delivery_report.
  */
-export interface ClaimedCommentDelivery
-  extends Omit<ClaimedDelivery, "comments"> {
+export interface ClaimedCommentDelivery extends HandedDelivery {
+  /** The turn, the same on every retry of it. */
+  batchId: string
   kind: "comments"
   page: { spaceId: string; path: string; title: string; id?: string }
   comments: ClaimedComment[]
@@ -1901,14 +1979,27 @@ export async function claimNextDelivery(
   supportedThreadLocationVersion?: 2,
   options: {
     comments?: boolean
+    /** The runtime reads a thread turn whole (preview). */
+    turns?: boolean
+    /**
+     * The credential may read threads. Without it, a runtime gets only what
+     * asks it, never other messages said while it held a turn.
+     */
+    readsThreads?: boolean
     /** Aborts when the caller goes away: the wait ends and takes nothing. */
     signal?: AbortSignal
   } = {}
 ): Promise<
   | ClaimedCommentDelivery
-  | (ClaimedDelivery & {
+  | (HandedDelivery & {
       thread: ThreadReadResult["thread"]
       message: ThreadReadResult["messages"][number]
+      /**
+       * For a runtime that reads turns whole: every message waiting for it in
+       * this conversation, oldest first, and which of them ask it to answer.
+       * The rest came while it last held the conversation, to read.
+       */
+      turn?: ClaimedTurn
       /**
        * Who connected the agent this delivery is for, and who connected the
        * author when that is an agent. An adapter that acts on its own machine
@@ -1936,6 +2027,8 @@ export async function claimNextDelivery(
     comments: options.comments === true,
   })
   const deadline = Date.now() + boundedWaitSeconds(waitSeconds) * 1000
+  // Only a claim that waits for work waits for a page to settle.
+  const waits = boundedWaitSeconds(waitSeconds) > 0
   // Requests in threads this identity cannot currently reply in stay queued;
   // they arrive if access returns.
   const isDeliverable = (location: ThreadLocation) =>
@@ -1951,6 +2044,9 @@ export async function claimNextDelivery(
       isDeliverable,
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
+      turns: options.turns === true,
+      readsThreads: options.readsThreads !== false,
+      settle: waits,
     })
     if (claim?.comments) {
       const handed = await commentClaim(claim, participant.id, signal)
@@ -1995,21 +2091,6 @@ export async function claimNextDelivery(
         }
         throw error
       }
-      const message = thread.messages.find(
-        (candidate) => candidate.id === claim.messageId
-      )
-      if (!message) {
-        await failThreadDelivery({
-          messageId: claim.messageId,
-          leaseId: claim.leaseId,
-          participantId: participant.id,
-          retryable: false,
-          code: "THREAD_NOT_FOUND",
-          message: "The portable message for this delivery no longer exists.",
-        })
-        continue
-      }
-      const responseRequest = message.responseRequest
       const targetIdentity = thread.identities.find(
         (candidate) => candidate.id === claim.identityId
       )
@@ -2018,33 +2099,80 @@ export async function claimNextDelivery(
             (candidate) => candidate.id === targetIdentity.memberId
           )
         : undefined
-      if (
-        responseRequest?.status !== "open" ||
-        responseRequest.identityId !== claim.identityId ||
-        targetIdentity?.memberId !== participant.id ||
-        targetIdentity.status !== "active" ||
-        !targetMember
-      ) {
+      const present = targetIdentity?.memberId === participant.id &&
+        targetIdentity.status === "active" &&
+        targetMember !== undefined
+      // Each message of the turn is checked as it is now: an ask must still
+      // wait on this identity, and a message to read must still be there.
+      const current: Array<{ message: ThreadMessage; ask: boolean }> = []
+      const stale: string[] = []
+      let missing = false
+      for (const member of claim.messages ?? []) {
+        const message = thread.messages.find(
+          (candidate) => candidate.id === member.messageId
+        )
+        missing ||= !message
+        const applies =
+          message !== undefined &&
+          present &&
+          (!member.ask ||
+            (message.responseRequest?.status === "open" &&
+              message.responseRequest.identityId === claim.identityId))
+        if (applies) current.push({ message, ask: member.ask })
+        else stale.push(member.messageId)
+      }
+      if (!current.length) {
         await failThreadDelivery({
           messageId: claim.messageId,
           leaseId: claim.leaseId,
           participantId: participant.id,
-          canonicalThreadRevision: thread.revision,
-          retryable: false,
-          code: "DELIVERY_RETIRED",
-          message: "This message is no longer assigned to this identity.",
+          ...(missing
+            ? {
+                retryable: false,
+                code: "THREAD_NOT_FOUND",
+                message: "The portable message for this delivery no longer exists.",
+              }
+            : {
+                canonicalThreadRevision: thread.revision,
+                retryable: false,
+                code: "DELIVERY_RETIRED",
+                message: "This message is no longer assigned to this identity.",
+              }),
         })
         continue
       }
+      if (stale.length) {
+        await releaseFromTurn({
+          participantId: participant.id,
+          leaseId: claim.leaseId,
+          messageIds: stale,
+        })
+      }
+      const lead = current.find((item) => item.ask) ?? current[0]!
+      const message = lead.message
       const author = thread.members.find(
         (candidate) => candidate.id === message.authorMemberId
       )
       let connectedBy: ConnectedBy
+      // For a turn read whole: who connected each agent that wrote in it, so
+      // the owner rule judges every author on their own.
+      const agentOwners: Record<string, string | null> = {}
       try {
         connectedBy = await deliveryConnectedBy(
           participant.id,
           author?.kind === "agent" ? author.id : null
         )
+        if (options.turns) {
+          for (const { message: item } of current) {
+            const writer = thread.members.find(
+              (candidate) => candidate.id === item.authorMemberId
+            )
+            if (writer?.kind !== "agent" || writer.id in agentOwners) continue
+            agentOwners[writer.id] = (
+              await deliveryConnectedBy(participant.id, writer.id)
+            ).author
+          }
+        }
       } catch (error) {
         // Not knowing is not the same as nobody: hand the claim back unspent
         // rather than deliver it without its facts, and let this claim fail
@@ -2064,13 +2192,29 @@ export async function claimNextDelivery(
         await handBackAbandoned(claim, participant.id)
         return null
       }
+      const { turnId, messages: _members, ...handed } = claim
+      void _members
       return {
-        ...claim,
+        ...handed,
+        // A runtime reports against the lead; the lease is the turn's.
+        messageId: message.id,
         thread,
         message,
         connectedBy,
         // An adapter asks its agent for a topic only while none was chosen.
         titleChosen: threadTitleChosen(thread),
+        ...(options.turns
+          ? {
+              turn: {
+                id: turnId,
+                messages: current.map((item) => item.message),
+                asks: current.flatMap((item) =>
+                  item.ask ? [item.message.id] : []
+                ),
+                connectedBy: agentOwners,
+              },
+            }
+          : {}),
       }
     }
     const remaining = deadline - Date.now()
@@ -2079,6 +2223,7 @@ export async function claimNextDelivery(
       allowWorktable,
       isDeliverable,
       allowComments: options.comments === true,
+      settle: waits,
     })
     if (eligibleAt !== undefined && eligibleAt <= Date.now()) continue
     const waitMs = Math.min(
@@ -2233,10 +2378,12 @@ async function commentClaim(
   markPendingDelivered(
     comments.map((comment) => `cmt:${comment.annotationId}:${comment.requestId}`)
   )
-  const rest: Omit<ClaimedDelivery, "comments"> = { ...claim }
-  delete (rest as Partial<ClaimedDelivery>).comments
+  const { comments: _refs, turnId, messages: _messages, ...rest } = claim
+  void _refs
+  void _messages
   return {
     ...rest,
+    batchId: turnId,
     // The lease is reported against the first comment still in the batch.
     messageId: lead.requestId,
     threadId: lead.annotationId,

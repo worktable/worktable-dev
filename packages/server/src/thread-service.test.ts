@@ -2443,6 +2443,194 @@ describe("thread service", () => {
     expect(followUpClaim?.messageId).toBe(followUp.messageId)
   })
 
+  it("hands a message said during a turn in the next turn, only to a runtime that takes turns", async () => {
+    const turns = { turns: true }
+    const say = (threadId: string, body: string) =>
+      postThreadMessage(finn, {
+        threadId,
+        body,
+        idempotencyKey: `turn-${body}`,
+        responseIdentityId: null,
+        notifyIdentityIds: [],
+      })
+    const answer = (
+      threadId: string,
+      messageId: string,
+      leaseId: string,
+      body: string
+    ) =>
+      postThreadMessage(atlas, {
+        threadId,
+        body,
+        idempotencyKey: `turn-answer-${messageId}`,
+        inReplyTo: messageId,
+        responseTo: messageId,
+        deliveryLeaseId: leaseId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+
+    // A runtime that takes one ask at a time gets only asks, as before.
+    const first = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the press page.",
+      idempotencyKey: "turn-first",
+    })
+    const single = (await claimNextThreadDelivery(atlas, 0))!
+    await say(first.threadId, "The press page moved.")
+    await answer(first.threadId, first.messageId, single.leaseId, "It works.")
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+
+    // A runtime that takes turns gets what was said during one in its next.
+    const ask = await postThreadMessage(finn, {
+      threadId: first.threadId,
+      body: "Check the launch link.",
+      idempotencyKey: "turn-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(turn.messageId).toBe(ask.messageId)
+    const added = await say(ask.threadId, "Use the staging link, not production.")
+    // It doesn't join the turn in progress.
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
+    await answer(ask.threadId, ask.messageId, turn.leaseId, "The production link works.")
+
+    const next = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(next).toMatchObject({
+      messageId: added.messageId,
+      turn: { asks: [] },
+    })
+    // The runtime answers the message it was handed, under the lease. That
+    // message asked nothing, so the answer is a plain reply to it, and the
+    // turn is over.
+    const posted = await answer(
+      ask.threadId,
+      added.messageId,
+      next.leaseId,
+      "Checked staging too; it works."
+    )
+    // Sent again after a lost answer, it is the same message.
+    expect(
+      (
+        await answer(
+          ask.threadId,
+          added.messageId,
+          next.leaseId,
+          "Checked staging too; it works."
+        )
+      ).messageId
+    ).toBe(posted.messageId)
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
+    const read = await readThreadMessages(finn, ask.threadId)
+    expect(read.messages.at(-1)?.inReplyTo).toBe(added.messageId)
+    // Atlas was only carried that message to read: no activity of its shows on it.
+    expect(read.activities.map((activity) => activity.messageId)).toEqual([
+      first.messageId,
+      ask.messageId,
+    ])
+
+    // A credential that can't read threads gets only what asks it.
+    const narrow = { ...turns, readsThreads: false }
+    const second = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "Now the docs link.",
+      idempotencyKey: "turn-second-ask",
+    })
+    const held = (await claimNextDelivery(atlas, 0, undefined, narrow))!
+    expect(held.messageId).toBe(second.messageId)
+    await say(ask.threadId, "The docs moved last week.")
+    await answer(ask.threadId, second.messageId, held.leaseId, "The docs link works.")
+    expect(await claimNextDelivery(atlas, 0, undefined, narrow)).toBeNull()
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
+  })
+
+  it("hands a line said during a turn once, and not again when its post is replayed in a later turn", async () => {
+    const turns = { turns: true }
+    const answer = (threadId: string, messageId: string, leaseId: string) =>
+      postThreadMessage(atlas, {
+        threadId,
+        body: `Done: ${messageId}`,
+        idempotencyKey: `replay-answer-${messageId}`,
+        inReplyTo: messageId,
+        responseTo: messageId,
+        deliveryLeaseId: leaseId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "replay-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    // Said while the turn is out: a follow-up for the next turn.
+    const line = {
+      threadId: ask.threadId,
+      body: "Use the staging link.",
+      idempotencyKey: "replay-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    }
+    const said = await postThreadMessage(finn, line)
+    await answer(ask.threadId, ask.messageId, turn.leaseId)
+    const next = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(next).toMatchObject({ messageId: said.messageId, turn: { asks: [] } })
+    await answer(ask.threadId, said.messageId, next.leaseId)
+
+    // A later turn in the thread, then the line's post replayed: that turn
+    // shows the line already, so nothing is queued for it again.
+    const later = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "Now the docs link.",
+      idempotencyKey: "replay-later",
+    })
+    const held = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(held.messageId).toBe(later.messageId)
+    expect((await postThreadMessage(finn, line)).messageId).toBe(said.messageId)
+    await answer(ask.threadId, later.messageId, held.leaseId)
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
+  })
+
+  it("asks for a line once it is assigned, though its turn handed it out to read", async () => {
+    const turns = { turns: true }
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "assigned-context-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    const line = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "And tell me which link you used.",
+      idempotencyKey: "assigned-context-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "It works.",
+      idempotencyKey: "assigned-context-answer",
+      responseTo: ask.messageId,
+      deliveryLeaseId: turn.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const reading = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(reading).toMatchObject({ messageId: line.messageId, turn: { asks: [] } })
+
+    // Finn assigns that line to Atlas while Atlas reads it: it comes again,
+    // in a turn of its own, as an ask.
+    await assignResponseRequest(finn, {
+      location: ask.location,
+      threadId: ask.threadId,
+      messageId: line.messageId,
+      identityId: turn.identityId,
+    })
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toMatchObject({
+      messageId: line.messageId,
+      turn: { asks: [line.messageId] },
+    })
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

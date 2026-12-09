@@ -1474,6 +1474,10 @@ async function _dispatchOperationInner(
             comments:
               parsed.comments === true &&
               hasScope(identity.scopes, "annotations:read"),
+            // Held on the preview surface; elsewhere one message per claim.
+            turns: parsed.turns === true && context.surface === "preview",
+            // Messages said in a thread go only to credentials that may read it.
+            readsThreads: hasScope(identity.scopes, "threads:read"),
             signal: context.signal,
           }
         ),

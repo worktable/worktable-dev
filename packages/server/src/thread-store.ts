@@ -27,6 +27,9 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  ROOM_MESSAGES_KEPT,
+  ROOM_MESSAGES_KEY,
+  threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
   newMentionAsks,
@@ -126,6 +129,11 @@ export interface AppendThreadMessageInput {
    * reply here. An agent's mentions only tell.
    */
   mentionAskIdentityIds?: readonly string[]
+  /**
+   * A person's message that, asking nobody in a room of three or more, is
+   * for every agent there to read (preview).
+   */
+  toRoom?: boolean
   /**
    * The newest message the writer has read here. When others have written
    * since, nothing is saved: the post is refused with what they wrote.
@@ -496,6 +504,7 @@ function digestThread(thread: Thread): ThreadDigest {
   // in the thread after it or reacts to it.
   const rooms: ThreadReplyDigest[] = []
   if (thread.members.length > 2) {
+    const roomMessages = new Set(threadRoomMessages(thread))
     const agents = new Set(
       thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
     )
@@ -512,10 +521,8 @@ function digestThread(thread: Thread): ThreadDigest {
       const author = thread.members.find(
         (member) => member.id === message.authorMemberId
       )
-      if (author?.kind !== "human") return
+      if (author?.kind !== "human" || !roomMessages.has(message.id)) return
       if (answeredByAgent.has(message.id)) return
-      if (messageAsks(thread, message, mentions).length) return
-      if (message.notifyIdentityIds.length) return
       // One whose message it answers is told of that reply instead.
       const answered = thread.identities.find(
         (identity) => identity.id === message.answers?.identityId
@@ -1578,6 +1585,16 @@ export async function appendThreadMessage(
               ...threadBodyMentions(named),
               [message.id]: [...input.mentionedIdentityIds],
             },
+          }
+        : {}),
+      ...(input.toRoom &&
+      named.members.length > 2 &&
+      !message.notifyIdentityIds.length &&
+      !message.responseRequest
+        ? {
+            [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(
+              -ROOM_MESSAGES_KEPT
+            ),
           }
         : {}),
       updatedAt: now,

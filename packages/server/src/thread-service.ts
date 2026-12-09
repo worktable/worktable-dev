@@ -39,6 +39,8 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  ROOM_MESSAGES_KEY,
+  threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
@@ -496,6 +498,7 @@ async function readResult(
   const shown: Record<string, unknown> & typeof thread = { ...thread }
   delete shown[MENTION_ASKS_KEY]
   delete shown[BODY_MENTIONS_KEY]
+  delete shown[ROOM_MESSAGES_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
@@ -822,6 +825,7 @@ export async function postThreadMessageWithStored(
               }
             : {}),
           ...(readThrough !== undefined ? { readThrough } : {}),
+          toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -995,13 +999,7 @@ export async function postThreadMessageWithStored(
   // every agent there to read: a runtime that reads turns whole gets it as a
   // turn (preview), and sessions find it in what waits for them. A replay
   // notes it again, in case the first try was saved but stopped before this.
-  if (
-    actor.kind === "human" &&
-    configuredMcpSurface() === "preview" &&
-    result.thread.members.length > 2 &&
-    !result.message.notifyIdentityIds.length &&
-    !messageAsks(result.thread, result.message).length
-  ) {
+  if (threadRoomMessages(result.thread).includes(result.message.id)) {
     for (const participantId of await noteRoomMessage({
       location: resultLocation,
       threadId: result.thread.id,

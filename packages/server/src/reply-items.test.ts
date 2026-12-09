@@ -239,9 +239,11 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // Finn answers it, and nobody else is asked to.
     await postThreadMessage(finn, { ...room, body: "Cedar.", idempotencyKey: "cedar", inReplyTo: question.messageId })
     expect([await rooms(atlas), await rooms(finn)]).toEqual([0, 0])
-    // Released tells nobody.
-    await postThreadMessage(owner, { ...room, body: "And the time?", idempotencyKey: "time" })
+    // Written on released, it tells nobody, then or once the preview is on.
     process.env.WORKTABLE_MCP_PREVIEW = "0"
+    await postThreadMessage(owner, { ...room, body: "And the time?", idempotencyKey: "time" })
+    expect(await rooms(atlas)).toBe(0)
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
     expect(await rooms(atlas)).toBe(0)
   })
 

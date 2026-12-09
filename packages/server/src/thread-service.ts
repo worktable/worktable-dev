@@ -500,24 +500,17 @@ function latestThreadSummaryActivity(
 }
 
 /**
- * Whether a thread message asked this member for an answer, answered or
- * not. One the thread doesn't have is left for the append to refuse.
+ * Whether a thread message asked this conversation identity for an answer,
+ * answered or not. One the thread doesn't have is left for the append to
+ * refuse.
  */
-function asksMember(
+function asksIdentity(
   thread: Thread,
   messageId: string,
-  memberId: string
+  identityId: string
 ): boolean {
   const message = thread.messages.find((candidate) => candidate.id === messageId)
-  if (!message) return true
-  const request = message.responseRequest
-  return (
-    request !== undefined &&
-    thread.identities.some(
-      (identity) =>
-        identity.id === request.identityId && identity.memberId === memberId
-    )
-  )
+  return !message || message.responseRequest?.identityId === identityId
 }
 
 export async function postThreadMessage(
@@ -570,7 +563,14 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
-    if (turnMessage && !asksMember(existing, turnMessage, actor.id)) {
+    if (
+      turnMessage &&
+      !asksIdentity(
+        existing,
+        turnMessage,
+        input.authorIdentityId ?? defaultConversationIdentityId(actor.id)
+      )
+    ) {
       input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
       responseTo = undefined
     }
@@ -844,16 +844,15 @@ export async function postThreadMessageWithStored(
         )
       })(result.message.responseRequest)
     : undefined
-  // Agents in the middle of a turn here read it in their next one.
-  if (result.created) {
-    await noteThreadMessage({
-      location: resultLocation,
-      threadId: result.thread.id,
-      messageId: result.message.id,
-      authorId: actor.id,
-      createdAt: result.message.createdAt,
-    })
-  }
+  // Agents in the middle of a turn here read it in their next one. A replay
+  // notes it again, in case the first try was saved but stopped before this.
+  await noteThreadMessage({
+    location: resultLocation,
+    threadId: result.thread.id,
+    messageId: result.message.id,
+    authorId: actor.id,
+    createdAt: result.message.createdAt,
+  })
 
   const waitSeconds = boundedWaitSeconds(input.waitSeconds)
   if (!result.message.responseRequest || waitSeconds === 0) {

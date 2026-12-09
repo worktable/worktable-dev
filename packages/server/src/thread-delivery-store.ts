@@ -45,14 +45,17 @@ interface DeliveryRecord {
   repliedUnder?: string
   /**
    * The turn this went out in: everything one agent was handed from one
-   * conversation under one lease. A retry keeps it and its members, so a
-   * runtime can tell the turn it already answered. (batchId before v5.)
+   * conversation under one lease, a page of comments or a thread's messages.
+   * A retry keeps it and its members, so a runtime can tell the turn it
+   * already answered. (Named for the comment pages it first grouped; an
+   * older release reads it for those alone.)
    */
-  turnId?: string
+  batchId?: string
   /**
    * A message that came in the conversation while the agent held a turn
    * there. It asks the agent nothing; it goes out in the agent's next turn
-   * there, so the agent reads it, and closes with that turn.
+   * there, so the agent reads it, and closes with that turn. An older
+   * release, which doesn't know it, retires it as an ask no longer open.
    */
   context?: true
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
@@ -69,7 +72,7 @@ interface DeliveryRecord {
 
 interface DeliveryFile {
   type: "worktable.thread-deliveries"
-  version: 5
+  version: 4
   deliveries: DeliveryRecord[]
   canonicalRevisions: Record<string, number>
   /** Agents whose runtime has asked for comments; only these get them. */
@@ -169,7 +172,7 @@ function deliveryPath(): string {
 function emptyFile(): DeliveryFile {
   return {
     type: "worktable.thread-deliveries",
-    version: 5,
+    version: 4,
     deliveries: [],
     canonicalRevisions: {},
   }
@@ -182,7 +185,7 @@ async function loadFile(): Promise<DeliveryFile> {
       !value ||
       typeof value !== "object" ||
       (value as { type?: unknown }).type !== "worktable.thread-deliveries" ||
-      ![1, 2, 3, 4, 5].includes(
+      ![1, 2, 3, 4].includes(
         (value as { version?: unknown }).version as number
       ) ||
       !Array.isArray((value as { deliveries?: unknown }).deliveries)
@@ -190,40 +193,38 @@ async function loadFile(): Promise<DeliveryFile> {
       throw new Error("Invalid thread delivery file")
     }
     const stored = value as {
-      version: 1 | 2 | 3 | 4 | 5
+      version: 1 | 2 | 3 | 4
       canonicalRevisions?: Record<string, number>
       commentParticipants?: string[]
       deliveries: Array<
-        | (DeliveryRecord & { batchId?: string })
+        | DeliveryRecord
         | (Omit<DeliveryRecord, "location"> & {
             spaceId: string
-            batchId?: string
           })
       >
     }
     return {
       type: "worktable.thread-deliveries",
-      version: 5,
+      version: 4,
       canonicalRevisions: stored.canonicalRevisions ?? {},
       commentParticipants: stored.commentParticipants ?? [],
-      deliveries: stored.deliveries.map((stored) => {
-        // v5 names a comment page's batch as the turn it is. Every state,
-        // lease and attempt carries over as it was.
-        const { batchId, ...delivery } = stored
-        const turnId = delivery.turnId ?? batchId
-        const identityId =
-          delivery.identityId ??
-          `idt_${delivery.participantId.replace(/^ptc_/, "")}`
-        return "location" in delivery
-          ? { ...delivery, identityId, ...(turnId ? { turnId } : {}) }
+      deliveries: stored.deliveries.map((delivery) =>
+        "location" in delivery
+          ? {
+              ...delivery,
+              identityId:
+                delivery.identityId ??
+                `idt_${delivery.participantId.replace(/^ptc_/, "")}`,
+            }
           : {
               ...delivery,
               location: { kind: "space", spaceId: delivery.spaceId },
               spaceId: undefined,
-              identityId,
-              ...(turnId ? { turnId } : {}),
+              identityId:
+                delivery.identityId ??
+                `idt_${delivery.participantId.replace(/^ptc_/, "")}`,
             }
-      }),
+      ),
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFile()
@@ -513,13 +514,13 @@ function answerInTurn(
   record: DeliveryRecord,
   now: string
 ): DeliveryRecord[] {
-  const turn = record.turnId
+  const turn = record.batchId
     ? file.deliveries.filter(
         (member) =>
           member !== record &&
           !member.comment &&
           member.participantId === record.participantId &&
-          member.turnId === record.turnId
+          member.batchId === record.batchId
       )
     : []
   markReplied(record, now)
@@ -691,11 +692,11 @@ export async function retryGrokBotDelivery(input: {
       )
     }
     // A turn goes again whole: it failed together.
-    const members = record.turnId
+    const members = record.batchId
       ? file.deliveries.filter(
           (member) =>
             member.participantId === record.participantId &&
-            member.turnId === record.turnId &&
+            member.batchId === record.batchId &&
             member.state === "failed" &&
             !isRetiredThreadDelivery(member)
         )
@@ -725,7 +726,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
   if (record.state === "replied" || record.state === "failed") {
     record.state = "queued"
     record.attempts = 0
-    record.turnId = undefined
+    record.batchId = undefined
     record.error = undefined
     record.nextAttemptAt = undefined
   }
@@ -1455,10 +1456,10 @@ export async function claimThreadDelivery(
       return null
     }
 
-    // A turn whose lease ran out goes out again as itself; what came since
-    // waits for a turn of its own.
-    const retrying =
-      candidate && candidate.state !== "queued" ? candidate.turnId : undefined
+    // A turn that goes again, because its lease ran out or its runtime gave
+    // it back, goes out as itself; what came since waits for a turn of its
+    // own.
+    const retrying = candidate?.batchId
     // A page of comments goes out together, and so does a thread to a
     // runtime that reads it whole.
     const whole = candidate?.comment !== undefined || options.turns === true
@@ -1474,10 +1475,9 @@ export async function claimThreadDelivery(
           record.attempts < MAX_ATTEMPTS &&
           (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
         // A retry takes the rest of its own turn; a new turn takes what waits
-        // in the conversation, and any expired from before turns had ids.
-        const joins = retrying
-          ? expired && record.turnId === retrying
-          : waiting || (expired && record.turnId === undefined)
+        // in the conversation and belongs to no turn yet.
+        const joins =
+          (waiting || expired) && record.batchId === retrying
         if (
           record === candidate ||
           (whole &&
@@ -1494,7 +1494,7 @@ export async function claimThreadDelivery(
       ).toISOString()
       const turnId = retrying ?? `trn_${randomBytes(12).toString("base64url")}`
       for (const record of turn) {
-        record.turnId = turnId
+        record.batchId = turnId
         record.state = "leased"
         record.leaseId = leaseId
         record.leaseExpiresAt = leaseExpiresAt
@@ -1531,7 +1531,7 @@ export async function claimThreadDelivery(
       leaseExpiresAt: lead.leaseExpiresAt!,
       attempt: lead.attempts,
       identityId: lead.identityId,
-      turnId: lead.turnId!,
+      turnId: lead.batchId!,
       ...(candidate.comment
         ? { comments: turn.map((record) => record.comment!) }
         : {
@@ -2017,8 +2017,8 @@ export async function commentBatchReplied(
     (candidate) =>
       candidate.participantId === participantId &&
       candidate.comment !== undefined &&
-      record.turnId !== undefined &&
-      candidate.turnId === record.turnId &&
+      record.batchId !== undefined &&
+      candidate.batchId === record.batchId &&
       commentWaiting(candidate)
   )
   return pending ? null : activityFor(record)

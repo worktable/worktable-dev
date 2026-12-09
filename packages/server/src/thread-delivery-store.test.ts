@@ -86,7 +86,7 @@ describe("thread delivery state versions", () => {
         spaceId?: unknown
       }>
     }
-    expect(migrated.version).toBe(5)
+    expect(migrated.version).toBe(4)
     expect(migrated.deliveries).toHaveLength(2)
     expect(migrated.deliveries[0]).toMatchObject({
       location: { kind: "space", spaceId: "legacy-space" },
@@ -97,82 +97,43 @@ describe("thread delivery state versions", () => {
     })
   })
 
-  it("carries a v4 file's held page of comments and queued message into v5 as they were", async () => {
-    const now = Date.now()
-    const comment = (requestId: string) => ({
-      messageId: requestId,
-      threadId: `ann_${requestId}`,
-      location: { kind: "space", spaceId: "launch" },
-      authorId: "ptc_owner",
-      participantId: "ptc_agent",
-      identityId: "idt_agent",
-      // Held when the file was written; its lease has since run out.
-      state: "working",
-      revision: 3,
-      attempts: 1,
-      leaseId: "lease_old",
-      leaseExpiresAt: new Date(now - 1_000).toISOString(),
-      batchId: "bat_held",
-      comment: {
-        spaceId: "launch",
-        annotationId: `ann_${requestId}`,
-        requestId,
-        page: "doc_brief",
-      },
-      createdAt: new Date(now - 60_000).toISOString(),
-      updatedAt: new Date(now - 30_000).toISOString(),
-    })
-    await writeFile(
-      deliveryFile,
-      `${JSON.stringify({
-        type: "worktable.thread-deliveries",
-        version: 4,
-        canonicalRevisions: {},
-        commentParticipants: ["ptc_agent"],
-        deliveries: [
-          comment("req_one"),
-          comment("req_two"),
-          {
-            messageId: "msg_waiting",
-            threadId: "thr_waiting",
-            location: { kind: "worktable" },
-            authorId: "ptc_owner",
-            participantId: "ptc_agent",
-            identityId: "idt_agent",
-            state: "queued",
-            revision: 0,
-            attempts: 0,
-            createdAt: new Date(now - 10_000).toISOString(),
-            updatedAt: new Date(now - 10_000).toISOString(),
-          },
-        ],
-      })}\n`,
-      "utf8"
-    )
-
-    // The held page goes out again as the same turn, both comments in it.
-    const retried = await claimThreadDelivery("ptc_agent", {
-      allowWorktable: true,
-      allowComments: true,
-    })
-    expect(retried).toMatchObject({ turnId: "bat_held", attempt: 2 })
-    expect(retried?.comments?.map((ref) => ref.requestId)).toEqual([
-      "req_one",
-      "req_two",
+  it("hands a turn given back out again as itself, without what came since", async () => {
+    const location = { kind: "worktable" } as const
+    const ask = (messageId: string) =>
+      queueThreadDelivery({
+        location,
+        threadId: "thr_turn_retry",
+        messageId,
+        authorId: "ptc_author",
+        participantId: "ptc_agent",
+        identityId: "idt_agent",
+        threadRevision: 1,
+      })
+    await ask("msg_turn_one")
+    await ask("msg_turn_two")
+    const options = { allowWorktable: true, turns: true }
+    const first = await claimThreadDelivery("ptc_agent", options)
+    expect(first?.messages?.map((item) => item.messageId)).toEqual([
+      "msg_turn_one",
+      "msg_turn_two",
     ])
-    // The queued message is still there, in a turn of its own.
-    expect(
-      await claimThreadDelivery("ptc_agent", { allowWorktable: true })
-    ).toMatchObject({ messageId: "msg_waiting", attempt: 1 })
+    await ask("msg_turn_later")
+    await failThreadDelivery({
+      messageId: first!.messageId,
+      leaseId: first!.leaseId,
+      participantId: "ptc_agent",
+      retryable: true,
+      spendAttempt: false,
+      code: "ACCESS_CHANGED",
+      message: "Access changed while it was being delivered.",
+    })
 
-    const written = JSON.parse(await readFile(deliveryFile, "utf8")) as {
-      version: number
-      deliveries: Array<Record<string, unknown>>
-    }
-    expect(written.version).toBe(5)
-    expect(written.deliveries).toHaveLength(3)
-    expect(written.deliveries[0]).toMatchObject({ turnId: "bat_held" })
-    expect(written.deliveries[0]).not.toHaveProperty("batchId")
+    const again = await claimThreadDelivery("ptc_agent", options)
+    expect(again?.turnId).toBe(first!.turnId)
+    expect(again?.messages?.map((item) => item.messageId)).toEqual([
+      "msg_turn_one",
+      "msg_turn_two",
+    ])
   })
 
   it("does not let an older scan revive a retired assignment", async () => {

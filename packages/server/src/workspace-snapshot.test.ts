@@ -551,6 +551,33 @@ describe("durable backup change reports", () => {
       await notifier.stop()
     }
   })
+  it("keeps a revocation urgent across a restart before Cloud accepted it", async () => {
+    const ledger = join(root, "outbox.json")
+    let attempts = 0
+    const failing = new WorkspaceBackupNotifier(ledger, workspace, async () => {
+      attempts += 1
+      throw new Error("Cloud is unreachable")
+    })
+    await failing.initialize()
+    failing.changed(true)
+    await until(async () => attempts === 1)
+    await failing.stop()
+    const reports: Array<{ urgent?: true }> = []
+    const restarted = new WorkspaceBackupNotifier(
+      ledger,
+      workspace,
+      async (value) => {
+        reports.push(value)
+      }
+    )
+    try {
+      await restarted.initialize()
+      await until(async () => reports.length === 1)
+      expect(reports[0]!.urgent).toBe(true)
+    } finally {
+      await restarted.stop()
+    }
+  })
   it("persists edits arriving during a report without acknowledging them with the older request", async () => {
     const ledger = join(root, "outbox.json")
     let release!: () => void

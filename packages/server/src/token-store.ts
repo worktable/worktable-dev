@@ -427,10 +427,18 @@ export async function rotateAgentToken(options: {
       }
     }
     if (changed) await saveTokens(tokens)
-    return mintTokenLocked({ scopes: options.scopes, agent: options.agent })
+    return {
+      retired: changed,
+      minted: await mintTokenLocked({
+        scopes: options.scopes,
+        agent: options.agent,
+      }),
+    }
   })
+  // The credentials it replaced are revoked: the next backup must hold that.
+  if (result.retired) noteRevocation()
   await notifyParticipantsChanged()
-  return result
+  return result.minted
 }
 
 /**
@@ -506,6 +514,7 @@ export async function finalizeAgentTokenRotations(
     return { ok: true, changed }
   })
   if (result.changed) {
+    noteRevocation()
     await notifyParticipantsChanged()
   }
   return result.ok

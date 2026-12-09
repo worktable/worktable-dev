@@ -35,6 +35,8 @@ const Ledger = z
     generation: z.number().int().nonnegative(),
     reported: z.number().int().nonnegative(),
     fingerprint: z.string().optional(),
+    /** A revocation not yet reported: its report must still be urgent. */
+    urgent: z.boolean().optional(),
   })
   .refine((value) => value.reported <= value.generation)
 type LedgerState = z.infer<typeof Ledger>
@@ -52,8 +54,6 @@ export class WorkspaceBackupNotifier {
   private stopped = false
   private loaded = false
   private pendingChanges = 0
-  /** A revocation is waiting to be reported, so the backup is due now. */
-  private urgent = false
   private readonly hashes: PortableContentHashCache = new Map()
   private hashesSince = 0
   private readonly cancellation = new AbortController()
@@ -88,6 +88,8 @@ export class WorkspaceBackupNotifier {
   }
 
   async initialize() {
+    // A revocation noted before the outbox loaded is still owed.
+    const urgentBeforeLoad = this.state.urgent
     try {
       this.state = Ledger.parse(
         JSON.parse(await readBoundedRegularFile(this.file, 16384))
@@ -95,13 +97,15 @@ export class WorkspaceBackupNotifier {
     } catch {
       /* Missing or damaged app state is audited as a new dirty epoch. */
     }
+    if (urgentBeforeLoad) this.state.urgent = true
     this.state.generation += this.pendingChanges
     this.loaded = true
     this.queue()
   }
   changed(urgent = false) {
     if (this.stopped) return
-    if (urgent) this.urgent = true
+    // Kept in the outbox, so a restart before the report keeps it urgent.
+    if (urgent) this.state.urgent = true
     if (!this.loaded) {
       this.pendingChanges += 1
       return
@@ -138,20 +142,15 @@ export class WorkspaceBackupNotifier {
     const epoch = this.state.epoch
     await this.persist()
     if (this.stopped || this.state.reported >= generation) return
-    const urgent = this.urgent
-    this.urgent = false
-    try {
-      await this.report(
-        { epoch, generation, ...(urgent ? { urgent: true as const } : {}) },
-        this.cancellation.signal
-      )
-    } catch (error) {
-      // Still owed: the retry carries it.
-      if (urgent) this.urgent = true
-      throw error
-    }
-    // Edits arriving during this request remain pending for a later report.
+    const urgent = this.state.urgent === true
+    await this.report(
+      { epoch, generation, ...(urgent ? { urgent: true as const } : {}) },
+      this.cancellation.signal
+    )
+    // Edits arriving during this request remain pending for a later report,
+    // and so does a revocation that arrived during it.
     this.state.reported = Math.max(this.state.reported, generation)
+    if (urgent && this.state.generation === generation) delete this.state.urgent
     await this.persist()
     if (this.state.generation > generation) this.queue()
   }

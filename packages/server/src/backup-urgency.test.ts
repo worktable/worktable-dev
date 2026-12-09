@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import { onRevocation } from "./backup-urgency.ts"
-import { createToken, revokeToken } from "./token-store.ts"
+import { createToken, revokeToken, rotateAgentToken } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 
 let scratch: string
@@ -19,7 +19,7 @@ afterEach(async () => {
   await rm(scratch, { recursive: true, force: true })
 })
 
-it("makes the next backup due at once when a credential is revoked", async () => {
+it("makes the next backup due at once when a credential is revoked or replaced", async () => {
   let revocations = 0
   const stop = onRevocation(() => {
     revocations += 1
@@ -29,6 +29,11 @@ it("makes the next backup due at once when a credential is revoked", async () =>
     expect(revocations).toBe(0)
     await revokeToken(metadata.id)
     expect(revocations).toBe(1)
+    // Rotating an agent's credential retires the one it had.
+    await rotateAgentToken({ agent: "codex", scopes: ["*"] })
+    expect(revocations).toBe(1)
+    await rotateAgentToken({ agent: "codex", scopes: ["*"] })
+    expect(revocations).toBe(2)
   } finally {
     stop()
   }

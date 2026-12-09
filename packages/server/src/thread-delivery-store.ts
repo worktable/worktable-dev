@@ -77,6 +77,12 @@ interface DeliveryFile {
   canonicalRevisions: Record<string, number>
   /** Agents whose runtime has asked for comments; only these get them. */
   commentParticipants?: string[]
+  /**
+   * Agents whose runtime last claimed turns whole (preview). Only these are
+   * handed the messages said while they held a turn; every other runtime
+   * gets one ask at a time, as before. An older release ignores the field.
+   */
+  turnParticipants?: string[]
 }
 
 /** A comment request delivered to an agent, and the page it is on. */
@@ -203,6 +209,7 @@ async function loadFile(): Promise<DeliveryFile> {
       version: 1 | 2 | 3 | 4
       canonicalRevisions?: Record<string, number>
       commentParticipants?: string[]
+      turnParticipants?: string[]
       deliveries: Array<
         | DeliveryRecord
         | (Omit<DeliveryRecord, "location"> & {
@@ -215,6 +222,7 @@ async function loadFile(): Promise<DeliveryFile> {
       version: 4,
       canonicalRevisions: stored.canonicalRevisions ?? {},
       commentParticipants: stored.commentParticipants ?? [],
+      turnParticipants: stored.turnParticipants ?? [],
       deliveries: stored.deliveries.map((delivery) =>
         "location" in delivery
           ? {
@@ -246,6 +254,7 @@ interface DeliveryReadState {
   racy: boolean
   deliveries: readonly DeliveryRecord[]
   commentParticipants: ReadonlySet<string>
+  turnParticipants: ReadonlySet<string>
   lookup: ThreadActivityLookup
 }
 
@@ -282,7 +291,7 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
   ) {
     return readState
   }
-  const { deliveries, commentParticipants } = await loadFile()
+  const { deliveries, commentParticipants, turnParticipants } = await loadFile()
   commentTakers = new Set(commentParticipants)
   readState = {
     path,
@@ -290,6 +299,7 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
     racy: fingerprint?.racy ?? false,
     deliveries,
     commentParticipants: new Set(commentParticipants),
+    turnParticipants: new Set(turnParticipants),
     lookup: activityLookup(deliveries),
   }
   return readState
@@ -808,10 +818,11 @@ export async function queueThreadDelivery(input: {
 }
 
 /**
- * A message came in a thread. Every other agent with a turn out there gets
- * it in its next turn there, to read: it doesn't join the turn in progress,
- * whose agent may already be answering. Agents without a turn out there are
- * not woken by it.
+ * A message came in a thread. Every other agent with a turn out there whose
+ * runtime reads turns whole gets it in its next turn there, to read: it
+ * doesn't join the turn in progress, whose agent may already be answering.
+ * Nobody else is woken by it: a runtime that takes one ask at a time can't
+ * end a turn without answering, so it would answer every such line.
  */
 export async function noteThreadMessage(input: {
   location: ThreadLocation
@@ -821,20 +832,28 @@ export async function noteThreadMessage(input: {
   createdAt: string
 }): Promise<void> {
   const conversation = threadLocationKey(input.location)
-  const holders = (deliveries: readonly DeliveryRecord[]) =>
+  const holders = (
+    deliveries: readonly DeliveryRecord[],
+    takers: ReadonlySet<string>
+  ) =>
     deliveries.filter(
       (record) =>
+        takers.has(record.participantId) &&
         !record.comment &&
         record.participantId !== input.authorId &&
         record.threadId === input.threadId &&
         held(record) &&
         threadLocationKey(record.location) === conversation
     )
-  if (!holders((await readDeliveryState()).deliveries).length) return
+  const state = await readDeliveryState()
+  if (!holders(state.deliveries, state.turnParticipants).length) return
   await serialized(async () => {
     const file = await loadFile()
     const added: DeliveryRecord[] = []
-    for (const holder of holders(file.deliveries)) {
+    for (const holder of holders(
+      file.deliveries,
+      new Set(file.turnParticipants ?? [])
+    )) {
       if (
         file.deliveries.some(
           (record) =>
@@ -1449,6 +1468,16 @@ export async function claimThreadDelivery(
       file.commentParticipants.push(participantId)
       learned = true
     }
+    // Whether this agent is handed what is said during its turns follows
+    // its runtime's latest claim.
+    const turnTakers = (file.turnParticipants ??= [])
+    if (options.turns === true && !turnTakers.includes(participantId)) {
+      turnTakers.push(participantId)
+      learned = true
+    } else if (options.turns !== true && turnTakers.includes(participantId)) {
+      file.turnParticipants = turnTakers.filter((id) => id !== participantId)
+      learned = true
+    }
     if (policy) {
       const expired = expireManaged(file, participantId, nowMs, true)
       if (expired.length) {
@@ -1478,7 +1507,12 @@ export async function claimThreadDelivery(
         continue
       }
       if (record.state === "replied" || record.state === "failed") continue
-      if (record.context && options.readsThreads === false) {
+      // Only a runtime that reads turns whole, with a credential that may
+      // read threads, is handed messages that asked it nothing.
+      if (
+        record.context &&
+        (options.turns !== true || options.readsThreads === false)
+      ) {
         letGo(record, now)
         exhausted.push(record)
         continue
@@ -1550,7 +1584,10 @@ export async function claimThreadDelivery(
         if (
           record === candidate ||
           (whole &&
-            !(record.context && options.readsThreads === false) &&
+            !(
+              record.context &&
+              (options.turns !== true || options.readsThreads === false)
+            ) &&
             record.participantId === participantId &&
             conversationKey(record) === key &&
             joins &&

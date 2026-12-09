@@ -2747,7 +2747,7 @@ describe("owner policy", () => {
 
   it("travels in operator backups, and comes back only onto a machine with no links store", async () => {
     await writeDoc("space", "plan", "# Plan")
-    const { token } = await createLink("plan")
+    const { token, link: planLink } = await createLink("plan")
     expect((await savePolicy({ paused: true, maxExpiryDays: 30 })).status).toBe(
       200
     )
@@ -2877,6 +2877,12 @@ describe("owner policy", () => {
       expect(await linksOpen()).toMatchObject({ ok: true, checked: 1 })
       await rotateWorkspaceCollaborationEpoch()
       expect(await linksOpen()).toMatchObject({ ok: false, detail: "stale:1" })
+      // A link the copy revoked, where the backup had it open, fails too.
+      revokeShareLink(planLink.id, "local:owner")
+      expect(await linksOpen()).toMatchObject({
+        ok: false,
+        detail: "revoked:1",
+      })
       closeShareLinkStores()
       const unreadable = new Database(shareLinksDatabasePath())
       unreadable

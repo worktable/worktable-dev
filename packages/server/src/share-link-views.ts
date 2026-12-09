@@ -170,14 +170,16 @@ async function viewOf(
 /**
  * Whether the link with this id opens for a visitor now, by every rule a
  * view applies, password aside. For checking a rebuilt copy, which has no
- * tokens: `missing` and `stale` are what a rebuild can get wrong, a link it
- * lost or one it didn't move to this machine's collaboration epoch.
+ * tokens: `missing`, `revoked` and `stale` are what a rebuild can get wrong,
+ * a link it lost, revoked, or didn't move to this machine's collaboration
+ * epoch.
  */
 export async function shareLinkOpens(
   id: string
-): Promise<"opens" | "missing" | "stale" | "closed"> {
+): Promise<"opens" | "missing" | "revoked" | "stale" | "closed"> {
   const found = findShareLinkWithPolicy(id)
   if (!found) return "missing"
+  if (found.link.revokedAt !== null) return "revoked"
   if (found.link.workspaceEpoch !== (await getWorkspaceCollaborationEpoch()))
     return "stale"
   const view = await viewOf(found, Date.now(), {

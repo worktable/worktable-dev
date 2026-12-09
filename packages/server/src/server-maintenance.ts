@@ -55,20 +55,21 @@ export async function runServerMaintenance(
   if (await runVisitorCommentCaptureCommand(argv, writeResult)) return true
   if (await runShareLinksCaptureCommand(argv, writeResult)) return true
   // Both ask the running server, so they test what it actually has open.
-  const askedIndex = Math.max(
-    argv.lastIndexOf("workspace-backup-audit"),
-    argv.lastIndexOf("self-test")
-  )
+  // `self-test --backup <operation>` checks a rebuilt copy against the
+  // backup it was made from; the operation is a value, whatever it is named.
+  const backup =
+    argv.at(-3) === "self-test" && argv.at(-2) === "--backup"
+      ? argv.at(-1)!
+      : undefined
+  const askedIndex =
+    backup !== undefined
+      ? argv.length - 3
+      : Math.max(
+          argv.lastIndexOf("workspace-backup-audit"),
+          argv.lastIndexOf("self-test")
+        )
   if (askedIndex !== -1) {
     const command = argv[askedIndex]!
-    // `self-test --backup <operation>` checks a rebuilt copy against the
-    // backup it was made from.
-    const backup =
-      command === "self-test" &&
-      askedIndex === argv.length - 3 &&
-      argv[askedIndex + 1] === "--backup"
-        ? argv[askedIndex + 2]!
-        : undefined
     if (askedIndex !== argv.length - 1 && backup === undefined)
       throw new Error(
         command === "self-test"

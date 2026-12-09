@@ -2012,6 +2012,8 @@ export async function claimNextDelivery(
     comments: options.comments === true,
   })
   const deadline = Date.now() + boundedWaitSeconds(waitSeconds) * 1000
+  // Only a claim that waits for work waits for a page to settle.
+  const waits = boundedWaitSeconds(waitSeconds) > 0
   // Requests in threads this identity cannot currently reply in stay queued;
   // they arrive if access returns.
   const isDeliverable = (location: ThreadLocation) =>
@@ -2027,6 +2029,7 @@ export async function claimNextDelivery(
       allowComments: options.comments === true,
       turns: options.turns === true,
       readsThreads: options.readsThreads !== false,
+      settle: waits,
     })
     if (claim?.comments) {
       const handed = await commentClaim(claim, participant.id)
@@ -2198,6 +2201,7 @@ export async function claimNextDelivery(
       allowWorktable,
       isDeliverable,
       allowComments: options.comments === true,
+      settle: waits,
     })
     if (eligibleAt !== undefined && eligibleAt <= Date.now()) continue
     const waitMs = Math.min(

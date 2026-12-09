@@ -428,9 +428,16 @@ describe("comments delivered to an agent's runtime", () => {
       await skipBackoff()
       const waiting = claim(runner.call, 10)
       const started = Date.now()
+      // A person leaves comments in a run: a waiting runtime gets the run as
+      // one turn, not its first comment alone.
       await comment("deck", agentId, "One more thing.")
+      await comment("deck", agentId, "And another.")
       const woken = await waiting
       expect(woken?.kind).toBe("comments")
+      expect(woken?.comments.map((c) => c.body).sort()).toEqual([
+        "And another.",
+        "One more thing.",
+      ])
       expect(Date.now() - started).toBeLessThan(3_000)
     } finally {
       await runner.close()

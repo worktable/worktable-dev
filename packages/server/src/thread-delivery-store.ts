@@ -126,6 +126,13 @@ export const DEFAULT_EXECUTION_DEADLINE_MS =
   DEFAULT_EXECUTION_DEADLINE_MINUTES * 60_000
 
 const LEASE_MS = 60_000
+/**
+ * A person leaves comments on a page in a run, seconds apart. A new page
+ * turn waits until the page has been quiet this long, so the run goes out
+ * as one turn, but never longer than SETTLE_MAX_MS after its first comment.
+ */
+const SETTLE_MS = 1_500
+const SETTLE_MAX_MS = 5_000
 const MAX_ATTEMPTS = 3
 const PROGRESS_COALESCE_MS = 500
 
@@ -1303,6 +1310,41 @@ function busyConversations(
   return busy
 }
 
+/**
+ * When each page with new comments for this agent may go out as a turn: once
+ * it has been quiet for SETTLE_MS, or SETTLE_MAX_MS after its first one.
+ * Pages still settling map to that time.
+ */
+function settlingPages(
+  deliveries: readonly DeliveryRecord[],
+  participantId: string,
+  nowMs: number
+): Map<string, number> {
+  const runs = new Map<string, { first: number; last: number }>()
+  for (const record of deliveries) {
+    if (
+      record.participantId !== participantId ||
+      !record.comment ||
+      record.state !== "queued" ||
+      record.batchId !== undefined
+    )
+      continue
+    const at = Date.parse(record.createdAt)
+    const key = conversationKey(record)
+    const run = runs.get(key)
+    runs.set(key, {
+      first: Math.min(run?.first ?? at, at),
+      last: Math.max(run?.last ?? at, at),
+    })
+  }
+  const settling = new Map<string, number>()
+  for (const [key, { first, last }] of runs) {
+    const at = Math.min(last + SETTLE_MS, first + SETTLE_MAX_MS)
+    if (at > nowMs) settling.set(key, at)
+  }
+  return settling
+}
+
 export async function nextThreadDeliveryEligibleAt(
   participantId: string,
   options: {
@@ -1310,6 +1352,8 @@ export async function nextThreadDeliveryEligibleAt(
     /** Deliveries the caller cannot currently act on wait, unexpired. */
     isDeliverable?: (location: ThreadLocation) => boolean
     allowComments?: boolean
+    /** As claimThreadDelivery's settle. */
+    settle?: boolean
   } = {
     allowWorktable: true,
   }
@@ -1326,6 +1370,10 @@ export async function nextThreadDeliveryEligibleAt(
   const seen = new Set<string>()
   const { deliveries } = await readDeliveryState()
   const busy = busyConversations(deliveries, participantId, now)
+  const settling =
+    policy || !options.settle
+      ? new Map<string, number>()
+      : settlingPages(deliveries, participantId, now)
   for (const record of deliveries) {
     if (
       record.participantId !== participantId ||
@@ -1342,7 +1390,7 @@ export async function nextThreadDeliveryEligibleAt(
     const key = conversationKey(record)
     if (seen.has(key)) continue
     seen.add(key)
-    const heldUntil = busy.get(key)
+    const heldUntil = busy.get(key) ?? settling.get(key)
     const boundary =
       heldUntil !== undefined
         ? heldUntil
@@ -1372,6 +1420,11 @@ export async function claimThreadDelivery(
      * asked it nothing are let go, not handed to it.
      */
     readsThreads?: boolean
+    /**
+     * The claim waits for work, so a page that is still getting comments
+     * waits to settle; a claim that doesn't wait takes what is there now.
+     */
+    settle?: boolean
   } = {
     allowWorktable: true,
   }
@@ -1408,6 +1461,11 @@ export async function claimThreadDelivery(
       }
     }
     const busy = busyConversations(file.deliveries, participantId, nowMs)
+    // A Grok Bot claims once per ring, so it doesn't wait for a page to settle.
+    const settling =
+      policy || !options.settle
+        ? new Map<string, number>()
+        : settlingPages(file.deliveries, participantId, nowMs)
     for (const record of file.deliveries) {
       if (record.participantId !== participantId) continue
       if (record.managedBy === "grok-bot" && !policy) continue
@@ -1428,6 +1486,7 @@ export async function claimThreadDelivery(
       // One turn per conversation at a time.
       const key = conversationKey(record)
       if (busy.has(key) || blocked.has(key)) continue
+      if (record.batchId === undefined && settling.has(key)) continue
       if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs) {
         blocked.add(key)
         continue

@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "@worktable/ui/components/sonner"
 import {
   ArrowLeft,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -105,6 +106,7 @@ import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
 import { useSettingsSectionActive } from "../settings-dialog"
 import { activityQueryKeys } from "@/lib/activity"
 import { onOpenSettings, settingsAgent } from "@/lib/settings-open"
+import { useAppChoices } from "@/lib/app-choices"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -122,6 +124,8 @@ export function AgentsSection() {
   // Cloud, so the list starts beside the connection read, not after it.
   const deployment = useDeploymentInfo()
   const cloud = deployment.data?.mode === "cloud"
+  // On Cloud, the account's Agents page, when Cloud offers it.
+  const agentsUrl = useAppChoices(sectionActive && cloud).data?.agentsUrl
   const agents = useQuery({
     ...connectionsQuery(cloud),
     staleTime: 30_000,
@@ -279,6 +283,7 @@ export function AgentsSection() {
       selected={isMobile ? null : showing}
       onSelect={select}
       advanced={!cloud}
+      agentsUrl={cloud ? agentsUrl : undefined}
       team={entries.some((entry) => entry.connection?.ownership)}
       viewer={viewer}
       phone={isMobile}
@@ -542,6 +547,7 @@ function AgentList({
   selected,
   onSelect,
   advanced,
+  agentsUrl,
   team,
   viewer,
   phone,
@@ -554,6 +560,8 @@ function AgentList({
   onSelect: (key: string) => void
   /** Access tokens and preview tools, which a computer's Worktable has. */
   advanced: boolean
+  /** Cloud's page for every agent across the person's Worktables. */
+  agentsUrl?: string | undefined
   team: boolean
   viewer: string | null
   phone: boolean
@@ -648,6 +656,21 @@ function AgentList({
             phone={phone}
             onSelect={() => onSelect(ADVANCED)}
           />
+        ) : null}
+        {agentsUrl ? (
+          <a
+            href={agentsUrl}
+            target="_blank"
+            rel="noopener"
+            className={ROW}
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center text-muted-foreground">
+              <ArrowUpRight className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              Your Agents
+            </span>
+          </a>
         ) : null}
       </div>
     </div>

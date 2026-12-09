@@ -25,6 +25,11 @@ export interface AppChoices {
   apps: AppChoice[]
   /** Cloud's Apps page, which lists every app and moves one anywhere. */
   appsUrl: string
+  /**
+   * Cloud's Agents page, where the person manages every agent across their
+   * Worktables. Only for someone Cloud has given it to.
+   */
+  agentsUrl?: string
 }
 
 /**

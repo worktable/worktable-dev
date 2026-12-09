@@ -212,10 +212,10 @@ describe("thread presentation", () => {
             retryable: false,
           },
         },
-        "Grok Bot"
+        "Scout"
       )
     ).toMatchObject({
-      label: "No reply received. Check Grok before retrying.",
+      label: "No reply received. Check Scout before retrying.",
       failed: true,
       live: false,
     })

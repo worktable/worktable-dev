@@ -198,7 +198,7 @@ export function deliveryPresentation(
   if (activity.state === "failed") {
     if (activity.error?.code === "REMOTE_EXECUTION_UNCONFIRMED") {
       return {
-        label: "No reply received. Check Grok before retrying.",
+        label: `No reply received. Check ${participantName} before retrying.`,
         visible: true,
         live: false,
         failed: true,

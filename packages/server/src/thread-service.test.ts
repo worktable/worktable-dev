@@ -2706,44 +2706,62 @@ describe("thread service", () => {
     expect(claims.find(Boolean)?.messageId).toBe(first.messageId)
   })
 
-  it.each([
-    { lastAttempt: "never accepted", says: "never confirmed" },
-    { lastAttempt: "accepted", says: "stopped reporting" },
-  ])("stops reclaiming an expired lease after three attempts, the last $lastAttempt", async ({
-    lastAttempt,
-    says,
-  }) => {
-    const first = await postThreadMessage(finn, {
+  it("waits again on a turn nobody accepted, and marks one an agent took and went quiet on", async () => {
+    // Never accepted: it goes back to wait, until it has been handed out
+    // three times without an accept.
+    const unclaimed = await postThreadMessage(finn, {
       to: "Atlas",
       body: "Do not retry this forever after adapter crashes.",
-      idempotencyKey: "expired-lease-attempt-limit",
+      idempotencyKey: "lapse-never-accepted",
     })
-
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const claim = await claimNextThreadDelivery(atlas, 0)
-      expect(claim).toMatchObject({
-        messageId: first.messageId,
+      expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({
+        messageId: unclaimed.messageId,
         attempt,
       })
-      if (attempt === 3 && lastAttempt === "accepted") {
-        await acceptDelivery(atlas, claim!.messageId, claim!.leaseId)
-      }
-      await expireDeliveryLease(first.messageId)
+      await expireDeliveryLease(unclaimed.messageId)
     }
-
     expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
     expect(
       await getThreadActivity(
         "connected-agents",
-        first.threadId,
-        first.messageId
+        unclaimed.threadId,
+        unclaimed.messageId
       )
     ).toMatchObject({
       state: "failed",
       attempts: 3,
+      error: { code: "DELIVERY_FAILED", message: expect.stringContaining("never confirmed") },
+    })
+
+    // Accepted, then quiet: marked on its own message for a person, at once,
+    // and never handed out again on its own.
+    const taken = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the pilot email.",
+      idempotencyKey: "lapse-accepted",
+    })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claim.messageId).toBe(taken.messageId)
+    await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    // The agent's other work still goes out.
+    const next = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "What is the pilot date?",
+      idempotencyKey: "lapse-next",
+    })
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      next.messageId
+    )
+    expect(
+      await getThreadActivity("connected-agents", taken.threadId, taken.messageId)
+    ).toMatchObject({
+      state: "failed",
+      attempts: 1,
       error: {
-        code: "DELIVERY_FAILED",
-        message: expect.stringContaining(says),
+        code: "REMOTE_EXECUTION_UNCONFIRMED",
+        message: expect.stringContaining("stopped reporting"),
         retryable: false,
       },
     })

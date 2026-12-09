@@ -211,6 +211,9 @@ describe("Grok Bot", () => {
     "marks pre-configuration work unconfirmed after its lease expires, and still checks the connection (%s)",
     async (path) => {
       const assigned = await assign("Work claimed before routine setup")
+      // Claimed before the routine, and its accept-first contract, existed:
+      // not having accepted proves nothing ran, so it isn't simply handed
+      // out again.
       const claim = (await claimNextThreadDelivery(grok, 0, 2))!
       expect(claim.messageId).toBe(assigned.messageId)
       await configure()
@@ -746,6 +749,27 @@ describe("Grok Bot", () => {
       (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
         ?.state
     ).toBe("replied")
+  })
+
+  it("hands a claim Grok never accepted out again, and marks nothing", async () => {
+    await verified()
+    const task = await assign("Book the demo room")
+    // The claim's answer never reached the routine, so it never accepted.
+    const lost = (await claimNextThreadDelivery(grok, 0, 2))!
+    await expire(task.messageId)
+    const woken = Promise.withResolvers<void>()
+    stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
+    // It waits again, and the Bot is rung for it.
+    await woken.promise
+    await stop()
+    stop = undefined
+    expect((await grokBotInventory([])).grokBots[0]).not.toHaveProperty("uncertain")
+    expect((await listPending(owner)).items).not.toContainEqual(
+      expect.objectContaining({ kind: "deliveryFailed" })
+    )
+    const again = (await claimNextThreadDelivery(grok, 0, 2))!
+    expect(again).toMatchObject({ messageId: task.messageId, attempt: 2 })
+    expect(again.leaseId).not.toBe(lost.leaseId)
   })
 
   it("commits a reply atomically against expiry and retry", async () => {

@@ -61,7 +61,10 @@ import { countMessageOpening } from "@/lib/message-openings"
 import { matchPlaces } from "@/lib/search-places"
 import { openSettings } from "@/lib/settings-open"
 
-/** How long typing rests before a search is sent. */
+/**
+ * How long typing rests before a search is sent. The speed gate's search
+ * limit (scripts/perf/time-limits.json) counts this wait; change them together.
+ */
 const SEARCH_DELAY_MS = 180
 
 /** Each file type, with the format its rows show the icon of. */

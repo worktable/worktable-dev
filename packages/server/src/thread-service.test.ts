@@ -411,9 +411,22 @@ describe("thread service", () => {
     expect(askedOf(finnTurn.identityId)).toBe("replied")
     expect(askedOf(atlasTurn.identityId)).toBe("queued")
 
-    // Done lets go of it.
-    await dismissThreadRequests(atlas, where)
+    // Assigned to Atlas as well, one answer settles both.
+    await assignResponseRequest(owner, { ...where, messageId: asked.messageId, identityId: atlasTurn.identityId })
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "Room 4.",
+      idempotencyKey: "room-atlas-answers-mention",
+      responseTo: asked.messageId,
+    })
     expect(await threadAskOpen(atlasAsk)).toBe(false)
+
+    // Done lets go of a mention.
+    const booking = await postThreadMessage(owner, { ...where, body: "@Atlas, book it too.", idempotencyKey: "room-book" })
+    const bookingAsk = { ...where, messageId: booking.messageId, identityId: atlasTurn.identityId }
+    expect(await threadAskOpen(bookingAsk)).toBe(true)
+    await dismissThreadRequests(atlas, where)
+    expect(await threadAskOpen(bookingAsk)).toBe(false)
   })
 
   it("keeps Worktable deliveries from legacy adapters until they opt into V2 locations", async () => {

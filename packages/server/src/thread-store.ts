@@ -25,6 +25,7 @@ import type {
 import {
   defaultConversationIdentityId,
   MENTION_ASKS_KEY,
+  mentionAsksByMessage,
   messageAsks,
   newMentionAsks,
   PortableThreadSchema,
@@ -106,10 +107,10 @@ export interface AppendThreadMessageInput {
    */
   answering?: string
   /**
-   * Its mentions ask the identities they name, as a person's do. An agent's
-   * mentions only tell.
+   * The notified identities its mentions ask, as a person's do: those who may
+   * reply here. An agent's mentions only tell.
    */
-  mentionsAsk?: boolean
+  mentionAskIdentityIds?: readonly string[]
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -411,9 +412,10 @@ function idempotencyMatchKey(authorMemberId: string, key: string): string {
 function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
+  const mentions = mentionAsksByMessage(thread)
   for (const message of thread.messages) {
     // Its assigned request, and each identity a person's mention asked.
-    for (const responseRequest of messageAsks(thread, message)) {
+    for (const responseRequest of messageAsks(thread, message, mentions)) {
       const reply = responseRequest.respondedBy
         ? byId.get(responseRequest.respondedBy)
         : undefined
@@ -1232,9 +1234,11 @@ export async function createThread(
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
     }
-    const mentionAsks = input.mentionsAsk
-      ? newMentionAsks({ identities }, message)
-      : []
+    const mentionAsks = newMentionAsks(
+      { identities },
+      message,
+      input.mentionAskIdentityIds ?? []
+    )
     const thread: Thread = {
       type: "worktable.thread",
       version: 3,
@@ -1335,8 +1339,9 @@ export async function appendThreadMessage(
           )
         : []
     )
+    const mentions = mentionAsksByMessage(thread)
     const waitsOnAuthor = (candidate: ThreadMessage) =>
-      messageAsks(thread, candidate).some(
+      messageAsks(thread, candidate, mentions).some(
         (ask) =>
           ask.status === "open" && ask.identityId === intent.authorIdentityId
       )
@@ -1395,15 +1400,17 @@ export async function appendThreadMessage(
         ? { ...ask, status: "withdrawn" as const, resolvedAt: now }
         : ask
     })
-    if (input.mentionsAsk) mentionAsks.push(...newMentionAsks(thread, message))
+    mentionAsks.push(
+      ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
+    )
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
-        if (answeredMention) return candidate
-        if (
-          request?.identityId !== intent.authorIdentityId ||
-          request.status !== "open"
-        ) {
+        const assigned =
+          request?.identityId === intent.authorIdentityId &&
+          request.status === "open"
+        if (!assigned && answeredMention) return candidate
+        if (!assigned) {
           throw new ThreadError(
             "FORBIDDEN",
             "This conversation identity does not have an open response request for that message"

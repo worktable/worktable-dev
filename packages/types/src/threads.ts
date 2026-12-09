@@ -588,26 +588,46 @@ export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
   return parsed.success ? parsed.data : []
 }
 
-/** What a message asks, and of whom: its assigned request, then its mentions'. */
-export function messageAsks(
-  thread: object,
-  message: ThreadMessageV3
-): ThreadAsk[] {
-  const mentions = threadMentionAsks(thread).flatMap(
-    ({ messageId, ...ask }) => (messageId === message.id ? [ask] : [])
-  )
-  return message.responseRequest ? [message.responseRequest, ...mentions] : mentions
+/** A thread's mention-asks by message, read once for a pass over the thread. */
+export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
+  const byMessage = new Map<string, ThreadAsk[]>()
+  for (const { messageId, ...ask } of threadMentionAsks(thread)) {
+    const asks = byMessage.get(messageId)
+    if (asks) asks.push(ask)
+    else byMessage.set(messageId, [ask])
+  }
+  return byMessage
 }
 
 /**
- * The asks a person's message makes of the identities it notifies: each one
- * not already asked by its assignment and not the author's own.
+ * What a message asks, and of whom: its assigned request, then its mentions'.
+ * An assignment stands for a mention of the same identity. A pass over many
+ * messages hands in mentionAsksByMessage(thread).
+ */
+export function messageAsks(
+  thread: object,
+  message: ThreadMessageV3,
+  mentions: Map<string, ThreadAsk[]> = mentionAsksByMessage(thread)
+): ThreadAsk[] {
+  const request = message.responseRequest
+  const asked = (mentions.get(message.id) ?? []).filter(
+    (ask) => ask.identityId !== request?.identityId
+  )
+  return request ? [request, ...asked] : asked
+}
+
+/**
+ * The asks a person's message makes of the identities it notifies that may
+ * reply: each one not already asked by its assignment and not the author's
+ * own.
  */
 export function newMentionAsks(
   thread: { identities: readonly { id: string; memberId: string }[] },
-  message: ThreadMessageV3
+  message: ThreadMessageV3,
+  mayReply: readonly string[]
 ): ThreadMentionAsk[] {
   return message.notifyIdentityIds.flatMap((identityId) => {
+    if (!mayReply.includes(identityId)) return []
     if (identityId === message.responseRequest?.identityId) return []
     const identity = thread.identities.find((candidate) => candidate.id === identityId)
     if (!identity || identity.memberId === message.authorMemberId) return []
@@ -615,27 +635,41 @@ export function newMentionAsks(
   })
 }
 
+/** The most @ marks a body is read for mentions; more are left as text. */
+export const MAX_BODY_MENTION_MARKS = 100
+
 /**
  * The identities a body mentions as @Name, from these. At each @ the longest
- * name that fits wins, so @Claude Code is not also @Claude.
+ * name that fits wins, so @Claude Code is not also @Claude. Only the first
+ * MAX_BODY_MENTION_MARKS marks are read.
  */
 export function bodyMentions(
   body: string,
   identities: readonly { id: string; name: string }[]
 ): string[] {
-  const named = [...identities].sort((a, b) => b.name.length - a.name.length)
+  const byName = new Map<string, string>()
+  for (const identity of identities) {
+    const name = identity.name.toLowerCase()
+    if (name && !byName.has(name)) byName.set(name, identity.id)
+  }
+  const lengths = [...new Set([...byName.keys()].map((name) => name.length))].sort(
+    (a, b) => b - a
+  )
   const found = new Set<string>()
+  let marks = 0
   for (const at of body.matchAll(/@/g)) {
+    if (++marks > MAX_BODY_MENTION_MARKS) break
     const index = at.index ?? 0
     if (index > 0 && /[\p{L}\p{N}_@]/u.test(body[index - 1]!)) continue
-    const rest = body.slice(index + 1)
-    const match = named.find(
-      (identity) =>
-        rest.slice(0, identity.name.length).toLowerCase() ===
-          identity.name.toLowerCase() &&
-        !/[\p{L}\p{N}_]/u.test(rest.charAt(identity.name.length))
-    )
-    if (match) found.add(match.id)
+    for (const length of lengths) {
+      const end = index + 1 + length
+      if (end > body.length) continue
+      const id = byName.get(body.slice(index + 1, end).toLowerCase())
+      if (id && !/[\p{L}\p{N}_]/u.test(body.charAt(end))) {
+        found.add(id)
+        break
+      }
+    }
   }
   return [...found]
 }

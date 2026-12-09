@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   bodyMentions,
+  MAX_BODY_MENTION_MARKS,
   ThreadSchema,
   ThreadV3Schema,
   threadLocation,
@@ -43,6 +44,8 @@ describe("mentions in a message body", () => {
       bodyMentions("@claude code and @Pip, mail ops@pip.dev", identities).sort()
     ).toEqual(["idt_claude_code", "idt_pip"])
     expect(bodyMentions("@Claude, and @Pipeline", identities)).toEqual(["idt_claude"])
+    // Only the first marks are read.
+    expect(bodyMentions(`${"@x ".repeat(MAX_BODY_MENTION_MARKS)}@Pip`, identities)).toEqual([])
   })
 })
 

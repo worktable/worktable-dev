@@ -36,6 +36,7 @@ import {
   ThreadTitleSchema,
   type ThreadRenameResult,
   bodyMentions,
+  mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
 import { hasScope, listTokens, type TokenIdentity } from "./token-store.ts"
@@ -364,6 +365,32 @@ async function assertCurrentThreadRecipients(
         "Choose a recipient who can reply in this location"
       )
   }
+}
+
+/**
+ * Of these identities, those whose member may reply here: a person's mention
+ * asks only them, and only tells a reader.
+ */
+async function identitiesThatMayReply(
+  location: ThreadLocation,
+  identityIds: readonly string[],
+  thread?: ThreadReadResult["thread"]
+): Promise<string[]> {
+  if (!identityIds.length || !currentTeamWorktable()) return [...identityIds]
+  const respondents = new Set(
+    (await listThreadParticipants(undefined, location)).map(
+      (participant) => participant.id
+    )
+  )
+  return identityIds.filter((identityId) => {
+    const memberId =
+      thread?.identities.find((identity) => identity.id === identityId)
+        ?.memberId ??
+      [...respondents].find(
+        (id) => defaultConversationIdentityId(id) === identityId
+      )
+    return memberId !== undefined && respondents.has(memberId)
+  })
 }
 
 async function participantContextForUnknownDefaultIdentities(
@@ -736,7 +763,15 @@ export async function postThreadMessageWithStored(
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
           ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
-          mentionsAsk: actor.kind === "human",
+          ...(actor.kind === "human"
+            ? {
+                mentionAskIdentityIds: await identitiesThatMayReply(
+                  replyLocation,
+                  input.notifyIdentityIds ?? [],
+                  existing
+                ),
+              }
+            : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -802,7 +837,14 @@ export async function postThreadMessageWithStored(
       const attentionContext = await participantContextForUnknownDefaultIdentities([], targetIds, location)
       await assertCurrentThreadRecipients(location, actor.id, recipient, input)
       result = await createThread(location, {
-        mentionsAsk: actor.kind === "human",
+        ...(actor.kind === "human"
+          ? {
+              mentionAskIdentityIds: await identitiesThatMayReply(
+                location,
+                input.notifyIdentityIds ?? []
+              ),
+            }
+          : {}),
         title: input.title,
         author: actor,
         authorIdentityId: input.authorIdentityId,
@@ -2148,6 +2190,7 @@ export async function claimNextDelivery(
       const current: Array<{ message: ThreadMessage; ask: boolean }> = []
       const stale: string[] = []
       let missing = false
+      const mentions = mentionAsksByMessage(thread)
       for (const member of claim.messages ?? []) {
         const message = thread.messages.find(
           (candidate) => candidate.id === member.messageId
@@ -2157,7 +2200,7 @@ export async function claimNextDelivery(
           message !== undefined &&
           present &&
           (!member.ask ||
-            messageAsks(thread, message).some(
+            messageAsks(thread, message, mentions).some(
               (ask) => ask.status === "open" && ask.identityId === claim.identityId
             ))
         if (applies) current.push({ message, ask: member.ask })

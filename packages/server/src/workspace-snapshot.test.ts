@@ -524,6 +524,78 @@ describe("durable backup change reports", () => {
       await notifier.stop()
     }
   })
+  it("reports a revocation as urgent, once", async () => {
+    const reports: Array<{ generation: number; urgent?: true }> = []
+    const notifier = new WorkspaceBackupNotifier(
+      join(root, "outbox.json"),
+      workspace,
+      async (value) => {
+        reports.push(value)
+      }
+    )
+    try {
+      await notifier.initialize()
+      // An ordinary change waits for edits to pause.
+      notifier.changed()
+      await until(async () => reports.length === 1)
+      expect(reports[0]!.urgent).toBeUndefined()
+      // A revocation is due at once.
+      notifier.changed(true)
+      await until(async () => reports.length === 2)
+      expect(reports[1]!.urgent).toBe(true)
+      // Once reported, it is not reported again.
+      notifier.changed()
+      await until(async () => reports.length === 3)
+      expect(reports[2]!.urgent).toBeUndefined()
+    } finally {
+      await notifier.stop()
+    }
+  })
+  it("keeps a revocation urgent across a restart before Cloud accepted it", async () => {
+    const ledger = join(root, "outbox.json")
+    let attempts = 0
+    const failing = new WorkspaceBackupNotifier(ledger, workspace, async () => {
+      attempts += 1
+      throw new Error("Cloud is unreachable")
+    })
+    await failing.initialize()
+    failing.changed(true)
+    await until(async () => attempts === 1)
+    await failing.stop()
+    const reports: Array<{ urgent?: true }> = []
+    const restarted = new WorkspaceBackupNotifier(
+      ledger,
+      workspace,
+      async (value) => {
+        reports.push(value)
+      }
+    )
+    try {
+      await restarted.initialize()
+      await until(async () => reports.length === 1)
+      expect(reports[0]!.urgent).toBe(true)
+    } finally {
+      await restarted.stop()
+    }
+    // And one that arrives while a restarted server is still reading it.
+    const later: Array<{ urgent?: true }> = []
+    const reading = new WorkspaceBackupNotifier(
+      ledger,
+      workspace,
+      async (value) => {
+        later.push(value)
+      }
+    )
+    try {
+      const loading = reading.initialize()
+      reading.changed(true)
+      await loading
+      await until(async () => later.length === 1)
+      expect(later[0]!.urgent).toBe(true)
+    } finally {
+      await reading.stop()
+    }
+  })
   it("persists edits arriving during a report without acknowledging them with the older request", async () => {
     const ledger = join(root, "outbox.json")
     let release!: () => void

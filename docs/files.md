@@ -1011,8 +1011,10 @@ for a name no code writes.
   serves several Worktables they share it, and a move has no rule for that
   yet. Settings also mixes Worktable choices with machine ones (update checks,
   the public address).
-- A credential or link revoked after the last backup comes back on a
-  rebuild until a revoke makes a backup due at once.
+- A revoked credential or link, a disconnected agent, a cancelled
+  invitation or a removed member makes the next backup due at once
+  (`backup-urgency.ts`), on a Cloud that reads that. If the machine dies
+  before that backup lands, a rebuild brings the revoked thing back.
 - The scan reads how the code names paths today. A store built some other
   way would slip past it.
 

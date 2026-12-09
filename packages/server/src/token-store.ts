@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { noteRevocation } from "./backup-urgency.ts"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ensureAppDir } from "./app-storage.ts"
@@ -426,10 +427,18 @@ export async function rotateAgentToken(options: {
       }
     }
     if (changed) await saveTokens(tokens)
-    return mintTokenLocked({ scopes: options.scopes, agent: options.agent })
+    return {
+      retired: changed,
+      minted: await mintTokenLocked({
+        scopes: options.scopes,
+        agent: options.agent,
+      }),
+    }
   })
+  // The credentials it replaced are revoked: the next backup must hold that.
+  if (result.retired) noteRevocation()
   await notifyParticipantsChanged()
-  return result
+  return result.minted
 }
 
 /**
@@ -505,6 +514,7 @@ export async function finalizeAgentTokenRotations(
     return { ok: true, changed }
   })
   if (result.changed) {
+    noteRevocation()
     await notifyParticipantsChanged()
   }
   return result.ok
@@ -527,6 +537,7 @@ export async function revokeToken(id: string): Promise<boolean> {
     return true
   })
   if (revoked === undefined) return false
+  noteRevocation()
   await notifyParticipantsChanged()
   return true
 }

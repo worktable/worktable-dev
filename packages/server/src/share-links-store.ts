@@ -1,3 +1,4 @@
+import { noteRevocation } from "./backup-urgency.ts"
 import {
   SHARE_PASSWORD_HASH_GLOB,
   supportedSharePasswordHash,
@@ -1068,6 +1069,7 @@ export function revokeShareLink(
       revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`
   ).run(Date.now(), revokedBy, reason, id)
   forgetTokens(db, [id])
+  noteRevocation()
   notifyChanged([id])
   return getShareLink(id)
 }
@@ -1089,7 +1091,10 @@ function revokeWhere(
     db,
     revoked.map((row) => row.id)
   )
-  if (revoked.length > 0) notifyChanged(revoked.map((row) => row.id))
+  if (revoked.length > 0) {
+    noteRevocation()
+    notifyChanged(revoked.map((row) => row.id))
+  }
   return revoked.length
 }
 

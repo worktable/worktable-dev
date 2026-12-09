@@ -492,15 +492,28 @@ function digestThread(thread: Thread): ThreadDigest {
     replies.push({ message, memberId: identity.memberId, identityId: identity.id })
   })
   // A person's message to a room of three or more that asks nobody is for
-  // every agent there to read, until each writes in the thread after it or
-  // reacts to it.
+  // every agent there to read, until one of them answers it, or each writes
+  // in the thread after it or reacts to it.
   const rooms: ThreadReplyDigest[] = []
-  if (thread.members.length > 2)
+  if (thread.members.length > 2) {
+    const agents = new Set(
+      thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
+    )
+    const answeredByAgent = new Set(
+      thread.messages.flatMap((message) =>
+        agents.has(message.authorMemberId)
+          ? [message.inReplyTo, message.answers?.messageId].filter(
+              (id): id is string => id !== undefined
+            )
+          : []
+      )
+    )
     thread.messages.forEach((message, index) => {
       const author = thread.members.find(
         (member) => member.id === message.authorMemberId
       )
       if (author?.kind !== "human") return
+      if (answeredByAgent.has(message.id)) return
       if (messageAsks(thread, message, mentions).length) return
       if (message.notifyIdentityIds.length) return
       // One whose message it answers is told of that reply instead.
@@ -515,6 +528,7 @@ function digestThread(thread: Thread): ThreadDigest {
         rooms.push({ message, ...reader })
       }
     })
+  }
   return {
     summary: summarizeThread(thread),
     requests,

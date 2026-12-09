@@ -217,6 +217,34 @@ describe("a reply tells whoever wrote the message it answers", () => {
     expect(await replies(atlas)).toEqual([["threadReply", "And again."]])
   })
 
+  it("tells every agent of a person's message to the room, until one of them answers it", async () => {
+    const owner = ownerIdentity()
+    const nova = agent("nova", "Nova")
+    await resolveParticipant(nova, { name: "Nova" })
+    const rooms = async (identity: TokenIdentity) => {
+      const { participant } = await resolveParticipant(identity)
+      return (await pendingFor(participant.id)).filter((entry) => entry.kind === "threadRoom").length
+    }
+    // Owner, Atlas, Finn and Nova in one thread.
+    const kickoff = await postThreadMessage(owner, { ...where, to: "Atlas", body: "Kick-off.", idempotencyKey: "kickoff", expectsReply: false })
+    const room = { ...where, threadId: kickoff.threadId }
+    await postThreadMessage(finn, { ...room, body: "Joining.", idempotencyKey: "finn-joins" })
+    await postThreadMessage(nova, { ...room, body: "Joining too.", idempotencyKey: "nova-joins" })
+    // An agent's message to the room tells nobody.
+    expect([await rooms(atlas), await rooms(finn), await rooms(nova)]).toEqual([0, 0, 0])
+
+    const question = await postThreadMessage(owner, { ...room, body: "Which room is the demo in?", idempotencyKey: "question" })
+    // Nova's message was the newest: Nova is told of the reply instead.
+    expect([await rooms(atlas), await rooms(finn), await rooms(nova)]).toEqual([1, 1, 0])
+    // Finn answers it, and nobody else is asked to.
+    await postThreadMessage(finn, { ...room, body: "Cedar.", idempotencyKey: "cedar", inReplyTo: question.messageId })
+    expect([await rooms(atlas), await rooms(finn)]).toEqual([0, 0])
+    // Released tells nobody.
+    await postThreadMessage(owner, { ...room, body: "And the time?", idempotencyKey: "time" })
+    process.env.WORKTABLE_MCP_PREVIEW = "0"
+    expect(await rooms(atlas)).toBe(0)
+  })
+
   it("tells a comment's author of a reply, until they react, reply or read it", async () => {
     const created = await call("POST", "/annotations", {
       target: { type: "block", docPath: "plan", blockId: "price" },

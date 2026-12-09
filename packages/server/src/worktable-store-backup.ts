@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, open, readdir, readFile } from "node:fs/promises"
+import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
 import {
@@ -7,6 +7,7 @@ import {
   appFolderStorePath,
   type AppFolderStore,
 } from "./app-folder-stores.ts"
+import { getAppDir } from "./app-storage.ts"
 import { atomicWriteBytes } from "./atomic-file.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 
@@ -67,6 +68,15 @@ export type WorktableStoreBackup = z.infer<typeof WorktableStoreBackupSchema>
 const digest = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex")
 
+/**
+ * A file a store's writer makes and removes while it writes: a lock, a lock
+ * candidate or a temporary file. Never state, and gone at any moment.
+ */
+const WRITER_SIDECAR = /\.lock(?:$|\.)|\.tmp$|\.tmp-|\.partial$/
+
+const missing = (error: unknown) =>
+  (error as NodeJS.ErrnoException).code === "ENOENT"
+
 /** This Worktable's entries in one store: `<key>` or `<key>.…`. */
 async function ownEntries(store: string, key: string): Promise<string[]> {
   const names = await readdir(appFolderStorePath(carried(store))).catch(
@@ -78,19 +88,32 @@ async function ownEntries(store: string, key: string): Promise<string[]> {
   return names.filter(
     (name) =>
       (name === key || name.startsWith(`${key}.`)) &&
+      !WRITER_SIDECAR.test(name) &&
       // The participant list travels with Team state.
       !(store === "participants" && name === `${key}.json`)
   )
 }
 
-/** Every regular file below `path`; links and special files are left out. */
+/**
+ * Every regular file below `path`. Links, special files and writers' sidecars
+ * are left out, and so is anything removed while it is being listed.
+ */
 async function regularFiles(path: string): Promise<string[]> {
-  const info = await lstat(path)
+  const info = await lstat(path).catch((error) => {
+    if (missing(error)) return null
+    throw error
+  })
+  if (!info) return []
   if (info.isFile()) return [path]
   if (!info.isDirectory()) return []
+  const names = await readdir(path).catch((error) => {
+    if (missing(error)) return [] as string[]
+    throw error
+  })
   const found: string[] = []
-  for (const name of await readdir(path))
-    found.push(...(await regularFiles(join(path, name))))
+  for (const name of names)
+    if (!WRITER_SIDECAR.test(name))
+      found.push(...(await regularFiles(join(path, name))))
   return found
 }
 
@@ -112,7 +135,12 @@ export async function captureWorktableStores(
       const source = appFolderStorePath(carried(store), entry)
       for (const file of await regularFiles(source)) {
         signal?.throwIfAborted()
-        const content = await readFile(file)
+        // Removed since it was listed: it is not part of the Worktable now.
+        const content = await readFile(file).catch((error) => {
+          if (missing(error)) return null
+          throw error
+        })
+        if (!content) continue
         bytes += content.byteLength
         if (files.length >= MAX_FILES || bytes > MAX_BYTES)
           throw new Error("Worktable stores exceed the backup limit")
@@ -158,9 +186,45 @@ export async function restoreWorktableStores(
   root: string,
   state: WorktableStoreBackup | null
 ): Promise<void> {
-  if (!state) return
-  await inspectWorktableStoreBackup(root, state)
   const key = workspaceCacheKey()
+  // A recovery that wrote stores and then failed before its workspace went
+  // live may be retried with another snapshot. What that attempt wrote goes
+  // first, so nothing from the abandoned snapshot stays; what the machine
+  // had before any attempt is left alone.
+  const journal = join(
+    getAppDir(),
+    "workspace-transfers",
+    `recovered-stores-${key}.json`
+  )
+  const earlier = await readFile(journal, "utf8").then(
+    (text) => z.array(z.string()).parse(JSON.parse(text)),
+    (error) => {
+      if (missing(error)) return [] as string[]
+      throw error
+    }
+  )
+  for (const path of earlier) {
+    const [store, entry, ...rest] = path.split("/")
+    if (!StorePath.safeParse(path).success) continue
+    await rm(
+      appFolderStorePath(
+        carried(store!),
+        `${key}${entry!.slice(KEY.length)}`,
+        ...rest
+      ),
+      { force: true }
+    )
+  }
+  if (!state) {
+    await rm(journal, { force: true })
+    return
+  }
+  await inspectWorktableStoreBackup(root, state)
+  await mkdir(dirname(journal), { recursive: true, mode: 0o700 })
+  await atomicWriteBytes(
+    journal,
+    new TextEncoder().encode(JSON.stringify(state.files.map((file) => file.path)))
+  )
   for (const file of state.files) {
     const [store, entry, ...rest] = file.path.split("/")
     const target = appFolderStorePath(

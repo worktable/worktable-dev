@@ -1,4 +1,6 @@
 import { Database } from "bun:sqlite"
+import { randomBytes } from "node:crypto"
+import { copyFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { readBoundedRegularFile } from "./bounded-file.ts"
 import { shareLinkOpens } from "./share-link-views.ts"
@@ -8,6 +10,7 @@ import {
   teamCredentialAccepted,
 } from "./team-access.ts"
 import { inspectTeamBackupState } from "./team-backup.ts"
+import { migrateTeamDatabase } from "./team-database.ts"
 import { backupCredentialAccepted } from "./token-store.ts"
 import {
   WorkspaceSnapshotManifestSchema,
@@ -73,20 +76,33 @@ export async function checkRestoredLinks(
   return result(ids.length, failures)
 }
 
-function teamSnapshots(root: string, manifest: WorkspaceSnapshotManifest) {
+/**
+ * The backup's Team state and this server's, read alike. The backup may
+ * come from an older release, so a copy of it is brought to this release's
+ * schema first, as this server's own database was; the backup is untouched.
+ */
+async function teamSnapshots(
+  root: string,
+  manifest: WorkspaceSnapshotManifest
+) {
   const state = manifest.teamState!
-  const db = new Database(join(root, "team", "auth.sqlite"), {
-    readonly: true,
-    strict: true,
-  })
+  await inspectTeamBackupState(root, state)
+  const copy = `${root}.team-check-${randomBytes(8).toString("hex")}.sqlite`
+  await copyFile(join(root, "team", "auth.sqlite"), copy)
   try {
-    const live = accessSnapshot()
-    return {
-      backup: accessSnapshotOf(db, state.worktableId),
-      live: live?.worktable.id === state.worktableId ? live : null,
+    const db = new Database(copy, { strict: true })
+    try {
+      migrateTeamDatabase(db)
+      const live = accessSnapshot()
+      return {
+        backup: accessSnapshotOf(db, state.worktableId),
+        live: live?.worktable.id === state.worktableId ? live : null,
+      }
+    } finally {
+      db.close()
     }
   } finally {
-    db.close()
+    await rm(copy, { force: true })
   }
 }
 
@@ -108,15 +124,15 @@ export async function checkRestoredAgents(
       if (!accepted) failures.credential += 1
     }
   if (manifest.teamState) {
-    await inspectTeamBackupState(root, manifest.teamState)
-    const { backup, live } = teamSnapshots(root, manifest)
-    // Any credential issued now: one issued before a revocation is refused
-    // in both.
-    const now = Date.now()
-    for (const key of backup?.credentials.keys() ?? []) {
-      if (!teamCredentialAccepted(backup!, key, now)) continue
+    const { backup, live } = await teamSnapshots(root, manifest)
+    for (const [key, credential] of backup?.credentials ?? []) {
+      // The oldest credential the backup accepts for this key must still
+      // be accepted: a fence moved on since would refuse it.
+      const issuedAt = credential.minimumIssuedAt
+      if (!teamCredentialAccepted(backup!, key, issuedAt)) continue
       checked += 1
-      if (!live || !teamCredentialAccepted(live, key, now)) failures.team += 1
+      if (!live || !teamCredentialAccepted(live, key, issuedAt))
+        failures.team += 1
     }
   }
   return result(checked, failures)
@@ -131,8 +147,7 @@ export async function checkRestoredPeople(
   manifest: WorkspaceSnapshotManifest
 ): Promise<RestoredCopyResult> {
   if (!manifest.teamState) return { checked: 0, failed: null }
-  await inspectTeamBackupState(root, manifest.teamState)
-  const { backup, live } = teamSnapshots(root, manifest)
+  const { backup, live } = await teamSnapshots(root, manifest)
   let checked = 0
   let signedOut = 0
   for (const [identity, binding] of backup?.bindings ?? []) {

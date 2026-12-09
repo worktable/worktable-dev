@@ -54,6 +54,7 @@ import { commentAccess, TeamAccessError } from "./team-policy.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import {
+  cp,
   mkdtemp,
   rm,
   mkdir,
@@ -3814,6 +3815,31 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
     checked: 1,
     failed: null,
   })
+  // A backup an older release took, before credentials had an issuance
+  // fence, reads as this release reads its own.
+  const { Database } = await import("bun:sqlite")
+  const older = join(root, "older-release-snapshot")
+  await cp(directory, older, { recursive: true })
+  const olderDb = new Database(join(older, "team", "auth.sqlite"))
+  olderDb.exec(
+    "ALTER TABLE wt_agent_credentials DROP COLUMN minimum_issued_at; ALTER TABLE wt_agent_credentials DROP COLUMN disconnected_at; PRAGMA user_version = 2"
+  )
+  olderDb.close()
+  const olderBytes = await readFile(join(older, "team", "auth.sqlite"))
+  const olderManifest = {
+    ...manifest,
+    teamState: {
+      ...manifest.teamState!,
+      authentication: {
+        size: olderBytes.length,
+        sha256: createHash("sha256").update(olderBytes).digest("hex"),
+      },
+    },
+  }
+  expect(await checkRestoredAgents(older, olderManifest)).toEqual({
+    checked: 1,
+    failed: null,
+  })
   expect(
     (await verifyTeamSession(new Request(origin, { headers: bobHeaders })))
       ?.principal.id
@@ -3826,6 +3852,16 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
       )
       .get(pending.id)?.status
   ).toBe("pending")
+  // A credential the copy fences off, where the backup didn't, fails it.
+  requireTeamDatabase()
+    .query(
+      "UPDATE wt_agent_credentials SET minimum_issued_at = ? WHERE credential_key = ?"
+    )
+    .run(Date.now(), "local-token:rebuild-bob")
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: "team:1",
+  })
   // A copy that retired its agent connections, as an owner's restore does,
   // fails the check; people are still members.
   clearTeamAuthInstances()

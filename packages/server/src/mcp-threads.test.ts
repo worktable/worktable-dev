@@ -76,7 +76,8 @@ async function connect(
   principal: RequestPrincipal,
   scopes: string[],
   clientName = agent,
-  surface: "released" | "preview" = "released"
+  surface: "released" | "preview" = "released",
+  requestSignal?: AbortSignal
 ): Promise<Client> {
   const server = createWorktableMcpServer({
     version: "test",
@@ -84,6 +85,7 @@ async function connect(
     scopes,
     identity: { agent, principal },
     principal,
+    requestSignal,
   })
   const client = new Client({ name: clientName, version: "1" })
   clients.push(client)
@@ -343,6 +345,47 @@ describe("thread MCP operations", () => {
         (message) => message.body
       )
     ).toEqual(["The external channel path supports the required continuity."])
+  })
+
+  it("takes nothing for a runtime that went away while its claim waited", async () => {
+    const finnClient = await connect("claude-code@work", finn, [
+      "threads:read",
+      "threads:write",
+    ])
+    const left = new AbortController()
+    const leaving = await connect(
+      "openclaw@personal",
+      atlas,
+      ["threads:participate"],
+      "openclaw@personal",
+      "released",
+      left.signal
+    )
+    const waiting = call(leaving, "worktable_thread_delivery", {
+      action: "claim",
+      waitSeconds: 20,
+    })
+    left.abort()
+    const posted = await call(finnClient, "worktable_threads_write", {
+      action: "post",
+      to: "Atlas",
+      body: "Check the launch numbers.",
+      idempotencyKey: "mcp-claim-left",
+      waitSeconds: 0,
+    })
+    expect((await waiting).delivery).toBeNull()
+
+    const back = await connect("openclaw@personal", atlas, [
+      "threads:participate",
+    ])
+    expect(
+      (
+        await call(back, "worktable_thread_delivery", {
+          action: "claim",
+          waitSeconds: 0,
+        })
+      ).delivery
+    ).toMatchObject({ messageId: posted.messageId, attempt: 1 })
   })
 
   it("normalizes idempotency keys before persisting and comparing retries", async () => {

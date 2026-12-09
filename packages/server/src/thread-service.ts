@@ -1899,7 +1899,11 @@ export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,
   supportedThreadLocationVersion?: 2,
-  options: { comments?: boolean } = {}
+  options: {
+    comments?: boolean
+    /** Aborts when the caller goes away: the wait ends and takes nothing. */
+    signal?: AbortSignal
+  } = {}
 ): Promise<
   | ClaimedCommentDelivery
   | (ClaimedDelivery & {
@@ -1938,7 +1942,9 @@ export async function claimNextDelivery(
     location.kind === "space"
       ? canAccessSpace(location.spaceId, "edit")
       : canAccessWorktableThreads("edit")
+  const { signal } = options
   while (true) {
+    if (signal?.aborted) return null
     const allowWorktable = threadLocationVersion === 2
     const claim = await claimThreadDelivery(participant.id, {
       allowWorktable,
@@ -1946,6 +1952,20 @@ export async function claimNextDelivery(
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
     })
+    if (claim && signal?.aborted) {
+      // The caller went away as this lease was taken: nobody will answer it,
+      // so it waits for the next claim with its attempt returned.
+      await failThreadDelivery({
+        messageId: claim.messageId,
+        leaseId: claim.leaseId,
+        participantId: participant.id,
+        retryable: true,
+        spendAttempt: false,
+        code: "CLAIM_ABANDONED",
+        message: "The agent's runtime went away while claiming this delivery.",
+      })
+      return null
+    }
     if (claim?.comments) {
       const handed = await commentClaim(claim, participant.id)
       // A page that can't be read now waits for a later claim, not this one.
@@ -2077,9 +2097,14 @@ export async function claimNextDelivery(
     const changed = await waitForInboxSignal(
       participant.id,
       waitMs,
-      signalRevision
+      signalRevision,
+      signal
     )
-    if (!changed && (waitMs >= remaining || isWorkspaceDraining())) return null
+    if (
+      !changed &&
+      (waitMs >= remaining || isWorkspaceDraining() || signal?.aborted)
+    )
+      return null
     if (changed) {
       signalRevision = inboxSignalRevision(participant.id)
       await reconcileParticipantDeliveries(participant.id, undefined, {

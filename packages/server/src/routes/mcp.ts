@@ -79,6 +79,7 @@ function remoteMcpServerOptions(
     urlOrigin,
     fileLinkBase: hostedFileLinkBase(request),
     surface: configuredMcpSurface(),
+    requestSignal: request.signal,
     // The implicit loopback bridge and legacy WORKTABLE_MCP_TOKEN both use
     // ownerIdentity() for authorization, but the caller is still an MCP agent.
     // Preserve the historical agent attribution for those compatibility modes;

@@ -919,13 +919,26 @@ describe("thread MCP operations", () => {
       expect(again.isError ?? false, JSON.stringify(again.content).slice(0, 400)).toBe(false)
       expect((await saved()).at(-1)).toBe("Cedar, I think.")
 
+      // A credential that can't read threads is never shown what others wrote:
+      // its post isn't checked.
+      const writeOnly = await connect("claude-code@work", finn, ["threads:write"], "claude-code@work", "preview")
+      const unchecked = await writeOnly.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "Noted.", idempotencyKey: "room-write-only", readThrough: 0 },
+      })
+      expect(unchecked.isError ?? false, JSON.stringify(unchecked.content).slice(0, 400)).toBe(false)
+
       // Released posts under its lease as before, whatever was said since.
       const time = await postThreadMessage(owner, { ...where, body: "@Atlas, and the time?", idempotencyKey: "room-time" })
       const single = await call(atlasReleased, "worktable_thread_delivery", {
         action: "claim", waitSeconds: 0, threadLocationVersion: 2, turns: true,
       })
       expect(single.delivery).toMatchObject({ messageId: time.messageId })
-      await call(finnClient, "worktable_threads_write", { action: "post", ...where, body: "Ten, I heard.", idempotencyKey: "room-ten" })
+      const heard = await finnClient.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "Ten, I heard.", idempotencyKey: "room-ten" },
+      })
+      expect(heard.isError ?? false).toBe(false)
       const released = await atlasReleased.callTool({
         name: "worktable_threads_write",
         arguments: {

@@ -993,9 +993,9 @@ export async function postThreadMessageWithStored(
   }
   // A person's message to a room of three or more, naming nobody, is for
   // every agent there to read: a runtime that reads turns whole gets it as a
-  // turn (preview), and sessions find it in what waits for them.
+  // turn (preview), and sessions find it in what waits for them. A replay
+  // notes it again, in case the first try was saved but stopped before this.
   if (
-    result.created &&
     actor.kind === "human" &&
     configuredMcpSurface() === "preview" &&
     result.thread.members.length > 2 &&

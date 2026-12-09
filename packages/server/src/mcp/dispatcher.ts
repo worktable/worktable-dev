@@ -1428,16 +1428,18 @@ async function _dispatchOperationInner(
     }
     case "threads.post": {
       const { readThrough, ...parsed } = PostThreadInputPreview.parse(args)
+      // Held on the preview surface; elsewhere a post is never checked. A
+      // refusal shows what others wrote, so only a credential that may read
+      // threads is checked.
+      const checked =
+        context.surface === "preview" && hasScope(identity.scopes, "threads:read")
       const posted = await postThreadMessage(
         identity,
         {
           ...parsed,
           location: threadLocationInput(parsed.location, parsed.spaceId),
-          // Held on the preview surface; elsewhere a post is never checked.
-          ...(context.surface === "preview" && readThrough !== undefined
-            ? { readThrough }
-            : {}),
-          checkTurnRead: context.surface === "preview",
+          ...(checked && readThrough !== undefined ? { readThrough } : {}),
+          checkTurnRead: checked,
         },
         context.onThreadProgress
       )

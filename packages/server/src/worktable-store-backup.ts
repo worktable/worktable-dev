@@ -372,6 +372,25 @@ export async function inspectShareLinksBackup(
     throw new Error("Share links do not match their backup")
 }
 
+/** The links a backup holds that were live when it was taken, by id. */
+export async function backupLiveShareLinkIds(
+  root: string,
+  state: ShareLinksBackup
+): Promise<string[]> {
+  await inspectShareLinksBackup(root, state)
+  const db = new Database(join(root, ...SHARE_LINKS_FILE), { readonly: true })
+  try {
+    return db
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM share_links WHERE revoked_at IS NULL AND workspace_epoch = ?"
+      )
+      .all(state.epoch)
+      .map((row) => row.id)
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * On a rebuilt machine, before its workspace goes live: the links when the
  * backup has them, otherwise the owner's policy alone, as before.
@@ -468,6 +487,18 @@ export async function inspectCredentialsBackup(
   const content = await readFile(join(root, ...CREDENTIALS_FILE))
   if (content.byteLength !== state.size || digest(content) !== state.sha256)
     throw new Error("Credentials do not match their backup")
+}
+
+/** The agent credentials a backup holds, as stored. */
+export async function backupCredentialTokens(
+  root: string,
+  state: CredentialsBackupState
+): Promise<unknown[]> {
+  await inspectCredentialsBackup(root, state)
+  const content = CredentialsContent.parse(
+    JSON.parse(await readFile(join(root, ...CREDENTIALS_FILE), "utf8"))
+  )
+  return content.tokens.tokens
 }
 
 /** Set while a recovery's credentials are in place but not yet live. */

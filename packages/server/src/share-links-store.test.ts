@@ -101,6 +101,7 @@ import {
 } from "./workspace-events.ts"
 import { writeWorkspaceSnapshot } from "./workspace-snapshot.ts"
 import { recoverMissingWorkspaceSnapshot } from "./workspace-snapshot-restore.ts"
+import { runSelfTest } from "./self-test.ts"
 
 // Links on a Worktable shared through Link: not hosted, so this also covers
 // lifecycle revocation outside Cloud.
@@ -2867,6 +2868,15 @@ describe("owner policy", () => {
       // Sharing is paused in that policy; unpaused, the link opens again.
       expect((await savePolicy({ paused: false })).status).toBe(200)
       expect((await view(token)).status).toBe(200)
+      // The drill checks the rebuilt copy against the backup it came from:
+      // the link opens here, and one left on the old epoch would not.
+      const linksOpen = async () =>
+        (await runSelfTest({ backup: "recovery-fresh-machine" })).checks.find(
+          (check) => check.name === "links-open"
+        )
+      expect(await linksOpen()).toMatchObject({ ok: true, checked: 1 })
+      await rotateWorkspaceCollaborationEpoch()
+      expect(await linksOpen()).toMatchObject({ ok: false, detail: "stale:1" })
       closeShareLinkStores()
       const unreadable = new Database(shareLinksDatabasePath())
       unreadable

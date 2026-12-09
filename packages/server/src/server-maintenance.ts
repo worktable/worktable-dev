@@ -61,15 +61,31 @@ export async function runServerMaintenance(
   )
   if (askedIndex !== -1) {
     const command = argv[askedIndex]!
-    if (askedIndex !== argv.length - 1)
-      throw new Error(`usage: worktable-server ${command}`)
+    // `self-test --backup <operation>` checks a rebuilt copy against the
+    // backup it was made from.
+    const backup =
+      command === "self-test" &&
+      askedIndex === argv.length - 3 &&
+      argv[askedIndex + 1] === "--backup"
+        ? argv[askedIndex + 2]!
+        : undefined
+    if (askedIndex !== argv.length - 1 && backup === undefined)
+      throw new Error(
+        command === "self-test"
+          ? "usage: worktable-server self-test [--backup <operation-id>]"
+          : `usage: worktable-server ${command}`
+      )
     const port = Number(process.env["PORT"] ?? "7480")
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
       throw new Error("invalid local operator port")
     const response = await fetch(
       `http://127.0.0.1:${port}${
         command === "self-test"
-          ? LOCAL_OPERATOR_SELF_TEST_PATH
+          ? `${LOCAL_OPERATOR_SELF_TEST_PATH}${
+              backup === undefined
+                ? ""
+                : `?backup=${encodeURIComponent(backup)}`
+            }`
           : LOCAL_OPERATOR_BACKUP_AUDIT_PATH
       }`,
       {

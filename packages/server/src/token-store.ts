@@ -644,6 +644,23 @@ function isStoredToken(value: unknown): value is StoredToken {
 }
 
 /**
+ * A credential as a backup holds it: whether this Worktable accepts its
+ * secret here, as verifyToken would. Null for one the backup had revoked.
+ */
+export async function backupCredentialAccepted(
+  value: unknown
+): Promise<boolean | null> {
+  if (!isStoredToken(value) || value.revokedAt) return null
+  const stored = (await loadTokens()).find((token) => token.id === value.id)
+  return Boolean(
+    stored &&
+    !stored.revokedAt &&
+    stored.secretHash === value.secretHash &&
+    stored.workspace === getWorkspaceRoot()
+  )
+}
+
+/**
  * A rebuild: this Worktable's credentials come back, filed under the path it
  * has now, replacing any it had here. Other Worktables' stay as they are.
  */

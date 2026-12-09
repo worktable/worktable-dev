@@ -3780,6 +3780,17 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
     },
   }
   expect(resolveTeamAgentCredential(agentCredential)).not.toBeNull()
+  // Bob signs in on Cloud through his verified identity.
+  requireTeamDatabase()
+    .query(
+      "INSERT INTO wt_identity_bindings(worktable_id, issuer, subject, user_id) VALUES (?, ?, ?, ?)"
+    )
+    .run(
+      currentTeamWorktable()!.id,
+      "https://auth.example.test",
+      "user_bob",
+      findTeamMemberById(member.team!.memberId!)!.userId
+    )
   const directory = join(root, "rebuild-snapshot")
   const snapshot = await writeWorkspaceSnapshot(directory, {
     captureTeamState: true,
@@ -3790,6 +3801,18 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
   await rm(join(root, "app"), { recursive: true })
   await restoreTeamBackupState(directory, snapshot.teamState!, {
     keepConnections: true,
+  })
+  // The drill's check of the copy against its backup agrees.
+  const { checkRestoredAgents, checkRestoredPeople, readBackupManifest } =
+    await import("./restored-copy-check.ts")
+  const manifest = await readBackupManifest(directory)
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: null,
+  })
+  expect(await checkRestoredPeople(directory, manifest)).toEqual({
+    checked: 1,
+    failed: null,
   })
   expect(
     (await verifyTeamSession(new Request(origin, { headers: bobHeaders })))
@@ -3803,6 +3826,16 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
       )
       .get(pending.id)?.status
   ).toBe("pending")
+  // A copy that retired its agent connections, as an owner's restore does,
+  // fails the check; people are still members.
+  clearTeamAuthInstances()
+  closeTeamDatabases()
+  await restoreTeamBackupState(directory, snapshot.teamState!)
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: "team:1",
+  })
+  expect((await checkRestoredPeople(directory, manifest)).failed).toBeNull()
 })
 
 test("operator recovery preserves members and grants while requiring fresh sessions and agent connections", async () => {

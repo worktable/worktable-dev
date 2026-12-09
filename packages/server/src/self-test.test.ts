@@ -87,5 +87,20 @@ describe("operator self-test", () => {
     )
     expect(response.status).toBe(200)
     expect(((await response.json()) as SelfTestResult).ok).toBe(true)
+    // Against a backup that isn't there, each check says so.
+    const missing = (await (
+      await app.fetch(
+        new Request(`${url}?backup=no-such-rebuild`, {
+          method: "POST",
+          headers: { [LOCAL_OPERATOR_TOKEN_HEADER]: token },
+        })
+      )
+    ).json()) as SelfTestResult
+    expect(failed(missing)).toEqual({
+      "links-open": "missing",
+      "agents-accepted": "missing",
+      "people-signed-in": "missing",
+    })
+    expect(await readdir(join(appDir, "operator-snapshots")).catch(() => [])).toEqual([])
   })
 })

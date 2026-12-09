@@ -74,13 +74,16 @@ function wait(
   revisions: Map<string, number>,
   key: string,
   timeoutMs: number,
-  afterRevision: number
+  afterRevision: number,
+  signal?: AbortSignal
 ): Promise<boolean> {
   if ((revisions.get(key) ?? 0) !== afterRevision) {
     return Promise.resolve(true)
   }
-  // A backup or replacement is waiting on admitted requests: answer now.
-  if (timeoutMs <= 0 || isWorkspaceDraining()) return Promise.resolve(false)
+  // A backup or replacement is waiting on admitted requests, or the caller
+  // has gone: answer now.
+  if (timeoutMs <= 0 || isWorkspaceDraining() || signal?.aborted)
+    return Promise.resolve(false)
   // A held long-poll is reported as `wait`, not counted as a slow request.
   return timing.span("wait", () => new Promise<boolean>((resolve) => {
     const waiters = map.get(key) ?? new Set<Resolve>()
@@ -90,15 +93,18 @@ function wait(
       settled = true
       clearTimeout(timer)
       stopOnDrain()
+      signal?.removeEventListener("abort", onAbort)
       waiters.delete(onChange)
       if (waiters.size === 0) map.delete(key)
       resolve(changed)
     }
     const onChange = () => finish(true)
+    const onAbort = () => finish(false)
     waiters.add(onChange)
     map.set(key, waiters)
     const timer = setTimeout(() => finish(false), timeoutMs)
     const stopOnDrain = onWorkspaceDrain(() => finish(false))
+    signal?.addEventListener("abort", onAbort, { once: true })
   }))
 }
 
@@ -147,13 +153,15 @@ export function waitForThreadSignal(
 export function waitForInboxSignal(
   participantId: string,
   timeoutMs: number,
-  afterRevision = inboxSignalRevision(participantId)
+  afterRevision = inboxSignalRevision(participantId),
+  signal?: AbortSignal
 ): Promise<boolean> {
   return wait(
     inboxWaiters,
     inboxRevisions,
     participantId,
     timeoutMs,
-    afterRevision
+    afterRevision,
+    signal
   )
 }

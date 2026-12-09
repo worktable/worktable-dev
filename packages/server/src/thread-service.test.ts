@@ -33,6 +33,7 @@ import {
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingFor, pendingIfReady, pendingRevision } from "./pending-list.ts"
 import * as agentOwner from "./agent-owner.ts"
+import * as deliveryStore from "./thread-delivery-store.ts"
 import {
   getThreadActivity,
   nextThreadDeliveryEligibleAt,
@@ -40,6 +41,7 @@ import {
 import {
   acceptDelivery,
   assignResponseRequest,
+  claimNextDelivery,
   claimNextThreadDelivery,
   failDelivery,
   listThreadParticipants,
@@ -1170,6 +1172,35 @@ describe("thread service", () => {
       unavailable.mockRestore()
     }
     // Nothing was delivered without its facts, and the failure cost no attempt.
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({
+      messageId: posted.messageId,
+      attempt: 1,
+    })
+  })
+
+  it("hands back a lease taken as its runtime went away, attempt unspent", async () => {
+    const posted = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch numbers.",
+      idempotencyKey: "claim-left-racing",
+    })
+    const leaving = new AbortController()
+    const claim = deliveryStore.claimThreadDelivery
+    const racing = spyOn(deliveryStore, "claimThreadDelivery").mockImplementationOnce(
+      async (...args) => {
+        const taken = await claim(...args)
+        leaving.abort()
+        return taken
+      }
+    )
+    try {
+      expect(
+        await claimNextDelivery(atlas, 0, undefined, { signal: leaving.signal })
+      ).toBeNull()
+    } finally {
+      racing.mockRestore()
+    }
+
     expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({
       messageId: posted.messageId,
       attempt: 1,

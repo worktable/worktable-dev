@@ -1899,7 +1899,11 @@ export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,
   supportedThreadLocationVersion?: 2,
-  options: { comments?: boolean } = {}
+  options: {
+    comments?: boolean
+    /** Aborts when the caller goes away: the wait ends and takes nothing. */
+    signal?: AbortSignal
+  } = {}
 ): Promise<
   | ClaimedCommentDelivery
   | (ClaimedDelivery & {
@@ -1938,7 +1942,9 @@ export async function claimNextDelivery(
     location.kind === "space"
       ? canAccessSpace(location.spaceId, "edit")
       : canAccessWorktableThreads("edit")
+  const { signal } = options
   while (true) {
+    if (signal?.aborted) return null
     const allowWorktable = threadLocationVersion === 2
     const claim = await claimThreadDelivery(participant.id, {
       allowWorktable,
@@ -1947,8 +1953,9 @@ export async function claimNextDelivery(
       allowComments: options.comments === true,
     })
     if (claim?.comments) {
-      const handed = await commentClaim(claim, participant.id)
-      // A page that can't be read now waits for a later claim, not this one.
+      const handed = await commentClaim(claim, participant.id, signal)
+      // A page that can't be read now, or whose caller has gone, waits for a
+      // later claim, not this one.
       if (handed === "unavailable") return null
       if (handed) return handed
       continue
@@ -2053,6 +2060,10 @@ export async function claimNextDelivery(
         })
         throw error
       }
+      if (signal?.aborted) {
+        await handBackAbandoned(claim, participant.id)
+        return null
+      }
       return {
         ...claim,
         thread,
@@ -2077,9 +2088,14 @@ export async function claimNextDelivery(
     const changed = await waitForInboxSignal(
       participant.id,
       waitMs,
-      signalRevision
+      signalRevision,
+      signal
     )
-    if (!changed && (waitMs >= remaining || isWorkspaceDraining())) return null
+    if (
+      !changed &&
+      (waitMs >= remaining || isWorkspaceDraining() || signal?.aborted)
+    )
+      return null
     if (changed) {
       signalRevision = inboxSignalRevision(participant.id)
       await reconcileParticipantDeliveries(participant.id, undefined, {
@@ -2096,7 +2112,8 @@ export async function claimNextDelivery(
  */
 async function commentClaim(
   claim: ClaimedDelivery,
-  participantId: string
+  participantId: string,
+  signal?: AbortSignal
 ): Promise<ClaimedCommentDelivery | "unavailable" | null> {
   const refs = claim.comments!
   const spaceId = refs[0]!.spaceId
@@ -2208,6 +2225,10 @@ async function commentClaim(
     })
     throw error
   }
+  if (signal?.aborted) {
+    await handBackAbandoned(claim, participantId)
+    return "unavailable"
+  }
   // Shown to the agent's runtime now: Delivered, as a notice would mark it.
   markPendingDelivered(
     comments.map((comment) => `cmt:${comment.annotationId}:${comment.requestId}`)
@@ -2225,6 +2246,25 @@ async function commentClaim(
     comments,
     connectedBy,
   }
+}
+
+/**
+ * A lease whose caller went away before it was handed over: nobody will
+ * answer it, so it waits for the next claim with its attempt returned.
+ */
+async function handBackAbandoned(
+  claim: Pick<ClaimedDelivery, "messageId" | "leaseId">,
+  participantId: string
+): Promise<void> {
+  await failThreadDelivery({
+    messageId: claim.messageId,
+    leaseId: claim.leaseId,
+    participantId,
+    retryable: true,
+    spendAttempt: false,
+    code: "CLAIM_ABANDONED",
+    message: "The agent's runtime went away while claiming this delivery.",
+  })
 }
 
 /** Whether reading a comment failed because it is gone, not for now. */

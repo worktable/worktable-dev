@@ -1474,6 +1474,7 @@ async function _dispatchOperationInner(
             comments:
               parsed.comments === true &&
               hasScope(identity.scopes, "annotations:read"),
+            signal: context.signal,
           }
         ),
       }

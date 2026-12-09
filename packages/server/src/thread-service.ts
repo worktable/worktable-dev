@@ -83,7 +83,7 @@ import { configuredMcpSurface } from "./mcp/surface.ts"
 import {
   appendThreadMessage,
   assignThreadMessage,
-  roomReaders,
+  roomReadersWaiting,
   withdrawThreadRequests,
   createThread,
   reactToThreadMessage,
@@ -998,7 +998,8 @@ export async function postThreadMessageWithStored(
   // A person's message to a room of three or more, naming nobody, is for
   // every agent there to read: a runtime that reads turns whole gets it as a
   // turn (preview), and sessions find it in what waits for them. A replay
-  // notes it again, in case the first try was saved but stopped before this.
+  // notes it again for agents the thread shows haven't read it yet, in case
+  // the first try was saved but stopped before this.
   if (threadRoomMessages(result.thread).includes(result.message.id)) {
     for (const participantId of await noteRoomMessage({
       location: resultLocation,
@@ -1006,7 +1007,7 @@ export async function postThreadMessageWithStored(
       messageId: result.message.id,
       authorId: actor.id,
       createdAt: result.message.createdAt,
-      recipients: roomReaders(result.thread, actor.id).map((reader) => ({
+      recipients: roomReadersWaiting(result.thread, result.message).map((reader) => ({
         participantId: reader.memberId,
         identityId: reader.identityId,
       })),

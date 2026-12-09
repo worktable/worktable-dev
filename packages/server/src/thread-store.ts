@@ -69,6 +69,9 @@ import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { newWorktableId } from "./worktable-handle.ts"
 
+/** The most messages a refused post shows of what others wrote since. */
+const MOVED_PAGE_SIZE = 20
+
 export type ThreadErrorCode =
   | "THREAD_NOT_FOUND"
   | "IDEMPOTENCY_CONFLICT"
@@ -458,6 +461,37 @@ export function roomReaders(
     const identity = active.find((candidate) => candidate.default) ?? active[0]
     return identity ? [{ memberId: member.id, identityId: identity.id }] : []
   })
+}
+
+/**
+ * The agents still to read a person's message to the room, by what the
+ * thread shows: none once an agent has answered it, and none who wrote in
+ * the thread after it or reacted to it.
+ */
+export function roomReadersWaiting(
+  thread: Thread,
+  message: ThreadMessage
+): Array<{ memberId: string; identityId: string }> {
+  const later = thread.messages.filter(
+    (candidate) => candidate.sequence > message.sequence
+  )
+  const agents = new Set(
+    thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
+  )
+  if (
+    later.some(
+      (candidate) =>
+        agents.has(candidate.authorMemberId) &&
+        (candidate.inReplyTo === message.id ||
+          candidate.answers?.messageId === message.id)
+    )
+  )
+    return []
+  return roomReaders(thread, message.authorMemberId).filter(
+    (reader) =>
+      !later.some((candidate) => candidate.authorMemberId === reader.memberId) &&
+      !message.reactions?.some((reaction) => reaction.by === reader.memberId)
+  )
 }
 
 function digestThread(thread: Thread): ThreadDigest {
@@ -1441,12 +1475,15 @@ export async function appendThreadMessage(
           candidate.sequence > input.readThrough! &&
           candidate.authorMemberId !== input.author.id
       )
-      if (since.length)
+      // Oldest first, a page at a time: posting again with the readThrough
+      // returned shows the next page, until the writer has read them all.
+      const shown = since.slice(0, MOVED_PAGE_SIZE)
+      if (shown.length)
         throw new ThreadError(
           "CONVERSATION_MOVED",
-          "Others wrote in this thread since you last read it. Read what they said, then post again with readThrough set to the newest, or stay quiet.",
+          "Others wrote in this thread since you last read it. Read what they said, then post again with the readThrough returned, or stay quiet.",
           {
-            messages: since.map((candidate) => ({
+            messages: shown.map((candidate) => ({
               id: candidate.id,
               sequence: candidate.sequence,
               from:
@@ -1456,7 +1493,11 @@ export async function appendThreadMessage(
               body: candidate.body,
               createdAt: candidate.createdAt,
             })),
-            readThrough: thread.messages.at(-1)!.sequence,
+            readThrough:
+              since.length > shown.length
+                ? shown.at(-1)!.sequence
+                : thread.messages.at(-1)!.sequence,
+            ...(since.length > shown.length ? { more: true } : {}),
           }
         )
     }

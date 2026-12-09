@@ -2797,6 +2797,43 @@ describe("thread service", () => {
     })
   })
 
+  it("shows a post refused for what others wrote since a page at a time", async () => {
+    const start = await postThreadMessage(finn, { to: "Atlas", body: "Start.", idempotencyKey: "moved-start" })
+    for (let line = 1; line <= 21; line += 1)
+      await postThreadMessage(finn, {
+        threadId: start.threadId,
+        body: `Line ${line}.`,
+        idempotencyKey: `moved-${line}`,
+        responseIdentityId: null,
+        notifyIdentityIds: [],
+      })
+    const post = (readThrough: number) =>
+      postThreadMessage(atlas, {
+        threadId: start.threadId,
+        body: "Read it all.",
+        idempotencyKey: "moved-answer",
+        readThrough,
+        responseIdentityId: null,
+        notifyIdentityIds: [],
+      })
+    type Moved = { messages: Array<{ body: string }>; readThrough: number; more?: true }
+    const refused = async (readThrough: number): Promise<Moved> => {
+      try {
+        await post(readThrough)
+      } catch (error) {
+        return (error as { details: Moved }).details
+      }
+      throw new Error("The post went through")
+    }
+    const first = await refused(0)
+    expect(first).toMatchObject({ more: true, readThrough: 20 })
+    expect(first.messages).toHaveLength(20)
+    const second = await refused(first.readThrough)
+    expect(second.messages.map((message) => message.body)).toEqual(["Line 20.", "Line 21."])
+    expect(second.more).toBeUndefined()
+    expect(await post(second.readThrough)).toMatchObject({ threadId: start.threadId })
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

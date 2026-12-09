@@ -313,7 +313,7 @@ describe("thread delivery state versions", () => {
       expect(await leases()).toEqual([
         ["msg_runtime", "working", at(60_000)],
         ["msg_grok_passed", "working", at(60_000)],
-        // A Grok deadline still ahead is never moved later.
+        // A Grok deadline past the one-minute floor is never moved.
         ["msg_grok_ahead", "working", at(20 * 60_000)],
       ])
       // Still silent a minute after start-up, the runtime's turn is settled

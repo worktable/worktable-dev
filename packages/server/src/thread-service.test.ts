@@ -2801,6 +2801,51 @@ describe("thread service", () => {
     expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
   })
 
+  it("asks afresh for a line handed back after its turn went quiet, once it is assigned", async () => {
+    const turns = { turns: true }
+    const other = await postThreadMessage(finn, { to: "Atlas", body: "Check the docs.", idempotencyKey: "handed-back-other" })
+    expect((await claimNextDelivery(atlas, 0, undefined, turns))?.messageId).toBe(other.messageId)
+    const ask = await postThreadMessage(finn, { to: "Atlas", body: "Check the launch link.", idempotencyKey: "handed-back-ask" })
+    const first = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    const line = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "And tell me which link you used.",
+      idempotencyKey: "handed-back-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "It works.",
+      idempotencyKey: "handed-back-answer",
+      responseTo: ask.messageId,
+      deliveryLeaseId: first.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    // Atlas takes the line to read, then goes quiet on it; the docs turn
+    // lapses unaccepted, so the next claim takes that one and the line waits,
+    // handed back.
+    const reading = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(reading.messageId).toBe(line.messageId)
+    await acceptDelivery(atlas, reading.messageId, reading.leaseId)
+    await expireDeliveryLease(line.messageId)
+    await expireDeliveryLease(other.messageId)
+    const docs = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(docs.messageId).toBe(other.messageId)
+
+    // Assigned now, the line is a new ask: first attempt, not interrupted.
+    await assignResponseRequest(finn, {
+      location: ask.location,
+      threadId: ask.threadId,
+      messageId: line.messageId,
+      identityId: first.identityId,
+    })
+    const asked = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(asked).toMatchObject({ messageId: line.messageId, attempt: 1, turn: { asks: [line.messageId] } })
+    expect(asked).not.toHaveProperty("interrupted")
+  })
+
   it("returns the persisted terminal failure on an idempotent post retry", async () => {
     const input = {
       to: "Atlas",

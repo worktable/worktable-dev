@@ -195,10 +195,10 @@ export function declareServerStart(at: number | null = Date.now()): void {
 }
 
 /**
- * Once per server start and file, before anything can settle a lapsed turn: a
- * hold in progress runs to at least LEASE_MS past start-up. A heartbeat
- * runtime gets a fresh lease; a Grok Bot's deadline is never moved later,
- * but one that passed while Worktable was down gets that minute.
+ * Once per server start and file, before anything can settle a lapsed turn:
+ * every hold in progress, a Grok Bot's included, runs to at least LEASE_MS
+ * past start-up, so its runtime can reconnect. A deadline before that floor
+ * moves to it; a later one is never moved.
  */
 async function renewHoldsAfterStart(): Promise<void> {
   if (startedAt === undefined) return
@@ -883,9 +883,10 @@ export async function retryGrokBotDelivery(input: {
  * waits as an ask, again if the agent had already read it.
  */
 function asAsk(record: DeliveryRecord, now: string): void {
-  // Handed out to read, it was never asked of the agent: it leaves that turn
-  // and waits as an ask for the next one.
-  const handedToRead = record.context === true && held(record)
+  // Handed out to read, it was never asked of the agent: it leaves that turn,
+  // or the turn it was handed back with, and waits as a new ask.
+  const handedToRead =
+    record.context === true && (held(record) || record.batchId !== undefined)
   record.context = undefined
   if (handedToRead) {
     record.leaseId = undefined

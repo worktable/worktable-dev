@@ -14605,6 +14605,11 @@
                         "connectedBy"
                       ],
                       "additionalProperties": {}
+                    },
+                    "interrupted": {
+                      "description": "This turn was handed to you before and stopped partway. Check what you already did in this conversation before acting again.",
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -14725,6 +14730,11 @@
                         ],
                         "additionalProperties": {}
                       }
+                    },
+                    "interrupted": {
+                      "description": "This turn was handed to you before and stopped partway. Check what you already did in this conversation before acting again.",
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [

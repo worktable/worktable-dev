@@ -448,7 +448,7 @@ describe("comments delivered to an agent's runtime", () => {
     }
   }, 60_000)
 
-  it("names an agent author as its member, keeps comments from credentials that can't read them, and retries an expired page whole", async () => {
+  it("names an agent author as its member, keeps comments from credentials that can't read them, and retries an unconfirmed page whole", async () => {
     const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
     const atlas: TokenIdentity = {
       ...robin,
@@ -478,13 +478,9 @@ describe("comments delivered to an agent's runtime", () => {
         expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
         expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
       ])
-      await runner.call("worktable_thread_delivery", {
-        action: "accept",
-        messageId: page.messageId,
-        leaseId: page.leaseId,
-      })
-      expect(await deliveryStates(page)).toEqual(["working", "working"])
-      // The runtime goes quiet: once the lease expires, the page comes back whole.
+      // The runtime never confirms it got the page: once the lease expires,
+      // the page comes back whole. (One it accepted would be marked for a
+      // person instead.)
       const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
       const file = JSON.parse(await readFile(path, "utf8"))
       for (const record of file.deliveries)

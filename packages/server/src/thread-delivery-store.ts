@@ -65,6 +65,11 @@ interface DeliveryRecord {
    * have none.
    */
   handedAt?: string
+  /**
+   * The turn was taken, then went quiet, and was handed back once to its
+   * agent. Going quiet again marks it for a person.
+   */
+  interrupted?: true
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -131,6 +136,8 @@ export interface ClaimedDelivery {
    * doesn't take turns is handed one.
    */
   messages?: Array<{ messageId: string; ask: boolean }>
+  /** The turn was taken before and stopped partway; this is its one hand-back. */
+  interrupted?: true
 }
 
 /** Default execution deadline before an unanswered claim or wait hold lapses. */
@@ -169,12 +176,59 @@ function deliveryInputLocation(input: {
   throw new Error("Thread delivery location is required")
 }
 
+/**
+ * When this process started serving Worktable, as the server declares at
+ * boot. Worktable's own downtime is not an agent's silence: every hold in
+ * progress then gets until a minute past start-up to be heard from, so a
+ * runtime can reconnect after a restart. A process that only loads this
+ * store, such as the CLI's in-process MCP, declares nothing and gives no
+ * grace.
+ */
+let startedAt: number | undefined
+/** Delivery files whose holds have been renewed since that start. */
+const renewedSinceStart = new Set<string>()
+
+/** The server has started; null clears it, for tests. */
+export function declareServerStart(at: number | null = Date.now()): void {
+  startedAt = at ?? undefined
+  renewedSinceStart.clear()
+}
+
+/**
+ * Once per server start and file, before anything can settle a lapsed turn:
+ * every hold in progress, a Grok Bot's included, runs to at least LEASE_MS
+ * past start-up, so its runtime can reconnect. A deadline before that floor
+ * moves to it; a later one is never moved.
+ */
+async function renewHoldsAfterStart(): Promise<void> {
+  if (startedAt === undefined) return
+  const path = deliveryPath()
+  if (renewedSinceStart.has(path)) return
+  const file = await loadFile()
+  const start = startedAt
+  const floor = start + LEASE_MS
+  // Only holds already in progress when the server started.
+  const renewed = file.deliveries.filter(
+    (record) =>
+      held(record) &&
+      Date.parse(record.updatedAt) < start &&
+      (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) < floor)
+  )
+  for (const record of renewed)
+    record.leaseExpiresAt = new Date(floor).toISOString()
+  if (renewed.length) await saveFile(file)
+  renewedSinceStart.add(path)
+}
+
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const locked = () =>
     withCrossProcessLock(
       `${deliveryPath()}.lock`,
       { label: "Thread delivery state" },
-      fn
+      async () => {
+        await renewHoldsAfterStart()
+        return fn()
+      }
     )
   const next = mutationQueue.then(locked, locked)
   mutationQueue = next.catch(() => undefined)
@@ -614,39 +668,106 @@ function letGo(record: DeliveryRecord, now: string): void {
   record.updatedAt = now
 }
 
-function expireManaged(
+const UNCONFIRMED_GROK =
+  "Grok Bot's execution deadline passed. Check its run before retrying; external work may have completed."
+const UNCONFIRMED_AGENT = "The agent took this message and then stopped reporting"
+
+/**
+ * Whether a runtime gets back, once, a turn it took and then went quiet on.
+ * A Grok Bot's routine is told never to rerun uncertain work, so it doesn't
+ * until its routine text says how to pick an interrupted turn up again.
+ */
+const HANDS_BACK_INTERRUPTED: Record<"runtime" | "grok-bot", boolean> = {
+  runtime: true,
+  "grok-bot": false,
+}
+
+/**
+ * The one retry rule, applied to turns whose lease ran out:
+ *
+ * - Never accepted (still leased): nobody took it, so it goes back to wait,
+ *   as its own turn. Handed out MAX_ATTEMPTS times without an accept, it
+ *   fails as never confirmed, on its own messages only.
+ * - Accepted, or reporting progress: the agent took it and went quiet. A
+ *   runtime that takes interrupted turns gets it back once, marked as
+ *   interrupted. Quiet again, or for a runtime that doesn't, its messages
+ *   are marked unconfirmed for a person to retry, and it is never handed out
+ *   again on its own. Nothing else of the agent's stops.
+ *
+ * A Grok Bot's claim made before its routine was set up had no accept-first
+ * contract, so its being unaccepted proves nothing: it is marked
+ * unconfirmed. Messages carried only to read go where their turn goes, or
+ * are let go. Returns every record that changed.
+ */
+function settleLapsed(
   file: DeliveryFile,
   participantId: string,
-  now: number,
-  includeLegacy = false
+  nowMs: number,
+  scope: {
+    /** This agent is a Grok Bot now. */
+    policy: boolean
+    /** Settle records claimed under the Bot's routine. */
+    managed: boolean
+    /** Settle records claimed as any other runtime claims. */
+    unmanaged: boolean
+  }
 ): DeliveryRecord[] {
-  const expired = file.deliveries.filter(
+  const now = new Date(nowMs).toISOString()
+  const lapsed = file.deliveries.filter(
     (record) =>
       record.participantId === participantId &&
-      (record.managedBy === "grok-bot" || includeLegacy) &&
-      active(record) &&
-      (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= now)
+      held(record) &&
+      (record.managedBy === "grok-bot" ? scope.managed : scope.unmanaged) &&
+      (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
   )
-  for (const record of expired) {
-    record.managedBy = "grok-bot"
-    if (record.context) {
-      letGo(record, new Date(now).toISOString())
+  for (const record of lapsed) {
+    const preRoutine = scope.policy && record.managedBy !== "grok-bot"
+    if (scope.policy) record.managedBy = "grok-bot"
+    // Handed back once already, it was taken before: a lapse now, accepted
+    // again or not, can't prove nothing ran.
+    const taken = record.state !== "leased" || preRoutine || record.interrupted
+    const outcome = !taken
+      ? record.attempts >= MAX_ATTEMPTS
+        ? "never-confirmed"
+        : "wait"
+      : !preRoutine &&
+          !record.interrupted &&
+          HANDS_BACK_INTERRUPTED[record.managedBy ?? "runtime"]
+        ? "hand-back"
+        : "unconfirmed"
+    if (
+      record.context &&
+      (outcome === "never-confirmed" || outcome === "unconfirmed")
+    ) {
+      letGo(record, now)
       continue
     }
-    record.state = "failed"
     record.leaseId = undefined
     record.leaseExpiresAt = undefined
     record.nextAttemptAt = undefined
-    record.error = {
-      code: "REMOTE_EXECUTION_UNCONFIRMED",
-      retryable: false,
-      message:
-        "Grok Bot's execution deadline passed. Check its run before retrying; external work may have completed.",
-    }
     record.revision += 1
-    record.updatedAt = new Date(now).toISOString()
+    record.updatedAt = now
+    if (outcome === "unconfirmed") {
+      record.state = "failed"
+      record.error = {
+        code: "REMOTE_EXECUTION_UNCONFIRMED",
+        retryable: false,
+        message: record.managedBy === "grok-bot" ? UNCONFIRMED_GROK : UNCONFIRMED_AGENT,
+      }
+    } else if (outcome === "never-confirmed") {
+      record.state = "failed"
+      record.error = {
+        code: "DELIVERY_FAILED",
+        message: "The agent never confirmed it got this message",
+        retryable: false,
+      }
+    } else {
+      if (outcome === "hand-back") record.interrupted = true
+      record.state = "queued"
+      record.error = undefined
+    }
   }
-  return expired
+  return lapsed
 }
 
 /** A background deadline pass, driven by the nearest actual deadline, never polling. */
@@ -656,7 +777,12 @@ export async function expireGrokBotDeliveries(
 ): Promise<void> {
   await serialized(async () => {
     const file = await loadFile()
-    const expired = expireManaged(file, participantId, now, Boolean(await grokBotPolicy(participantId)))
+    const policy = Boolean(await grokBotPolicy(participantId))
+    const expired = settleLapsed(file, participantId, now, {
+      policy,
+      managed: true,
+      unmanaged: policy,
+    })
     if (!expired.length) return
     await saveFile(file)
     for (const record of expired) notify(record)
@@ -737,6 +863,8 @@ export async function retryGrokBotDelivery(input: {
     const now = new Date().toISOString()
     for (const member of members) {
       member.state = "queued"
+      // A person's retry starts the work afresh.
+      member.interrupted = undefined
       member.leaseId = undefined
       member.leaseExpiresAt = undefined
       member.nextAttemptAt = undefined
@@ -755,9 +883,10 @@ export async function retryGrokBotDelivery(input: {
  * waits as an ask, again if the agent had already read it.
  */
 function asAsk(record: DeliveryRecord, now: string): void {
-  // Handed out to read, it was never asked of the agent: it leaves that turn
-  // and waits as an ask for the next one.
-  const handedToRead = record.context === true && held(record)
+  // Handed out to read, it was never asked of the agent: it leaves that turn,
+  // or the turn it was handed back with, and waits as a new ask.
+  const handedToRead =
+    record.context === true && (held(record) || record.batchId !== undefined)
   record.context = undefined
   if (handedToRead) {
     record.leaseId = undefined
@@ -770,6 +899,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
     record.state === "failed"
   ) {
     record.state = "queued"
+    record.interrupted = undefined
     record.attempts = 0
     record.batchId = undefined
     record.error = undefined
@@ -1210,6 +1340,8 @@ export async function reconcileThreadDeliveries(
           existing.authorId = input.authorId
           existing.participantId = input.participantId
           existing.state = input.replied ? "replied" : "queued"
+          // Asked afresh, of someone else: none of the old work carries over.
+          existing.interrupted = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined
@@ -1238,6 +1370,8 @@ export async function reconcileThreadDeliveries(
           input.threadRevision > (previousCanonicalRevisions[canonicalKey] ?? 0)
         ) {
           existing.state = "queued"
+          // Assigned again: a new ask, not the one that was interrupted.
+          existing.interrupted = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined
@@ -1515,14 +1649,18 @@ export async function claimThreadDelivery(
       file.turnParticipants = turnTakers.filter((id) => id !== participantId)
       learned = true
     }
+    // Turns whose lease ran out are settled first, by the one retry rule.
+    exhausted.push(
+      ...settleLapsed(file, participantId, nowMs, {
+        policy: Boolean(policy),
+        managed: Boolean(policy),
+        unmanaged: true,
+      })
+    )
     if (policy) {
-      const expired = expireManaged(file, participantId, nowMs, true)
-      if (expired.length) {
-        await saveFile(file)
-        for (const record of expired) notify(record)
-      }
       if ((options.authenticatedPrincipalId && options.authenticatedPrincipalId !== policy.principalId) || !policy.enabled || policy.error || file.deliveries.some((r) => r.participantId === participantId && active(r))) {
-        if (learned) await saveFile(file)
+        if (learned || exhausted.length) await saveFile(file)
+        for (const record of exhausted) notify(record)
         return null
       }
     }
@@ -1565,32 +1703,6 @@ export async function claimThreadDelivery(
         blocked.add(key)
         continue
       }
-      if (record.state !== "queued" && record.attempts >= MAX_ATTEMPTS) {
-        // A lease still "leased" was handed out and never accepted; any later
-        // state means the agent took the message and then went quiet. People
-        // see this beside the attempt count, so it names neither.
-        if (record.context) {
-          letGo(record, now)
-          exhausted.push(record)
-          continue
-        }
-        const taken = record.state !== "leased"
-        record.state = "failed"
-        record.leaseId = undefined
-        record.leaseExpiresAt = undefined
-        record.nextAttemptAt = undefined
-        record.error = {
-          code: "DELIVERY_FAILED",
-          message: taken
-            ? "The agent took this message and then stopped reporting"
-            : "The agent never confirmed it got this message",
-          retryable: false,
-        }
-        record.revision += 1
-        record.updatedAt = now
-        exhausted.push(record)
-        continue
-      }
       candidate = record
     }
     if (!candidate && exhausted.length === 0) {
@@ -1612,14 +1724,9 @@ export async function claimThreadDelivery(
         const waiting =
           record.state === "queued" &&
           !(record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs)
-        const expired =
-          held(record) &&
-          record.attempts < MAX_ATTEMPTS &&
-          (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
         // A retry takes the rest of its own turn; a new turn takes what waits
         // in the conversation and belongs to no turn yet.
-        const joins =
-          (waiting || expired) && record.batchId === retrying
+        const joins = waiting && record.batchId === retrying
         if (
           record === candidate ||
           (whole &&
@@ -1679,6 +1786,9 @@ export async function claimThreadDelivery(
       attempt: lead.attempts,
       identityId: lead.identityId,
       turnId: lead.batchId!,
+      ...(turn.some((record) => record.interrupted)
+        ? { interrupted: true as const }
+        : {}),
       ...(candidate.comment
         ? { comments: turn.map((record) => record.comment!) }
         : {

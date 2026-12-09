@@ -890,6 +890,14 @@ const ClaimedDeliverySchema = z.looseObject({
   ]),
 })
 
+/** Preview: a turn handed back once after its run stopped partway. */
+const INTERRUPTED = z
+  .literal(true)
+  .optional()
+  .describe(
+    "This turn was handed to you before and stopped partway. Check what you already did in this conversation before acting again."
+  )
+
 /**
  * Preview: a claim that takes turns whole is handed a thread's turn, or a
  * page of comments as before.
@@ -919,8 +927,9 @@ export const ClaimedTurnDeliveryOutput = z
         })
         .optional()
         .describe("Present when you claimed with turns."),
+      interrupted: INTERRUPTED,
     }),
-    ClaimedCommentsOutput.shape.delivery,
+    ClaimedCommentsOutput.shape.delivery.extend({ interrupted: INTERRUPTED }),
   ])
   .nullable()
   .optional()

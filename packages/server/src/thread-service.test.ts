@@ -2706,47 +2706,144 @@ describe("thread service", () => {
     expect(claims.find(Boolean)?.messageId).toBe(first.messageId)
   })
 
-  it.each([
-    { lastAttempt: "never accepted", says: "never confirmed" },
-    { lastAttempt: "accepted", says: "stopped reporting" },
-  ])("stops reclaiming an expired lease after three attempts, the last $lastAttempt", async ({
-    lastAttempt,
-    says,
-  }) => {
-    const first = await postThreadMessage(finn, {
+  it("waits again on a turn nobody accepted, and hands one an agent took and went quiet on back once", async () => {
+    // Never accepted: it goes back to wait, until it has been handed out
+    // three times without an accept.
+    const unclaimed = await postThreadMessage(finn, {
       to: "Atlas",
       body: "Do not retry this forever after adapter crashes.",
-      idempotencyKey: "expired-lease-attempt-limit",
+      idempotencyKey: "lapse-never-accepted",
     })
-
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const claim = await claimNextThreadDelivery(atlas, 0)
-      expect(claim).toMatchObject({
-        messageId: first.messageId,
+      expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({
+        messageId: unclaimed.messageId,
         attempt,
       })
-      if (attempt === 3 && lastAttempt === "accepted") {
-        await acceptDelivery(atlas, claim!.messageId, claim!.leaseId)
-      }
-      await expireDeliveryLease(first.messageId)
+      await expireDeliveryLease(unclaimed.messageId)
     }
-
     expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
     expect(
       await getThreadActivity(
         "connected-agents",
-        first.threadId,
-        first.messageId
+        unclaimed.threadId,
+        unclaimed.messageId
       )
     ).toMatchObject({
       state: "failed",
       attempts: 3,
+      error: { code: "DELIVERY_FAILED", message: expect.stringContaining("never confirmed") },
+    })
+
+    // Accepted, then quiet: handed back once to the same agent, as
+    // interrupted. Lapsing again, even before it is accepted again, it is
+    // marked on its own message for a person, and never handed out again on
+    // its own.
+    const taken = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the pilot email.",
+      idempotencyKey: "lapse-accepted",
+    })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claim.messageId).toBe(taken.messageId)
+    expect(claim).not.toHaveProperty("interrupted")
+    await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    const back = (await claimNextThreadDelivery(atlas, 0))!
+    expect(back).toMatchObject({
+      messageId: taken.messageId,
+      attempt: 2,
+      interrupted: true,
+    })
+    await expireDeliveryLease(taken.messageId)
+    // The agent's other work still goes out.
+    const next = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "What is the pilot date?",
+      idempotencyKey: "lapse-next",
+    })
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      next.messageId
+    )
+    expect(
+      await getThreadActivity("connected-agents", taken.threadId, taken.messageId)
+    ).toMatchObject({
+      state: "failed",
+      attempts: 2,
       error: {
-        code: "DELIVERY_FAILED",
-        message: expect.stringContaining(says),
+        code: "REMOTE_EXECUTION_UNCONFIRMED",
+        message: expect.stringContaining("stopped reporting"),
         retryable: false,
       },
     })
+  })
+
+  it("starts an ask assigned again afresh, with its own hand-back", async () => {
+    const taken = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the launch email.",
+      idempotencyKey: "reassigned-after-hand-back",
+    })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
+
+    // Unassigned, then assigned to Atlas again: a new ask, not the one
+    // that was interrupted.
+    const message = { location: taken.location, threadId: taken.threadId, messageId: taken.messageId }
+    await assignResponseRequest(finn, { ...message, identityId: null })
+    await assignResponseRequest(finn, { ...message, identityId: claim.identityId })
+    const again = (await claimNextThreadDelivery(atlas, 0))!
+    expect(again).toMatchObject({ messageId: taken.messageId, attempt: 1 })
+    expect(again).not.toHaveProperty("interrupted")
+    await acceptDelivery(atlas, again.messageId, again.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
+  })
+
+  it("asks afresh for a line handed back after its turn went quiet, once it is assigned", async () => {
+    const turns = { turns: true }
+    const other = await postThreadMessage(finn, { to: "Atlas", body: "Check the docs.", idempotencyKey: "handed-back-other" })
+    expect((await claimNextDelivery(atlas, 0, undefined, turns))?.messageId).toBe(other.messageId)
+    const ask = await postThreadMessage(finn, { to: "Atlas", body: "Check the launch link.", idempotencyKey: "handed-back-ask" })
+    const first = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    const line = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "And tell me which link you used.",
+      idempotencyKey: "handed-back-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "It works.",
+      idempotencyKey: "handed-back-answer",
+      responseTo: ask.messageId,
+      deliveryLeaseId: first.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    // Atlas takes the line to read, then goes quiet on it; the docs turn
+    // lapses unaccepted, so the next claim takes that one and the line waits,
+    // handed back.
+    const reading = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(reading.messageId).toBe(line.messageId)
+    await acceptDelivery(atlas, reading.messageId, reading.leaseId)
+    await expireDeliveryLease(line.messageId)
+    await expireDeliveryLease(other.messageId)
+    const docs = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(docs.messageId).toBe(other.messageId)
+
+    // Assigned now, the line is a new ask: first attempt, not interrupted.
+    await assignResponseRequest(finn, {
+      location: ask.location,
+      threadId: ask.threadId,
+      messageId: line.messageId,
+      identityId: first.identityId,
+    })
+    const asked = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(asked).toMatchObject({ messageId: line.messageId, attempt: 1, turn: { asks: [line.messageId] } })
+    expect(asked).not.toHaveProperty("interrupted")
   })
 
   it("returns the persisted terminal failure on an idempotent post retry", async () => {

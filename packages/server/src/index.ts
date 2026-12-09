@@ -211,6 +211,7 @@ import {
 } from "./workspace-events.ts";
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts";
 import { runServerMaintenance } from "./server-maintenance.ts";
+import { declareServerStart } from "./thread-delivery-store.ts";
 import {
   discardExternalFileChanges,
   flushExternalFileChanges,
@@ -1268,6 +1269,9 @@ export function startServer(
     )
   }
   markBootMilestone("server start");
+  // Before the listener binds, so no claim can settle a turn held across the
+  // downtime ahead of its grace.
+  declareServerStart();
   const endConfigPhase = startBootPhase("config");
   initializeLocalOperatorToken();
   // Importing the server also powers deployment-neutral maintenance commands.

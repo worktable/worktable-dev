@@ -66,12 +66,12 @@ export async function checkRestoredLinks(
 ): Promise<RestoredCopyResult> {
   if (!manifest.shareLinks) return { checked: 0, failed: null }
   const ids = await backupLiveShareLinkIds(root, manifest.shareLinks)
-  const failures = { missing: 0, stale: 0 }
+  const failures = { missing: 0, revoked: 0, stale: 0 }
   for (const id of ids) {
     // A link the restored policy or a deleted document closes was closed in
     // the backup too: the rebuild restored both as they were.
     const outcome = await shareLinkOpens(id)
-    if (outcome === "missing" || outcome === "stale") failures[outcome] += 1
+    if (outcome !== "opens" && outcome !== "closed") failures[outcome] += 1
   }
   return result(ids.length, failures)
 }

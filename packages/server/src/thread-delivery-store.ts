@@ -258,7 +258,34 @@ function emptyFile(): DeliveryFile {
   }
 }
 
+/**
+ * The conversations each agent held a turn in, as the file last read or
+ * written for a change had them. A write that leaves one free offers what
+ * still waits there to waits again.
+ */
+let heldOnDisk = { conversations: new Set<string>(), records: new Set<string>() }
+
+function heldConversations(deliveries: readonly DeliveryRecord[]) {
+  const held_ = { conversations: new Set<string>(), records: new Set<string>() }
+  for (const record of deliveries)
+    if (held(record)) {
+      held_.conversations.add(heldKey(record))
+      held_.records.add(`${heldKey(record)}\0${record.messageId}`)
+    }
+  return held_
+}
+
+function heldKey(record: DeliveryRecord): string {
+  return `${record.participantId}\0${conversationKey(record)}`
+}
+
 async function loadFile(): Promise<DeliveryFile> {
+  const file = await parseFile()
+  heldOnDisk = heldConversations(file.deliveries)
+  return file
+}
+
+async function parseFile(): Promise<DeliveryFile> {
   try {
     const value = JSON.parse(await readFile(deliveryPath(), "utf8")) as unknown
     if (
@@ -358,7 +385,7 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
   ) {
     return readState
   }
-  const { deliveries, commentParticipants, turnParticipants } = await loadFile()
+  const { deliveries, commentParticipants, turnParticipants } = await parseFile()
   // The server keeps one timer for session leases; after a restart it comes
   // back from the leases on file, before anything is written.
   if (startedAt !== undefined && !sessionLapseTimer)
@@ -384,6 +411,20 @@ async function saveFile(file: DeliveryFile): Promise<void> {
   await chmod(tmp, 0o600)
   await rename(tmp, path)
   commentTakers = new Set(file.commentParticipants ?? [])
+  // A conversation whose turn ended, however it ended, offers what still
+  // waits there to waits again: a wait skipped it while it was held.
+  const now = heldConversations(file.deliveries)
+  for (const record of file.deliveries)
+    if (
+      record.state === "queued" &&
+      heldOnDisk.conversations.has(heldKey(record)) &&
+      !now.conversations.has(heldKey(record))
+    )
+      endedSessionTurns.push({
+        ...sessionEnd(record),
+        wasHeld: heldOnDisk.records.has(`${heldKey(record)}\0${record.messageId}`),
+      })
+  heldOnDisk = now
   // Told once the write holds, so a listener never sees a turn end that
   // didn't happen.
   const ended = endedSessionTurns.splice(0)
@@ -744,7 +785,6 @@ function settleLapsed(
       (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
   )
   for (const record of lapsed) {
-    const session = record.session
     record.session = undefined
     const preRoutine = scope.policy && record.managedBy !== "grok-bot"
     if (scope.policy) record.managedBy = "grok-bot"
@@ -791,10 +831,6 @@ function settleLapsed(
       record.state = "queued"
       record.error = undefined
     }
-    // Whoever held it, a turn that waits again is offered to waits; a
-    // session's that was marked is told too, so its hold is let go.
-    if (session || record.state === "queued")
-      endedSessionTurns.push(sessionEnd(record))
   }
   return lapsed
 }
@@ -812,6 +848,11 @@ export interface SessionTurnEnd {
   requestId?: string
   /** It went back to wait, so a wait may take it again. */
   waitsAgain: boolean
+  /**
+   * It was in the turn that ended. One that only waited behind it is
+   * offered again only if no wait has shown it.
+   */
+  wasHeld?: boolean
 }
 
 const endedSessionTurns: SessionTurnEnd[] = []
@@ -1134,7 +1175,6 @@ export async function releaseSessionTurns(
       record.nextAttemptAt = undefined
       record.revision += 1
       record.updatedAt = now
-      endedSessionTurns.push(sessionEnd(record))
     }
     await saveFile(file)
     for (const record of chosen) notify(record)
@@ -2314,7 +2354,6 @@ export async function failThreadDelivery(input: {
           : undefined
       member.revision += 1
       member.updatedAt = new Date(nowMs).toISOString()
-      if (member.state === "queued") endedSessionTurns.push(sessionEnd(member))
     }
     await saveFile(file)
     for (const member of group) notify(member)

@@ -2899,6 +2899,31 @@ describe("thread service", () => {
       attempts: 2,
       error: { code: "REMOTE_EXECUTION_UNCONFIRMED" },
     })
+
+    // A second ask in a thread one session holds waits for that turn. Another
+    // session's wait skips it, and gets it once the first session answers.
+    const third = await asked("Check the docs link.", "one-holder-third")
+    const holderA = await wait()
+    expect(shown(holderA)).toEqual([third.messageId])
+    const fourth = await postThreadMessage(finn, {
+      threadId: third.threadId,
+      body: "And its search.",
+      idempotencyKey: "one-holder-fourth",
+    })
+    const sessionB = await wait()
+    expect(shown(sessionB)).toEqual([])
+    await postThreadMessage(atlas, {
+      threadId: third.threadId,
+      body: "The docs link works.",
+      idempotencyKey: "one-holder-third-answer",
+      responseTo: third.messageId,
+    })
+    const continued = await waitForPending(
+      atlas,
+      { since: sessionB.revision, holdId: sessionB.holdId },
+      { seconds: 0, hold: true, holdTurns: true }
+    )
+    expect(shown(continued)).toEqual([fourth.messageId])
   })
 
   it("returns the persisted terminal failure on an idempotent post retry", async () => {

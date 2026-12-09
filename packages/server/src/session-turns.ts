@@ -14,6 +14,7 @@ import {
   acquirePendingHolds,
   isPendingHeldByOther,
   pendingFor,
+  pendingMarks,
   pendingRevision,
   releasePendingHoldsByNonce,
   releasePendingHoldsForItems,
@@ -98,43 +99,52 @@ export async function holdForWait(
   newlyHeld: string[]
   remaining: number
 }> {
-  const chosen = ordered.slice(0, holder.limit)
-  const remaining = ordered.length - chosen.length
   const ref = (entry: PendingEntry) => (holder.turns ? turnRef(entry) : null)
-  const refs = chosen.flatMap((entry) => ref(entry) ?? [])
   // A comment sent to a session has a turn once the store knows it. A thread
   // request's was queued when it was asked.
-  if (refs.some((turn) => "requestId" in turn))
+  if (ordered.some((entry) => ref(entry) && entry.source.kind === "comment"))
     await reconcileCommentTurns(participantId)
-  const turns = await takeSessionTurns(participantId, refs, holder)
-  // Whatever has no turn of its own is held by the pending list: replies,
-  // and a request the store lost track of.
-  const pendingHeld = (entry: PendingEntry) =>
-    !ref(entry) || turns.untracked.has(entry.itemId)
-  const replies = acquirePendingHolds(
-    chosen.flatMap((entry) => (pendingHeld(entry) ? [entry.itemId] : [])),
-    holder.holdId,
-    {
-      ...(holder.durationMs !== undefined ? { durationMs: holder.durationMs } : {}),
-      ...(holder.nonce !== undefined ? { nonce: holder.nonce } : {}),
-    }
-  )
+  // Oldest first, until `limit` are held: an item that can't be taken, such
+  // as one already marked for a person, never stands in for one behind it.
+  const heldIds = new Set<string>()
+  const newlyHeld: string[] = []
+  let next = 0
+  while (heldIds.size < holder.limit && next < ordered.length) {
+    const chosen = ordered.slice(next, next + holder.limit - heldIds.size)
+    next += chosen.length
+    const refs = chosen.flatMap((entry) => ref(entry) ?? [])
+    const turns = await takeSessionTurns(participantId, refs, holder)
+    // Whatever has no turn of its own is held by the pending list: replies,
+    // and a request the store lost track of.
+    const pendingHeld = (entry: PendingEntry) =>
+      !ref(entry) || turns.untracked.has(entry.itemId)
+    const replies = acquirePendingHolds(
+      chosen.flatMap((entry) => (pendingHeld(entry) ? [entry.itemId] : [])),
+      holder.holdId,
+      {
+        ...(holder.durationMs !== undefined ? { durationMs: holder.durationMs } : {}),
+        ...(holder.nonce !== undefined ? { nonce: holder.nonce } : {}),
+      }
+    )
+    for (const entry of chosen)
+      if (
+        pendingHeld(entry)
+          ? replies.claimedRevisions.has(entry.itemId)
+          : turns.held.has(entry.itemId)
+      )
+        heldIds.add(entry.itemId)
+    newlyHeld.push(...turns.newlyHeld, ...replies.newlyAcquired)
+  }
+  const remaining = ordered.length - next
   // Revisions as they are now: settling a lapsed turn offers it again.
   const live = new Map(
     (await pendingFor(participantId)).map((entry) => [entry.itemId, entry.revision])
   )
   const revisions = new Map<string, number>()
-  for (const entry of chosen) {
-    const held = pendingHeld(entry)
-      ? replies.claimedRevisions.has(entry.itemId)
-      : turns.held.has(entry.itemId)
-    if (held) revisions.set(entry.itemId, live.get(entry.itemId) ?? entry.revision)
-  }
-  return {
-    revisions,
-    newlyHeld: [...turns.newlyHeld, ...replies.newlyAcquired],
-    remaining,
-  }
+  for (const entry of ordered)
+    if (heldIds.has(entry.itemId))
+      revisions.set(entry.itemId, live.get(entry.itemId) ?? entry.revision)
+  return { revisions, newlyHeld, remaining }
 }
 
 /** Give back what one wait newly held, as when its request was aborted. */
@@ -201,12 +211,14 @@ export async function releaseWaitTask(
 // A turn that ends without an answer is offered to a wait again.
 onSessionTurnsEnded((ended) => {
   releasePendingItems(
-    ended.flatMap((turn) =>
-      !turn.waitsAgain
-        ? []
-        : turn.requestId
-          ? [`cmt:${turn.threadId}:${turn.requestId}`]
-          : [`thr:${turn.threadId}:${turn.messageId}:${turn.identityId}`]
-    )
+    ended.flatMap((turn) => {
+      if (!turn.waitsAgain) return []
+      const itemId = turn.requestId
+        ? `cmt:${turn.threadId}:${turn.requestId}`
+        : `thr:${turn.threadId}:${turn.messageId}:${turn.identityId}`
+      // What waited behind the turn comes back only if a wait skipped it;
+      // one a session was shown and left is not told again.
+      return turn.wasHeld || !pendingMarks(itemId)?.deliveredAt ? [itemId] : []
+    })
   )
 })

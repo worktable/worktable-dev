@@ -1952,23 +1952,10 @@ export async function claimNextDelivery(
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
     })
-    if (claim && signal?.aborted) {
-      // The caller went away as this lease was taken: nobody will answer it,
-      // so it waits for the next claim with its attempt returned.
-      await failThreadDelivery({
-        messageId: claim.messageId,
-        leaseId: claim.leaseId,
-        participantId: participant.id,
-        retryable: true,
-        spendAttempt: false,
-        code: "CLAIM_ABANDONED",
-        message: "The agent's runtime went away while claiming this delivery.",
-      })
-      return null
-    }
     if (claim?.comments) {
-      const handed = await commentClaim(claim, participant.id)
-      // A page that can't be read now waits for a later claim, not this one.
+      const handed = await commentClaim(claim, participant.id, signal)
+      // A page that can't be read now, or whose caller has gone, waits for a
+      // later claim, not this one.
       if (handed === "unavailable") return null
       if (handed) return handed
       continue
@@ -2073,6 +2060,10 @@ export async function claimNextDelivery(
         })
         throw error
       }
+      if (signal?.aborted) {
+        await handBackAbandoned(claim, participant.id)
+        return null
+      }
       return {
         ...claim,
         thread,
@@ -2121,7 +2112,8 @@ export async function claimNextDelivery(
  */
 async function commentClaim(
   claim: ClaimedDelivery,
-  participantId: string
+  participantId: string,
+  signal?: AbortSignal
 ): Promise<ClaimedCommentDelivery | "unavailable" | null> {
   const refs = claim.comments!
   const spaceId = refs[0]!.spaceId
@@ -2233,6 +2225,10 @@ async function commentClaim(
     })
     throw error
   }
+  if (signal?.aborted) {
+    await handBackAbandoned(claim, participantId)
+    return "unavailable"
+  }
   // Shown to the agent's runtime now: Delivered, as a notice would mark it.
   markPendingDelivered(
     comments.map((comment) => `cmt:${comment.annotationId}:${comment.requestId}`)
@@ -2250,6 +2246,25 @@ async function commentClaim(
     comments,
     connectedBy,
   }
+}
+
+/**
+ * A lease whose caller went away before it was handed over: nobody will
+ * answer it, so it waits for the next claim with its attempt returned.
+ */
+async function handBackAbandoned(
+  claim: Pick<ClaimedDelivery, "messageId" | "leaseId">,
+  participantId: string
+): Promise<void> {
+  await failThreadDelivery({
+    messageId: claim.messageId,
+    leaseId: claim.leaseId,
+    participantId,
+    retryable: true,
+    spendAttempt: false,
+    code: "CLAIM_ABANDONED",
+    message: "The agent's runtime went away while claiming this delivery.",
+  })
 }
 
 /** Whether reading a comment failed because it is gone, not for now. */

@@ -5,6 +5,7 @@ import {
   expect,
   it,
   setSystemTime,
+  spyOn,
 } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -14,6 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
+import * as threadWaiters from "./thread-waiters.ts"
 import {
   listParticipantBindings,
   resolveParticipant,
@@ -361,11 +363,28 @@ describe("thread MCP operations", () => {
       "released",
       left.signal
     )
-    const waiting = call(leaving, "worktable_thread_delivery", {
-      action: "claim",
-      waitSeconds: 20,
-    })
-    left.abort()
+    // Abort once the claim is parked on its wait, not before it gets there.
+    const parked = Promise.withResolvers<void>()
+    const wait = threadWaiters.waitForInboxSignal
+    const watching = spyOn(threadWaiters, "waitForInboxSignal").mockImplementation(
+      (...args) => {
+        parked.resolve()
+        return wait(...args)
+      }
+    )
+    try {
+      const waiting = call(leaving, "worktable_thread_delivery", {
+        action: "claim",
+        waitSeconds: 20,
+      })
+      await parked.promise
+      left.abort()
+      // The wait ends at once, well inside the test's timeout.
+      expect((await waiting).delivery).toBeNull()
+    } finally {
+      watching.mockRestore()
+    }
+    // Work that arrives after goes to the next live claim, unspent.
     const posted = await call(finnClient, "worktable_threads_write", {
       action: "post",
       to: "Atlas",
@@ -373,7 +392,6 @@ describe("thread MCP operations", () => {
       idempotencyKey: "mcp-claim-left",
       waitSeconds: 0,
     })
-    expect((await waiting).delivery).toBeNull()
 
     const back = await connect("openclaw@personal", atlas, [
       "threads:participate",

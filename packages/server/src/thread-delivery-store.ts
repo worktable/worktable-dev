@@ -76,6 +76,11 @@ interface DeliveryRecord {
    * the wait task's, so cancelling an old task leaves a successor's turn.
    */
   session?: { holdId: string; nonce?: string }
+  /**
+   * Handed back while its conversation was still held: it is offered to
+   * waits again once the conversation is free.
+   */
+  returned?: true
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -405,26 +410,39 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
 
 async function saveFile(file: DeliveryFile): Promise<void> {
   const path = deliveryPath()
+  // A conversation whose turn ended, however it ended, offers what still
+  // waits there to waits again: a wait skipped it while it was held. Worked
+  // out before the write, so what is remembered is saved with it.
+  const now = heldConversations(file.deliveries)
+  const freed: SessionTurnEnd[] = []
+  for (const record of file.deliveries) {
+    if (record.state !== "queued") {
+      if (record.returned) record.returned = undefined
+      continue
+    }
+    const key = heldKey(record)
+    const handedBack = heldOnDisk.records.has(`${key}\0${record.messageId}`)
+    // Still behind a turn: remembered, so it is offered once that ends.
+    if (now.conversations.has(key)) {
+      if (handedBack) record.returned = true
+      continue
+    }
+    if (heldOnDisk.conversations.has(key) || record.returned) {
+      freed.push({
+        ...sessionEnd(record),
+        wasHeld: handedBack || record.returned === true,
+      })
+      record.returned = undefined
+    }
+  }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp-${process.pid}-${tmpCounter++}`
   await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, "utf8")
   await chmod(tmp, 0o600)
   await rename(tmp, path)
   commentTakers = new Set(file.commentParticipants ?? [])
-  // A conversation whose turn ended, however it ended, offers what still
-  // waits there to waits again: a wait skipped it while it was held.
-  const now = heldConversations(file.deliveries)
-  for (const record of file.deliveries)
-    if (
-      record.state === "queued" &&
-      heldOnDisk.conversations.has(heldKey(record)) &&
-      !now.conversations.has(heldKey(record))
-    )
-      endedSessionTurns.push({
-        ...sessionEnd(record),
-        wasHeld: heldOnDisk.records.has(`${heldKey(record)}\0${record.messageId}`),
-      })
   heldOnDisk = now
+  endedSessionTurns.push(...freed)
   // Told once the write holds, so a listener never sees a turn end that
   // didn't happen.
   const ended = endedSessionTurns.splice(0)

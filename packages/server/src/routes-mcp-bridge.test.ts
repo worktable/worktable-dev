@@ -810,8 +810,26 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     // page stays A's through successor task nextA, so B still waits.
     await modernPost("tasks/cancel", { taskId: prevA.taskId }, { token, capabilities: tasks })
     expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
-    // Once A's last wait there is cancelled, the page is free and B takes both.
+    // A wait that starts now, past both comments, skips the page too.
+    const pastBoth = (nextDoneA.result?.structuredContent as unknown as { revision: number })
+      .revision
+    const lateC = (await wait({ since: pastBoth })).reply.result as { taskId: string }
+    expect((await poll(lateC.taskId)).reply.result).toMatchObject({ status: "working" })
+    // Once A's last wait there is cancelled, the page is free: both comments
+    // are offered again, the one given back earlier too, and C takes both.
     await modernPost("tasks/cancel", { taskId: nextA.taskId }, { token, capabilities: tasks })
+    const lateDoneC = (await poll(lateC.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(lateDoneC.status).toBe("completed")
+    expect(lateDoneC.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Preview held comment.",
+      "Second preview comment.",
+    ])
+    // B finds the page now C's, until C's wait is cancelled too.
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    await modernPost("tasks/cancel", { taskId: lateC.taskId }, { token, capabilities: tasks })
     const prevDoneB = (await poll(prevB.taskId)).reply.result as {
       status: string
       result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }

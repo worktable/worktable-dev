@@ -16,7 +16,7 @@ import {
   getThreadActivity,
   queueThreadDelivery,
   reconcileThreadDeliveries,
-  restartDeliveryHoldsForTests,
+  declareServerStart,
 } from "./thread-delivery-store.ts"
 import { notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
@@ -270,30 +270,47 @@ describe("thread delivery state versions", () => {
       updatedAt: at(-10 * 60_000),
     })
     // Worktable was down for ten minutes while these were held.
-    await writeFile(
-      deliveryFile,
-      `${JSON.stringify({
-        type: "worktable.thread-deliveries",
-        version: 4,
-        canonicalRevisions: {},
-        deliveries: [
-          hold("runtime", at(-5 * 60_000)),
-          hold("grok_passed", at(-5 * 60_000), true),
-          hold("grok_ahead", at(20 * 60_000), true),
-        ],
-      })}\n`,
-      "utf8"
-    )
-    restartDeliveryHoldsForTests(start)
-    try {
-      // Nothing is settled in the first minute after start-up.
-      expect(await claimThreadDelivery("ptc_agent")).toBeNull()
-      const leases = (
+    const downtime = () =>
+      writeFile(
+        deliveryFile,
+        `${JSON.stringify({
+          type: "worktable.thread-deliveries",
+          version: 4,
+          canonicalRevisions: {},
+          deliveries: [
+            hold("runtime", at(-5 * 60_000)),
+            hold("grok_passed", at(-5 * 60_000), true),
+            hold("grok_ahead", at(20 * 60_000), true),
+          ],
+        })}\n`,
+        "utf8"
+      )
+    const leases = async () =>
+      (
         JSON.parse(await readFile(deliveryFile, "utf8")) as {
-          deliveries: Array<{ messageId: string; state: string; leaseExpiresAt: string }>
+          deliveries: Array<{ messageId: string; state: string; leaseExpiresAt?: string }>
         }
       ).deliveries.map((record) => [record.messageId, record.state, record.leaseExpiresAt])
-      expect(leases).toEqual([
+
+    // A process that never declared itself the server gives no grace: the
+    // lapsed turn is settled at once.
+    declareServerStart(null)
+    await downtime()
+    expect(await claimThreadDelivery("ptc_agent")).toMatchObject({
+      messageId: "msg_runtime",
+      interrupted: true,
+    })
+    expect((await leases()).slice(1)).toEqual([
+      ["msg_grok_passed", "working", at(-5 * 60_000)],
+      ["msg_grok_ahead", "working", at(20 * 60_000)],
+    ])
+
+    await downtime()
+    declareServerStart(start)
+    try {
+      // Nothing is settled in the first minute after the server started.
+      expect(await claimThreadDelivery("ptc_agent")).toBeNull()
+      expect(await leases()).toEqual([
         ["msg_runtime", "working", at(60_000)],
         ["msg_grok_passed", "working", at(60_000)],
         // A Grok deadline still ahead is never moved later.
@@ -308,8 +325,7 @@ describe("thread delivery state versions", () => {
       })
     } finally {
       setSystemTime()
-      // No restart for the tests that follow.
-      restartDeliveryHoldsForTests(0)
+      declareServerStart(null)
     }
   })
 

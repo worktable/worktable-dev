@@ -6,6 +6,7 @@ export type RouterErrorCode =
   | "unknown_worktable"
   | "default_unreachable"
   | "worktable_unreachable"
+  | "space_elsewhere"
 
 export interface RouterError {
   code: RouterErrorCode
@@ -15,6 +16,7 @@ export interface RouterError {
 }
 
 type Named = Pick<WorktableEntry, "handle" | "name" | "isDefault">
+type Kinded = Named & Pick<WorktableEntry, "kind">
 
 function listed(worktables: Named[]): RouterError["worktables"] {
   return worktables.map(({ handle, name, isDefault }) => ({ handle, name, isDefault }))
@@ -29,11 +31,16 @@ function joined(worktables: Named[]): string {
   return worktables.map(describeWorktable).join(", ")
 }
 
-/** D4: a create that names no Worktable while the Default is down. */
+/**
+ * D4: a write that names no Worktable while the Default is down. `others`
+ * are the Worktables it could go to if the agent names one.
+ */
 export function defaultUnreachable(name: string, others: Named[] = []): RouterError {
   return {
     code: "default_unreachable",
-    message: `${name}, your Default Worktable, can't be reached right now. Name another Worktable to create this there, or try again later.`,
+    message: `${name}, your Default Worktable, can't be reached right now. ${
+      others.length ? "Name another Worktable to create this there, or try again later." : "Try again later."
+    }`,
     ...(others.length ? { worktables: listed(others) } : {}),
   }
 }
@@ -77,4 +84,32 @@ export function conflictingWorktables(first: string, second: string): RouterErro
     code: "wrong_worktable",
     message: `${first} and ${second} are in different Worktables. One call works in one Worktable.`,
   }
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function and(items: string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : (items[0] ?? "")
+}
+
+function kindOf(worktable: Kinded): string {
+  return worktable.kind === "team" ? "a Team Worktable" : "a personal Worktable"
+}
+
+/**
+ * A write names a Space by its plain id, and the Default doesn't have it,
+ * or there is no Default. It goes nowhere: the agent is told where the Space
+ * is, so it names that Worktable on purpose.
+ */
+export function spaceElsewhere(spaceIds: string[], home: Named | undefined, holders: Kinded[]): RouterError {
+  const several = spaceIds.length > 1
+  const spaces = `The Space${several ? "s" : ""} ${and(spaceIds.map((id) => JSON.stringify(id)))}`
+  const first = home
+    ? `${spaces} ${several ? "aren't" : "isn't"} in ${home.name}, your Default Worktable. ${several ? "They're" : "It's"}`
+    : `You have no Default Worktable. ${spaces} ${several ? "are" : "is"}`
+  const [only] = holders
+  const message =
+    holders.length === 1
+      ? `${first} in ${only!.name}, ${kindOf(only!)}. Name ${only!.name} to write there.`
+      : `${first} in ${and(holders.map((worktable) => `${worktable.name} (${kindOf(worktable)})`))}. Name the one you mean to write there.`
+  return { code: "space_elsewhere", message, worktables: listed(holders) }
 }

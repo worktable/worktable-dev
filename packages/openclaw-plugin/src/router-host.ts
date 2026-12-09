@@ -4,6 +4,8 @@
 // its own account's token when a call first needs it, so the agent stays its
 // own member in each.
 
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import type {
   Directory,
   RouterHost,
@@ -18,6 +20,8 @@ import type { ToolCallResult, ToolDefinition } from "./types.js"
 
 /** The tools entry's variable that carries its Worktables. */
 export const ROUTES_VARIABLE = "WORKTABLE_OPENCLAW_ROUTES"
+/** The tools entry's variable that names the plugin's state folder. */
+export const STATE_VARIABLE = "WORKTABLE_OPENCLAW_STATE_DIR"
 
 /** One Worktable as the Gateway hands it to the router. */
 export interface RoutedWorktable {
@@ -43,8 +47,19 @@ export interface RoutedClient {
   close(): Promise<void>
 }
 
+/**
+ * Each Worktable's last known kind, access and Spaces, kept between starts,
+ * so a write naming a plain Space can be told where it is while the Default
+ * can't be reached.
+ */
+export interface KnownProfiles {
+  read(): Map<string, Profile>
+  write(handle: string, profile: Profile): void
+}
+
 export interface RouterHostOptions {
   connect(worktable: RoutedWorktable): RoutedClient
+  known?: KnownProfiles
   fetch?: typeof fetch
   log?: (line: string) => void
 }
@@ -61,7 +76,7 @@ const LIST_ATTEMPT_MS = 3_000
 /** Ids per locate request, the server's limit. */
 const LOCATE_BATCH = 50
 
-interface Profile {
+export interface Profile {
   kind: WorktableEntry["kind"]
   access: WorktableAccess
   spaces: Array<{ id: string; name: string }>
@@ -112,6 +127,22 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
   const profiles = new Map<string, { at: number; ok: boolean; profile?: Profile }>()
   const refreshing = new Map<string, Promise<void>>()
   const defaultHandle = routes.default && byHandle.has(routes.default) ? routes.default : null
+  // What the last start learned: used until each Worktable answers again,
+  // and while one can't be reached, never as proof that it is up.
+  const stored = options.known?.read() ?? new Map<string, Profile>()
+  for (const [handle, profile] of stored) if (byHandle.has(handle)) profiles.set(handle, { at: 0, ok: false, profile })
+
+  /** Remember a Worktable's profile, in the store too when it changed. */
+  function learned(handle: string, profile: Profile): void {
+    profiles.set(handle, { at: Date.now(), ok: true, profile })
+    if (JSON.stringify(stored.get(handle)) === JSON.stringify(profile)) return
+    stored.set(handle, profile)
+    try {
+      options.known?.write(handle, profile)
+    } catch (error) {
+      log(`Couldn't keep the Spaces: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   function worktableFor(handle: string): RoutedWorktable {
     const worktable = byHandle.get(handle)
@@ -140,7 +171,8 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
       const previous = profiles.get(handle)
       try {
         const profile = profileFrom(await call(handle, "worktable_state", {}, AbortSignal.timeout(STATE_TIMEOUT_MS)))
-        profiles.set(handle, profile ? { at: Date.now(), ok: true, profile } : { ...previous, at: Date.now(), ok: false })
+        if (profile) learned(handle, profile)
+        else profiles.set(handle, { ...previous, at: Date.now(), ok: false })
       } catch (error) {
         log(`${worktable.name} can't be reached: ${error instanceof Error ? error.message : String(error)}`)
         profiles.set(handle, { ...previous, at: Date.now(), ok: false })
@@ -190,7 +222,7 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
       // The agent's own look at a Worktable keeps its Spaces current.
       if (name === "worktable_state" && args.spaceId === undefined) {
         const profile = profileFrom(result)
-        if (profile) profiles.set(handle, { at: Date.now(), ok: true, profile })
+        if (profile) learned(handle, profile)
       } else if (name === "worktable_spaces_write" && !result.isError) {
         // A Space just made is named by its plain id next; know where it is
         // first, from a read that starts after it was made.
@@ -283,4 +315,33 @@ export function parseRoutes(value: string | undefined): Routes | null {
 /** The routes as the tools entry carries them. */
 export function encodeRoutes(routes: Routes): string {
   return Buffer.from(JSON.stringify(routes), "utf8").toString("base64url")
+}
+
+/** Known profiles in `router-spaces.json` in the plugin's state folder. */
+export function knownProfilesIn(stateDir: string): KnownProfiles {
+  const path = join(stateDir, "router-spaces.json")
+  const load = (): Record<string, Profile> => {
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown; worktables?: unknown }
+      if (parsed.version === 1 && parsed.worktables && typeof parsed.worktables === "object")
+        return parsed.worktables as Record<string, Profile>
+    } catch {
+      // None yet, or unreadable: it is only a cache.
+    }
+    return {}
+  }
+  return {
+    read: () =>
+      new Map(
+        Object.entries(load()).filter(
+          ([, profile]) => profile && Array.isArray(profile.spaces) && typeof profile.kind === "string"
+        )
+      ),
+    write(handle, profile) {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      const tmp = `${path}.tmp.${process.pid}`
+      writeFileSync(tmp, `${JSON.stringify({ version: 1, worktables: { ...load(), [handle]: profile } })}\n`, { mode: 0o600 })
+      renameSync(tmp, path)
+    },
+  }
 }

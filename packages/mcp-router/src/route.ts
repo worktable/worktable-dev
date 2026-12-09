@@ -4,6 +4,7 @@ import {
   conflictingWorktables,
   defaultUnreachable,
   noWorktables,
+  spaceElsewhere,
   unknownWorktable,
   worktableUnreachable,
   type RouterError,
@@ -16,7 +17,8 @@ export type Merge = "state" | "search" | "pending" | "claim"
 export type Route =
   /**
    * One Worktable answers. `unnamed` when nothing in the call named it and
-   * the router picked it by the D3 rule.
+   * the router picked it by the D3 rule, or a write's plain Space id sent
+   * it to the Default: if it can't be reached, the write stops there (D4).
    */
   | { kind: "one"; handle: string; args: Record<string, unknown>; unnamed?: true }
   /** Ask every Worktable where these ids are, then route again with the answers. */
@@ -29,8 +31,9 @@ export interface RouteOptions {
   /** id -> the handles of the Worktables that said it is there. */
   located?: Record<string, string[]>
   /**
-   * Whether the tool only reads. A read that names no Worktable may go
-   * elsewhere when the Default is down; a write never does.
+   * Whether the tool only reads. A read follows a plain Space id to
+   * wherever it is, and one that names no Worktable may go elsewhere when
+   * the Default is down. A write does neither. Unset means a write.
    */
   readOnly?: boolean
 }
@@ -41,7 +44,7 @@ export const WORKTABLE_ARGUMENT = "worktable"
 const WORKTABLE_ARGUMENT_SCHEMA = {
   type: "string",
   description:
-    "The Worktable to use, by name or @handle. Leave it out to use the one an id or spaceId names, or else your Default Worktable.",
+    "The Worktable to use, by name or @handle. Leave it out to use the one an id or space@handle names, or else your Default Worktable.",
 } as const
 
 /** The tool list with the `worktable` argument added to each tool's input. */
@@ -155,7 +158,11 @@ function named(directory: Directory, given: string): WorktableEntry[] {
  * 2. a `spaceId` written `space@handle`;
  * 3. a handle inside an id, or a fetch id's `w`;
  * 4. an old thread or lease id, through `locate`;
- * 5. a plain `spaceId`: the Default if it has it, else the one Worktable that does;
+ * 5. a plain `spaceId`: a read goes to the Default if it has it, else to the
+ *    one Worktable that does. A write always means the Default: if the
+ *    Default doesn't have the Space, the write goes nowhere and the agent is
+ *    told where it is. With the Default down it gets D4, never another
+ *    Worktable; the Default's last known Spaces say where a Space is then;
  * 6. nothing: search, pending, claims and the Worktable list ask every
  *    Worktable; anything else goes to the Default if the agent is in it,
  *    else to its only Worktable, else the agent is asked to choose (D3).
@@ -256,16 +263,42 @@ export function routeCall(
     if (found) return to(found.handle)
   }
 
-  // Step 5: Spaces named without their Worktable. The Default if it has
-  // them all, else the one Worktable that does. When none has them all (a
-  // move to a Space made since the list was read), the first one decides.
+  // Step 5: Spaces named without their Worktable.
   const home = defaultWorktable(directory)
   const plain = [...new Set(spaces.map((space) => space.value))]
-  const holding = (ids: string[]) =>
-    directory.worktables.filter((worktable) =>
-      ids.every((id) => worktable.spaces.some((candidate) => candidate.id === id))
-    )
-  if (plain.length > 0) {
+  const has = (worktable: WorktableEntry, id: string) => worktable.spaces.some((candidate) => candidate.id === id)
+  const holding = (ids: string[]) => directory.worktables.filter((worktable) => ids.every((id) => has(worktable, id)))
+  if (plain.length > 0 && !options.readOnly && !unqualified) {
+    // A write always means the Default, or the only Worktable when there's
+    // no Default. Another Worktable's claim to have the Space never draws it.
+    const all = directory.worktables
+    const target = home ?? (all.length === 1 ? all[0] : undefined)
+    const missing = target ? plain.filter((id) => !has(target, id)) : plain
+    const others = (ids: string[]) => {
+      const found = holding(ids).filter((worktable) => worktable !== target)
+      return found.length > 0 || ids.length === 1 ? found : holding(ids.slice(0, 1)).filter((worktable) => worktable !== target)
+    }
+    const elsewhere = missing.length > 0 ? others(missing) : []
+    if (target) {
+      // A down Default is judged by its last known Spaces. Without them, or
+      // with nowhere else to point to, the write waits for it (D4).
+      const known = target.available || target.spaces.length > 0
+      if (missing.length === 0 || elsewhere.length === 0 || !known) {
+        if (target.available) return to(target.handle, true)
+        return error(
+          target.isDefault
+            ? defaultUnreachable(target.name, holding(plain).filter((worktable) => worktable !== target && worktable.available))
+            : worktableUnreachable(target)
+        )
+      }
+      return error(spaceElsewhere(missing, target, elsewhere))
+    }
+    if (elsewhere.length > 0) return error(spaceElsewhere(plain, undefined, elsewhere))
+    // No Default, and no Worktable has it: step 6 asks which one.
+  } else if (plain.length > 0) {
+    // A read follows the Spaces: the Default if it has them all, else the
+    // one Worktable that does. When none has them all (a move to a Space
+    // made since the list was read), the first one decides.
     const all = holding(plain)
     const holders = all.length > 0 ? all : holding(plain.slice(0, 1))
     if (home && holders.includes(home) && !unqualified) return to(home.handle)

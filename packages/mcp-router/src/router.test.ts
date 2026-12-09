@@ -232,6 +232,40 @@ describe("a router across three Worktables", () => {
     expect(acme.calls.at(-1)!.args).not.toHaveProperty("worktable")
   })
 
+  it("writes to a plain Space only in the Default, and reads it wherever it is", async () => {
+    const { ana, acme, northwind, call } = setup()
+    acme.entry.spaces.push({ id: "sales", name: "Sales" })
+    const writes = () =>
+      [ana, acme, northwind].flatMap((worktable) =>
+        worktable.calls.filter((made) => made.name === "worktable_docs_write").map(() => worktable.entry.name)
+      )
+
+    // In the Default: the write goes there.
+    expect(data(await call("worktable_docs_write", { spaceId: "general", docPath: "plan" }))).toMatchObject({
+      answeredBy: "Ana's Worktable",
+    })
+    // Only in Acme, a Team Worktable: the write goes nowhere, and says where the Space is.
+    const refused = await call("worktable_docs_write", { spaceId: "sales", docPath: "plan" })
+    expect(error(refused)).toMatchObject({ code: "space_elsewhere", error: expect.stringContaining("It's in Acme, a Team Worktable. Name Acme to write there.") })
+    expect(writes()).toEqual(["Ana's Worktable"])
+    // A read follows the same Space to Acme.
+    expect(data(await call("worktable_docs_read", { spaceId: "sales", docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
+    // Named on purpose, the write goes to Acme.
+    expect(data(await call("worktable_docs_write", { spaceId: "sales", docPath: "plan", worktable: "Acme" }))).toMatchObject({
+      answeredBy: "Acme",
+    })
+
+    // With the Default down, its last known Spaces still decide: a Space it
+    // had waits for it (D4), one it didn't is named, and nothing goes elsewhere.
+    ana.up = false
+    expect(error(await call("worktable_docs_write", { spaceId: "general", docPath: "plan" }))).toMatchObject({
+      code: "default_unreachable",
+      error: expect.stringContaining("Ana's Worktable, your Default Worktable, can't be reached right now."),
+    })
+    expect(error(await call("worktable_docs_write", { spaceId: "sales", docPath: "plan" }))).toMatchObject({ code: "space_elsewhere" })
+    expect(writes()).toEqual(["Ana's Worktable", "Acme"])
+  })
+
   it("hands back a pending answer that never reached the agent on its next wait", async () => {
     const { acme, call } = setup()
     const start = data(await call("worktable_pending", {}))

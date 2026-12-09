@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With agent previews on, a write that names a Space by its plain id, without a Worktable, always means the Default. If the Default doesn't have that Space, nothing is written and the agent is told which Worktable has it, so it names that one on purpose. While the Default can't be reached, such a write waits for it and never goes to another Worktable. To say where a Space is meanwhile, the router keeps each Worktable's last known Spaces in the plugin's state folder. Reads still follow a plain Space id to wherever it is.
+
 ## 0.0.27
 
 - With agent previews on, the agent gets one Worktable tool set for every Worktable it's connected to. The Gateway points the `worktable` entry at a router this plugin ships, which reaches each Worktable with its own account's token, so the agent stays a separate member in each, and drops the `worktable-…` entries it replaces. A call goes where its `worktable` argument, ids or Space say, and otherwise to the first Worktable connected, the Default. When the Default can't be reached, nothing is created anywhere else. A Worktable without previews keeps its own entry, and with previews off in the first Worktable every Worktable gets its own entry back at the next start.

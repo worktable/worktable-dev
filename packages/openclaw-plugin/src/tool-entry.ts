@@ -24,7 +24,15 @@ import {
 } from "./accounts.js"
 import type { ConnectorLogger } from "./connector.js"
 import { isSameEntry, worktableMcpServer } from "./pairing.js"
-import { encodeRoutes, parseRoutes, ROUTES_VARIABLE, type RoutedWorktable, type Routes } from "./router-host.js"
+import { resolveStateDir } from "openclaw/plugin-sdk/state-paths"
+import {
+  encodeRoutes,
+  parseRoutes,
+  ROUTES_VARIABLE,
+  STATE_VARIABLE,
+  type RoutedWorktable,
+  type Routes,
+} from "./router-host.js"
 import { getPluginRoot } from "./runtime.js"
 import type { WorktableLabel } from "./types.js"
 import { worktableMcpEndpoint } from "./worktable-client.js"
@@ -35,6 +43,8 @@ type Servers = Record<string, unknown>
 export interface RouterCommand {
   command: string
   args: string[]
+  /** Where the router keeps what it learns between starts. */
+  stateDir?: string
 }
 
 /**
@@ -46,7 +56,7 @@ export function routerCommand(): RouterCommand {
   const installed = root ? join(root, "dist", "router.js") : undefined
   const script =
     installed && existsSync(installed) ? installed : fileURLToPath(new URL("./router.js", import.meta.url))
-  return { command: process.execPath, args: [script] }
+  return { command: process.execPath, args: [script], stateDir: join(resolveStateDir(), "plugins", "worktable") }
 }
 
 function isTable(value: unknown): value is Record<string, unknown> {
@@ -156,7 +166,10 @@ export function plannedServers(input: {
       ...(disabled(current) ? { enabled: false } : {}),
       command: input.command.command,
       args: input.command.args,
-      env: { [ROUTES_VARIABLE]: encodeRoutes({ default: defaultHandle, worktables: routed }) },
+      env: {
+        [ROUTES_VARIABLE]: encodeRoutes({ default: defaultHandle, worktables: routed }),
+        ...(input.command.stateDir ? { [STATE_VARIABLE]: input.command.stateDir } : {}),
+      },
     }
     // The router reaches these now; their own entries would be a second
     // copy of every tool.

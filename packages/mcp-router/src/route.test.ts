@@ -76,7 +76,7 @@ const rows: Row[] = [
   ["3 content isn't an address", {
     name: "worktable_records_create",
     arguments: { spaceId: "general", collectionId: "c", metadata: { threadId: thread(ACME) }, data: { spaceId: `x@${NORTHWIND}` } },
-  }, { kind: "one", handle: ANA }],
+  }, { kind: "one", handle: ANA, unnamed: true }],
   ["3 disagree", { name: "worktable_threads_post", arguments: { worktable: "Acme", threadId: thread(NORTHWIND), body: "Hi" } },
     { code: "wrong_worktable" }],
   // 4. An old id: locate first, then route by the answers.
@@ -87,13 +87,36 @@ const rows: Row[] = [
     all, { located: { [oldThread]: [ACME, NORTHWIND] } }],
   ["4 none here", { name: "worktable_threads_read", arguments: { threadId: oldThread } }, { kind: "one", handle: ANA, unnamed: true },
     all, { located: { [oldThread]: [] }, readOnly: true }],
-  // 5. A plain Space: the Default if it has it, else the one that does.
-  ["5 default has it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } }, { kind: "one", handle: ANA }],
-  ["5 one has it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { kind: "one", handle: ACME }],
-  ["5 two have it", { name: "worktable_docs_write", arguments: { spaceId: "projects", docPath: "a" } }, { code: "ambiguous_worktable" }],
-  ["5 every Space named", { name: "worktable_files_update", arguments: { spaceId: "projects", path: "plan", toSpaceId: "research" } },
-    { kind: "one", handle: NORTHWIND }],
-  ["5 state of a Space", { name: "worktable_state", arguments: { spaceId: "research" } }, { kind: "one", handle: NORTHWIND }],
+  // 5. A plain Space. A read follows it: the Default if it has it, else the one that does.
+  ["5 read, Default has it", { name: "worktable_docs_read", arguments: { spaceId: "general", docPath: "a" } }, { kind: "one", handle: ANA },
+    all, { readOnly: true }],
+  ["5 read, one has it", { name: "worktable_docs_read", arguments: { spaceId: "sales", docPath: "a" } }, { kind: "one", handle: ACME },
+    all, { readOnly: true }],
+  ["5 read, two have it", { name: "worktable_docs_read", arguments: { spaceId: "projects", docPath: "a" } }, { code: "ambiguous_worktable" },
+    all, { readOnly: true }],
+  ["5 read, every Space named", { name: "worktable_files_read", arguments: { spaceId: "projects", path: "plan", toSpaceId: "research" } },
+    { kind: "one", handle: NORTHWIND }, all, { readOnly: true }],
+  ["5 state of a Space", { name: "worktable_state", arguments: { spaceId: "research" } }, { kind: "one", handle: NORTHWIND },
+    all, { readOnly: true }],
+  // A write always means the Default, and goes nowhere else.
+  ["5 write, Default has it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } },
+    { kind: "one", handle: ANA, unnamed: true }],
+  ["5 write, only Acme has it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { code: "space_elsewhere" }],
+  ["5 write, two others have it", { name: "worktable_docs_write", arguments: { spaceId: "projects", docPath: "a" } }, { code: "space_elsewhere" }],
+  ["5 write, Default lacks the destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: "research" } },
+    { code: "space_elsewhere" }],
+  ["5 write, nobody lists it", { name: "worktable_docs_write", arguments: { spaceId: "archive", docPath: "a" } },
+    { kind: "one", handle: ANA, unnamed: true }],
+  ["5 write, no Default", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } }, { code: "space_elsewhere" },
+    directory(acme, northwind)],
+  ["5 write, only Worktable", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
+    { kind: "one", handle: ACME, unnamed: true }, directory(acme)],
+  ["5 write, Default down and had it", { name: "worktable_docs_write", arguments: { spaceId: "general", docPath: "a" } },
+    { code: "default_unreachable" }, defaultDown],
+  ["5 write, Default down and didn't have it", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
+    { code: "space_elsewhere" }, defaultDown],
+  ["5 write, Default down, Spaces unknown", { name: "worktable_docs_write", arguments: { spaceId: "sales", docPath: "a" } },
+    { code: "default_unreachable" }, directory({ ...ana, available: false, spaces: [] }, acme, northwind)],
   // 6. Nothing names a Worktable.
   ["6 search asks all, Default first", { name: "worktable_search", arguments: { query: "plan" } },
     { kind: "fanout", merge: "search", handles: [ANA, ACME, NORTHWIND] }],
@@ -136,6 +159,32 @@ describe("routing a call", () => {
           { handle: NORTHWIND, name: "Northwind", isDefault: false },
         ],
       },
+    })
+  })
+
+  it("tells a write where a Space the Default doesn't have is", () => {
+    const write = (spaceId: string, dir = all) =>
+      routeCall({ name: "worktable_docs_write", arguments: { spaceId, docPath: "a" } }, dir)
+    expect(write("sales")).toEqual({
+      kind: "error",
+      error: {
+        code: "space_elsewhere",
+        message:
+          'The Space "sales" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme, a Team Worktable. Name Acme to write there.',
+        worktables: [{ handle: ACME, name: "Acme", isDefault: false }],
+      },
+    })
+    expect(write("projects")).toMatchObject({
+      error: {
+        message:
+          'The Space "projects" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme (a Team Worktable) and Northwind (a Team Worktable). Name the one you mean to write there.',
+      },
+    })
+    // The same answer while the Default is down, from its last known Spaces.
+    expect(write("sales", defaultDown)).toEqual(write("sales"))
+    // A Space the Default had waits for it, and names only where else it is.
+    expect(write("general", defaultDown)).toMatchObject({
+      error: { code: "default_unreachable", worktables: [{ handle: ACME, name: "Acme", isDefault: false }] },
     })
   })
 

@@ -75,7 +75,8 @@ agent gets one tool set instead: the `worktable` entry runs a small router from
 this plugin that reaches every connected Worktable with agent previews on, each
 with its own token, so the agent is still a separate member in each. A call
 goes to the Worktable named by its `worktable` argument, ids or Space, and
-otherwise to the first Worktable connected, your Default.
+otherwise to the first Worktable connected, your Default. A Space named without
+its Worktable is read wherever it is, but written to only in the Default.
 When the Default can't be reached, nothing is created somewhere else; the agent
 is told and can name another. Each wake starts with the Worktable it came from,
 such as "In Acme:". Turn previews off and the Gateway gives each Worktable its

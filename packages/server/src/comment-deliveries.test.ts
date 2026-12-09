@@ -357,7 +357,11 @@ describe("comments delivered to an agent's runtime", () => {
       expect(answeredFirst.thread.map((m) => [m.author.name, m.body])).toEqual([
         ["Robin", "Done: shortened."],
       ])
-      expect(answeredSecond.thread.map((m) => m.body)).toEqual(["Title fixed."])
+      // Its own reply carries its name, as its thread messages do, not its
+      // credential's label.
+      expect(answeredSecond.thread.map((m) => [m.author.name, m.body])).toEqual([
+        ["Robin", "Title fixed."],
+      ])
       expect(answeredFirst.requests!.map((r) => r.status)).toEqual(["replied"])
       const after = await commentDeliveryStates()
       expect(after.get(first.requests![0]!.id)?.state).toBe("replied")
@@ -442,7 +446,8 @@ describe("comments delivered to an agent's runtime", () => {
     const atlas: TokenIdentity = {
       ...robin,
       agent: "claude-code@atlas",
-      principal: { ...robin.principal, id: "token:atlas", displayName: "Atlas" },
+      // A paired credential's principal is named by its label.
+      principal: { ...robin.principal, id: "token:atlas", displayName: "claude-code@atlas" },
     }
     const atlasId = (await resolveParticipant(atlas, { name: "Atlas" })).participant.id
     const writer = await runtime(atlas, "released")
@@ -463,8 +468,8 @@ describe("comments delivered to an agent's runtime", () => {
       const page = (await claim(runner.call))!
       expect(page.comments.map((c) => c.from)).toEqual([
         // Each agent author says who connected it: nobody on one-person Worktable.
-        expect.objectContaining({ id: atlasId, kind: "agent", connectedBy: null }),
-        expect.objectContaining({ id: atlasId, kind: "agent", connectedBy: null }),
+        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
+        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
       ])
       await runner.call("worktable_thread_delivery", {
         action: "accept",

@@ -49,6 +49,7 @@ infrastructure and personal context out of release notes.
 ### Fixed
 
 - **Comments follow their text:** When the text a comment is about is edited, whether in the app, by an agent or in the file itself, the comment moves with it, and **Original** shows the words it was written on. When that text is deleted, the comment waits under **Text Changed** instead of jumping to the same words elsewhere in the Doc. Comments on rich Docs keep the text around the selection, as on Markdown Docs, so a word repeated in one paragraph keeps its comment on the right one.
+- **Comments:** A comment or reply an agent writes now shows the agent's name, the same one its thread messages show. Before, comments from OpenClaw, Hermes and other paired agents showed a label like `openclaw@oci_…`. Comments written before keep the label they were saved with.
 - **Sharing:** A share link to a text Doc opens again from a Worktable on your own computer or server. Since 0.1.55 it said the page wasn't available, before or after the password. Worktable Cloud wasn't affected.
 - **Grok Bot:** Grok Bot can take comments sent to it, and requests in threads where someone has replied or reacted. Before, its routine got an error when it asked for that work, the work waited half an hour, and it then showed as unconfirmed.
 - **Sidebar:** In dark mode, the open page in a list opened from **See All** is highlighted in the same light blue as in the sidebar.

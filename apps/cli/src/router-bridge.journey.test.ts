@@ -321,19 +321,37 @@ it("routes Codex's calls across its Worktables", async () => {
   expect((await claudeModern.request("tasks/get", { taskId: "wait-unknown" })).error?.code).toBe(-32602)
   await claudeModern.close()
 
-  // A Space made in Northwind is found there by its plain id. With the
-  // Default down, a create is refused (D4) and search still answers.
+  // A Space made in Northwind: a write that names only its plain id goes
+  // nowhere and is told where it is; named on purpose, it goes there; a read
+  // follows the plain id. With the Default down, a create is refused (D4)
+  // and search still answers.
   const notes = (await codex.callTool({ name: "worktable_spaces_write", arguments: { worktable: "Northwind", name: "Survey" } })) as Result
   const surveySpace = notes.structuredContent.spaceId
+  const lighthouse = { docPath: "lighthouse", content: "# Lighthouse\n\nThe lighthouse survey starts Monday.", lifetime: "durable" }
+  const unnamed = (await codex.callTool({ name: "worktable_docs_write", arguments: { spaceId: surveySpace, ...lighthouse } })) as Result
+  expect(unnamed.isError).toBe(true)
+  expect(text(unnamed)).toContain("isn't in Acme, your Default Worktable. It's in Northwind")
   const written = (await codex.callTool({
     name: "worktable_docs_write",
-    arguments: { spaceId: surveySpace, docPath: "lighthouse", content: "# Lighthouse\n\nThe lighthouse survey starts Monday.", lifetime: "durable" },
+    arguments: { worktable: "Northwind", spaceId: surveySpace, ...lighthouse },
   })) as Result
   expect(written.isError).toBeFalsy()
+  const readBack = (await codex.callTool({ name: "worktable_docs_read", arguments: { spaceId: surveySpace, docPath: "lighthouse" } })) as Result
+  expect(readBack.isError).toBeFalsy()
+  expect(JSON.stringify(readBack.structuredContent)).toContain("lighthouse survey")
   await stop("Acme")
   const refused = (await codex.callTool({ name: "worktable_spaces_write", arguments: { name: "Budget" } })) as Result
   expect(refused.isError).toBe(true)
   expect(text(refused)).toContain("Acme, your Default Worktable, can't be reached right now.")
+  // A bridge started while the Default is down knows its Spaces from the
+  // last run: a write to one of them waits (D4), and one elsewhere is named.
+  const restarted = await bridge(env, "codex-mcp-client")
+  const launchSpace = created.structuredContent.spaceId
+  const waits = (await restarted.callTool({ name: "worktable_docs_write", arguments: { spaceId: launchSpace, ...lighthouse } })) as Result
+  expect(waits.isError).toBe(true)
+  expect(text(waits)).toContain("Acme, your Default Worktable, can't be reached right now.")
+  const pointed = (await restarted.callTool({ name: "worktable_docs_write", arguments: { spaceId: surveySpace, ...lighthouse } })) as Result
+  expect(text(pointed)).toContain("It's in Northwind")
   const searched = (await codex.callTool({ name: "worktable_search", arguments: { query: "lighthouse survey" } })) as Result
   expect(searched.isError).toBeFalsy()
   expect(JSON.stringify(searched.structuredContent)).toContain("Lighthouse")

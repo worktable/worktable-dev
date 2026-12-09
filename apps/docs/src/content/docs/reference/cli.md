@@ -71,8 +71,9 @@ in Acme's **Settings → Agents** until you remove them there.
 Agents use the Default when a request doesn't say which Worktable it's for.
 Setup makes this computer's Worktable the Default, or the one your agents'
 `worktable` entry already reached. Agents reach the others when you name one,
-or through a thread or Space that belongs to it. Search and waiting for work
-cover every Worktable.
+or through a thread that belongs to it. They read a Space wherever it is, but
+write to a Space outside the Default only when you name its Worktable. Search
+and waiting for work cover every Worktable.
 
 When the Default can't be reached, agents keep reading from your other
 Worktables. They create new content in another Worktable only when you name it.

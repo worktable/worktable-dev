@@ -177,6 +177,58 @@ function writeCachedList(program: RoutedProgram, list: CachedList): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Each Worktable's last known Spaces, so a write that names a plain Space can
+// be told where it is while its Default can't be reached
+// ---------------------------------------------------------------------------
+
+/** What each program last learned about each Worktable, by handle. */
+interface ProfileCache {
+  version: 1
+  programs: Partial<Record<RoutedProgram, Record<string, Profile>>>
+}
+
+export function profileCachePath(): string {
+  return join(getAppDir(), "router-spaces.json")
+}
+
+function readProfileCache(): ProfileCache {
+  try {
+    const parsed = JSON.parse(readFileSync(profileCachePath(), "utf8")) as Partial<ProfileCache>
+    if (parsed.version === 1 && parsed.programs && typeof parsed.programs === "object") return parsed as ProfileCache
+  } catch {
+    // None yet, or unreadable: it is only a cache.
+  }
+  return { version: 1, programs: {} }
+}
+
+function knownProfiles(program: RoutedProgram): Map<string, Profile> {
+  const known = readProfileCache().programs[program]
+  if (!known || typeof known !== "object") return new Map()
+  return new Map(
+    Object.entries(known).filter(
+      ([, profile]) => profile && Array.isArray(profile.spaces) && typeof profile.kind === "string"
+    )
+  )
+}
+
+function writeKnownProfile(program: RoutedProgram, handle: string, profile: Profile): void {
+  const path = profileCachePath()
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    withFileLock(path, () => {
+      const cache = readProfileCache()
+      cache.programs[program] = { ...cache.programs[program], [handle]: profile }
+      const tmp = `${path}.tmp.${process.pid}`
+      writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, path)
+    })
+  } catch (error) {
+    log(`Couldn't keep the Spaces: ${(error as Error).message}`)
+  }
+}
+
 /** The preview surface this CLI was built with, as a Worktable lists it. */
 function shippedTools(): Tool[] {
   // The listing carries securitySchemes beside _meta for directories; tools/list serves only _meta.
@@ -307,6 +359,17 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   const connections = new Map<string, Promise<Upstream>>()
   const profiles = new Map<string, { at: number; ok: boolean; profile?: Profile }>()
+  // What the last run learned: used until each Worktable answers again, and
+  // while one can't be reached, never as proof that it is up.
+  const stored = options.previewsOn ? knownProfiles(program) : new Map<string, Profile>()
+  for (const [handle, profile] of stored) profiles.set(handle, { at: 0, ok: false, profile })
+  /** Remember a Worktable's profile, on disk too when it changed. */
+  function learned(handle: string, profile: Profile): void {
+    profiles.set(handle, { at: Date.now(), ok: true, profile })
+    if (JSON.stringify(stored.get(handle)) === JSON.stringify(profile)) return
+    stored.set(handle, profile)
+    writeKnownProfile(program, handle, profile)
+  }
   const refreshing = new Map<string, Promise<void>>()
   let toolSource: string | undefined
 
@@ -446,7 +509,8 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       try {
         const result = await call(handle, "worktable_state", {}, AbortSignal.timeout(CONNECT_TIMEOUT_MS))
         const profile = profileFrom(result)
-        profiles.set(handle, profile ? { at: Date.now(), ok: true, profile } : { ...previous, at: Date.now(), ok: false })
+        if (profile) learned(handle, profile)
+        else profiles.set(handle, { ...previous, at: Date.now(), ok: false })
       } catch (error) {
         log(`${worktable.name} can't be reached: ${(error as Error).message}`)
         profiles.set(handle, { ...previous, at: Date.now(), ok: false })
@@ -502,7 +566,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       // The agent's own look at a Worktable keeps its Spaces current.
       if (name === "worktable_state" && args["spaceId"] === undefined) {
         const profile = profileFrom(result)
-        if (profile) profiles.set(handle, { at: Date.now(), ok: true, profile })
+        if (profile) learned(handle, profile)
       } else if (name === "worktable_spaces_write" && !result.isError) {
         // A Space just made is named by its plain id next; know where it is
         // first, from a read that starts after it was made.
@@ -557,6 +621,9 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   async function answer(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
     if (refusal) return textResult(refusal)
+    // Which tools only read decides where a plain Space id may go, so the
+    // router knows them even when the program calls before it lists.
+    router.listTools(trustedReadOnly(tools))
     try {
       return await router.callTool(name, args, signal)
     } catch (error) {

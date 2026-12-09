@@ -1,5 +1,5 @@
 import type { ThreadLocation } from "@worktable/types"
-import { messageAsks, threadAnswers, threadLocationKey } from "@worktable/types"
+import { messageAsks, threadLocationKey } from "@worktable/types"
 import { onWorkspaceChange, threadEventLocation } from "./workspace-events.ts"
 import { readThread } from "./thread-store.ts"
 import { timing } from "./request-timing.ts"
@@ -40,10 +40,9 @@ onWorkspaceChange(async (event) => {
       const thread = await readThread(location, event.threadId)
       // An agent's mentions only tell; an assignment, or a person's mention,
       // asks, and wakes the inbox it waits in.
-      const answers = threadAnswers(thread)
       const requestedIdentityIds = new Set(
         thread.messages.flatMap((message) =>
-          messageAsks(thread, message, answers).map((ask) => ask.identityId)
+          messageAsks(thread, message).map((ask) => ask.identityId)
         )
       )
       const memberIds = new Set(

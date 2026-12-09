@@ -45,6 +45,7 @@ import {
   assignResponseRequest,
   claimNextDelivery,
   claimNextThreadDelivery,
+  dismissThreadRequests,
   failDelivery,
   listThreadParticipants,
   listThreadSummaries,
@@ -53,6 +54,7 @@ import {
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
+  threadAskOpen,
   waitForThreadReply,
 } from "./thread-service.ts"
 import { assignThreadMessage, threadPath } from "./thread-store.ts"
@@ -371,14 +373,35 @@ describe("thread service", () => {
       asked.messageId,
       asked.messageId,
     ])
+    // An agent's @mention only tells, and a message that answers nothing
+    // leaves the agent's own ask waiting.
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "@Finn, you know the rooms best.",
+      idempotencyKey: "room-atlas-mentions",
+      notifyIdentityIds: [finnTurn.identityId],
+      responseIdentityId: null,
+    })
+    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    const atlasAsk = { ...where, messageId: asked.messageId, identityId: atlasTurn.identityId }
+    expect(await threadAskOpen(atlasAsk)).toBe(true)
     // Finn answers with responseTo: Finn's ask closes, Atlas's still waits.
-    await postThreadMessage(finn, {
+    const answer = {
       ...where,
       body: "Cedar.",
       idempotencyKey: "room-finn-answers",
       responseTo: asked.messageId,
       deliveryLeaseId: finnTurn.leaseId,
+    }
+    const answered = await postThreadMessage(finn, answer)
+    expect((await postThreadMessage(finn, answer)).messageId).toBe(answered.messageId)
+    const waited = await waitForThreadReply(owner, {
+      ...where,
+      after: 0,
+      messageId: asked.messageId,
+      waitSeconds: 0,
     })
+    expect(waited.messages.map((message) => message.id)).toEqual([answered.messageId])
     const activities = (await readThreadMessages(owner, kickoff.threadId)).activities
     const askedOf = (identityId: string) =>
       activities.find(
@@ -388,15 +411,9 @@ describe("thread service", () => {
     expect(askedOf(finnTurn.identityId)).toBe("replied")
     expect(askedOf(atlasTurn.identityId)).toBe("queued")
 
-    // An agent's @mention only tells.
-    await postThreadMessage(atlas, {
-      ...where,
-      body: "@Finn, thanks.",
-      idempotencyKey: "room-atlas-mentions",
-      notifyIdentityIds: [finnTurn.identityId],
-      responseIdentityId: null,
-    })
-    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    // Done lets go of it.
+    await dismissThreadRequests(atlas, where)
+    expect(await threadAskOpen(atlasAsk)).toBe(false)
   })
 
   it("keeps Worktable deliveries from legacy adapters until they opt into V2 locations", async () => {

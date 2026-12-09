@@ -559,85 +559,60 @@ export type ThreadResponseRequest = z.infer<typeof ThreadResponseRequestSchema>
 /** What one message asks of one conversation identity. */
 export type ThreadAsk = ThreadResponseRequest
 
-/** For each message, the first later message from each identity that replies to it. */
-export function threadAnswers(thread: {
-  messages: readonly ThreadMessageV3[]
-}): Map<string, Map<string, ThreadMessageV3>> {
-  const answers = new Map<string, Map<string, ThreadMessageV3>>()
-  for (const message of thread.messages) {
-    const target = message.answers?.messageId ?? message.inReplyTo
-    if (!target) continue
-    const byIdentity = answers.get(target) ?? new Map<string, ThreadMessageV3>()
-    if (!byIdentity.has(message.authorIdentityId))
-      byIdentity.set(message.authorIdentityId, message)
-    answers.set(target, byIdentity)
-  }
-  return answers
-}
+/** An ask a person's @mention made, and how it ended. */
+export type ThreadMentionAsk = ThreadAsk & { messageId: string }
 
 /**
- * What a message asks, and of whom: its assigned request, and, for a message
- * whose mentions ask (a person's, since mentions asked), each identity it
- * mentions. A mention is answered by that identity's first later message
- * that replies to it.
- */
-/**
- * The messages a person wrote whose mentions ask the identities they name,
- * by id, kept at the thread's top level, which every V3 reader keeps as it
- * is. Messages from before mentions asked, and every agent's, are not there:
- * their mentions only tell. Kept out of the schema, so no listed result
- * changes shape.
+ * The asks people's @mentions made, kept at the thread's top level, which
+ * every V3 reader keeps as it is. Mentions from before they asked, and every
+ * agent's, are not there: those only tell. Kept out of the schema, so no
+ * listed result changes shape.
  */
 export const MENTION_ASKS_KEY = "mentionAsks"
 
-/** A thread's messages whose mentions ask; none when it has no such list. */
-export function threadMentionAsks(thread: object): readonly string[] {
-  const value = (thread as Record<string, unknown>)[MENTION_ASKS_KEY]
-  return Array.isArray(value) && value.every((id) => typeof id === "string")
-    ? value
-    : []
+const ThreadMentionAskSchema = z
+  .object({
+    messageId: z.string(),
+    identityId: z.string(),
+    status: z.enum(["open", "responded", "withdrawn"]),
+    respondedBy: z.string().optional(),
+    resolvedAt: z.string().optional(),
+  })
+  .strict()
+
+/** A thread's mention-asks; none when it has no readable list. */
+export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
+  const parsed = z
+    .array(ThreadMentionAskSchema)
+    .safeParse((thread as Record<string, unknown>)[MENTION_ASKS_KEY])
+  return parsed.success ? parsed.data : []
 }
 
+/** What a message asks, and of whom: its assigned request, then its mentions'. */
 export function messageAsks(
-  thread: {
-    messages: readonly ThreadMessageV3[]
-    members: readonly { id: string; kind: string }[]
-    identities: readonly { id: string; memberId: string }[]
-  },
-  message: ThreadMessageV3,
-  answers: Map<string, Map<string, ThreadMessageV3>> = threadAnswers(thread)
+  thread: object,
+  message: ThreadMessageV3
 ): ThreadAsk[] {
-  const asks: ThreadAsk[] = message.responseRequest ? [message.responseRequest] : []
-  if (!threadMentionAsks(thread).includes(message.id)) return asks
-  for (const identityId of message.notifyIdentityIds) {
-    if (identityId === message.responseRequest?.identityId) continue
+  const mentions = threadMentionAsks(thread).flatMap(
+    ({ messageId, ...ask }) => (messageId === message.id ? [ask] : [])
+  )
+  return message.responseRequest ? [message.responseRequest, ...mentions] : mentions
+}
+
+/**
+ * The asks a person's message makes of the identities it notifies: each one
+ * not already asked by its assignment and not the author's own.
+ */
+export function newMentionAsks(
+  thread: { identities: readonly { id: string; memberId: string }[] },
+  message: ThreadMessageV3
+): ThreadMentionAsk[] {
+  return message.notifyIdentityIds.flatMap((identityId) => {
+    if (identityId === message.responseRequest?.identityId) return []
     const identity = thread.identities.find((candidate) => candidate.id === identityId)
-    if (!identity || identity.memberId === message.authorMemberId) continue
-    // A person's reply answers all the thread asked them before it.
-    const person =
-      thread.members.find((member) => member.id === identity.memberId)?.kind ===
-      "human"
-    const reply =
-      answers.get(message.id)?.get(identityId) ??
-      (person
-        ? thread.messages.find(
-            (later) =>
-              later.sequence > message.sequence &&
-              later.authorIdentityId === identityId
-          )
-        : undefined)
-    asks.push(
-      reply
-        ? {
-            identityId,
-            status: "responded",
-            respondedBy: reply.id,
-            resolvedAt: reply.createdAt,
-          }
-        : { identityId, status: "open" }
-    )
-  }
-  return asks
+    if (!identity || identity.memberId === message.authorMemberId) return []
+    return [{ messageId: message.id, identityId, status: "open" as const }]
+  })
 }
 
 /**

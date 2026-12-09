@@ -172,16 +172,21 @@ function latestActivity(
   )
 }
 
+/** The replies that answered what a message asked: its assignment or mentions. */
 function responseMessages(
-  messages: ThreadReadResult["thread"]["messages"],
+  thread: Thread,
   messageId: string | undefined
 ): ThreadReadResult["messages"] {
-  if (!messageId) return []
-  const respondedBy = messages.find((message) => message.id === messageId)
-    ?.responseRequest?.respondedBy
-  if (!respondedBy) return []
-  const response = messages.find((message) => message.id === respondedBy)
-  return response ? [response] : []
+  const source = messageId
+    ? thread.messages.find((message) => message.id === messageId)
+    : undefined
+  if (!source) return []
+  const respondedBy = new Set(
+    messageAsks(thread, source).flatMap((ask) =>
+      ask.respondedBy ? [ask.respondedBy] : []
+    )
+  )
+  return thread.messages.filter((message) => respondedBy.has(message.id))
 }
 
 function expectedActivityTerminal(
@@ -477,16 +482,17 @@ function latestThreadSummaryActivity(
   lapsed?: ReadonlySet<string>
 ): ThreadActivity | undefined {
   if (activities.length === 0) return undefined
+  // A message can ask several identities: its assignment and its mentions.
   const requests = new Map(
     threadRequests.map((request) => [
-      request.messageId,
+      `${request.messageId}\0${request.responseRequest.identityId}`,
       request.responseRequest,
     ])
   )
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index]!
-    const request = requests.get(activity.messageId)
-    if (!request || request.identityId !== activity.identityId) continue
+    const request = requests.get(`${activity.messageId}\0${activity.identityId}`)
+    if (!request) continue
     if (request.status === "open" && lapsed?.has(activity.participantId)) {
       continue
     }
@@ -1558,7 +1564,26 @@ export async function readThreadMessage(
   if (!message) {
     throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
   }
-  return { thread, message }
+  return { message }
+}
+
+/** Whether a thread message still waits on this identity's answer. */
+export async function threadAskOpen(input: {
+  location?: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<boolean> {
+  const thread = await findThread(input.threadId, input.location)
+  const message = thread.messages.find(
+    (candidate) => candidate.id === input.messageId
+  )
+  if (!message) {
+    throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+  }
+  return messageAsks(thread, message).some(
+    (ask) => ask.status === "open" && ask.identityId === input.identityId
+  )
 }
 
 async function threadForManagement(
@@ -1757,7 +1782,7 @@ export async function waitForThreadReply(
       ? freshThread.messages.find((message) => message.id === input.messageId)
       : undefined
     const expectedResponseMessages = responseMessages(
-      freshThread.messages,
+      freshThread,
       input.messageId
     )
     const current = awaitedResult(
@@ -1844,7 +1869,7 @@ export async function waitForThreadReply(
         actorId,
         input.after,
         input.messageId,
-        responseMessages(finalThread.messages, input.messageId)
+        responseMessages(finalThread, input.messageId)
       )
       const finalExpectedReplyIdentityId = input.messageId
         ? finalThread.messages.find((message) => message.id === input.messageId)

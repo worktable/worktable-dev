@@ -6,10 +6,11 @@ import { join, resolve } from "node:path";
 // App-private storage resolution
 // ============================================================
 //
-// Machine-local data that must NOT live in the workspace folder: token
-// hashes, credentials, caches, OS-level state. The workspace stays
-// portable and safe to sync, share, or commit; this directory does not
-// travel with it. (Counterpart to workspace.ts, which is the only
+// Data that must NOT live in the workspace folder: token hashes,
+// credentials, caches, OS-level state. The workspace stays portable and safe
+// to sync, share, or commit. Some of what is kept here still belongs to the
+// Worktable and travels with it on a move; app-folder-stores.ts says which.
+// (Counterpart to workspace.ts, which is the only
 // authority for workspace paths — this module is the only authority for
 // app-private paths.)
 

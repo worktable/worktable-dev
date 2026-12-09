@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-08T02:47:32.511Z",
-  "unmeasuredNights": 1,
+  "updatedAt": "2026-12-09T02:47:46.299Z",
+  "unmeasuredNights": 2,
   "detail": "measure_failed",
   "lastFinished": {
     "head": "003d3d3534550a26db910f6dedbe076001a671e2",

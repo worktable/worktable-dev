@@ -3,8 +3,8 @@
   "limits": [
     {
       "id": "click:desktop:warm:search",
-      "ms": 150,
-      "why": "Results should show right after typing stops."
+      "ms": 250,
+      "why": "Results should show right after typing stops. The palette waits 180 ms for typing to rest before it searches (SEARCH_DELAY_MS in search-palette.tsx), so that wait is part of this journey; the rest, about 60 ms in 0.1.55 and 0.1.56, should stay under 70 ms. Change this with the delay."
     },
     {
       "id": "click:desktop:warm:open_markdown_doc",

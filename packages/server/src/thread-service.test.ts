@@ -421,6 +421,12 @@ describe("thread service", () => {
     })
     expect(await threadAskOpen(atlasAsk)).toBe(false)
 
+    // Named and mentioned at once, a retry is the same message.
+    const review = { ...where, to: "Atlas", body: "@Atlas, please review.", idempotencyKey: "room-review" }
+    expect((await postThreadMessage(owner, review)).messageId).toBe(
+      (await postThreadMessage(owner, review)).messageId
+    )
+
     // Done lets go of a mention.
     const booking = await postThreadMessage(owner, { ...where, body: "@Atlas, book it too.", idempotencyKey: "room-book" })
     const bookingAsk = { ...where, messageId: booking.messageId, identityId: atlasTurn.identityId }

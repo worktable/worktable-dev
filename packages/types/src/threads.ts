@@ -626,14 +626,19 @@ export function newMentionAsks(
   message: ThreadMessageV3,
   mayReply: readonly string[]
 ): ThreadMentionAsk[] {
-  return message.notifyIdentityIds.flatMap((identityId) => {
-    if (!mayReply.includes(identityId)) return []
-    if (identityId === message.responseRequest?.identityId) return []
-    const identity = thread.identities.find((candidate) => candidate.id === identityId)
-    if (!identity || identity.memberId === message.authorMemberId) return []
-    return [{ messageId: message.id, identityId, status: "open" as const }]
-  })
+  return message.notifyIdentityIds
+    .flatMap((identityId) => {
+      if (!mayReply.includes(identityId)) return []
+      if (identityId === message.responseRequest?.identityId) return []
+      const identity = thread.identities.find((candidate) => candidate.id === identityId)
+      if (!identity || identity.memberId === message.authorMemberId) return []
+      return [{ messageId: message.id, identityId, status: "open" as const }]
+    })
+    .slice(0, MAX_MENTION_ASKS)
 }
+
+/** The most members one message's mentions ask; mentions past it only tell. */
+export const MAX_MENTION_ASKS = 10
 
 /** The most @ marks a body is read for mentions; more are left as text. */
 export const MAX_BODY_MENTION_MARKS = 100

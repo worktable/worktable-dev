@@ -604,23 +604,18 @@ export async function postThreadMessageWithStored(
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
     // A person's @Name asks the member it names, as an assignment does:
-    // read from the body, against the thread's identities.
-    if (actor.kind === "human") {
-      const mentioned = bodyMentions(
-        input.body,
-        existing.identities.filter(
-          (candidate) =>
-            candidate.status === "active" && candidate.memberId !== actor.id
-        )
-      ).filter((identityId) => identityId !== input.responseIdentityId)
-      if (mentioned.length)
-        input = {
-          ...input,
-          notifyIdentityIds: [
-            ...new Set([...(input.notifyIdentityIds ?? []), ...mentioned]),
-          ],
-        }
-    }
+    // read from the body, against the thread's identities, and added to
+    // whom the message's own fields address.
+    const mentioned =
+      actor.kind === "human"
+        ? bodyMentions(
+            input.body,
+            existing.identities.filter(
+              (candidate) =>
+                candidate.status === "active" && candidate.memberId !== actor.id
+            )
+          )
+        : []
     // A retry keeps what its saved reply was: an answer to the turn's message
     // only if it was recorded as one, whatever was assigned since.
     const saved = existing.messages.find(
@@ -646,6 +641,7 @@ export async function postThreadMessageWithStored(
       authorIdentityId: input.authorIdentityId,
       to: input.to,
       notifyIdentityIds: input.notifyIdentityIds,
+      ...(mentioned.length ? { mentionedIdentityIds: mentioned } : {}),
       responseIdentityId: input.responseIdentityId,
       body: input.body,
       idempotencyKey: input.idempotencyKey,
@@ -755,6 +751,7 @@ export async function postThreadMessageWithStored(
           authorIdentityId: input.authorIdentityId,
           recipient,
           notifyIdentityIds: input.notifyIdentityIds,
+          ...(mentioned.length ? { mentionedIdentityIds: mentioned } : {}),
           responseIdentityId: input.responseIdentityId,
           body: input.body,
           idempotencyKey: input.idempotencyKey,
@@ -767,7 +764,7 @@ export async function postThreadMessageWithStored(
             ? {
                 mentionAskIdentityIds: await identitiesThatMayReply(
                   replyLocation,
-                  input.notifyIdentityIds ?? [],
+                  [...(input.notifyIdentityIds ?? []), ...mentioned],
                   existing
                 ),
               }

@@ -107,6 +107,11 @@ export interface AppendThreadMessageInput {
    */
   answering?: string
   /**
+   * The identities a person's body mentions as @Name, notified on top of
+   * whom the fields above address.
+   */
+  mentionedIdentityIds?: readonly string[]
+  /**
    * The notified identities its mentions ask, as a person's do: those who may
    * reply here. An agent's mentions only tell.
    */
@@ -810,7 +815,10 @@ function resolvedIntent(
       "The recipient has no active conversation identity in this thread"
     )
   }
-  const requestedNotifyIdentityIds = input.notifyIdentityIds ?? []
+  const requestedNotifyIdentityIds = [
+    ...(input.notifyIdentityIds ?? []),
+    ...(input.mentionedIdentityIds ?? []),
+  ]
   const responseIdentityId =
     input.responseIdentityId === null
       ? undefined

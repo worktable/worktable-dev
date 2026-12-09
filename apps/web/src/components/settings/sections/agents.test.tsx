@@ -385,6 +385,34 @@ test("agents are listed by when they were last seen, and with none, Add Agent op
   }
 })
 
+test("on Cloud, Your Agents opens the account's Agents page only when Cloud offers it", () => {
+  for (const agentsUrl of [undefined, "https://cloud.example/gateway/agents"]) {
+    const client = new QueryClient()
+    client.setQueryData(["system", "deployment"], { mode: "cloud", capabilities: {} })
+    client.setQueryData(["system", "connection"], { mcpAuthMode: "oauth" })
+    client.setQueryData(["agent-connections", true], {
+      connections: [{ ...agent, id: "a", displayName: "Codex", access: "edit" }],
+    })
+    client.setQueryData(["app-choices"], {
+      apps: [],
+      appsUrl: "https://cloud.example/gateway/worktables/apps",
+      ...(agentsUrl ? { agentsUrl } : {}),
+    })
+    try {
+      const html = render(client)
+      // Cloud has no Advanced; Your Agents sits under Add Agent instead.
+      expect(html).not.toContain(">Advanced<")
+      if (agentsUrl) {
+        const link = html.slice(html.indexOf(`href="${agentsUrl}"`))
+        expect(link).toContain('target="_blank"')
+        expect(link.slice(0, link.indexOf("</a>"))).toContain("Your Agents")
+      } else expect(html).not.toContain("Your Agents")
+    } finally {
+      client.clear()
+    }
+  }
+})
+
 test("existing access tokens start collapsed, retain their identity, and omit revoked credentials", () => {
   const client = new QueryClient()
   const token = {

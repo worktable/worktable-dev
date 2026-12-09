@@ -36,6 +36,7 @@ import {
   ThreadTitleSchema,
   type ThreadRenameResult,
   bodyMentions,
+  MENTION_ASKS_KEY,
   mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
@@ -471,10 +472,14 @@ async function readResult(
       identity.status === "active"
   )
   const latestSequence = thread.messages.at(-1)?.sequence ?? 0
+  // Whom people's mentions asked is the server's to keep: a page shows each
+  // message's asks through its activity, never the thread's whole history.
+  const shown: Record<string, unknown> & typeof thread = { ...thread }
+  delete shown[MENTION_ASKS_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-    thread: { ...thread, messages },
+    thread: { ...shown, messages },
     messages,
     cursor:
       messages.at(-1)?.sequence ??

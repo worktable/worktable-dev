@@ -361,12 +361,17 @@ describe("thread service", () => {
     })
     expect(recovery.activity).toBeUndefined()
 
-    // A person's @Name asks each member it names.
-    const asked = await postThreadMessage(owner, {
+    // A person's @Name asks each member it names. Retried, it is the same
+    // message, and a read shows the thread without the server's own record
+    // of whom mentions asked.
+    const mentions = {
       ...where,
       body: "@Atlas and @Finn, which room is the demo in?",
       idempotencyKey: "room-mentions",
-    })
+    }
+    const asked = await postThreadMessage(owner, mentions)
+    expect((await postThreadMessage(owner, mentions)).messageId).toBe(asked.messageId)
+    expect((await readThreadMessages(owner, kickoff.threadId)).thread).not.toHaveProperty("mentionAsks")
     const atlasTurn = (await claimNextThreadDelivery(atlas, 0, 2))!
     const finnTurn = (await claimNextThreadDelivery(finn, 0, 2))!
     expect([atlasTurn.messageId, finnTurn.messageId]).toEqual([

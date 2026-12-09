@@ -762,6 +762,20 @@ function messageCreationIntent(message: ThreadMessage): {
   )
 }
 
+/**
+ * Whom a person's post naming members only in its body was addressed to: the
+ * member it asked, when it was inferred to ask one, never one it mentioned.
+ */
+function mentionRetryRecipient(
+  thread: Thread,
+  message: ThreadMessage
+): ParticipantRef | undefined {
+  const asked = messageCreationIntent(message).responseIdentityId
+  const memberId = thread.identities.find((identity) => identity.id === asked)
+    ?.memberId
+  return thread.members.find((member) => member.id === memberId)
+}
+
 function messageRecipientForRetry(
   thread: Thread,
   message: ThreadMessage,
@@ -1027,7 +1041,9 @@ export function findThreadAppendRetry(
           (member) => member.id === input.to ||
             member.name.toLocaleLowerCase() === recipientNeedle
         )
-      : messageRecipientForRetry(thread, existing, input.author.id)
+      : input.mentionedIdentityIds?.length
+        ? mentionRetryRecipient(thread, existing)
+        : messageRecipientForRetry(thread, existing, input.author.id)
   const intendedRecipient = hasExplicitTargets
     ? true
     : input.to

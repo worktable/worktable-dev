@@ -176,12 +176,54 @@ function deliveryInputLocation(input: {
   throw new Error("Thread delivery location is required")
 }
 
+/**
+ * When this server process started. Worktable's own downtime is not an
+ * agent's silence: every hold in progress then gets until a minute past
+ * start-up to be heard from, so a runtime can reconnect after a restart.
+ */
+let startedAt = Date.now()
+/** Delivery files whose holds this process has renewed since it started. */
+const renewedSinceStart = new Set<string>()
+
+/** A new start, for tests that stand in for a restart. */
+export function restartDeliveryHoldsForTests(at = Date.now()): void {
+  startedAt = at
+  renewedSinceStart.clear()
+}
+
+/**
+ * Once per process and file, before anything can settle a lapsed turn: a
+ * hold in progress runs to at least LEASE_MS past start-up. A heartbeat
+ * runtime gets a fresh lease; a Grok Bot's deadline is never moved later,
+ * but one that passed while Worktable was down gets that minute.
+ */
+async function renewHoldsAfterStart(): Promise<void> {
+  const path = deliveryPath()
+  if (renewedSinceStart.has(path)) return
+  const file = await loadFile()
+  const floor = startedAt + LEASE_MS
+  // Only holds already in progress when this process started.
+  const renewed = file.deliveries.filter(
+    (record) =>
+      held(record) &&
+      Date.parse(record.updatedAt) < startedAt &&
+      (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) < floor)
+  )
+  for (const record of renewed)
+    record.leaseExpiresAt = new Date(floor).toISOString()
+  if (renewed.length) await saveFile(file)
+  renewedSinceStart.add(path)
+}
+
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const locked = () =>
     withCrossProcessLock(
       `${deliveryPath()}.lock`,
       { label: "Thread delivery state" },
-      fn
+      async () => {
+        await renewHoldsAfterStart()
+        return fn()
+      }
     )
   const next = mutationQueue.then(locked, locked)
   mutationQueue = next.catch(() => undefined)

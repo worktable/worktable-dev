@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +16,7 @@ import {
   getThreadActivity,
   queueThreadDelivery,
   reconcileThreadDeliveries,
+  restartDeliveryHoldsForTests,
 } from "./thread-delivery-store.ts"
 import { notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
@@ -240,6 +248,69 @@ describe("thread delivery state versions", () => {
         delivery.identityId
       )
     ).toMatchObject({ state: "queued" })
+  })
+
+  it("doesn't count Worktable's own downtime as an agent's silence", async () => {
+    const start = Date.now()
+    const at = (offset: number) => new Date(start + offset).toISOString()
+    const hold = (id: string, leaseExpiresAt: string, managed = false) => ({
+      messageId: `msg_${id}`,
+      threadId: `thr_${id}`,
+      location: { kind: "worktable" },
+      authorId: "ptc_owner",
+      participantId: managed ? "ptc_grok" : "ptc_agent",
+      identityId: managed ? "idt_grok" : "idt_agent",
+      state: "working",
+      revision: 2,
+      attempts: 1,
+      leaseId: `lease_${id}`,
+      leaseExpiresAt,
+      ...(managed ? { managedBy: "grok-bot" } : {}),
+      createdAt: at(-15 * 60_000),
+      updatedAt: at(-10 * 60_000),
+    })
+    // Worktable was down for ten minutes while these were held.
+    await writeFile(
+      deliveryFile,
+      `${JSON.stringify({
+        type: "worktable.thread-deliveries",
+        version: 4,
+        canonicalRevisions: {},
+        deliveries: [
+          hold("runtime", at(-5 * 60_000)),
+          hold("grok_passed", at(-5 * 60_000), true),
+          hold("grok_ahead", at(20 * 60_000), true),
+        ],
+      })}\n`,
+      "utf8"
+    )
+    restartDeliveryHoldsForTests(start)
+    try {
+      // Nothing is settled in the first minute after start-up.
+      expect(await claimThreadDelivery("ptc_agent")).toBeNull()
+      const leases = (
+        JSON.parse(await readFile(deliveryFile, "utf8")) as {
+          deliveries: Array<{ messageId: string; state: string; leaseExpiresAt: string }>
+        }
+      ).deliveries.map((record) => [record.messageId, record.state, record.leaseExpiresAt])
+      expect(leases).toEqual([
+        ["msg_runtime", "working", at(60_000)],
+        ["msg_grok_passed", "working", at(60_000)],
+        // A Grok deadline still ahead is never moved later.
+        ["msg_grok_ahead", "working", at(20 * 60_000)],
+      ])
+      // Still silent a minute after start-up, the runtime's turn is settled
+      // as any other: handed back once.
+      setSystemTime(new Date(start + 61_000))
+      expect(await claimThreadDelivery("ptc_agent")).toMatchObject({
+        messageId: "msg_runtime",
+        interrupted: true,
+      })
+    } finally {
+      setSystemTime()
+      // No restart for the tests that follow.
+      restartDeliveryHoldsForTests(0)
+    }
   })
 
   it("waits out access changes without spending delivery attempts", async () => {

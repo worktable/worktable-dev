@@ -28,6 +28,7 @@ import {
   restoreMcpClientsFromBackup,
 } from "./mcp-client-sightings.ts"
 import {
+  forgetOwnerSession,
   ownerSessionForBackup,
   restoreOwnerSessionFromBackup,
 } from "./session-store.ts"
@@ -482,29 +483,59 @@ function credentialsMarker(): string {
  * On a rebuilt machine, before its workspace goes live. A backup without them
  * (an older release's) leaves none of an abandoned recovery's behind.
  */
+/** What the machine had before a recovery replaced it, to undo an abandoned one. */
+const Before = z.object({
+  ownerSession: z.unknown(),
+  settings: z.object({
+    editor: z.object({ spellcheck: z.unknown() }),
+    history: z.object({ retention: z.unknown() }),
+  }),
+})
+
 export async function restoreCredentials(
   root: string,
   state: CredentialsBackupState | null
 ): Promise<void> {
   const marker = credentialsMarker()
-  if (!state) {
-    if (existsSync(marker)) {
-      await restoreCredentialsFromBackup({ tokens: [], usage: {} })
-      await restoreAgentConnectionsFromBackup({
-        connections: [],
-        linkedApps: [],
-        signIns: [],
-      })
-      await rm(marker, { force: true })
+  const earlier = existsSync(marker)
+    ? Before.safeParse(JSON.parse(await readFile(marker, "utf8")))
+    : null
+  // An earlier recovery that never went live is undone first: its agent
+  // credentials and connections go, and the owner's sign-in and settings
+  // return to what the machine had before it.
+  if (earlier) {
+    await restoreCredentialsFromBackup({ tokens: [], usage: {} })
+    await restoreAgentConnectionsFromBackup({
+      connections: [],
+      linkedApps: [],
+      signIns: [],
+    })
+    if (earlier.success) {
+      await restoreOwnerSessionFromBackup(earlier.data.ownerSession)
+      if (!earlier.data.ownerSession) await forgetOwnerSession()
+      await updateServerSettings(earlier.data.settings)
     }
-    return
+    await rm(marker, { force: true })
   }
+  if (!state) return
   await inspectCredentialsBackup(root, state)
   const content = CredentialsContent.parse(
     JSON.parse(await readFile(join(root, ...CREDENTIALS_FILE), "utf8"))
   )
+  const settings = getServerSettings()
   await mkdir(dirname(marker), { recursive: true, mode: 0o700 })
-  await atomicWriteBytes(marker, new TextEncoder().encode("1"))
+  await atomicWriteBytes(
+    marker,
+    new TextEncoder().encode(
+      JSON.stringify({
+        ownerSession: await ownerSessionForBackup(),
+        settings: {
+          editor: { spellcheck: settings.editor.spellcheck },
+          history: { retention: settings.history.retention },
+        },
+      })
+    )
+  )
   await restoreCredentialsFromBackup(content.tokens)
   await restoreAgentConnectionsFromBackup(content.agentConnections)
   await restoreMcpClientsFromBackup(content.mcpClients)

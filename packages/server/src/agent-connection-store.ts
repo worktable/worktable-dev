@@ -1246,7 +1246,27 @@ export async function restoreAgentConnectionsFromBackup(
   const workspace = getWorkspaceRoot()
   const connections = backup.connections
     .filter((row) => isRow(row) && typeof row["id"] === "string")
-    .map((row) => ({ ...(row as object), workspace }) as StoredAgentConnection)
+    .map((row) => {
+      const connection = {
+        ...(row as object),
+        workspace,
+      } as StoredAgentConnection
+      // Ids made from the Worktable's path are made again from its path now,
+      // so the agent is found, and reconnects, as before.
+      if (connection.id.startsWith(LABELED_PREFIX) && connection.agentLabel)
+        connection.id = labeledConnectionId(workspace, connection.agentLabel)
+      else if (
+        connection.id.startsWith("acn_") &&
+        !connection.id.startsWith(LABELED_PREFIX)
+      )
+        connection.id = connectionId(
+          connection.target,
+          connection.machine,
+          workspace,
+          connection.credentialId
+        )
+      return connection
+    })
   const linkedApps = backup.linkedApps
     .filter((row) => isRow(row) && typeof row["principalId"] === "string")
     .map((row) => ({ ...(row as object), workspace }) as StoredLinkedApp)

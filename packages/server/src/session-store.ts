@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chmod, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -372,4 +372,9 @@ export async function restoreOwnerSessionFromBackup(
         : new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
+}
+
+/** Undo an abandoned recovery on a machine that had no owner sign-in before. */
+export async function forgetOwnerSession(): Promise<void> {
+  await rm(sessionFile(), { force: true });
 }

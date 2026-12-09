@@ -26,6 +26,7 @@ import {
   updateServerSettings,
 } from "./settings-store.ts"
 import { setOwnerPassword, verifyOwnerPassword } from "./session-store.ts"
+import { createAgentCredential, findAppAgent } from "./agent-connection-store.ts"
 
 let scratch: string
 
@@ -193,6 +194,9 @@ describe("the Worktable's own stores in a backup", () => {
     // Another Worktable's credential on the same machine stays behind.
     await createToken({ scopes: ["*"], workspace: join(scratch, "other") })
     await setOwnerPassword("correct horse battery")
+    // An app set up outside pairing, whose connection id is made from the
+    // Worktable's path.
+    await createAgentCredential({ label: "codex" })
     await updateServerSettings({
       editor: { spellcheck: true },
       network: { publicUrl: "https://old-machine.example" },
@@ -221,12 +225,17 @@ describe("the Worktable's own stores in a backup", () => {
     )
     // The agent's credential works here, filed under the new path.
     expect((await verifyToken(token))?.workspace).toBe(newRoot)
-    expect((await listTokens()).map((row) => row.workspace)).toEqual([newRoot])
+    expect(
+      new Set((await listTokens()).map((row) => row.workspace))
+    ).toEqual(new Set([newRoot]))
     expect(await verifyOwnerPassword("correct horse battery")).toBe(true)
     invalidateServerSettingsCache()
     expect(getServerSettings().editor.spellcheck).toBe(true)
     // The old machine's public address is the old machine's.
     expect(getServerSettings().network.publicUrl).toBeNull()
+    // The app is found at the new path, and reconnecting it works.
+    expect(await findAppAgent("codex")).not.toBeNull()
+    expect((await createAgentCredential({ label: "codex" })).token).toBeTruthy()
 
     // A recovery that put credentials back, then failed before going live,
     // leaves none when the retry takes a backup without them.
@@ -238,7 +247,12 @@ describe("the Worktable's own stores in a backup", () => {
     invalidateServerSettingsCache()
     await restoreCredentials(captured, snapshot.credentials!)
     expect(await verifyToken(token)).not.toBeNull()
+    expect(await verifyOwnerPassword("correct horse battery")).toBe(true)
     await restoreCredentials(captured, null)
     expect(await verifyToken(token)).toBeNull()
+    // Nor the owner's sign-in or settings it put in place.
+    expect(await verifyOwnerPassword("correct horse battery")).toBe(false)
+    invalidateServerSettingsCache()
+    expect(getServerSettings().editor.spellcheck).toBe(false)
   }, 60_000)
 })

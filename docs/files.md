@@ -982,7 +982,8 @@ is one a move would silently leave behind.
 **Enforced in:** `app-folder-stores.ts`, the one list of names directly under
 the app folder, each with its label, how it is filed (per Worktable, or one
 file shared by every Worktable on the machine) and what a Cloud backup
-carries of it today.
+carries of it today. A sidecar named after a store (`config.json.bak`, a
+temporary file during a write) belongs to that store.
 
 **Proved by:** `app-folder-stores.test.ts` "knows what everything the server
 and CLI keep in the app folder is": it reads every name the server and the
@@ -995,10 +996,13 @@ for a name no code writes.
   state, the participant list, visitor comments and the sharing policy. The
   rest, share links included, is not carried yet. A person's export carries
   none of it.
-- Credentials, the owner password, settings and agent connections are kept
-  in files shared by every Worktable on the machine, one row per Worktable.
-  Carrying them means taking one Worktable's rows. Settings also mixes
-  Worktable choices with machine ones (update checks, the public address).
+- Credentials and agent connections are kept in files shared by every
+  Worktable on the machine, one row per Worktable; carrying them means taking
+  that Worktable's rows. The owner password and settings are one object for
+  the whole machine: on Cloud that is the Worktable's, but on a computer that
+  serves several Worktables they share it, and a move has no rule for that
+  yet. Settings also mixes Worktable choices with machine ones (update checks,
+  the public address).
 - A restore revokes the Worktable's agent credentials on purpose. A move is
   meant to keep agents connected, so the two need different rules.
 - The scan reads how the code names paths today. A store built some other

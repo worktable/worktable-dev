@@ -91,6 +91,13 @@ describe("app folder stores", () => {
     ).toEqual([])
   })
 
+  it("counts a sidecar named after a store as part of it", () => {
+    // config.ts writes config.json.bak and config.json.corrupt beside it.
+    expect(appFolderStoreFor("config.json.bak")?.name).toBe("config.json")
+    expect(appFolderStoreFor("tokens.json.tmp-12-3")?.name).toBe("tokens.json")
+    expect(appFolderStoreFor("tokens.jsonx")).toBeUndefined()
+  })
+
   it("reads the names out of each way the code builds them", () => {
     expect(
       appFolderNames(`

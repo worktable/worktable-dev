@@ -18,16 +18,24 @@ export type AppFolderLabel =
   | "machine"
 
 export interface AppFolderStore {
-  /** The name directly under the app folder; `*` stands for a variable part. */
+  /**
+   * The name directly under the app folder; `*` stands for a variable part.
+   * A sidecar named after it (`config.json.bak`, `tokens.json.tmp-…`)
+   * belongs to the same store.
+   */
   name: string
   label: AppFolderLabel
   /**
-   * How it is filed. `worktable`: under the Worktable's cache key, so one
-   * Worktable's state is separate. `shared`: one file for every Worktable on
-   * this machine; for a `worktable` label, each row names its Worktable by
-   * path, so carrying it means taking that Worktable's rows.
+   * How it is filed.
+   * - `worktable`: under the Worktable's cache key, one per Worktable.
+   * - `rows`: one file for every Worktable on the machine, in which each row
+   *   belongs to one Worktable, by its path or through the credential it
+   *   describes. Carrying it means taking that Worktable's rows.
+   * - `single`: one object for the whole machine. On Cloud a machine serves
+   *   one Worktable, so it is that Worktable's; on a computer that serves
+   *   several, they share it.
    */
-  filed: "worktable" | "shared"
+  filed: "worktable" | "rows" | "single"
   /** What a Cloud backup carries of it today. */
   backedUp?: string
   why: string
@@ -35,17 +43,17 @@ export interface AppFolderStore {
 
 export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   // Belongs to the Worktable.
-  { name: "tokens.json", label: "worktable", filed: "shared", why: "agent and owner credentials, as hashes" },
-  { name: "token-usage.json", label: "worktable", filed: "shared", why: "when each credential was last used" },
-  { name: "session.json", label: "worktable", filed: "shared", why: "the owner password and the browser sign-in secret" },
-  { name: "settings.json", label: "worktable", filed: "shared", why: "history retention, spelling and preview settings; its update and public address settings belong to the machine and stay" },
-  { name: "agent-connections.json", label: "worktable", filed: "shared", why: "agent connections, their Space limits and Link apps" },
-  { name: "mcp-clients.json", label: "worktable", filed: "shared", why: "which app each credential belongs to" },
+  { name: "tokens.json", label: "worktable", filed: "rows", why: "agent and owner credentials, as hashes" },
+  { name: "token-usage.json", label: "worktable", filed: "rows", why: "when each credential was last used" },
+  { name: "session.json", label: "worktable", filed: "single", why: "the owner password and the browser sign-in secret" },
+  { name: "settings.json", label: "worktable", filed: "single", why: "history retention, spelling and preview settings; its update and public address settings belong to the machine and stay" },
+  { name: "agent-connections.json", label: "worktable", filed: "rows", why: "agent connections, their Space limits and Link apps" },
+  { name: "mcp-clients.json", label: "worktable", filed: "rows", why: "which app each credential belongs to" },
   { name: "teams", label: "worktable", filed: "worktable", backedUp: "the team database, with sign-ins, sessions and pairings cleared", why: "Team members, roles and agent credentials" },
   { name: "participants", label: "worktable", filed: "worktable", backedUp: "the participant list only", why: "who is who, their photos and their Home and navigation" },
   { name: "sharing", label: "worktable", filed: "worktable", backedUp: "the sharing policy only, not the links", why: "share links and the sharing policy" },
   { name: "document-shares", label: "worktable", filed: "worktable", why: "share links from before the sharing store, moved into it at start" },
-  { name: "document-shares.json", label: "worktable", filed: "shared", why: "the oldest share links, moved into the sharing store at start" },
+  { name: "document-shares.json", label: "worktable", filed: "rows", why: "the oldest share links, moved into the sharing store at start" },
   { name: "visitor-comments", label: "worktable", filed: "worktable", backedUp: "all of it", why: "comments from visitors on shared pages" },
   { name: "activity", label: "worktable", filed: "worktable", why: "the Activity history, which nothing can rebuild" },
   { name: "cloud-tasks", label: "worktable", filed: "worktable", why: "how to wake the cloud agents connected to it" },
@@ -65,52 +73,57 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "trash", label: "deleted", filed: "worktable", why: "deleted items waiting out the history window, and erasures still owed" },
 
   // Belongs to this machine.
-  { name: "pairing.json", label: "machine", filed: "shared", why: "pairing codes that expire in minutes" },
-  { name: "connection-requests.json", label: "machine", filed: "shared", why: "agent requests to connect, which expire" },
-  { name: "mcp-task-secret", label: "machine", filed: "shared", why: "the key for this server's agent wait tasks" },
-  { name: ".mcp-task-secret.*.*", label: "machine", filed: "shared", why: "that key while it is being written" },
-  { name: "install.json", label: "machine", filed: "shared", why: "this install's id" },
-  { name: "settings.fail-closed", label: "machine", filed: "shared", why: "a marker that settings failed to load here" },
-  { name: "release-channel.json", label: "machine", filed: "shared", why: "the release channel this install follows" },
-  { name: "update-check.json", label: "machine", filed: "shared", why: "the last update check" },
-  { name: "update-status.json", label: "machine", filed: "shared", why: "the update in progress" },
-  { name: "update.lock", label: "machine", filed: "shared", why: "a lock" },
-  { name: "logs", label: "machine", filed: "shared", why: "update and desktop logs" },
-  { name: "local-workspaces.json", label: "machine", filed: "shared", why: "the Worktables this computer runs" },
-  { name: "local-runtime", label: "machine", filed: "shared", why: "running servers on this computer" },
-  { name: "local-runtime.json", label: "machine", filed: "shared", why: "the running server, as older releases recorded it" },
-  { name: "local-runtime.lock", label: "machine", filed: "shared", why: "a lock" },
-  { name: "connectors", label: "machine", filed: "shared", why: "the downloaded Link connector" },
+  { name: "pairing.json", label: "machine", filed: "single", why: "pairing codes that expire in minutes" },
+  { name: "connection-requests.json", label: "machine", filed: "single", why: "agent requests to connect, which expire" },
+  { name: "mcp-task-secret", label: "machine", filed: "single", why: "the key for this server's agent wait tasks" },
+  { name: ".mcp-task-secret.*.*", label: "machine", filed: "single", why: "that key while it is being written" },
+  { name: "install.json", label: "machine", filed: "single", why: "this install's id" },
+  { name: "settings.fail-closed", label: "machine", filed: "single", why: "a marker that settings failed to load here" },
+  { name: "release-channel.json", label: "machine", filed: "single", why: "the release channel this install follows" },
+  { name: "update-check.json", label: "machine", filed: "single", why: "the last update check" },
+  { name: "update-status.json", label: "machine", filed: "single", why: "the update in progress" },
+  { name: "update.lock", label: "machine", filed: "single", why: "a lock" },
+  { name: "logs", label: "machine", filed: "single", why: "update and desktop logs" },
+  { name: "local-workspaces.json", label: "machine", filed: "single", why: "the Worktables this computer runs" },
+  { name: "local-runtime", label: "machine", filed: "single", why: "running servers on this computer" },
+  { name: "local-runtime.json", label: "machine", filed: "single", why: "the running server, as older releases recorded it" },
+  { name: "local-runtime.lock", label: "machine", filed: "single", why: "a lock" },
+  { name: "connectors", label: "machine", filed: "single", why: "the downloaded Link connector" },
   { name: "linked", label: "machine", filed: "worktable", why: "this computer's Link to Cloud and its Cloud sign-in; a moved copy links again" },
   { name: "document-lifecycle", label: "machine", filed: "worktable", why: "crash recovery for moves and deletes under way here" },
   { name: "document-create-recovery-v2", label: "machine", filed: "worktable", why: "crash recovery for creates under way here" },
   { name: "document-data-lifecycle-v2", label: "machine", filed: "worktable", why: "crash recovery for data changes under way here" },
-  { name: "workspace-transfers", label: "machine", filed: "shared", why: "export, import, restore and upgrade jobs" },
-  { name: "operator-runtime", label: "machine", filed: "shared", why: "the local operator token and self-test scratch" },
-  { name: "operator-exports", label: "machine", filed: "shared", why: "operator exports, kept a day" },
-  { name: "operator-snapshots", label: "machine", filed: "shared", why: "backup staging and progress" },
-  { name: "backup-cache", label: "machine", filed: "shared", why: "the backup tool's cache" },
-  { name: "backup-notifications.json", label: "machine", filed: "shared", why: "backup reports waiting to reach Cloud" },
-  { name: "staged-files", label: "machine", filed: "shared", why: "uploads in progress" },
+  { name: "workspace-transfers", label: "machine", filed: "single", why: "export, import, restore and upgrade jobs" },
+  { name: "operator-runtime", label: "machine", filed: "single", why: "the local operator token and self-test scratch" },
+  { name: "operator-exports", label: "machine", filed: "single", why: "operator exports, kept a day" },
+  { name: "operator-snapshots", label: "machine", filed: "single", why: "backup staging and progress" },
+  { name: "backup-cache", label: "machine", filed: "single", why: "the backup tool's cache" },
+  { name: "backup-notifications.json", label: "machine", filed: "single", why: "backup reports waiting to reach Cloud" },
+  { name: "staged-files", label: "machine", filed: "single", why: "uploads in progress" },
   { name: "space-locks", label: "machine", filed: "worktable", why: "locks" },
   { name: "thread-locks", label: "machine", filed: "worktable", why: "locks" },
   { name: "library", label: "machine", filed: "worktable", why: "a lock" },
   { name: "storage-upgrade-*.lock", label: "machine", filed: "worktable", why: "a lock" },
-  { name: "snapshot-recovery.lock", label: "machine", filed: "shared", why: "a lock" },
+  { name: "snapshot-recovery.lock", label: "machine", filed: "single", why: "a lock" },
   // Written by the CLI on a person's computer.
-  { name: "config.json", label: "machine", filed: "shared", why: "the CLI's settings on this computer" },
-  { name: "agent-keys.json", label: "machine", filed: "shared", why: "this computer's copy of the agent keys its Worktables issued" },
-  { name: "agents-migrated", label: "machine", filed: "shared", why: "a marker that agent setup was migrated here" },
-  { name: "router.json", label: "machine", filed: "shared", why: "which Worktable each local agent reaches" },
-  { name: "router-tools.json", label: "machine", filed: "shared", why: "the tools the local router last saw" },
-  { name: "managed-service.json", label: "machine", filed: "shared", why: "the background service this computer runs" },
-  { name: "service-state.json", label: "machine", filed: "shared", why: "that service's state" },
-  { name: "service.pid", label: "machine", filed: "shared", why: "that service's process" },
-  { name: "local-activation.json", label: "machine", filed: "shared", why: "crash recovery for switching the Worktable this computer serves" },
-  { name: "local-authority.lock", label: "machine", filed: "shared", why: "a lock" },
-  { name: "local-authority.recovery", label: "machine", filed: "shared", why: "recovery for that lock" },
+  { name: "config.json", label: "machine", filed: "single", why: "the CLI's settings on this computer" },
+  { name: "agent-keys.json", label: "machine", filed: "single", why: "this computer's copy of the agent keys its Worktables issued" },
+  { name: "agents-migrated", label: "machine", filed: "single", why: "a marker that agent setup was migrated here" },
+  { name: "router.json", label: "machine", filed: "single", why: "which Worktable each local agent reaches" },
+  { name: "router-tools.json", label: "machine", filed: "single", why: "the tools the local router last saw" },
+  { name: "managed-service.json", label: "machine", filed: "single", why: "the background service this computer runs" },
+  { name: "service-state.json", label: "machine", filed: "single", why: "that service's state" },
+  { name: "service.pid", label: "machine", filed: "single", why: "that service's process" },
+  { name: "local-activation.json", label: "machine", filed: "single", why: "crash recovery for switching the Worktable this computer serves" },
+  { name: "local-authority.lock", label: "machine", filed: "single", why: "a lock" },
+  { name: "local-authority.recovery", label: "machine", filed: "single", why: "recovery for that lock" },
 ]
 
 export function appFolderStoreFor(name: string): AppFolderStore | undefined {
-  return APP_FOLDER_STORES.find((store) => store.name === name)
+  return (
+    APP_FOLDER_STORES.find((store) => store.name === name) ??
+    APP_FOLDER_STORES.find(
+      (store) => !store.name.includes("*") && name.startsWith(`${store.name}.`)
+    )
+  )
 }

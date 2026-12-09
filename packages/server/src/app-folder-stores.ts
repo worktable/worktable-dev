@@ -46,12 +46,12 @@ export interface AppFolderStore {
 
 export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   // Belongs to the Worktable.
-  { name: "tokens.json", label: "worktable", filed: "rows", why: "agent and owner credentials, as hashes" },
-  { name: "token-usage.json", label: "worktable", filed: "rows", why: "when each credential was last used" },
-  { name: "session.json", label: "worktable", filed: "single", why: "the owner password and the browser sign-in secret" },
-  { name: "settings.json", label: "worktable", filed: "single", why: "history retention, spelling and preview settings; its update and public address settings belong to the machine and stay" },
-  { name: "agent-connections.json", label: "worktable", filed: "rows", why: "agent connections, their Space limits and Link apps" },
-  { name: "mcp-clients.json", label: "worktable", filed: "rows", why: "which app each credential belongs to" },
+  { name: "tokens.json", label: "worktable", filed: "rows", backedUp: "this Worktable's rows, back on a rebuild under its path there", why: "agent and owner credentials, as hashes" },
+  { name: "token-usage.json", label: "worktable", filed: "rows", backedUp: "this Worktable's rows, back on a rebuild", why: "when each credential was last used" },
+  { name: "session.json", label: "worktable", filed: "single", backedUp: "all of it, back on a rebuild", why: "the owner password and the browser sign-in secret" },
+  { name: "settings.json", label: "worktable", filed: "single", backedUp: "spelling and history, back on a rebuild", why: "history retention, spelling and preview settings; its update and public address settings belong to the machine and stay" },
+  { name: "agent-connections.json", label: "worktable", filed: "rows", backedUp: "this Worktable's rows and sign-in agents, back on a rebuild", why: "agent connections, their Space limits and Link apps" },
+  { name: "mcp-clients.json", label: "worktable", filed: "rows", backedUp: "all of it, back on a rebuild", why: "which app each credential belongs to" },
   { name: "teams", label: "worktable", filed: "worktable", backedUp: "the team database, with sign-ins, sessions and pairings cleared", why: "Team members, roles and agent credentials" },
   { name: "participants", label: "worktable", filed: "worktable", backedUp: "the participant list with Team state; photos and Home on a rebuild", why: "who is who, their photos and their Home and navigation" },
   { name: "sharing", label: "worktable", filed: "worktable", backedUp: "all of it, as one copy; back on a rebuild onto a machine without links", why: "share links and the sharing policy" },

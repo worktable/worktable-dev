@@ -846,6 +846,8 @@ export function createShareLink(input: NewShareLink): {
     }
     db.query(MARK_V1_DRAINED).run(String(Date.now()))
   })()
+  // Heard by anything keeping links, a backup included.
+  notifyChanged([id])
   return { link: getShareLink(id)!, token }
 }
 
@@ -1981,7 +1983,7 @@ export function finalizeRestoredSharingPolicy(): void {
 
 const changeListeners = new Set<(ids: readonly string[]) => void>()
 
-/** Hear about links that were revoked or edited, by id. */
+/** Hear about links that were made, revoked or edited, by id. */
 export function onShareLinksChanged(
   listener: (ids: readonly string[]) => void
 ): () => void {

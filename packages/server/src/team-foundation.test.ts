@@ -3749,6 +3749,62 @@ test("operator snapshots drain admitted membership changes before capturing Team
   }
 })
 
+test("a rebuild on another machine keeps people signed in, agents connected and invitations open", async () => {
+  const { owner, member, bobHeaders, auth: ownerAuth, ownerHeaders } =
+    await setup()
+  const pending = await ownerAuth.api.createInvitation({
+    headers: ownerHeaders,
+    body: {
+      organizationId: currentTeamWorktable()!.organizationId,
+      email: "carol@example.test",
+      role: "member",
+    },
+  })
+  const { restoreTeamBackupState } = await import("./team-backup.ts")
+  const { verifyTeamSession } = await import("./team-session.ts")
+  const { writeWorkspaceSnapshot } = await import("./workspace-snapshot.ts")
+  const agent = createTeamAgent(
+    { name: "Bob Codex", platform: "codex", ownership: "personal" },
+    member
+  )
+  approveTeamAgent(agent.id, owner)
+  bindTeamAgentCredential(agent.id, "local-token:rebuild-bob", member)
+  const agentCredential: TokenIdentity = {
+    ...owner,
+    team: undefined,
+    agent: "codex",
+    principal: {
+      id: "local-token:rebuild-bob",
+      type: "agent",
+      displayName: "Codex",
+    },
+  }
+  expect(resolveTeamAgentCredential(agentCredential)).not.toBeNull()
+  const directory = join(root, "rebuild-snapshot")
+  const snapshot = await writeWorkspaceSnapshot(directory, {
+    captureTeamState: true,
+  })
+  // The machine is gone: a new one has none of its app state.
+  clearTeamAuthInstances()
+  closeTeamDatabases()
+  await rm(join(root, "app"), { recursive: true })
+  await restoreTeamBackupState(directory, snapshot.teamState!, {
+    keepConnections: true,
+  })
+  expect(
+    (await verifyTeamSession(new Request(origin, { headers: bobHeaders })))
+      ?.principal.id
+  ).toBe(member.principal.id)
+  expect(resolveTeamAgentCredential(agentCredential)).not.toBeNull()
+  expect(
+    requireTeamDatabase()
+      .query<{ status: string }, [string]>(
+        "SELECT status FROM invitation WHERE id = ?"
+      )
+      .get(pending.id)?.status
+  ).toBe("pending")
+})
+
 test("operator recovery preserves members and grants while requiring fresh sessions and agent connections", async () => {
   const { owner, member, bobHeaders, auth: ownerAuth, ownerHeaders } =
     await setup()

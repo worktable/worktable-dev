@@ -32,6 +32,7 @@ interface WorkspaceSnapshotManifest {
     files: Array<{ path: string; size: number; sha256: string }>
   }
   shareLinks?: { size: number; sha256: string }
+  credentials?: { size: number; sha256: string }
   files: Array<{ path: string; size: number; mtime: string; sha256: string }>
 }
 
@@ -588,6 +589,7 @@ async function uploadedFiles(
     ["team/participants.json", manifest.teamState?.participants],
     ["app/visitor-comments.sqlite", manifest.visitorComments],
     ["app/sharing.sqlite", manifest.shareLinks],
+    ["app/credentials.json", manifest.credentials],
   ]
   for (const [path, state] of own)
     if (state) files.push([path, state.size, await mtime(path), state.sha256])
@@ -875,6 +877,7 @@ async function runBackupSteps(
                 : []),
               ...(manifest.worktableStores ? ["app/stores"] : []),
               ...(manifest.shareLinks ? ["app/sharing.sqlite"] : []),
+              ...(manifest.credentials ? ["app/credentials.json"] : []),
             ],
             capture
           )
@@ -1022,6 +1025,7 @@ async function runBackupSteps(
           (manifest.teamState?.participants?.size ?? 0) +
           (manifest.visitorComments?.size ?? 0) +
           (manifest.shareLinks?.size ?? 0) +
+          (manifest.credentials?.size ?? 0) +
           (manifest.worktableStores?.files ?? []).reduce(
             (total, file) => total + file.size,
             0

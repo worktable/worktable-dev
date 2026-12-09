@@ -1211,3 +1211,88 @@ export async function signInPresentations(): Promise<
     ])
   )
 }
+
+// ── In a backup ──────────────────────────────────────────────
+//
+// A rebuild on another machine keeps this Worktable's agent connections:
+// its connections and Link apps, filed under its path, and how sign-in agents
+// appear, which on Cloud belong to the one Worktable a machine serves.
+
+export interface AgentConnectionsBackup {
+  connections: unknown[]
+  linkedApps: unknown[]
+  signIns: unknown[]
+}
+
+export async function agentConnectionsForBackup(): Promise<AgentConnectionsBackup> {
+  const workspace = getWorkspaceRoot()
+  const file = await loadFile()
+  return {
+    connections: file.connections.filter((row) => row.workspace === workspace),
+    linkedApps: (file.linkedApps ?? []).filter(
+      (row) => row.workspace === workspace
+    ),
+    signIns: file.signIns ?? [],
+  }
+}
+
+const isRow = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value)
+
+/** A rebuild: this Worktable's rows come back under its path now. */
+export async function restoreAgentConnectionsFromBackup(
+  backup: AgentConnectionsBackup
+): Promise<void> {
+  const workspace = getWorkspaceRoot()
+  const connections = backup.connections
+    .filter((row) => isRow(row) && typeof row["id"] === "string")
+    .map((row) => {
+      const connection = {
+        ...(row as object),
+        workspace,
+      } as StoredAgentConnection
+      // Ids made from the Worktable's path are made again from its path now,
+      // so the agent is found, and reconnects, as before.
+      if (connection.id.startsWith(LABELED_PREFIX) && connection.agentLabel)
+        connection.id = labeledConnectionId(workspace, connection.agentLabel)
+      else if (
+        connection.id.startsWith("acn_") &&
+        !connection.id.startsWith(LABELED_PREFIX)
+      )
+        connection.id = connectionId(
+          connection.target,
+          connection.machine,
+          workspace,
+          connection.credentialId
+        )
+      return connection
+    })
+  const linkedApps = backup.linkedApps
+    .filter((row) => isRow(row) && typeof row["principalId"] === "string")
+    .map((row) => ({ ...(row as object), workspace }) as StoredLinkedApp)
+  const signIns = backup.signIns.filter(
+    (row): row is StoredSignInPresentation =>
+      isRow(row) && typeof row["principalId"] === "string"
+  )
+  await serialized(async () => {
+    const file = await loadFile()
+    const restoredSignIns = new Set(signIns.map((row) => row.principalId))
+    await saveFile({
+      ...file,
+      connections: [
+        ...file.connections.filter((row) => row.workspace !== workspace),
+        ...connections,
+      ],
+      linkedApps: [
+        ...(file.linkedApps ?? []).filter((row) => row.workspace !== workspace),
+        ...linkedApps,
+      ],
+      signIns: [
+        ...(file.signIns ?? []).filter(
+          (row) => !restoredSignIns.has(row.principalId)
+        ),
+        ...signIns,
+      ],
+    })
+  })
+}

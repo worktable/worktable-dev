@@ -1,4 +1,6 @@
 import {
+  finishRestoredCredentials,
+  restoreCredentials,
   restoreShareLinks,
   restoreWorktableStores,
 } from "./worktable-store-backup.ts"
@@ -120,11 +122,17 @@ export async function recoverMissingWorkspaceSnapshot(
       // Only a rebuild brings the Worktable's own stores back; a restore in
       // place keeps the ones it has.
       await restoreWorktableStores(downloaded, manifest.worktableStores ?? null)
+      await restoreCredentials(downloaded, manifest.credentials ?? null)
       await rename(join(downloaded, "workspace"), root)
+      await finishRestoredCredentials()
       finalizeRestoredSharingPolicy()
       missingRootRecoveryHookForTests?.()
+      // A rebuild keeps people signed in and agents connected; an owner's
+      // restore in place retires them (restoreLiveWorkspaceSnapshot).
       if (manifest.teamState)
-        await restoreTeamBackupState(downloaded, manifest.teamState)
+        await restoreTeamBackupState(downloaded, manifest.teamState, {
+          keepConnections: true,
+        })
       else finalizePendingTeamSpacePolicyReset()
       const parent = await open(dirname(root), "r")
       try {

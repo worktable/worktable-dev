@@ -1367,6 +1367,11 @@ export async function claimThreadDelivery(
      * the conversation comes under one lease. Otherwise it gets one at a time.
      */
     turns?: boolean
+    /**
+     * False when the runtime's credential can't read threads: messages that
+     * asked it nothing are let go, not handed to it.
+     */
+    readsThreads?: boolean
   } = {
     allowWorktable: true,
   }
@@ -1415,6 +1420,11 @@ export async function claimThreadDelivery(
         continue
       }
       if (record.state === "replied" || record.state === "failed") continue
+      if (record.context && options.readsThreads === false) {
+        letGo(record, now)
+        exhausted.push(record)
+        continue
+      }
       // One turn per conversation at a time.
       const key = conversationKey(record)
       if (busy.has(key) || blocked.has(key)) continue
@@ -1481,6 +1491,7 @@ export async function claimThreadDelivery(
         if (
           record === candidate ||
           (whole &&
+            !(record.context && options.readsThreads === false) &&
             record.participantId === participantId &&
             conversationKey(record) === key &&
             joins &&

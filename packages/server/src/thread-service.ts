@@ -1968,6 +1968,11 @@ export async function claimNextDelivery(
     comments?: boolean
     /** The runtime reads a thread turn whole (preview). */
     turns?: boolean
+    /**
+     * The credential may read threads. Without it, a runtime gets only what
+     * asks it, never other messages said while it held a turn.
+     */
+    readsThreads?: boolean
   } = {}
 ): Promise<
   | ClaimedCommentDelivery
@@ -2021,6 +2026,7 @@ export async function claimNextDelivery(
       authenticatedPrincipalId: identity.principal.id,
       allowComments: options.comments === true,
       turns: options.turns === true,
+      readsThreads: options.readsThreads !== false,
     })
     if (claim?.comments) {
       const handed = await commentClaim(claim, participant.id)

@@ -40,6 +40,7 @@ import {
 import {
   acceptDelivery,
   assignResponseRequest,
+  claimNextDelivery,
   claimNextThreadDelivery,
   failDelivery,
   listThreadParticipants,
@@ -2472,6 +2473,34 @@ describe("thread service", () => {
     expect(read.activities.map((activity) => activity.messageId)).toEqual([
       ask.messageId,
     ])
+
+    // A credential that can't read threads gets only what asks it.
+    const narrow = { readsThreads: false }
+    const second = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "Now the docs link.",
+      idempotencyKey: "turn-second-ask",
+    })
+    const held = await claimNextDelivery(atlas, 0, undefined, narrow)
+    expect(held?.messageId).toBe(second.messageId)
+    await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "The docs moved last week.",
+      idempotencyKey: "turn-second-added",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "The docs link works.",
+      idempotencyKey: "turn-second-answer",
+      inReplyTo: second.messageId,
+      responseTo: second.messageId,
+      deliveryLeaseId: held!.leaseId,
+      expectsReply: false,
+    })
+    expect(await claimNextDelivery(atlas, 0, undefined, narrow)).toBeNull()
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
   })
 
   it("serializes delivery claims across Worktable processes", async () => {

@@ -29,6 +29,7 @@ infrastructure and personal context out of release notes.
 ### Fixed
 
 - **Hermes:** With preview tools on, Hermes takes the requests and comments sent to it again. Before, it couldn't read Worktable's answer and kept reconnecting without taking any. Hermes needs its 0.1.8 plugin update.
+- **Comments:** A comment or reply an agent writes now shows the agent's name, the same one its thread messages show. Before, comments from OpenClaw, Hermes and other paired agents showed a label like `openclaw@oci_…`. Comments written before keep the label they were saved with.
 
 ## [0.1.56] - 2026-12-09
 

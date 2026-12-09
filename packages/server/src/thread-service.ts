@@ -542,6 +542,9 @@ export async function postThreadMessageWithStored(
   // carries messages that ask this agent nothing; a reply to one of those is
   // a plain reply to it, and still closes the turn.
   const turnMessage = input.deliveryLeaseId ? responseTo : undefined
+  // The identity the reply is posted as, whose turn it answers.
+  const replyingAs =
+    input.authorIdentityId ?? defaultConversationIdentityId(actor.id)
 
   if (
     input.location &&
@@ -565,11 +568,7 @@ export async function postThreadMessageWithStored(
     location = threadLocation(existing)
     if (
       turnMessage &&
-      !asksIdentity(
-        existing,
-        turnMessage,
-        input.authorIdentityId ?? defaultConversationIdentityId(actor.id)
-      )
+      !asksIdentity(existing, turnMessage, replyingAs)
     ) {
       input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
       responseTo = undefined
@@ -789,6 +788,7 @@ export async function postThreadMessageWithStored(
       threadId: result.thread.id,
       location: threadLocation(result.thread),
       participantId: actor.id,
+      identityId: replyingAs,
     })
   }
   const resultLocation = threadLocation(result.thread)

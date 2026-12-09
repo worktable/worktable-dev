@@ -854,6 +854,14 @@ export const ClaimThreadDeliveryInput = z.object({
     .describe(
       "Also claim comments sent to you. Comments on one page come together, as kind comments; answer them with status replied."
     ),
+  // Held for the preview surface (PREVIEW_CHANGES): the released listing
+  // leaves it out, and a released Worktable hands one message per claim.
+  turns: z
+    .boolean()
+    .optional()
+    .describe(
+      "Take a thread's turn whole: every message waiting for you in it comes under one lease, as turn, oldest first. Answer each of turn.asks with responseTo and the lease; the rest came while you last held the thread, for you to read."
+    ),
 })
 
 export const ThreadManagementBaseInput = z.object({

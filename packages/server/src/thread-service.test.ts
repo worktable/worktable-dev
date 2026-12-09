@@ -2412,6 +2412,68 @@ describe("thread service", () => {
     expect(followUpClaim?.messageId).toBe(followUp.messageId)
   })
 
+  it("hands a message that came during a turn in the agent's next turn", async () => {
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "turn-ask",
+    })
+    const turn = await claimNextThreadDelivery(atlas, 0)
+    expect(turn?.messageId).toBe(ask.messageId)
+    // Said while Atlas works on the ask; it asks Atlas nothing.
+    const added = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "Use the staging link, not production.",
+      idempotencyKey: "turn-added",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    // It doesn't join the turn in progress.
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "The production link works.",
+      idempotencyKey: "turn-answer",
+      inReplyTo: ask.messageId,
+      responseTo: ask.messageId,
+      deliveryLeaseId: turn!.leaseId,
+      expectsReply: false,
+    })
+
+    const next = await claimNextThreadDelivery(atlas, 0)
+    expect(next?.message.body).toBe("Use the staging link, not production.")
+    // A runtime answers its turn the one way it knows: as a response to the
+    // message it was handed, under the lease. That message asked nothing, so
+    // the answer is a plain reply to it, and the turn is over.
+    const answer = {
+      threadId: ask.threadId,
+      body: "Checked staging too; it works.",
+      idempotencyKey: "turn-next-answer",
+      inReplyTo: added.messageId,
+      responseTo: added.messageId,
+      deliveryLeaseId: next!.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    }
+    const posted = await postThreadMessage(atlas, answer)
+    // Sent again after a lost answer, it is the same message.
+    expect((await postThreadMessage(atlas, answer)).messageId).toBe(
+      posted.messageId
+    )
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+    const read = await readThreadMessages(finn, ask.threadId)
+    expect(read.messages.map((message) => message.inReplyTo)).toEqual([
+      undefined,
+      undefined,
+      ask.messageId,
+      added.messageId,
+    ])
+    // Atlas was only carried that message to read: no activity of its shows on it.
+    expect(read.activities.map((activity) => activity.messageId)).toEqual([
+      ask.messageId,
+    ])
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

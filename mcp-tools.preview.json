@@ -14226,7 +14226,7 @@
   {
     "name": "worktable_delivery_claim",
     "title": "Claim Worktable messages",
-    "description": "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+    "description": "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set turns to take a thread's turn whole: every message waiting for you in one thread, under one lease. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -14248,6 +14248,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        },
+        "turns": {
+          "description": "Take a thread's turn whole: every message waiting for you in it comes under one lease, as turn, oldest first. Answer each of turn.asks with responseTo and the lease; the rest came while you last held the thread, for you to read.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -14495,6 +14499,112 @@
                           "additionalProperties": {}
                         }
                       ]
+                    },
+                    "turn": {
+                      "description": "Present when you claimed with turns.",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "The same on every retry of this turn."
+                        },
+                        "messages": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/definitions/ThreadMessage"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "sequence": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "authorId": {
+                                    "type": "string",
+                                    "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "recipientIds": {
+                                    "minItems": 1,
+                                    "maxItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "pattern": "^ptc_[A-Za-z0-9_-]{12,}$"
+                                    }
+                                  },
+                                  "body": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 100000
+                                  },
+                                  "inReplyTo": {
+                                    "type": "string",
+                                    "pattern": "^msg_[A-Za-z0-9_-]{12,}$"
+                                  },
+                                  "expectsReply": {
+                                    "type": "boolean"
+                                  },
+                                  "idempotencyKey": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "createdAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "sequence",
+                                  "authorId",
+                                  "recipientIds",
+                                  "body",
+                                  "expectsReply",
+                                  "idempotencyKey",
+                                  "createdAt"
+                                ],
+                                "additionalProperties": {}
+                              }
+                            ]
+                          },
+                          "description": "Every message waiting for you in this thread, oldest first."
+                        },
+                        "asks": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The messages that ask you to answer. The rest came while you last held this thread, for you to read."
+                        },
+                        "connectedBy": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "description": "Who connected each agent that wrote in the turn, by member id."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "messages",
+                        "asks",
+                        "connectedBy"
+                      ],
+                      "additionalProperties": {}
                     }
                   },
                   "required": [
@@ -14511,129 +14621,129 @@
                   "additionalProperties": {}
                 },
                 {
-                  "type": "null"
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "comments"
+                    },
+                    "batchId": {
+                      "type": "string"
+                    },
+                    "messageId": {
+                      "type": "string"
+                    },
+                    "threadId": {
+                      "type": "string"
+                    },
+                    "leaseId": {
+                      "type": "string"
+                    },
+                    "leaseExpiresAt": {
+                      "type": "string"
+                    },
+                    "attempt": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "page": {
+                      "type": "object",
+                      "properties": {
+                        "spaceId": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "spaceId",
+                        "path",
+                        "title"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "comments": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "annotationId": {
+                            "type": "string"
+                          },
+                          "requestId": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "from": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "human",
+                                  "agent",
+                                  "system"
+                                ]
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "connectedBy": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "kind",
+                              "name"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "required": [
+                          "annotationId",
+                          "requestId",
+                          "body",
+                          "from"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "batchId",
+                    "messageId",
+                    "threadId",
+                    "leaseId",
+                    "leaseExpiresAt",
+                    "attempt",
+                    "page",
+                    "comments"
+                  ],
+                  "additionalProperties": {}
                 }
               ]
             },
             {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "comments"
-                },
-                "batchId": {
-                  "type": "string"
-                },
-                "messageId": {
-                  "type": "string"
-                },
-                "threadId": {
-                  "type": "string"
-                },
-                "leaseId": {
-                  "type": "string"
-                },
-                "leaseExpiresAt": {
-                  "type": "string"
-                },
-                "attempt": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "page": {
-                  "type": "object",
-                  "properties": {
-                    "spaceId": {
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "spaceId",
-                    "path",
-                    "title"
-                  ],
-                  "additionalProperties": {}
-                },
-                "comments": {
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "annotationId": {
-                        "type": "string"
-                      },
-                      "requestId": {
-                        "type": "string"
-                      },
-                      "body": {
-                        "type": "string"
-                      },
-                      "from": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "human",
-                              "agent",
-                              "system"
-                            ]
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "connectedBy": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "kind",
-                          "name"
-                        ],
-                        "additionalProperties": {}
-                      }
-                    },
-                    "required": [
-                      "annotationId",
-                      "requestId",
-                      "body",
-                      "from"
-                    ],
-                    "additionalProperties": {}
-                  }
-                }
-              },
-              "required": [
-                "kind",
-                "batchId",
-                "messageId",
-                "threadId",
-                "leaseId",
-                "leaseExpiresAt",
-                "attempt",
-                "page",
-                "comments"
-              ],
-              "additionalProperties": {}
+              "type": "null"
             }
           ]
         },

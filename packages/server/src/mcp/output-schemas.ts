@@ -890,6 +890,41 @@ const ClaimedDeliverySchema = z.looseObject({
   ]),
 })
 
+/**
+ * Preview: a claim that takes turns whole is handed a thread's turn, or a
+ * page of comments as before.
+ */
+export const ClaimedTurnDeliveryOutput = z
+  .union([
+    ClaimedDeliverySchema.extend({
+      turn: z
+        .looseObject({
+          id: z.string().describe("The same on every retry of this turn."),
+          messages: z
+            .array(
+              z.union([
+                PortableThreadMessageSchema,
+                PortableLegacyThreadMessageSchema,
+              ])
+            )
+            .describe("Every message waiting for you in this thread, oldest first."),
+          asks: z
+            .array(z.string())
+            .describe(
+              "The messages that ask you to answer. The rest came while you last held this thread, for you to read."
+            ),
+          connectedBy: z
+            .record(z.string(), z.string().nullable())
+            .describe("Who connected each agent that wrote in the turn, by member id."),
+        })
+        .optional()
+        .describe("Present when you claimed with turns."),
+    }),
+    ClaimedCommentsOutput.shape.delivery,
+  ])
+  .nullable()
+  .optional()
+
 const MermaidValidationOutputSchema = z.looseObject({
   ok: z.boolean(),
   diagramType: z.string().nullable(),

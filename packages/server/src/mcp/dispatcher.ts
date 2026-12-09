@@ -1465,6 +1465,8 @@ async function _dispatchOperationInner(
             comments:
               parsed.comments === true &&
               hasScope(identity.scopes, "annotations:read"),
+            // Held on the preview surface; elsewhere one message per claim.
+            turns: parsed.turns === true && context.surface === "preview",
           }
         ),
       }

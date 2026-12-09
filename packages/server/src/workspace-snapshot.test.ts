@@ -577,6 +577,24 @@ describe("durable backup change reports", () => {
     } finally {
       await restarted.stop()
     }
+    // And one that arrives while a restarted server is still reading it.
+    const later: Array<{ urgent?: true }> = []
+    const reading = new WorkspaceBackupNotifier(
+      ledger,
+      workspace,
+      async (value) => {
+        later.push(value)
+      }
+    )
+    try {
+      const loading = reading.initialize()
+      reading.changed(true)
+      await loading
+      await until(async () => later.length === 1)
+      expect(later[0]!.urgent).toBe(true)
+    } finally {
+      await reading.stop()
+    }
   })
   it("persists edits arriving during a report without acknowledging them with the older request", async () => {
     const ledger = join(root, "outbox.json")

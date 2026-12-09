@@ -88,16 +88,18 @@ export class WorkspaceBackupNotifier {
   }
 
   async initialize() {
-    // A revocation noted before the outbox loaded is still owed.
-    const urgentBeforeLoad = this.state.urgent
+    let saved: LedgerState | undefined
     try {
-      this.state = Ledger.parse(
+      saved = Ledger.parse(
         JSON.parse(await readBoundedRegularFile(this.file, 16384))
       )
     } catch {
       /* Missing or damaged app state is audited as a new dirty epoch. */
     }
-    if (urgentBeforeLoad) this.state.urgent = true
+    // A revocation noted before or while the outbox loaded is still owed.
+    const urgentMeanwhile = this.state.urgent
+    if (saved) this.state = saved
+    if (urgentMeanwhile) this.state.urgent = true
     this.state.generation += this.pendingChanges
     this.loaded = true
     this.queue()

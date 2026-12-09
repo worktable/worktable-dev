@@ -957,6 +957,53 @@ the same screens and list the new Space.
 - One release back only. A Worktable that skips releases going forward has no
   matching promise going back.
 
+## Moving a Worktable
+
+### 18. Everything in app data says what it is
+
+Everything Worktable keeps in the app folder, outside the workspace folder,
+has one of four labels:
+
+- **Worktable**: it belongs to the Worktable, and a move or rebuild carries
+  it. Share links, Team sign-in, agent credentials and connections, visitor
+  comments, Activity, read marks, settings.
+- **Rebuildable**: it is derived from the Worktable and rebuilt on arrival.
+  Editing state, the Records index, contents, pictures and search.
+- **Deleted**: deleted items in their history window, kept out of every copy
+  on purpose (rule 14).
+- **Machine**: it belongs to this machine or install and stays behind.
+  Release and update state, locks, logs, jobs, crash recovery for work under
+  way, and the CLI's own files.
+
+**Why:** a Worktable is only movable if what makes it that Worktable can be
+told apart from what belongs to the computer it runs on. An unlabelled store
+is one a move would silently leave behind.
+
+**Enforced in:** `app-folder-stores.ts`, the one list of names directly under
+the app folder, each with its label, how it is filed (per Worktable, or one
+file shared by every Worktable on the machine) and what a Cloud backup
+carries of it today.
+
+**Proved by:** `app-folder-stores.test.ts` "knows what everything the server
+and CLI keep in the app folder is": it reads every name the server and the
+CLI put under the app folder and fails on one without a label, or on a label
+for a name no code writes.
+
+**Gaps:**
+
+- A Cloud backup carries only part of what is labelled Worktable: Team
+  state, the participant list, visitor comments and the sharing policy. The
+  rest, share links included, is not carried yet. A person's export carries
+  none of it.
+- Credentials, the owner password, settings and agent connections are kept
+  in files shared by every Worktable on the machine, one row per Worktable.
+  Carrying them means taking one Worktable's rows. Settings also mixes
+  Worktable choices with machine ones (update checks, the public address).
+- A restore revokes the Worktable's agent credentials on purpose. A move is
+  meant to keep agents connected, so the two need different rules.
+- The scan reads how the code names paths today. A store built some other
+  way would slip past it.
+
 ## Record history
 
 A Record's file holds its latest values. Every change made to a Record

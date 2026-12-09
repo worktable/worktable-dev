@@ -26,6 +26,10 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 
+### Fixed
+
+- **Hermes:** With preview tools on, Hermes takes the requests and comments sent to it again. Before, it couldn't read Worktable's answer and kept reconnecting without taking any. Hermes needs its 0.1.8 plugin update.
+
 ## [0.1.56] - 2026-12-09
 
 ### Added
@@ -45,7 +49,6 @@ infrastructure and personal context out of release notes.
 ### Fixed
 
 - **Comments follow their text:** When the text a comment is about is edited, whether in the app, by an agent or in the file itself, the comment moves with it, and **Original** shows the words it was written on. When that text is deleted, the comment waits under **Text Changed** instead of jumping to the same words elsewhere in the Doc. Comments on rich Docs keep the text around the selection, as on Markdown Docs, so a word repeated in one paragraph keeps its comment on the right one.
-- **Hermes:** With preview tools on, Hermes takes the requests and comments sent to it again. Before, it couldn't read Worktable's answer and kept reconnecting without taking any. Hermes needs its 0.1.8 plugin update.
 - **Sharing:** A share link to a text Doc opens again from a Worktable on your own computer or server. Since 0.1.55 it said the page wasn't available, before or after the password. Worktable Cloud wasn't affected.
 - **Grok Bot:** Grok Bot can take comments sent to it, and requests in threads where someone has replied or reacted. Before, its routine got an error when it asked for that work, the work waited half an hour, and it then showed as unconfirmed.
 - **Sidebar:** In dark mode, the open page in a list opened from **See All** is highlighted in the same light blue as in the sidebar.

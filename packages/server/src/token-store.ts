@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { noteRevocation } from "./backup-urgency.ts"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ensureAppDir } from "./app-storage.ts"
@@ -527,6 +528,7 @@ export async function revokeToken(id: string): Promise<boolean> {
     return true
   })
   if (revoked === undefined) return false
+  noteRevocation()
   await notifyParticipantsChanged()
   return true
 }

@@ -9,6 +9,7 @@ import { ensureAppDir } from "./app-storage.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { onDocContentChanged } from "./content-events.ts"
+import { onRevocation } from "./backup-urgency.ts"
 import { onShareLinksChanged } from "./share-links-store.ts"
 import {
   onVisitorCommentStoreChange,
@@ -51,6 +52,8 @@ export class WorkspaceBackupNotifier {
   private stopped = false
   private loaded = false
   private pendingChanges = 0
+  /** A revocation is waiting to be reported, so the backup is due now. */
+  private urgent = false
   private readonly hashes: PortableContentHashCache = new Map()
   private hashesSince = 0
   private readonly cancellation = new AbortController()
@@ -62,14 +65,14 @@ export class WorkspaceBackupNotifier {
   }
   private readonly stopPrivate?: () => void
   private readonly report: (
-    value: { epoch: string; generation: number },
+    value: { epoch: string; generation: number; urgent?: true },
     signal: AbortSignal
   ) => Promise<void>
   constructor(
     file: string,
     workspace: string,
     report: (
-      value: { epoch: string; generation: number },
+      value: { epoch: string; generation: number; urgent?: true },
       signal: AbortSignal
     ) => Promise<void>,
     privateState?: {
@@ -96,8 +99,9 @@ export class WorkspaceBackupNotifier {
     this.loaded = true
     this.queue()
   }
-  changed() {
+  changed(urgent = false) {
     if (this.stopped) return
+    if (urgent) this.urgent = true
     if (!this.loaded) {
       this.pendingChanges += 1
       return
@@ -134,7 +138,18 @@ export class WorkspaceBackupNotifier {
     const epoch = this.state.epoch
     await this.persist()
     if (this.stopped || this.state.reported >= generation) return
-    await this.report({ epoch, generation }, this.cancellation.signal)
+    const urgent = this.urgent
+    this.urgent = false
+    try {
+      await this.report(
+        { epoch, generation, ...(urgent ? { urgent: true as const } : {}) },
+        this.cancellation.signal
+      )
+    } catch (error) {
+      // Still owed: the retry carries it.
+      if (urgent) this.urgent = true
+      throw error
+    }
     // Edits arriving during this request remain pending for a later report.
     this.state.reported = Math.max(this.state.reported, generation)
     await this.persist()
@@ -244,6 +259,10 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
   const stopLinks = onShareLinksChanged(() => {
     notifier.changed()
   })
+  // A revocation must be in the next backup before anything else.
+  const stopRevocations = onRevocation(() => {
+    notifier.changed(true)
+  })
   const initialized = notifier.initialize()
   void initialized.catch(() => {})
   const firstAudit = setTimeout(() => {
@@ -258,6 +277,7 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
     stopWorkspace()
     stopContent()
     stopLinks()
+    stopRevocations()
     clearTimeout(firstAudit)
     clearInterval(auditTimer)
     await initialized.catch(() => {})

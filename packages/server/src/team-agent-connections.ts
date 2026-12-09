@@ -1,4 +1,5 @@
 import { managesTeam } from "@worktable/types"
+import { noteRevocation } from "./backup-urgency.ts"
 import { APIError } from "better-auth/api"
 import {
   ACCESS_LEVELS,
@@ -378,6 +379,7 @@ export function disconnectTeamAgentConnection(id: string): boolean {
       "UPDATE wt_agent_credentials SET disconnected_at = ? WHERE agent_id = ? AND credential_key LIKE 'oauth:%' AND agent_id IN (SELECT id FROM wt_agents WHERE ownership = 'personal')"
     )
     .run(Math.floor(Date.now() / 1000) * 1000, id)
+  noteRevocation()
   return true
 }
 

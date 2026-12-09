@@ -524,6 +524,33 @@ describe("durable backup change reports", () => {
       await notifier.stop()
     }
   })
+  it("reports a revocation as urgent, once", async () => {
+    const reports: Array<{ generation: number; urgent?: true }> = []
+    const notifier = new WorkspaceBackupNotifier(
+      join(root, "outbox.json"),
+      workspace,
+      async (value) => {
+        reports.push(value)
+      }
+    )
+    try {
+      await notifier.initialize()
+      // An ordinary change waits for edits to pause.
+      notifier.changed()
+      await until(async () => reports.length === 1)
+      expect(reports[0]!.urgent).toBeUndefined()
+      // A revocation is due at once.
+      notifier.changed(true)
+      await until(async () => reports.length === 2)
+      expect(reports[1]!.urgent).toBe(true)
+      // Once reported, it is not reported again.
+      notifier.changed()
+      await until(async () => reports.length === 3)
+      expect(reports[2]!.urgent).toBeUndefined()
+    } finally {
+      await notifier.stop()
+    }
+  })
   it("persists edits arriving during a report without acknowledging them with the older request", async () => {
     const ledger = join(root, "outbox.json")
     let release!: () => void

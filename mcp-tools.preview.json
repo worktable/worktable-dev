@@ -1115,7 +1115,8 @@
                   "comment",
                   "threadRequest",
                   "threadReply",
-                  "commentReply"
+                  "commentReply",
+                  "threadRoom"
                 ]
               },
               "revision": {
@@ -13546,6 +13547,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160
+        },
+        "readThrough": {
+          "description": "The sequence of the newest message you have read in this thread. If others have written since, nothing is posted and their messages come back: read them, then post again or stay quiet.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [

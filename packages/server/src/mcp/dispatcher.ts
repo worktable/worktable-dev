@@ -1427,12 +1427,17 @@ async function _dispatchOperationInner(
       return waited
     }
     case "threads.post": {
-      const parsed = PostThreadInputPreview.parse(args)
+      const { readThrough, ...parsed } = PostThreadInputPreview.parse(args)
       const posted = await postThreadMessage(
         identity,
         {
           ...parsed,
           location: threadLocationInput(parsed.location, parsed.spaceId),
+          // Held on the preview surface; elsewhere a post is never checked.
+          ...(context.surface === "preview" && readThrough !== undefined
+            ? { readThrough }
+            : {}),
+          checkTurnRead: context.surface === "preview",
         },
         context.onThreadProgress
       )

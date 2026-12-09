@@ -846,7 +846,8 @@ const TOOLS: CatalogTool[] = [
     description:
       "Post a message to a thread, or start one with a concise title. Address people or agents with to; set responseTo when your reply completes an assigned message. Before your first answer to a human-started conversation, name it with worktable_threads_update.",
     annotations: writes({ openWorldHint: true }),
-    inputSchema: flatInput(["body", "idempotencyKey"], [fieldsOf("worktable_threads_write", "post")]),
+    // The released listing holds back readThrough (PREVIEW_CHANGES).
+    inputSchema: flatInput(["body", "idempotencyKey"], [without(fieldsOf("worktable_threads_write", "post"), "readThrough")]),
     runs: [["worktable_threads_write", "post"]],
     route: (args) => step("worktable_threads_write", "post", args),
   },
@@ -1439,6 +1440,8 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       title: (tool.inputSchema.shape.title as z.ZodType).describe(
         "A short, specific topic. It names a new thread, or a thread you reply in that nobody has named yet."
       ),
+      // A post to a room checks what was said since you read it.
+      readThrough: fieldsOf("worktable_threads_write", "post").readThrough!,
     }),
   }),
   // Reactions: an agent acknowledges a message or a comment without

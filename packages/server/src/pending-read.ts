@@ -300,7 +300,7 @@ export function repliesOpened(
         ? [entry.itemId]
         : []
     }
-    return source.kind === "threadReply" &&
+    return (source.kind === "threadReply" || source.kind === "threadRoom") &&
       source.threadId === opened.threadId &&
       opened.messageIds.includes(source.messageId)
       ? [entry.itemId]

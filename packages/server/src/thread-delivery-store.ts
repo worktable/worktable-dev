@@ -81,6 +81,12 @@ interface DeliveryRecord {
    * waits again once the conversation is free.
    */
   returned?: true
+  /**
+   * When this turn was handed out. A runtime that reads turns whole read
+   * the conversation up to then; a post under its lease is checked from
+   * there (preview).
+   */
+  handedAt?: string
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -1014,6 +1020,22 @@ export async function settleLapsedSessionTurns(participantId: string): Promise<v
   })
 }
 
+/**
+ * When the turn this lease holds was handed to a runtime that reads turns
+ * whole; undefined for any other runtime, or a lease no longer held.
+ */
+export async function turnReadAt(
+  participantId: string,
+  leaseId: string
+): Promise<string | undefined> {
+  const state = await readDeliveryState()
+  if (!state.turnParticipants.has(participantId)) return undefined
+  return state.deliveries.find(
+    (record) =>
+      record.participantId === participantId && record.leaseId === leaseId
+  )?.handedAt
+}
+
 /** One item a session's wait would show: a thread request or a comment request. */
 export type SessionTurnRef =
   | {
@@ -1535,6 +1557,66 @@ export async function noteThreadMessage(input: {
     if (!added.length) return
     await saveFile(file)
     for (const record of added) notify(record)
+  })
+}
+
+/**
+ * A person wrote to the room, naming nobody. Each agent there whose runtime
+ * reads turns whole gets it to read, as a turn of its own in that thread;
+ * the others hear of it in what waits for them (preview). Returns the
+ * agents it queued for.
+ */
+export async function noteRoomMessage(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  authorId: string
+  createdAt: string
+  recipients: ReadonlyArray<{ participantId: string; identityId: string }>
+}): Promise<string[]> {
+  const takers = (await readDeliveryState()).turnParticipants
+  const wanted = input.recipients.filter(
+    (recipient) =>
+      recipient.participantId !== input.authorId &&
+      takers.has(recipient.participantId)
+  )
+  if (!wanted.length) return []
+  const conversation = threadLocationKey(input.location)
+  return serialized(async () => {
+    const file = await loadFile()
+    const added: DeliveryRecord[] = []
+    for (const recipient of wanted) {
+      if (
+        file.deliveries.some(
+          (record) =>
+            record.messageId === input.messageId &&
+            record.threadId === input.threadId &&
+            record.identityId === recipient.identityId &&
+            threadLocationKey(record.location) === conversation
+        )
+      )
+        continue
+      const record: DeliveryRecord = {
+        messageId: input.messageId,
+        threadId: input.threadId,
+        location: input.location,
+        authorId: input.authorId,
+        participantId: recipient.participantId,
+        identityId: recipient.identityId,
+        state: "queued",
+        revision: 0,
+        attempts: 0,
+        context: true,
+        createdAt: input.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
+      file.deliveries.push(record)
+      added.push(record)
+    }
+    if (!added.length) return []
+    await saveFile(file)
+    for (const record of added) notify(record)
+    return added.map((record) => record.participantId)
   })
 }
 

@@ -56,7 +56,9 @@ import {
   getThreadActivity,
   latestThreadActivity,
   markThreadDeliveryReplied,
+  noteRoomMessage,
   noteThreadMessage,
+  turnReadAt,
   nextThreadDeliveryEligibleAt,
   releaseFromTurn,
   progressThreadDelivery,
@@ -75,9 +77,11 @@ import {
   type ThreadActivityLookup,
 } from "./thread-delivery-store.ts"
 import { reconcileCommentTurns } from "./session-turns.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import {
   appendThreadMessage,
   assignThreadMessage,
+  roomReaders,
   withdrawThreadRequests,
   createThread,
   reactToThreadMessage,
@@ -136,6 +140,16 @@ type ThreadIdentity = Pick<
 >
 
 export interface PostThreadInput {
+  /**
+   * The newest message the writer has read in the thread (preview). Others
+   * having written since refuses the post with what they wrote.
+   */
+  readThrough?: number
+  /**
+   * Check a post under the lease of a runtime that reads turns whole
+   * against what its turn showed it (preview).
+   */
+  checkTurnRead?: boolean
   title?: string
   location?: ThreadLocation
   /** @deprecated Use location instead. */
@@ -756,6 +770,25 @@ export async function postThreadMessageWithStored(
             !toRoom
           ? otherParticipant(existing.members, actor.id)
           : undefined
+      // What the writer has read: what it says, or for a runtime that reads
+      // turns whole, posting under its lease, the thread when its turn was
+      // handed to it, or up to its own newest post since, which was checked
+      // the same way.
+      let readThrough = input.readThrough
+      if (
+        readThrough === undefined &&
+        input.checkTurnRead &&
+        input.deliveryLeaseId
+      ) {
+        const readAt = await turnReadAt(actor.id, input.deliveryLeaseId)
+        if (readAt)
+          readThrough = existing.messages
+            .filter(
+              (message) =>
+                message.createdAt <= readAt || message.authorMemberId === actor.id
+            )
+            .reduce((newest, message) => Math.max(newest, message.sequence), 0)
+      }
       const replyLocation = location
       const append = async () => {
         await assertCurrentThreadRecipients(
@@ -788,6 +821,7 @@ export async function postThreadMessageWithStored(
                 ),
               }
             : {}),
+          ...(readThrough !== undefined ? { readThrough } : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -956,6 +990,30 @@ export async function postThreadMessageWithStored(
         threadRevision: result.thread.revision,
       }))
     activity ??= queued
+  }
+  // A person's message to a room of three or more, naming nobody, is for
+  // every agent there to read: a runtime that reads turns whole gets it as a
+  // turn (preview), and sessions find it in what waits for them.
+  if (
+    result.created &&
+    actor.kind === "human" &&
+    configuredMcpSurface() === "preview" &&
+    result.thread.members.length > 2 &&
+    !result.message.notifyIdentityIds.length &&
+    !messageAsks(result.thread, result.message).length
+  ) {
+    for (const participantId of await noteRoomMessage({
+      location: resultLocation,
+      threadId: result.thread.id,
+      messageId: result.message.id,
+      authorId: actor.id,
+      createdAt: result.message.createdAt,
+      recipients: roomReaders(result.thread, actor.id).map((reader) => ({
+        participantId: reader.memberId,
+        identityId: reader.identityId,
+      })),
+    }))
+      signalInbox(participantId)
   }
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.

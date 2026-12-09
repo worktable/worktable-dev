@@ -35,7 +35,7 @@ export interface NoticeTarget {
 /** One item waiting on an agent, as tools return it. */
 export interface PendingNotice {
   itemId: string
-  kind: "comment" | "threadRequest" | "threadReply" | "commentReply"
+  kind: "comment" | "threadRequest" | "threadReply" | "commentReply" | "threadRoom"
   revision: number
   at: string
   spaceId: string | null
@@ -269,7 +269,8 @@ export async function noticesFor(
         from,
         // A reply is never quoted unasked, as with comment replies.
         personWords:
-          source.kind === "threadRequest" && source.from.kind === "person",
+          (source.kind === "threadRequest" || source.kind === "threadRoom") &&
+          source.from.kind === "person",
         personPassage: false,
         excerpt: source.excerpt,
         onTopic: target.threadId === source.threadId,
@@ -370,6 +371,9 @@ function line(notice: PendingNotice, mode: "ambient" | "requested"): string {
   if (notice.kind === "threadReply") {
     return `- ${from} replied to your message ${at}${said(notice, mode)} Message ${notice.messageId}.`
   }
+  if (notice.kind === "threadRoom") {
+    return `- ${from} wrote to the room ${at}${said(notice, mode)} Message ${notice.messageId}.`
+  }
   return `- ${from} asked you ${at}${said(notice, mode)} Message ${notice.messageId}.`
 }
 
@@ -382,6 +386,8 @@ function reminder(notice: PendingNotice): string {
       return `- ${quoted(notice.from.name)} replied to you on a comment here: Comment ${notice.annotationId}.`
     case "threadReply":
       return `- ${quoted(notice.from.name)} replied to your message here: Message ${notice.messageId}.`
+    case "threadRoom":
+      return `- ${quoted(notice.from.name)} wrote to the room here: Message ${notice.messageId}.`
     default:
       return `- A message from ${quoted(notice.from.name)} here still waits on you: Message ${notice.messageId}.`
   }

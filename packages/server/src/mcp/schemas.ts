@@ -860,7 +860,7 @@ export const ClaimThreadDeliveryInput = z.object({
     .boolean()
     .optional()
     .describe(
-      "Take a thread's turn whole: every message waiting for you in it comes under one lease, as turn, oldest first. Answer each of turn.asks with responseTo and the lease; the rest came while you last held the thread, for you to read."
+      "Take a thread's turn whole: a new turn holds every message waiting for you in it, under one lease, as turn, oldest first. A turn that comes back to you comes as it was; what came since waits for the next. Answer each of turn.asks with responseTo and the lease; the rest came while you last held the thread, for you to read."
     ),
 })
 

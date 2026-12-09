@@ -391,7 +391,12 @@ function requireLease(
   participantId: string
 ): DeliveryRecord {
   // A turn shares one lease: once the agent has answered the message or
-  // comment the lease was reported against, another one still holds it.
+  // comment the lease was reported against, another one of that turn still
+  // holds it. A message from outside the turn never does.
+  const holder = file.deliveries.find(
+    (delivery) =>
+      delivery.leaseId === leaseId && delivery.participantId === participantId
+  )
   const record =
     file.deliveries.find(
       (delivery) =>
@@ -399,11 +404,15 @@ function requireLease(
         delivery.leaseId === leaseId &&
         delivery.participantId === participantId
     ) ??
-    file.deliveries.find(
+    (holder?.batchId !== undefined &&
+    file.deliveries.some(
       (delivery) =>
-        delivery.leaseId === leaseId &&
-        delivery.participantId === participantId
+        delivery.messageId === messageId &&
+        delivery.participantId === participantId &&
+        delivery.batchId === holder.batchId
     )
+      ? holder
+      : undefined)
   if (
     !record ||
     !record.leaseExpiresAt ||
@@ -746,8 +755,20 @@ export async function retryGrokBotDelivery(input: {
  * waits as an ask, again if the agent had already read it.
  */
 function asAsk(record: DeliveryRecord, now: string): void {
+  // Handed out to read, it was never asked of the agent: it leaves that turn
+  // and waits as an ask for the next one.
+  const handedToRead = record.context === true && held(record)
   record.context = undefined
-  if (record.state === "replied" || record.state === "failed") {
+  if (handedToRead) {
+    record.leaseId = undefined
+    record.leaseExpiresAt = undefined
+    record.handedAt = undefined
+  }
+  if (
+    handedToRead ||
+    record.state === "replied" ||
+    record.state === "failed"
+  ) {
     record.state = "queued"
     record.attempts = 0
     record.batchId = undefined
@@ -854,6 +875,8 @@ export async function noteThreadMessage(input: {
         record.threadId === input.threadId &&
         held(record) &&
         (record.handedAt === undefined || record.handedAt <= input.createdAt) &&
+        (record.leaseExpiresAt === undefined ||
+          record.leaseExpiresAt > input.createdAt) &&
         threadLocationKey(record.location) === conversation
     )
   const state = await readDeliveryState()
@@ -1420,7 +1443,10 @@ export async function nextThreadDeliveryEligibleAt(
     const key = conversationKey(record)
     if (seen.has(key)) continue
     seen.add(key)
-    const heldUntil = busy.get(key) ?? settling.get(key)
+    // A turn going again doesn't wait for a page to settle; a new one does.
+    const heldUntil =
+      busy.get(key) ??
+      (record.batchId === undefined ? settling.get(key) : undefined)
     const boundary =
       heldUntil !== undefined
         ? heldUntil
@@ -1528,6 +1554,9 @@ export async function claimThreadDelivery(
         exhausted.push(record)
         continue
       }
+      // Chosen already: the rest of the scan only lets go of what this
+      // runtime doesn't take.
+      if (candidate) continue
       // One turn per conversation at a time.
       const key = conversationKey(record)
       if (busy.has(key) || blocked.has(key)) continue
@@ -1563,7 +1592,6 @@ export async function claimThreadDelivery(
         continue
       }
       candidate = record
-      break
     }
     if (!candidate && exhausted.length === 0) {
       if (learned) await saveFile(file)

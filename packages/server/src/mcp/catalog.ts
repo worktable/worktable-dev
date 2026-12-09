@@ -1549,7 +1549,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_delivery_claim: (tool) => ({
     ...tool,
     description:
-      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set turns to take a thread's turn whole: every message waiting for you in one thread, under one lease. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
+      "For an agent runtime that delivers thread messages: claim the messages addressed to you, waiting up to waitSeconds. Set turns to take a thread's turn whole: every message waiting for you in one thread, under one lease; a turn that comes back to you comes as it was. Set comments to also claim comments sent to you; the comments waiting on one page come together as kind comments. Each comes with a leaseId for worktable_delivery_report. Pass registerAs on first use to register as a participant.",
     inputSchema: tool.inputSchema.extend({ turns: deliveryClaim.turns! }),
     outputFields: { ...tool.outputFields, delivery: ClaimedTurnDeliveryOutput },
   }),

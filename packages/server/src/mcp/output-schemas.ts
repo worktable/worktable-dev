@@ -907,7 +907,7 @@ export const ClaimedTurnDeliveryOutput = z
                 PortableLegacyThreadMessageSchema,
               ])
             )
-            .describe("Every message waiting for you in this thread, oldest first."),
+            .describe("The turn's messages, oldest first: what waited for you in this thread when it was first handed out."),
           asks: z
             .array(z.string())
             .describe(

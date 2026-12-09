@@ -2590,6 +2590,47 @@ describe("thread service", () => {
     expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
   })
 
+  it("asks for a line once it is assigned, though its turn handed it out to read", async () => {
+    const turns = { turns: true }
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "assigned-context-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    const line = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "And tell me which link you used.",
+      idempotencyKey: "assigned-context-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "It works.",
+      idempotencyKey: "assigned-context-answer",
+      responseTo: ask.messageId,
+      deliveryLeaseId: turn.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const reading = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(reading).toMatchObject({ messageId: line.messageId, turn: { asks: [] } })
+
+    // Finn assigns that line to Atlas while Atlas reads it: it comes again,
+    // in a turn of its own, as an ask.
+    await assignResponseRequest(finn, {
+      location: ask.location,
+      threadId: ask.threadId,
+      messageId: line.messageId,
+      identityId: turn.identityId,
+    })
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toMatchObject({
+      messageId: line.messageId,
+      turn: { asks: [line.messageId] },
+    })
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

@@ -566,9 +566,22 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
+    // A retry keeps what its saved reply was: an answer to the turn's message
+    // only if it was recorded as one, whatever was assigned since.
+    const saved = existing.messages.find(
+      (message) =>
+        message.authorMemberId === actor.id &&
+        message.idempotencyKey === input.idempotencyKey
+    )
     if (
       turnMessage &&
-      !asksIdentity(existing, turnMessage, replyingAs)
+      !(saved
+        ? existing.messages.some(
+            (message) =>
+              message.id === turnMessage &&
+              message.responseRequest?.respondedBy === saved.id
+          )
+        : asksIdentity(existing, turnMessage, replyingAs))
     ) {
       input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
       responseTo = undefined

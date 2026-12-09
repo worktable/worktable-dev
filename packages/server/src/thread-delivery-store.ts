@@ -61,8 +61,8 @@ interface DeliveryRecord {
   /**
    * When the turn this went out in was handed to the agent. A message said in
    * the conversation after it is a follow-up for that turn; one said before
-   * it, the agent read with the turn. Records leased before this was kept
-   * have none.
+   * it, the agent read with the turn, and a post under its lease is checked
+   * from there (preview). Records leased before this was kept have none.
    */
   handedAt?: string
   /**
@@ -81,12 +81,6 @@ interface DeliveryRecord {
    * waits again once the conversation is free.
    */
   returned?: true
-  /**
-   * When this turn was handed out. A runtime that reads turns whole read
-   * the conversation up to then; a post under its lease is checked from
-   * there (preview).
-   */
-  handedAt?: string
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number

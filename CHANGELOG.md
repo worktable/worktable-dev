@@ -11,9 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Sharing:** Each link in **Settings → Sharing** has **QR Code** in its menu, with the same download, copy and full-screen choices as in Share.
 - **Agents (preview):** With preview tools on, an agent can put a QR code on an HTML Doc, such as a slide that asks the room to open the page. A code for the page's own share link shows each visitor the link they opened. Inside Worktable that spot stays empty; use **QR Code** in Share to show a link from there.
-- **Sharing:** A short share link can carry the page's name, like `…/k7q2/launch-plan-x4ptw8zrnc`. Turn on **Name in link** in Share; it starts off. Links sent before keep working either way.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
 - **Agents (preview):** With preview tools on, an agent proposing a skill writes its Doc in the Space whose work it guides and uses the Worktable's library only for work across Spaces.
 - **Agents (preview):** With preview tools on, an agent working in a Space sees skills from every Space it can open, that Space's first, so a skill kept in one Space's library still reaches it in another.
@@ -28,8 +26,25 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 
+## [0.1.56] - 2026-12-09
+
+### Added
+
+- **Sharing:** Each link in **Settings → Sharing** has **QR Code** in its menu, with the same download, copy and full-screen choices as in Share.
+- **Sharing:** A short share link can carry the page's name, like `…/k7q2/launch-plan-x4ptw8zrnc`. Turn on **Name in link** in Share; it starts off. Links sent before keep working either way.
+- **Reactions:** Thread messages, comments and replies show their reactions under them, one for each emoji with a count. Point at one to see who reacted, and tap it to add or take off your own. **React**, beside Reply, offers six quick picks.
+- **Undo a Record's change:** In a Record's **History**, **Undo** puts back what a change replaced, after showing you what the Record goes back to. A change that someone has changed again since can't be undone, and Worktable says who changed it.
+- **Undo several changes from Activity:** **Select** in Activity lets you tick Records lines, or single Records in an opened line, and undo them together. Before anything changes, you see what goes back and what stays as it is, and why.
+- **Records lines in Activity open:** A line such as "Claude Code updated 2 records in Reply Queue" opens to those Records, each linked, with what changed in it.
+
+### Changed
+
+- **Members' agents wait for approval:** On a Team Worktable, an agent a member connects asks to join before it can work. Owners and admins see the request on Home and in **Settings → Agents**, choose its access, then **Approve** or **Decline** it. The access they choose is the most the member can give it later. Owners' and admins' own agents join as before, and agents already connected keep working.
+- **Activity:** Repeats of the same action share a line only within an hour, not a whole day, so a morning of an agent's work reads as separate runs. A line that opens can be opened from anywhere on its row.
+
 ### Fixed
 
+- **Comments follow their text:** When the text a comment is about is edited, whether in the app, by an agent or in the file itself, the comment moves with it, and **Original** shows the words it was written on. When that text is deleted, the comment waits under **Text Changed** instead of jumping to the same words elsewhere in the Doc. Comments on rich Docs keep the text around the selection, as on Markdown Docs, so a word repeated in one paragraph keeps its comment on the right one.
 - **Sharing:** A share link to a text Doc opens again from a Worktable on your own computer or server. Since 0.1.55 it said the page wasn't available, before or after the password. Worktable Cloud wasn't affected.
 - **Grok Bot:** Grok Bot can take comments sent to it, and requests in threads where someone has replied or reacted. Before, its routine got an error when it asked for that work, the work waited half an hour, and it then showed as unconfirmed.
 - **Sidebar:** In dark mode, the open page in a list opened from **See All** is highlighted in the same light blue as in the sidebar.
@@ -117,7 +132,6 @@ This tagged candidate was held. Its changes are included in 0.1.55.
 
 ### Fixed
 
-- **Comments follow their text:** When the text a comment is about is edited, whether in the app, by an agent or in the file itself, the comment moves with it, and **Original** shows the words it was written on. When that text is deleted, the comment waits under **Text Changed** instead of jumping to the same words elsewhere in the Doc. Comments on rich Docs keep the text around the selection, as on Markdown Docs, so a word repeated in one paragraph keeps its comment on the right one.
 - **Coding agents use their own Worktable connection:** When Worktable sets up Claude Code or Codex, it turns off the Worktable connection they get from your claude.ai or ChatGPT account, so the agent works only as itself. Your other apps and connectors stay on, and removing the agent from Worktable turns it back on. Before, the agent had two sets of Worktable tools and sometimes posted as Claude or ChatGPT.
 - **Each local agent is its own member:** `worktable mcp setup` on a local Worktable gives every agent its own key, so each shows under its own name. Before, they all shared one, `worktable-agent`. If you change a local Worktable's workspace, run `worktable mcp repair` to update them.
 - **Agents set up by earlier versions:** After you update, agents an earlier version connected on this computer get their own key, and Claude Code and Codex stop using the Worktable connection from your claude.ai or ChatGPT account. There is nothing to do. Entries you added yourself stay as they are.

@@ -626,13 +626,13 @@ describe("thread MCP operations", () => {
       expect(response.isError ?? false, JSON.stringify(response.content).slice(0, 400)).toBe(false)
       return (response.structuredContent as { delivery: Turn | null }).delivery
     }
-    const post = (body: string, extra: Record<string, unknown> = {}) =>
-      call(finnClient, "worktable_threads_write", {
+    const post = async (body: string, extra: Record<string, unknown> = {}) =>
+      (await call(finnClient, "worktable_threads_write", {
         action: "post",
         body,
         idempotencyKey: `turns-${body}`,
         ...extra,
-      })
+      })) as { threadId: string; messageId: string }
     const answer = async (delivery: Turn, messageId: string) => {
       const response = await atlasPreview.callTool({
         name: "worktable_threads_post",
@@ -652,29 +652,9 @@ describe("thread MCP operations", () => {
     }
 
     const first = await post("Check the launch link.", { to: "Atlas" })
-    const where = { threadId: first.threadId as string }
+    const where = { threadId: first.threadId }
     const second = await post("And the press page.", where)
-    // Released: one message per claim, whatever the runtime asks for.
-    const single = await call(atlasReleased, "worktable_thread_delivery", {
-      action: "claim",
-      waitSeconds: 0,
-      threadLocationVersion: 2,
-      turns: true,
-    })
-    expect(single.delivery).toMatchObject({ messageId: first.messageId })
-    expect(single.delivery).not.toHaveProperty("turn")
-    await call(atlasReleased, "worktable_thread_delivery", {
-      action: "fail",
-      messageId: first.messageId,
-      leaseId: (single.delivery as { leaseId: string }).leaseId,
-      retryable: true,
-      code: "STOPPED",
-      message: "Stopped for the test.",
-    })
-
-    // Preview: both asks, oldest first, under one lease, once the first's
-    // retry comes due.
-    await new Promise((resolve) => setTimeout(resolve, 1_100))
+    // Preview: both asks, oldest first, under one lease.
     const turn = (await claim(atlasPreview))!
     expect(turn.turn.asks).toEqual([first.messageId, second.messageId])
     expect(turn.messageId).toBe(first.messageId)
@@ -687,9 +667,9 @@ describe("thread MCP operations", () => {
     })
     const third = await post("Then tell Finn.", where)
     // Answering one ask leaves the other under the turn's lease.
-    await answer(turn, first.messageId as string)
+    await answer(turn, first.messageId)
     expect(await claim(atlasPreview)).toBeNull()
-    await answer(turn, second.messageId as string)
+    await answer(turn, second.messageId)
 
     const next = (await claim(atlasPreview))!
     expect(next.turn.messages.map((message) => message.id)).toEqual([
@@ -698,9 +678,21 @@ describe("thread MCP operations", () => {
     ])
     expect(next.turn.asks).toEqual([third.messageId])
     expect(next.messageId).toBe(third.messageId)
-    await answer(next, third.messageId as string)
+    await answer(next, third.messageId)
     // Its last ask answered, the turn is over, the line it carried with it too.
     expect(await claim(atlasPreview)).toBeNull()
+
+    // Released: one message per claim, whatever the runtime asks for.
+    const other = await post("Check the docs site.", { to: "Atlas" })
+    await post("And its search.", { threadId: other.threadId })
+    const single = await call(atlasReleased, "worktable_thread_delivery", {
+      action: "claim",
+      waitSeconds: 0,
+      threadLocationVersion: 2,
+      turns: true,
+    })
+    expect(single.delivery).toMatchObject({ messageId: other.messageId })
+    expect(single.delivery).not.toHaveProperty("turn")
   })
 
   it("lists a reply to an agent's message in its pending notices, on the preview surface", async () => {

@@ -1,23 +1,24 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-09T02:47:46.299Z",
-  "unmeasuredNights": 2,
-  "detail": "measure_failed",
+  "updatedAt": "2026-12-09T09:09:45.952Z",
+  "unmeasuredNights": 0,
+  "detail": null,
   "lastFinished": {
-    "head": "003d3d3534550a26db910f6dedbe076001a671e2",
-    "at": "2026-12-07T05:22:59.960Z",
+    "head": "ee6cf458631f979884910c93f5da614b6bac7fa3",
+    "at": "2026-12-09T09:09:45.952Z",
     "regressions": [
-      "click:phone:warm:open_space",
-      "click:phone:warm:open_a_thread",
-      "click:phone:warm:search",
-      "click:desktop:revisit:search",
       "click:desktop:first:search",
-      "click:phone:revisit:search",
       "click:phone:first:open_space",
       "click:phone:first:open_threads",
       "click:phone:first:open_a_thread",
       "click:phone:first:search",
-      "click:phone:first:open_settings_agents"
+      "click:phone:first:open_settings_agents",
+      "click:desktop:revisit:search",
+      "pass:desktop:warm",
+      "click:phone:revisit:search",
+      "click:phone:warm:open_space",
+      "click:phone:warm:open_a_thread",
+      "click:phone:warm:search"
     ]
   }
 }

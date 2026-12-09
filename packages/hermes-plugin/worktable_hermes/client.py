@@ -49,8 +49,10 @@ def parse_envelope(envelope: dict) -> dict:
     if isinstance(result, dict):
         return result
     if isinstance(result, str):
+        # Without structured content, Hermes joins every text block into one
+        # string: Worktable's JSON comes first, and notices may follow it.
         try:
-            parsed = json.loads(result)
+            parsed, _ = json.JSONDecoder().raw_decode(result.lstrip())
         except ValueError:
             raise WorktableError("INVALID_RESULT", "Worktable returned a non-JSON result") from None
         if isinstance(parsed, dict):

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- With preview tools on in Worktable, Hermes takes requests and comments again. Before, the notices Worktable adds after a result made Hermes reject every claim and reconnect.
+
 ## 0.1.7
 
 - The README says that a Hermes profile connects to one Worktable, and how to have Hermes in a second one.

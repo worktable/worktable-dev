@@ -31,7 +31,7 @@ import {
   noteWaiting,
   waitSince,
 } from "../pending-wait.ts"
-import { heldElsewhere, releaseWaitTask } from "../session-turns.ts"
+import { heldElsewhere, noteWaitPoll, releaseWaitTask } from "../session-turns.ts"
 import { ownSpaceId, WrongWorktableError } from "../worktable-handle.ts"
 import {
   EventsError,
@@ -591,6 +591,7 @@ async function pendingWaitTask(
   }
   const now = new Date().toISOString()
   const holderId = task.holdId ?? task.id
+  if (exchange.server.surface === "preview") await noteWaitPoll()
   // Nothing new in scope since the wait started: answer without building a
   // read. Items elsewhere move the revision, so they are filtered here too,
   // or every later poll would run a full read.

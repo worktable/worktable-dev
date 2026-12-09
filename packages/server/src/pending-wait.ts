@@ -143,6 +143,7 @@ export async function waitForPending(
         includeReleased: true,
         holdId: activeHoldId,
         holdTurns: options.holdTurns === true,
+        skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,
         onNewlyAcquired: (ids) => {
@@ -186,6 +187,7 @@ export async function waitForPending(
         since,
         holdId: activeHoldId,
         holdTurns: options.holdTurns === true,
+        skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,
         onNewlyAcquired: (ids) => {
@@ -222,6 +224,7 @@ async function readyPending(
     | "includeReleased"
     | "holdId"
     | "holdTurns"
+    | "skipHeldTurns"
     | "holdDurationMs"
     | "signal"
     | "onNewlyAcquired"

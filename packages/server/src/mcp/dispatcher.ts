@@ -4087,6 +4087,7 @@ async function _dispatchOperationInner(
               holdId: waitHold.holdId,
               holdNonce: waitHold.nonce,
               holdTurns: context.surface === "preview",
+              skipHeldTurns: true,
               includeReleased: waitHold.includeReleased,
             }
           : {}),

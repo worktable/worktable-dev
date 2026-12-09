@@ -2867,10 +2867,23 @@ describe("thread service", () => {
     expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
     expect(shown(await wait())).toEqual([])
 
-    // A runtime holds the ask: a waiting session skips it.
+    // A runtime holds the ask: a waiting session skips it, and so does a wait
+    // that holds nothing itself, as on the released surface.
     const second = await asked("Check the press page.", "one-holder-second")
-    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(second.messageId)
+    const claimed = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claimed.messageId).toBe(second.messageId)
     expect(shown(await wait())).toEqual([])
+    const plain = () => waitForPending(atlas, {}, { seconds: 0, hold: false })
+    expect(shown(await plain())).toEqual([])
+    // The runtime gives it back: it is offered to a wait again.
+    await failDelivery(atlas, {
+      messageId: claimed.messageId,
+      leaseId: claimed.leaseId,
+      retryable: true,
+      code: "STOPPED",
+      message: "Stopped before answering.",
+    })
+    expect(shown(await plain())).toEqual([second.messageId])
 
     // The session goes quiet past its deadline: the turn is handed back once.
     await expireDeliveryLease(first.messageId)

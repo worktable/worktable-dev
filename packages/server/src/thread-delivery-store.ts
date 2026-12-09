@@ -359,6 +359,10 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
     return readState
   }
   const { deliveries, commentParticipants, turnParticipants } = await loadFile()
+  // The server keeps one timer for session leases; after a restart it comes
+  // back from the leases on file, before anything is written.
+  if (startedAt !== undefined && !sessionLapseTimer)
+    scheduleSessionLapse({ deliveries } as DeliveryFile)
   commentTakers = new Set(commentParticipants)
   readState = {
     path,
@@ -787,14 +791,17 @@ function settleLapsed(
       record.state = "queued"
       record.error = undefined
     }
-    if (session) endedSessionTurns.push(sessionEnd(record))
+    // Whoever held it, a turn that waits again is offered to waits; a
+    // session's that was marked is told too, so its hold is let go.
+    if (session || record.state === "queued")
+      endedSessionTurns.push(sessionEnd(record))
   }
   return lapsed
 }
 
 // ── Turns that waiting sessions take (preview) ───────────
 
-/** A turn a session held that ended without an answer. */
+/** A turn that ended without an answer: lapsed, given back or handed back. */
 export interface SessionTurnEnd {
   participantId: string
   /** A thread message, or a comment's request id. */
@@ -810,7 +817,7 @@ export interface SessionTurnEnd {
 const endedSessionTurns: SessionTurnEnd[] = []
 const sessionTurnListeners = new Set<(ended: SessionTurnEnd[]) => void>()
 
-/** Hear turns that sessions held end without an answer: lapsed or given back. */
+/** Hear turns end without an answer: a session's or a runtime's, lapsed or given back. */
 export function onSessionTurnsEnded(
   listener: (ended: SessionTurnEnd[]) => void
 ): () => void {
@@ -873,6 +880,14 @@ function scheduleSessionLapse(file: DeliveryFile): void {
     Math.max(earliest - Date.now(), 0)
   )
   sessionLapseTimer.unref?.()
+}
+
+/** The server's timer for session leases, from what is on file, if it isn't set. */
+export async function ensureSessionLapseTimer(): Promise<void> {
+  if (startedAt === undefined || sessionLapseTimer) return
+  scheduleSessionLapse({
+    deliveries: (await readDeliveryState()).deliveries,
+  } as DeliveryFile)
 }
 
 /**
@@ -978,7 +993,9 @@ export async function sessionItemsHeldElsewhere(
     const record = findTurnRecord(file, participantId, ref)
     if (!record) continue
     const holder = holders.get(conversationKey(record))
-    if (holder && holder.holdId !== holdId) elsewhere.add(ref.key)
+    // A runtime's turn is never a wait's own.
+    if (holder && (holder.holdId === undefined || holder.holdId !== holdId))
+      elsewhere.add(ref.key)
   }
   return elsewhere
 }
@@ -997,11 +1014,18 @@ export async function takeSessionTurns(
   participantId: string,
   refs: readonly SessionTurnRef[],
   holder: { holdId: string; nonce?: string; durationMs?: number }
-): Promise<{ held: Set<string>; elsewhere: Set<string>; newlyHeld: string[] }> {
+): Promise<{
+  held: Set<string>
+  elsewhere: Set<string>
+  newlyHeld: string[]
+  /** Items the store has no turn for, such as after app data was lost. */
+  untracked: Set<string>
+}> {
   const result = {
     held: new Set<string>(),
     elsewhere: new Set<string>(),
     newlyHeld: [] as string[],
+    untracked: new Set<string>(),
   }
   if (!refs.length) return result
   // A Grok Bot takes its work by its routine's claims, never by a wait.
@@ -1019,7 +1043,10 @@ export async function takeSessionTurns(
     const durationMs = holder.durationMs ?? DEFAULT_EXECUTION_DEADLINE_MS
     for (const ref of refs) {
       const record = findTurnRecord(file, participantId, ref)
-      if (!record || record.context) continue
+      if (!record || record.context) {
+        result.untracked.add(ref.key)
+        continue
+      }
       const key = conversationKey(record)
       const current = holders.get(key)
       if (current && current.holdId !== holder.holdId) {
@@ -2287,6 +2314,7 @@ export async function failThreadDelivery(input: {
           : undefined
       member.revision += 1
       member.updatedAt = new Date(nowMs).toISOString()
+      if (member.state === "queued") endedSessionTurns.push(sessionEnd(member))
     }
     await saveFile(file)
     for (const member of group) notify(member)

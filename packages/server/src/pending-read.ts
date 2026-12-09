@@ -53,6 +53,11 @@ export interface PendingReadInput {
   holdDurationMs?: number
   /** Include items whose prior hold was released/expired even when `undelivered` is true. */
   includeReleased?: boolean
+  /**
+   * A wait: skip what another holder of this agent's has, a runtime or a
+   * session holding its conversation's turn, even without a hold of its own.
+   */
+  skipHeldTurns?: boolean
   /** Abort signal: avoid acquiring holds or marking delivered once aborted. */
   signal?: AbortSignal
   /** Internal hook reporting item IDs newly claimed by this call (for abort rollback). */
@@ -140,7 +145,8 @@ export async function readPending(
   })
   // A wait skips what another holder of this agent's has: a runtime, or
   // another session, holding its conversation's turn.
-  const elsewhere = skipOtherHolds
+  const elsewhere =
+    skipOtherHolds || input.skipHeldTurns
     ? await heldElsewhere(
         participant.id,
         candidates,

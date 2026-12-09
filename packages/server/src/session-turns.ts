@@ -14,13 +14,16 @@ import {
   acquirePendingHolds,
   isPendingHeldByOther,
   pendingFor,
+  pendingRevision,
   releasePendingHoldsByNonce,
   releasePendingHoldsForItems,
   releasePendingItems,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
+  ensureSessionLapseTimer,
   onSessionTurnsEnded,
+  reconcileCommentDeliveries,
   releaseSessionTurns,
   sessionItemsHeldElsewhere,
   takeSessionTurns,
@@ -52,14 +55,21 @@ export async function heldElsewhere(
   holdId: string | undefined,
   turns: boolean
 ): Promise<Set<string>> {
-  const ref = (entry: PendingEntry) => (turns ? turnRef(entry) : null)
-  const refs = entries.flatMap((entry) => ref(entry) ?? [])
+  // A conversation's turn, held by a runtime or another session, is skipped
+  // by every wait: a released one too, which takes no turns itself.
+  const refs = entries.flatMap((entry) => turnRef(entry) ?? [])
   const elsewhere = refs.length
     ? await sessionItemsHeldElsewhere(participantId, refs, holdId)
     : new Set<string>()
-  for (const entry of entries)
-    if (!ref(entry) && isPendingHeldByOther(entry.itemId, holdId))
-      elsewhere.add(entry.itemId)
+  // A wait with a hold of its own skips what another wait holds in the
+  // pending list: replies, and on the released surface every item.
+  if (holdId)
+    for (const entry of entries)
+      if (
+        (!turns || !turnRef(entry)) &&
+        isPendingHeldByOther(entry.itemId, holdId)
+      )
+        elsewhere.add(entry.itemId)
   return elsewhere
 }
 
@@ -92,18 +102,17 @@ export async function holdForWait(
   const remaining = ordered.length - chosen.length
   const ref = (entry: PendingEntry) => (holder.turns ? turnRef(entry) : null)
   const refs = chosen.flatMap((entry) => ref(entry) ?? [])
-  if (refs.length) {
-    // Comments sent to a session have a turn once the store knows them.
-    const { reconcileParticipantDeliveries } = await import(
-      "./thread-service.ts"
-    )
-    await reconcileParticipantDeliveries(participantId, undefined, {
-      comments: true,
-    })
-  }
+  // A comment sent to a session has a turn once the store knows it. A thread
+  // request's was queued when it was asked.
+  if (refs.some((turn) => "requestId" in turn))
+    await reconcileCommentTurns(participantId)
   const turns = await takeSessionTurns(participantId, refs, holder)
+  // Whatever has no turn of its own is held by the pending list: replies,
+  // and a request the store lost track of.
+  const pendingHeld = (entry: PendingEntry) =>
+    !ref(entry) || turns.untracked.has(entry.itemId)
   const replies = acquirePendingHolds(
-    chosen.flatMap((entry) => (ref(entry) ? [] : [entry.itemId])),
+    chosen.flatMap((entry) => (pendingHeld(entry) ? [entry.itemId] : [])),
     holder.holdId,
     {
       ...(holder.durationMs !== undefined ? { durationMs: holder.durationMs } : {}),
@@ -116,9 +125,9 @@ export async function holdForWait(
   )
   const revisions = new Map<string, number>()
   for (const entry of chosen) {
-    const held = ref(entry)
-      ? turns.held.has(entry.itemId)
-      : replies.claimedRevisions.has(entry.itemId)
+    const held = pendingHeld(entry)
+      ? replies.claimedRevisions.has(entry.itemId)
+      : turns.held.has(entry.itemId)
     if (held) revisions.set(entry.itemId, live.get(entry.itemId) ?? entry.revision)
   }
   return {
@@ -140,11 +149,44 @@ export async function releaseForWait(
     wanted.has(entry.itemId)
   )
   const refs = entries.flatMap((entry) => turnRef(entry) ?? [])
+  // Each gives back only what this wait holds, so asking both is safe
+  // whichever way an item was held.
   if (refs.length) await releaseSessionTurns(participantId, { holdId, refs })
-  releasePendingHoldsForItems(
-    entries.flatMap((entry) => (turnRef(entry) ? [] : [entry.itemId])),
-    holdId
+  releasePendingHoldsForItems(itemIds, holdId)
+}
+
+/**
+ * The comments open for this agent, as turns the store can hold: new ones
+ * are added, closed ones retired. From the pending list alone, with no scan
+ * of the workspace's threads.
+ */
+export async function reconcileCommentTurns(participantId: string): Promise<void> {
+  // The revision first: anything the list sees after it is newer.
+  const seenRevision = await pendingRevision(participantId)
+  await reconcileCommentDeliveries(
+    participantId,
+    (await pendingFor(participantId)).flatMap((entry) =>
+      entry.source.kind === "comment"
+        ? [
+            {
+              spaceId: entry.source.spaceId,
+              annotationId: entry.source.annotationId,
+              requestId: entry.source.requestId,
+              page: entry.source.documentId ?? entry.source.path,
+              authorId: entry.source.from.id,
+              createdAt: entry.createdAt,
+              pendingRevision: entry.revision,
+            },
+          ]
+        : []
+    ),
+    seenRevision
   )
+}
+
+/** A wait polls: the server's timer for session leases is set. */
+export function noteWaitPoll(): Promise<void> {
+  return ensureSessionLapseTimer()
 }
 
 /** A wait task was cancelled: give back everything it took. */
@@ -156,7 +198,7 @@ export async function releaseWaitTask(
   releasePendingHoldsByNonce(participantId, nonce)
 }
 
-// A session's turn that ends without an answer is offered to a wait again.
+// A turn that ends without an answer is offered to a wait again.
 onSessionTurnsEnded((ended) => {
   releasePendingItems(
     ended.flatMap((turn) =>

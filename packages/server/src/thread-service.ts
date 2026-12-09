@@ -59,7 +59,6 @@ import {
   closeCommentDelivery,
   commentBatchReplied,
   commitCommentBatchReply,
-  reconcileCommentDeliveries,
   reconcileThreadDeliveries,
   requireThreadDeliveryLease,
   takesComments,
@@ -69,6 +68,7 @@ import {
   type ClaimedDelivery,
   type ThreadActivityLookup,
 } from "./thread-delivery-store.ts"
+import { reconcileCommentTurns } from "./session-turns.ts"
 import {
   appendThreadMessage,
   assignThreadMessage,
@@ -103,7 +103,6 @@ import {
   onPendingChange,
   pendingFor,
   pendingFrom,
-  pendingRevision,
 } from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { askingTextHash } from "./annotation-requests.ts"
@@ -1877,28 +1876,8 @@ export async function reconcileParticipantDeliveries(
   // Comments sent to an agent whose runtime takes them join its deliveries;
   // nobody else claims them. The revision is read first, so anything the
   // list sees after it is newer than the snapshot.
-  if (options.comments || (await takesComments(participantId))) {
-  const seenRevision = await pendingRevision(participantId)
-  await reconcileCommentDeliveries(
-    participantId,
-    (await pendingFor(participantId)).flatMap((entry) =>
-      entry.source.kind === "comment"
-        ? [
-            {
-              spaceId: entry.source.spaceId,
-              annotationId: entry.source.annotationId,
-              requestId: entry.source.requestId,
-              page: entry.source.documentId ?? entry.source.path,
-              authorId: entry.source.from.id,
-              createdAt: entry.createdAt,
-              pendingRevision: entry.revision,
-            },
-          ]
-        : []
-    ),
-    seenRevision
-  )
-  }
+  if (options.comments || (await takesComments(participantId)))
+    await reconcileCommentTurns(participantId)
   return reconcileThreadDeliveries(participantId, deliveries, {
     retireMissing: scan.complete,
     scannedLocations: scan.locations,

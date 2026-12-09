@@ -17,6 +17,7 @@ import {
   queueThreadDelivery,
   reconcileThreadDeliveries,
   declareServerStart,
+  ensureSessionLapseTimer,
 } from "./thread-delivery-store.ts"
 import { notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
@@ -323,6 +324,63 @@ describe("thread delivery state versions", () => {
         messageId: "msg_runtime",
         interrupted: true,
       })
+    } finally {
+      setSystemTime()
+      declareServerStart(null)
+    }
+  })
+
+  it("settles a session's lapsed turn after a restart without waiting for a write", async () => {
+    const start = Date.now()
+    // A session held this before the restart; its lease ends just after.
+    await writeFile(
+      deliveryFile,
+      `${JSON.stringify({
+        type: "worktable.thread-deliveries",
+        version: 4,
+        canonicalRevisions: {},
+        deliveries: [
+          {
+            messageId: "msg_session",
+            threadId: "thr_session",
+            location: { kind: "worktable" },
+            authorId: "ptc_owner",
+            participantId: "ptc_agent",
+            identityId: "idt_agent",
+            state: "accepted",
+            revision: 1,
+            attempts: 1,
+            leaseId: "lease_session",
+            leaseExpiresAt: new Date(start + 2 * 60_000).toISOString(),
+            session: { holdId: "wait_a" },
+            createdAt: new Date(start - 60_000).toISOString(),
+            updatedAt: new Date(start - 30_000).toISOString(),
+          },
+        ],
+      })}\n`,
+      "utf8"
+    )
+    // The server starts; its first look at the store sets the lease timer.
+    declareServerStart(start - 5 * 60_000)
+    try {
+      setSystemTime(new Date(start + 2 * 60_000 + 1))
+      await ensureSessionLapseTimer()
+      const settled = await new Promise<{ state: string; interrupted?: boolean }>(
+        (resolve) => {
+          const check = async () => {
+            const record = (
+              JSON.parse(await readFile(deliveryFile, "utf8")) as {
+                deliveries: Array<{ state: string; interrupted?: boolean }>
+              }
+            ).deliveries[0]!
+            if (record.state !== "accepted") resolve(record)
+            else setTimeout(check, 10)
+          }
+          void check()
+        }
+      )
+      // Handed back once to the agent, as interrupted.
+      expect(settled).toMatchObject({ state: "queued", interrupted: true })
     } finally {
       setSystemTime()
       declareServerStart(null)

@@ -2,6 +2,7 @@ import { Hono } from "hono"
 import { requireAgentManager } from "../auth.ts"
 import { z } from "zod"
 import { GrokBotEmailAddress } from "@worktable/hosted-contract"
+import { messageAsks } from "@worktable/types"
 import { GROK_BOT_SHORTCUT_MESSAGE, isGrokBotShortcut } from "@worktable/types"
 import { listAgentConnections } from "../agent-connection-store.ts"
 import { hasScope } from "../token-store.ts"
@@ -218,10 +219,9 @@ async function threadRequestOpen(
   identity: Parameters<typeof readThreadMessage>[0],
   delivery: Parameters<typeof readThreadMessage>[1] & { identityId: string }
 ): Promise<boolean> {
-  const { message } = await readThreadMessage(identity, delivery)
-  return (
-    message.responseRequest?.status === "open" &&
-    message.responseRequest.identityId === delivery.identityId
+  const { thread, message } = await readThreadMessage(identity, delivery)
+  return messageAsks(thread, message).some(
+    (ask) => ask.status === "open" && ask.identityId === delivery.identityId
   )
 }
 

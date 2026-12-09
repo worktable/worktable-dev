@@ -275,11 +275,16 @@ describe("thread service", () => {
       await postThreadMessage(mara, { ...followup, body: "Joining too", idempotencyKey: `joined-mara-${location.kind}`, notifyIdentityIds: [], responseIdentityId: null })
       expect((await postThreadMessage(owner, followup)).messageId).toBe(replied.messageId)
       expect((await postThreadMessage(owner, ask)).messageId).toBe(addressed.messageId)
-      await expect(postThreadMessage(owner, { ...ask, idempotencyKey: `ambiguous-${location.kind}` })).rejects.toThrow("A recipient is required")
+      // Naming nobody in a thread of three is a message to the room: saved,
+      // asking no one.
+      const toRoom = await postThreadMessage(owner, { ...ask, idempotencyKey: `room-${location.kind}` })
+      expect(toRoom.activity).toBeUndefined()
+      const roomMessage = (await readThreadMessages(owner, created.threadId)).messages.find((message) => message.id === toRoom.messageId)
+      expect(roomMessage?.responseRequest).toBeUndefined()
     })
   }
 
-  it("starts a multi-mention thread with only its chosen responder queued", async () => {
+  it("starts a multi-mention thread asking its chosen responder and each member a person mentions", async () => {
     const offered = await listThreadParticipants(owner, { kind: "worktable" })
     const identities = prospectiveDefaultConversationIdentities([], offered)
     const finnId = identities.find((identity) => identity.name === "Finn")!.id
@@ -298,7 +303,8 @@ describe("thread service", () => {
     expect(read.thread.members.map((member) => member.name).sort()).toEqual(["Atlas", "Finn", "Owner"])
     expect(read.messages[0]!.notifyIdentityIds).toEqual([finnId])
     expect(read.messages[0]!.responseRequest).toMatchObject({ identityId: atlasId, status: "open" })
-    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    // A person's mention asks Finn too.
+    expect((await claimNextThreadDelivery(finn, 0, 2))?.messageId).toBe(created.messageId)
     expect((await claimNextThreadDelivery(atlas, 0, 2))?.messageId).toBe(created.messageId)
     expect((await postThreadMessage(owner, input)).messageId).toBe(created.messageId)
 
@@ -316,6 +322,81 @@ describe("thread service", () => {
     expect(saved.thread.identities.find((identity) => identity.id === duplicate.id)?.name).toBe(duplicate.name)
     expect(saved.thread.members).toHaveLength(2)
     expect(saved.messages[0]!.responseRequest).toBeUndefined()
+  })
+
+  it("lets anyone talk to the room, and asks each member a person @mentions", async () => {
+    const kickoff = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Kick-off for the launch.",
+      idempotencyKey: "room-kickoff",
+    })
+    const where = { location: kickoff.location, threadId: kickoff.threadId }
+    // Finn joins by talking to the room: three members now.
+    await postThreadMessage(finn, {
+      ...where,
+      body: "Joining.",
+      idempotencyKey: "room-finn-joins",
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const first = (await claimNextThreadDelivery(atlas, 0, 2))!
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "On it.",
+      idempotencyKey: "room-atlas-answers",
+      responseTo: kickoff.messageId,
+      deliveryLeaseId: first.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+
+    // An agent's message naming nobody, as a runtime's own recovery post is:
+    // saved for the room, asking no one.
+    const recovery = await postThreadMessage(atlas, {
+      ...where,
+      body: "I'm continuing your interrupted request now.",
+      idempotencyKey: "room-atlas-recovery",
+    })
+    expect(recovery.activity).toBeUndefined()
+
+    // A person's @Name asks each member it names.
+    const asked = await postThreadMessage(owner, {
+      ...where,
+      body: "@Atlas and @Finn, which room is the demo in?",
+      idempotencyKey: "room-mentions",
+    })
+    const atlasTurn = (await claimNextThreadDelivery(atlas, 0, 2))!
+    const finnTurn = (await claimNextThreadDelivery(finn, 0, 2))!
+    expect([atlasTurn.messageId, finnTurn.messageId]).toEqual([
+      asked.messageId,
+      asked.messageId,
+    ])
+    // Finn answers with responseTo: Finn's ask closes, Atlas's still waits.
+    await postThreadMessage(finn, {
+      ...where,
+      body: "Cedar.",
+      idempotencyKey: "room-finn-answers",
+      responseTo: asked.messageId,
+      deliveryLeaseId: finnTurn.leaseId,
+    })
+    const activities = (await readThreadMessages(owner, kickoff.threadId)).activities
+    const askedOf = (identityId: string) =>
+      activities.find(
+        (activity) =>
+          activity.messageId === asked.messageId && activity.identityId === identityId
+      )?.state
+    expect(askedOf(finnTurn.identityId)).toBe("replied")
+    expect(askedOf(atlasTurn.identityId)).toBe("queued")
+
+    // An agent's @mention only tells.
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "@Finn, thanks.",
+      idempotencyKey: "room-atlas-mentions",
+      notifyIdentityIds: [finnTurn.identityId],
+      responseIdentityId: null,
+    })
+    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
   })
 
   it("keeps Worktable deliveries from legacy adapters until they opt into V2 locations", async () => {

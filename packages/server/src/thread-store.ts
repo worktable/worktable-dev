@@ -24,12 +24,16 @@ import type {
 } from "@worktable/types"
 import {
   defaultConversationIdentityId,
+  MENTION_ASKS_KEY,
+  messageAsks,
   PortableThreadSchema,
   prospectiveDefaultConversationIdentities,
   THREAD_LIFETIME_KEY,
   ThreadV3Schema,
   ThreadTitleSchema,
+  threadAnswers,
   threadBodyMentionsIdentity,
+  threadMentionAsks,
   threadLifetimeChoice,
   threadLocation,
   threadLocationKey,
@@ -101,6 +105,11 @@ export interface AppendThreadMessageInput {
    * one: in the app, the newest message from someone else above the box.
    */
   answering?: string
+  /**
+   * Its mentions ask the identities they name, as a person's do. An agent's
+   * mentions only tell.
+   */
+  mentionsAsk?: boolean
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -402,20 +411,22 @@ function idempotencyMatchKey(authorMemberId: string, key: string): string {
 function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
+  const answers = threadAnswers(thread)
   for (const message of thread.messages) {
-    const responseRequest = message.responseRequest
-    if (!responseRequest) continue
-    const reply = responseRequest.respondedBy
-      ? byId.get(responseRequest.respondedBy)
-      : undefined
-    requests.push({
-      messageId: message.id,
-      authorMemberId: message.authorMemberId,
-      createdAt: message.createdAt,
-      responseRequest,
-      ...(reply ? { repliedAt: reply.createdAt } : {}),
-      ...(responseRequest.status === "open" ? { openMessage: message } : {}),
-    })
+    // Its assigned request, and each identity a person's mention asked.
+    for (const responseRequest of messageAsks(thread, message, answers)) {
+      const reply = responseRequest.respondedBy
+        ? byId.get(responseRequest.respondedBy)
+        : undefined
+      requests.push({
+        messageId: message.id,
+        authorMemberId: message.authorMemberId,
+        createdAt: message.createdAt,
+        responseRequest,
+        ...(reply ? { repliedAt: reply.createdAt } : {}),
+        ...(responseRequest.status === "open" ? { openMessage: message } : {}),
+      })
+    }
   }
   // A reply stops telling its author once they write in the thread after
   // it or react to it.
@@ -1233,6 +1244,9 @@ export async function createThread(
       identities,
       revision: 1,
       messages: [message],
+      ...(input.mentionsAsk && notifyIdentityIds.length
+        ? { [MENTION_ASKS_KEY]: [message.id] }
+        : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1365,6 +1379,16 @@ export async function appendThreadMessage(
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
+        // A mention that asked this identity is answered by replying to it:
+        // the message itself is left as it is.
+        if (
+          request?.identityId !== intent.authorIdentityId &&
+          messageAsks(thread, candidate).some(
+            (ask) =>
+              ask.identityId === intent.authorIdentityId && ask.status === "open"
+          )
+        )
+          return candidate
         if (
           request?.identityId !== intent.authorIdentityId ||
           request.status !== "open"
@@ -1401,6 +1425,9 @@ export async function appendThreadMessage(
       ...named,
       revision: stored.revision + 1,
       messages: [...messages, message],
+      ...(input.mentionsAsk && message.notifyIdentityIds.length
+        ? { [MENTION_ASKS_KEY]: [...threadMentionAsks(named), message.id] }
+        : {}),
       updatedAt: now,
     }
     await writeThreadFile(next)

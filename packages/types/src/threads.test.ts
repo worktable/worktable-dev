@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  bodyMentions,
   ThreadSchema,
   ThreadV3Schema,
   threadLocation,
@@ -30,6 +31,20 @@ const base = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 }
+
+describe("mentions in a message body", () => {
+  it("finds each @Name, the longest name that fits, never inside a word", () => {
+    const identities = [
+      { id: "idt_claude", name: "Claude" },
+      { id: "idt_claude_code", name: "Claude Code" },
+      { id: "idt_pip", name: "Pip" },
+    ]
+    expect(
+      bodyMentions("@claude code and @Pip, mail ops@pip.dev", identities).sort()
+    ).toEqual(["idt_claude_code", "idt_pip"])
+    expect(bodyMentions("@Claude, and @Pipeline", identities)).toEqual(["idt_claude"])
+  })
+})
 
 describe("portable thread versions", () => {
   it("parses V1 and normalizes its Space location", () => {

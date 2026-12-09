@@ -805,9 +805,13 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
       unknownOtherPoll.result?.structuredContent.items.map((i) => i.excerpt) ?? []
     expect(unknownExcerpts).not.toContain("Preview held comment.")
     expect(unknownExcerpts).not.toContain("Second preview comment.")
-    // Cancelling predecessor task prevA releases ONLY prevA's hold, leaving successor
-    // task nextA's hold intact even though both share holdIdA.
+    // Both comments are on one page, one conversation, and its turn is A's.
+    // Cancelling predecessor task prevA gives back ONLY prevA's comment; the
+    // page stays A's through successor task nextA, so B still waits.
     await modernPost("tasks/cancel", { taskId: prevA.taskId }, { token, capabilities: tasks })
+    expect((await poll(prevB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // Once A's last wait there is cancelled, the page is free and B takes both.
+    await modernPost("tasks/cancel", { taskId: nextA.taskId }, { token, capabilities: tasks })
     const prevDoneB = (await poll(prevB.taskId)).reply.result as {
       status: string
       result?: { structuredContent: { holdId?: string; items: Array<{ excerpt: string }> } }
@@ -815,6 +819,7 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     expect(prevDoneB.status).toBe("completed")
     expect(prevDoneB.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
       "Preview held comment.",
+      "Second preview comment.",
     ])
     expect(prevDoneB.result?.structuredContent.holdId).toBeString()
     expect(prevDoneB.result?.structuredContent.holdId).not.toBe(holdIdA)

@@ -4061,7 +4061,11 @@ async function _dispatchOperationInner(
             since: input.since,
             ...(context.surface === "preview" && holdId ? { holdId } : {}),
           },
-          { signal: context.signal, hold: context.surface === "preview" }
+          {
+            signal: context.signal,
+            hold: context.surface === "preview",
+            holdTurns: context.surface === "preview",
+          }
         )
         if (context.surface !== "preview") {
           return {
@@ -4082,6 +4086,7 @@ async function _dispatchOperationInner(
           ? {
               holdId: waitHold.holdId,
               holdNonce: waitHold.nonce,
+              holdTurns: context.surface === "preview",
               includeReleased: waitHold.includeReleased,
             }
           : {}),

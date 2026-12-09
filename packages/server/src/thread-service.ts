@@ -674,10 +674,16 @@ export async function postThreadMessageWithStored(
           leaseId: input.deliveryLeaseId,
         })
       }
+      // An answer to an ask, in a thread of three or more, is for the room:
+      // there is no one "other" member to infer, and it asks nobody back.
+      const answersInRoom =
+        input.responseTo !== undefined &&
+        existing.members.filter((member) => member.id !== actor.id).length > 1
       recipient = explicitRecipient
         ? explicitRecipient
         : input.notifyIdentityIds === undefined &&
-            input.responseIdentityId === undefined
+            input.responseIdentityId === undefined &&
+            !answersInRoom
           ? otherParticipant(existing.members, actor.id)
           : undefined
       const replyLocation = location

@@ -70,6 +70,12 @@ interface DeliveryRecord {
    * agent. Going quiet again marks it for a person.
    */
   interrupted?: true
+  /**
+   * The session that holds this turn, by the id of its wait, when a
+   * waiting session rather than a runtime took it (preview). The nonce is
+   * the wait task's, so cancelling an old task leaves a successor's turn.
+   */
+  session?: { holdId: string; nonce?: string }
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -374,6 +380,18 @@ async function saveFile(file: DeliveryFile): Promise<void> {
   await chmod(tmp, 0o600)
   await rename(tmp, path)
   commentTakers = new Set(file.commentParticipants ?? [])
+  // Told once the write holds, so a listener never sees a turn end that
+  // didn't happen.
+  const ended = endedSessionTurns.splice(0)
+  if (ended.length)
+    for (const listener of sessionTurnListeners) {
+      try {
+        listener(ended)
+      } catch {
+        // A view of the turns never fails the write.
+      }
+    }
+  scheduleSessionLapse(file)
 }
 
 function notify(record: DeliveryRecord): void {
@@ -574,6 +592,7 @@ export async function commitThreadDeliveryReply<T>(
 }
 
 function markReplied(record: DeliveryRecord, now: string): void {
+  record.session = undefined
   record.state = "replied"
   record.leaseId = undefined
   record.leaseExpiresAt = undefined
@@ -721,6 +740,8 @@ function settleLapsed(
       (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
   )
   for (const record of lapsed) {
+    const session = record.session
+    record.session = undefined
     const preRoutine = scope.policy && record.managedBy !== "grok-bot"
     if (scope.policy) record.managedBy = "grok-bot"
     // Handed back once already, it was taken before: a lapse now, accepted
@@ -766,8 +787,331 @@ function settleLapsed(
       record.state = "queued"
       record.error = undefined
     }
+    if (session) endedSessionTurns.push(sessionEnd(record))
   }
   return lapsed
+}
+
+// ── Turns that waiting sessions take (preview) ───────────
+
+/** A turn a session held that ended without an answer. */
+export interface SessionTurnEnd {
+  participantId: string
+  /** A thread message, or a comment's request id. */
+  messageId: string
+  threadId: string
+  identityId: string
+  /** For a comment: its request id. */
+  requestId?: string
+  /** It went back to wait, so a wait may take it again. */
+  waitsAgain: boolean
+}
+
+const endedSessionTurns: SessionTurnEnd[] = []
+const sessionTurnListeners = new Set<(ended: SessionTurnEnd[]) => void>()
+
+/** Hear turns that sessions held end without an answer: lapsed or given back. */
+export function onSessionTurnsEnded(
+  listener: (ended: SessionTurnEnd[]) => void
+): () => void {
+  sessionTurnListeners.add(listener)
+  return () => sessionTurnListeners.delete(listener)
+}
+
+function sessionEnd(record: DeliveryRecord): SessionTurnEnd {
+  return {
+    participantId: record.participantId,
+    messageId: record.messageId,
+    threadId: record.threadId,
+    identityId: record.identityId,
+    ...(record.comment ? { requestId: record.comment.requestId } : {}),
+    waitsAgain: record.state === "queued",
+  }
+}
+
+let sessionLapseTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * A session can't report progress, so nothing else tells Worktable its turn
+ * ran out: one timer for the earliest session lease, which settles it by the
+ * retry rule and lets waits take it again.
+ */
+function scheduleSessionLapse(file: DeliveryFile): void {
+  if (sessionLapseTimer) clearTimeout(sessionLapseTimer)
+  sessionLapseTimer = undefined
+  let earliest = Number.POSITIVE_INFINITY
+  const participants = new Set<string>()
+  for (const record of file.deliveries) {
+    if (!record.session || !held(record) || !record.leaseExpiresAt) continue
+    earliest = Math.min(earliest, Date.parse(record.leaseExpiresAt))
+    participants.add(record.participantId)
+  }
+  if (!Number.isFinite(earliest)) return
+  const workspace = workspaceCacheKey()
+  sessionLapseTimer = setTimeout(
+    () => {
+      sessionLapseTimer = undefined
+      if (workspaceCacheKey() !== workspace) return
+      void serialized(async () => {
+        const current = await loadFile()
+        const nowMs = Date.now()
+        const lapsed = [...participants].flatMap((participantId) =>
+          settleLapsed(current, participantId, nowMs, {
+            policy: false,
+            managed: false,
+            unmanaged: true,
+          })
+        )
+        if (lapsed.length) {
+          await saveFile(current)
+          for (const record of lapsed) notify(record)
+        } else scheduleSessionLapse(current)
+      }).catch(() => {
+        console.error("[Worktable] A session's lapsed turns could not be settled")
+      })
+    },
+    Math.max(earliest - Date.now(), 0)
+  )
+  sessionLapseTimer.unref?.()
+}
+
+/**
+ * Settle this agent's session turns whose lease ran out, so a wait reads
+ * them as they are now: handed back, or marked. Takes the lock only when one
+ * has lapsed.
+ */
+export async function settleLapsedSessionTurns(participantId: string): Promise<void> {
+  const nowMs = Date.now()
+  const lapsed = (deliveries: readonly DeliveryRecord[]) =>
+    deliveries.some(
+      (record) =>
+        record.participantId === participantId &&
+        record.session !== undefined &&
+        held(record) &&
+        (!record.leaseExpiresAt || Date.parse(record.leaseExpiresAt) <= nowMs)
+    )
+  if (!lapsed((await readDeliveryState()).deliveries)) return
+  await serialized(async () => {
+    const file = await loadFile()
+    const settled = settleLapsed(file, participantId, Date.now(), {
+      policy: false,
+      managed: false,
+      unmanaged: true,
+    })
+    if (!settled.length) return
+    await saveFile(file)
+    for (const record of settled) notify(record)
+  })
+}
+
+/** One item a session's wait would show: a thread request or a comment request. */
+export type SessionTurnRef =
+  | {
+      key: string
+      location: ThreadLocation
+      threadId: string
+      messageId: string
+      identityId?: string
+    }
+  | { key: string; requestId: string }
+
+function findTurnRecord(
+  file: DeliveryFile,
+  participantId: string,
+  ref: SessionTurnRef
+): DeliveryRecord | undefined {
+  return file.deliveries.find((record) =>
+    record.participantId !== participantId
+      ? false
+      : "requestId" in ref
+        ? record.comment?.requestId === ref.requestId
+        : !record.comment &&
+          record.messageId === ref.messageId &&
+          record.threadId === ref.threadId &&
+          (!ref.identityId || record.identityId === ref.identityId) &&
+          threadLocationKey(record.location) === threadLocationKey(ref.location)
+  )
+}
+
+/** Who holds each conversation of this agent's, by its key. */
+function conversationHolders(
+  deliveries: readonly DeliveryRecord[],
+  participantId: string,
+  nowMs: number
+): Map<string, { holdId?: string; leaseId?: string; leaseExpiresAt?: string; batchId?: string }> {
+  const holders = new Map<
+    string,
+    { holdId?: string; leaseId?: string; leaseExpiresAt?: string; batchId?: string }
+  >()
+  for (const record of deliveries) {
+    if (
+      record.participantId !== participantId ||
+      !held(record) ||
+      !record.leaseExpiresAt ||
+      Date.parse(record.leaseExpiresAt) <= nowMs
+    )
+      continue
+    holders.set(conversationKey(record), {
+      holdId: record.session?.holdId,
+      leaseId: record.leaseId,
+      leaseExpiresAt: record.leaseExpiresAt,
+      batchId: record.batchId,
+    })
+  }
+  return holders
+}
+
+/**
+ * Which of these items another holder has: a runtime, or another session
+ * of this agent, holding their conversation's turn. Read only.
+ */
+export async function sessionItemsHeldElsewhere(
+  participantId: string,
+  refs: readonly SessionTurnRef[],
+  holdId: string | undefined
+): Promise<Set<string>> {
+  const { deliveries } = await readDeliveryState()
+  const holders = conversationHolders(deliveries, participantId, Date.now())
+  const file = { deliveries } as DeliveryFile
+  const elsewhere = new Set<string>()
+  for (const ref of refs) {
+    const record = findTurnRecord(file, participantId, ref)
+    if (!record) continue
+    const holder = holders.get(conversationKey(record))
+    if (holder && holder.holdId !== holdId) elsewhere.add(ref.key)
+  }
+  return elsewhere
+}
+
+/**
+ * A waiting session takes the turns of the conversations its wait shows it,
+ * in the store runtimes claim from, with the same rules: nobody else of this
+ * agent takes a conversation it holds until the turn ends on a reply, a
+ * lapse or the wait being cancelled. A session can't send heartbeats, so its
+ * lease is the execution deadline; a lapse is settled by the retry rule.
+ *
+ * Returns the items the session holds now (newly or already), and those
+ * another holder has. An item with no turn of its own is in neither.
+ */
+export async function takeSessionTurns(
+  participantId: string,
+  refs: readonly SessionTurnRef[],
+  holder: { holdId: string; nonce?: string; durationMs?: number }
+): Promise<{ held: Set<string>; elsewhere: Set<string>; newlyHeld: string[] }> {
+  const result = {
+    held: new Set<string>(),
+    elsewhere: new Set<string>(),
+    newlyHeld: [] as string[],
+  }
+  if (!refs.length) return result
+  // A Grok Bot takes its work by its routine's claims, never by a wait.
+  if (await grokBotPolicy(participantId)) return result
+  return serialized(async () => {
+    const file = await loadFile()
+    const nowMs = Date.now()
+    const now = new Date(nowMs).toISOString()
+    const changed = settleLapsed(file, participantId, nowMs, {
+      policy: false,
+      managed: false,
+      unmanaged: true,
+    })
+    const holders = conversationHolders(file.deliveries, participantId, nowMs)
+    const durationMs = holder.durationMs ?? DEFAULT_EXECUTION_DEADLINE_MS
+    for (const ref of refs) {
+      const record = findTurnRecord(file, participantId, ref)
+      if (!record || record.context) continue
+      const key = conversationKey(record)
+      const current = holders.get(key)
+      if (current && current.holdId !== holder.holdId) {
+        result.elsewhere.add(ref.key)
+        continue
+      }
+      if (held(record) && record.session?.holdId === holder.holdId) {
+        result.held.add(ref.key)
+        continue
+      }
+      if (
+        record.state !== "queued" ||
+        (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs)
+      )
+        continue
+      // One turn per conversation: a second item there joins the session's.
+      const turn = current ?? {
+        leaseId: newWorktableId("lease", randomBytes(18).toString("base64url")),
+        leaseExpiresAt: new Date(nowMs + durationMs).toISOString(),
+        batchId: record.batchId ?? `trn_${randomBytes(12).toString("base64url")}`,
+        holdId: holder.holdId,
+      }
+      holders.set(key, turn)
+      record.state = "accepted"
+      record.session = {
+        holdId: holder.holdId,
+        ...(holder.nonce ? { nonce: holder.nonce } : {}),
+      }
+      record.leaseId = turn.leaseId
+      record.leaseExpiresAt = turn.leaseExpiresAt
+      record.batchId = turn.batchId
+      record.attempts += 1
+      record.nextAttemptAt = undefined
+      record.error = undefined
+      record.receivedCharacters = undefined
+      record.revision += 1
+      record.updatedAt = now
+      changed.push(record)
+      result.held.add(ref.key)
+      result.newlyHeld.push(ref.key)
+    }
+    if (changed.length) {
+      await saveFile(file)
+      for (const record of changed) notify(record)
+    }
+    return result
+  })
+}
+
+/**
+ * A session gives turns back unspent: its wait was cancelled, or its answer
+ * never left. By the wait task's nonce, or by item for one wait's hold.
+ */
+export async function releaseSessionTurns(
+  participantId: string,
+  which: { nonce: string } | { holdId: string; refs: readonly SessionTurnRef[] }
+): Promise<void> {
+  await serialized(async () => {
+    const file = await loadFile()
+    const nowMs = Date.now()
+    const now = new Date(nowMs).toISOString()
+    const chosen =
+      "nonce" in which
+        ? file.deliveries.filter(
+            (record) =>
+              record.participantId === participantId &&
+              held(record) &&
+              record.session?.nonce === which.nonce
+          )
+        : which.refs.flatMap((ref) => {
+            const record = findTurnRecord(file, participantId, ref)
+            return record &&
+              held(record) &&
+              record.session?.holdId === which.holdId
+              ? [record]
+              : []
+          })
+    if (!chosen.length) return
+    for (const record of chosen) {
+      record.session = undefined
+      record.state = "queued"
+      record.attempts = Math.max(0, record.attempts - 1)
+      record.leaseId = undefined
+      record.leaseExpiresAt = undefined
+      record.nextAttemptAt = undefined
+      record.revision += 1
+      record.updatedAt = now
+      endedSessionTurns.push(sessionEnd(record))
+    }
+    await saveFile(file)
+    for (const record of chosen) notify(record)
+  })
 }
 
 /** A background deadline pass, driven by the nearest actual deadline, never polling. */

@@ -31,7 +31,8 @@ import {
   writeSpace,
 } from "./store.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor, pendingIfReady, pendingRevision } from "./pending-list.ts"
+import { pendingFor, pendingIfReady, pendingList, pendingRevision } from "./pending-list.ts"
+import { waitForPending } from "./pending-wait.ts"
 import * as agentOwner from "./agent-owner.ts"
 import * as deliveryStore from "./thread-delivery-store.ts"
 import {
@@ -1699,14 +1700,13 @@ describe("thread service", () => {
     expect(beforeAtlas.timedOut).toBe(true)
     expect(beforeAtlas.messages).toEqual([])
 
+    // Answered with responseTo alone, as worktable_pending says: in a thread
+    // of three it is for the room, and asks nobody back.
     await postThreadMessage(atlas, {
       threadId: first.threadId,
-      to: "Finn",
       body: "Atlas supplied the addressed answer.",
       idempotencyKey: "group-recipient-atlas",
-      inReplyTo: first.messageId,
       responseTo: first.messageId,
-      expectsReply: false,
     })
     const afterAtlas = await waitForThreadReply(finn, {
       threadId: first.threadId,
@@ -2844,6 +2844,48 @@ describe("thread service", () => {
     const asked = (await claimNextDelivery(atlas, 0, undefined, turns))!
     expect(asked).toMatchObject({ messageId: line.messageId, attempt: 1, turn: { asks: [line.messageId] } })
     expect(asked).not.toHaveProperty("interrupted")
+  })
+
+  it("gives one agent's sessions and runtime one holder per conversation (preview)", async () => {
+    await pendingList()
+    // A session waiting as Atlas, on the preview surface, where its hold is a turn.
+    const wait = (holdId?: string) =>
+      waitForPending(
+        atlas,
+        holdId ? { holdId } : {},
+        { seconds: 0, hold: true, holdTurns: true }
+      )
+    const asked = (body: string, key: string) =>
+      postThreadMessage(finn, { to: "Atlas", body, idempotencyKey: key })
+    const shown = (result: Awaited<ReturnType<typeof wait>>) =>
+      (result.items ?? []).map((item) => item.messageId)
+
+    // A session holds the ask: Atlas's runtime and its other sessions skip it.
+    const first = await asked("Check the launch link.", "one-holder-first")
+    const session = await wait()
+    expect(shown(session)).toEqual([first.messageId])
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+    expect(shown(await wait())).toEqual([])
+
+    // A runtime holds the ask: a waiting session skips it.
+    const second = await asked("Check the press page.", "one-holder-second")
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(second.messageId)
+    expect(shown(await wait())).toEqual([])
+
+    // The session goes quiet past its deadline: the turn is handed back once.
+    await expireDeliveryLease(first.messageId)
+    const again = await wait()
+    expect(shown(again)).toEqual([first.messageId])
+    // Quiet again: it is marked for a person, and no wait is handed it.
+    await expireDeliveryLease(first.messageId)
+    expect(shown(await wait())).toEqual([])
+    expect(
+      await getThreadActivity("connected-agents", first.threadId, first.messageId)
+    ).toMatchObject({
+      state: "failed",
+      attempts: 2,
+      error: { code: "REMOTE_EXECUTION_UNCONFIRMED" },
+    })
   })
 
   it("returns the persisted terminal failure on an idempotent post retry", async () => {

@@ -171,7 +171,12 @@ interface Marks {
   readAt?: string
   /** When a call about its Doc or thread first showed it in full. */
   onTopicAt?: string
-  /** Wait identity currently holding this item so other sessions skip it. */
+  /**
+   * Wait identity currently holding this item so other sessions skip it.
+   * Only replies are held here: a request or comment is held by its
+   * conversation's turn in the delivery store (session-turns.ts), until
+   * replies ride in turns too.
+   */
   heldBy?: string
   /** Acquiring task nonce for the current hold, so cancelling an old task leaves a successor's hold intact. */
   heldByNonce?: string
@@ -1303,6 +1308,30 @@ export function releasePendingHoldsForItems(
     scheduleSave(current)
     scheduleHoldExpiry(current)
   }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
+}
+
+/**
+ * Items whose turn a session held ended without an answer: lapsed or given
+ * back. They are offered to a wait again, with a new revision, as a released
+ * hold is.
+ */
+export function releasePendingItems(itemIds: readonly string[]): PendingEntry[] {
+  const current = state
+  if (!current || itemIds.length === 0) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks) continue
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (released.length > 0) scheduleSave(current)
   if (released.length > 0 && !current.building) {
     for (const entry of released) emit({ type: "released", entry })
   }

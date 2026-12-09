@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,6 +10,7 @@ import {
 } from "./operator-export.ts"
 import { operatorRouter } from "./routes/operator.ts"
 import { runSelfTest, type SelfTestResult } from "./self-test.ts"
+import { runServerMaintenance } from "./server-maintenance.ts"
 import {
   beginWorkspaceStartup,
   resetWorkspaceSafetyForTests,
@@ -42,6 +43,28 @@ const failed = (result: SelfTestResult) =>
   )
 
 describe("operator self-test", () => {
+  it("asks for a backup by operation, whatever the operation is named", async () => {
+    initializeLocalOperatorToken()
+    const asked: string[] = []
+    const answer = spyOn(globalThis, "fetch").mockImplementation((async (
+      input: RequestInfo | URL
+    ) => {
+      asked.push(new URL(String(input)).search)
+      return Response.json({ command: "self-test", ok: true, checks: [] })
+    }) as typeof fetch)
+    try {
+      for (const argv of [
+        ["self-test", "--backup", "self-test"],
+        ["self-test", "--backup", "bkp_0123456789"],
+        ["self-test"],
+      ])
+        await runServerMaintenance(["/app/bin/worktable-server", ...argv], () => {})
+    } finally {
+      answer.mockRestore()
+    }
+    expect(asked).toEqual(["?backup=self-test", "?backup=bkp_0123456789", ""])
+  })
+
   it("passes a running server that reads its workspace and credentials and writes to its disk, and leaves nothing behind", async () => {
     beginWorkspaceStartup().opened()
     const result = await runSelfTest()
@@ -87,5 +110,20 @@ describe("operator self-test", () => {
     )
     expect(response.status).toBe(200)
     expect(((await response.json()) as SelfTestResult).ok).toBe(true)
+    // Against a backup that isn't there, each check says so.
+    const missing = (await (
+      await app.fetch(
+        new Request(`${url}?backup=no-such-rebuild`, {
+          method: "POST",
+          headers: { [LOCAL_OPERATOR_TOKEN_HEADER]: token },
+        })
+      )
+    ).json()) as SelfTestResult
+    expect(failed(missing)).toEqual({
+      "links-open": "missing",
+      "agents-accepted": "missing",
+      "people-signed-in": "missing",
+    })
+    expect(await readdir(join(appDir, "operator-snapshots")).catch(() => [])).toEqual([])
   })
 })

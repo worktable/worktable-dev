@@ -108,6 +108,160 @@ function readMarker(): string | null {
   throw new TeamStateError()
 }
 
+/**
+ * Bring a Team database to this release's schema. Older supported versions
+ * are migrated; a newer one is refused.
+ */
+export function migrateTeamDatabase(db: Database): void {
+  const version =
+    db.query<{ user_version: number }, []>("PRAGMA user_version").get()
+      ?.user_version ?? 0
+  if (
+    version !== 0 &&
+    version !== 1 &&
+    version !== 2 &&
+    version !== SCHEMA_VERSION
+  ) {
+    throw new TeamStateError("Team state uses an unsupported version")
+  }
+  db.transaction(() => {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS wt_worktables (
+      id TEXT PRIMARY KEY, organization_id TEXT NOT NULL UNIQUE,
+      root_key TEXT NOT NULL UNIQUE, policy_revision INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS wt_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS wt_identity_bindings (
+      worktable_id TEXT NOT NULL, issuer TEXT NOT NULL, subject TEXT NOT NULL,
+      user_id TEXT NOT NULL, company_id TEXT, PRIMARY KEY (worktable_id, issuer, subject)
+    );
+    CREATE TABLE IF NOT EXISTS wt_actors (
+      id TEXT NOT NULL, worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      name TEXT NOT NULL, participant_key TEXT NOT NULL,
+      PRIMARY KEY (worktable_id, id), UNIQUE (worktable_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_enrollments (
+      id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wt_space_policy (
+      worktable_id TEXT NOT NULL, space_id TEXT NOT NULL,
+      visibility TEXT NOT NULL CHECK (visibility IN ('shared', 'restricted')),
+      PRIMARY KEY (worktable_id, space_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_space_grants (
+      worktable_id TEXT NOT NULL, space_id TEXT NOT NULL,
+      subject_type TEXT NOT NULL CHECK (subject_type IN ('member', 'agent')),
+      subject_id TEXT NOT NULL, access TEXT NOT NULL CHECK (access IN ('read', 'edit', 'manage')),
+      PRIMARY KEY (worktable_id, space_id, subject_type, subject_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_agents (
+      id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+      participant_key TEXT NOT NULL,
+      name TEXT NOT NULL, platform TEXT NOT NULL,
+      ownership TEXT NOT NULL CHECK (ownership IN ('personal', 'team')),
+      member_id TEXT, space_ids TEXT, scope_ceiling TEXT, icon TEXT, mode TEXT NOT NULL DEFAULT 'on-demand', active INTEGER NOT NULL DEFAULT 1,
+      worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit')),
+      join_requested_at INTEGER, access_cap TEXT,
+      UNIQUE (worktable_id, actor_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_agent_credentials (
+      credential_key TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
+      sponsor_member_id TEXT, minimum_issued_at INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+      disconnected_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS wt_agent_installs (
+      id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, member_id TEXT NOT NULL,
+      name TEXT NOT NULL, platform TEXT NOT NULL, created_at INTEGER NOT NULL,
+      agent_id TEXT, machine TEXT
+    );
+    CREATE TABLE IF NOT EXISTS wt_operators (
+      worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      PRIMARY KEY (worktable_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_pairings (
+      session_id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, agent_id TEXT NOT NULL, member_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wt_pairing_authorizations (
+      session_id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, member_id TEXT NOT NULL,
+      name TEXT NOT NULL, platform TEXT NOT NULL, agent_id TEXT, mode TEXT,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS wt_cloud_sessions (
+      worktable_id TEXT NOT NULL, user_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      PRIMARY KEY (worktable_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_invitation_recipients (
+      worktable_id TEXT NOT NULL, invitation_id TEXT NOT NULL, invited_email TEXT NOT NULL, recipient_user_id TEXT NOT NULL, accepted_at INTEGER,
+      PRIMARY KEY (worktable_id, invitation_id)
+    );
+    CREATE TABLE IF NOT EXISTS wt_invitation_details (
+      worktable_id TEXT NOT NULL, invitation_id TEXT NOT NULL, start_space_id TEXT,
+      email_status TEXT, email_sends INTEGER NOT NULL DEFAULT 0, last_emailed_at INTEGER, last_attempt_at INTEGER,
+      PRIMARY KEY (worktable_id, invitation_id)
+    );
+    CREATE INDEX IF NOT EXISTS wt_enrollments_user ON wt_enrollments(worktable_id, user_id, active);
+  `)
+    const agentColumns = new Set(
+      db
+        .query<{ name: string }, []>("PRAGMA table_info(wt_agents)")
+        .all()
+        .map((column) => column.name)
+    )
+    if (!agentColumns.has("mode"))
+      db.exec(
+        "ALTER TABLE wt_agents ADD COLUMN mode TEXT NOT NULL DEFAULT 'on-demand'"
+      )
+    if (!agentColumns.has("worktable_threads"))
+      db.exec(
+        "ALTER TABLE wt_agents ADD COLUMN worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit'))"
+      )
+    // When a member's agent asked to join; NULL once an owner or admin
+    // approves it, and for every agent that joined before approval existed.
+    if (!agentColumns.has("join_requested_at"))
+      db.exec("ALTER TABLE wt_agents ADD COLUMN join_requested_at INTEGER")
+    // The most a member may give their own agent: the access an owner or
+    // admin chose for it, at approval or later. NULL leaves it to them.
+    if (!agentColumns.has("access_cap"))
+      db.exec("ALTER TABLE wt_agents ADD COLUMN access_cap TEXT")
+    const credentialColumns = new Set(
+      db
+        .query<{ name: string }, []>(
+          "PRAGMA table_info(wt_agent_credentials)"
+        )
+        .all()
+        .map((column) => column.name)
+    )
+    if (!credentialColumns.has("minimum_issued_at"))
+      db.exec(
+        "ALTER TABLE wt_agent_credentials ADD COLUMN minimum_issued_at INTEGER NOT NULL DEFAULT 0"
+      )
+    // When its member disconnected a Cloud sign-in; cleared on reconnect.
+    if (!credentialColumns.has("disconnected_at"))
+      db.exec(
+        "ALTER TABLE wt_agent_credentials ADD COLUMN disconnected_at INTEGER"
+      )
+    // Every change to who may access what advances policy_revision, whichever
+    // connection or process makes it, so a revision read is a complete check.
+    for (const table of [
+      "wt_space_policy",
+      "wt_space_grants",
+      "wt_enrollments",
+      "wt_agents",
+      "wt_agent_credentials",
+      "wt_operators",
+      "wt_identity_bindings",
+    ])
+      for (const event of ["INSERT", "UPDATE", "DELETE"])
+        db.exec(
+          `CREATE TRIGGER IF NOT EXISTS wt_revision_${table}_${event.toLowerCase()} AFTER ${event} ON ${table} BEGIN UPDATE wt_worktables SET policy_revision = policy_revision + 1; END`
+        )
+    ensureAccountRevisionTriggers(db)
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  }).immediate()
+}
+
 export function openTeamDatabase(create = false): Database | null {
   const path = teamDatabasePath()
   const cached = databases.get(path)
@@ -122,154 +276,12 @@ export function openTeamDatabase(create = false): Database | null {
     db.exec(
       "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;"
     )
-    const version =
-      db.query<{ user_version: number }, []>("PRAGMA user_version").get()
-        ?.user_version ?? 0
-    if (
-      version !== 0 &&
-      version !== 1 &&
-      version !== 2 &&
-      version !== SCHEMA_VERSION
-    ) {
+    try {
+      migrateTeamDatabase(db)
+    } catch (error) {
       db.close()
-      throw new TeamStateError("Team state uses an unsupported version")
+      throw error
     }
-    db.transaction(() => {
-      db.exec(`
-      CREATE TABLE IF NOT EXISTS wt_worktables (
-        id TEXT PRIMARY KEY, organization_id TEXT NOT NULL UNIQUE,
-        root_key TEXT NOT NULL UNIQUE, policy_revision INTEGER NOT NULL DEFAULT 1
-      );
-      CREATE TABLE IF NOT EXISTS wt_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS wt_identity_bindings (
-        worktable_id TEXT NOT NULL, issuer TEXT NOT NULL, subject TEXT NOT NULL,
-        user_id TEXT NOT NULL, company_id TEXT, PRIMARY KEY (worktable_id, issuer, subject)
-      );
-      CREATE TABLE IF NOT EXISTS wt_actors (
-        id TEXT NOT NULL, worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
-        name TEXT NOT NULL, participant_key TEXT NOT NULL,
-        PRIMARY KEY (worktable_id, id), UNIQUE (worktable_id, user_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_enrollments (
-        id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
-        actor_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS wt_space_policy (
-        worktable_id TEXT NOT NULL, space_id TEXT NOT NULL,
-        visibility TEXT NOT NULL CHECK (visibility IN ('shared', 'restricted')),
-        PRIMARY KEY (worktable_id, space_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_space_grants (
-        worktable_id TEXT NOT NULL, space_id TEXT NOT NULL,
-        subject_type TEXT NOT NULL CHECK (subject_type IN ('member', 'agent')),
-        subject_id TEXT NOT NULL, access TEXT NOT NULL CHECK (access IN ('read', 'edit', 'manage')),
-        PRIMARY KEY (worktable_id, space_id, subject_type, subject_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_agents (
-        id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, actor_id TEXT NOT NULL,
-        participant_key TEXT NOT NULL,
-        name TEXT NOT NULL, platform TEXT NOT NULL,
-        ownership TEXT NOT NULL CHECK (ownership IN ('personal', 'team')),
-        member_id TEXT, space_ids TEXT, scope_ceiling TEXT, icon TEXT, mode TEXT NOT NULL DEFAULT 'on-demand', active INTEGER NOT NULL DEFAULT 1,
-        worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit')),
-        join_requested_at INTEGER, access_cap TEXT,
-        UNIQUE (worktable_id, actor_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_agent_credentials (
-        credential_key TEXT PRIMARY KEY, agent_id TEXT NOT NULL,
-        sponsor_member_id TEXT, minimum_issued_at INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
-        disconnected_at INTEGER
-      );
-      CREATE TABLE IF NOT EXISTS wt_agent_installs (
-        id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, member_id TEXT NOT NULL,
-        name TEXT NOT NULL, platform TEXT NOT NULL, created_at INTEGER NOT NULL,
-        agent_id TEXT, machine TEXT
-      );
-      CREATE TABLE IF NOT EXISTS wt_operators (
-        worktable_id TEXT NOT NULL, user_id TEXT NOT NULL,
-        PRIMARY KEY (worktable_id, user_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_pairings (
-        session_id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, agent_id TEXT NOT NULL, member_id TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS wt_pairing_authorizations (
-        session_id TEXT PRIMARY KEY, worktable_id TEXT NOT NULL, member_id TEXT NOT NULL,
-        name TEXT NOT NULL, platform TEXT NOT NULL, agent_id TEXT, mode TEXT,
-        expires_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS wt_cloud_sessions (
-        worktable_id TEXT NOT NULL, user_id TEXT NOT NULL, session_id TEXT NOT NULL,
-        PRIMARY KEY (worktable_id, user_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_invitation_recipients (
-        worktable_id TEXT NOT NULL, invitation_id TEXT NOT NULL, invited_email TEXT NOT NULL, recipient_user_id TEXT NOT NULL, accepted_at INTEGER,
-        PRIMARY KEY (worktable_id, invitation_id)
-      );
-      CREATE TABLE IF NOT EXISTS wt_invitation_details (
-        worktable_id TEXT NOT NULL, invitation_id TEXT NOT NULL, start_space_id TEXT,
-        email_status TEXT, email_sends INTEGER NOT NULL DEFAULT 0, last_emailed_at INTEGER, last_attempt_at INTEGER,
-        PRIMARY KEY (worktable_id, invitation_id)
-      );
-      CREATE INDEX IF NOT EXISTS wt_enrollments_user ON wt_enrollments(worktable_id, user_id, active);
-    `)
-      const agentColumns = new Set(
-        db
-          .query<{ name: string }, []>("PRAGMA table_info(wt_agents)")
-          .all()
-          .map((column) => column.name)
-      )
-      if (!agentColumns.has("mode"))
-        db.exec(
-          "ALTER TABLE wt_agents ADD COLUMN mode TEXT NOT NULL DEFAULT 'on-demand'"
-        )
-      if (!agentColumns.has("worktable_threads"))
-        db.exec(
-          "ALTER TABLE wt_agents ADD COLUMN worktable_threads TEXT NOT NULL DEFAULT 'none' CHECK (worktable_threads IN ('none', 'read', 'edit'))"
-        )
-      // When a member's agent asked to join; NULL once an owner or admin
-      // approves it, and for every agent that joined before approval existed.
-      if (!agentColumns.has("join_requested_at"))
-        db.exec("ALTER TABLE wt_agents ADD COLUMN join_requested_at INTEGER")
-      // The most a member may give their own agent: the access an owner or
-      // admin chose for it, at approval or later. NULL leaves it to them.
-      if (!agentColumns.has("access_cap"))
-        db.exec("ALTER TABLE wt_agents ADD COLUMN access_cap TEXT")
-      const credentialColumns = new Set(
-        db
-          .query<{ name: string }, []>(
-            "PRAGMA table_info(wt_agent_credentials)"
-          )
-          .all()
-          .map((column) => column.name)
-      )
-      if (!credentialColumns.has("minimum_issued_at"))
-        db.exec(
-          "ALTER TABLE wt_agent_credentials ADD COLUMN minimum_issued_at INTEGER NOT NULL DEFAULT 0"
-        )
-      // When its member disconnected a Cloud sign-in; cleared on reconnect.
-      if (!credentialColumns.has("disconnected_at"))
-        db.exec(
-          "ALTER TABLE wt_agent_credentials ADD COLUMN disconnected_at INTEGER"
-        )
-      // Every change to who may access what advances policy_revision, whichever
-      // connection or process makes it, so a revision read is a complete check.
-      for (const table of [
-        "wt_space_policy",
-        "wt_space_grants",
-        "wt_enrollments",
-        "wt_agents",
-        "wt_agent_credentials",
-        "wt_operators",
-        "wt_identity_bindings",
-      ])
-        for (const event of ["INSERT", "UPDATE", "DELETE"])
-          db.exec(
-            `CREATE TRIGGER IF NOT EXISTS wt_revision_${table}_${event.toLowerCase()} AFTER ${event} ON ${table} BEGIN UPDATE wt_worktables SET policy_revision = policy_revision + 1; END`
-          )
-      ensureAccountRevisionTriggers(db)
-      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
-    }).immediate()
     const file = statSync(path)
     databases.set(path, { db, dev: file.dev, ino: file.ino })
     invalidateTeamState()

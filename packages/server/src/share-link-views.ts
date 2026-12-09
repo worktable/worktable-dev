@@ -107,7 +107,23 @@ export async function resolveShareLinkView(
     return "unavailable"
   if (options.preview && (link.hasPassword || !link.previewImage))
     return "unavailable"
-  const { policy } = found
+  return await viewOf(found, now, { ...options, ticketed: ticketId !== null })
+}
+
+type FoundLink = NonNullable<ReturnType<typeof findShareLinkWithPolicy>>
+
+/** Every rule a view applies after finding the link, ticket aside. */
+async function viewOf(
+  found: FoundLink,
+  now: number,
+  options: {
+    ticketed: boolean
+    unlock?: string
+    allowLocked?: boolean
+    revision?: boolean
+  }
+): Promise<ShareLinkView | "unavailable" | "expired" | "password-required"> {
+  const { link, policy } = found
   const blocked = linkBlockedBy(link, policy, now)
   if (
     link.revokedAt !== null ||
@@ -118,7 +134,7 @@ export async function resolveShareLinkView(
   const expiresAt = effectiveExpiresAt(link, policy)
   if (expiresAt !== null && expiresAt <= now)
     return "expired"
-  if (!ticketId && link.hasPassword && !options.allowLocked) {
+  if (!options.ticketed && link.hasPassword && !options.allowLocked) {
     if (
       !found.unlockSecret ||
       !validShareTicket(options.unlock, found.unlockSecret, link, "unlock", now)
@@ -149,6 +165,29 @@ export async function resolveShareLinkView(
     title: target.title,
     revision: revisions?.get(target.path) ?? null,
   }
+}
+
+/**
+ * Whether the link with this id opens for a visitor now, by every rule a
+ * view applies, password aside. For checking a rebuilt copy, which has no
+ * tokens: `missing`, `revoked` and `stale` are what a rebuild can get wrong,
+ * a link it lost, revoked, or didn't move to this machine's collaboration
+ * epoch.
+ */
+export async function shareLinkOpens(
+  id: string
+): Promise<"opens" | "missing" | "revoked" | "stale" | "closed"> {
+  const found = findShareLinkWithPolicy(id)
+  if (!found) return "missing"
+  if (found.link.revokedAt !== null) return "revoked"
+  if (found.link.workspaceEpoch !== (await getWorkspaceCollaborationEpoch()))
+    return "stale"
+  const view = await viewOf(found, Date.now(), {
+    ticketed: false,
+    allowLocked: true,
+    revision: false,
+  })
+  return typeof view === "string" ? "closed" : "opens"
 }
 
 /**

@@ -9,6 +9,8 @@ import { ensureAppDir } from "./app-storage.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { onDocContentChanged } from "./content-events.ts"
+import { onRevocation } from "./backup-urgency.ts"
+import { onShareLinksChanged } from "./share-links-store.ts"
 import {
   onVisitorCommentStoreChange,
   visitorCommentsCheckpoint,
@@ -33,6 +35,8 @@ const Ledger = z
     generation: z.number().int().nonnegative(),
     reported: z.number().int().nonnegative(),
     fingerprint: z.string().optional(),
+    /** A revocation not yet reported: its report must still be urgent. */
+    urgent: z.boolean().optional(),
   })
   .refine((value) => value.reported <= value.generation)
 type LedgerState = z.infer<typeof Ledger>
@@ -61,14 +65,14 @@ export class WorkspaceBackupNotifier {
   }
   private readonly stopPrivate?: () => void
   private readonly report: (
-    value: { epoch: string; generation: number },
+    value: { epoch: string; generation: number; urgent?: true },
     signal: AbortSignal
   ) => Promise<void>
   constructor(
     file: string,
     workspace: string,
     report: (
-      value: { epoch: string; generation: number },
+      value: { epoch: string; generation: number; urgent?: true },
       signal: AbortSignal
     ) => Promise<void>,
     privateState?: {
@@ -84,19 +88,26 @@ export class WorkspaceBackupNotifier {
   }
 
   async initialize() {
+    let saved: LedgerState | undefined
     try {
-      this.state = Ledger.parse(
+      saved = Ledger.parse(
         JSON.parse(await readBoundedRegularFile(this.file, 16384))
       )
     } catch {
       /* Missing or damaged app state is audited as a new dirty epoch. */
     }
+    // A revocation noted before or while the outbox loaded is still owed.
+    const urgentMeanwhile = this.state.urgent
+    if (saved) this.state = saved
+    if (urgentMeanwhile) this.state.urgent = true
     this.state.generation += this.pendingChanges
     this.loaded = true
     this.queue()
   }
-  changed() {
+  changed(urgent = false) {
     if (this.stopped) return
+    // Kept in the outbox, so a restart before the report keeps it urgent.
+    if (urgent) this.state.urgent = true
     if (!this.loaded) {
       this.pendingChanges += 1
       return
@@ -133,9 +144,15 @@ export class WorkspaceBackupNotifier {
     const epoch = this.state.epoch
     await this.persist()
     if (this.stopped || this.state.reported >= generation) return
-    await this.report({ epoch, generation }, this.cancellation.signal)
-    // Edits arriving during this request remain pending for a later report.
+    const urgent = this.state.urgent === true
+    await this.report(
+      { epoch, generation, ...(urgent ? { urgent: true as const } : {}) },
+      this.cancellation.signal
+    )
+    // Edits arriving during this request remain pending for a later report,
+    // and so does a revocation that arrived during it.
     this.state.reported = Math.max(this.state.reported, generation)
+    if (urgent && this.state.generation === generation) delete this.state.urgent
     await this.persist()
     if (this.state.generation > generation) this.queue()
   }
@@ -239,6 +256,14 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
   const stopContent = onDocContentChanged(() => {
     notifier.changed()
   })
+  // Share links are in a backup too.
+  const stopLinks = onShareLinksChanged(() => {
+    notifier.changed()
+  })
+  // A revocation must be in the next backup before anything else.
+  const stopRevocations = onRevocation(() => {
+    notifier.changed(true)
+  })
   const initialized = notifier.initialize()
   void initialized.catch(() => {})
   const firstAudit = setTimeout(() => {
@@ -252,6 +277,8 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
   return async () => {
     stopWorkspace()
     stopContent()
+    stopLinks()
+    stopRevocations()
     clearTimeout(firstAudit)
     clearInterval(auditTimer)
     await initialized.catch(() => {})

@@ -22,6 +22,7 @@ import {
   readWorkspaceSnapshotRestoreStatus,
 } from "./workspace-snapshot-restore.ts"
 import { runVisitorCommentCaptureCommand } from "./visitor-comment-backup.ts"
+import { runShareLinksCaptureCommand } from "./worktable-store-backup.ts"
 
 export type WorkspaceExportMaintenanceResult = LiveOperatorWorkspaceExportResult
 
@@ -52,22 +53,40 @@ export async function runServerMaintenance(
   ) => Promise<WorkspaceExportMaintenanceResult> = requestLiveOperatorWorkspaceExport
 ): Promise<boolean> {
   if (await runVisitorCommentCaptureCommand(argv, writeResult)) return true
+  if (await runShareLinksCaptureCommand(argv, writeResult)) return true
   // Both ask the running server, so they test what it actually has open.
-  const askedIndex = Math.max(
-    argv.lastIndexOf("workspace-backup-audit"),
-    argv.lastIndexOf("self-test")
-  )
+  // `self-test --backup <operation>` checks a rebuilt copy against the
+  // backup it was made from; the operation is a value, whatever it is named.
+  const backup =
+    argv.at(-3) === "self-test" && argv.at(-2) === "--backup"
+      ? argv.at(-1)!
+      : undefined
+  const askedIndex =
+    backup !== undefined
+      ? argv.length - 3
+      : Math.max(
+          argv.lastIndexOf("workspace-backup-audit"),
+          argv.lastIndexOf("self-test")
+        )
   if (askedIndex !== -1) {
     const command = argv[askedIndex]!
-    if (askedIndex !== argv.length - 1)
-      throw new Error(`usage: worktable-server ${command}`)
+    if (askedIndex !== argv.length - 1 && backup === undefined)
+      throw new Error(
+        command === "self-test"
+          ? "usage: worktable-server self-test [--backup <operation-id>]"
+          : `usage: worktable-server ${command}`
+      )
     const port = Number(process.env["PORT"] ?? "7480")
     if (!Number.isSafeInteger(port) || port < 1 || port > 65535)
       throw new Error("invalid local operator port")
     const response = await fetch(
       `http://127.0.0.1:${port}${
         command === "self-test"
-          ? LOCAL_OPERATOR_SELF_TEST_PATH
+          ? `${LOCAL_OPERATOR_SELF_TEST_PATH}${
+              backup === undefined
+                ? ""
+                : `?backup=${encodeURIComponent(backup)}`
+            }`
           : LOCAL_OPERATOR_BACKUP_AUDIT_PATH
       }`,
       {

@@ -299,3 +299,32 @@ export function resetMcpClientSightingsForTests(): void {
   stamped.clear()
   cache = null
 }
+
+// ── In a backup ──────────────────────────────────────────────
+
+/** Which app used each credential, for a rebuild to keep. */
+export async function mcpClientsForBackup(): Promise<Record<string, unknown>> {
+  return (await loadFile(sightingsPath())).credentials
+}
+
+/** A rebuild: the backup's record of each credential's app, over this one's. */
+export async function restoreMcpClientsFromBackup(
+  credentials: Record<string, unknown>
+): Promise<void> {
+  const path = sightingsPath()
+  const run = async () => {
+    const file = await loadFile(path)
+    const merged: SightingsFile = {
+      ...file,
+      credentials: { ...file.credentials },
+    }
+    for (const [key, sightings] of Object.entries(credentials))
+      if (Array.isArray(sightings) && sightings.every(isStoredSighting))
+        merged.credentials[key] = sightings
+    await saveFile(path, merged)
+    cache = { path, file: merged }
+  }
+  const next = queue.then(run, run)
+  queue = next.catch(() => undefined)
+  await next
+}

@@ -32,6 +32,11 @@ export interface WorktableMcpServerOptions {
   pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   /** An agent waiting for an owner or admin to approve it here: every call says so. */
   joinPending?: boolean
+  /**
+   * Aborts when the HTTP caller goes away. A call answered as one JSON
+   * response isn't cancelled by the transport, so its waits stop on this.
+   */
+  requestSignal?: AbortSignal
 }
 
 /**
@@ -98,6 +103,7 @@ export function createWorktableMcpServer(
     fileLinkBase: options.fileLinkBase,
     pendingWaitHold: options.pendingWaitHold,
     joinPending: options.joinPending ?? false,
+    requestSignal: options.requestSignal,
   })
   return server
 }

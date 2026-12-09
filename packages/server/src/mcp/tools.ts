@@ -350,6 +350,8 @@ export function registerTools(
     pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
     /** An agent waiting for an owner or admin to approve it here. */
     joinPending?: boolean
+    /** Aborts when the HTTP caller goes away. */
+    requestSignal?: AbortSignal
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -432,7 +434,7 @@ export function registerTools(
           principal: identity?.principal ?? callerPrincipal,
           identity,
           scopes,
-          signal: extra?.signal,
+          signal: callSignal(extra?.signal, options?.requestSignal),
           canReadRecords: hasScope(scopes, "records:read"),
           surface,
           legacyFileRead: call.legacyFileRead ?? false,
@@ -576,6 +578,14 @@ export function registerTools(
   }
   restoreToolListing()
   restoreLegacyCalls()
+}
+
+/** Aborts when the call is cancelled or its HTTP caller goes away. */
+function callSignal(
+  call: AbortSignal | undefined,
+  request: AbortSignal | undefined
+): AbortSignal | undefined {
+  return call && request ? AbortSignal.any([call, request]) : (call ?? request)
 }
 
 type CallExtra = {

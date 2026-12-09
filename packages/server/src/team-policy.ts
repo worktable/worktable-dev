@@ -27,6 +27,7 @@ import {
   levelAtLeast,
   memberLevel,
   spaceInventory,
+  teamCredentialAccepted,
 } from "./team-access.ts"
 import { localSpaceLimit } from "./local-agent-spaces.ts"
 
@@ -802,25 +803,17 @@ export function resolveTeamAgentCredential(
   const worktable = currentTeamWorktable()
   if (!worktable) return identity
   const current = accessSnapshot()!
-  const binding = current.credentials.get(identity.principal.id)
-  const row = binding ? current.agents.get(binding.agentId) : undefined
   if (
-    !binding ||
-    !binding.active ||
-    !row ||
-    row.active !== 1 ||
-    (binding.minimumIssuedAt > 0 &&
-      (identity.credentialIssuedAt ?? 0) < binding.minimumIssuedAt) ||
-    (binding.sponsorMemberId && !current.members.has(binding.sponsorMemberId))
+    !teamCredentialAccepted(
+      current,
+      identity.principal.id,
+      identity.credentialIssuedAt ?? 0
+    )
   )
     return null
-  const credential = row
-  const agent = parseAgent(row)
-  if (
-    agent.ownership === "personal" &&
-    (!agent.memberId || !findTeamMemberById(agent.memberId))
-  )
-    return null
+  const binding = current.credentials.get(identity.principal.id)!
+  const credential = current.agents.get(binding.agentId)!
+  const agent = parseAgent(credential)
   // An agent waiting for approval is known, so it can be told it waits,
   // but may do nothing: no scopes, and every check that names it says no.
   const waiting = agent.joinRequestedAt !== null

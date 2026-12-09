@@ -1308,6 +1308,15 @@ async function _dispatchOperationInner(
     id: actorId,
     name: principal.displayName,
   }
+  // An agent's comments carry the name its thread messages do, not the
+  // label of the credential it connected with.
+  const commentAuthor = async (): Promise<AnnotationAuthor> =>
+    principal.type === "agent"
+      ? {
+          ...annotationAuthor,
+          name: (await resolveParticipant(identity)).participant.name,
+        }
+      : annotationAuthor
   const threadLocationInput = (
     location:
       | { kind: "worktable" }
@@ -1469,6 +1478,7 @@ async function _dispatchOperationInner(
             turns: parsed.turns === true && context.surface === "preview",
             // Messages said in a thread go only to credentials that may read it.
             readsThreads: hasScope(identity.scopes, "threads:read"),
+            signal: context.signal,
           }
         ),
       }
@@ -3370,7 +3380,7 @@ async function _dispatchOperationInner(
           : null,
         body: parsed.body,
         title: parsed.title,
-        author: annotationAuthor,
+        author: await commentAuthor(),
         labels: parsed.labels,
         idempotencyKey: parsed.idempotencyKey,
         metadata: parsed.metadata,
@@ -3407,7 +3417,7 @@ async function _dispatchOperationInner(
         parsed.spaceId,
         parsed.annotationId,
         parsed.body,
-        annotationAuthor,
+        await commentAuthor(),
         {
           replier,
           to: await commentRecipients(

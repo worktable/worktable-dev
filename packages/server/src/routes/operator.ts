@@ -1,7 +1,10 @@
 import { Hono } from "hono"
 import { auditWorkspaceBackup } from "../workspace-backup-notifier.ts"
 import { runSelfTest } from "../self-test.ts"
-import { writeLiveOperatorWorkspaceSnapshot } from "../operator-snapshot.ts"
+import {
+  SNAPSHOT_OPERATION_ID,
+  writeLiveOperatorWorkspaceSnapshot,
+} from "../operator-snapshot.ts"
 import { restoreLiveWorkspaceSnapshot } from "../workspace-snapshot-restore.ts"
 import {
   isAuthorizedLocalOperatorRequest,
@@ -19,7 +22,11 @@ operatorRouter.post("/workspace-backup-audit", async (c) => {
 operatorRouter.post("/self-test", async (c) => {
   if (!isAuthorizedLocalOperatorRequest(c.req.raw))
     return c.json({ error: "Forbidden" }, 403)
-  return c.json(await runSelfTest())
+  // A rebuild's operation, to check the copy against its backup.
+  const backup = c.req.query("backup")
+  if (backup !== undefined && !SNAPSHOT_OPERATION_ID.test(backup))
+    return c.json({ error: "Invalid backup operation" }, 400)
+  return c.json(await runSelfTest(backup === undefined ? {} : { backup }))
 })
 
 operatorRouter.post("/workspace-snapshot-restore", async (c) => {

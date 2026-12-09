@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { noteRevocation } from "./backup-urgency.ts"
 import { chmod, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ensureAppDir } from "./app-storage.ts"
@@ -426,10 +427,18 @@ export async function rotateAgentToken(options: {
       }
     }
     if (changed) await saveTokens(tokens)
-    return mintTokenLocked({ scopes: options.scopes, agent: options.agent })
+    return {
+      retired: changed,
+      minted: await mintTokenLocked({
+        scopes: options.scopes,
+        agent: options.agent,
+      }),
+    }
   })
+  // The credentials it replaced are revoked: the next backup must hold that.
+  if (result.retired) noteRevocation()
   await notifyParticipantsChanged()
-  return result
+  return result.minted
 }
 
 /**
@@ -505,6 +514,7 @@ export async function finalizeAgentTokenRotations(
     return { ok: true, changed }
   })
   if (result.changed) {
+    noteRevocation()
     await notifyParticipantsChanged()
   }
   return result.ok
@@ -527,6 +537,7 @@ export async function revokeToken(id: string): Promise<boolean> {
     return true
   })
   if (revoked === undefined) return false
+  noteRevocation()
   await notifyParticipantsChanged()
   return true
 }
@@ -586,4 +597,93 @@ export async function verifyToken(raw: string): Promise<TokenIdentity | null> {
     agent: stored.agent,
     principal: principalForStoredToken(stored),
   }
+}
+
+// ============================================================
+// In a backup
+// ============================================================
+//
+// A rebuild of this Worktable on another machine keeps its agents
+// connected: a backup carries its credentials (as hashes, as stored) and when
+// each was last used, and the rebuild puts them back for the Worktable at its
+// new path. An owner's restore to an earlier point still revokes them
+// (team-backup.ts).
+
+export interface CredentialsBackup {
+  tokens: unknown[]
+  usage: Record<string, string>
+}
+
+/** This Worktable's credentials, as stored, and when each was last used. */
+export async function credentialsForBackup(): Promise<CredentialsBackup> {
+  const workspace = getWorkspaceRoot()
+  const tokens = (await loadTokens()).filter(
+    (token) => token.workspace === workspace
+  )
+  const usage = await loadUsage()
+  return {
+    tokens,
+    usage: Object.fromEntries(
+      tokens.flatMap((token) =>
+        usage[token.id] ? [[token.id, usage[token.id]!]] : []
+      )
+    ),
+  }
+}
+
+function isStoredToken(value: unknown): value is StoredToken {
+  if (!value || typeof value !== "object") return false
+  const token = value as Record<string, unknown>
+  return (
+    typeof token["id"] === "string" &&
+    /^[0-9a-f]{12}$/.test(token["id"]) &&
+    typeof token["secretHash"] === "string" &&
+    /^[0-9a-f]{64}$/.test(token["secretHash"]) &&
+    Array.isArray(token["scopes"])
+  )
+}
+
+/**
+ * A credential as a backup holds it: whether this Worktable accepts its
+ * secret here, as verifyToken would. Null for one the backup had revoked.
+ */
+export async function backupCredentialAccepted(
+  value: unknown
+): Promise<boolean | null> {
+  if (!isStoredToken(value) || value.revokedAt) return null
+  const stored = (await loadTokens()).find((token) => token.id === value.id)
+  return Boolean(
+    stored &&
+    !stored.revokedAt &&
+    stored.secretHash === value.secretHash &&
+    stored.workspace === getWorkspaceRoot()
+  )
+}
+
+/**
+ * A rebuild: this Worktable's credentials come back, filed under the path it
+ * has now, replacing any it had here. Other Worktables' stay as they are.
+ */
+export async function restoreCredentialsFromBackup(
+  backup: CredentialsBackup
+): Promise<void> {
+  const workspace = getWorkspaceRoot()
+  const restored = backup.tokens
+    .filter(isStoredToken)
+    .map((token) => ({ ...token, workspace }))
+  const ids = new Set(restored.map((token) => token.id))
+  await serialized(async () => {
+    const kept = (await loadTokens()).filter(
+      (token) => token.workspace !== workspace && !ids.has(token.id)
+    )
+    await saveTokens([...kept, ...restored])
+    const usage = await loadUsage()
+    for (const [id, at] of Object.entries(backup.usage))
+      if (ids.has(id) && typeof at === "string") usage[id] = at
+    const file = usageFile()
+    const tmp = tmpPathFor(file)
+    await writeFile(tmp, JSON.stringify(usage, null, 2), "utf8")
+    await chmod(tmp, 0o600)
+    await rename(tmp, file)
+  })
 }

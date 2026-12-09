@@ -1420,6 +1420,10 @@ export function startServer(
     const endAdoptionPhase = startBootPhase("workspace adoption");
     const manifest = ensureWorkspaceManifest();
     endAdoptionPhase();
+    // The workspace is this process's now, even one made fresh after a
+    // recovery that never published: what that recovery left is no longer
+    // replaceable, so an owner's later saves and links stay authoritative.
+    finalizeRestoredSharingPolicy();
     if (manifest.version === 1) {
       return startStorageUpgradeServer(port, hostname, options, recoveredWorkspaceReset);
     }

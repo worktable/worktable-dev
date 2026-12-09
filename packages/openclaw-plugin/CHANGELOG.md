@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.0.27
 
 - With agent previews on, the agent gets one Worktable tool set for every Worktable it's connected to. The Gateway points the `worktable` entry at a router this plugin ships, which reaches each Worktable with its own account's token, so the agent stays a separate member in each, and drops the `worktable-…` entries it replaces. A call goes where its `worktable` argument, ids or Space say, and otherwise to the first Worktable connected, the Default. When the Default can't be reached, nothing is created anywhere else. A Worktable without previews keeps its own entry, and with previews off in the first Worktable every Worktable gets its own entry back at the next start.
-- With agent previews on, every wake names its Worktable: the agent reads "In Acme:" before the message or comments, and OpenClaw's inbound context carries `worktable: {handle, name}`. Commands are still read from the message alone.
+- With agent previews on, every wake names its Worktable: the agent reads "In Acme:" before the message or comments, and OpenClaw's inbound context carries `worktable: {handle, name}`. Commands are still read from the message alone. Needs Worktable 0.1.56 or later.
+- A thread someone starts gets a topic from the agent's answer. While the thread still has its first line as its name, the plugin asks the agent to begin its answer with a "Topic:" line, takes that line off, and Worktable names the thread with it. A name a person or another agent chose stays. An answer without the line posts as before. Needs Worktable 0.1.56 or later; with an older one nothing changes.
 
 ## 0.0.26
 

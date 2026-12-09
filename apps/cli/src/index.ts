@@ -6273,7 +6273,21 @@ export function preprocessArgv(argv: string[]): string[] {
 
 export async function main(): Promise<void> {
   const args = process.argv.slice(2)
-  // Internal snapshot worker, including when this binary owns the server.
+  // Internal snapshot workers, including when this binary owns the server.
+  if (args[0] === "share-links-capture") {
+    const { runShareLinksCaptureCommand } =
+      await import("@worktable/server/runtime")
+    await runShareLinksCaptureCommand(
+      args,
+      (value) =>
+        new Promise<void>((resolve, reject) =>
+          process.stdout.write(`${value}\n`, (error) =>
+            error ? reject(error) : resolve()
+          )
+        )
+    )
+    return
+  }
   if (args[0] === "visitor-comments-capture") {
     const { runVisitorCommentCaptureCommand } =
       await import("@worktable/server/runtime")

@@ -1,4 +1,18 @@
 import {
+  captureCredentials,
+  CredentialsBackupSchema,
+  inspectCredentialsBackup,
+  type CredentialsBackupState,
+  captureShareLinks,
+  captureWorktableStores,
+  inspectShareLinksBackup,
+  inspectWorktableStoreBackup,
+  ShareLinksBackupSchema,
+  WorktableStoreBackupSchema,
+  type ShareLinksBackup,
+  type WorktableStoreBackup,
+} from "./worktable-store-backup.ts"
+import {
   captureTeamBackupState,
   inspectTeamBackupState,
   TeamBackupStateSchema,
@@ -84,6 +98,15 @@ export const WorkspaceSnapshotManifestSchema = z.object({
    */
   sharingPolicy: z.record(z.string(), z.unknown()).optional(),
   visitorComments: VisitorCommentBackupStateSchema.optional(),
+  /** The Worktable's own app-folder stores. Older runtimes ignore them. */
+  worktableStores: WorktableStoreBackupSchema.optional(),
+  /** Share links, as one copy of their store. Older runtimes ignore it. */
+  shareLinks: ShareLinksBackupSchema.optional(),
+  /**
+   * Credentials, agent connections, the owner's sign-in and the Worktable's
+   * own settings, for a rebuild to keep. Older runtimes ignore them.
+   */
+  credentials: CredentialsBackupSchema.optional(),
   directories: z
     .array(z.object(metadata))
     .max(WORKSPACE_EXPORT_V2_MAX_WORKSPACE_ENTRIES),
@@ -155,6 +178,9 @@ export async function writeWorkspaceSnapshot(
     let teamState: Awaited<ReturnType<typeof captureTeamBackupState>>
     let sharingPolicy: Record<string, unknown> | null = null
     let visitorComments: VisitorCommentBackupState | undefined
+    let worktableStores: WorktableStoreBackup | undefined
+    let shareLinks: ShareLinksBackup | undefined
+    let credentials: CredentialsBackupState | undefined
     const manifest = await withPortableWorkspaceCapture(
       async (capture) => {
         const inventory: PortableWorkspaceInventory = {
@@ -165,6 +191,9 @@ export async function writeWorkspaceSnapshot(
           ...(teamState ? { teamState } : {}),
           ...(sharingPolicy ? { sharingPolicy } : {}),
           ...(visitorComments ? { visitorComments } : {}),
+          ...(worktableStores ? { worktableStores } : {}),
+          ...(shareLinks ? { shareLinks } : {}),
+          ...(credentials ? { credentials } : {}),
           type: "worktable.workspace-snapshot",
           backupFormatVersion: 1,
           snapshotId: `snap_${randomBytes(16).toString("base64url")}`,
@@ -205,7 +234,8 @@ export async function writeWorkspaceSnapshot(
             const result = await work()
             if (options.captureTeamState) {
               teamState = await captureTeamBackupState(temporary)
-              // Operator backups also keep the owner's share link policy.
+              // Operator backups also keep the owner's share link policy, for
+          // releases that do not read the links.
               sharingPolicy = sharingPolicyForBackup()
               if (sourceRoot !== (await realpath(getWorkspaceRoot())))
                 throw new Error("Private state belongs to the active Worktable")
@@ -214,6 +244,12 @@ export async function writeWorkspaceSnapshot(
                 prepareWorkspaceTarget(sourceRoot, "open").manifest.id,
                 options.signal
               )
+              worktableStores = await captureWorktableStores(
+                temporary,
+                options.signal
+              )
+              shareLinks = await captureShareLinks(temporary, options.signal)
+              credentials = await captureCredentials(temporary)
             }
             return result
           }
@@ -226,10 +262,20 @@ export async function writeWorkspaceSnapshot(
     await mapWithConcurrency(manifest.files, 8, (file) =>
       sync(join(temporary, "workspace", file.path))
     )
-    if (manifest.visitorComments) {
+    if (manifest.visitorComments)
       await sync(join(temporary, "app", "visitor-comments.sqlite"))
+    for (const file of manifest.worktableStores?.files ?? [])
+      await sync(join(temporary, "app", "stores", ...file.path.split("/")))
+    if (manifest.shareLinks) await sync(join(temporary, "app", "sharing.sqlite"))
+    if (manifest.credentials)
+      await sync(join(temporary, "app", "credentials.json"))
+    if (
+      manifest.visitorComments ||
+      manifest.worktableStores ||
+      manifest.shareLinks ||
+      manifest.credentials
+    )
       await sync(join(temporary, "app"))
-    }
     for (const directory of [...manifest.directories].sort(
       (a, b) => b.path.split("/").length - a.path.split("/").length
     )) {
@@ -334,6 +380,11 @@ export async function inspectWorkspaceSnapshot(
       throw new Error("Visitor comments belong to another snapshot")
     await inspectVisitorCommentBackup(root, manifest.visitorComments)
   }
+  if (manifest.worktableStores)
+    await inspectWorktableStoreBackup(root, manifest.worktableStores)
+  if (manifest.shareLinks) await inspectShareLinksBackup(root, manifest.shareLinks)
+  if (manifest.credentials)
+    await inspectCredentialsBackup(root, manifest.credentials)
   if (
     expected &&
     (manifest.workspaceId !== expected.workspaceId ||

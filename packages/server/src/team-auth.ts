@@ -1,4 +1,5 @@
 import { noteInvitationAcceptedForSetup } from "./personal-setup.ts"
+import { noteRevocation } from "./backup-urgency.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { betterAuth, type BetterAuthOptions } from "better-auth"
 import { APIError, createAuthEndpoint } from "better-auth/api"
@@ -146,8 +147,11 @@ function teamAuthOptions(origin: string) {
             applyInvitationStartSpace(invitation, member.id)
             await noteInvitationAcceptedForSetup(invitation, member.id)
           },
-          afterRemoveMember: async ({ member }) =>
-            retireTeamEnrollment(member.id, member.organizationId),
+          afterRemoveMember: async ({ member }) => {
+            retireTeamEnrollment(member.id, member.organizationId)
+            noteRevocation()
+          },
+          afterCancelInvitation: async () => noteRevocation(),
           afterUpdateMemberRole: async ({ member }) => {
             const worktable = db
               .query<

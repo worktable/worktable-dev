@@ -1,4 +1,10 @@
 import {
+  finishRestoredCredentials,
+  restoreCredentials,
+  restoreShareLinks,
+  restoreWorktableStores,
+} from "./worktable-store-backup.ts"
+import {
   resetTeamSpacePoliciesAfterContentReplacement,
   prepareTeamSpacePolicyResetForMissingRootRecovery,
   finalizePendingTeamSpacePolicyReset,
@@ -15,7 +21,6 @@ import { ensureAppDir } from "./app-storage.ts"
 import { readBoundedRegularFile } from "./bounded-file.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
 import {
-  restoreSharingPolicy,
   finalizeRestoredSharingPolicy,
 } from "./share-links-store.ts"
 import { inspectWorkspaceSnapshot } from "./workspace-snapshot.ts"
@@ -98,10 +103,15 @@ export async function recoverMissingWorkspaceSnapshot(
       await convertStagedWorkspaceStorageV2(join(downloaded, "workspace"))
       if (!manifest.teamState)
         prepareTeamSpacePolicyResetForMissingRootRecovery(manifest.workspaceId)
-      // The owner's share link policy comes back only onto a machine with no
-      // links store, so it never replaces a newer one; links never come back.
-      // An unpublished restore stays retryable, including a different snapshot.
-      await restoreSharingPolicy(manifest.sharingPolicy ?? null)
+      // Share links, or for an older backup the owner's policy alone, come
+      // back only onto a machine with no links store or one an unpublished
+      // recovery made, so they never replace a newer one. An unpublished
+      // restore stays retryable, including a different snapshot.
+      await restoreShareLinks(
+        downloaded,
+        manifest.shareLinks ?? null,
+        manifest.sharingPolicy ?? null
+      )
       // Publish private state first while there is no live workspace. A crash
       // before the rename leaves recovery retryable; after it, both are present.
       await restoreVisitorCommentBackup(
@@ -109,11 +119,20 @@ export async function recoverMissingWorkspaceSnapshot(
         manifest.visitorComments ?? null,
         manifest.workspaceId
       )
+      // Only a rebuild brings the Worktable's own stores back; a restore in
+      // place keeps the ones it has.
+      await restoreWorktableStores(downloaded, manifest.worktableStores ?? null)
+      await restoreCredentials(downloaded, manifest.credentials ?? null)
       await rename(join(downloaded, "workspace"), root)
+      await finishRestoredCredentials()
       finalizeRestoredSharingPolicy()
       missingRootRecoveryHookForTests?.()
+      // A rebuild keeps people signed in and agents connected; an owner's
+      // restore in place retires them (restoreLiveWorkspaceSnapshot).
       if (manifest.teamState)
-        await restoreTeamBackupState(downloaded, manifest.teamState)
+        await restoreTeamBackupState(downloaded, manifest.teamState, {
+          keepConnections: true,
+        })
       else finalizePendingTeamSpacePolicyReset()
       const parent = await open(dirname(root), "r")
       try {

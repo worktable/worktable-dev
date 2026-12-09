@@ -2735,8 +2735,9 @@ describe("thread service", () => {
     })
 
     // Accepted, then quiet: handed back once to the same agent, as
-    // interrupted. Quiet again, it is marked on its own message for a person,
-    // and never handed out again on its own.
+    // interrupted. Lapsing again, even before it is accepted again, it is
+    // marked on its own message for a person, and never handed out again on
+    // its own.
     const taken = await postThreadMessage(finn, {
       to: "Atlas",
       body: "Send the pilot email.",
@@ -2753,7 +2754,6 @@ describe("thread service", () => {
       attempt: 2,
       interrupted: true,
     })
-    await acceptDelivery(atlas, back.messageId, back.leaseId)
     await expireDeliveryLease(taken.messageId)
     // The agent's other work still goes out.
     const next = await postThreadMessage(finn, {

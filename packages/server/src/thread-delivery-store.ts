@@ -676,7 +676,9 @@ function settleLapsed(
   for (const record of lapsed) {
     const preRoutine = scope.policy && record.managedBy !== "grok-bot"
     if (scope.policy) record.managedBy = "grok-bot"
-    const taken = record.state !== "leased" || preRoutine
+    // Handed back once already, it was taken before: a lapse now, accepted
+    // again or not, can't prove nothing ran.
+    const taken = record.state !== "leased" || preRoutine || record.interrupted
     const outcome = !taken
       ? record.attempts >= MAX_ATTEMPTS
         ? "never-confirmed"

@@ -1463,25 +1463,28 @@ async function _dispatchOperationInner(
     }
     case "thread_delivery.claim": {
       const parsed = ClaimThreadDeliveryInput.parse(args)
-      return {
-        // Comments come to runtimes that ask.
-        delivery: await claimNextDelivery(
-          identity,
-          parsed.waitSeconds,
-          parsed.threadLocationVersion,
-          {
-            // Comment text goes only to credentials that may read comments.
-            comments:
-              parsed.comments === true &&
-              hasScope(identity.scopes, "annotations:read"),
-            // Held on the preview surface; elsewhere one message per claim.
-            turns: parsed.turns === true && context.surface === "preview",
-            // Messages said in a thread go only to credentials that may read it.
-            readsThreads: hasScope(identity.scopes, "threads:read"),
-            signal: context.signal,
-          }
-        ),
-      }
+      // Comments come to runtimes that ask.
+      const delivery = await claimNextDelivery(
+        identity,
+        parsed.waitSeconds,
+        parsed.threadLocationVersion,
+        {
+          // Comment text goes only to credentials that may read comments.
+          comments:
+            parsed.comments === true &&
+            hasScope(identity.scopes, "annotations:read"),
+          // Held on the preview surface; elsewhere one message per claim.
+          turns: parsed.turns === true && context.surface === "preview",
+          // Messages said in a thread go only to credentials that may read it.
+          readsThreads: hasScope(identity.scopes, "threads:read"),
+          signal: context.signal,
+        }
+      )
+      // Held on the preview surface: elsewhere a turn handed back after an
+      // interruption is an ordinary retry.
+      if (delivery?.interrupted && context.surface !== "preview")
+        delete delivery.interrupted
+      return { delivery }
     }
     case "thread_delivery.accept": {
       const parsed = AcceptThreadDeliveryInput.parse(args)

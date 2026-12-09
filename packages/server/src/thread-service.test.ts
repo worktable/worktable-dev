@@ -2706,7 +2706,7 @@ describe("thread service", () => {
     expect(claims.find(Boolean)?.messageId).toBe(first.messageId)
   })
 
-  it("waits again on a turn nobody accepted, and marks one an agent took and went quiet on", async () => {
+  it("waits again on a turn nobody accepted, and hands one an agent took and went quiet on back once", async () => {
     // Never accepted: it goes back to wait, until it has been handed out
     // three times without an accept.
     const unclaimed = await postThreadMessage(finn, {
@@ -2734,7 +2734,8 @@ describe("thread service", () => {
       error: { code: "DELIVERY_FAILED", message: expect.stringContaining("never confirmed") },
     })
 
-    // Accepted, then quiet: marked on its own message for a person, at once,
+    // Accepted, then quiet: handed back once to the same agent, as
+    // interrupted. Quiet again, it is marked on its own message for a person,
     // and never handed out again on its own.
     const taken = await postThreadMessage(finn, {
       to: "Atlas",
@@ -2743,7 +2744,16 @@ describe("thread service", () => {
     })
     const claim = (await claimNextThreadDelivery(atlas, 0))!
     expect(claim.messageId).toBe(taken.messageId)
+    expect(claim).not.toHaveProperty("interrupted")
     await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    const back = (await claimNextThreadDelivery(atlas, 0))!
+    expect(back).toMatchObject({
+      messageId: taken.messageId,
+      attempt: 2,
+      interrupted: true,
+    })
+    await acceptDelivery(atlas, back.messageId, back.leaseId)
     await expireDeliveryLease(taken.messageId)
     // The agent's other work still goes out.
     const next = await postThreadMessage(finn, {
@@ -2758,7 +2768,7 @@ describe("thread service", () => {
       await getThreadActivity("connected-agents", taken.threadId, taken.messageId)
     ).toMatchObject({
       state: "failed",
-      attempts: 1,
+      attempts: 2,
       error: {
         code: "REMOTE_EXECUTION_UNCONFIRMED",
         message: expect.stringContaining("stopped reporting"),

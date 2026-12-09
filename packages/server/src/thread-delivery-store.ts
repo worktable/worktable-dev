@@ -65,6 +65,11 @@ interface DeliveryRecord {
    * have none.
    */
   handedAt?: string
+  /**
+   * The turn was taken, then went quiet, and was handed back once to its
+   * agent. Going quiet again marks it for a person.
+   */
+  interrupted?: true
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -131,6 +136,8 @@ export interface ClaimedDelivery {
    * doesn't take turns is handed one.
    */
   messages?: Array<{ messageId: string; ask: boolean }>
+  /** The turn was taken before and stopped partway; this is its one hand-back. */
+  interrupted?: true
 }
 
 /** Default execution deadline before an unanswered claim or wait hold lapses. */
@@ -619,20 +626,31 @@ const UNCONFIRMED_GROK =
 const UNCONFIRMED_AGENT = "The agent took this message and then stopped reporting"
 
 /**
- * The one retry rule, the same for every runtime, applied to turns whose
- * lease ran out:
+ * Whether a runtime gets back, once, a turn it took and then went quiet on.
+ * A Grok Bot's routine is told never to rerun uncertain work, so it doesn't
+ * until its routine text says how to pick an interrupted turn up again.
+ */
+const HANDS_BACK_INTERRUPTED: Record<"runtime" | "grok-bot", boolean> = {
+  runtime: true,
+  "grok-bot": false,
+}
+
+/**
+ * The one retry rule, applied to turns whose lease ran out:
  *
  * - Never accepted (still leased): nobody took it, so it goes back to wait,
  *   as its own turn. Handed out MAX_ATTEMPTS times without an accept, it
  *   fails as never confirmed, on its own messages only.
- * - Accepted, or reporting progress: the agent took it and went quiet. Its
- *   messages are marked unconfirmed, for a person to retry, and it is never
- *   handed out again on its own. Nothing else of the agent's stops.
+ * - Accepted, or reporting progress: the agent took it and went quiet. A
+ *   runtime that takes interrupted turns gets it back once, marked as
+ *   interrupted. Quiet again, or for a runtime that doesn't, its messages
+ *   are marked unconfirmed for a person to retry, and it is never handed out
+ *   again on its own. Nothing else of the agent's stops.
  *
  * A Grok Bot's claim made before its routine was set up had no accept-first
  * contract, so its being unaccepted proves nothing: it is marked
- * unconfirmed too. Messages carried only to read are let go. Returns every
- * record that changed.
+ * unconfirmed. Messages carried only to read go where their turn goes, or
+ * are let go. Returns every record that changed.
  */
 function settleLapsed(
   file: DeliveryFile,
@@ -658,24 +676,36 @@ function settleLapsed(
   for (const record of lapsed) {
     const preRoutine = scope.policy && record.managedBy !== "grok-bot"
     if (scope.policy) record.managedBy = "grok-bot"
-    if (record.context) {
+    const taken = record.state !== "leased" || preRoutine
+    const outcome = !taken
+      ? record.attempts >= MAX_ATTEMPTS
+        ? "never-confirmed"
+        : "wait"
+      : !preRoutine &&
+          !record.interrupted &&
+          HANDS_BACK_INTERRUPTED[record.managedBy ?? "runtime"]
+        ? "hand-back"
+        : "unconfirmed"
+    if (
+      record.context &&
+      (outcome === "never-confirmed" || outcome === "unconfirmed")
+    ) {
       letGo(record, now)
       continue
     }
-    const taken = record.state !== "leased" || preRoutine
     record.leaseId = undefined
     record.leaseExpiresAt = undefined
     record.nextAttemptAt = undefined
     record.revision += 1
     record.updatedAt = now
-    if (taken) {
+    if (outcome === "unconfirmed") {
       record.state = "failed"
       record.error = {
         code: "REMOTE_EXECUTION_UNCONFIRMED",
         retryable: false,
         message: record.managedBy === "grok-bot" ? UNCONFIRMED_GROK : UNCONFIRMED_AGENT,
       }
-    } else if (record.attempts >= MAX_ATTEMPTS) {
+    } else if (outcome === "never-confirmed") {
       record.state = "failed"
       record.error = {
         code: "DELIVERY_FAILED",
@@ -683,6 +713,7 @@ function settleLapsed(
         retryable: false,
       }
     } else {
+      if (outcome === "hand-back") record.interrupted = true
       record.state = "queued"
       record.error = undefined
     }
@@ -783,6 +814,8 @@ export async function retryGrokBotDelivery(input: {
     const now = new Date().toISOString()
     for (const member of members) {
       member.state = "queued"
+      // A person's retry starts the work afresh.
+      member.interrupted = undefined
       member.leaseId = undefined
       member.leaseExpiresAt = undefined
       member.nextAttemptAt = undefined
@@ -816,6 +849,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
     record.state === "failed"
   ) {
     record.state = "queued"
+    record.interrupted = undefined
     record.attempts = 0
     record.batchId = undefined
     record.error = undefined
@@ -1698,6 +1732,9 @@ export async function claimThreadDelivery(
       attempt: lead.attempts,
       identityId: lead.identityId,
       turnId: lead.batchId!,
+      ...(turn.some((record) => record.interrupted)
+        ? { interrupted: true as const }
+        : {}),
       ...(candidate.comment
         ? { comments: turn.map((record) => record.comment!) }
         : {

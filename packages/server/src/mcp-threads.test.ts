@@ -756,6 +756,55 @@ describe("thread MCP operations", () => {
     expect(single.delivery).not.toHaveProperty("turn")
   })
 
+  it("hands back a turn its runtime went quiet on, flagged as interrupted on the preview surface only", async () => {
+    const scopes = ["threads:read", "threads:write", "threads:participate"]
+    const finnClient = await connect("claude-code@work", finn, scopes)
+    const surfaces = {
+      preview: await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview"),
+      released: await connect("openclaw@personal", atlas, scopes),
+    }
+    // A client checks results against the schemas it was listed.
+    await surfaces.preview.listTools()
+    const claim = async (client: Client) => {
+      const response = await client.callTool({
+        name: "worktable_delivery_claim",
+        arguments: { waitSeconds: 0, threadLocationVersion: 2 },
+      })
+      expect(response.isError ?? false, JSON.stringify(response.content).slice(0, 400)).toBe(false)
+      return (response.structuredContent as {
+        delivery: { messageId: string; leaseId: string; attempt: number; interrupted?: true } | null
+      }).delivery!
+    }
+    for (const [surface, client] of Object.entries(surfaces)) {
+      const ask = (await call(finnClient, "worktable_threads_write", {
+        action: "post",
+        to: "Atlas",
+        body: `Send the pilot email (${surface}).`,
+        idempotencyKey: `interrupted-${surface}`,
+      })) as { messageId: string }
+      const first = await claim(client)
+      expect(first.messageId).toBe(ask.messageId)
+      await client.callTool({
+        name: "worktable_delivery_report",
+        arguments: { messageId: first.messageId, leaseId: first.leaseId, status: "accepted" },
+      })
+      // The runtime goes quiet past its lease.
+      setSystemTime(new Date(Date.now() + 61_000))
+      try {
+        const back = await claim(client)
+        expect(back).toMatchObject({ messageId: ask.messageId, attempt: 2 })
+        if (surface === "preview") expect(back.interrupted).toBe(true)
+        else expect(back).not.toHaveProperty("interrupted")
+        await client.callTool({
+          name: "worktable_delivery_report",
+          arguments: { messageId: back.messageId, leaseId: back.leaseId, status: "failed", retryable: false, code: "DONE", message: "Done with the test." },
+        })
+      } finally {
+        setSystemTime()
+      }
+    }
+  })
+
   it("lists a reply to an agent's message in its pending notices, on the preview surface", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"

@@ -1,4 +1,8 @@
 import {
+  captureCredentials,
+  CredentialsBackupSchema,
+  inspectCredentialsBackup,
+  type CredentialsBackupState,
   captureShareLinks,
   captureWorktableStores,
   inspectShareLinksBackup,
@@ -98,6 +102,11 @@ export const WorkspaceSnapshotManifestSchema = z.object({
   worktableStores: WorktableStoreBackupSchema.optional(),
   /** Share links, as one copy of their store. Older runtimes ignore it. */
   shareLinks: ShareLinksBackupSchema.optional(),
+  /**
+   * Credentials, agent connections, the owner's sign-in and the Worktable's
+   * own settings, for a rebuild to keep. Older runtimes ignore them.
+   */
+  credentials: CredentialsBackupSchema.optional(),
   directories: z
     .array(z.object(metadata))
     .max(WORKSPACE_EXPORT_V2_MAX_WORKSPACE_ENTRIES),
@@ -171,6 +180,7 @@ export async function writeWorkspaceSnapshot(
     let visitorComments: VisitorCommentBackupState | undefined
     let worktableStores: WorktableStoreBackup | undefined
     let shareLinks: ShareLinksBackup | undefined
+    let credentials: CredentialsBackupState | undefined
     const manifest = await withPortableWorkspaceCapture(
       async (capture) => {
         const inventory: PortableWorkspaceInventory = {
@@ -183,6 +193,7 @@ export async function writeWorkspaceSnapshot(
           ...(visitorComments ? { visitorComments } : {}),
           ...(worktableStores ? { worktableStores } : {}),
           ...(shareLinks ? { shareLinks } : {}),
+          ...(credentials ? { credentials } : {}),
           type: "worktable.workspace-snapshot",
           backupFormatVersion: 1,
           snapshotId: `snap_${randomBytes(16).toString("base64url")}`,
@@ -238,6 +249,7 @@ export async function writeWorkspaceSnapshot(
                 options.signal
               )
               shareLinks = await captureShareLinks(temporary, options.signal)
+              credentials = await captureCredentials(temporary)
             }
             return result
           }
@@ -255,7 +267,14 @@ export async function writeWorkspaceSnapshot(
     for (const file of manifest.worktableStores?.files ?? [])
       await sync(join(temporary, "app", "stores", ...file.path.split("/")))
     if (manifest.shareLinks) await sync(join(temporary, "app", "sharing.sqlite"))
-    if (manifest.visitorComments || manifest.worktableStores || manifest.shareLinks)
+    if (manifest.credentials)
+      await sync(join(temporary, "app", "credentials.json"))
+    if (
+      manifest.visitorComments ||
+      manifest.worktableStores ||
+      manifest.shareLinks ||
+      manifest.credentials
+    )
       await sync(join(temporary, "app"))
     for (const directory of [...manifest.directories].sort(
       (a, b) => b.path.split("/").length - a.path.split("/").length
@@ -364,6 +383,8 @@ export async function inspectWorkspaceSnapshot(
   if (manifest.worktableStores)
     await inspectWorktableStoreBackup(root, manifest.worktableStores)
   if (manifest.shareLinks) await inspectShareLinksBackup(root, manifest.shareLinks)
+  if (manifest.credentials)
+    await inspectCredentialsBackup(root, manifest.credentials)
   if (
     expected &&
     (manifest.workspaceId !== expected.workspaceId ||

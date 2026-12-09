@@ -19,6 +19,23 @@ import {
   restoreSharingPolicy,
   shareLinksDatabasePath,
 } from "./share-links-store.ts"
+import {
+  agentConnectionsForBackup,
+  restoreAgentConnectionsFromBackup,
+} from "./agent-connection-store.ts"
+import {
+  mcpClientsForBackup,
+  restoreMcpClientsFromBackup,
+} from "./mcp-client-sightings.ts"
+import {
+  ownerSessionForBackup,
+  restoreOwnerSessionFromBackup,
+} from "./session-store.ts"
+import { getServerSettings, updateServerSettings } from "./settings-store.ts"
+import {
+  credentialsForBackup,
+  restoreCredentialsFromBackup,
+} from "./token-store.ts"
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { runBackupCommand } from "./workspace-backup-worker.ts"
 
@@ -373,4 +390,129 @@ export async function restoreShareLinks(
     from: state.epoch,
     to: await getWorkspaceCollaborationEpoch(),
   })
+}
+
+// ── Credentials and settings ────────────────────────────────
+//
+// What machine-wide files hold for this Worktable: its agent credentials (as
+// hashes) and when each was used, its agent connections, which app holds
+// each credential, the owner's password and sign-in secret, and its own
+// settings (spelling, history), never the machine's. One file, so a rebuild
+// on another machine keeps agents connected and people signed in. An owner's
+// restore in place leaves them as they are.
+
+const CREDENTIALS_FILE = ["app", "credentials.json"]
+
+export const CredentialsBackupSchema = z.strictObject({
+  version: z.literal(1),
+  size: z.number().int().nonnegative().max(MAX_BYTES),
+  sha256: z.string().regex(DIGEST),
+})
+export type CredentialsBackupState = z.infer<typeof CredentialsBackupSchema>
+
+const CredentialsContent = z.object({
+  version: z.literal(1),
+  tokens: z.object({
+    tokens: z.array(z.unknown()),
+    usage: z.record(z.string(), z.string()),
+  }),
+  agentConnections: z.object({
+    connections: z.array(z.unknown()),
+    linkedApps: z.array(z.unknown()),
+    signIns: z.array(z.unknown()),
+  }),
+  mcpClients: z.record(z.string(), z.unknown()),
+  ownerSession: z.unknown(),
+  settings: z.object({
+    editor: z.object({ spellcheck: z.unknown() }),
+    history: z.object({ retention: z.unknown() }),
+  }),
+})
+
+export async function captureCredentials(
+  root: string
+): Promise<CredentialsBackupState> {
+  const settings = getServerSettings()
+  const content = new TextEncoder().encode(
+    JSON.stringify({
+      version: 1,
+      tokens: await credentialsForBackup(),
+      agentConnections: await agentConnectionsForBackup(),
+      mcpClients: await mcpClientsForBackup(),
+      ownerSession: await ownerSessionForBackup(),
+      settings: {
+        editor: { spellcheck: settings.editor.spellcheck },
+        history: { retention: settings.history.retention },
+      },
+    })
+  )
+  if (content.byteLength > MAX_BYTES)
+    throw new Error("Credentials exceed the backup limit")
+  const target = join(root, ...CREDENTIALS_FILE)
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+  const handle = await open(target, "wx", 0o600)
+  try {
+    await handle.writeFile(content)
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  return { version: 1, size: content.byteLength, sha256: digest(content) }
+}
+
+export async function inspectCredentialsBackup(
+  root: string,
+  state: CredentialsBackupState
+): Promise<void> {
+  const content = await readFile(join(root, ...CREDENTIALS_FILE))
+  if (content.byteLength !== state.size || digest(content) !== state.sha256)
+    throw new Error("Credentials do not match their backup")
+}
+
+/** Set while a recovery's credentials are in place but not yet live. */
+function credentialsMarker(): string {
+  return join(
+    getAppDir(),
+    "workspace-transfers",
+    `recovered-credentials-${workspaceCacheKey()}`
+  )
+}
+
+/**
+ * On a rebuilt machine, before its workspace goes live. A backup without them
+ * (an older release's) leaves none of an abandoned recovery's behind.
+ */
+export async function restoreCredentials(
+  root: string,
+  state: CredentialsBackupState | null
+): Promise<void> {
+  const marker = credentialsMarker()
+  if (!state) {
+    if (existsSync(marker)) {
+      await restoreCredentialsFromBackup({ tokens: [], usage: {} })
+      await restoreAgentConnectionsFromBackup({
+        connections: [],
+        linkedApps: [],
+        signIns: [],
+      })
+      await rm(marker, { force: true })
+    }
+    return
+  }
+  await inspectCredentialsBackup(root, state)
+  const content = CredentialsContent.parse(
+    JSON.parse(await readFile(join(root, ...CREDENTIALS_FILE), "utf8"))
+  )
+  await mkdir(dirname(marker), { recursive: true, mode: 0o700 })
+  await atomicWriteBytes(marker, new TextEncoder().encode("1"))
+  await restoreCredentialsFromBackup(content.tokens)
+  await restoreAgentConnectionsFromBackup(content.agentConnections)
+  await restoreMcpClientsFromBackup(content.mcpClients)
+  await restoreOwnerSessionFromBackup(content.ownerSession)
+  await updateServerSettings(content.settings)
+}
+
+/** The recovered Worktable went live: its credentials are its own now. */
+export async function finishRestoredCredentials(): Promise<void> {
+  await rm(credentialsMarker(), { force: true })
 }

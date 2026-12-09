@@ -15,7 +15,17 @@ import {
   writeWorkspaceSnapshot,
 } from "./workspace-snapshot.ts"
 import { recoverMissingWorkspaceSnapshot } from "./workspace-snapshot-restore.ts"
-import { restoreWorktableStores } from "./worktable-store-backup.ts"
+import {
+  restoreCredentials,
+  restoreWorktableStores,
+} from "./worktable-store-backup.ts"
+import { createToken, listTokens, verifyToken } from "./token-store.ts"
+import {
+  getServerSettings,
+  invalidateServerSettingsCache,
+  updateServerSettings,
+} from "./settings-store.ts"
+import { setOwnerPassword, verifyOwnerPassword } from "./session-store.ts"
 
 let scratch: string
 
@@ -170,4 +180,65 @@ describe("the Worktable's own stores in a backup", () => {
       '{"local":true}'
     )
   })
+
+  it("keep agents connected and the owner signed in on a rebuilt machine, and none of an abandoned recovery's", async () => {
+    const oldApp = join(scratch, "old-app")
+    const oldRoot = join(scratch, "old", "workspace")
+    await mkdir(oldRoot, { recursive: true })
+    setAppDirOverride(oldApp)
+    setWorkspaceRootOverride(oldRoot)
+    invalidateServerSettingsCache()
+    ensureWorkspaceManifest()
+    const { token } = await createToken({ scopes: ["*"], agent: "codex" })
+    // Another Worktable's credential on the same machine stays behind.
+    await createToken({ scopes: ["*"], workspace: join(scratch, "other") })
+    await setOwnerPassword("correct horse battery")
+    await updateServerSettings({
+      editor: { spellcheck: true },
+      network: { publicUrl: "https://old-machine.example" },
+    })
+    const captured = join(scratch, "captured")
+    const snapshot = await writeWorkspaceSnapshot(captured, {
+      captureTeamState: true,
+    })
+    expect(snapshot.credentials).toBeDefined()
+
+    const newApp = join(scratch, "new-app")
+    const newRoot = join(scratch, "new", "workspace")
+    await mkdir(dirname(newRoot), { recursive: true })
+    setAppDirOverride(newApp)
+    setWorkspaceRootOverride(newRoot)
+    invalidateServerSettingsCache()
+    const download = join(
+      await operatorSnapshotDirectory("rebuild-credentials"),
+      "download"
+    )
+    await cp(captured, download, { recursive: true })
+    await recoverMissingWorkspaceSnapshot(
+      "rebuild-credentials",
+      snapshot.workspaceId,
+      snapshot.sourceCheckpoint
+    )
+    // The agent's credential works here, filed under the new path.
+    expect((await verifyToken(token))?.workspace).toBe(newRoot)
+    expect((await listTokens()).map((row) => row.workspace)).toEqual([newRoot])
+    expect(await verifyOwnerPassword("correct horse battery")).toBe(true)
+    invalidateServerSettingsCache()
+    expect(getServerSettings().editor.spellcheck).toBe(true)
+    // The old machine's public address is the old machine's.
+    expect(getServerSettings().network.publicUrl).toBeNull()
+
+    // A recovery that put credentials back, then failed before going live,
+    // leaves none when the retry takes a backup without them.
+    const app = join(scratch, "retry-app")
+    const root = join(scratch, "retry", "workspace")
+    await mkdir(dirname(root), { recursive: true })
+    setAppDirOverride(app)
+    setWorkspaceRootOverride(root)
+    invalidateServerSettingsCache()
+    await restoreCredentials(captured, snapshot.credentials!)
+    expect(await verifyToken(token)).not.toBeNull()
+    await restoreCredentials(captured, null)
+    expect(await verifyToken(token)).toBeNull()
+  }, 60_000)
 })

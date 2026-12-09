@@ -996,8 +996,12 @@ for a name no code writes.
   consistent copy of their store) and every store filed under the
   Worktable's own key (`worktable-store-backup.ts`), and a rebuild on another
   machine puts them back under the key it gets there. A link revoked after
-  the last backup comes back with it. Credentials, agent connections, the
-  owner password and settings are not carried yet. An
+  the last backup comes back with it. So do this Worktable's rows of the
+  machine-wide files (agent credentials as hashes, agent connections, which
+  app holds each credential), the owner's password and sign-in secret, and
+  its own settings (spelling, history), never the machine's. A rebuild keeps
+  people signed in and agents connected; an owner's restore to an earlier
+  point retires every sign-in and credential, as before. An
   owner's restore in place keeps the stores it has. A person's export carries
   none of it.
 - Credentials and agent connections are kept in files shared by every
@@ -1007,8 +1011,8 @@ for a name no code writes.
   serves several Worktables they share it, and a move has no rule for that
   yet. Settings also mixes Worktable choices with machine ones (update checks,
   the public address).
-- A restore revokes the Worktable's agent credentials on purpose. A move is
-  meant to keep agents connected, so the two need different rules.
+- A credential or link revoked after the last backup comes back on a
+  rebuild until a revoke makes a backup due at once.
 - The scan reads how the code names paths today. A store built some other
   way would slip past it.
 

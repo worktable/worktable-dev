@@ -137,7 +137,10 @@ export async function captureTeamBackupState(
   try {
     validateTeamDatabase(snapshot, worktable.id)
     snapshot.exec("PRAGMA journal_mode = DELETE;")
-    invalidateConnections(snapshot)
+    // Kept whole, sign-ins and credentials included, so a rebuild on another
+    // machine keeps people signed in and agents connected. An owner's restore
+    // retires them as it puts the copy back (restoreTeamBackupState), and so
+    // does every earlier release.
   } finally {
     snapshot.close()
   }
@@ -213,7 +216,16 @@ export async function inspectTeamBackupState(
 /** Operator restore renews authority at the destination instead of restoring live credentials. */
 export async function restoreTeamBackupState(
   snapshotRoot: string,
-  state: TeamBackupState
+  state: TeamBackupState,
+  options: {
+    /**
+     * A rebuild of the same Worktable on another machine: sign-ins, agent
+     * credentials, pairings and invitations stay as they were. Otherwise, as
+     * for an owner's restore to an earlier point, every one is retired, since
+     * the copy may hold some revoked after it was taken.
+     */
+    keepConnections?: boolean
+  } = {}
 ): Promise<void> {
   await inspectTeamBackupState(snapshotRoot, state)
   if (state.worktableId !== currentWorktableId())
@@ -231,7 +243,7 @@ export async function restoreTeamBackupState(
     await writeFile(temporary, source, { mode: 0o600, flag: "wx" })
     const restored = new Database(temporary, { strict: true })
     try {
-      invalidateConnections(restored)
+      if (!options.keepConnections) invalidateConnections(restored)
       restored
         .query("UPDATE wt_worktables SET root_key = ? WHERE id = ?")
         .run(workspaceCacheKey(), state.worktableId)
@@ -273,9 +285,10 @@ export async function restoreTeamBackupState(
       }
     }
     writeTeamMarker(state.worktableId)
-    for (const token of await listTokens())
-      if (!token.revokedAt && token.workspace === getWorkspaceRoot())
-        await revokeToken(token.id)
+    if (!options.keepConnections)
+      for (const token of await listTokens())
+        if (!token.revokedAt && token.workspace === getWorkspaceRoot())
+          await revokeToken(token.id)
   } finally {
     await rm(temporary, { force: true })
   }

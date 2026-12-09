@@ -345,3 +345,31 @@ export async function verifyRawCookieHeader(
   const secret = await getSessionSecret();
   return verifySignedValue(secret, SESSION_COOKIE_NAME, value) !== null;
 }
+
+// ── In a backup ──────────────────────────────────────────────
+
+/** The owner password and sign-in secret, for a rebuild to keep. */
+export async function ownerSessionForBackup(): Promise<unknown | null> {
+  return loadSession();
+}
+
+/** A rebuild: the owner's password and sign-ins carry on as they were. */
+export async function restoreOwnerSessionFromBackup(
+  value: unknown
+): Promise<void> {
+  if (!value || typeof value !== "object") return;
+  const session = value as Record<string, unknown>;
+  if (typeof session["secret"] !== "string") return;
+  await saveSession({
+    passwordHash:
+      typeof session["passwordHash"] === "string"
+        ? session["passwordHash"]
+        : null,
+    secret: session["secret"],
+    createdAt:
+      typeof session["createdAt"] === "string"
+        ? session["createdAt"]
+        : new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+}

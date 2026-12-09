@@ -9,6 +9,7 @@ import { ensureAppDir } from "./app-storage.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { onDocContentChanged } from "./content-events.ts"
+import { onShareLinksChanged } from "./share-links-store.ts"
 import {
   onVisitorCommentStoreChange,
   visitorCommentsCheckpoint,
@@ -239,6 +240,10 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
   const stopContent = onDocContentChanged(() => {
     notifier.changed()
   })
+  // Share links are in a backup too.
+  const stopLinks = onShareLinksChanged(() => {
+    notifier.changed()
+  })
   const initialized = notifier.initialize()
   void initialized.catch(() => {})
   const firstAudit = setTimeout(() => {
@@ -252,6 +257,7 @@ export function startWorkspaceBackupNotifier(): () => Promise<void> {
   return async () => {
     stopWorkspace()
     stopContent()
+    stopLinks()
     clearTimeout(firstAudit)
     clearInterval(auditTimer)
     await initialized.catch(() => {})

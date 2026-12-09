@@ -237,7 +237,7 @@ export async function writeWorkspaceSnapshot(
                 temporary,
                 options.signal
               )
-              shareLinks = await captureShareLinks(temporary)
+              shareLinks = await captureShareLinks(temporary, options.signal)
             }
             return result
           }

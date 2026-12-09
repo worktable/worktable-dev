@@ -22,6 +22,7 @@ import {
   readWorkspaceSnapshotRestoreStatus,
 } from "./workspace-snapshot-restore.ts"
 import { runVisitorCommentCaptureCommand } from "./visitor-comment-backup.ts"
+import { runShareLinksCaptureCommand } from "./worktable-store-backup.ts"
 
 export type WorkspaceExportMaintenanceResult = LiveOperatorWorkspaceExportResult
 
@@ -52,6 +53,7 @@ export async function runServerMaintenance(
   ) => Promise<WorkspaceExportMaintenanceResult> = requestLiveOperatorWorkspaceExport
 ): Promise<boolean> {
   if (await runVisitorCommentCaptureCommand(argv, writeResult)) return true
+  if (await runShareLinksCaptureCommand(argv, writeResult)) return true
   // Both ask the running server, so they test what it actually has open.
   const askedIndex = Math.max(
     argv.lastIndexOf("workspace-backup-audit"),

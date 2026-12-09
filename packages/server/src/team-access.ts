@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { readdirSync } from "node:fs"
 import type {
@@ -86,8 +87,11 @@ function subjectKey(type: "member" | "agent", id: string): string {
   return `${type}:${id}`
 }
 
-function build(worktable: TeamWorktable, key: string): AccessSnapshot {
-  const db = requireTeamDatabase()
+function build(
+  worktable: TeamWorktable,
+  key: string,
+  db: Database = requireTeamDatabase()
+): AccessSnapshot {
   const members = new Map<string, TeamMember & { operator: boolean }>()
   const participantKeys = new Map<string, string>()
   const memberOrder: string[] = []
@@ -228,6 +232,66 @@ function build(worktable: TeamWorktable, key: string): AccessSnapshot {
     memberAccess: new Map(),
     accessKeys: new Map(),
   }
+}
+
+/**
+ * A snapshot of another copy of a Team database, such as a backup's, read
+ * the way this server reads its own. Null when it holds no such Worktable.
+ */
+export function accessSnapshotOf(
+  db: Database,
+  worktableId: string
+): AccessSnapshot | null {
+  const row = db
+    .query<
+      {
+        organization_id: string
+        root_key: string
+        policy_revision: number
+      },
+      [string]
+    >(
+      "SELECT organization_id, root_key, policy_revision FROM wt_worktables WHERE id = ?"
+    )
+    .get(worktableId)
+  return row
+    ? build(
+        {
+          id: worktableId,
+          organizationId: row.organization_id,
+          rootKey: row.root_key,
+          policyRevision: row.policy_revision,
+        },
+        "copy",
+        db
+      )
+    : null
+}
+
+/**
+ * Whether a Team accepts the agent credential with this key, issued then:
+ * its agent is active, and the member it depends on, if any, still is.
+ */
+export function teamCredentialAccepted(
+  current: AccessSnapshot,
+  credentialKey: string,
+  issuedAt: number
+): boolean {
+  const binding = current.credentials.get(credentialKey)
+  const agent = binding ? current.agents.get(binding.agentId) : undefined
+  if (
+    !binding ||
+    !binding.active ||
+    !agent ||
+    agent.active !== 1 ||
+    (binding.minimumIssuedAt > 0 && issuedAt < binding.minimumIssuedAt) ||
+    (binding.sponsorMemberId && !current.members.has(binding.sponsorMemberId))
+  )
+    return false
+  return !(
+    agent.ownership === "personal" &&
+    (!agent.member_id || !current.members.has(agent.member_id))
+  )
 }
 
 /** The current snapshot, rebuilt only when the policy revision moves. */

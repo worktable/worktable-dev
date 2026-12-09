@@ -54,6 +54,7 @@ import { commentAccess, TeamAccessError } from "./team-policy.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import {
+  cp,
   mkdtemp,
   rm,
   mkdir,
@@ -3780,6 +3781,17 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
     },
   }
   expect(resolveTeamAgentCredential(agentCredential)).not.toBeNull()
+  // Bob signs in on Cloud through his verified identity.
+  requireTeamDatabase()
+    .query(
+      "INSERT INTO wt_identity_bindings(worktable_id, issuer, subject, user_id) VALUES (?, ?, ?, ?)"
+    )
+    .run(
+      currentTeamWorktable()!.id,
+      "https://auth.example.test",
+      "user_bob",
+      findTeamMemberById(member.team!.memberId!)!.userId
+    )
   const directory = join(root, "rebuild-snapshot")
   const snapshot = await writeWorkspaceSnapshot(directory, {
     captureTeamState: true,
@@ -3790,6 +3802,43 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
   await rm(join(root, "app"), { recursive: true })
   await restoreTeamBackupState(directory, snapshot.teamState!, {
     keepConnections: true,
+  })
+  // The drill's check of the copy against its backup agrees.
+  const { checkRestoredAgents, checkRestoredPeople, readBackupManifest } =
+    await import("./restored-copy-check.ts")
+  const manifest = await readBackupManifest(directory)
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: null,
+  })
+  expect(await checkRestoredPeople(directory, manifest)).toEqual({
+    checked: 1,
+    failed: null,
+  })
+  // A backup an older release took, before credentials had an issuance
+  // fence, reads as this release reads its own.
+  const { Database } = await import("bun:sqlite")
+  const older = join(root, "older-release-snapshot")
+  await cp(directory, older, { recursive: true })
+  const olderDb = new Database(join(older, "team", "auth.sqlite"))
+  olderDb.exec(
+    "ALTER TABLE wt_agent_credentials DROP COLUMN minimum_issued_at; ALTER TABLE wt_agent_credentials DROP COLUMN disconnected_at; PRAGMA user_version = 2"
+  )
+  olderDb.close()
+  const olderBytes = await readFile(join(older, "team", "auth.sqlite"))
+  const olderManifest = {
+    ...manifest,
+    teamState: {
+      ...manifest.teamState!,
+      authentication: {
+        size: olderBytes.length,
+        sha256: createHash("sha256").update(olderBytes).digest("hex"),
+      },
+    },
+  }
+  expect(await checkRestoredAgents(older, olderManifest)).toEqual({
+    checked: 1,
+    failed: null,
   })
   expect(
     (await verifyTeamSession(new Request(origin, { headers: bobHeaders })))
@@ -3803,6 +3852,26 @@ test("a rebuild on another machine keeps people signed in, agents connected and 
       )
       .get(pending.id)?.status
   ).toBe("pending")
+  // A credential the copy fences off, where the backup didn't, fails it.
+  requireTeamDatabase()
+    .query(
+      "UPDATE wt_agent_credentials SET minimum_issued_at = ? WHERE credential_key = ?"
+    )
+    .run(Date.now(), "local-token:rebuild-bob")
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: "team:1",
+  })
+  // A copy that retired its agent connections, as an owner's restore does,
+  // fails the check; people are still members.
+  clearTeamAuthInstances()
+  closeTeamDatabases()
+  await restoreTeamBackupState(directory, snapshot.teamState!)
+  expect(await checkRestoredAgents(directory, manifest)).toEqual({
+    checked: 1,
+    failed: "team:1",
+  })
+  expect((await checkRestoredPeople(directory, manifest)).failed).toBeNull()
 })
 
 test("operator recovery preserves members and grants while requiring fresh sessions and agent connections", async () => {

@@ -19,7 +19,14 @@ import {
   restoreCredentials,
   restoreWorktableStores,
 } from "./worktable-store-backup.ts"
-import { createToken, listTokens, verifyToken } from "./token-store.ts"
+import {
+  createToken,
+  listTokens,
+  revokeToken,
+  tokenIdFromToken,
+  verifyToken,
+} from "./token-store.ts"
+import { runSelfTest } from "./self-test.ts"
 import {
   getServerSettings,
   invalidateServerSettingsCache,
@@ -225,6 +232,18 @@ describe("the Worktable's own stores in a backup", () => {
     )
     // The agent's credential works here, filed under the new path.
     expect((await verifyToken(token))?.workspace).toBe(newRoot)
+    // As the drill sees it, checking the copy against its backup; a
+    // credential the copy no longer accepts fails it.
+    const agentsAccepted = async () =>
+      (await runSelfTest({ backup: "rebuild-credentials" })).checks.find(
+        (check) => check.name === "agents-accepted"
+      )
+    expect(await agentsAccepted()).toMatchObject({ ok: true, checked: 2 })
+    await revokeToken(tokenIdFromToken(token)!)
+    expect(await agentsAccepted()).toMatchObject({
+      ok: false,
+      detail: "credential:1",
+    })
     expect(
       new Set((await listTokens()).map((row) => row.workspace))
     ).toEqual(new Set([newRoot]))

@@ -58,6 +58,13 @@ interface DeliveryRecord {
    * release, which doesn't know it, retires it as an ask no longer open.
    */
   context?: true
+  /**
+   * When the turn this went out in was handed to the agent. A message said in
+   * the conversation after it is a follow-up for that turn; one said before
+   * it, the agent read with the turn. Records leased before this was kept
+   * have none.
+   */
+  handedAt?: string
   /** The comment's pending-list revision, so an older snapshot can't retire it. */
   pendingRevision?: number
   receivedCharacters?: number
@@ -832,6 +839,9 @@ export async function noteThreadMessage(input: {
   createdAt: string
 }): Promise<void> {
   const conversation = threadLocationKey(input.location)
+  // A follow-up is for a turn that was out when the message was said. A turn
+  // handed out after it showed the message already: a replay of an old post
+  // queues nothing for it.
   const holders = (
     deliveries: readonly DeliveryRecord[],
     takers: ReadonlySet<string>
@@ -843,6 +853,7 @@ export async function noteThreadMessage(input: {
         record.participantId !== input.authorId &&
         record.threadId === input.threadId &&
         held(record) &&
+        (record.handedAt === undefined || record.handedAt <= input.createdAt) &&
         threadLocationKey(record.location) === conversation
     )
   const state = await readDeliveryState()
@@ -1602,6 +1613,7 @@ export async function claimThreadDelivery(
       const turnId = retrying ?? `trn_${randomBytes(12).toString("base64url")}`
       for (const record of turn) {
         record.batchId = turnId
+        record.handedAt = now
         record.state = "leased"
         record.leaseId = leaseId
         record.leaseExpiresAt = leaseExpiresAt

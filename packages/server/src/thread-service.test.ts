@@ -2513,6 +2513,53 @@ describe("thread service", () => {
     expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
   })
 
+  it("hands a line said during a turn once, and not again when its post is replayed in a later turn", async () => {
+    const turns = { turns: true }
+    const answer = (threadId: string, messageId: string, leaseId: string) =>
+      postThreadMessage(atlas, {
+        threadId,
+        body: `Done: ${messageId}`,
+        idempotencyKey: `replay-answer-${messageId}`,
+        inReplyTo: messageId,
+        responseTo: messageId,
+        deliveryLeaseId: leaseId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "replay-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    // Said while the turn is out: a follow-up for the next turn.
+    const line = {
+      threadId: ask.threadId,
+      body: "Use the staging link.",
+      idempotencyKey: "replay-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    }
+    const said = await postThreadMessage(finn, line)
+    await answer(ask.threadId, ask.messageId, turn.leaseId)
+    const next = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(next).toMatchObject({ messageId: said.messageId, turn: { asks: [] } })
+    await answer(ask.threadId, said.messageId, next.leaseId)
+
+    // A later turn in the thread, then the line's post replayed: that turn
+    // shows the line already, so nothing is queued for it again.
+    const later = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "Now the docs link.",
+      idempotencyKey: "replay-later",
+    })
+    const held = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(held.messageId).toBe(later.messageId)
+    expect((await postThreadMessage(finn, line)).messageId).toBe(said.messageId)
+    await answer(ask.threadId, later.messageId, held.leaseId)
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

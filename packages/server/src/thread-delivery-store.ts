@@ -1339,6 +1339,8 @@ export async function reconcileThreadDeliveries(
           existing.authorId = input.authorId
           existing.participantId = input.participantId
           existing.state = input.replied ? "replied" : "queued"
+          // Asked afresh, of someone else: none of the old work carries over.
+          existing.interrupted = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined
@@ -1367,6 +1369,8 @@ export async function reconcileThreadDeliveries(
           input.threadRevision > (previousCanonicalRevisions[canonicalKey] ?? 0)
         ) {
           existing.state = "queued"
+          // Assigned again: a new ask, not the one that was interrupted.
+          existing.interrupted = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined

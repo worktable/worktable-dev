@@ -2777,6 +2777,30 @@ describe("thread service", () => {
     })
   })
 
+  it("starts an ask assigned again afresh, with its own hand-back", async () => {
+    const taken = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the launch email.",
+      idempotencyKey: "reassigned-after-hand-back",
+    })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
+
+    // Unassigned, then assigned to Atlas again: a new ask, not the one
+    // that was interrupted.
+    const message = { location: taken.location, threadId: taken.threadId, messageId: taken.messageId }
+    await assignResponseRequest(finn, { ...message, identityId: null })
+    await assignResponseRequest(finn, { ...message, identityId: claim.identityId })
+    const again = (await claimNextThreadDelivery(atlas, 0))!
+    expect(again).toMatchObject({ messageId: taken.messageId, attempt: 1 })
+    expect(again).not.toHaveProperty("interrupted")
+    await acceptDelivery(atlas, again.messageId, again.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
+  })
+
   it("returns the persisted terminal failure on an idempotent post retry", async () => {
     const input = {
       to: "Atlas",

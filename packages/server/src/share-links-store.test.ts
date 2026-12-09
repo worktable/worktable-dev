@@ -77,8 +77,6 @@ import {
   flushShareLinkUse,
   importV1ShareLink,
   revokeShareLink,
-  restoreSharingPolicy,
-  sharingPolicyForBackup,
   shareLinksDatabasePath,
   updateShareLink,
   shareUnlockSecret,
@@ -2758,19 +2756,11 @@ describe("owner policy", () => {
         paused: true,
         maxExpiryDays: 30,
       })
-      // Links stay out of backups: no token, sealed or not, and no store.
-      const store = new Database(shareLinksDatabasePath(), { readonly: true })
-      const sealed = Buffer.from(
-        store
-          .query<
-            { sealed: Uint8Array },
-            []
-          >("SELECT sealed FROM share_link_tokens")
-          .get()!.sealed
-      )
-      store.close()
+      // The links travel as one copy of their store, with each token only
+      // hashed and sealed, never as itself.
+      expect(snapshot.shareLinks).toBeDefined()
       const names = await readdir(captured, { recursive: true })
-      expect(names.some((name) => name.includes("sharing.sqlite"))).toBe(false)
+      expect(names.some((name) => name.includes("sharing.sqlite"))).toBe(true)
       const captureBytes = Buffer.concat(
         await Promise.all(
           names.map((name) =>
@@ -2780,7 +2770,6 @@ describe("owner policy", () => {
       )
       expect(captureBytes.length).toBeGreaterThan(0)
       expect(captureBytes.includes(Buffer.from(token))).toBe(false)
-      expect(captureBytes.includes(sealed)).toBe(false)
       // The owner loosens the policy after the backup.
       expect((await savePolicy({ maxExpiryDays: 90 })).status).toBe(200)
 
@@ -2811,7 +2800,7 @@ describe("owner policy", () => {
       await recover("recovery-with-store")
       expect((await policyNow()).paused).toBe(false)
 
-      // A machine that lost everything gets the policy back, but no links.
+      // A machine that lost everything gets its links and policy back.
       closeShareLinkStores()
       await rm(join(appDir, "sharing"), { recursive: true, force: true })
       // Publication can fail after the app-owned policy was prepared. That
@@ -2833,8 +2822,6 @@ describe("owner policy", () => {
         publication.mockRestore()
       }
       expect(existsSync(workspaceDir)).toBe(false)
-      expect(await restoreSharingPolicy(null)).toBe(true)
-      expect(sharingPolicyForBackup()).toBeNull()
       closeShareLinkStores()
       await recover(
         "recovery-selected-next",
@@ -2857,7 +2844,9 @@ describe("owner policy", () => {
         paused: true,
         maxExpiryDays: 30,
       })
-      expect((await view(token)).status).toBe(404)
+      // Sharing is paused in that policy; unpaused, the link opens again.
+      expect((await savePolicy({ paused: false })).status).toBe(200)
+      expect((await view(token)).status).toBe(200)
       closeShareLinkStores()
       const unreadable = new Database(shareLinksDatabasePath())
       unreadable

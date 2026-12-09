@@ -9,6 +9,11 @@ import {
 } from "./app-folder-stores.ts"
 import { getAppDir } from "./app-storage.ts"
 import { atomicWriteBytes } from "./atomic-file.ts"
+import {
+  copyShareLinksStore,
+  restoreShareLinksStore,
+  restoreSharingPolicy,
+} from "./share-links-store.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 
 // The Worktable's own app-folder stores, in a Cloud backup and back on a
@@ -238,4 +243,51 @@ export async function restoreWorktableStores(
       await readFile(join(root, "app", "stores", ...file.path.split("/")))
     )
   }
+}
+
+// ── Share links ─────────────────────────────────────────────
+
+const SHARE_LINKS_FILE = ["app", "sharing.sqlite"]
+
+export const ShareLinksBackupSchema = z.strictObject({
+  version: z.literal(1),
+  size: z.number().int().nonnegative().max(MAX_BYTES),
+  sha256: z.string().regex(DIGEST),
+})
+export type ShareLinksBackup = z.infer<typeof ShareLinksBackupSchema>
+
+/** The share links store, as one consistent copy, inside the capture barrier. */
+export async function captureShareLinks(
+  root: string
+): Promise<ShareLinksBackup | undefined> {
+  const target = join(root, ...SHARE_LINKS_FILE)
+  if (!(await copyShareLinksStore(target))) return undefined
+  const content = await readFile(target)
+  return { version: 1, size: content.byteLength, sha256: digest(content) }
+}
+
+export async function inspectShareLinksBackup(
+  root: string,
+  state: ShareLinksBackup
+): Promise<void> {
+  const content = await readFile(join(root, ...SHARE_LINKS_FILE))
+  if (content.byteLength !== state.size || digest(content) !== state.sha256)
+    throw new Error("Share links do not match their backup")
+}
+
+/**
+ * On a rebuilt machine, before its workspace goes live: the links when the
+ * backup has them, otherwise the owner's policy alone, as before.
+ */
+export async function restoreShareLinks(
+  root: string,
+  state: ShareLinksBackup | null,
+  policy: Record<string, unknown> | null
+): Promise<void> {
+  if (!state) {
+    await restoreSharingPolicy(policy)
+    return
+  }
+  await inspectShareLinksBackup(root, state)
+  await restoreShareLinksStore(join(root, ...SHARE_LINKS_FILE))
 }

@@ -54,7 +54,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "mcp-clients.json", label: "worktable", filed: "rows", why: "which app each credential belongs to" },
   { name: "teams", label: "worktable", filed: "worktable", backedUp: "the team database, with sign-ins, sessions and pairings cleared", why: "Team members, roles and agent credentials" },
   { name: "participants", label: "worktable", filed: "worktable", backedUp: "the participant list with Team state; photos and Home on a rebuild", why: "who is who, their photos and their Home and navigation" },
-  { name: "sharing", label: "worktable", filed: "worktable", backedUp: "the sharing policy only, not the links", why: "share links and the sharing policy" },
+  { name: "sharing", label: "worktable", filed: "worktable", backedUp: "all of it, as one copy; back on a rebuild onto a machine without links", why: "share links and the sharing policy" },
   { name: "document-shares", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "share links from before the sharing store, moved into it at start" },
   { name: "document-shares.json", label: "worktable", filed: "rows", why: "the oldest share links, moved into the sharing store at start" },
   { name: "visitor-comments", label: "worktable", filed: "worktable", backedUp: "all of it", why: "comments from visitors on shared pages" },

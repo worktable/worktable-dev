@@ -23,20 +23,20 @@ import {
   timingSafeEqual,
 } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync } from "node:fs"
-import { chmod, link, mkdir, open, rm } from "node:fs/promises"
+import { chmod, copyFile, link, mkdir, open, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { getAppDir } from "./app-storage.ts"
 import { isHosted } from "./hosted.ts"
 import { legacySharingPreviewSetting } from "./settings-store.ts"
-import { workspaceCacheKey } from "./workspace.ts"
+import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 
 // ============================================================
 // Share links (v2)
 // ============================================================
 //
 // Links live in <appDir>/sharing/<workspace>/sharing.sqlite, outside the
-// workspace and outside backups; only the owner policy beside them is copied
-// into operator backups. A link is keyed by its document's durable
+// workspace. An operator backup carries a consistent copy of the whole store
+// and a rebuild installs it (see "Links in a backup"). A link is keyed by its document's durable
 // id, so renames and moves keep it. A link is found by a SHA-256 of its
 // token. The token itself is kept only sealed with a key derived from the
 // store's secret (see `sealToken`), so people who manage a link can copy its
@@ -1819,8 +1819,138 @@ export async function restoreSharingPolicy(
   }
 }
 
+// ── Links in a backup ───────────────────────────────────────
+//
+// An operator backup also carries the whole store, links and the secret that
+// seals their tokens with it, as one consistent copy; backups are encrypted.
+// A rebuild on another machine installs it before its workspace goes live,
+// onto a machine with no store or one left by an unfinished recovery. A store
+// with an owner's save or a link stays authoritative. A link revoked after the
+// backup comes back with it, which an immediate backup after a revoke keeps
+// short. The copy itself is made by a child process (worktable-store-backup.ts)
+// so a large store never stalls this server.
+
+const PENDING_LINKS_RESTORE = "pending-links-restore"
+
+/** Whether the store here was made by a recovery that has not gone live. */
+function madeByUnpublishedRecovery(db: Database): boolean {
+  const marker = (key: string) =>
+    db
+      .query<{ value: string }, [string]>(
+        "SELECT value FROM share_meta WHERE key = ?"
+      )
+      .get(key)?.value
+  if (marker(PENDING_LINKS_RESTORE) === "1") return true
+  const policy = marker(PENDING_POLICY_RESTORE)
+  return Boolean(
+    policy &&
+    (policy === "none" || /^[1-9][0-9]*$/.test(policy)) &&
+    !db.query("SELECT 1 FROM share_links LIMIT 1").get()
+  )
+}
+
+/**
+ * Install a backed-up store before a recovered workspace is published. Returns
+ * whether it was installed; false leaves the store already here.
+ */
+export async function restoreShareLinksStore(
+  source: string,
+  /** Links of the backed-up machine's epoch take this machine's. */
+  epochs: { from: string; to: string }
+): Promise<boolean> {
+  const path = shareLinksDatabasePath()
+  if (databases.has(path) || existsSync(path)) {
+    let db: Database | null
+    try {
+      db = openDatabase(false)
+    } catch (error) {
+      if (error instanceof ShareLinksStoreError) return false
+      throw error
+    }
+    if (db && !madeByUnpublishedRecovery(db)) return false
+    closeShareLinkStores()
+    for (const suffix of ["", "-wal", "-shm"])
+      await rm(`${path}${suffix}`, { force: true })
+  }
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const staged = `${path}.restore-${randomBytes(16).toString("hex")}`
+  let db: Database | null = null
+  try {
+    await copyFile(source, staged)
+    await chmod(staged, 0o600)
+    db = new Database(staged, { strict: true })
+    // A complete single-file database before its no-replace publication.
+    db.exec("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL")
+    db.transaction(() => {
+      db!
+        .query(
+          "INSERT OR REPLACE INTO share_meta (key, value) VALUES (?, '1')"
+        )
+        .run(PENDING_LINKS_RESTORE)
+      // The rebuilt machine's editing state starts fresh under a new epoch.
+      // Links that were live on the old machine stay live here; links an
+      // earlier replacement retired stay retired.
+      db!
+        .query(
+          "UPDATE share_links SET workspace_epoch = ? WHERE workspace_epoch = ?"
+        )
+        .run(epochs.to, epochs.from)
+    })()
+    db.close()
+    db = null
+    try {
+      await link(staged, path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
+      throw error
+    }
+    const parent = await open(dirname(path), "r")
+    try {
+      await parent.sync()
+    } finally {
+      await parent.close()
+    }
+    policyCache = null
+    return true
+  } finally {
+    db?.close()
+    await rm(staged, { force: true })
+    await rm(`${staged}-journal`, { force: true })
+  }
+}
+
+/**
+ * Before a recovery takes a snapshot without links: remove a links store an
+ * earlier, unpublished recovery installed, so none of its links stay.
+ */
+export async function discardUnpublishedLinksRestore(): Promise<void> {
+  const path = shareLinksDatabasePath()
+  if (!databases.has(path) && !existsSync(path)) return
+  let db: Database | null
+  try {
+    db = openDatabase(false)
+  } catch (error) {
+    if (error instanceof ShareLinksStoreError) return
+    throw error
+  }
+  const installed = db
+    ?.query<{ value: string }, [string]>(
+      "SELECT value FROM share_meta WHERE key = ?"
+    )
+    .get(PENDING_LINKS_RESTORE)?.value
+  if (installed !== "1") return
+  closeShareLinkStores()
+  for (const suffix of ["", "-wal", "-shm"])
+    await rm(`${path}${suffix}`, { force: true })
+  policyCache = null
+}
+
 /** Publication completed, or the restored workspace reached its first boot. */
 export function finalizeRestoredSharingPolicy(): void {
+  // Only a published recovery is final. A server started after a recovery
+  // failed before publishing has no workspace yet, and the next recovery must
+  // still be able to replace what the failed one installed.
+  if (!existsSync(join(getWorkspaceRoot(), "worktable.workspace.json"))) return
   let db: Database | null
   let marker: string | undefined
   try {
@@ -1844,6 +1974,7 @@ export function finalizeRestoredSharingPolicy(): void {
     db!
       .query("DELETE FROM share_meta WHERE key = ?")
       .run(PENDING_POLICY_RESTORE)
+  db?.query("DELETE FROM share_meta WHERE key = ?").run(PENDING_LINKS_RESTORE)
 }
 
 // ── Changes ──────────────────────────────────────────────────

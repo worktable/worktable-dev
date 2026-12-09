@@ -44,7 +44,10 @@ import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
-import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
+import {
+  getWorkspaceCollaborationEpoch,
+  rotateWorkspaceCollaborationEpoch,
+} from "./collaboration-epoch.ts"
 import * as collaborationEpoch from "./collaboration-epoch.ts"
 import * as documentPages from "./document-page-service.ts"
 import { readDocumentPage } from "./document-page-service.ts"
@@ -77,11 +80,10 @@ import {
   flushShareLinkUse,
   importV1ShareLink,
   revokeShareLink,
-  restoreSharingPolicy,
-  sharingPolicyForBackup,
   shareLinksDatabasePath,
   updateShareLink,
   shareUnlockSecret,
+  finalizeRestoredSharingPolicy,
 } from "./share-links-store.ts"
 import { authorizeShareAction } from "./share-policy.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
@@ -2758,19 +2760,11 @@ describe("owner policy", () => {
         paused: true,
         maxExpiryDays: 30,
       })
-      // Links stay out of backups: no token, sealed or not, and no store.
-      const store = new Database(shareLinksDatabasePath(), { readonly: true })
-      const sealed = Buffer.from(
-        store
-          .query<
-            { sealed: Uint8Array },
-            []
-          >("SELECT sealed FROM share_link_tokens")
-          .get()!.sealed
-      )
-      store.close()
+      // The links travel as one copy of their store, with each token only
+      // hashed and sealed, never as itself.
+      expect(snapshot.shareLinks).toBeDefined()
       const names = await readdir(captured, { recursive: true })
-      expect(names.some((name) => name.includes("sharing.sqlite"))).toBe(false)
+      expect(names.some((name) => name.includes("sharing.sqlite"))).toBe(true)
       const captureBytes = Buffer.concat(
         await Promise.all(
           names.map((name) =>
@@ -2780,7 +2774,6 @@ describe("owner policy", () => {
       )
       expect(captureBytes.length).toBeGreaterThan(0)
       expect(captureBytes.includes(Buffer.from(token))).toBe(false)
-      expect(captureBytes.includes(sealed)).toBe(false)
       // The owner loosens the policy after the backup.
       expect((await savePolicy({ maxExpiryDays: 90 })).status).toBe(200)
 
@@ -2811,7 +2804,7 @@ describe("owner policy", () => {
       await recover("recovery-with-store")
       expect((await policyNow()).paused).toBe(false)
 
-      // A machine that lost everything gets the policy back, but no links.
+      // A machine that lost everything gets its links and policy back.
       closeShareLinkStores()
       await rm(join(appDir, "sharing"), { recursive: true, force: true })
       // Publication can fail after the app-owned policy was prepared. That
@@ -2833,8 +2826,6 @@ describe("owner policy", () => {
         publication.mockRestore()
       }
       expect(existsSync(workspaceDir)).toBe(false)
-      expect(await restoreSharingPolicy(null)).toBe(true)
-      expect(sharingPolicyForBackup()).toBeNull()
       closeShareLinkStores()
       await recover(
         "recovery-selected-next",
@@ -2850,14 +2841,32 @@ describe("owner policy", () => {
         paused: false,
         maxExpiryDays: 90,
       })
+      // A new machine has no editing state either, so a new collaboration
+      // epoch: the restored links move to it.
       closeShareLinkStores()
       await rm(join(appDir, "sharing"), { recursive: true, force: true })
+      const oldEpoch = await getWorkspaceCollaborationEpoch()
+      expect(await rotateWorkspaceCollaborationEpoch()).not.toBe(oldEpoch)
       await recover("recovery-fresh-machine")
       expect(await policyNow()).toMatchObject({
         paused: true,
         maxExpiryDays: 30,
       })
-      expect((await view(token)).status).toBe(404)
+      // The links belong to this machine's epoch, which links taking visitor
+      // comments and linked serving require.
+      const restored = new Database(shareLinksDatabasePath(), { readonly: true })
+      expect(
+        restored
+          .query<{ workspace_epoch: string }, []>(
+            "SELECT workspace_epoch FROM share_links"
+          )
+          .all()
+          .map((row) => row.workspace_epoch)
+      ).toEqual([await getWorkspaceCollaborationEpoch()])
+      restored.close()
+      // Sharing is paused in that policy; unpaused, the link opens again.
+      expect((await savePolicy({ paused: false })).status).toBe(200)
+      expect((await view(token)).status).toBe(200)
       closeShareLinkStores()
       const unreadable = new Database(shareLinksDatabasePath())
       unreadable
@@ -2883,7 +2892,71 @@ describe("owner policy", () => {
     } finally {
       await rm(snapshots, { recursive: true, force: true })
     }
-  })
+    // A backup copies share links in a child process, which starts the
+    // server entry.
+  }, 60_000)
+
+  it("drops an unpublished recovery's links when the next one takes a backup without links", async () => {
+    await writeDoc("space", "plan", "# Plan")
+    const { token } = await createLink("plan")
+    const snapshots = await mkdtemp(join(tmpdir(), "worktable-share-retry-"))
+    try {
+      const withLinks = join(snapshots, "with-links")
+      const snapshot = await writeWorkspaceSnapshot(withLinks, {
+        captureTeamState: true,
+      })
+      // The same backup as an older release wrote it: the policy, no links.
+      const policyOnly = join(snapshots, "policy-only")
+      await cp(withLinks, policyOnly, { recursive: true })
+      const manifest = JSON.parse(
+        await readFile(join(policyOnly, "snapshot.json"), "utf8")
+      )
+      delete manifest.shareLinks
+      await writeFile(join(policyOnly, "snapshot.json"), JSON.stringify(manifest))
+      await rm(join(policyOnly, "app", "sharing.sqlite"))
+
+      const recover = async (operationId: string, source: string) => {
+        await cp(
+          source,
+          join(await operatorSnapshotDirectory(operationId), "download"),
+          { recursive: true }
+        )
+        await rm(workspaceDir, { recursive: true, force: true })
+        await recoverMissingWorkspaceSnapshot(
+          operationId,
+          snapshot.workspaceId,
+          snapshot.sourceCheckpoint
+        )
+      }
+      closeShareLinkStores()
+      await rm(join(appDir, "sharing"), { recursive: true, force: true })
+      const originalRename = fsPromises.rename
+      const publication = spyOn(fsPromises, "rename").mockImplementation(
+        async (from, to) => {
+          if (String(to) === workspaceDir)
+            throw new Error("workspace publication failed")
+          return originalRename(from, to)
+        }
+      )
+      try {
+        await expect(recover("retry-links-first", withLinks)).rejects.toThrow(
+          "workspace publication failed"
+        )
+      } finally {
+        publication.mockRestore()
+      }
+      // A server started before the retry doesn't make the failed recovery
+      // final: it has no workspace yet.
+      finalizeRestoredSharingPolicy()
+      closeShareLinkStores()
+      await recover("retry-policy-only", policyOnly)
+      expect((await view(token)).status).toBe(404)
+    } finally {
+      await rm(snapshots, { recursive: true, force: true })
+    }
+    // A backup copies share links in a child process, which starts the
+    // server entry.
+  }, 60_000)
 })
 
 describe("share link views", () => {

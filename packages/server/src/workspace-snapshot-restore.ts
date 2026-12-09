@@ -1,4 +1,7 @@
-import { restoreWorktableStores } from "./worktable-store-backup.ts"
+import {
+  restoreShareLinks,
+  restoreWorktableStores,
+} from "./worktable-store-backup.ts"
 import {
   resetTeamSpacePoliciesAfterContentReplacement,
   prepareTeamSpacePolicyResetForMissingRootRecovery,
@@ -16,7 +19,6 @@ import { ensureAppDir } from "./app-storage.ts"
 import { readBoundedRegularFile } from "./bounded-file.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
 import {
-  restoreSharingPolicy,
   finalizeRestoredSharingPolicy,
 } from "./share-links-store.ts"
 import { inspectWorkspaceSnapshot } from "./workspace-snapshot.ts"
@@ -99,10 +101,15 @@ export async function recoverMissingWorkspaceSnapshot(
       await convertStagedWorkspaceStorageV2(join(downloaded, "workspace"))
       if (!manifest.teamState)
         prepareTeamSpacePolicyResetForMissingRootRecovery(manifest.workspaceId)
-      // The owner's share link policy comes back only onto a machine with no
-      // links store, so it never replaces a newer one; links never come back.
-      // An unpublished restore stays retryable, including a different snapshot.
-      await restoreSharingPolicy(manifest.sharingPolicy ?? null)
+      // Share links, or for an older backup the owner's policy alone, come
+      // back only onto a machine with no links store or one an unpublished
+      // recovery made, so they never replace a newer one. An unpublished
+      // restore stays retryable, including a different snapshot.
+      await restoreShareLinks(
+        downloaded,
+        manifest.shareLinks ?? null,
+        manifest.sharingPolicy ?? null
+      )
       // Publish private state first while there is no live workspace. A crash
       // before the rename leaves recovery retryable; after it, both are present.
       await restoreVisitorCommentBackup(

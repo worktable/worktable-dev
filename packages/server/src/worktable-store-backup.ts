@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises"
+import { chmod, lstat, mkdir, open, readdir, readFile, rm } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
 import {
@@ -9,7 +9,18 @@ import {
 } from "./app-folder-stores.ts"
 import { getAppDir } from "./app-storage.ts"
 import { atomicWriteBytes } from "./atomic-file.ts"
-import { workspaceCacheKey } from "./workspace.ts"
+import { Database } from "bun:sqlite"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
+import {
+  discardUnpublishedLinksRestore,
+  restoreShareLinksStore,
+  restoreSharingPolicy,
+  shareLinksDatabasePath,
+} from "./share-links-store.ts"
+import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
+import { runBackupCommand } from "./workspace-backup-worker.ts"
 
 // The Worktable's own app-folder stores, in a Cloud backup and back on a
 // rebuilt machine (docs/files.md rule 18). Each store files one Worktable's
@@ -238,4 +249,128 @@ export async function restoreWorktableStores(
       await readFile(join(root, "app", "stores", ...file.path.split("/")))
     )
   }
+}
+
+// ── Share links ─────────────────────────────────────────────
+
+const SHARE_LINKS_FILE = ["app", "sharing.sqlite"]
+const EPOCH = /^[A-Za-z0-9_-]{43}$/
+
+export const ShareLinksBackupSchema = z.strictObject({
+  version: z.literal(1),
+  size: z.number().int().nonnegative().max(MAX_BYTES),
+  sha256: z.string().regex(DIGEST),
+  /** The collaboration epoch the store's live links belong to. */
+  epoch: z.string().regex(EPOCH),
+})
+export type ShareLinksBackup = z.infer<typeof ShareLinksBackupSchema>
+
+/** Internal maintenance child: one consistent copy of the store. */
+export async function writeShareLinksCapture(
+  source: string,
+  target: string
+): Promise<{ size: number; sha256: string }> {
+  const db = new Database(source, { readonly: true })
+  try {
+    // One read transaction: the store at a single moment.
+    db.query("VACUUM INTO ?").run(target)
+  } finally {
+    db.close()
+  }
+  await chmod(target, 0o600)
+  const content = await readFile(target)
+  return { size: content.byteLength, sha256: digest(content) }
+}
+
+/** Shared by the server and the CLI that can own a local server process. */
+export async function runShareLinksCaptureCommand(
+  argv: string[],
+  writeResult: (value: string) => unknown
+): Promise<boolean> {
+  const index = argv.lastIndexOf("share-links-capture")
+  if (index === -1) return false
+  if (index !== argv.length - 3)
+    throw new Error("Invalid private capture arguments")
+  await writeResult(
+    JSON.stringify(await writeShareLinksCapture(argv[index + 1]!, argv[index + 2]!))
+  )
+  return true
+}
+
+/**
+ * The share links store, as one consistent copy, inside the capture barrier.
+ * A child process does the copy, so a large store never stalls this server
+ * and the capture's deadline can stop it.
+ */
+export async function captureShareLinks(
+  root: string,
+  signal?: AbortSignal
+): Promise<ShareLinksBackup | undefined> {
+  const source = shareLinksDatabasePath()
+  if (!existsSync(source)) return undefined
+  signal?.throwIfAborted()
+  const target = join(root, ...SHARE_LINKS_FILE)
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+  const epoch = await getWorkspaceCollaborationEpoch()
+  const entry = import.meta.path.includes("$bunfs/")
+    ? []
+    : [fileURLToPath(new URL("./index.ts", import.meta.url))]
+  try {
+    const result = await runBackupCommand(
+      [process.execPath, ...entry, "share-links-capture", source, target],
+      {
+        ...process.env,
+        WORKTABLE_APP_DIR: getAppDir(),
+        WORKTABLE_WORKSPACE: getWorkspaceRoot(),
+      },
+      dirname(target),
+      AbortSignal.any([
+        ...(signal ? [signal] : []),
+        AbortSignal.timeout(120_000),
+      ]),
+      4096
+    )
+    if (result.code !== 0) throw new Error("Share links capture failed")
+    const copied = z
+      .strictObject({
+        size: z.number().int().nonnegative().max(MAX_BYTES),
+        sha256: z.string().regex(DIGEST),
+      })
+      .parse(JSON.parse(result.stdout))
+    return ShareLinksBackupSchema.parse({ version: 1, ...copied, epoch })
+  } catch (error) {
+    await rm(target, { force: true })
+    signal?.throwIfAborted()
+    throw error
+  }
+}
+
+export async function inspectShareLinksBackup(
+  root: string,
+  state: ShareLinksBackup
+): Promise<void> {
+  const content = await readFile(join(root, ...SHARE_LINKS_FILE))
+  if (content.byteLength !== state.size || digest(content) !== state.sha256)
+    throw new Error("Share links do not match their backup")
+}
+
+/**
+ * On a rebuilt machine, before its workspace goes live: the links when the
+ * backup has them, otherwise the owner's policy alone, as before.
+ */
+export async function restoreShareLinks(
+  root: string,
+  state: ShareLinksBackup | null,
+  policy: Record<string, unknown> | null
+): Promise<void> {
+  if (!state) {
+    await discardUnpublishedLinksRestore()
+    await restoreSharingPolicy(policy)
+    return
+  }
+  await inspectShareLinksBackup(root, state)
+  await restoreShareLinksStore(join(root, ...SHARE_LINKS_FILE), {
+    from: state.epoch,
+    to: await getWorkspaceCollaborationEpoch(),
+  })
 }

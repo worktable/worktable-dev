@@ -992,11 +992,12 @@ for a name no code writes.
 
 **Gaps:**
 
-- A Cloud backup carries Team state, visitor comments, the sharing policy
-  and every store filed under the Worktable's own key
-  (`worktable-store-backup.ts`), and a rebuild on another machine puts them
-  back under the key it gets there. Share links themselves, credentials,
-  agent connections, the owner password and settings are not carried yet. An
+- A Cloud backup carries Team state, visitor comments, share links (one
+  consistent copy of their store) and every store filed under the
+  Worktable's own key (`worktable-store-backup.ts`), and a rebuild on another
+  machine puts them back under the key it gets there. A link revoked after
+  the last backup comes back with it. Credentials, agent connections, the
+  owner password and settings are not carried yet. An
   owner's restore in place keeps the stores it has. A person's export carries
   none of it.
 - Credentials and agent connections are kept in files shared by every

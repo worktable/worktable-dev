@@ -1,3 +1,6 @@
+import { join } from "node:path"
+import { getAppDir } from "./app-storage.ts"
+
 // What each thing in the app folder is, so a Worktable can move whole.
 //
 // The app folder (app-storage.ts) holds state that must not live in the
@@ -50,19 +53,19 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "agent-connections.json", label: "worktable", filed: "rows", why: "agent connections, their Space limits and Link apps" },
   { name: "mcp-clients.json", label: "worktable", filed: "rows", why: "which app each credential belongs to" },
   { name: "teams", label: "worktable", filed: "worktable", backedUp: "the team database, with sign-ins, sessions and pairings cleared", why: "Team members, roles and agent credentials" },
-  { name: "participants", label: "worktable", filed: "worktable", backedUp: "the participant list only", why: "who is who, their photos and their Home and navigation" },
+  { name: "participants", label: "worktable", filed: "worktable", backedUp: "the participant list with Team state; photos and Home on a rebuild", why: "who is who, their photos and their Home and navigation" },
   { name: "sharing", label: "worktable", filed: "worktable", backedUp: "the sharing policy only, not the links", why: "share links and the sharing policy" },
-  { name: "document-shares", label: "worktable", filed: "worktable", why: "share links from before the sharing store, moved into it at start" },
+  { name: "document-shares", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "share links from before the sharing store, moved into it at start" },
   { name: "document-shares.json", label: "worktable", filed: "rows", why: "the oldest share links, moved into the sharing store at start" },
   { name: "visitor-comments", label: "worktable", filed: "worktable", backedUp: "all of it", why: "comments from visitors on shared pages" },
-  { name: "activity", label: "worktable", filed: "worktable", why: "the Activity history, which nothing can rebuild" },
-  { name: "cloud-tasks", label: "worktable", filed: "worktable", why: "how to wake the cloud agents connected to it" },
-  { name: "grok-bots", label: "worktable", filed: "worktable", why: "Grok connections" },
-  { name: "mcp-events", label: "worktable", filed: "worktable", why: "what agents asked to be told about" },
-  { name: "thread-deliveries", label: "worktable", filed: "worktable", why: "which agents take comments and threads, and what they claimed" },
-  { name: "pending", label: "worktable", filed: "worktable", why: "what each person has read and been handed" },
-  { name: "skills", label: "worktable", filed: "worktable", why: "which skill versions each participant has seen" },
-  { name: "storage-pruned", label: "worktable", filed: "worktable", why: "what was pruned to stay within the limit, and the limit in force" },
+  { name: "activity", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "the Activity history, which nothing can rebuild" },
+  { name: "cloud-tasks", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "how to wake the cloud agents connected to it" },
+  { name: "grok-bots", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "Grok connections" },
+  { name: "mcp-events", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what agents asked to be told about" },
+  { name: "thread-deliveries", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which agents take comments and threads, and what they claimed" },
+  { name: "pending", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what each person has read and been handed" },
+  { name: "skills", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which skill versions each participant has seen" },
+  { name: "storage-pruned", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what was pruned to stay within the limit, and the limit in force" },
 
   // Rebuilt on arrival.
   { name: "yjs", label: "rebuildable", filed: "worktable", why: "live editing state, rebuilt from the files" },
@@ -126,4 +129,12 @@ export function appFolderStoreFor(name: string): AppFolderStore | undefined {
       (store) => !store.name.includes("*") && name.startsWith(`${store.name}.`)
     )
   )
+}
+
+/** A path inside a listed store, for code that walks stores by their label. */
+export function appFolderStorePath(
+  store: AppFolderStore,
+  ...parts: string[]
+): string {
+  return join(getAppDir(), store.name, ...parts)
 }

@@ -1,4 +1,10 @@
 import {
+  captureWorktableStores,
+  inspectWorktableStoreBackup,
+  WorktableStoreBackupSchema,
+  type WorktableStoreBackup,
+} from "./worktable-store-backup.ts"
+import {
   captureTeamBackupState,
   inspectTeamBackupState,
   TeamBackupStateSchema,
@@ -84,6 +90,8 @@ export const WorkspaceSnapshotManifestSchema = z.object({
    */
   sharingPolicy: z.record(z.string(), z.unknown()).optional(),
   visitorComments: VisitorCommentBackupStateSchema.optional(),
+  /** The Worktable's own app-folder stores. Older runtimes ignore them. */
+  worktableStores: WorktableStoreBackupSchema.optional(),
   directories: z
     .array(z.object(metadata))
     .max(WORKSPACE_EXPORT_V2_MAX_WORKSPACE_ENTRIES),
@@ -155,6 +163,7 @@ export async function writeWorkspaceSnapshot(
     let teamState: Awaited<ReturnType<typeof captureTeamBackupState>>
     let sharingPolicy: Record<string, unknown> | null = null
     let visitorComments: VisitorCommentBackupState | undefined
+    let worktableStores: WorktableStoreBackup | undefined
     const manifest = await withPortableWorkspaceCapture(
       async (capture) => {
         const inventory: PortableWorkspaceInventory = {
@@ -165,6 +174,7 @@ export async function writeWorkspaceSnapshot(
           ...(teamState ? { teamState } : {}),
           ...(sharingPolicy ? { sharingPolicy } : {}),
           ...(visitorComments ? { visitorComments } : {}),
+          ...(worktableStores ? { worktableStores } : {}),
           type: "worktable.workspace-snapshot",
           backupFormatVersion: 1,
           snapshotId: `snap_${randomBytes(16).toString("base64url")}`,
@@ -214,6 +224,10 @@ export async function writeWorkspaceSnapshot(
                 prepareWorkspaceTarget(sourceRoot, "open").manifest.id,
                 options.signal
               )
+              worktableStores = await captureWorktableStores(
+                temporary,
+                options.signal
+              )
             }
             return result
           }
@@ -226,10 +240,12 @@ export async function writeWorkspaceSnapshot(
     await mapWithConcurrency(manifest.files, 8, (file) =>
       sync(join(temporary, "workspace", file.path))
     )
-    if (manifest.visitorComments) {
+    if (manifest.visitorComments)
       await sync(join(temporary, "app", "visitor-comments.sqlite"))
+    for (const file of manifest.worktableStores?.files ?? [])
+      await sync(join(temporary, "app", "stores", ...file.path.split("/")))
+    if (manifest.visitorComments || manifest.worktableStores)
       await sync(join(temporary, "app"))
-    }
     for (const directory of [...manifest.directories].sort(
       (a, b) => b.path.split("/").length - a.path.split("/").length
     )) {
@@ -334,6 +350,8 @@ export async function inspectWorkspaceSnapshot(
       throw new Error("Visitor comments belong to another snapshot")
     await inspectVisitorCommentBackup(root, manifest.visitorComments)
   }
+  if (manifest.worktableStores)
+    await inspectWorktableStoreBackup(root, manifest.worktableStores)
   if (
     expected &&
     (manifest.workspaceId !== expected.workspaceId ||

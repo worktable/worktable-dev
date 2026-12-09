@@ -28,6 +28,9 @@ interface WorkspaceSnapshotManifest {
     sha256: string
     checkpoint: VisitorCommentsCheckpoint
   }
+  worktableStores?: {
+    files: Array<{ path: string; size: number; sha256: string }>
+  }
   files: Array<{ path: string; size: number; mtime: string; sha256: string }>
 }
 
@@ -586,6 +589,10 @@ async function uploadedFiles(
   ]
   for (const [path, state] of own)
     if (state) files.push([path, state.size, await mtime(path), state.sha256])
+  for (const file of manifest.worktableStores?.files ?? []) {
+    const path = `app/stores/${file.path}`
+    files.push([path, file.size, await mtime(path), file.sha256])
+  }
   if (manifest.teamState) {
     const described = new Set(files.map(([path]) => path))
     for (const name of await readdir(join(capture, "team")))
@@ -864,6 +871,7 @@ async function runBackupSteps(
               ...(manifest.visitorComments
                 ? ["app/visitor-comments.sqlite"]
                 : []),
+              ...(manifest.worktableStores ? ["app/stores"] : []),
             ],
             capture
           )
@@ -1009,7 +1017,11 @@ async function runBackupSteps(
           manifest.files.reduce((total, file) => total + file.size, 0) +
           (manifest.teamState?.authentication.size ?? 0) +
           (manifest.teamState?.participants?.size ?? 0) +
-          (manifest.visitorComments?.size ?? 0),
+          (manifest.visitorComments?.size ?? 0) +
+          (manifest.worktableStores?.files ?? []).reduce(
+            (total, file) => total + file.size,
+            0
+          ),
         completedAt: new Date().toISOString(),
         ...(diagnostics ? { diagnostics } : {}),
       }

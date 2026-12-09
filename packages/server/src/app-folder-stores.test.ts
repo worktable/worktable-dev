@@ -76,7 +76,10 @@ describe("app folder stores", () => {
     const seen = new Set<string>()
     for (const dir of SCANNED)
       for (const file of sourceFiles(join(REPO, dir)))
-        for (const name of appFolderNames(readFileSync(file, "utf8"))) {
+        // The list's own path helper takes only names on the list.
+        for (const name of file.endsWith("app-folder-stores.ts")
+          ? []
+          : appFolderNames(readFileSync(file, "utf8"))) {
           const store = appFolderStoreFor(name)
           if (store) seen.add(store.name)
           else unlabelled.push(`${relative(REPO, file)}: ${name}`)

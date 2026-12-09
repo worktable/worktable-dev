@@ -1,0 +1,177 @@
+import { createHash } from "node:crypto"
+import { lstat, mkdir, open, readdir, readFile } from "node:fs/promises"
+import { dirname, join, relative, sep } from "node:path"
+import { z } from "zod"
+import {
+  APP_FOLDER_STORES,
+  appFolderStorePath,
+  type AppFolderStore,
+} from "./app-folder-stores.ts"
+import { atomicWriteBytes } from "./atomic-file.ts"
+import { workspaceCacheKey } from "./workspace.ts"
+
+// The Worktable's own app-folder stores, in a Cloud backup and back on a
+// rebuilt machine (docs/files.md rule 18). Each store files one Worktable's
+// state under its cache key; a backup keeps it with the key written as `@`,
+// so a rebuild files it under whatever key the new machine gives.
+//
+// Stores with their own backup are left to it: Team state and the participant
+// list (team-backup.ts), visitor comments (visitor-comment-backup.ts) and the
+// share links store, a database that needs a consistent copy. Credentials and
+// settings sit in files shared by every Worktable on a machine and need their
+// own rule.
+
+const CARRIED_STORES: readonly AppFolderStore[] = APP_FOLDER_STORES.filter(
+  (store) =>
+    store.label === "worktable" &&
+    store.filed === "worktable" &&
+    !["teams", "sharing", "visitor-comments"].includes(store.name)
+)
+const CARRIED = CARRIED_STORES.map((store) => store.name)
+const carried = (name: string) =>
+  CARRIED_STORES.find((store) => store.name === name)!
+
+const MAX_FILES = 20_000
+const MAX_BYTES = 512 * 1024 * 1024
+const DIGEST = /^[a-f0-9]{64}$/
+const KEY = "@"
+
+/** A carried file's path below `app/stores`: `<store>/@…`, never escaping. */
+const StorePath = z
+  .string()
+  .max(1024)
+  .refine((path) => {
+    const parts = path.split("/")
+    return (
+      parts.length >= 2 &&
+      CARRIED.includes(parts[0]!) &&
+      (parts[1] === KEY || parts[1]!.startsWith(`${KEY}.`)) &&
+      parts.every((part) => part && part !== "." && part !== "..")
+    )
+  }, "not a carried store path")
+
+export const WorktableStoreBackupSchema = z.strictObject({
+  version: z.literal(1),
+  files: z
+    .array(
+      z.strictObject({
+        path: StorePath,
+        size: z.number().int().nonnegative().max(MAX_BYTES),
+        sha256: z.string().regex(DIGEST),
+      })
+    )
+    .max(MAX_FILES),
+})
+export type WorktableStoreBackup = z.infer<typeof WorktableStoreBackupSchema>
+
+const digest = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex")
+
+/** This Worktable's entries in one store: `<key>` or `<key>.…`. */
+async function ownEntries(store: string, key: string): Promise<string[]> {
+  const names = await readdir(appFolderStorePath(carried(store))).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [] as string[]
+      throw error
+    }
+  )
+  return names.filter(
+    (name) =>
+      (name === key || name.startsWith(`${key}.`)) &&
+      // The participant list travels with Team state.
+      !(store === "participants" && name === `${key}.json`)
+  )
+}
+
+/** Every regular file below `path`; links and special files are left out. */
+async function regularFiles(path: string): Promise<string[]> {
+  const info = await lstat(path)
+  if (info.isFile()) return [path]
+  if (!info.isDirectory()) return []
+  const found: string[] = []
+  for (const name of await readdir(path))
+    found.push(...(await regularFiles(join(path, name))))
+  return found
+}
+
+/**
+ * Copy this Worktable's stores into `root/app/stores`, inside the capture
+ * barrier. Each store writes its file whole and renames it into place, so a
+ * read sees one complete version; an append-only log may end mid-line, which
+ * its reader skips.
+ */
+export async function captureWorktableStores(
+  root: string,
+  signal?: AbortSignal
+): Promise<WorktableStoreBackup | undefined> {
+  const key = workspaceCacheKey()
+  const files: WorktableStoreBackup["files"] = []
+  let bytes = 0
+  for (const store of CARRIED) {
+    for (const entry of await ownEntries(store, key)) {
+      const source = appFolderStorePath(carried(store), entry)
+      for (const file of await regularFiles(source)) {
+        signal?.throwIfAborted()
+        const content = await readFile(file)
+        bytes += content.byteLength
+        if (files.length >= MAX_FILES || bytes > MAX_BYTES)
+          throw new Error("Worktable stores exceed the backup limit")
+        const path = [
+          store,
+          `${KEY}${entry.slice(key.length)}`,
+          ...relative(source, file).split(sep).filter(Boolean),
+        ].join("/")
+        const target = join(root, "app", "stores", ...path.split("/"))
+        await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+        const handle = await open(target, "wx", 0o600)
+        try {
+          await handle.writeFile(content)
+          await handle.sync()
+        } finally {
+          await handle.close()
+        }
+        files.push({ path, size: content.byteLength, sha256: digest(content) })
+      }
+    }
+  }
+  return files.length ? { version: 1, files } : undefined
+}
+
+/** Check every carried file in a downloaded snapshot against its manifest. */
+export async function inspectWorktableStoreBackup(
+  root: string,
+  state: WorktableStoreBackup
+): Promise<void> {
+  for (const file of state.files) {
+    const content = await readFile(join(root, "app", "stores", ...file.path.split("/")))
+    if (content.byteLength !== file.size || digest(content) !== file.sha256)
+      throw new Error("A carried store does not match its backup")
+  }
+}
+
+/**
+ * On a rebuilt machine, before its workspace goes live: put this Worktable's
+ * stores back under the key the machine gives it. Only a rebuild does this;
+ * an owner's restore in place keeps the stores it has.
+ */
+export async function restoreWorktableStores(
+  root: string,
+  state: WorktableStoreBackup | null
+): Promise<void> {
+  if (!state) return
+  await inspectWorktableStoreBackup(root, state)
+  const key = workspaceCacheKey()
+  for (const file of state.files) {
+    const [store, entry, ...rest] = file.path.split("/")
+    const target = appFolderStorePath(
+      carried(store!),
+      `${key}${entry!.slice(KEY.length)}`,
+      ...rest
+    )
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+    await atomicWriteBytes(
+      target,
+      await readFile(join(root, "app", "stores", ...file.path.split("/")))
+    )
+  }
+}

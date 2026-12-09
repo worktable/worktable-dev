@@ -992,9 +992,12 @@ for a name no code writes.
 
 **Gaps:**
 
-- A Cloud backup carries only part of what is labelled Worktable: Team
-  state, the participant list, visitor comments and the sharing policy. The
-  rest, share links included, is not carried yet. A person's export carries
+- A Cloud backup carries Team state, visitor comments, the sharing policy
+  and every store filed under the Worktable's own key
+  (`worktable-store-backup.ts`), and a rebuild on another machine puts them
+  back under the key it gets there. Share links themselves, credentials,
+  agent connections, the owner password and settings are not carried yet. An
+  owner's restore in place keeps the stores it has. A person's export carries
   none of it.
 - Credentials and agent connections are kept in files shared by every
   Worktable on the machine, one row per Worktable; carrying them means taking

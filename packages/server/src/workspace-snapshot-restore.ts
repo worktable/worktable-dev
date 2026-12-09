@@ -1,3 +1,4 @@
+import { restoreWorktableStores } from "./worktable-store-backup.ts"
 import {
   resetTeamSpacePoliciesAfterContentReplacement,
   prepareTeamSpacePolicyResetForMissingRootRecovery,
@@ -109,6 +110,9 @@ export async function recoverMissingWorkspaceSnapshot(
         manifest.visitorComments ?? null,
         manifest.workspaceId
       )
+      // Only a rebuild brings the Worktable's own stores back; a restore in
+      // place keeps the ones it has.
+      await restoreWorktableStores(downloaded, manifest.worktableStores ?? null)
       await rename(join(downloaded, "workspace"), root)
       finalizeRestoredSharingPolicy()
       missingRootRecoveryHookForTests?.()

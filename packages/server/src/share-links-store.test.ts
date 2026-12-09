@@ -83,6 +83,7 @@ import {
   shareLinksDatabasePath,
   updateShareLink,
   shareUnlockSecret,
+  finalizeRestoredSharingPolicy,
 } from "./share-links-store.ts"
 import { authorizeShareAction } from "./share-policy.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
@@ -2944,6 +2945,9 @@ describe("owner policy", () => {
       } finally {
         publication.mockRestore()
       }
+      // A server started before the retry doesn't make the failed recovery
+      // final: it has no workspace yet.
+      finalizeRestoredSharingPolicy()
       closeShareLinkStores()
       await recover("retry-policy-only", policyOnly)
       expect((await view(token)).status).toBe(404)

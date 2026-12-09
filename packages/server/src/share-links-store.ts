@@ -28,7 +28,7 @@ import { dirname, join } from "node:path"
 import { getAppDir } from "./app-storage.ts"
 import { isHosted } from "./hosted.ts"
 import { legacySharingPreviewSetting } from "./settings-store.ts"
-import { workspaceCacheKey } from "./workspace.ts"
+import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 
 // ============================================================
 // Share links (v2)
@@ -1947,6 +1947,10 @@ export async function discardUnpublishedLinksRestore(): Promise<void> {
 
 /** Publication completed, or the restored workspace reached its first boot. */
 export function finalizeRestoredSharingPolicy(): void {
+  // Only a published recovery is final. A server started after a recovery
+  // failed before publishing has no workspace yet, and the next recovery must
+  // still be able to replace what the failed one installed.
+  if (!existsSync(join(getWorkspaceRoot(), "worktable.workspace.json"))) return
   let db: Database | null
   let marker: string | undefined
   try {

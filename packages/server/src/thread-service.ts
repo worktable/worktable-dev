@@ -1052,8 +1052,8 @@ export async function postThreadMessageWithStored(
       signalInbox(participantId)
   }
   // An agent's answer to a person's message to the room: the room has its
-  // answer, so other agents' copies of it that no turn has taken yet are let
-  // go. Lines that only follow a turn are left as they are.
+  // answer, so other agents' copies of it are let go, at once if they wait
+  // and once their turn ends if a turn holds them.
   const answeredRoom =
     actor.kind === "agent"
       ? (result.message.inReplyTo ?? result.message.answers?.messageId)

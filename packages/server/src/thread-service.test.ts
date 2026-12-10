@@ -2893,7 +2893,7 @@ describe("thread service", () => {
     }
   })
 
-  it("lets a room message's copy go when its turn fails after another agent answered (preview)", async () => {
+  it("lets a room message's copy go once another agent answers, whether its turn failed before or after (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -2914,6 +2914,30 @@ describe("thread service", () => {
         notifyIdentityIds: [],
         responseIdentityId: null,
       })
+      // Atlas's turn fails before Mara answers: its copy waits to go again,
+      // and the answer lets it go.
+      const early = await postThreadMessage(owner, {
+        ...where,
+        body: "Who books the room?",
+        idempotencyKey: "taken-early",
+      })
+      const retried = (await claimNextDelivery(atlas, 0, 2, turns))!
+      expect(retried.messageId).toBe(early.messageId)
+      await failDelivery(atlas, {
+        messageId: retried.messageId,
+        leaseId: retried.leaseId,
+        retryable: true,
+        code: "TEMPORARY",
+        message: "Try again.",
+      })
+      await postThreadMessage(mara, {
+        ...where,
+        body: "I will.",
+        idempotencyKey: "taken-early-answer",
+        responseTo: early.messageId,
+      })
+      // Past the retry's wait, nothing comes back.
+      expect(await claimNextDelivery(atlas, 2, 2, turns)).toBeNull()
       const room = await postThreadMessage(owner, {
         ...where,
         body: "Who has the slides?",

@@ -1667,8 +1667,8 @@ export async function noteRoomMessage(input: {
 
 /**
  * An agent answered a person's message to the room: other agents' copies of
- * it that no turn has taken yet are let go, and one in a turn is let go if
- * that turn ends without an answer.
+ * it that wait, for a first turn or to go again, are let go, and one in a
+ * turn is let go if that turn ends without an answer.
  */
 export async function retireRoomMessage(input: {
   location: ThreadLocation
@@ -1690,9 +1690,8 @@ export async function retireRoomMessage(input: {
         record.participantId !== input.answeredBy &&
         threadLocationKey(record.location) === conversation
     )
-    const waiting = copies.filter(
-      (record) => record.state === "queued" && record.batchId === undefined
-    )
+    // Waiting, for a first turn or to go again: let go now.
+    const waiting = copies.filter((record) => record.state === "queued")
     // One already in a turn stays there; if that turn ends unanswered, it
     // doesn't come back.
     const taken = copies.filter(

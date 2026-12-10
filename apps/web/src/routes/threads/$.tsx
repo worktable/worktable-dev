@@ -22,7 +22,11 @@ import {
 } from "@/lib/thread-list-view"
 import { useSpaces } from "@/lib/queries"
 import { threadScopeContains, type ThreadListScope } from "@/lib/threads-api"
-import { preloadThread, threadsQueryOptions } from "@/lib/threads-queries"
+import {
+  preloadThread,
+  preloadThreadParticipants,
+  threadsQueryOptions,
+} from "@/lib/threads-queries"
 import { useWorktableThreadSubscription } from "@/lib/ws"
 
 interface ThreadsSearch extends ThreadViewSearch, ThreadMessageSearch {
@@ -54,6 +58,16 @@ export const Route = createFileRoute("/threads/$")({
       threadsQueryOptions(scope, search.view === "archived")
     )
     const selected = parseSelectedThread(params._splat)
+    // As the view asks: the open thread's location, else where a new thread
+    // would start.
+    preloadThreadParticipants(
+      context.queryClient,
+      selected.threadId
+        ? selected.location
+        : scope.kind === "space"
+          ? scope
+          : { kind: "worktable" }
+    )
     if (preload && selected.threadId) {
       preloadThread(context.queryClient, selected.location, selected.threadId)
     }

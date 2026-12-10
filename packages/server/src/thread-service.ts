@@ -621,8 +621,9 @@ export async function postThreadMessageWithStored(
             )
           )
         : []
-    // A retry keeps what its saved reply was: an answer to the turn's message
-    // only if it was recorded as one, whatever was assigned since.
+    // A retry keeps what its saved reply was: an answer to the turn's message,
+    // its assignment or a mention, only if it was recorded as one, whatever
+    // was assigned since.
     const saved = existing.messages.find(
       (message) =>
         message.authorMemberId === actor.id &&
@@ -634,7 +635,9 @@ export async function postThreadMessageWithStored(
         ? existing.messages.some(
             (message) =>
               message.id === turnMessage &&
-              message.responseRequest?.respondedBy === saved.id
+              messageAsks(existing, message).some(
+                (ask) => ask.respondedBy === saved.id
+              )
           )
         : asksIdentity(existing, turnMessage, replyingAs))
     ) {

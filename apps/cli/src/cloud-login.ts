@@ -78,6 +78,8 @@ class CloudSignInProvider implements OAuthClientProvider {
   private readonly program: RoutedProgram
   private stored: StoredSignIn
   private readonly redirect: { url: string; open: (url: URL) => void | Promise<void> } | undefined
+  /** A new sign-in is kept only once it succeeds, so a failed one loses nothing. */
+  private readonly provisional: boolean
   constructor(
     store: AgentKeyStore,
     program: RoutedProgram,
@@ -88,6 +90,12 @@ class CloudSignInProvider implements OAuthClientProvider {
     this.program = program
     this.stored = stored
     this.redirect = redirect
+    this.provisional = redirect !== undefined
+  }
+
+  /** Keep what this sign-in has, replacing the program's earlier one. */
+  async keep(): Promise<void> {
+    await this.store.set(this.program, CLOUD_KEY, JSON.stringify(this.stored))
   }
 
   get redirectUrl(): string | undefined {
@@ -114,7 +122,7 @@ class CloudSignInProvider implements OAuthClientProvider {
 
   async saveClientInformation(client: OAuthClientInformationMixed) {
     this.stored = { ...this.stored, client, ...(this.redirect ? { redirectUrl: this.redirect.url } : {}) }
-    await this.store.set(this.program, CLOUD_KEY, JSON.stringify(this.stored))
+    if (!this.provisional) await this.keep()
   }
 
   tokens() {
@@ -123,7 +131,7 @@ class CloudSignInProvider implements OAuthClientProvider {
 
   async saveTokens(tokens: OAuthTokens) {
     this.stored = { ...this.stored, tokens, obtainedAt: Date.now() }
-    await this.store.set(this.program, CLOUD_KEY, JSON.stringify(this.stored))
+    if (!this.provisional) await this.keep()
   }
 
   async redirectToAuthorization(url: URL) {
@@ -161,6 +169,8 @@ export async function signInProgram(
     settle = resolve
     fail = reject
   })
+  // It can be turned down before anything waits for it.
+  received.catch(() => undefined)
   let provider: CloudSignInProvider | undefined
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -183,12 +193,14 @@ export async function signInProgram(
       url: `http://127.0.0.1:${server.port}/callback`,
       open,
     })
-    if ((await auth(provider, { serverUrl })) === "AUTHORIZED") return
-    const timer = setTimeout(() => fail(new Error("The sign-in wasn't finished in time.")), SIGN_IN_TIMEOUT_MS)
-    const code = await received.finally(() => clearTimeout(timer))
-    if ((await auth(provider, { serverUrl, authorizationCode: code })) !== "AUTHORIZED") {
-      throw new Error("Worktable Cloud didn't accept the sign-in.")
+    if ((await auth(provider, { serverUrl })) !== "AUTHORIZED") {
+      const timer = setTimeout(() => fail(new Error("The sign-in wasn't finished in time.")), SIGN_IN_TIMEOUT_MS)
+      const code = await received.finally(() => clearTimeout(timer))
+      if ((await auth(provider, { serverUrl, authorizationCode: code })) !== "AUTHORIZED") {
+        throw new Error("Worktable Cloud didn't accept the sign-in.")
+      }
     }
+    await provider.keep()
   } finally {
     void server.stop(true)
   }
@@ -272,6 +284,29 @@ export async function cloudDirectory(
     throw new Error(typeof answer?.error === "string" ? answer.error : `Worktable Cloud answered ${response.status}.`)
   }
   return Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
+}
+
+/** Which of the agent's Cloud Worktables has each old id, by handle; null when Cloud can't say. */
+export async function cloudLocate(
+  program: RoutedProgram,
+  ids: string[],
+  store?: AgentKeyStore,
+  signal?: AbortSignal
+): Promise<Record<string, string[]> | null> {
+  const response = await cloudFetch(
+    program,
+    "/locate",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+      ...(signal ? { signal } : {}),
+    },
+    store
+  )
+  if (!response.ok) return null
+  const answer = (await response.json().catch(() => null)) as { here?: unknown } | null
+  return answer?.here && typeof answer.here === "object" ? (answer.here as Record<string, string[]>) : null
 }
 
 export type { CloudSignIn }

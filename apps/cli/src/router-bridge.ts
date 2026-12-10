@@ -41,6 +41,7 @@ import { readRouterState, routerStatePath, type RouterState, type RouterWorktabl
 import {
   cloudAccessToken,
   cloudDirectory,
+  cloudLocate,
   PROGRAM_HEADER,
   sharedInstallAddress,
   type CloudWorktable,
@@ -99,6 +100,16 @@ const CONNECT_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 120_000
 /** How long Cloud's list of the agent's Worktables is used before it is read again. */
 const CLOUD_TTL_MS = 30_000
+/** Cloud's Default before Cloud has listed the agent's Worktables. */
+const CLOUD_STAND_IN: CloudWorktable = {
+  handle: "cloud",
+  name: "Worktable Cloud",
+  kind: "personal",
+  access: "edit",
+  spaces: [],
+  isDefault: true,
+  available: false,
+}
 /** The one connection every Cloud Worktable's calls share: Cloud's router sends each on. */
 const CLOUD_CONNECTION = "@cloud"
 /** Ids per locate request, the server's limit. */
@@ -387,6 +398,8 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   // Worktable Cloud, after `worktable login`: one source of several
   // Worktables. Cloud's router sends each call on to the Worktable it names.
   let cloudList: { at: number; worktables: CloudWorktable[]; ok: boolean } | undefined
+  /** One locate at Cloud answers for each of its Worktables the router asks about. */
+  const cloudLocates = new Map<string, Promise<Record<string, string[]> | null>>()
   function cloudSignIn(): { origin: string; install: string } | null {
     const cloud = safeState()?.cloud
     const install = cloud?.installs[program]
@@ -628,6 +641,10 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       }
       const local = new Set(listed.map((worktable) => worktable.handle))
       const cloud = (await cloudWorktables()).filter((worktable) => !local.has(worktable.handle))
+      // Signed in, but Cloud hasn't said yet which Worktable is the Default:
+      // it stands in, unreachable, so a write that names no Worktable waits
+      // for it (D4) rather than landing here.
+      if (cloudSignIn() && !cloudList?.ok && !cloud.some((worktable) => worktable.isDefault)) cloud.push(CLOUD_STAND_IN)
       // With Cloud signed in, Cloud's Default is the Default.
       const cloudDefault = cloud.find((worktable) => worktable.isDefault)?.handle
       const chosenDefault = cloudDefault ?? defaultHandle
@@ -679,8 +696,20 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       return result
     },
     async locate(handle, ids, signal) {
-      // Cloud's router finds old ids in its Worktables itself.
-      if (isCloud(handle)) return null
+      // Cloud's router says which of its Worktables has each old id, once for all of them.
+      if (handle === CLOUD_STAND_IN.handle) return null
+      if (isCloud(handle)) {
+        const key = ids.join(" ")
+        let asked = cloudLocates.get(key)
+        if (!asked) {
+          store ??= openAgentKeyStore()
+          asked = cloudLocate(program, ids, store, signal).catch(() => null)
+          cloudLocates.set(key, asked)
+          void asked.finally(() => cloudLocates.delete(key))
+        }
+        const found = await asked
+        return found ? { here: found[handle] ?? [] } : null
+      }
       const upstream = await upstreamFor(handle)
       const here: string[] = []
       for (let start = 0; start < ids.length; start += LOCATE_BATCH) {

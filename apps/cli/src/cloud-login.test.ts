@@ -18,12 +18,15 @@ let origin = ""
 /** What Cloud was asked, in order. */
 let seen: string[] = []
 let issued = 0
+/** The person turns the sign-in down. */
+let deny = false
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "worktable-cloud-login-"))
   setAppDirOverride(join(root, "app"))
   seen = []
   issued = 0
+  deny = false
   cloud = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -53,6 +56,11 @@ beforeEach(async () => {
         expect(url.searchParams.get("resource")).toBe(`${origin}/api/mcp/i/${INSTALL}`)
         expect(url.searchParams.get("code_challenge_method")).toBe("S256")
         const back = new URL(url.searchParams.get("redirect_uri")!)
+        if (deny) {
+          back.searchParams.set("error", "access_denied")
+          back.searchParams.set("error_description", "The person declined.")
+          return Response.redirect(back.href, 302)
+        }
         back.searchParams.set("code", "approved")
         back.searchParams.set("state", url.searchParams.get("state")!)
         return Response.redirect(back.href, 302)
@@ -112,4 +120,14 @@ test("signs a program in at its install's shared address, keeps the tokens in th
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-2")
   // Another program isn't signed in.
   await expect(cloudDirectory("claude-code", store)).rejects.toThrow("worktable login")
+
+  // Signing in again and declining keeps the sign-in that works.
+  deny = true
+  await expect(
+    signInProgram("codex", origin, INSTALL, async (url) => {
+      const declined = await fetch(url, { redirect: "manual" })
+      await fetch(declined.headers.get("Location")!)
+    }, store)
+  ).rejects.toThrow("declined")
+  expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-2")
 })

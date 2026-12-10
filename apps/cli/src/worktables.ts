@@ -24,6 +24,7 @@ import {
 } from "@worktable/mcp-connect"
 import {
   CLOUD_KEY,
+  type CloudSignIn,
   cloudDirectory,
   cloudOrigin,
   newInstallId,
@@ -593,19 +594,40 @@ export async function logoutCloud(): Promise<void> {
     return
   }
   const store = openAgentKeyStore()
+  // What couldn't be put back stays recorded, with its sign-in, for the next try.
+  const kept: NonNullable<CloudSignIn["folded"]> = {}
   for (const program of ROUTED_PROGRAMS) {
-    if (cloud.installs[program]) await store.delete(program, CLOUD_KEY)
-    for (const { entry, url } of cloud.folded?.[program] ?? []) {
-      if (program === "codex") writeCodexUrl(url, undefined, undefined, entry)
-      else {
-        const added = claudeCodeAdd(url, undefined, entry)
-        if (!added.ok) console.error(`Claude Code's ${entry} entry wasn't put back: ${added.message ?? "unknown"}`)
+    const left: Array<{ entry: string; url: string }> = []
+    for (const folded of cloud.folded?.[program] ?? []) {
+      try {
+        if (program === "codex") writeCodexUrl(folded.url, undefined, undefined, folded.entry)
+        else {
+          const added = claudeCodeAdd(folded.url, undefined, folded.entry)
+          if (!added.ok) throw new Error(added.message ?? "unknown")
+        }
+      } catch (error) {
+        console.error(`${PROGRAM_LABELS[program]}'s ${folded.entry} entry wasn't put back: ${(error as Error).message}`)
+        left.push(folded)
       }
     }
+    if (left.length > 0) kept[program] = left
+    else if (cloud.installs[program]) await store.delete(program, CLOUD_KEY)
   }
+  const unrestored = Object.keys(kept) as RoutedProgram[]
   updateRouterState((router) => {
-    delete router.cloud
+    if (unrestored.length === 0) delete router.cloud
+    else
+      router.cloud = {
+        origin: cloud.origin,
+        installs: Object.fromEntries(unrestored.flatMap((program) => (cloud.installs[program] ? [[program, cloud.installs[program]]] : []))),
+        folded: kept,
+      }
   })
+  if (unrestored.length > 0) {
+    process.exitCode = 1
+    console.error(`${unrestored.map((program) => PROGRAM_LABELS[program]).join(" and ")} stayed signed in. Run \`worktable logout\` again once that's fixed.`)
+    return
+  }
   console.log("Signed out of Worktable Cloud. Each program reaches Cloud with its own sign-in again.")
 }
 

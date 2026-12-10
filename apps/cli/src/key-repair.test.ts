@@ -89,6 +89,17 @@ it("moves the keys it can still read to a private file when the keychain stops w
   ])
 })
 
+it("moves each program's Worktable Cloud sign-in with the keys", async () => {
+  listWorktables("keychain")
+  updateRouterState((state) => {
+    state.cloud = { origin: "https://cloud.example.test", installs: { codex: "abcdefghijklmnopqrstuvwx" } }
+  })
+  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex", "codex@cloud": '{"tokens":{"access_token":"a"}}' })
+  await repairKeyStore({ programs: [...programs], secrets: keychain, keychainWorksFor: async () => false })
+  expect(await fileKeyStore(agentKeysPath()).get("codex", "cloud")).toBe('{"tokens":{"access_token":"a"}}')
+  expect(keychain.store.size).toBe(0)
+})
+
 it("names the Worktable to add again when the keychain can't give back its keys at all", async () => {
   listWorktables("keychain")
   const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })

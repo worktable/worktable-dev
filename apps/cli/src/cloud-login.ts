@@ -38,6 +38,25 @@ interface StoredSignIn {
   redirectUrl?: string
 }
 
+/** Which Cloud and install a program's sign-in is for. */
+export interface CloudSignInAt {
+  origin: string
+  install: string
+}
+
+/** The program's current Cloud sign-in, read from disk each time. */
+export function currentSignIn(program: RoutedProgram): CloudSignInAt | null {
+  const cloud = readRouterState()?.cloud
+  const install = cloud?.installs[program]
+  return cloud && install ? { origin: cloud.origin, install } : null
+}
+
+/** Whether the program is still signed in as `at`. */
+export function stillSignedIn(program: RoutedProgram, at: CloudSignInAt): boolean {
+  const now = currentSignIn(program)
+  return now?.origin === at.origin && now.install === at.install
+}
+
 /** The Cloud origin to sign in to: Worktable Cloud, or another for testing. */
 export function cloudOrigin(given?: string): string {
   const value = (given ?? process.env["WORKTABLE_CLOUD_ORIGIN"] ?? "https://app.worktable.cloud").replace(/\/+$/, "")
@@ -82,21 +101,27 @@ class CloudSignInProvider implements OAuthClientProvider {
   private readonly redirect: { url: string; open: (url: URL) => void | Promise<void> } | undefined
   /** A new sign-in is kept only once it succeeds, so a failed one loses nothing. */
   private readonly provisional: boolean
+  /** A refresh's sign-in: its tokens are kept only while it is still the current one. */
+  private readonly at: CloudSignInAt | undefined
   constructor(
     store: AgentKeyStore,
     program: RoutedProgram,
     stored: StoredSignIn,
-    redirect?: { url: string; open: (url: URL) => void | Promise<void> }
+    redirect?: { url: string; open: (url: URL) => void | Promise<void> },
+    at?: CloudSignInAt
   ) {
     this.store = store
     this.program = program
     this.stored = stored
     this.redirect = redirect
     this.provisional = redirect !== undefined
+    this.at = at
   }
 
   /** Keep what this sign-in has, replacing the program's earlier one. */
   async keep(): Promise<void> {
+    // A refresh that finishes after logout doesn't bring the sign-in back.
+    if (this.at && !stillSignedIn(this.program, this.at)) return
     await this.store.set(this.program, CLOUD_KEY, JSON.stringify(this.stored))
   }
 
@@ -210,16 +235,23 @@ export async function signInProgram(
 
 /**
  * A current access token for a program's Cloud sign-in, refreshed when it is
- * about to run out. Null when the program isn't signed in.
+ * about to run out. Null when the program isn't signed in, or no longer as `at`.
  */
 export async function cloudAccessToken(
   program: RoutedProgram,
   store: AgentKeyStore = openAgentKeyStore(),
-  options: { force?: boolean } = {}
+  options: { force?: boolean; at?: CloudSignInAt } = {}
 ): Promise<string | null> {
-  const signIn = readRouterState()?.cloud
-  const install = signIn?.installs[program]
-  if (!signIn || !install) return null
+  const at = options.at ?? currentSignIn(program)
+  if (!at) return null
+  const token = await tokenFor(program, at, store, options.force === true)
+  // The key store holds one sign-in per program: a token read after it
+  // changed belongs to another Cloud, and never goes to this one's address.
+  return token && stillSignedIn(program, at) ? token : null
+}
+
+async function tokenFor(program: RoutedProgram, at: CloudSignInAt, store: AgentKeyStore, force: boolean): Promise<string | null> {
+  if (!stillSignedIn(program, at)) return null
   const stored = await readStored(store, program)
   const tokens = stored.tokens
   if (!tokens) return null
@@ -227,30 +259,31 @@ export async function cloudAccessToken(
     stored.obtainedAt !== undefined && tokens.expires_in !== undefined
       ? stored.obtainedAt + tokens.expires_in * 1000
       : Infinity
-  if (!options.force && expiresAt - REFRESH_EARLY_MS > Date.now()) return tokens.access_token
-  if (!tokens.refresh_token) return options.force ? null : tokens.access_token
-  // Refresh tokens are used once: calls at once share one refresh.
-  const running = refreshing.get(program)
+  if (!force && expiresAt - REFRESH_EARLY_MS > Date.now()) return tokens.access_token
+  if (!tokens.refresh_token) return force ? null : tokens.access_token
+  // Refresh tokens are used once: calls at once share one refresh, of this sign-in only.
+  const key = `${program} ${at.origin} ${at.install}`
+  const running = refreshing.get(key)
   if (running) return await running
   const refresh = (async () => {
-    const provider = new CloudSignInProvider(store, program, stored)
+    const provider = new CloudSignInProvider(store, program, stored, undefined, at)
     // With tokens that carry a refresh token, auth() refreshes them, each
     // request bounded so a stalled sign-in can't hold up the bridge.
     const bounded: typeof fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
       fetch(input, { ...init, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })) as typeof fetch
-    const result = await auth(provider, { serverUrl: sharedInstallAddress(signIn.origin, install), fetchFn: bounded }).catch(() => null)
+    const result = await auth(provider, { serverUrl: sharedInstallAddress(at.origin, at.install), fetchFn: bounded }).catch(() => null)
     return result === "AUTHORIZED" ? (provider.current.tokens?.access_token ?? null) : null
   })()
-  refreshing.set(program, refresh)
+  refreshing.set(key, refresh)
   try {
     return await refresh
   } finally {
-    refreshing.delete(program)
+    refreshing.delete(key)
   }
 }
 
-/** A refresh in progress, per program. */
-const refreshing = new Map<RoutedProgram, Promise<string | null>>()
+/** A refresh in progress, per program and sign-in. */
+const refreshing = new Map<string, Promise<string | null>>()
 
 /** The Worktables Cloud's router lists for a program, as `/directory` answers. */
 export interface CloudWorktable {
@@ -272,23 +305,22 @@ export async function cloudFetch(
   init: RequestInit = {},
   store: AgentKeyStore = openAgentKeyStore()
 ): Promise<Response> {
-  const signIn = readRouterState()?.cloud
-  const install = signIn?.installs[program]
-  if (!signIn || !install) throw new CloudSignInNeeded("Sign in to Worktable Cloud with `worktable login`.")
-  const send = (token: string) => {
+  const at = currentSignIn(program)
+  if (!at) throw new CloudSignInNeeded("Sign in to Worktable Cloud with `worktable login`.")
+  // Each token is checked against this sign-in, so a retry after the person
+  // signs in elsewhere never sends the new sign-in's token here.
+  const send = async (force: boolean) => {
+    const token = await cloudAccessToken(program, store, { force, at })
+    if (!token) throw new CloudSignInNeeded("Sign in to Worktable Cloud again with `worktable login`.")
     const headers = new Headers(init.headers)
     headers.set("Authorization", `Bearer ${token}`)
     headers.set(PROGRAM_HEADER, program)
-    return fetch(`${sharedInstallAddress(signIn.origin, install)}${path}`, { ...init, headers, redirect: "error" })
+    return fetch(`${sharedInstallAddress(at.origin, at.install)}${path}`, { ...init, headers, redirect: "error" })
   }
-  const token = await cloudAccessToken(program, store)
-  if (!token) throw new CloudSignInNeeded("Sign in to Worktable Cloud again with `worktable login`.")
-  const response = await send(token)
+  const response = await send(false)
   if (response.status !== 401) return response
   await response.body?.cancel()
-  const fresh = await cloudAccessToken(program, store, { force: true })
-  if (!fresh) throw new CloudSignInNeeded("Sign in to Worktable Cloud again with `worktable login`.")
-  return send(fresh)
+  return send(true)
 }
 
 /** The program's Worktables on Cloud. */

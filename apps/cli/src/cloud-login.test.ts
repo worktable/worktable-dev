@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "@worktable/server/app-storage"
 import { fileKeyStore } from "./agent-keys.ts"
-import { CLOUD_KEY, cloudDirectory, signInProgram } from "./cloud-login.ts"
+import { CLOUD_KEY, cloudAccessToken, cloudDirectory, signInProgram } from "./cloud-login.ts"
 import { updateRouterState } from "./router-state.ts"
 
 // `worktable login` against a stand-in for Worktable Cloud: its discovery,
@@ -20,6 +20,8 @@ let seen: string[] = []
 let issued = 0
 /** The person turns the sign-in down. */
 let deny = false
+/** Runs while a refresh is with Cloud, before it answers. */
+let duringRefresh: (() => void) | undefined
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "worktable-cloud-login-"))
@@ -27,6 +29,7 @@ beforeEach(async () => {
   seen = []
   issued = 0
   deny = false
+  duringRefresh = undefined
   cloud = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -70,7 +73,10 @@ beforeEach(async () => {
         if (form.get("grant_type") === "authorization_code") {
           expect(form.get("code")).toBe("approved")
           expect(form.get("code_verifier")).toBeTruthy()
-        } else expect(form.get("refresh_token")).toBe(`refresh-${issued}`)
+        } else {
+          expect(form.get("refresh_token")).toBe(`refresh-${issued}`)
+          duringRefresh?.()
+        }
         issued++
         // Runs out at once, so the next use refreshes it.
         return Response.json({ access_token: `access-${issued}`, refresh_token: `refresh-${issued}`, token_type: "Bearer", expires_in: 1 })
@@ -132,5 +138,24 @@ test("signs a program in at its install's shared address, keeps the tokens in th
       await fetch(declined.headers.get("Location")!)
     }, store)
   ).rejects.toThrow("declined")
+  expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-3")
+
+  // Signed in elsewhere meanwhile: this sign-in's token never goes out.
+  const here = { origin, install: INSTALL }
+  updateRouterState((router) => {
+    router.cloud = { origin, installs: { codex: "zyxwvutsrqponmlkjihgfedc" } }
+  })
+  expect(await cloudAccessToken("codex", store, { at: here })).toBeNull()
+
+  // Signed out while a refresh is with Cloud: its tokens aren't saved again.
+  updateRouterState((router) => {
+    router.cloud = { origin, installs: { codex: INSTALL } }
+  })
+  duringRefresh = () =>
+    updateRouterState((router) => {
+      delete router.cloud
+    })
+  expect(await cloudAccessToken("codex", store, { force: true })).toBeNull()
+  expect(issued).toBe(4)
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-3")
 })

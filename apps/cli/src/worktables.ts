@@ -442,6 +442,7 @@ export function defaultWorktable(name?: string): void {
     const agentsPage = `${state.cloud.origin}/gateway/agents`
     if (name !== undefined) throw new UsageError(`Your Default comes from Worktable Cloud. Change it on the Agents page: ${agentsPage}`)
     console.log(`Your Default comes from Worktable Cloud. Change it on the Agents page: ${agentsPage}`)
+    return
   }
   if (!state || state.worktables.length === 0) {
     console.log("No Worktables yet. Add one with `worktable add <address>`.")
@@ -527,21 +528,24 @@ function cloudEntriesOf(program: RoutedProgram, origin: string): Array<{ entry: 
 export async function loginCloud(options: { cloud?: string; client?: string; browser?: boolean } = {}): Promise<void> {
   requirePreviews()
   const origin = cloudOrigin(options.cloud)
-  const programs = options.client
-    ? ROUTED_PROGRAMS.filter((program) => program === options.client)
-    : programsSetUp()
-  if (options.client && programs.length === 0)
+  const chosen = options.client ? ROUTED_PROGRAMS.filter((program) => program === options.client) : programsSetUp()
+  if (options.client && chosen.length === 0)
     throw new UsageError(`worktable login signs in ${ROUTED_PROGRAMS.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
-  if (programs.length === 0) throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
+  // A program reaches Cloud through its routing entry, which setup makes.
+  const { settleKeyStore, hasBridgeEntry } = await import("./agent-entries.ts")
+  const programs = chosen.filter((program) => hasBridgeEntry(program))
+  if (programs.length === 0) {
+    const named = chosen.length === 1 ? PROGRAM_LABELS[chosen[0]!] : "Codex or Claude Code"
+    throw new UsageError(`Set up ${named} first with \`worktable mcp setup\`.`)
+  }
   // Signed in elsewhere: that sign-in and the entries it replaced go first.
   const current = readRouterState()?.cloud
   if (current && current.origin !== origin)
     throw new UsageError(`This computer is signed in to ${current.origin}. Run \`worktable logout\` first.`)
-  const { settleKeyStore, hasBridgeEntry } = await import("./agent-entries.ts")
   await settleKeyStore(programs)
   const store = openAgentKeyStore()
   const signedIn: RoutedProgram[] = []
-  let listed: CloudWorktable[] = []
+  const listed = new Map<RoutedProgram, CloudWorktable[]>()
   for (const program of programs) {
     const entries = cloudEntriesOf(program, origin)
     // The program's install carries over, so it stays the same member.
@@ -563,7 +567,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
         cloud.installs[program] = install
         router.cloud = cloud
       })
-      listed = await cloudDirectory(program, store)
+      listed.set(program, await cloudDirectory(program, store))
     } catch (error) {
       console.error(`${PROGRAM_LABELS[program]} wasn't signed in: ${(error as Error).message}`)
       process.exitCode = 1
@@ -571,7 +575,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     }
     signedIn.push(program)
     // Cloud answered, so the program's own Cloud entries are no longer needed.
-    if (entries.length > 0 && hasBridgeEntry(program)) {
+    if (entries.length > 0) {
       // Recorded first, so logout can put back whatever was removed.
       updateRouterState((router) => {
         const folded = (router.cloud!.folded ??= {})
@@ -585,16 +589,29 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
   }
   if (signedIn.length === 0) return
   console.log(`Signed in to Worktable Cloud for ${signedIn.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
-  if (listed.length === 0) console.log("Your agents aren't in a Worktable there yet. Add them on the Agents page.")
-  for (const worktable of listed)
-    console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
+  for (const program of signedIn) {
+    const worktables = listed.get(program) ?? []
+    if (worktables.length === 0) {
+      console.log(`${PROGRAM_LABELS[program]} isn't in a Worktable there yet. Add it on the Agents page.`)
+      continue
+    }
+    console.log(`${PROGRAM_LABELS[program]}:`)
+    for (const worktable of worktables)
+      console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
+  }
 }
 
 /** `worktable logout`: forget each program's Cloud sign-in and put back the entries it replaced. */
 export async function logoutCloud(): Promise<void> {
   requirePreviews()
-  const cloud = readRouterState()?.cloud
+  const state = readRouterState()
+  const cloud = state?.cloud
   if (!cloud) {
+    // Tokens an earlier logout couldn't delete go now.
+    if (state?.keys) {
+      const store = openAgentKeyStore()
+      for (const program of ROUTED_PROGRAMS) await store.delete(program, CLOUD_KEY).catch(() => undefined)
+    }
     console.log("Not signed in to Worktable Cloud.")
     return
   }
@@ -605,6 +622,11 @@ export async function logoutCloud(): Promise<void> {
     const left: Array<{ entry: string; url: string }> = []
     for (const folded of cloud.folded?.[program] ?? []) {
       try {
+        // Back already, from a logout that stopped part way: nothing to do.
+        // Another entry by that name is the person's, and stays.
+        const there = worktableEntries(program).find((entry) => entry.name === folded.entry)
+        if (there?.url === folded.url) continue
+        if (there) throw new Error(`another ${folded.entry} entry is there now`)
         if (program === "codex") writeCodexUrl(folded.url, undefined, undefined, folded.entry)
         else {
           const added = claudeCodeAdd(folded.url, undefined, folded.entry)
@@ -616,7 +638,6 @@ export async function logoutCloud(): Promise<void> {
       }
     }
     if (left.length > 0) kept[program] = left
-    else if (cloud.installs[program]) await store.delete(program, CLOUD_KEY)
   }
   const unrestored = Object.keys(kept) as RoutedProgram[]
   updateRouterState((router) => {
@@ -628,6 +649,17 @@ export async function logoutCloud(): Promise<void> {
         folded: kept,
       }
   })
+  // Deleted once the state no longer names the sign-in, so a refresh that
+  // finishes meanwhile doesn't save its tokens again.
+  for (const program of ROUTED_PROGRAMS) {
+    if (unrestored.includes(program) || !cloud.installs[program]) continue
+    try {
+      await store.delete(program, CLOUD_KEY)
+    } catch (error) {
+      console.error(`${PROGRAM_LABELS[program]}'s Cloud sign-in wasn't deleted: ${(error as Error).message}`)
+      process.exitCode = 1
+    }
+  }
   if (unrestored.length > 0) {
     process.exitCode = 1
     console.error(`${unrestored.map((program) => PROGRAM_LABELS[program]).join(" and ")} stayed signed in. Run \`worktable logout\` again once that's fixed.`)

@@ -73,7 +73,9 @@ in Acme's **Settings → Agents** until you remove them there.
 worktable login
 ```
 
-This opens Worktable Cloud's sign-in once for each program set up here. Each
+This opens Worktable Cloud's sign-in once for each program set up here. A
+program set up before you turned previews on needs `worktable mcp setup` again
+first, so its `worktable` entry can reach Cloud. Each
 program then reaches every Cloud Worktable its agent is in, beside this
 computer's, through the same `worktable` entry. On Cloud, choose which
 Worktables each agent is in on the **Agents** page.

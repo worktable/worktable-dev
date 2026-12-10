@@ -271,11 +271,23 @@ function scheduleSave(current: ListState): void {
   current.saveTimer = setTimeout(() => {
     current.saveTimer = null
     if (state !== current) return
-    void saveMarks(current).catch((error: unknown) => {
+    void queueMarksSave(current).catch((error: unknown) => {
       console.error("[pending] could not save:", logError(error))
     })
   }, 250)
   current.saveTimer.unref?.()
+}
+
+/**
+ * Every write of the marks, in the order asked for, each taking its copy
+ * when its turn comes: a slower write never lands over a newer one.
+ */
+let marksWrites: Promise<void> = Promise.resolve()
+
+function queueMarksSave(current: ListState): Promise<void> {
+  const write = marksWrites.then(() => saveMarks(current))
+  marksWrites = write.catch(() => undefined)
+  return write
 }
 
 async function saveMarks(current: ListState): Promise<void> {
@@ -936,7 +948,7 @@ export function pendingList(): Promise<void> {
   state = current
   // The previous list's marks are saved before this one reads them.
   const saved = previous
-    ? saveMarks(previous).catch((error: unknown) => {
+    ? queueMarksSave(previous).catch((error: unknown) => {
         console.error("[pending] could not save:", logError(error))
       })
     : Promise.resolve()
@@ -1324,9 +1336,10 @@ export function releasePendingHoldsForItems(
 /**
  * Items whose turn a session held ended without an answer: lapsed or given
  * back. They are offered to a wait again, with a new revision, as a released
- * hold is.
+ * hold is, telling no one yet: a caller saves the marks first, then
+ * announces them.
  */
-export function releasePendingItems(itemIds: readonly string[]): PendingEntry[] {
+export function markPendingItemsReleased(itemIds: readonly string[]): PendingEntry[] {
   const current = state
   if (!current || itemIds.length === 0) return []
   const nowMs = Date.now()
@@ -1339,10 +1352,14 @@ export function releasePendingItems(itemIds: readonly string[]): PendingEntry[] 
     if (updated) released.push(updated)
   }
   if (released.length > 0) scheduleSave(current)
-  if (released.length > 0 && !current.building) {
-    for (const entry of released) emit({ type: "released", entry })
-  }
   return released
+}
+
+/** Tell waits of items marked offered again. */
+export function announcePendingReleased(released: readonly PendingEntry[]): void {
+  const current = state
+  if (!current || current.building) return
+  for (const entry of released) emit({ type: "released", entry })
 }
 
 /**
@@ -1374,6 +1391,18 @@ export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[]
   return closed
 }
 
+/**
+ * Write the marks as they stand now, without waiting for a build to finish:
+ * what a caller has just changed holds before it goes on.
+ */
+export async function flushPendingMarks(): Promise<void> {
+  const current = state
+  if (!current) return
+  if (current.saveTimer) clearTimeout(current.saveTimer)
+  current.saveTimer = null
+  await queueMarksSave(current)
+}
+
 /** Write the revisions and marks now, as at shutdown. */
 export async function savePendingList(): Promise<void> {
   const current = state
@@ -1381,7 +1410,7 @@ export async function savePendingList(): Promise<void> {
   await current.ready
   if (current.saveTimer) clearTimeout(current.saveTimer)
   current.saveTimer = null
-  await saveMarks(current)
+  await queueMarksSave(current)
 }
 
 // Thread files change through this server's writes and on disk; the list

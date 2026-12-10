@@ -19,7 +19,9 @@ import {
   pendingRevision,
   releasePendingHoldsByNonce,
   releasePendingHoldsForItems,
-  releasePendingItems,
+  announcePendingReleased,
+  flushPendingMarks,
+  markPendingItemsReleased,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
@@ -146,33 +148,50 @@ export async function holdForWait(
   const heldIds = new Set<string>()
   const newlyHeld: string[] = []
   const later: string[] = []
+  // What this wait took, so a failure part way gives it all back: holds
+  // that were there before it are left as they were.
+  const tookTurns: SessionTurnRef[] = []
   let next = 0
-  while (heldIds.size < holder.limit && next < ordered.length) {
-    const chosen = ordered.slice(next, next + holder.limit - heldIds.size)
-    next += chosen.length
-    const refs = chosen.flatMap((entry) => ref(entry) ?? [])
-    const turns = await takeSessionTurns(participantId, refs, holder)
-    later.push(...turns.later)
-    // Whatever has no turn of its own is held by the pending list: replies,
-    // and a request the store lost track of.
-    const pendingHeld = (entry: PendingEntry) =>
-      !ref(entry) || turns.untracked.has(entry.itemId)
-    const replies = acquirePendingHolds(
-      chosen.flatMap((entry) => (pendingHeld(entry) ? [entry.itemId] : [])),
-      holder.holdId,
-      {
-        ...(holder.durationMs !== undefined ? { durationMs: holder.durationMs } : {}),
-        ...(holder.nonce !== undefined ? { nonce: holder.nonce } : {}),
-      }
-    )
-    for (const entry of chosen)
-      if (
-        pendingHeld(entry)
-          ? replies.claimedRevisions.has(entry.itemId)
-          : turns.held.has(entry.itemId)
+  try {
+    while (heldIds.size < holder.limit && next < ordered.length) {
+      const chosen = ordered.slice(next, next + holder.limit - heldIds.size)
+      next += chosen.length
+      const refs = chosen.flatMap((entry) => ref(entry) ?? [])
+      const turns = await takeSessionTurns(participantId, refs, holder)
+      later.push(...turns.later)
+      tookTurns.push(...refs.filter((one) => turns.newlyHeld.includes(one.key)))
+      // Whatever has no turn of its own is held by the pending list: replies,
+      // and a request the store lost track of.
+      const pendingHeld = (entry: PendingEntry) =>
+        !ref(entry) || turns.untracked.has(entry.itemId)
+      const replies = acquirePendingHolds(
+        chosen.flatMap((entry) => (pendingHeld(entry) ? [entry.itemId] : [])),
+        holder.holdId,
+        {
+          ...(holder.durationMs !== undefined ? { durationMs: holder.durationMs } : {}),
+          ...(holder.nonce !== undefined ? { nonce: holder.nonce } : {}),
+        }
       )
-        heldIds.add(entry.itemId)
-    newlyHeld.push(...turns.newlyHeld, ...replies.newlyAcquired)
+      for (const entry of chosen)
+        if (
+          pendingHeld(entry)
+            ? replies.claimedRevisions.has(entry.itemId)
+            : turns.held.has(entry.itemId)
+        )
+          heldIds.add(entry.itemId)
+      newlyHeld.push(...turns.newlyHeld, ...replies.newlyAcquired)
+    }
+  } catch (error) {
+    if (tookTurns.length)
+      await releaseSessionTurns(participantId, {
+        holdId: holder.holdId,
+        refs: tookTurns,
+      }).catch(() => undefined)
+    releasePendingHoldsForItems(
+      newlyHeld.filter((itemId) => !tookTurns.some((one) => one.key === itemId)),
+      holder.holdId
+    )
+    throw error
   }
   const remaining = ordered.length - next
   // Revisions as they are now: settling a lapsed turn offers it again.
@@ -193,15 +212,16 @@ export async function releaseForWait(
   holdId: string
 ): Promise<void> {
   if (!itemIds.length) return
-  const wanted = new Set(itemIds)
-  const entries = (await pendingFor(participantId)).filter((entry) =>
-    wanted.has(entry.itemId)
-  )
-  const refs = entries.flatMap((entry) => turnRef(entry) ?? [])
   // Each gives back only what this wait holds, so asking both is safe
-  // whichever way an item was held.
-  if (refs.length) await releaseSessionTurns(participantId, { holdId, refs })
-  releasePendingHoldsForItems(itemIds, holdId)
+  // whichever way an item was held. By item in the store, so a turn whose
+  // thread has since left the pending list, as an archived one does, comes
+  // back too.
+  try {
+    await releaseSessionTurns(participantId, { holdId, itemIds })
+  } finally {
+    // Reply holds come back even if the store couldn't be read.
+    releasePendingHoldsForItems(itemIds, holdId)
+  }
 }
 
 /**
@@ -247,9 +267,10 @@ export async function releaseWaitTask(
   releasePendingHoldsByNonce(participantId, nonce)
 }
 
-// A turn that ends without an answer is offered to a wait again.
-onSessionTurnsEnded((ended) => {
-  releasePendingItems(
+// A turn that ends without an answer is offered to a wait again, saved
+// before the store's write that ends the turn holds.
+onSessionTurnsEnded(async (ended) => {
+  const itemIds = new Set(
     ended.flatMap((turn) => {
       if (!turn.waitsAgain) return []
       const itemId = turn.requestId
@@ -260,4 +281,8 @@ onSessionTurnsEnded((ended) => {
       return turn.wasHeld || !pendingMarks(itemId)?.deliveredAt ? [itemId] : []
     })
   )
+  const released = markPendingItemsReleased([...itemIds])
+  if (!released.length) return
+  await flushPendingMarks()
+  return () => announcePendingReleased(released)
 })

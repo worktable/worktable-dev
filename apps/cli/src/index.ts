@@ -210,9 +210,12 @@ import {
   commandSkillStatus,
   withPreparedSkillProjectionsDuringUninstall,
 } from "./skills.ts"
+import { openUrl } from "./open-url.ts"
 import { fail, style, UsageError } from "./style.ts"
 import {
   addWorktable,
+  loginCloud,
+  logoutCloud,
   agentPreviewsOn,
   defaultWorktable,
   printWorktablesStatus,
@@ -371,21 +374,6 @@ export function describeWorkspaceClassification(c: WorkspaceClassification): {
       }
     case "reject":
       return { ok: false, message: c.message }
-  }
-}
-
-async function openBrowser(url: string): Promise<void> {
-  const platform = process.platform
-  const cmd =
-    platform === "darwin"
-      ? ["open", url]
-      : platform === "win32"
-        ? ["cmd", "/c", "start", url]
-        : ["xdg-open", url]
-  try {
-    Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
-  } catch {
-    // Browser opening is best-effort.
   }
 }
 
@@ -3195,7 +3183,7 @@ async function commandLaunchUnderAuthority(
     // Surface install-time notices (e.g. the linger fallback) the user would
     // otherwise never see on this background path.
     printServiceNotices(installed, status)
-    if (!noBrowser) await openBrowser(url)
+    if (!noBrowser) openUrl(url)
     return
   }
 
@@ -3245,7 +3233,7 @@ async function commandLaunchUnderAuthority(
         return
       console.log(`Worktable service running at ${url}`)
       printServiceNotices(installed, status)
-      if (!noBrowser) await openBrowser(url)
+      if (!noBrowser) openUrl(url)
       return
     }
     let status = service
@@ -3268,7 +3256,7 @@ async function commandLaunchUnderAuthority(
       )
         return
       console.log(`Worktable running at ${configuredUrl}`)
-      if (!noBrowser) await openBrowser(configuredUrl)
+      if (!noBrowser) openUrl(configuredUrl)
       return
     }
     // The installed service is present but won't start — surface why (instead of
@@ -3295,7 +3283,7 @@ async function commandLaunchUnderAuthority(
     (await healthCheck(temporary.service.host, temporary.service.port))
   ) {
     console.log(`Worktable is already running at ${url}`)
-    if (!noBrowser) await openBrowser(url)
+    if (!noBrowser) openUrl(url)
     return
   }
 
@@ -3429,7 +3417,7 @@ async function commandLaunchUnderAuthority(
   recordManagedPid()
   startServiceLogRotation()
   if (!supervised && !additionalHost) startOlderSetupsMigration()
-  if (!noBrowser && staticInfo.staticDir) await openBrowser(url)
+  if (!noBrowser && staticInfo.staticDir) openUrl(url)
 }
 
 /**
@@ -6007,6 +5995,21 @@ export function buildProgram(): Command {
     .description("Show this computer's Worktables, or set the Default")
     .argument("[name]", "the Worktable agents use when none is named")
     .action((name) => defaultWorktable(name))
+  program
+    .command("login", { hidden: worktablesHidden })
+    .description("Sign this computer's agents in to Worktable Cloud")
+    .option("--client <id>", "only this program: codex or claude-code")
+    .option("--no-browser", "print the sign-in address without opening it")
+    .addOption(new CommanderOption("--cloud <origin>", "Worktable Cloud's address").hideHelp())
+    .action(async (options: { client?: string; browser?: boolean; cloud?: string }) => {
+      await loginCloud(options)
+    })
+  program
+    .command("logout", { hidden: worktablesHidden })
+    .description("Sign this computer's agents out of Worktable Cloud")
+    .action(async () => {
+      await logoutCloud()
+    })
   program
     .command("remove", { hidden: worktablesHidden })
     .description("Remove a Worktable from this computer's agents")

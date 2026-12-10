@@ -112,7 +112,10 @@ async function repairOnce(options: KeyRepairOptions): Promise<void> {
 
   // Every key the recorded store can still give, for every program.
   const from = openStore(recorded, options)
-  for (const worktable of state.worktables) {
+  // Each program's Worktable Cloud sign-in moves with the keys too.
+  const handles = [...state.worktables.map((worktable) => worktable.handle), ...(state.cloud ? ["cloud"] : [])]
+  for (const handle of handles) {
+    const worktable = { handle }
     for (const program of ROUTED_PROGRAMS) {
       try {
         const key = await from.get(program, worktable.handle)

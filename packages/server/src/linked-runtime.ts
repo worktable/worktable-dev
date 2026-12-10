@@ -4,6 +4,7 @@ import {
   cloudLinkRequest,
   linkedCloudOrigin,
 } from "./cloud-account.ts"
+import { profileWithin, worktableProfile } from "./cloud-routed.ts"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -16,6 +17,7 @@ import {
   LINKED_WORKTABLE_ID,
   linkedWorktableIdFor,
   LinkedHostReply,
+  LINKED_PROFILE_MAX_BYTES,
   GROK_LINKED_EMAIL_WAKE_PATH,
   AppChoices,
   type AppFamily,
@@ -629,6 +631,11 @@ function launch(): void {
         let cloudTakesMarks = false
         let savedMark: string | null = null
         let markRetryAt = 0
+        // Cloud's agent router learns this Worktable's handle and Spaces
+        // from its heartbeat, as a hosted one reports them (cloud-routed.ts).
+        let cloudTakesProfiles = false
+        let savedProfile: string | null = null
+        let profileRetryAt = 0
         while (!controller.signal.aborted && getWorkspaceRoot() === root) {
           try {
             if (link.disabled) {
@@ -707,6 +714,10 @@ function launch(): void {
                     ...(await listedWorkspaceMark(root, manifest)),
                   }
                 : undefined
+            const read = cloudTakesProfiles && Date.now() >= profileRetryAt ? await worktableProfile() : null
+            const profile = read ? profileWithin(read, LINKED_PROFILE_MAX_BYTES) : null
+            const profileKey = profile ? JSON.stringify(profile) : null
+            const sendProfile = profile && profileKey !== savedProfile ? profile : undefined
             const response = await fetch(
               `${link.cloudOrigin}/linked/heartbeat`,
               {
@@ -714,6 +725,7 @@ function launch(): void {
                 headers,
                 body: JSON.stringify({
                   ...(mark ? { mark } : {}),
+                  ...(sendProfile ? { profile: sendProfile } : {}),
                   workspaceEpoch: link.workspaceEpoch,
                   bootSequence: link.bootSequence,
                   bootNonce,
@@ -742,11 +754,14 @@ function launch(): void {
             // mark the next heartbeats go without it and the mark waits. A
             // mark Cloud refuses can't keep the device offline.
             if (!response.ok && mark) markRetryAt = Date.now() + MARK_RETRY_MS
+            if (!response.ok && sendProfile) profileRetryAt = Date.now() + MARK_RETRY_MS
             if (!response.ok) throw new Error("HEARTBEAT_FAILED")
             const reply = LinkedHostReply.parse(await response.json())
             // A device waiting for approval has no row to keep a mark on.
             cloudTakesMarks = reply.marks === true && reply.state !== "pending"
             if (mark && reply.markSaved) savedMark = markKey
+            cloudTakesProfiles = reply.profiles === true && reply.state !== "pending"
+            if (sendProfile && reply.profileSaved) savedProfile = profileKey
             if (controller.signal.aborted) break
             if (reply.state === "revoked" || reply.state === "superseded") {
               fence()

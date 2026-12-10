@@ -174,9 +174,10 @@ export async function verifyHostedBrowserAssertion(
 }
 
 export async function verifyHostedResourceToken(
-  rawToken: string
+  rawToken: string,
+  request?: Request
 ): Promise<TokenIdentity | null> {
-  return verifyAuthServerJwt(rawToken)
+  return verifyAuthServerJwt(rawToken, request)
 }
 
 export async function verifyHostedCredential(
@@ -189,6 +190,6 @@ export async function verifyHostedCredential(
     if (browser) return browser
   }
   return allowedClasses.includes("resource")
-    ? verifyHostedResourceToken(rawToken)
+    ? verifyHostedResourceToken(rawToken, request)
     : null
 }

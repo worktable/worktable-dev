@@ -20,6 +20,7 @@ import {
   readSpace,
   sanitizeDocPath,
 } from "../store.ts"
+import { cloudRouted } from "../hosted.ts"
 import { hasScope } from "../token-store.ts"
 import { docUrlToSendInChat, recordUrlToSendInChat, mcpContentUrl } from "./chat-links.ts"
 import { mkAccessErr, mkErr, mkJoinPendingErr, ok } from "./helpers.ts"
@@ -272,8 +273,9 @@ export function registerCompanyKnowledgeTools(
       const denied = requireScope(options.scopes, "search:read", "search")
       if (denied) return denied
       try {
-        // On the preview surface ids carry this Worktable's handle.
-        const handle = worktable()?.handle
+        // On the preview surface, and on a Cloud Worktable Cloud's router
+        // may route to, ids carry this Worktable's handle.
+        const handle = (worktable() ?? (cloudRouted() ? worktableLabel() : null))?.handle
         const commonDocuments = hasScope(options.scopes, "documents:read")
         const hits = await searchWorkspace(query, {
           maxResults: 50,

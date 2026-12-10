@@ -44,6 +44,7 @@ import { pendingList, savePendingList } from "./pending-list.ts"
 import { saveSkillSeenMarks } from "./skill-notices.ts"
 import { grokBotRouter } from "./routes/grok-bot.ts"
 import { startWorkspaceBackupNotifier } from "./workspace-backup-notifier.ts"
+import { startWorktableProfileReporter } from "./cloud-routed.ts"
 import { startStorageAccounting } from "./storage-usage.ts"
 import { startStorageLimits } from "./storage-limit.ts"
 import {
@@ -2386,6 +2387,8 @@ export function startServer(
   // Index what waits on each person and agent before anyone asks.
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
+  // Cloud's router learns this Worktable's handle and Spaces from it.
+  const stopProfileReporter = workspaceRejected ? () => Promise.resolve() : startWorktableProfileReporter();
   // What this Worktable takes on disk: counted in the background shortly
   // after start, then kept current from notes and a slow recount. Settings
   // read before the first count show it loading; the event tells open pages
@@ -2537,6 +2540,7 @@ export function startServer(
         await settle(() => contentsBackgroundStopping);
         await settle(() => cloudTasksStopping);
         await settle(stopBackupNotifier);
+        await settle(stopProfileReporter);
         await settle(stopStorageLimits);
         await settle(stopStorageAccounting);
         await settle(() => credentialCheck ?? Promise.resolve());

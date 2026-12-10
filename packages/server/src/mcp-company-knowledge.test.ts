@@ -19,15 +19,17 @@ import { createWorktableMcpServer } from "./mcp/server.ts"
 import { buildRecordFile, writeRecord } from "./record-store.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import { writeDoc } from "./store.ts"
-import { setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
+import { worktableLabel } from "./worktable-handle.ts"
 
 let workspaceDir: string
 const openClients: Client[] = []
 
 beforeEach(async () => {
   workspaceDir = mkdtempSync(join(tmpdir(), "worktable-company-knowledge-"))
-  mkdirSync(join(workspaceDir, "spaces"), { recursive: true })
   setWorkspaceRootOverride(workspaceDir)
+  ensureWorkspaceManifest()
+  mkdirSync(join(workspaceDir, "spaces"), { recursive: true })
   invalidateSearchIndex()
   await dispatchOperation("spaces.create", { name: "Product" })
   await writeDoc(
@@ -127,6 +129,30 @@ describe("ChatGPT Company Knowledge tools", () => {
       arguments: { query: "heliograph" },
     })
     expect(html.structuredContent).toEqual({ results: [] })
+  })
+
+  it("puts the Worktable's handle in ids on Cloud with routing on, and changes nothing else", async () => {
+    const client = await connectedClient(["search:read", "docs:read", "records:read"])
+    const search = () => client.callTool({ name: "search", arguments: { query: "Atlas" } })
+    const released = await search()
+    process.env["WORKTABLE_HOSTED"] = "1"
+    process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+    try {
+      const routed = await search()
+      const ids = (routed.structuredContent as { results: Array<{ id: string }> }).results.map((entry) => entry.id)
+      expect(ids.map((id) => decodeCompanyKnowledgeId(id).w)).toEqual(ids.map(() => worktableLabel()!.handle))
+      // The released answer's shape and text stay as directories reviewed them.
+      expect((routed.content as unknown[]).length).toBe((released.content as unknown[]).length)
+      expect(
+        (routed.structuredContent as { results: Array<{ title: string }> }).results.map((entry) => entry.title)
+      ).toEqual((released.structuredContent as { results: Array<{ title: string }> }).results.map((entry) => entry.title))
+      // A fetch of a routed id answers here.
+      const fetched = await client.callTool({ name: "fetch", arguments: { id: ids[0]! } })
+      expect(fetched.isError).not.toBe(true)
+    } finally {
+      delete process.env["WORKTABLE_HOSTED"]
+      delete process.env["WORKTABLE_CLOUD_ROUTED"]
+    }
   })
 
   it("fetches full Doc and Record text without internal file metadata", async () => {

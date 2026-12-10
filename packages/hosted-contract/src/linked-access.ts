@@ -173,6 +173,29 @@ export const LinkedMcpHeaders = z
   .strict()
 export type LinkedMcpHeaders = z.infer<typeof LinkedMcpHeaders>
 
+/**
+ * What a Worktable tells Cloud so its agent router can route to it: its
+ * handle, name, kind, release and Spaces. A hosted Worktable posts it to
+ * `/runtime/worktable-profile`; a linked one sends it in its heartbeat once
+ * Cloud says it takes profiles. Spaces only route: what an agent sees still
+ * comes from the Worktable's own answer to it.
+ */
+export const WorktableProfileReport = z
+  .object({
+    handle: z.string().regex(/^[0-9a-hjkmnp-tv-z]{8}$/),
+    name: z.string().max(200),
+    kind: z.enum(["personal", "team"]),
+    version: z.string().min(1).max(64),
+    spaces: z
+      .array(z.object({ id: z.string().min(1).max(200), name: z.string().max(200) }).strict())
+      .max(1000),
+  })
+  .strict()
+export type WorktableProfileReport = z.infer<typeof WorktableProfileReport>
+
+/** The most a heartbeat's profile may take; a device leaves out Spaces past it. */
+export const LINKED_PROFILE_MAX_BYTES = 32 * 1024
+
 export const LinkedHeartbeat = z
   .object({
     workspaceEpoch: z.string().min(1).max(256),
@@ -211,6 +234,11 @@ export const LinkedHeartbeat = z
       .strict()
       .optional()
       .catch(undefined),
+    /**
+     * Sent once Cloud says it takes profiles, and again only when it
+     * changes. Absent means unchanged.
+     */
+    profile: WorktableProfileReport.optional().catch(undefined),
   })
   .strict()
 
@@ -244,6 +272,10 @@ const LinkedHostReplyBase = z.object({
   marks: z.boolean().optional(),
   /** Cloud saved the `mark` this heartbeat carried. */
   markSaved: z.boolean().optional(),
+  /** Cloud takes a heartbeat's `profile`. */
+  profiles: z.boolean().optional(),
+  /** Cloud saved the `profile` this heartbeat carried. */
+  profileSaved: z.boolean().optional(),
   shareName: ShareName.optional().catch(undefined),
 })
 /** MCP-only deployments need no public document-sharing origins. */

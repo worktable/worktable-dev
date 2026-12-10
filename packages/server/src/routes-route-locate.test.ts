@@ -147,4 +147,29 @@ describe("locating ids for a router", () => {
     process.env["WORKTABLE_MCP_PREVIEW"] = "0"
     expect((await locate(["thr_0123456789abcdef"], token)).status).toBe(404)
   })
+
+  it("on Cloud with routing on, answers only the gateway", async () => {
+    process.env["WORKTABLE_MCP_PREVIEW"] = "0"
+    process.env["WORKTABLE_HOSTED"] = "1"
+    process.env["WORKTABLE_GATEWAY_SECRET"] = "gateway-secret-for-tests-0123456789abcdef"
+    const ask = (headers: Record<string, string>) =>
+      app.fetch(
+        new Request("http://worktable.test/api/route/locate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify({ ids: ["thr_0123456789abcdef"] }),
+        })
+      )
+    const gateway = { "x-worktable-gateway": "gateway-secret-for-tests-0123456789abcdef" }
+    try {
+      process.env["WORKTABLE_CLOUD_ROUTED"] = "0"
+      expect((await ask(gateway)).status).toBe(404)
+      process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+      expect((await ask({ "x-worktable-gateway": "not-the-secret" })).status).toBe(404)
+      // Past the gate, the agent's own credential decides, as at /api/mcp.
+      expect((await ask(gateway)).status).toBe(401)
+    } finally {
+      for (const key of ["WORKTABLE_HOSTED", "WORKTABLE_GATEWAY_SECRET", "WORKTABLE_CLOUD_ROUTED"]) delete process.env[key]
+    }
+  })
 })

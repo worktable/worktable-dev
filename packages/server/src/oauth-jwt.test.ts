@@ -83,6 +83,7 @@ const ENV_KEYS = [
   "WORKTABLE_CLOUD_WORKSPACE_ID",
   "WORKTABLE_BROWSER_ASSERTION_KEYRING",
   "WORKTABLE_PUBLIC_URL",
+  "WORKTABLE_CLOUD_ROUTED",
 ]
 let savedEnv: Record<string, string | undefined>
 let tempDir: string
@@ -268,6 +269,21 @@ describe("verifyAuthServerJwt", () => {
     expect(
       await verifyAuthServerJwt(await signJwt({ aud: "https://cloud.example.test/api/mcp/w/other" }))
     ).toBeNull()
+  })
+
+  it("on a personal Cloud Worktable with routing on, takes the shared install address as the owner", async () => {
+    const shared = "https://cloud.example.test/api/mcp"
+    process.env["WORKTABLE_LEGACY_RESOURCE_URL"] = shared
+    process.env["WORKTABLE_HOSTED"] = "1"
+    const jwt = await signJwt({ aud: `${shared}/i/abcdefghijklmnopqrstuvwx` })
+    expect(await verifyAuthServerJwt(jwt)).toBeNull()
+    process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+    expect((await verifyAuthServerJwt(jwt))?.principal).toEqual({
+      id: `workos:${OWNER_SUB}`,
+      type: "human",
+      displayName: "Worktable user",
+    })
+    expect(await verifyAuthServerJwt(await signJwt({ aud: `${shared}/i/short` }))).toBeNull()
   })
 
   it("rejects a wrong subject (another user of the same AS)", async () => {

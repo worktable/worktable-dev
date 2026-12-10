@@ -366,8 +366,9 @@ export async function resolveCloudTeamAgentCredential(
       const sponsor = identityForTeamMember(member)
       // At its own address, a coding agent is the agent its member added in
       // Settings, and nothing else.
+      // At the shared install address, Cloud put the agent here.
       const installId =
-        isHosted() && cloudInstallMembersEnabled()
+        isHosted() && cloudInstallMembersEnabled() && !identity.routedInstall
           ? installForSignInPrincipal(identity.principal.id)
           : null
       const install = installId ? pendingInstall(installId) : null

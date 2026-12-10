@@ -287,7 +287,9 @@ export function createRouterHost(routes: Routes, options: RouterHostOptions) {
     await Promise.all([...clients.values()].map((client) => client.close().catch(() => undefined)))
   }
 
-  return { host, toolList, close }
+  /** A Worktable's kind once its own state has said; undefined until then. */
+  const knownKind = (handle: string) => profiles.get(handle)?.profile?.kind
+  return { host, toolList, close, knownKind }
 }
 
 /** The routes the Gateway wrote into the tools entry, or null when they can't be read. */

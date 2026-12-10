@@ -100,12 +100,14 @@ const TaskParams = z.object({ taskId: z.string().min(1) })
 function startInstructions(
   program: RoutedProgram,
   state: RouterState | null,
+  reachable: RouterWorktable[],
   base: string | undefined,
   profiles: Map<string, Profile>
 ): string {
-  const cloud = state?.cloud?.installs[program] ? keptCloudDirectory(program, state.cloud.origin) : []
+  const install = state?.cloud?.installs[program]
+  const cloud = state?.cloud && install ? keptCloudDirectory(program, { origin: state.cloud.origin, install }) : []
   const cloudDefault = cloud.find((worktable) => worktable.isDefault)?.handle
-  const local = (state?.worktables ?? []).map((worktable) => ({
+  const local = reachable.map((worktable) => ({
     handle: worktable.handle,
     name: worktable.name,
     // Unread yet: this computer's is the person's own; another is named only once known.
@@ -805,7 +807,15 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   }
 
   const router = createRouter(host)
-  const instructions = startInstructions(program, startState, cached?.instructions, stored)
+  // Only the Worktables this program holds a key for, as its calls see them.
+  const reachable = startState
+    ? (
+        await Promise.all(
+          startState.worktables.map(async (worktable) => ((await keyFor(worktable.handle).catch(() => null)) ? worktable : null))
+        )
+      ).filter((worktable): worktable is RouterWorktable => worktable !== null)
+    : []
+  const instructions = startInstructions(program, startState, reachable, cached?.instructions, stored)
 
   /** The program's name from initialize, or from a 2026-07-28 request's own envelope. */
   function noteClient(info: { name?: unknown; version?: unknown } | undefined): void {

@@ -98,8 +98,8 @@ async function carryOverEarlySetup(ownerKey: string): Promise<void> {
     })
 }
 
-/** The longest name Cloud gives a Worktable. */
-const CLOUD_NAME_MAX = 100
+/** The longest name a Worktable takes, as Settings allows. */
+const CLOUD_NAME_MAX = 200
 
 /**
  * Before its team begins, a hosted Worktable goes by the name Cloud gave it:

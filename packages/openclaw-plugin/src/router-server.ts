@@ -40,7 +40,7 @@ function errorText(text: string): ToolResult {
 export async function serveRouter(options: RouterServerOptions): Promise<void> {
   const { routes, output } = options
   const log = options.log ?? (() => undefined)
-  const { host, toolList, close } = createRouterHost(routes, options)
+  const { host, toolList, close, knownKind } = createRouterHost(routes, options)
   const router = createRouter(host)
   const inFlight = new Map<Id, AbortController>()
 
@@ -79,15 +79,17 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
     let text = instructions ?? ""
     if (routes.worktables.length > 1) {
       const directory = await host.directory(AbortSignal.timeout(START_BUDGET_MS)).catch(() => null)
+      // A Worktable not yet known to be personal goes by its handle, as a Team one does.
       text = routedInstructions(
         instructions,
-        directory?.worktables ??
-          routes.worktables.map((worktable) => ({
+        (directory?.worktables ?? routes.worktables.map((worktable) => ({ ...worktable, isDefault: worktable.handle === routes.default }))).map(
+          (worktable) => ({
             handle: worktable.handle,
             name: worktable.name,
-            kind: "team" as const,
-            isDefault: worktable.handle === routes.default,
-          }))
+            kind: knownKind(worktable.handle) === "personal" ? ("personal" as const) : ("team" as const),
+            isDefault: worktable.isDefault,
+          })
+        )
       )
     }
     return {

@@ -340,13 +340,14 @@ export async function cloudDirectory(
     throw new Error(typeof answer?.error === "string" ? answer.error : `Worktable Cloud answered ${response.status}.`)
   }
   const worktables = Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
-  if (at) keepCloudDirectory(program, at.origin, worktables)
+  // An answer for a sign-in that has since changed isn't kept.
+  if (at && stillSignedIn(program, at)) keepCloudDirectory(program, at, worktables)
   return worktables
 }
 
 interface CloudDirectoryCache {
   version: 1
-  programs: Partial<Record<RoutedProgram, { origin: string; worktables: CloudWorktable[] }>>
+  programs: Partial<Record<RoutedProgram, { origin: string; install: string; worktables: CloudWorktable[] }>>
 }
 
 function cloudDirectoryPath(): string {
@@ -363,13 +364,13 @@ function readCloudDirectories(): CloudDirectoryCache {
   return { version: 1, programs: {} }
 }
 
-function keepCloudDirectory(program: RoutedProgram, origin: string, worktables: CloudWorktable[]): void {
+function keepCloudDirectory(program: RoutedProgram, at: CloudSignInAt, worktables: CloudWorktable[]): void {
   const path = cloudDirectoryPath()
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     withFileLock(path, () => {
       const cache = readCloudDirectories()
-      cache.programs[program] = { origin, worktables }
+      cache.programs[program] = { origin: at.origin, install: at.install, worktables }
       const tmp = `${path}.tmp.${process.pid}`
       writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
       renameSync(tmp, path)
@@ -379,10 +380,10 @@ function keepCloudDirectory(program: RoutedProgram, origin: string, worktables: 
   }
 }
 
-/** What Cloud last listed for the program at `origin`, for naming its Worktables before Cloud answers. */
-export function keptCloudDirectory(program: RoutedProgram, origin: string): CloudWorktable[] {
+/** What Cloud last listed for this sign-in of the program, for naming its Worktables before Cloud answers. */
+export function keptCloudDirectory(program: RoutedProgram, at: CloudSignInAt): CloudWorktable[] {
   const kept = readCloudDirectories().programs[program]
-  return kept?.origin === origin && Array.isArray(kept.worktables) ? kept.worktables : []
+  return kept?.origin === at.origin && kept.install === at.install && Array.isArray(kept.worktables) ? kept.worktables : []
 }
 
 /** Which of the agent's Cloud Worktables has each old id, by handle; null when Cloud can't say. */

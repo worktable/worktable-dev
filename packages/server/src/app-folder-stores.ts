@@ -115,6 +115,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "router.json", label: "machine", filed: "single", why: "which Worktable each local agent reaches" },
   { name: "router-tools.json", label: "machine", filed: "single", why: "the tools the local router last saw" },
   { name: "router-spaces.json", label: "machine", filed: "single", why: "the Spaces the local router last saw in each Worktable" },
+  { name: "router-cloud.json", label: "machine", filed: "single", why: "the Worktables Worktable Cloud last listed for each signed-in program" },
   { name: "managed-service.json", label: "machine", filed: "single", why: "the background service this computer runs" },
   { name: "service-state.json", label: "machine", filed: "single", why: "that service's state" },
   { name: "service.pid", label: "machine", filed: "single", why: "that service's process" },

@@ -2899,6 +2899,88 @@ describe("thread service", () => {
     }
   })
 
+  it("doesn't hold a wait's cursor back for an item it can never take (preview)", async () => {
+    await pendingList()
+    // An older ask whose delivery failed still waits on Atlas, but no wait
+    // takes it again.
+    const failed = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Rotate the keys.",
+      idempotencyKey: "never-taken-failed",
+    })
+    const lost = (await claimNextThreadDelivery(atlas, 0))!
+    await failDelivery(atlas, {
+      messageId: lost.messageId,
+      leaseId: lost.leaseId,
+      retryable: false,
+      code: "AGENT_UNAVAILABLE",
+      message: "Atlas is unavailable.",
+    })
+    const asks = []
+    for (let n = 1; n <= PENDING_READ_LIMIT + 1; n += 1)
+      asks.push(
+        await postThreadMessage(finn, {
+          to: "Atlas",
+          body: `Check report ${n}.`,
+          idempotencyKey: `never-taken-${n}`,
+        })
+      )
+    const read = (since?: number) =>
+      readPending(atlas, {
+        mode: "notices",
+        ...(since !== undefined ? { since } : {}),
+        holdId: "never-taken-wait",
+        holdTurns: { threads: true, comments: true },
+      })
+    const first = await read()
+    expect(first.more).toBe(1)
+    const rest = await read(first.revision)
+    const shown = rest.items?.map((item) => item.messageId)
+    expect(shown).toContain(asks.at(-1)!.messageId)
+    expect(shown).not.toContain(failed.messageId)
+  })
+
+  it("keeps a wait's cursor below an item waiting out a retry delay (preview)", async () => {
+    await pendingList()
+    // An ask whose runtime asked to try again later: no wait takes it yet.
+    const delayed = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Renew the certificate.",
+      idempotencyKey: "retry-delay-ask",
+    })
+    const busy = (await claimNextThreadDelivery(atlas, 0))!
+    await failDelivery(atlas, {
+      messageId: busy.messageId,
+      leaseId: busy.leaseId,
+      retryable: true,
+      code: "AGENT_BUSY",
+      message: "Atlas is busy.",
+    })
+    for (let n = 1; n <= PENDING_READ_LIMIT; n += 1)
+      await postThreadMessage(finn, {
+        to: "Atlas",
+        body: `Check log ${n}.`,
+        idempotencyKey: `retry-delay-${n}`,
+      })
+    const read = (since?: number) =>
+      readPending(atlas, {
+        mode: "notices",
+        ...(since !== undefined ? { since } : {}),
+        holdId: "retry-delay-wait",
+        holdTurns: { threads: true, comments: true },
+      })
+    const first = await read()
+    expect(first.items?.map((item) => item.messageId)).not.toContain(delayed.messageId)
+    // Once its delay is over, reading on from that cursor offers it.
+    setSystemTime(new Date(Date.now() + 60 * 60_000))
+    try {
+      const rest = await read(first.revision)
+      expect(rest.items?.map((item) => item.messageId)).toContain(delayed.messageId)
+    } finally {
+      setSystemTime()
+    }
+  })
+
   it("lets go of a session's hold on an ask that is assigned again, so its old wait can't free a runtime's turn", async () => {
     const asked = await postThreadMessage(finn, {
       to: "Atlas",

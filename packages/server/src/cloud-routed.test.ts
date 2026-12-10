@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import { startWorktableProfileReporter, type WorktableProfile } from "./cloud-routed.ts"
+import { forgetProfileForTests, startWorktableProfileReporter, type WorktableProfile } from "./cloud-routed.ts"
 import { writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
@@ -47,6 +47,7 @@ beforeEach(async () => {
   setWorkspaceRootOverride(join(root, "workspace"))
   setAppDirOverride(join(root, "app"))
   ensureWorkspaceManifest()
+  forgetProfileForTests()
   await space("general", "General")
   Object.assign(process.env, ENV)
 })

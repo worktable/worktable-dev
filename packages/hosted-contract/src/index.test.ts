@@ -494,6 +494,17 @@ describe("linked request contract", () => {
     expect(
       LinkedHeartbeat.parse({ ...heartbeat, mark: { shape: "x" } }).mark
     ).toBeUndefined()
+    // A profile for Cloud's router; one it can't use is dropped the same way.
+    const profile = {
+      handle: "k7q2m9xd",
+      name: "Notes",
+      kind: "personal" as const,
+      version: "0.1.56",
+      spaces: [{ id: "general", name: "General" }],
+    }
+    expect(LinkedHeartbeat.parse({ ...heartbeat, profile }).profile).toEqual(profile)
+    for (const bad of [{ ...profile, handle: "K7Q2M9XD" }, { ...profile, kind: "shared" }, { ...profile, extra: 1 }])
+      expect(LinkedHeartbeat.parse({ ...heartbeat, profile: bad }).profile).toBeUndefined()
   })
 })
 

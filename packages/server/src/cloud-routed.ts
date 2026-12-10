@@ -18,6 +18,7 @@
 
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
+import type { WorktableProfileReport } from "@worktable/hosted-contract"
 import { cameThroughGateway, cloudRouted } from "./hosted.ts"
 import { getSpacesBaseDir } from "./store.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
@@ -26,14 +27,7 @@ import { currentWorktable } from "./worktable-handle.ts"
 export { cloudRouted }
 
 /** A Worktable's profile, as Cloud's router reads it. */
-export interface WorktableProfile {
-  handle: string
-  name: string
-  kind: "personal" | "team"
-  /** The release it runs, which says which tools it lists. */
-  version: string
-  spaces: Array<{ id: string; name: string }>
-}
+export type WorktableProfile = WorktableProfileReport
 
 /** More than any Worktable has; keeps the report small whatever is on disk. */
 const MAX_SPACES = 1000
@@ -71,16 +65,36 @@ async function spaceList(): Promise<WorktableProfile["spaces"]> {
   return spaces.sort((a, b) => a.id.localeCompare(b.id)).slice(0, MAX_SPACES)
 }
 
+/** The Spaces read for the last profile, until a Space changes. */
+let spacesRead: Promise<WorktableProfile["spaces"]> | null = null
+let watchingSpaces = false
+
 export async function worktableProfile(): Promise<WorktableProfile | null> {
   const worktable = currentWorktable()
   if (!worktable) return null
+  if (!watchingSpaces) {
+    watchingSpaces = true
+    onWorkspaceChange((event) => {
+      if (event.type === "space" || event.type === "workspaceReset") spacesRead = null
+    })
+  }
+  const read = (spacesRead ??= spaceList())
+  const spaces = await read.catch(() => {
+    if (spacesRead === read) spacesRead = null
+    return []
+  })
   return {
     handle: worktable.handle,
     name: worktable.name.slice(0, MAX_NAME),
     kind: worktable.team ? "team" : "personal",
-    version: process.env["WORKTABLE_VERSION"]?.trim() || "unknown",
-    spaces: await spaceList(),
+    version: (process.env["WORKTABLE_VERSION"]?.trim() || "unknown").slice(0, 64),
+    spaces,
   }
+}
+
+/** Forget the Spaces read so far, for a test that changes them without events. */
+export function forgetProfileForTests(): void {
+  spacesRead = null
 }
 
 /** Waits after a change so a burst of Space events sends one report. */

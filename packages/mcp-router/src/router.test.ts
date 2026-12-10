@@ -276,7 +276,8 @@ describe("a router across three Worktables", () => {
     expect(writes()).toEqual(["Ana's Worktable"])
     // What it says to give works, with or without a worktable argument.
     expect(data(await call("worktable_docs_write", { spaceId: `sales@${ACME}`, docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
-    acme.calls.pop()
+    // As the plain id it is there, which a released Worktable reads too.
+    expect(acme.calls.pop()!.args).toMatchObject({ spaceId: "sales" })
     // A read follows the same Space to Acme.
     expect(data(await call("worktable_docs_read", { spaceId: "sales", docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
     // Named on purpose, the write goes to Acme.

@@ -200,8 +200,8 @@ export function routeCall(
   const fanout = merge === "state" && spaces.length > 0 ? undefined : merge
   const to = (handle: string, unnamed = false): Route =>
     fanout
-      ? { kind: "fanout", handles: [handle], merge: fanout, args }
-      : { kind: "one", handle, args, ...(unnamed ? { unnamed: true as const } : {}) }
+      ? { kind: "fanout", handles: [handle], merge: fanout, args: ownSpaceIds(args, handle) }
+      : { kind: "one", handle, args: ownSpaceIds(args, handle), ...(unnamed ? { unnamed: true as const } : {}) }
   const error = (routerError: RouterError): Route => ({ kind: "error", error: routerError })
 
   // Steps 1 to 3: everything that names a Worktable outright must agree.
@@ -350,4 +350,33 @@ export function routeCall(
         : worktableUnreachable(pick)
     )
   return to(pick.handle, true)
+}
+
+/**
+ * The call's arguments as the Worktable at `handle` takes them: a Space it
+ * names as `space@handle` is its own plain Space id. Released Worktables
+ * don't read the handle form; the router has already chosen by it.
+ */
+export function ownSpaceIds(args: Record<string, unknown>, handle: string): Record<string, unknown> {
+  const own = (value: Record<string, unknown>) => {
+    let changed: Record<string, unknown> | null = null
+    for (const key of ["spaceId", "toSpaceId"]) {
+      const spaceId = value[key]
+      if (typeof spaceId !== "string") continue
+      const split = splitSpaceId(spaceId)
+      if (split.handle !== handle) continue
+      changed ??= { ...value }
+      changed[key] = split.spaceId
+    }
+    return changed ?? value
+  }
+  let result = own(args)
+  // Where a Space is named inside an argument: pending's scope and a thread's location.
+  for (const key of ["scope", "location"]) {
+    const nested = result[key]
+    if (!nested || typeof nested !== "object" || Array.isArray(nested)) continue
+    const owned = own(nested as Record<string, unknown>)
+    if (owned !== nested) result = { ...result, [key]: owned }
+  }
+  return result
 }

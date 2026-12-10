@@ -53,9 +53,9 @@ const rows: Row[] = [
   ["1 unknown", { name: "worktable_docs_read", arguments: { worktable: "Globex" } }, { code: "unknown_worktable" }],
   // 2. A Space written space@handle, at the top or inside location.
   ["2 spaceId", { name: "worktable_docs_read", arguments: { spaceId: `general@${NORTHWIND}`, docPath: "a" } },
-    { kind: "one", handle: NORTHWIND, args: { spaceId: `general@${NORTHWIND}`, docPath: "a" } }],
+    { kind: "one", handle: NORTHWIND, args: { spaceId: "general", docPath: "a" } }],
   ["2 location", { name: "worktable_threads_post", arguments: { location: { kind: "space", spaceId: `sales@${ACME}` }, body: "Hi" } },
-    { kind: "one", handle: ACME }],
+    { kind: "one", handle: ACME, args: { location: { kind: "space", spaceId: "sales" }, body: "Hi" } }],
   ["2 move's destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: `sales@${ACME}` } },
     { kind: "one", handle: ACME }],
   ["2 move between Worktables", { name: "worktable_files_update", arguments: { spaceId: `general@${ANA}`, path: "plan", toSpaceId: `sales@${ACME}` } },

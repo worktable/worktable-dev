@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.0.28
 
 - With agent previews on, a write that names a Space by its plain id, without a Worktable, always means the Default. If the Default doesn't have that Space, nothing is written and the agent is told which Worktable has it, so it names that one on purpose. While the Default can't be reached, such a write waits for it and never goes to another Worktable. To say where a Space is meanwhile, the router keeps each Worktable's last known Spaces in the plugin's state folder. Reads still follow a plain Space id to wherever it is.
+- With agent previews on, the agent's instructions name every Worktable it reaches and which one is its Default, instead of saying it is connected to the Default alone. A Team Worktable is named by its handle.
+- With agent previews on, the router's answers are easier for the agent to act on. When a write names a Space in another Worktable, the agent is told the Space as `sales@handle`, which it can send as it is. A change that got no answer in time is reported as possibly done, so the agent checks before trying again. A read of a Space made a moment ago in another Worktable finds it there. When no Worktable answers a search in time, the router waits for the first one that does. Each result names its Worktable in its data as well as its text.
 
 ## 0.0.27
 

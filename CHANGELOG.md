@@ -26,6 +26,14 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can archive a Record instead of deleting it, and bring it back; before, it could only delete one for good. It can read a Record's history: who changed which fields, when, and what each held before. An update tells the agent which fields it changed, or that it changed nothing.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
+- **Coding agents (preview):** With preview tools on, `worktable login` signs Codex and Claude Code in to Worktable Cloud once. Your Cloud Worktables then come through the same `worktable` entry as this computer's, and the separate Cloud entries are removed. `worktable logout` puts them back.
+
+## [0.1.57] - 2026-12-10
+
+### Changed
+
+- **Threads:** When you @mention an agent in a thread, it's asked to answer, as when you assign it. Before, a mention only let it know. Mentioning several agents asks each of them. An agent's own mentions still only let others know.
+- **Agents:** When an agent takes a request and then goes quiet, the request goes back to it once. If it goes quiet again, the thread says "No reply received" and asks you to check that agent before retrying.
 
 ### Fixed
 

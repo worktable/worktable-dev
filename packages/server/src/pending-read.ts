@@ -9,6 +9,7 @@
 import { resolveParticipant } from "./participant-store.ts"
 import {
   clearPendingReleased,
+  flushPendingMarks,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
@@ -24,19 +25,35 @@ import {
   releaseForWait,
   type TurnKinds,
 } from "./session-turns.ts"
-import { settleLapsedSessionTurns } from "./thread-delivery-store.ts"
+import {
+  retireSeenLines,
+  settleLapsedSessionTurns,
+} from "./thread-delivery-store.ts"
 import {
   noticesFor,
+  quietNotice,
   type NoticeTarget,
   type PendingNotice,
 } from "./pending-notices.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { wsManager } from "./ws.ts"
+import { threadLocationKey, type ThreadLocation } from "@worktable/types"
 
 /** At most this many items in one read. */
 export const PENDING_READ_LIMIT = 20
 
 export interface PendingReadInput {
+  /**
+   * A wait: agents' replies alone don't make it ready. They ask nothing and
+   * wake nobody, and come with whatever else wakes it (preview).
+   */
+  quietAlone?: boolean
+  /**
+   * Internal, for a wait: items an earlier quiet read of it left for what
+   * wakes it, read again even at or below `since`. A quiet read then says
+   * which items it left.
+   */
+  carried?: readonly string[]
   /** Only items in this Space, Doc or thread. */
   scope?: NoticeTarget
   /** Only items the list saw after this revision. */
@@ -75,6 +92,11 @@ export interface PendingReadResult {
   items?: PendingNotice[]
   more?: number
   holdId?: string
+}
+
+/** A quiet read also says which items it left for what wakes the wait. */
+export interface QuietPendingReadResult extends PendingReadResult {
+  quiet?: string[]
 }
 
 type Reader = Pick<TokenIdentity, "agent" | "principal" | "scopes"> &
@@ -126,7 +148,7 @@ export function noteCheckIn(participantId: string): void {
 export async function readPending(
   reader: Reader,
   input: PendingReadInput = {}
-): Promise<PendingReadResult> {
+): Promise<QuietPendingReadResult> {
   const { participant } = await resolveParticipant(reader)
   // A turn a session held that ran out is handed back (or marked) first, so
   // this read offers it as it now stands.
@@ -139,7 +161,8 @@ export async function readPending(
   const undelivered = input.undelivered === true || unknownSince
   const skipOtherHolds = Boolean(input.holdId)
   const candidates = (await pendingFor(participant.id)).filter((entry) => {
-    if (entry.revision <= since) return false
+    if (entry.revision <= since && !input.carried?.includes(entry.itemId))
+      return false
     if (undelivered) {
       const marks = pendingMarks(entry.itemId)
       if (marks?.deliveredAt && !(input.includeReleased && marks.releasedAt)) {
@@ -171,6 +194,23 @@ export async function readPending(
   if (input.signal?.aborted) {
     return { revision, count: 0, items: [] }
   }
+  // Nothing it can take wakes it: agents' replies are left, not shown, and
+  // the cursor stays below them and anything else left to take later, so
+  // they come with what wakes the wait next, as anything a read leaves does.
+  const notReady = (left: readonly PendingNotice[]): QuietPendingReadResult => {
+    noteCheckIn(participant.id)
+    const oldest = Math.min(...left.map((notice) => notice.revision))
+    const result: QuietPendingReadResult = {
+      revision: left.length ? Math.min(revision, oldest - 1) : revision,
+      count: 0,
+      items: [],
+    }
+    // A wait that carries what it was left asks which items those are.
+    if (input.carried)
+      result.quiet = left.filter(quietNotice).map((notice) => notice.itemId)
+    return result
+  }
+  if (input.quietAlone && notices.every(quietNotice)) return notReady(notices)
   // Oldest first, so passing the returned revision as since reads the rest.
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
   let items: PendingNotice[]
@@ -180,19 +220,46 @@ export async function readPending(
   let later = new Set<string>()
   if (skipOtherHolds && input.holdId) {
     const byId = new Map(entries.map((entry) => [entry.itemId, entry]))
-    const claimed = await holdForWait(
-      participant.id,
-      ordered.flatMap((item) => byId.get(item.itemId) ?? []),
-      {
-        holdId: input.holdId,
-        limit: PENDING_READ_LIMIT,
-        ...(input.holdTurns ? { turns: input.holdTurns } : {}),
-        ...(input.holdDurationMs !== undefined
-          ? { durationMs: input.holdDurationMs }
-          : {}),
-        ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
-      }
+    const hold = (some: readonly PendingNotice[], limit: number) =>
+      holdForWait(
+        participant.id,
+        some.flatMap((item) => byId.get(item.itemId) ?? []),
+        {
+          holdId: input.holdId!,
+          limit,
+          ...(input.holdTurns ? { turns: input.holdTurns } : {}),
+          ...(input.holdDurationMs !== undefined
+            ? { durationMs: input.holdDurationMs }
+            : {}),
+          ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
+        }
+      )
+    // A wait is ready only on something it can take that isn't an agent's
+    // reply, such as a request not marked failed: those replies are held
+    // only once it is, and come with it.
+    const quiet = input.quietAlone ? ordered.filter(quietNotice) : []
+    const claimed = await hold(
+      input.quietAlone ? ordered.filter((item) => !quietNotice(item)) : ordered,
+      PENDING_READ_LIMIT
     )
+    if (quiet.length && !input.signal?.aborted) {
+      if (claimed.revisions.size === 0) {
+        const laterIds = new Set(claimed.later)
+        return notReady([
+          ...quiet,
+          ...ordered.filter((item) => laterIds.has(item.itemId)),
+        ])
+      }
+      const alongside = await hold(
+        quiet,
+        Math.max(0, PENDING_READ_LIMIT - claimed.revisions.size)
+      )
+      for (const [itemId, at] of alongside.revisions)
+        claimed.revisions.set(itemId, at)
+      claimed.newlyHeld.push(...alongside.newlyHeld)
+      claimed.later.push(...alongside.later)
+      claimed.remaining += alongside.remaining
+    }
     if (input.signal?.aborted) {
       await releaseForWait(participant.id, claimed.newlyHeld, input.holdId)
       return { revision, count: 0, items: [] }
@@ -263,8 +330,17 @@ export async function markOpened(
   try {
     const { participant } = await resolveParticipant(reader)
     const mine = await pendingFor(participant.id)
-    // A reply only asked to be seen: reading it ends it. A request waits on.
-    if (shownMessages) settlePendingReplies(repliesOpened(mine, opened))
+    // A reply only asked to be seen: reading it ends it, and no turn brings
+    // it again. A request waits on.
+    if (shownMessages) {
+      const settled = settlePendingReplies(repliesOpened(mine, opened))
+      if (settled.length) {
+        // The mark is what a claim checks, so it is saved before the copies
+        // go, and a restart between them can't bring a read reply back.
+        await flushPendingMarks().catch(() => undefined)
+        await retireLinesOf(participant.id, settled)
+      }
+    }
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {
@@ -283,6 +359,33 @@ export async function markOpened(
   } catch {
     // Marks are telemetry for people; the read itself already succeeded.
   }
+}
+
+/**
+ * Thread lines an agent has seen, by reading them or writing after them:
+ * their copies no turn has taken yet are let go.
+ */
+export async function retireLinesOf(
+  participantId: string,
+  entries: readonly PendingEntry[]
+): Promise<void> {
+  const byThread = new Map<
+    string,
+    { location: ThreadLocation; threadId: string; messageIds: string[] }
+  >()
+  for (const { source } of entries) {
+    if (source.kind !== "threadReply" && source.kind !== "threadRoom") continue
+    const key = `${threadLocationKey(source.location)}\0${source.threadId}`
+    const group = byThread.get(key) ?? {
+      location: source.location,
+      threadId: source.threadId,
+      messageIds: [],
+    }
+    group.messageIds.push(source.messageId)
+    byThread.set(key, group)
+  }
+  for (const group of byThread.values())
+    await retireSeenLines({ participantId, ...group })
 }
 
 /** The replies among these items that an opened comment or page shows. */

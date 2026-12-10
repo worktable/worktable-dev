@@ -32,6 +32,14 @@ export interface NoticeTarget {
   threadId?: string
 }
 
+/** An agent's reply: it asks nothing, and wakes nobody on its own. */
+export function quietNotice(notice: Pick<PendingNotice, "kind" | "from">): boolean {
+  return (
+    (notice.kind === "threadReply" || notice.kind === "commentReply") &&
+    notice.from.kind === "agent"
+  )
+}
+
 /** One item waiting on an agent, as tools return it. */
 export interface PendingNotice {
   itemId: string

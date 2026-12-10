@@ -150,11 +150,13 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // Nobody is told of their own message.
     expect(await replies(finn)).toEqual([])
 
-    // A reaction acknowledges it: the reply waits no more, and nothing new
-    // reaches Finn.
+    // A reaction clears nothing and wakes nobody: the reply still waits for
+    // Atlas, and nothing reaches Finn. Reading it ends it.
     await reactToMessage(atlas, { ...where, threadId: asked.threadId, messageId: answer.messageId, emoji: "👍" })
-    expect(await replies(atlas)).toEqual([])
+    expect(await replies(atlas)).toEqual([["threadReply", "Checked: it shows $49."]])
     expect(await replies(finn)).toEqual([])
+    await markOpened(atlas, { kind: "thread", threadId: asked.threadId, messageIds: [answer.messageId] })
+    expect(await replies(atlas)).toEqual([])
   })
 
   it("answers the newest message from someone else, and ends when its author writes again or reads it", async () => {
@@ -260,7 +262,7 @@ describe("a reply tells whoever wrote the message it answers", () => {
     expect(await rooms(atlas)).toBe(before)
   })
 
-  it("tells a comment's author of a reply, until they react, reply or read it", async () => {
+  it("tells a comment's author of a reply, until they reply or read it, whatever they react", async () => {
     const created = await call("POST", "/annotations", {
       target: { type: "block", docPath: "plan", blockId: "price" },
       category: "comment",
@@ -273,14 +275,14 @@ describe("a reply tells whoever wrote the message it answers", () => {
     const replyId = lowered.annotation.thread[0]!.id
     expect(await replies(ownerIdentity())).toEqual([["commentReply", "Lowered to $39."]])
 
-    // The person reacts: seen. A further reply from Finn tells them again
-    // until they read it, and the next until they reply.
+    // The person reacts: that clears nothing. Replies wait until they read
+    // them, and the next until they reply.
     caller = ownerIdentity()
     await call("POST", `/annotations/${id}/reactions`, { emoji: "👍", messageId: replyId })
-    expect(await replies(ownerIdentity())).toEqual([])
+    expect(await replies(ownerIdentity())).toHaveLength(1)
     caller = finn
     await call("POST", `/annotations/${id}/replies`, { body: "And the FAQ." })
-    expect(await replies(ownerIdentity())).toHaveLength(1)
+    expect(await replies(ownerIdentity())).toHaveLength(2)
     await markOpened(ownerIdentity(), { kind: "comment", annotationId: id })
     expect(await replies(ownerIdentity())).toEqual([])
     await call("POST", `/annotations/${id}/replies`, { body: "Done now." })

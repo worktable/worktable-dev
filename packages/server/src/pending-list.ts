@@ -555,9 +555,8 @@ function commentReplyItems(
     const answers = reply.answers
     if (!answers || !reply.createdAt) return []
     const to = answers.to.id
-    // Writing on the comment after it, or reacting to it, answers it.
+    // Writing on the comment after it answers it; a reaction clears nothing.
     if (thread.slice(index + 1).some((later) => later.by === to)) return []
-    if (reply.reactions?.some((reaction) => reaction.by === to)) return []
     return [
       {
         itemId: `rpl:${annotation.id}:${reply.id}:${to}`,
@@ -1089,6 +1088,29 @@ export async function pendingFor(participantId: string): Promise<PendingEntry[]>
     .map((itemId) => current.entries.get(itemId)!)
     .filter((entry) => entry && stillWaiting(entry, nowMs))
     .sort((a, b) => b.revision - a.revision)
+}
+
+/**
+ * Which of these lines in a thread, replies or messages to the room, their
+ * recipient has seen: read or let go. The marks last while the thread still
+ * shows the line as open, which ends once the recipient writes after it.
+ */
+export async function settledLines(
+  threadId: string,
+  identityIds: readonly string[],
+  messageIds: readonly string[]
+): Promise<Set<string>> {
+  await settled()
+  const marks = state!.marks.settled ?? {}
+  return new Set(
+    messageIds.filter((messageId) =>
+      identityIds.some(
+        (identityId) =>
+          marks[`rpl:${threadId}:${messageId}:${identityId}`] !== undefined ||
+          marks[`room:${threadId}:${messageId}:${identityId}`] !== undefined
+      )
+    )
+  )
 }
 
 /** Open items a participant asked of others, newest first. */

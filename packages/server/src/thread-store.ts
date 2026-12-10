@@ -452,6 +452,25 @@ function idempotencyMatchKey(authorMemberId: string, key: string): string {
 }
 
 /**
+ * The identity a message is a reply to, so it is told of it: the author of
+ * the message it answers. A message that asks someone else is for them, not
+ * a reply, unless it names the answered message.
+ */
+export function repliedIdentity(
+  thread: Thread,
+  message: Thread["messages"][number],
+  mentions?: ReturnType<typeof mentionAsksByMessage>
+): string | undefined {
+  const answers = message.answers
+  if (!answers) return undefined
+  if (message.inReplyTo === answers.messageId) return answers.identityId
+  const asksOthers = messageAsks(thread, message, mentions).some(
+    (ask) => ask.identityId !== answers.identityId
+  )
+  return asksOthers ? undefined : answers.identityId
+}
+
+/**
  * The agents a person's message to the room is for, each as its default
  * active identity: every agent member but the author.
  */
@@ -520,23 +539,22 @@ function digestThread(thread: Thread): ThreadDigest {
       })
     }
   }
-  // A reply stops telling its author once they write in the thread after
-  // it or react to it.
+  // A reply stops telling its author once they write in the thread after it
+  // or read it (the pending list's read marks).
   const replies: ThreadReplyDigest[] = []
   const lastWrote = new Map<string, number>()
   thread.messages.forEach((message, index) =>
     lastWrote.set(message.authorMemberId, index)
   )
   thread.messages.forEach((message, index) => {
-    const answers = message.answers
-    if (!answers) return
+    const repliedTo = repliedIdentity(thread, message, mentions)
+    if (!repliedTo) return
     const identity = thread.identities.find(
-      (candidate) => candidate.id === answers.identityId
+      (candidate) => candidate.id === repliedTo
     )
     if (!identity) return
+    // Writing after it ends it; a reaction clears nothing.
     if ((lastWrote.get(identity.memberId) ?? -1) > index) return
-    if (message.reactions?.some((reaction) => reaction.by === identity.memberId))
-      return
     replies.push({ message, memberId: identity.memberId, identityId: identity.id })
   })
   // A person's message to a room of three or more that asks nobody is for

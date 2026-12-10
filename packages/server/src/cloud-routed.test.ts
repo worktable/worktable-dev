@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import { forgetProfileForTests, startWorktableProfileReporter, type WorktableProfile } from "./cloud-routed.ts"
+import {
+  forgetProfileForTests,
+  profileWithin,
+  startWorktableProfileReporter,
+  type WorktableProfile,
+} from "./cloud-routed.ts"
 import { writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
@@ -114,4 +119,20 @@ test("reports nothing without routing or a place to report to", async () => {
     await stop()
   }
   expect(reports.posted).toEqual([])
+})
+
+test("a profile for a heartbeat leaves out Spaces past its size", () => {
+  const profile: WorktableProfile = {
+    handle: "k7q2m9xd",
+    name: "Notes",
+    kind: "personal",
+    version: "0.1.99",
+    spaces: Array.from({ length: 400 }, (_, index) => ({ id: `space-${index}`, name: "x".repeat(150) })),
+  }
+  const within = profileWithin(profile, 32 * 1024)
+  expect(new TextEncoder().encode(JSON.stringify(within)).length).toBeLessThanOrEqual(32 * 1024)
+  expect(within.spaces.length).toBeGreaterThan(100)
+  expect(within.spaces).toEqual(profile.spaces.slice(0, within.spaces.length))
+  const small = { ...profile, spaces: profile.spaces.slice(0, 3) }
+  expect(profileWithin(small, 32 * 1024)).toBe(small)
 })

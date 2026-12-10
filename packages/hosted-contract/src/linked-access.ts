@@ -193,6 +193,9 @@ export const WorktableProfileReport = z
   .strict()
 export type WorktableProfileReport = z.infer<typeof WorktableProfileReport>
 
+/** The most a heartbeat's profile may take; a device leaves out Spaces past it. */
+export const LINKED_PROFILE_MAX_BYTES = 32 * 1024
+
 export const LinkedHeartbeat = z
   .object({
     workspaceEpoch: z.string().min(1).max(256),

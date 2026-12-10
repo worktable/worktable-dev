@@ -92,6 +92,15 @@ export async function worktableProfile(): Promise<WorktableProfile | null> {
   }
 }
 
+/** The profile with Spaces left out from the end until it fits `maxBytes`. */
+export function profileWithin(profile: WorktableProfile, maxBytes: number): WorktableProfile {
+  const encoder = new TextEncoder()
+  let spaces = profile.spaces
+  while (spaces.length > 0 && encoder.encode(JSON.stringify({ ...profile, spaces })).length > maxBytes)
+    spaces = spaces.slice(0, Math.floor(spaces.length * 0.9))
+  return spaces === profile.spaces ? profile : { ...profile, spaces }
+}
+
 /** Forget the Spaces read so far, for a test that changes them without events. */
 export function forgetProfileForTests(): void {
   spacesRead = null

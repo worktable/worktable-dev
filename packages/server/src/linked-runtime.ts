@@ -4,7 +4,7 @@ import {
   cloudLinkRequest,
   linkedCloudOrigin,
 } from "./cloud-account.ts"
-import { worktableProfile } from "./cloud-routed.ts"
+import { profileWithin, worktableProfile } from "./cloud-routed.ts"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -17,6 +17,7 @@ import {
   LINKED_WORKTABLE_ID,
   linkedWorktableIdFor,
   LinkedHostReply,
+  LINKED_PROFILE_MAX_BYTES,
   GROK_LINKED_EMAIL_WAKE_PATH,
   AppChoices,
   type AppFamily,
@@ -713,7 +714,8 @@ function launch(): void {
                     ...(await listedWorkspaceMark(root, manifest)),
                   }
                 : undefined
-            const profile = cloudTakesProfiles && Date.now() >= profileRetryAt ? await worktableProfile() : null
+            const read = cloudTakesProfiles && Date.now() >= profileRetryAt ? await worktableProfile() : null
+            const profile = read ? profileWithin(read, LINKED_PROFILE_MAX_BYTES) : null
             const profileKey = profile ? JSON.stringify(profile) : null
             const sendProfile = profile && profileKey !== savedProfile ? profile : undefined
             const response = await fetch(

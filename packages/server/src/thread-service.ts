@@ -654,22 +654,29 @@ export async function postThreadMessageWithStored(
             ),
             actor.id
           ))
-    // A retry keeps what its saved reply was: an answer to the turn's message,
-    // its assignment or a mention, only if it was recorded as one, whatever
-    // was assigned since.
+    // A turn's message, or a person's message to the room, may be answered
+    // with responseTo though it asked this identity nothing: that is a plain
+    // reply to it, which answers no ask and closes nothing. A retry keeps
+    // what its saved reply was: an answer to the message, its assignment or
+    // a mention, only if it was recorded as one, whatever was assigned since.
+    const plainReplyTarget =
+      turnMessage ??
+      (responseTo && threadRoomMessages(existing).includes(responseTo)
+        ? responseTo
+        : undefined)
     if (
-      turnMessage &&
+      plainReplyTarget &&
       !(saved
         ? existing.messages.some(
             (message) =>
-              message.id === turnMessage &&
+              message.id === plainReplyTarget &&
               messageAsks(existing, message).some(
                 (ask) => ask.respondedBy === saved.id
               )
           )
-        : asksIdentity(existing, turnMessage, replyingAs))
+        : asksIdentity(existing, plainReplyTarget, replyingAs))
     ) {
-      input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
+      input = { ...input, inReplyTo: input.inReplyTo ?? plainReplyTarget }
       responseTo = undefined
     }
     const replay = findThreadAppendRetry(existing, {

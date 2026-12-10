@@ -891,8 +891,11 @@ describe("thread MCP operations", () => {
       expect(turn.turn).toMatchObject({ asks: [], messages: [{ id: room.messageId }] })
       expect(await roomItems()).toHaveLength(1)
 
-      // Finn answers first, and its item ends.
-      await call(finnClient, "worktable_threads_write", { action: "post", ...where, body: "Cedar.", idempotencyKey: "room-cedar" })
+      // Finn answers first, with responseTo as worktable_pending says: a plain
+      // reply to the room's message, which asks Finn nothing. Its item ends.
+      await call(finnClient, "worktable_threads_write", {
+        action: "post", ...where, body: "Cedar.", idempotencyKey: "room-cedar", responseTo: room.messageId,
+      })
       expect(await roomItems()).toEqual([])
 
       // Atlas answers from what its turn showed it: nothing is saved, and

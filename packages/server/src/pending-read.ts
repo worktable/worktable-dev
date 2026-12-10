@@ -223,8 +223,14 @@ export async function readPending(
   clearPendingReleased(itemIds)
   noteCheckIn(participant.id)
   const lastRevision = items.at(-1)!.revision
+  // With items left for the next read, the cursor stays below the oldest of
+  // them, even if an item returned here got a newer revision while it was
+  // read: reading on from it never skips one this read didn't show.
+  const left = more > 0 ? ordered[ordered.length - more] : undefined
   return {
-    revision: more > 0 ? lastRevision : Math.max(revision, lastRevision),
+    revision: left
+      ? Math.min(lastRevision, left.revision - 1)
+      : Math.max(revision, lastRevision),
     count: items.length + more,
     items,
     ...(more > 0 ? { more } : {}),

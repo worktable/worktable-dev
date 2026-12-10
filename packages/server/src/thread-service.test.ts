@@ -31,7 +31,8 @@ import {
   writeSpace,
 } from "./store.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor, pendingIfReady, pendingList, pendingRevision } from "./pending-list.ts"
+import { pendingFor, pendingIfReady, pendingList, pendingRevision, releasePendingItems } from "./pending-list.ts"
+import { PENDING_READ_LIMIT, readPending } from "./pending-read.ts"
 import { waitForPending } from "./pending-wait.ts"
 import * as agentOwner from "./agent-owner.ts"
 import * as deliveryStore from "./thread-delivery-store.ts"
@@ -2844,6 +2845,50 @@ describe("thread service", () => {
     const asked = (await claimNextDelivery(atlas, 0, undefined, turns))!
     expect(asked).toMatchObject({ messageId: line.messageId, attempt: 1, turn: { asks: [line.messageId] } })
     expect(asked).not.toHaveProperty("interrupted")
+  })
+
+  it("never moves a wait's cursor past an item it left for the next read (preview)", async () => {
+    await pendingList()
+    const asks = []
+    for (let n = 1; n <= PENDING_READ_LIMIT + 1; n += 1)
+      asks.push(
+        await postThreadMessage(finn, {
+          to: "Atlas",
+          body: `Check page ${n}.`,
+          idempotencyKey: `cursor-ask-${n}`,
+        })
+      )
+    const identityId = defaultConversationIdentityId(
+      (await resolveParticipant(atlas)).participant.id
+    )
+    // While the wait takes its turns, the oldest item is offered again
+    // elsewhere, as when a turn on it ends: its revision is now the newest.
+    const oldest = `thr:${asks[0]!.threadId}:${asks[0]!.messageId}:${identityId}`
+    const taking = spyOn(deliveryStore, "takeSessionTurns").mockImplementationOnce(
+      async (...args) => {
+        taking.mockRestore()
+        releasePendingItems([oldest])
+        return deliveryStore.takeSessionTurns(...args)
+      }
+    )
+    const read = (since?: number) =>
+      readPending(atlas, {
+        mode: "notices",
+        ...(since !== undefined ? { since } : {}),
+        holdId: "cursor-wait",
+        holdTurns: { threads: true, comments: true },
+      })
+    try {
+      const first = await read()
+      expect(first.more).toBe(1)
+      // Reading on from the cursor it gave still reaches the item it left.
+      const rest = await read(first.revision)
+      expect(rest.items?.map((item) => item.messageId)).toContain(
+        asks.at(-1)!.messageId
+      )
+    } finally {
+      taking.mockRestore()
+    }
   })
 
   it("lets go of a session's hold on an ask that is assigned again, so its old wait can't free a runtime's turn", async () => {

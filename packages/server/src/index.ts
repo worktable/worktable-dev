@@ -1299,11 +1299,6 @@ export function startServer(
   recoverTeamInitialization();
   finalizePendingTeamSpacePolicyReset();
   finalizeRestoredSharingPolicy();
-  try {
-    adoptInitialName();
-  } catch (error) {
-    console.error("[server] Couldn't take the Worktable's name from Cloud:", (error as Error).message);
-  }
   const bindIsLoopback =
     hostname === undefined || isLoopbackBindHost(hostname);
   const exposedBind = authRequired() || !bindIsLoopback;
@@ -2394,6 +2389,14 @@ export function startServer(
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
   // Cloud's router learns this Worktable's handle and Spaces from it.
+  // After replacement recovery, so it never creates a workspace recovery would restore.
+  if (!workspaceRejected) {
+    try {
+      adoptInitialName();
+    } catch (error) {
+      console.error("[server] Couldn't take the Worktable's name from Cloud:", (error as Error).message);
+    }
+  }
   const stopProfileReporter = workspaceRejected ? () => Promise.resolve() : startWorktableProfileReporter();
   // What this Worktable takes on disk: counted in the background shortly
   // after start, then kept current from notes and a slow recount. Settings

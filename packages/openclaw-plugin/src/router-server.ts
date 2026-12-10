@@ -36,6 +36,16 @@ function errorText(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] }
 }
 
+/** What `work` gives, unless `signal` gives up on it first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    signal.addEventListener("abort", stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+  })
+}
+
 /** Serves until the input ends. */
 export async function serveRouter(options: RouterServerOptions): Promise<void> {
   const { routes, output } = options
@@ -70,15 +80,17 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
   async function initialize(params: Record<string, unknown> | undefined) {
     const asked = typeof params?.protocolVersion === "string" ? params.protocolVersion : undefined
     let instructions: string | undefined
+    // One budget for everything start-up waits on.
+    const deadline = AbortSignal.timeout(START_BUDGET_MS)
     try {
-      instructions = (await tools(AbortSignal.timeout(START_BUDGET_MS))).instructions
+      instructions = (await tools(deadline)).instructions
     } catch (error) {
       log(`Starting without the Default's instructions: ${error instanceof Error ? error.message : String(error)}`)
     }
     // Every Worktable it reaches and its Default, where the Default named itself alone.
     let text = instructions ?? ""
     if (routes.worktables.length > 1) {
-      const directory = await host.directory(AbortSignal.timeout(START_BUDGET_MS)).catch(() => null)
+      const directory = await untilAborted(host.directory(deadline), deadline).catch(() => null)
       // A Worktable not yet known to be personal goes by its handle, as a Team one does.
       text = routedInstructions(
         instructions,

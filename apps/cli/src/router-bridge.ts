@@ -105,14 +105,19 @@ function startInstructions(
   profiles: Map<string, Profile>
 ): string {
   const install = state?.cloud?.installs[program]
+  const signedIn = Boolean(state?.cloud && install)
   const cloud = state?.cloud && install ? keptCloudDirectory(program, { origin: state.cloud.origin, install }) : []
-  const cloudDefault = cloud.find((worktable) => worktable.isDefault)?.handle
+  // As the bridge chooses at run time: Cloud's Default among its own
+  // Worktables, else this computer's. Signed in, but with nothing from Cloud
+  // yet, the Default is Cloud's to say, so none is named.
+  const cloudDefault = cloud.find((worktable) => worktable.isDefault && !reachable.some((own) => own.handle === worktable.handle))?.handle
+  const localDefault = !signedIn || cloud.length > 0 ? state?.default : undefined
   const local = reachable.map((worktable) => ({
     handle: worktable.handle,
     name: worktable.name,
     // Unread yet: this computer's is the person's own; another is named only once known.
     kind: profiles.get(worktable.handle)?.kind ?? (worktable.kind === "this-computer" ? ("personal" as const) : ("team" as const)),
-    isDefault: !cloudDefault && worktable.handle === state?.default,
+    isDefault: !cloudDefault && worktable.handle === localDefault,
   }))
   const listed = [...local, ...cloud.filter((worktable) => !local.some((own) => own.handle === worktable.handle))]
   if (listed.length < 2 && !state?.cloud) return base ?? ""

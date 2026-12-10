@@ -88,6 +88,7 @@ import {
   appendThreadMessage,
   assignThreadMessage,
   roomReadersWaiting,
+  repliedIdentity,
   withdrawThreadRequests,
   createThread,
   reactToThreadMessage,
@@ -1055,7 +1056,7 @@ export async function postThreadMessageWithStored(
   // a line of its next turn there (preview). A person's reply starts that
   // turn; an agent's only rides in one, so agents answering each other stop.
   // A replay notes it again only for an agent that hasn't written since.
-  const repliedTo = result.message.answers?.identityId
+  const repliedTo = repliedIdentity(result.thread, result.message)
   if (repliedTo && configuredMcpSurface() === "preview") {
     const identity = result.thread.identities.find(
       (candidate) => candidate.id === repliedTo

@@ -2997,7 +2997,21 @@ describe("thread service", () => {
         idempotencyKey: "replies-report",
         expectsReply: false,
       })
-      // Finn's reply to it asks nothing and starts no turn.
+      // The owner's ask of Finn, naming no message, is for Finn: no reply to Atlas.
+      await pendingList()
+      const askFinn = await postThreadMessage(owner, {
+        ...where,
+        to: "Finn",
+        body: "Finn, what is the pilot date?",
+        idempotencyKey: "replies-ask-finn",
+      })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      expect(
+        (await pendingFor((await resolveParticipant(atlas)).participant.id)).some(
+          (entry) => entry.source.kind === "threadReply" && entry.source.messageId === askFinn.messageId
+        )
+      ).toBe(false)
+      // Finn's reply to the report asks nothing and starts no turn.
       await postThreadMessage(finn, {
         ...where,
         body: "Nice.",

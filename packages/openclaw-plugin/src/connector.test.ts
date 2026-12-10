@@ -869,6 +869,55 @@ describe("OpenClaw Worktable connector", () => {
     expect(await outbox.pendingTurn("thread:connected-agents/thr_slow")).toBeUndefined()
   })
 
+  it("runs a turn again rather than post an answer kept for a message that left it, and runs nothing without its recovery record", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const outbox = createMemoryReplyOutbox()
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: outbox,
+      accountId: "default",
+    })
+    // Kept for ask A before the lease was lost; the turn comes back led by B.
+    const returned = delivery("msg_b", "thr_ab", "And the press page.")
+    returned.turn = { id: "trn_ab", messages: [returned.message], asks: ["msg_b"], connectedBy: { ptc_finn: OWNER } }
+    await outbox.put("space:connected-agents/thr_ab/trn_ab", {
+      location: { kind: "space", spaceId: "connected-agents" },
+      spaceId: "connected-agents",
+      threadId: "thr_ab",
+      inReplyTo: "msg_a",
+      responseTo: "msg_a",
+      authorIdentityId: "idt_atlasdefault",
+      body: "Answer to A.",
+      idempotencyKey: "openclaw:trn_ab:idt_atlasdefault:reply",
+    })
+    client.deliveries.push(returned)
+    expect(await connector.processOne()).toBe(true)
+    expect(client.replies.map((reply) => [reply.responseTo, reply.body])).toEqual([["msg_b", "Reply 1 in thr_ab"]])
+
+    // The recovery record can't be written: the delivery fails, to be tried
+    // again, before the agent runs.
+    const failing = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: {
+        ...createMemoryReplyOutbox(),
+        beginTurn: () =>
+          Promise.reject(Object.assign(new Error("No space left"), { code: "DURABLE_REPLY_OUTBOX_UNAVAILABLE" })),
+      },
+      accountId: "default",
+    })
+    client.deliveries.push(delivery("msg_c", "thr_c"))
+    expect(await failing.processOne()).toBe(true)
+    expect(dispatcher.calls).toHaveLength(1)
+    expect(client.failed).toEqual([expect.objectContaining({ messageId: "msg_c", retryable: true })])
+  })
+
   it("preserves a migrated V1 Space conversation key", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()

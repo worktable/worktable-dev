@@ -209,6 +209,11 @@ class Connector:
                     # resumes after the restart.
                     return
                 reply = self._store.retained(event)
+                if reply is not None and not deliveries.answers_in_turn(claimed, reply):
+                    # Kept for a message that has left the turn since: it
+                    # answers nothing here, so the turn runs again.
+                    self._store.discard_retained(event)
+                    reply = None
                 if reply is None:
                     # The turn may have waited behind another in its thread.
                     # The rule it meets is the one saved now.
@@ -297,18 +302,15 @@ class Connector:
         # one that recovers it, not Hermes.
         attempt = self._store.begin(conversation, event, shape)
         try:
-            body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
+            body = await self._run(claimed, replace(turn, attempt=attempt))
         except TurnError as error:
-            # Finished with nothing to say, where nothing asked it to.
-            if error.code in ("NO_REPLY", "EMPTY_REPLY") and deliveries.quiet_allowed(claimed):
-                raise _Quiet() from None
             if error.code != "HERMES_PAUSED":
                 raise
             # Hermes paused the chat for a turn lost in a restart, which
             # Worktable has handed back here. Drop the lost one and run it.
             await self._discard(turn)
             attempt = self._store.begin(conversation, event, shape)
-            body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
+            body = await self._run(claimed, replace(turn, attempt=attempt))
         if deliveries.says_nothing(body):
             if deliveries.quiet_allowed(claimed):
                 raise _Quiet()
@@ -351,6 +353,16 @@ class Connector:
             f"hermes:{shape['messageId']}:{shape['identityId']}:reply",
             topic,
         )
+
+    async def _run(self, claimed: dict, turn: Turn) -> str:
+        """Run a turn in Hermes. Finishing with nothing to say ends one that
+        asks nothing quietly; on one that asks, it is a final empty reply."""
+        try:
+            return await self._dispatcher.dispatch(turn)
+        except TurnError as error:
+            if error.code in ("NO_REPLY", "EMPTY_REPLY") and deliveries.quiet_allowed(claimed):
+                raise _Quiet() from None
+            raise
 
     async def _discard(self, turn: Turn) -> None:
         """Lift Hermes' pause on a chat whose lost turn Worktable handed back."""

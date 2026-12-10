@@ -1041,6 +1041,20 @@ export class WorktableConnector {
       let quiet = false
       await this.#withThreadTurn(conversationId, turnAbort.signal, async () => {
         let retained = await this.#replyOutbox.get(eventId)
+        // Kept for a message that has left the turn since, say once it
+        // stopped asking: it answers nothing here, so the turn runs again.
+        if (
+          retained &&
+          delivery.kind !== "comments" &&
+          delivery.turn &&
+          !delivery.turn.messages.some(
+            (message) =>
+              message.id === (retained!.responseTo ?? retained!.inReplyTo)
+          )
+        ) {
+          await this.#replyOutbox.delete(eventId)
+          retained = undefined
+        }
         if (retained) retained = turn.upgrade(retained)
         if (!retained) {
           // The turn may have waited behind another in its thread. The rule
@@ -1067,13 +1081,13 @@ export class WorktableConnector {
           // Should OpenClaw finish this turn on its own after a restart, its
           // answer is kept for the turn rather than posted on its own.
           turnsInProcess.set(eventId, "running")
-          await this.#replyOutbox
-            .beginTurn(turn.threadTarget, {
-              eventId,
-              reply: turn.retain(""),
-              ...(turn.nameThread ? { nameThread: true } : {}),
-            })
-            .catch(() => undefined)
+          // Without this record the agent doesn't run: an answer finished
+          // after a restart would have nowhere to go but straight out.
+          await this.#replyOutbox.beginTurn(turn.threadTarget, {
+            eventId,
+            reply: turn.retain(""),
+            ...(turn.nameThread ? { nameThread: true } : {}),
+          })
           const dispatchInput = {
             accountId: this.#accountId,
             location,
@@ -1114,6 +1128,8 @@ export class WorktableConnector {
               eventId,
               turnAbort.signal
             )
+            // Stopped while waiting: the turn waits for its next lease.
+            if (turnAbort.signal.aborted) throw channelStoppedError()
             turnsInProcess.set(eventId, "running")
             if (recovered) retained = turn.upgrade(recovered)
           }
@@ -1221,8 +1237,7 @@ export class WorktableConnector {
                 ...turn.retain(again),
                 idempotencyKey: retained.idempotencyKey,
               }
-              await this.#replyOutbox.delete(eventId)
-              await this.#replyOutbox.put(eventId, answer)
+              await this.#replyOutbox.replace(eventId, answer)
               retained = answer
             }
           }

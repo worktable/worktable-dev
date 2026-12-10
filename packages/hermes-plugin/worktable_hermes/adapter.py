@@ -41,7 +41,12 @@ PAUSED_NOTICE = re.compile(r"^\W*This conversation is paused")
 SAVED_NOTICE = re.compile(r"^\W*(?:Hermes is restarting|Your message is saved)")
 # Hermes' notice that the model stayed silent on a message it thought needed an
 # answer: the agent said nothing, which is never posted as its words.
-SILENCE_NOTICE = re.compile(r"returned only a silence marker")
+# The whole notice, as Hermes sends it: an answer that quotes the phrase is
+# still an answer.
+SILENCE_NOTICE = re.compile(
+    r"^\W*The model returned only a silence marker for a message that needed a reply\."
+    r"(?:\s+Try again or rephrase\.)?\s*$"
+)
 
 COLLABORATION_PROMPT = (
     "You are answering a message in a Worktable thread. Your final reply is posted to the "
@@ -231,7 +236,7 @@ class WorktableAdapter(BasePlatformAdapter):
             return SendResult(success=True, message_id=message_id)
         if SAVED_NOTICE.match(content or ""):
             return SendResult(success=True, message_id=message_id)
-        if SILENCE_NOTICE.search(content or ""):
+        if SILENCE_NOTICE.match(content or ""):
             # The model chose silence: as final as an empty answer, never run again.
             if waiter and not waiter.future.done():
                 waiter.future.set_exception(TurnError("EMPTY_REPLY", "The agent had nothing to say", retryable=False))

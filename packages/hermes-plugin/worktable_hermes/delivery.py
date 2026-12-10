@@ -113,6 +113,16 @@ def moved_text(messages: list[dict], asks: bool) -> str:
     return "\n".join(lines)
 
 
+def answers_in_turn(delivery: dict, reply: dict) -> bool:
+    """Whether a kept answer still answers a message of this turn as it came
+    back. A message can leave a turn between tries, say once it stops asking."""
+    target = reply.get("responseTo") or reply.get("inReplyTo")
+    turn = delivery.get("turn")
+    if reply.get("comments") or not target or not turn:
+        return True
+    return any(message.get("id") == target for message in turn.get("messages") or [])
+
+
 def authors(delivery: dict) -> list[dict]:
     """Whose words start the turn; each must pass the owner rule."""
     turn = delivery.get("turn")

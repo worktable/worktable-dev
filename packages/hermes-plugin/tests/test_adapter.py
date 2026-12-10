@@ -266,6 +266,12 @@ async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
         await silent
     # Final, like an empty answer: the work never runs again.
     assert raised.value.code == "EMPTY_REPLY" and not raised.value.retryable
+    # An answer that quotes the phrase is still an answer.
+    quoting = asyncio.create_task(adapter.dispatch(turn()))
+    await asyncio.sleep(0)
+    quote = 'The log says "returned only a silence marker"; raise the output limit.'
+    await adapter.send("atlas/thr_1", quote, reply_to="msg_1", metadata={"notify": True})
+    assert await quoting == quote
     # With no turn waiting, the notice is dropped rather than posted.
     result = await adapter.send(
         "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}

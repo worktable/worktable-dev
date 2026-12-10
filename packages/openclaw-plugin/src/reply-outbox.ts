@@ -94,6 +94,8 @@ interface ReplyOutboxFile {
 export interface ReplyOutbox {
   get(eventId: string): Promise<RetainedWorktableReply | undefined>
   put(eventId: string, reply: RetainedWorktableReply): Promise<void>
+  /** Keep this answer in place of any kept before, in one write: if it fails, the old one stays. */
+  replace(eventId: string, reply: RetainedWorktableReply): Promise<void>
   delete(eventId: string): Promise<void>
   /** Record that the agent answering in this thread was asked for a topic. */
   askTopic(threadTarget: string): Promise<void>
@@ -313,6 +315,24 @@ export function createOpenClawReplyOutbox(
         await writeJsonFileAtomically(filePath, file)
       })
     },
+    replace(eventId, reply) {
+      return locked(async (file) => {
+        pruneExpired(file)
+        const others = file.replies.filter((entry) => entry.eventId !== eventId)
+        if (others.length >= MAX_RETAINED_REPLIES) {
+          throw Object.assign(new Error("Worktable reply outbox is full"), {
+            code: "DURABLE_REPLY_OUTBOX_FULL",
+          })
+        }
+        await writeJsonFileAtomically(filePath, {
+          ...file,
+          replies: [
+            ...others,
+            { eventId, reply, retainedAt: new Date().toISOString() },
+          ],
+        })
+      })
+    },
     delete(eventId) {
       return locked(async (file) => {
         const before = file.replies.length
@@ -420,6 +440,10 @@ export function createMemoryReplyOutbox(): ReplyOutbox {
       return Promise.resolve()
     },
     get: (eventId) => Promise.resolve(replies.get(eventId)),
+    replace(eventId, reply) {
+      replies.set(eventId, reply)
+      return Promise.resolve()
+    },
     put(eventId, reply) {
       const existing = replies.get(eventId)
       if (existing && !sameReply(existing, reply)) {

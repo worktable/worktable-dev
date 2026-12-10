@@ -614,8 +614,7 @@ export const worktableChannel = createChatChannelPlugin({
           const reply = earlier
             ? { ...earlier, body: `${earlier.body}\n\n${body}` }
             : { ...running.reply, body, ...(topic ? { title: topic } : {}) }
-          if (earlier) await kept.delete(running.eventId)
-          await kept.put(running.eventId, reply)
+          await kept.replace(running.eventId, reply)
           return { messageId: `kept:${running.eventId}`, conversationId: target }
         }
         // A turn about comments, finished after a restart: its answer goes on

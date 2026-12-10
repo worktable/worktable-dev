@@ -607,3 +607,32 @@ async def test_a_page_whose_lease_ran_out_posts_its_kept_answer_when_it_comes_ba
     await connector(tools, again, store).handle(renamed)
     assert again.turns == []
     assert tools.comment_replies == [{"messageId": "req_deck_0", "leaseId": "lease_again", "body": "Done: both."}]
+
+
+async def test_a_paused_turn_that_asks_nothing_ends_quietly_after_its_run_too():
+    tools = FakeTools()
+    paused = TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
+    silent = TurnError("NO_REPLY", "Hermes finished without a reply")
+    dispatcher = FakeDispatcher([paused, "Dropped the lost turn.", silent])
+    room = claimed("msg_room", body="Who has the slides?")
+    room["turn"] = {"id": "trn_room", "messages": [room["message"]], "asks": [], "connectedBy": {}}
+
+    await connector(tools, dispatcher).handle({**room, "interrupted": True})
+
+    assert tools.replies == []
+    assert tools.failures == [{"messageId": "msg_room", "retryable": False, "code": "NOTHING_TO_ADD"}]
+
+
+async def test_a_kept_answer_for_a_message_that_left_its_turn_is_dropped_and_the_turn_runs_again():
+    tools = FakeTools()
+    store = DeliveryStore(MemoryState())
+    subject = connector(tools, FakeDispatcher(["Answer to B."]), store)
+    # Kept for ask A before the lease was lost; the turn comes back led by B.
+    returned = claimed("msg_b", lease_id="lease_2", body="And the press page.")
+    returned["turn"] = {"id": "trn_ab", "messages": [returned["message"]], "asks": ["msg_b"], "connectedBy": {}}
+    from worktable_hermes import delivery as deliveries
+    store.retain(deliveries.event_id(returned), {**subject._reply(subject._reply_shape(claimed("msg_a")), "Answer to A."), "responseTo": "msg_a", "inReplyTo": "msg_a"})
+
+    await subject.handle(returned)
+
+    assert [(reply["responseTo"], reply["body"]) for reply in tools.replies] == [("msg_b", "Answer to B.")]

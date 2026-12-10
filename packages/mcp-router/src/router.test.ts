@@ -299,7 +299,7 @@ describe("a router across three Worktables", () => {
   })
 
   it("says a change that went unanswered may have been made, and reads on elsewhere", async () => {
-    const { ana, call } = setup()
+    const { ana, acme, northwind, call } = setup()
     ana.silent = true
     const write = await call("worktable_docs_write", { docPath: "plan", content: "x" })
     expect(error(write)).toMatchObject({
@@ -308,6 +308,18 @@ describe("a router across three Worktables", () => {
     })
     expect(ana.calls.map((made) => made.name)).toEqual(["worktable_docs_write"])
     expect(data(await call("worktable_docs_read", { docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
+    // A claim that may have taken a lease stops there, so it never takes a second.
+    acme.silent = true
+    northwind.deliveries.push("msg-northwind")
+    expect(error(await call("worktable_delivery_claim", {}))).toMatchObject({ code: "outcome_unknown" })
+    expect(northwind.deliveries).toEqual(["msg-northwind"])
+  })
+
+  it("treats a Worktable the host saw miss as unreachable, even after it answered", async () => {
+    const { call, router } = setup()
+    expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })
+    router.noteUnreachable(ANA)
+    expect(error(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ code: "default_unreachable" })
   })
 
   it("finds a Space no Worktable lists yet for a read", async () => {

@@ -118,6 +118,9 @@ test("signs a program in at its install's shared address, keeps the tokens in th
   ])
   expect(issued).toBe(2)
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-2")
+  // Calls at once share one refresh: a refresh token is used once.
+  await Promise.all([cloudDirectory("codex", store), cloudDirectory("codex", store), cloudDirectory("codex", store)])
+  expect(issued).toBe(3)
   // Another program isn't signed in.
   await expect(cloudDirectory("claude-code", store)).rejects.toThrow("worktable login")
 
@@ -129,5 +132,5 @@ test("signs a program in at its install's shared address, keeps the tokens in th
       await fetch(declined.headers.get("Location")!)
     }, store)
   ).rejects.toThrow("declined")
-  expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-2")
+  expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-3")
 })

@@ -568,7 +568,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     signedIn.push(program)
     // Cloud answered, so the program's own Cloud entries are no longer needed.
     if (entries.length > 0 && hasBridgeEntry(program)) {
-      for (const entry of entries) removeWorktableEntry(program, entry.entry)
+      // Recorded first, so logout can put back whatever was removed.
       updateRouterState((router) => {
         const folded = (router.cloud!.folded ??= {})
         folded[program] = [
@@ -576,6 +576,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
           ...entries.map(({ entry, url }) => ({ entry, url })),
         ]
       })
+      for (const entry of entries) removeWorktableEntry(program, entry.entry)
     }
   }
   if (signedIn.length === 0) return

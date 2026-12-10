@@ -227,11 +227,25 @@ export async function cloudAccessToken(
       : Infinity
   if (!options.force && expiresAt - REFRESH_EARLY_MS > Date.now()) return tokens.access_token
   if (!tokens.refresh_token) return options.force ? null : tokens.access_token
-  const provider = new CloudSignInProvider(store, program, stored)
-  // With tokens that carry a refresh token, auth() refreshes them.
-  const result = await auth(provider, { serverUrl: sharedInstallAddress(signIn.origin, install) }).catch(() => null)
-  return result === "AUTHORIZED" ? (provider.current.tokens?.access_token ?? null) : null
+  // Refresh tokens are used once: calls at once share one refresh.
+  const running = refreshing.get(program)
+  if (running) return await running
+  const refresh = (async () => {
+    const provider = new CloudSignInProvider(store, program, stored)
+    // With tokens that carry a refresh token, auth() refreshes them.
+    const result = await auth(provider, { serverUrl: sharedInstallAddress(signIn.origin, install) }).catch(() => null)
+    return result === "AUTHORIZED" ? (provider.current.tokens?.access_token ?? null) : null
+  })()
+  refreshing.set(program, refresh)
+  try {
+    return await refresh
+  } finally {
+    refreshing.delete(program)
+  }
 }
+
+/** A refresh in progress, per program. */
+const refreshing = new Map<RoutedProgram, Promise<string | null>>()
 
 /** The Worktables Cloud's router lists for a program, as `/directory` answers. */
 export interface CloudWorktable {

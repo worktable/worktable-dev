@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync, statSync } from "node:fs"
 import { splitSpaceId, type HandleIdKind } from "@worktable/mcp-router"
+import { cloudRouted } from "./hosted.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
 import { getWorkspaceManifestPath, isWorkspaceManifest } from "./workspace.ts"
 
@@ -74,12 +75,12 @@ export function worktableLine(label: { handle: string; name: string }): string {
 
 /**
  * Whether new thread, message, comment and lease ids embed this Worktable's
- * handle: with agent previews on, where a router can use them, or with
- * WORKTABLE_HANDLE_IDS=1.
+ * handle: with agent previews on or on a Cloud Worktable Cloud's router may
+ * route to, where a router can use them, or with WORKTABLE_HANDLE_IDS=1.
  */
 export function handleIdsEnabled(): boolean {
   const value = process.env["WORKTABLE_HANDLE_IDS"]?.trim().toLowerCase()
-  return value === "1" || value === "true" || configuredMcpSurface() === "preview"
+  return value === "1" || value === "true" || configuredMcpSurface() === "preview" || cloudRouted()
 }
 
 /**

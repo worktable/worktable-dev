@@ -267,7 +267,7 @@ export async function verifyBearer(
     const local = await verifyLocalBearer(raw)
     if (local) return local
   }
-  const identity = await (isHosted() ? verifyHostedResourceToken(raw) : verifyAuthServerJwt(raw))
+  const identity = await (isHosted() ? verifyHostedResourceToken(raw, request) : verifyAuthServerJwt(raw))
   if (!identity) return null
   if (identity.team) {
     assertCurrentTeamIdentity(identity)

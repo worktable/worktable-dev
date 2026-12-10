@@ -75,6 +75,12 @@ export interface TokenIdentity {
   }
   /** Ephemeral native-host verification authority, never a minted credential. */
   operatorVerification?: boolean
+  /**
+   * A coding agent signed in at Cloud's shared install address, admitted as
+   * the agent the gateway named (cloud-routed.ts). Cloud decides which
+   * Worktables it is in, so it needs no install made here first.
+   */
+  routedInstall?: true
 }
 
 export interface TokenMetadata extends Omit<

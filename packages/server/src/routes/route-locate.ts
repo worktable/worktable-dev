@@ -1,6 +1,7 @@
 import { Hono } from "hono"
 import { z } from "zod"
 import { requireIdentity } from "../auth.ts"
+import { cameThroughGateway, cloudRouted } from "../hosted.ts"
 import { configuredMcpSurface } from "../mcp/surface.ts"
 import { deliveryLeaseHolder } from "../thread-delivery-store.ts"
 import { resolveParticipant } from "../participant-store.ts"
@@ -28,12 +29,14 @@ const MESSAGE_OR_COMMENT_ID = /^(msg|ann)_[A-Za-z0-9_-]{8,}$/
  *
  * It takes the credentials /api/mcp takes, since the router calls it with
  * the agent's own, and answers only what that agent may read. Held with the
- * preview surface.
+ * preview surface, and on Cloud open to the gateway's router (cloud-routed.ts).
  */
 export const routeLocateRouter = new Hono()
 
 routeLocateRouter.use("*", async (c, next) => {
-  if (configuredMcpSurface() !== "preview") return c.json({ error: "Not found" }, 404)
+  // On Cloud, the gateway's router asks it for any agent it routes.
+  const routed = cloudRouted() && cameThroughGateway(c.req.raw)
+  if (configuredMcpSurface() !== "preview" && !routed) return c.json({ error: "Not found" }, 404)
   return next()
 })
 routeLocateRouter.use("*", requireIdentity())

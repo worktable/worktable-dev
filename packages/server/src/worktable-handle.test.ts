@@ -42,6 +42,14 @@ describe("Worktable handles", () => {
     expect(handleOfId(newWorktableId("thr", nanoid(16)))).toBe(worktableLabel()!.handle)
     delete process.env["WORKTABLE_HANDLE_IDS"]
 
+    // A Cloud Worktable that Cloud's router may route to.
+    process.env["WORKTABLE_HOSTED"] = "1"
+    process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+    expect(handleOfId(newWorktableId("thr", nanoid(16)))).toBe(worktableLabel()!.handle)
+    delete process.env["WORKTABLE_CLOUD_ROUTED"]
+    expect(newWorktableId("thr", nanoid(16))).toMatch(/^thr_[A-Za-z0-9_-]{16}$/)
+    delete process.env["WORKTABLE_HOSTED"]
+
     process.env["WORKTABLE_MCP_PREVIEW"] = "1"
     const { handle } = worktableLabel()!
     const made = {

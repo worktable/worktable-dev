@@ -92,6 +92,14 @@ export function getHostedDocumentSharingConfig(): HostedDocumentSharingConfig | 
   }
 }
 
+/**
+ * Whether Cloud's agent router may route agents here (cloud-routed.ts).
+ * Cloud sets WORKTABLE_CLOUD_ROUTED=1 on its Worktables.
+ */
+export function cloudRouted(): boolean {
+  return isHosted() && process.env["WORKTABLE_CLOUD_ROUTED"]?.trim() === "1"
+}
+
 /** The tenant's expected gateway secret, when one is configured. */
 export function gatewaySecret(): string | null {
   const secret = process.env["WORKTABLE_GATEWAY_SECRET"]?.trim()

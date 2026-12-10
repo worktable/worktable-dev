@@ -1,8 +1,9 @@
-import { isHosted } from "./hosted.ts";
+import { cloudRouted, isHosted } from "./hosted.ts";
+import { gatewayAgentKey } from "./cloud-routed.ts";
 import { teamsEnabled } from "./team-database.ts";
 import { cloudTeamMemberForSubject } from "./team-cloud.ts";
 import { hostedOAuthPrincipalId, installForAudience, installResourceUrl } from "@worktable/hosted-contract";
-import { signInAgentName } from "@worktable/types";
+import { clientIdForSignInPrincipal, signInAgentName } from "@worktable/types";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose"
 import {
   authorizationServerMetadataCandidates,
@@ -298,7 +299,12 @@ export async function warmAuthServerCaches(): Promise<void> {
  * unreachable, or the AS/subject/resource pins not configured).
  */
 export async function verifyAuthServerJwt(
-  raw: string
+  raw: string,
+  /**
+   * The admitted request: on Cloud, a coding agent's sign-in at the shared
+   * install address is the agent the gateway names on it.
+   */
+  request?: Request
 ): Promise<TokenIdentity | null> {
   const authServer = getAuthServerUrl()
   if (!authServer || !looksLikeJwt(raw)) return null
@@ -333,11 +339,22 @@ export async function verifyAuthServerJwt(
     const team = isHosted() && teamsEnabled();
     const install =
       team && cloudInstallMembersEnabled() ? claimedInstall(raw, audience) : null
+    // `worktable login` signs a coding agent in once for every Worktable it
+    // is in, at the shared install address (cloud-routed.ts). A Team's
+    // agents are one member per install; a personal Worktable's act as its
+    // owner, as at the shared address.
+    const shared = process.env["WORKTABLE_LEGACY_RESOURCE_URL"]?.trim()
+    const sharedInstall =
+      !install && cloudRouted() && shared && (!team || cloudInstallMembersEnabled())
+        ? claimedInstall(raw, shared)
+        : null
     const { payload } = await jwtVerify(raw, jwks, {
       issuer,
       audience: install
         ? [installResourceUrl(audience, install)]
-        : acceptedAudiences(audience),
+        : sharedInstall
+          ? [installResourceUrl(shared!, sharedInstall)]
+          : acceptedAudiences(audience),
       algorithms: ["RS256"],
       // jose validates exp only when present; a token template that omits
       // it would otherwise mint a NEVER-expiring owner bearer. This path
@@ -352,6 +369,25 @@ export async function verifyAuthServerJwt(
     const subject = payload.sub
     if (team ? !cloudTeamMemberForSubject(authServer, subject) : subject !== ownerSubject) return null
     if (team && (typeof payload.client_id !== "string" || !payload.client_id)) return null
+    const clientName = typeof payload.client_name === "string" && payload.client_name ? payload.client_name : "Connected agent"
+    if (sharedInstall && team) {
+      // The program's own agent at this install, as Cloud keeps it across
+      // Worktables; never the client that signed in.
+      const key = gatewayAgentKey(request, subject, sharedInstall)
+      const client = key ? clientIdForSignInPrincipal(key) : null
+      if (!key || !client) return null
+      return {
+        user: "owner",
+        workspace: getWorkspaceRoot(),
+        credentialClass: "resource",
+        credentialExpiresAt: (payload.exp as number) * 1000,
+        ...(typeof payload.iat === "number" ? { credentialIssuedAt: payload.iat * 1000 } : {}),
+        scopes: AS_BEARER_SCOPES,
+        agent: client,
+        principal: { id: key, type: "agent", displayName: signInAgentName(hostedOAuthPrincipalId(client, subject), clientName), authorizedBy: `workos:${subject}` },
+        routedInstall: true,
+      }
+    }
     return {
       user: "owner",
       workspace: getWorkspaceRoot(),

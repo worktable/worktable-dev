@@ -52,6 +52,8 @@ const ENV_KEYS = [
   "WORKTABLE_LEGACY_RESOURCE_URL",
   "WORKTABLE_HOSTED",
   "WORKTABLE_CLOUD_INSTALL_MEMBERS",
+  "WORKTABLE_CLOUD_ROUTED",
+  "WORKTABLE_GATEWAY_SECRET",
 ]
 
 let as: ReturnType<typeof Bun.serve>
@@ -277,4 +279,49 @@ test("chat apps and the shared address keep one member per person", async () => 
   // The address made for an install is still free for its agent.
   const own = await signIn(CODEX, install.mcpUrl)
   expect(own?.team?.agentId).not.toBe(shared?.team?.agentId)
+})
+
+test("at the shared install address, a sign-in is the agent the gateway names, with routing on", async () => {
+  const SHARED = "https://cloud.example.test/api/mcp"
+  const SECRET = "gateway-secret-for-tests-0123456789abcdef"
+  const WORKTABLE_CLI = "https://cloud.example.test/oauth/worktable-cli"
+  process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"] = "1"
+  process.env["WORKTABLE_LEGACY_RESOURCE_URL"] = SHARED
+  process.env["WORKTABLE_GATEWAY_SECRET"] = SECRET
+  const install = createCloudInstall({ platform: "codex", name: "Codex" }, bob)
+  const sharedInstall = `${SHARED}/i/${install.id}`
+  const named = (key: string, secret = SECRET) =>
+    new Request(SHARED, { headers: { "x-worktable-gateway": secret, "x-worktable-agent-key": key } })
+  const codexHere = `oauth:${CODEX}:user_bob:i:${install.id}`
+
+  // Codex signed in here at this Worktable's own install address before.
+  const own = await signIn(CODEX, install.mcpUrl)
+  expect(own?.team?.credentialKey).toBe(codexHere)
+
+  // Without routing, the shared install address is no address here.
+  expect(await verifyBearer(await token(WORKTABLE_CLI, sharedInstall), named(codexHere))).toBeNull()
+
+  process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+  // The `worktable` command's sign-in is Codex's own member here.
+  const routed = await verifyBearer(await token(WORKTABLE_CLI, sharedInstall), named(codexHere))
+  expect(routed?.team?.agentId).toBe(own?.team?.agentId)
+
+  // Only the gateway names the agent, and only one of this account at this install.
+  for (const request of [
+    new Request(SHARED),
+    named(codexHere, "not-the-secret-0123456789abcdef0123456"),
+    named(`oauth:${CODEX}:user_alice:i:${install.id}`),
+    named(`oauth:${CODEX}:user_bob:i:abcdefghijklmnopqrstuvwx`),
+  ])
+    expect(await verifyBearer(await token(WORKTABLE_CLI, sharedInstall), request)).toBeNull()
+
+  // An install this Worktable never made joins as the agent Cloud put here.
+  const elsewhere = "zyxwvutsrqponmlkjihgfedc"
+  const fresh = await verifyBearer(
+    await token(WORKTABLE_CLI, `${SHARED}/i/${elsewhere}`),
+    named(`oauth:${CLAUDE_CODE}:user_bob:i:${elsewhere}`)
+  )
+  expect(fresh?.team?.credentialKey).toBe(`oauth:${CLAUDE_CODE}:user_bob:i:${elsewhere}`)
+  expect(fresh?.principal.displayName).toBe("Claude Code")
+  expect(fresh?.team?.agentId).not.toBe(own?.team?.agentId)
 })

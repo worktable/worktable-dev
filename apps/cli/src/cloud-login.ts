@@ -232,6 +232,7 @@ export async function signInProgram(
       }
     }
     await provider.keep()
+    forgetCloudDirectory(program)
   } finally {
     void server.stop(true)
   }
@@ -364,13 +365,14 @@ function readCloudDirectories(): CloudDirectoryCache {
   return { version: 1, programs: {} }
 }
 
-function keepCloudDirectory(program: RoutedProgram, at: CloudSignInAt, worktables: CloudWorktable[]): void {
+function keepCloudDirectory(program: RoutedProgram, at: CloudSignInAt | null, worktables: CloudWorktable[]): void {
   const path = cloudDirectoryPath()
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     withFileLock(path, () => {
       const cache = readCloudDirectories()
-      cache.programs[program] = { origin: at.origin, install: at.install, worktables }
+      if (at) cache.programs[program] = { origin: at.origin, install: at.install, worktables }
+      else delete cache.programs[program]
       const tmp = `${path}.tmp.${process.pid}`
       writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
       renameSync(tmp, path)
@@ -378,6 +380,14 @@ function keepCloudDirectory(program: RoutedProgram, at: CloudSignInAt, worktable
   } catch {
     // Only a cache: the next read tries again.
   }
+}
+
+/**
+ * Forget what Cloud last listed for the program: a new sign-in can be another
+ * account at the same install, and a signed-out program reaches none of it.
+ */
+export function forgetCloudDirectory(program: RoutedProgram): void {
+  keepCloudDirectory(program, null, [])
 }
 
 /** What Cloud last listed for this sign-in of the program, for naming its Worktables before Cloud answers. */

@@ -43,6 +43,8 @@ each. With it off, these commands are hidden and refuse to run.
 | `worktable default` | Lists this computer's Worktables and marks the Default |
 | `worktable default <name>` | Makes a Worktable the Default, by name or `@handle` |
 | `worktable remove <name>` | Removes a Worktable from this computer and deletes its keys |
+| `worktable login` | Signs Codex and Claude Code in to Worktable Cloud |
+| `worktable logout` | Signs them out of Worktable Cloud |
 | `worktable mcp status` | Also lists the Worktables and where their keys are kept |
 
 ### Add a Worktable
@@ -60,17 +62,34 @@ needs preview agent tools on too.
 A Worktable on another computer needs an `https://` address. Plain `http://`
 works only for this computer, such as `localhost`.
 
-Cloud Worktables can't be added yet. They keep their own entries in Codex and
-Claude Code for now.
+Cloud Worktables aren't added this way. Use `worktable login`.
 
 `worktable remove Acme` deletes this computer's keys for Acme. Its agents stay
 in Acme's **Settings → Agents** until you remove them there.
+
+### Worktable Cloud
+
+```sh
+worktable login
+```
+
+This opens Worktable Cloud's sign-in once for each program set up here. Each
+program then reaches every Cloud Worktable its agent is in, beside this
+computer's, through the same `worktable` entry. On Cloud, choose which
+Worktables each agent is in on the **Agents** page.
+
+A program that already had its own Cloud entry stays the same agent, with its
+name and access. Once it signs in, that entry is removed. `worktable logout`
+signs both programs out and puts those entries back.
+
+Signing in this way needs the agent router preview on your Cloud account.
 
 ### The Default
 
 Agents use the Default when a request doesn't say which Worktable it's for.
 Setup makes this computer's Worktable the Default, or the one your agents'
-`worktable` entry already reached. Agents reach the others when you name one,
+`worktable` entry already reached. Once you sign in to Worktable Cloud, the
+Default is the one you choose on Cloud's **Agents** page. Agents reach the others when you name one,
 or through a thread that belongs to it. They read a Space wherever it is, but
 write to a Space outside the Default only when you name its Worktable. Search
 and waiting for work cover every Worktable.

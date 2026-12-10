@@ -39,6 +39,9 @@ DRAINING_NOTICE = re.compile(r"^\W*Gateway is (?:restarting|shutting down) and i
 PAUSED_NOTICE = re.compile(r"^\W*This conversation is paused")
 # Hermes saved the message to answer later. Not an answer: the turn waits.
 SAVED_NOTICE = re.compile(r"^\W*(?:Hermes is restarting|Your message is saved)")
+# Hermes' notice that the model stayed silent on a message it thought needed an
+# answer: the agent said nothing, which is never posted as its words.
+SILENCE_NOTICE = re.compile(r"returned only a silence marker")
 
 COLLABORATION_PROMPT = (
     "You are answering a message in a Worktable thread. Your final reply is posted to the "
@@ -177,6 +180,9 @@ class WorktableAdapter(BasePlatformAdapter):
             # Only the plugin's own commands, never a message's words.
             allow_gateway_control=turn.control,
         )
+        if turn.reply_expected is not None and hasattr(event, "reply_expected"):
+            # A turn that asks nothing may end in silence (NO_REPLY).
+            event.reply_expected = turn.reply_expected
         await self.handle_message(event)
         try:
             return await self._settle(turn.conversation_id, future, TURN_TIMEOUT_SECONDS)
@@ -224,6 +230,10 @@ class WorktableAdapter(BasePlatformAdapter):
                 )
             return SendResult(success=True, message_id=message_id)
         if SAVED_NOTICE.match(content or ""):
+            return SendResult(success=True, message_id=message_id)
+        if SILENCE_NOTICE.search(content or ""):
+            if waiter and not waiter.future.done():
+                waiter.future.set_exception(TurnError("NO_REPLY", "The agent had nothing to say"))
             return SendResult(success=True, message_id=message_id)
         if DRAINING_NOTICE.match(content or ""):
             # Hermes is about to restart. Leave this and any new message for

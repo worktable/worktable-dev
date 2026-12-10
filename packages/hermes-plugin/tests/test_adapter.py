@@ -248,6 +248,19 @@ async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
     with pytest.raises(TurnError) as raised:
         await running
     assert raised.value.code == "HERMES_PAUSED" and not raised.value.retryable
+    # The model staying silent where Hermes expected an answer: no words of the agent's.
+    silent = asyncio.create_task(adapter.dispatch(replace(turn(), reply_expected=False)))
+    await asyncio.sleep(0)
+    assert _events[-1].reply_expected is False
+    await adapter.send(
+        "atlas/thr_1",
+        "\u26a0\ufe0f The model returned only a silence marker for a message that needed a reply.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    with pytest.raises(TurnError) as raised:
+        await silent
+    assert raised.value.code == "NO_REPLY"
     # With no turn waiting, the notice is dropped rather than posted.
     result = await adapter.send(
         "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}

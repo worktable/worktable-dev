@@ -38,6 +38,9 @@ class Turn:
     name_thread: bool = False
     # A Hermes chat command of the plugin's own, such as /discard.
     control: bool = False
+    # Whether the message needs an answer. False lets the agent stay silent
+    # (NO_REPLY) on a turn that asks nothing; None leaves it to Hermes.
+    reply_expected: Optional[bool] = None
 
 
 class _Quiet(Exception):
@@ -285,6 +288,7 @@ class Connector:
                 sender=deliveries.sender(claimed),
                 group=len((claimed.get("thread") or {}).get("members") or []) > 2,
                 name_thread=deliveries.names_thread(claimed),
+                reply_expected=not deliveries.quiet_allowed(claimed) if claimed.get("turn") else None,
             )
         if deliveries.is_comments(claimed) and claimed.get("interrupted"):
             turn = replace(turn, body=f"{deliveries.INTERRUPTED_NOTE}\n\n{turn.body}")
@@ -387,6 +391,7 @@ class Connector:
                             body=deliveries.moved_text(moved, not quiet),
                             sender=deliveries.sender(claimed),
                             group=len((claimed.get("thread") or {}).get("members") or []) > 2,
+                            reply_expected=not quiet,
                         )
                     )
                 except TurnError as error:

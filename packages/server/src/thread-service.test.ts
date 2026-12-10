@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { defaultConversationIdentityId, prospectiveDefaultConversationIdentities } from "@worktable/types"
-import { createToken, revokeToken, type TokenIdentity } from "./token-store.ts"
+import { createToken, revokeToken, type TokenIdentity, verifyToken } from "./token-store.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { upsertAgentConnection } from "./agent-connection-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
@@ -57,7 +57,7 @@ import {
   threadAskOpen,
   waitForThreadReply,
 } from "./thread-service.ts"
-import { assignThreadMessage, threadPath } from "./thread-store.ts"
+import { assignThreadMessage, renameThreadMember, threadPath } from "./thread-store.ts"
 import {
   inboxSignalRevision,
   threadSignalRevision,
@@ -432,12 +432,54 @@ describe("thread service", () => {
       (await postThreadMessage(owner, review)).messageId
     )
 
+    // Renamed since, a body-only mention's retry is the same message; one
+    // whose own fields changed is not.
+    const slides = { ...where, body: "@Atlas, the slides?", idempotencyKey: "room-slides", responseIdentityId: null }
+    const slidesPosted = await postThreadMessage(owner, slides)
+    await renameThreadMember((await resolveParticipant(atlas)).participant.id, "Atlas Prime")
+    expect((await postThreadMessage(owner, slides)).messageId).toBe(slidesPosted.messageId)
+    await expect(
+      postThreadMessage(owner, { ...slides, notifyIdentityIds: [finnTurn.identityId] })
+    ).rejects.toThrow("Idempotency key")
+
     // Done lets go of a mention.
-    const booking = await postThreadMessage(owner, { ...where, body: "@Atlas, book it too.", idempotencyKey: "room-book" })
+    const booking = await postThreadMessage(owner, { ...where, body: "@Atlas Prime, book it too.", idempotencyKey: "room-book" })
     const bookingAsk = { ...where, messageId: booking.messageId, identityId: atlasTurn.identityId }
     expect(await threadAskOpen(bookingAsk)).toBe(true)
     await dismissThreadRequests(atlas, where)
     expect(await threadAskOpen(bookingAsk)).toBe(false)
+  })
+
+  it("only tells an agent a person @mentions if it can't reply there", async () => {
+    // An agent whose credential may read threads but not write in them.
+    const credential = await createToken({ scopes: ["threads:read"], agent: "claude-code@reader" })
+    const reader = (await verifyToken(credential.token))!
+    const { participant } = await resolveParticipant(reader, { name: "Reader" })
+    const kickoff = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Kick-off.",
+      idempotencyKey: "reader-kickoff",
+    })
+    const where = { location: kickoff.location, threadId: kickoff.threadId }
+    await postThreadMessage(reader, {
+      ...where,
+      body: "Following along.",
+      idempotencyKey: "reader-joins",
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const asked = await postThreadMessage(owner, {
+      ...where,
+      body: "@Reader, have a look.",
+      idempotencyKey: "reader-mention",
+    })
+    expect(
+      await threadAskOpen({
+        ...where,
+        messageId: asked.messageId,
+        identityId: defaultConversationIdentityId(participant.id),
+      })
+    ).toBe(false)
   })
 
   it("keeps Worktable deliveries from legacy adapters until they opt into V2 locations", async () => {

@@ -36,6 +36,8 @@ import {
   ThreadTitleSchema,
   type ThreadRenameResult,
   bodyMentions,
+  BODY_MENTIONS_KEY,
+  threadBodyMentions,
   MENTION_ASKS_KEY,
   mentionAsksByMessage,
   messageAsks,
@@ -377,7 +379,10 @@ async function identitiesThatMayReply(
   identityIds: readonly string[],
   thread?: ThreadReadResult["thread"]
 ): Promise<string[]> {
-  if (!identityIds.length || !currentTeamWorktable()) return [...identityIds]
+  if (!identityIds.length) return []
+  // Who may reply here, as the composer offers them: on Teams by their grant
+  // to this Space, locally by Threads access and the Space limits their
+  // owner set.
   const respondents = new Set(
     (await listThreadParticipants(undefined, location)).map(
       (participant) => participant.id
@@ -476,6 +481,7 @@ async function readResult(
   // message's asks through its activity, never the thread's whole history.
   const shown: Record<string, unknown> & typeof thread = { ...thread }
   delete shown[MENTION_ASKS_KEY]
+  delete shown[BODY_MENTIONS_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
@@ -608,27 +614,32 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
-    // A person's @Name asks the member it names, as an assignment does:
-    // read from the body, against the thread's identities, and added to
-    // whom the message's own fields address.
-    const mentioned =
-      actor.kind === "human"
-        ? bodyMentions(
-            input.body,
-            existing.identities.filter(
-              (candidate) =>
-                candidate.status === "active" && candidate.memberId !== actor.id
-            )
-          )
-        : []
-    // A retry keeps what its saved reply was: an answer to the turn's message,
-    // its assignment or a mention, only if it was recorded as one, whatever
-    // was assigned since.
+    // A retry is checked against what its saved message was, whatever has
+    // changed since.
     const saved = existing.messages.find(
       (message) =>
         message.authorMemberId === actor.id &&
         message.idempotencyKey === input.idempotencyKey
     )
+    // A person's @Name asks the member it names, as an assignment does:
+    // read from the body, against the thread's identities, and added to
+    // whom the message's own fields address. A retry takes the ones its
+    // saved message named, not today's names; one saved with none on record
+    // is read again.
+    const mentioned =
+      actor.kind !== "human"
+        ? []
+        : ((saved && threadBodyMentions(existing)[saved.id]) ??
+          bodyMentions(
+            input.body,
+            existing.identities.filter(
+              (candidate) => candidate.status === "active"
+            ),
+            actor.id
+          ))
+    // A retry keeps what its saved reply was: an answer to the turn's message,
+    // its assignment or a mention, only if it was recorded as one, whatever
+    // was assigned since.
     if (
       turnMessage &&
       !(saved

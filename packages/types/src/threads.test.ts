@@ -44,6 +44,16 @@ describe("mentions in a message body", () => {
       bodyMentions("@claude code and @Pip, mail ops@pip.dev", identities).sort()
     ).toEqual(["idt_claude_code", "idt_pip"])
     expect(bodyMentions("@Claude, and @Pipeline", identities)).toEqual(["idt_claude"])
+    // A name the author goes by is matched first, then left out.
+    const people = [
+      { id: "idt_ann", name: "Ann", memberId: "ptc_ann" },
+      { id: "idt_ann_marie", name: "Ann Marie", memberId: "ptc_author" },
+    ]
+    expect(bodyMentions("@Ann Marie, notes for later", people, "ptc_author")).toEqual([])
+    // Whole characters on either side: a letter beyond the basic plane
+    // joins a name, an emoji doesn't.
+    expect(bodyMentions("𝐀@Pip and @Pip𝐀", identities)).toEqual([])
+    expect(bodyMentions("😀@Pip", identities)).toEqual(["idt_pip"])
     // Only the first marks are read.
     expect(bodyMentions(`${"@x ".repeat(MAX_BODY_MENTION_MARKS)}@Pip`, identities)).toEqual([])
   })

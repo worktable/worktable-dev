@@ -24,6 +24,8 @@ import type {
 } from "@worktable/types"
 import {
   defaultConversationIdentityId,
+  BODY_MENTIONS_KEY,
+  threadBodyMentions,
   MENTION_ASKS_KEY,
   mentionAsksByMessage,
   messageAsks,
@@ -1468,6 +1470,14 @@ export async function appendThreadMessage(
       revision: stored.revision + 1,
       messages: [...messages, message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(input.mentionedIdentityIds?.length
+        ? {
+            [BODY_MENTIONS_KEY]: {
+              ...threadBodyMentions(named),
+              [message.id]: [...input.mentionedIdentityIds],
+            },
+          }
+        : {}),
       updatedAt: now,
     }
     await writeThreadFile(next)

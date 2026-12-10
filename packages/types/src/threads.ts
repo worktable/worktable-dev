@@ -643,14 +643,37 @@ export const MAX_MENTION_ASKS = 10
 /** The most @ marks a body is read for mentions; more are left as text. */
 export const MAX_BODY_MENTION_MARKS = 100
 
+/** The whole character before index i, a surrogate pair read as one. */
+function characterBefore(text: string, index: number): string {
+  if (index <= 0) return ""
+  const low = text.charCodeAt(index - 1)
+  const start =
+    index >= 2 &&
+    low >= 0xdc00 &&
+    low <= 0xdfff &&
+    text.charCodeAt(index - 2) >= 0xd800 &&
+    text.charCodeAt(index - 2) <= 0xdbff
+      ? index - 2
+      : index - 1
+  return String.fromCodePoint(text.codePointAt(start)!)
+}
+
+/** The whole character at index i, a surrogate pair read as one. */
+function characterAt(text: string, index: number): string {
+  const point = text.codePointAt(index)
+  return point === undefined ? "" : String.fromCodePoint(point)
+}
+
 /**
  * The identities a body mentions as @Name, from these. At each @ the longest
- * name that fits wins, so @Claude Code is not also @Claude. Only the first
- * MAX_BODY_MENTION_MARKS marks are read.
+ * name that fits wins, so @Claude Code is not also @Claude, and a name the
+ * author goes by is matched before being left out: "@Ann Marie" by Ann Marie
+ * names nobody, not Ann. Only the first MAX_BODY_MENTION_MARKS marks are read.
  */
 export function bodyMentions(
   body: string,
-  identities: readonly { id: string; name: string }[]
+  identities: readonly { id: string; name: string; memberId?: string }[],
+  authorMemberId?: string
 ): string[] {
   const byName = new Map<string, string>()
   for (const identity of identities) {
@@ -665,18 +688,40 @@ export function bodyMentions(
   for (const at of body.matchAll(/@/g)) {
     if (++marks > MAX_BODY_MENTION_MARKS) break
     const index = at.index ?? 0
-    if (index > 0 && /[\p{L}\p{N}_@]/u.test(body[index - 1]!)) continue
+    if (/[\p{L}\p{N}_@]/u.test(characterBefore(body, index))) continue
     for (const length of lengths) {
       const end = index + 1 + length
       if (end > body.length) continue
       const id = byName.get(body.slice(index + 1, end).toLowerCase())
-      if (id && !/[\p{L}\p{N}_]/u.test(body.charAt(end))) {
+      if (id && !/[\p{L}\p{N}_]/u.test(characterAt(body, end))) {
         found.add(id)
         break
       }
     }
   }
-  return [...found]
+  const authors = new Set(
+    identities.flatMap((identity) =>
+      authorMemberId !== undefined && identity.memberId === authorMemberId
+        ? [identity.id]
+        : []
+    )
+  )
+  return [...found].filter((id) => !authors.has(id))
+}
+
+/**
+ * The identities each person's message named by @mention in its body, as
+ * they were when it was posted: a retry checks against these, whatever the
+ * names are now. Kept at the thread's top level like mention-asks.
+ */
+export const BODY_MENTIONS_KEY = "bodyMentions"
+
+/** A thread's saved body mentions by message; none when it has no readable record. */
+export function threadBodyMentions(thread: object): Record<string, string[]> {
+  const parsed = z
+    .record(z.string(), z.array(z.string()))
+    .safeParse((thread as Record<string, unknown>)[BODY_MENTIONS_KEY])
+  return parsed.success ? parsed.data : {}
 }
 export type ThreadMessageV3 = z.infer<typeof ThreadMessageV3Schema>
 export type ThreadMessage = ThreadMessageV3

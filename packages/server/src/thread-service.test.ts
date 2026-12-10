@@ -2893,6 +2893,65 @@ describe("thread service", () => {
     }
   })
 
+  it("lets a room message's copy go when its turn fails after another agent answered (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const turns = { turns: true }
+      await resolveParticipant(mara, { name: "Mara" })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      const kickoff = await postThreadMessage(owner, {
+        to: "Mara",
+        body: "Kick-off.",
+        idempotencyKey: "taken-kickoff",
+        expectsReply: false,
+      })
+      const where = { location: kickoff.location, threadId: kickoff.threadId }
+      await postThreadMessage(atlas, {
+        ...where,
+        body: "Joining.",
+        idempotencyKey: "taken-atlas-joins",
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      const room = await postThreadMessage(owner, {
+        ...where,
+        body: "Who has the slides?",
+        idempotencyKey: "taken-question",
+      })
+      // Atlas takes the room message; Mara answers the room first.
+      const turn = (await claimNextDelivery(atlas, 0, 2, turns))!
+      expect(turn.messageId).toBe(room.messageId)
+      await postThreadMessage(mara, {
+        ...where,
+        body: "I do.",
+        idempotencyKey: "taken-answer",
+        responseTo: room.messageId,
+      })
+      // Atlas's post is refused as the room moved on, and its turn fails to
+      // be tried again: the room has its answer, so it doesn't come back.
+      const failed = await failDelivery(atlas, {
+        messageId: turn.messageId,
+        leaseId: turn.leaseId,
+        retryable: true,
+        code: "CONVERSATION_MOVED",
+        message: "Others wrote first.",
+      })
+      expect(failed.state).toBe("failed")
+      expect(failed.error?.code).toBe("DELIVERY_RETIRED")
+      // Mara's answer still reaches Atlas as a line of its next turn.
+      const next = (await claimNextDelivery(atlas, 0, 2, turns)) as {
+        messageId: string
+        turn?: { messages: Array<{ id: string }> }
+      } | null
+      expect(next?.messageId).not.toBe(room.messageId)
+      expect(next?.turn?.messages.map((line) => line.id) ?? []).not.toContain(room.messageId)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

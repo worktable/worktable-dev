@@ -2850,7 +2850,7 @@ describe("thread service", () => {
   it("never moves a wait's cursor past an item it left for the next read (preview)", async () => {
     await pendingList()
     const asks = []
-    for (let n = 1; n <= PENDING_READ_LIMIT + 1; n += 1)
+    for (let n = 1; n <= PENDING_READ_LIMIT + 2; n += 1)
       asks.push(
         await postThreadMessage(finn, {
           to: "Atlas",
@@ -2863,11 +2863,18 @@ describe("thread service", () => {
     )
     // While the wait takes its turns, the oldest item is offered again
     // elsewhere, as when a turn on it ends: its revision is now the newest.
+    // And another wait of this agent's takes the newest ask.
     const oldest = `thr:${asks[0]!.threadId}:${asks[0]!.messageId}:${identityId}`
+    const newest = asks.at(-1)!
     const taking = spyOn(deliveryStore, "takeSessionTurns").mockImplementationOnce(
       async (...args) => {
         taking.mockRestore()
         releasePendingItems([oldest])
+        await deliveryStore.takeSessionTurns(
+          args[0],
+          [{ key: "other", location: newest.location, threadId: newest.threadId, messageId: newest.messageId, identityId }],
+          { holdId: "other-wait" }
+        )
         return deliveryStore.takeSessionTurns(...args)
       }
     )
@@ -2880,12 +2887,13 @@ describe("thread service", () => {
       })
     try {
       const first = await read()
-      expect(first.more).toBe(1)
-      // Reading on from the cursor it gave still reaches the item it left.
+      expect(first.more).toBe(2)
+      // Reading on from the cursor it gave still reaches the item it left,
+      // and not the one the other wait holds.
       const rest = await read(first.revision)
-      expect(rest.items?.map((item) => item.messageId)).toContain(
-        asks.at(-1)!.messageId
-      )
+      const shown = rest.items?.map((item) => item.messageId)
+      expect(shown).toContain(asks.at(-2)!.messageId)
+      expect(shown).not.toContain(newest.messageId)
     } finally {
       taking.mockRestore()
     }

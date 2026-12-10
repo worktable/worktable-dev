@@ -1043,6 +1043,32 @@ export async function settleLapsedSessionTurns(participantId: string): Promise<v
 }
 
 /**
+ * The asks a turn's lease handed this identity in one thread that still
+ * wait: what one reply under that lease answers. Asks said after the turn was
+ * handed out aren't in it; they wait for the next one.
+ */
+export async function turnAsks(input: {
+  participantId: string
+  leaseId: string
+  identityId: string
+  threadId: string
+  location: ThreadLocation
+}): Promise<string[]> {
+  const conversation = threadLocationKey(input.location)
+  return (await readDeliveryState()).deliveries
+    .filter(
+      (record) =>
+        record.participantId === input.participantId &&
+        record.leaseId === input.leaseId &&
+        record.identityId === input.identityId &&
+        record.threadId === input.threadId &&
+        threadLocationKey(record.location) === conversation &&
+        askWaiting(record)
+    )
+    .map((record) => record.messageId)
+}
+
+/**
  * When the turn this lease holds was handed to a runtime that reads turns
  * whole; undefined for any other runtime, or a lease no longer held.
  */

@@ -42,6 +42,8 @@ import {
   ROOM_MESSAGES_KEY,
   ROOM_PERSON_WORDS_KEY,
   PERSON_WORDS_KEY,
+  TURN_ANSWERS_KEY,
+  messageAssignment,
   threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
@@ -63,6 +65,7 @@ import {
   noteRoomMessage,
   retireRoomMessage,
   retireSeenLines,
+  turnAsks,
   noteThreadMessage,
   turnReadAt,
   noteTurnReadThrough,
@@ -509,11 +512,19 @@ async function readResult(
   delete shown[ROOM_MESSAGES_KEY]
   delete shown[ROOM_PERSON_WORDS_KEY]
   delete shown[PERSON_WORDS_KEY]
+  delete shown[TURN_ANSWERS_KEY]
+  // An assignment a reply answered as part of its turn reads as answered.
+  const shownMessages = messages.map((message) => {
+    const assignment = messageAssignment(thread, message)
+    return assignment === message.responseRequest
+      ? message
+      : { ...message, responseRequest: assignment }
+  })
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-    thread: { ...shown, messages },
-    messages,
+    thread: { ...shown, messages: shownMessages },
+    messages: shownMessages,
     cursor:
       messages.at(-1)?.sequence ??
       (options.after === undefined
@@ -637,6 +648,8 @@ export async function postThreadMessageWithStored(
     (input.spaceId ? { kind: "space", spaceId: input.spaceId } : undefined)
   let recipient: ParticipantRef | undefined
   let result: Awaited<ReturnType<typeof createThread>>
+  // Other asks of a turn this reply answers, beside the one it names.
+  let alsoAnswers: string[] = []
 
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
@@ -822,6 +835,22 @@ export async function postThreadMessageWithStored(
               .reduce((newest, message) => Math.max(newest, message.sequence), 0)
       }
       const replyLocation = location
+      // The turn is the unit: a reply under its lease answers every ask the
+      // turn handed this identity, not only the one it names.
+      alsoAnswers =
+        // Only a claim on the preview surface hands out a turn of several
+        // asks; any other lease holds one.
+        input.deliveryLeaseId && turnMessage
+          ? (
+              await turnAsks({
+                participantId: actor.id,
+                leaseId: input.deliveryLeaseId,
+                identityId: selectedAuthorIdentityId,
+                threadId: existing.id,
+                location: replyLocation,
+              })
+            ).filter((messageId) => messageId !== turnMessage)
+          : []
       const append = async () => {
         await assertCurrentThreadRecipients(
           replyLocation,
@@ -841,6 +870,7 @@ export async function postThreadMessageWithStored(
           idempotencyKey: input.idempotencyKey,
           inReplyTo: input.inReplyTo,
           responseTo,
+          ...(alsoAnswers.length ? { alsoAnswers } : {}),
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
           ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
@@ -999,6 +1029,15 @@ export async function postThreadMessageWithStored(
       identityId: replyingAs,
     })
   }
+  // The other asks of its turn that it answered too.
+  for (const messageId of alsoAnswers)
+    await markThreadDeliveryReplied({
+      messageId,
+      threadId: result.thread.id,
+      location: threadLocation(result.thread),
+      participantId: actor.id,
+      identityId: result.message.authorIdentityId,
+    })
   const resultLocation = threadLocation(result.thread)
   // Replays, including one that lost a race for the thread lock, created
   // nothing new.

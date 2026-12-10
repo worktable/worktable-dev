@@ -27,6 +27,9 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  TURN_ANSWERS_KEY,
+  messageAssignment,
+  threadTurnAnswers,
   ROOM_MESSAGES_KEPT,
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
@@ -147,6 +150,11 @@ export interface AppendThreadMessageInput {
    * since, nothing is saved: the post is refused with what they wrote.
    */
   readThrough?: number
+  /**
+   * The rest of the turn this reply answers: other messages whose open ask
+   * of the writer's identity it answers too, beside the one it names.
+   */
+  alsoAnswers?: readonly string[]
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -1603,8 +1611,14 @@ export async function appendThreadMessage(
     // A mention that asked this identity is answered by replying to it, and
     // a person's reply lets go of every other mention that asked them.
     let answeredMention = false
+    const alsoAnswers = new Set(input.alsoAnswers ?? [])
     const mentionAsks = threadMentionAsks(thread).map((ask) => {
       if (ask.status !== "open") return ask
+      if (
+        alsoAnswers.has(ask.messageId) &&
+        ask.identityId === intent.authorIdentityId
+      )
+        return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
       if (ask.messageId === answeredId && ask.identityId === intent.authorIdentityId) {
         answeredMention = true
         return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
@@ -1616,6 +1630,25 @@ export async function appendThreadMessage(
     mentionAsks.push(
       ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
     )
+    // Other assignments of its turn this reply answers too. An assignment
+    // is answered only by a reply that names it, so these are kept beside
+    // the thread, and the assignments themselves are left as they are.
+    const turnAnswers = thread.messages.flatMap((candidate) => {
+      const request = messageAssignment(thread, candidate)
+      return candidate.id !== answeredId &&
+        alsoAnswers.has(candidate.id) &&
+        request?.identityId === intent.authorIdentityId &&
+        request.status === "open"
+        ? [
+            {
+              messageId: candidate.id,
+              identityId: request.identityId,
+              respondedBy: message.id,
+              resolvedAt: now,
+            },
+          ]
+        : []
+    })
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
@@ -1665,6 +1698,9 @@ export async function appendThreadMessage(
       revision: stored.revision + 1,
       messages: [...messages, message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(turnAnswers.length
+        ? { [TURN_ANSWERS_KEY]: [...threadTurnAnswers(named), ...turnAnswers] }
+        : {}),
       ...(input.mentionedIdentityIds?.length
         ? {
             [BODY_MENTIONS_KEY]: {
@@ -2014,7 +2050,8 @@ export async function assignThreadMessage(
       throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
     }
     replacedIdentityId = message.responseRequest?.identityId
-    if (message.responseRequest?.status === "responded") {
+    // Answered as part of a reply's turn counts as answered here too.
+    if (messageAssignment(prepared, message)?.status === "responded") {
       throw new ThreadError(
         "FORBIDDEN",
         "A completed assignment cannot be changed"
@@ -2097,7 +2134,11 @@ export async function withdrawThreadRequests(
     let changed = false
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
-      if (request?.status !== "open" || !identityIds.has(request.identityId)) {
+      if (
+        messageAssignment(thread, candidate)?.status !== "open" ||
+        !request ||
+        !identityIds.has(request.identityId)
+      ) {
         return candidate
       }
       changed = true

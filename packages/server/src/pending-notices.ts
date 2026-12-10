@@ -267,10 +267,12 @@ export async function noticesFor(
         threadTitle: label(source.threadTitle, TITLE_LIMIT),
         messageId: source.messageId,
         from,
-        // A reply is never quoted unasked, as with comment replies.
+        // A reply is never quoted unasked, as with comment replies; a message
+        // to the room only when a person wrote it in the app.
         personWords:
-          (source.kind === "threadRequest" || source.kind === "threadRoom") &&
-          source.from.kind === "person",
+          source.kind === "threadRoom"
+            ? source.personWords
+            : source.kind === "threadRequest" && source.from.kind === "person",
         personPassage: false,
         excerpt: source.excerpt,
         onTopic: target.threadId === source.threadId,

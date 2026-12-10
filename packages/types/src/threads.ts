@@ -596,6 +596,20 @@ export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
 export const ROOM_MESSAGES_KEY = "roomMessages"
 export const ROOM_MESSAGES_KEPT = 100
 
+/**
+ * Of those, the ones a person wrote in the app: only their words are quoted
+ * to an agent unasked. Kept like the room list, the newest ROOM_MESSAGES_KEPT.
+ */
+export const ROOM_PERSON_WORDS_KEY = "roomPersonWords"
+
+/** A thread's room messages a person wrote in the app, by id. */
+export function threadRoomPersonWords(thread: object): string[] {
+  const parsed = z
+    .array(z.string())
+    .safeParse((thread as Record<string, unknown>)[ROOM_PERSON_WORDS_KEY])
+  return parsed.success ? parsed.data : []
+}
+
 /** A thread's messages to the room, by id; none when it has no readable list. */
 export function threadRoomMessages(thread: object): string[] {
   const parsed = z

@@ -66,6 +66,11 @@ interface DeliveryRecord {
    */
   handedAt?: string
   /**
+   * How far a checked post under this turn's lease showed the agent had
+   * read the thread (preview).
+   */
+  readThrough?: number
+  /**
    * The turn was taken, then went quiet, and was handed back once to its
    * agent. Going quiet again marks it for a person.
    */
@@ -1021,13 +1026,44 @@ export async function settleLapsedSessionTurns(participantId: string): Promise<v
 export async function turnReadAt(
   participantId: string,
   leaseId: string
-): Promise<string | undefined> {
+): Promise<{ handedAt: string; readThrough?: number } | undefined> {
   const state = await readDeliveryState()
   if (!state.turnParticipants.has(participantId)) return undefined
-  return state.deliveries.find(
+  const record = state.deliveries.find(
     (record) =>
       record.participantId === participantId && record.leaseId === leaseId
-  )?.handedAt
+  )
+  return record?.handedAt
+    ? {
+        handedAt: record.handedAt,
+        ...(record.readThrough !== undefined
+          ? { readThrough: record.readThrough }
+          : {}),
+      }
+    : undefined
+}
+
+/**
+ * A checked post under this lease showed its writer had read the thread up
+ * to this message: later posts in the turn are checked from there.
+ */
+export async function noteTurnReadThrough(
+  participantId: string,
+  leaseId: string,
+  sequence: number
+): Promise<void> {
+  await serialized(async () => {
+    const file = await loadFile()
+    const turn = file.deliveries.filter(
+      (record) =>
+        record.participantId === participantId &&
+        record.leaseId === leaseId &&
+        (record.readThrough ?? 0) < sequence
+    )
+    if (!turn.length) return
+    for (const record of turn) record.readThrough = sequence
+    await saveFile(file)
+  })
 }
 
 /** One item a session's wait would show: a thread request or a comment request. */
@@ -1611,6 +1647,37 @@ export async function noteRoomMessage(input: {
     await saveFile(file)
     for (const record of added) notify(record)
     return added.map((record) => record.participantId)
+  })
+}
+
+/**
+ * An agent answered a person's message to the room: other agents' copies of
+ * it that no turn has taken yet are let go.
+ */
+export async function retireRoomMessage(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  answeredBy: string
+}): Promise<void> {
+  const conversation = threadLocationKey(input.location)
+  await serialized(async () => {
+    const file = await loadFile()
+    const now = new Date().toISOString()
+    const waiting = file.deliveries.filter(
+      (record) =>
+        record.context === true &&
+        record.state === "queued" &&
+        record.batchId === undefined &&
+        record.messageId === input.messageId &&
+        record.threadId === input.threadId &&
+        record.participantId !== input.answeredBy &&
+        threadLocationKey(record.location) === conversation
+    )
+    if (!waiting.length) return
+    for (const record of waiting) letGo(record, now)
+    await saveFile(file)
+    for (const record of waiting) notify(record)
   })
 }
 
@@ -2317,6 +2384,7 @@ export async function claimThreadDelivery(
       for (const record of turn) {
         record.batchId = turnId
         record.handedAt = now
+        record.readThrough = undefined
         // A runtime's lease: no session's wait holds it.
         record.session = undefined
         record.state = "leased"

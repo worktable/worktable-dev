@@ -28,6 +28,8 @@ import {
   threadBodyMentions,
   MENTION_ASKS_KEY,
   ROOM_MESSAGES_KEPT,
+  ROOM_PERSON_WORDS_KEY,
+  threadRoomPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,
   mentionAsksByMessage,
@@ -137,6 +139,8 @@ export interface AppendThreadMessageInput {
    * for every agent there to read (preview).
    */
   toRoom?: boolean
+  /** A person wrote it in the app: its words may be quoted to an agent. */
+  writtenInApp?: boolean
   /**
    * The newest message the writer has read here. When others have written
    * since, nothing is saved: the post is refused with what they wrote.
@@ -383,6 +387,8 @@ export interface ThreadReplyDigest {
   /** The member told of it: the answered message's author. */
   memberId: string
   identityId: string
+  /** A person wrote it in the app, so its words may be quoted (rooms). */
+  personWords?: boolean
 }
 
 /**
@@ -539,6 +545,7 @@ function digestThread(thread: Thread): ThreadDigest {
   const rooms: ThreadReplyDigest[] = []
   if (thread.members.length > 2) {
     const roomMessages = new Set(threadRoomMessages(thread))
+    const personWords = new Set(threadRoomPersonWords(thread))
     const agents = new Set(
       thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
     )
@@ -566,7 +573,11 @@ function digestThread(thread: Thread): ThreadDigest {
         if ((lastWrote.get(reader.memberId) ?? -1) > index) continue
         if (message.reactions?.some((reaction) => reaction.by === reader.memberId))
           continue
-        rooms.push({ message, ...reader })
+        rooms.push({
+          message,
+          ...reader,
+          personWords: personWords.has(message.id),
+        })
       }
     })
   }
@@ -1636,6 +1647,14 @@ export async function appendThreadMessage(
             [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(
               -ROOM_MESSAGES_KEPT
             ),
+            ...(input.writtenInApp
+              ? {
+                  [ROOM_PERSON_WORDS_KEY]: [
+                    ...threadRoomPersonWords(named),
+                    message.id,
+                  ].slice(-ROOM_MESSAGES_KEPT),
+                }
+              : {}),
           }
         : {}),
       updatedAt: now,

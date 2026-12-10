@@ -133,6 +133,8 @@ export interface PendingThreadRoomSource {
   createdAt: string
   from: PendingActor
   excerpt: string
+  /** A person wrote it in the app: its words may be quoted unasked. */
+  personWords: boolean
 }
 
 /** Someone replied to the recipient's comment or reply, on a comment. */
@@ -840,7 +842,7 @@ function threadReplyItems(digest: ThreadDigest): Derived[] {
 function threadRoomItems(digest: ThreadDigest): Derived[] {
   if (!repliesTell()) return []
   const thread = digest.summary
-  return digest.rooms.flatMap(({ message, memberId, identityId }): Derived[] => {
+  return digest.rooms.flatMap(({ message, memberId, identityId, personWords }): Derived[] => {
     const member = thread.members.find(
       (candidate) => candidate.id === message.authorMemberId
     )
@@ -875,6 +877,7 @@ function threadRoomItems(digest: ThreadDigest): Derived[] {
             name: author?.name ?? member?.name ?? "Someone",
           },
           excerpt: excerpt(message.body),
+          personWords: personWords === true,
         },
       },
     ]

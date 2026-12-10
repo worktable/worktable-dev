@@ -960,6 +960,47 @@ describe("thread MCP operations", () => {
     }
   })
 
+  it("checks a turn's post from what checked posts showed, never from one the check didn't see, on the preview surface", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const scopes = ["threads:read", "threads:write", "threads:participate"]
+      const atlasPreview = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+      const finnClient = await connect("claude-code@work", finn, scopes)
+      await atlasPreview.listTools()
+      const asked = (await call(finnClient, "worktable_threads_write", {
+        action: "post", to: "Atlas", body: "Check the launch link.", idempotencyKey: "frontier-ask",
+      })) as { threadId: string; messageId: string; location: unknown }
+      const claimed = await atlasPreview.callTool({
+        name: "worktable_delivery_claim",
+        arguments: { waitSeconds: 0, threadLocationVersion: 2, turns: true },
+      })
+      const turn = (claimed.structuredContent as { delivery: { leaseId: string; location: unknown } }).delivery
+      // Finn adds a line, then Atlas posts without the check, as over HTTP.
+      await call(finnClient, "worktable_threads_write", {
+        action: "post", threadId: asked.threadId, body: "Use staging, not production.",
+        idempotencyKey: "frontier-line", responseIdentityId: null, notifyIdentityIds: [],
+      })
+      await postThreadMessage(
+        { agent: "openclaw@personal", principal: atlas, scopes },
+        { threadId: asked.threadId, body: "Looking now.", idempotencyKey: "frontier-unchecked", responseIdentityId: null, notifyIdentityIds: [] }
+      )
+      // Atlas's checked answer under its lease still shows it Finn's line.
+      const refused = await atlasPreview.callTool({
+        name: "worktable_threads_post",
+        arguments: {
+          location: turn.location, threadId: asked.threadId, body: "It works.",
+          idempotencyKey: "frontier-answer", responseTo: asked.messageId, deliveryLeaseId: turn.leaseId,
+        },
+      })
+      expect(refused.isError).toBe(true)
+      expect(JSON.stringify(refused.content)).toContain("Use staging, not production.")
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("keeps runtime delivery inaccessible to a normal thread client", async () => {
     const client = await connect("claude-code@work", finn, [
       "threads:read",

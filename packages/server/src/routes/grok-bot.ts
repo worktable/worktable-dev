@@ -24,7 +24,7 @@ import {
 import {
   commentRequestOpen,
   postThreadMessageWithStored,
-  readThreadMessage,
+  threadAskOpen,
 } from "../thread-service.ts"
 import { notifyWorkspaceChange } from "../workspace-events.ts"
 import { assertSpaceAccess, canAccessWorktableThreads } from "../team-policy.ts"
@@ -214,16 +214,6 @@ grokBotRouter.post("/:id/check", async (c) => {
   notifyWorkspaceChange({ type: "participants" })
   return c.json({ ok: true, probe })
 })
-async function threadRequestOpen(
-  identity: Parameters<typeof readThreadMessage>[0],
-  delivery: Parameters<typeof readThreadMessage>[1] & { identityId: string }
-): Promise<boolean> {
-  const { message } = await readThreadMessage(identity, delivery)
-  return (
-    message.responseRequest?.status === "open" &&
-    message.responseRequest.identityId === delivery.identityId
-  )
-}
 
 grokBotRouter.post("/:id/retry", async (c) => {
   const connection = (await readGrokBots()).find(
@@ -252,7 +242,7 @@ grokBotRouter.post("/:id/retry", async (c) => {
             uncertain.messageId,
             connection.participantId
           ))
-        : !(await threadRequestOpen(c.get("identity"), uncertain))
+        : !(await threadAskOpen(uncertain))
     ) {
       return c.json(
         { error: "This assignment is no longer open", code: "CONFLICT" },

@@ -35,6 +35,12 @@ import {
   threadLocationKey,
   ThreadTitleSchema,
   type ThreadRenameResult,
+  bodyMentions,
+  BODY_MENTIONS_KEY,
+  threadBodyMentions,
+  MENTION_ASKS_KEY,
+  mentionAsksByMessage,
+  messageAsks,
 } from "@worktable/types"
 import { hasScope, listTokens, type TokenIdentity } from "./token-store.ts"
 import { getAppDir } from "./app-storage.ts"
@@ -170,16 +176,21 @@ function latestActivity(
   )
 }
 
+/** The replies that answered what a message asked: its assignment or mentions. */
 function responseMessages(
-  messages: ThreadReadResult["thread"]["messages"],
+  thread: Thread,
   messageId: string | undefined
 ): ThreadReadResult["messages"] {
-  if (!messageId) return []
-  const respondedBy = messages.find((message) => message.id === messageId)
-    ?.responseRequest?.respondedBy
-  if (!respondedBy) return []
-  const response = messages.find((message) => message.id === respondedBy)
-  return response ? [response] : []
+  const source = messageId
+    ? thread.messages.find((message) => message.id === messageId)
+    : undefined
+  if (!source) return []
+  const respondedBy = new Set(
+    messageAsks(thread, source).flatMap((ask) =>
+      ask.respondedBy ? [ask.respondedBy] : []
+    )
+  )
+  return thread.messages.filter((message) => respondedBy.has(message.id))
 }
 
 function expectedActivityTerminal(
@@ -359,6 +370,35 @@ async function assertCurrentThreadRecipients(
   }
 }
 
+/**
+ * Of these identities, those whose member may reply here: a person's mention
+ * asks only them, and only tells a reader.
+ */
+async function identitiesThatMayReply(
+  location: ThreadLocation,
+  identityIds: readonly string[],
+  thread?: ThreadReadResult["thread"]
+): Promise<string[]> {
+  if (!identityIds.length) return []
+  // Who may reply here, as the composer offers them: on Teams by their grant
+  // to this Space, locally by Threads access and the Space limits their
+  // owner set.
+  const respondents = new Set(
+    (await listThreadParticipants(undefined, location)).map(
+      (participant) => participant.id
+    )
+  )
+  return identityIds.filter((identityId) => {
+    const memberId =
+      thread?.identities.find((identity) => identity.id === identityId)
+        ?.memberId ??
+      [...respondents].find(
+        (id) => defaultConversationIdentityId(id) === identityId
+      )
+    return memberId !== undefined && respondents.has(memberId)
+  })
+}
+
 async function participantContextForUnknownDefaultIdentities(
   identities: ThreadReadResult["thread"]["identities"],
   identityIds: string[],
@@ -437,10 +477,15 @@ async function readResult(
       identity.status === "active"
   )
   const latestSequence = thread.messages.at(-1)?.sequence ?? 0
+  // Whom people's mentions asked is the server's to keep: a page shows each
+  // message's asks through its activity, never the thread's whole history.
+  const shown: Record<string, unknown> & typeof thread = { ...thread }
+  delete shown[MENTION_ASKS_KEY]
+  delete shown[BODY_MENTIONS_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-    thread: { ...thread, messages },
+    thread: { ...shown, messages },
     messages,
     cursor:
       messages.at(-1)?.sequence ??
@@ -475,16 +520,17 @@ function latestThreadSummaryActivity(
   lapsed?: ReadonlySet<string>
 ): ThreadActivity | undefined {
   if (activities.length === 0) return undefined
+  // A message can ask several identities: its assignment and its mentions.
   const requests = new Map(
     threadRequests.map((request) => [
-      request.messageId,
+      `${request.messageId}\0${request.responseRequest.identityId}`,
       request.responseRequest,
     ])
   )
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index]!
-    const request = requests.get(activity.messageId)
-    if (!request || request.identityId !== activity.identityId) continue
+    const request = requests.get(`${activity.messageId}\0${activity.identityId}`)
+    if (!request) continue
     if (request.status === "open" && lapsed?.has(activity.participantId)) {
       continue
     }
@@ -509,7 +555,10 @@ function asksIdentity(
   identityId: string
 ): boolean {
   const message = thread.messages.find((candidate) => candidate.id === messageId)
-  return !message || message.responseRequest?.identityId === identityId
+  return (
+    !message ||
+    messageAsks(thread, message).some((ask) => ask.identityId === identityId)
+  )
 }
 
 export async function postThreadMessage(
@@ -565,20 +614,41 @@ export async function postThreadMessageWithStored(
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
-    // A retry keeps what its saved reply was: an answer to the turn's message
-    // only if it was recorded as one, whatever was assigned since.
+    // A retry is checked against what its saved message was, whatever has
+    // changed since.
     const saved = existing.messages.find(
       (message) =>
         message.authorMemberId === actor.id &&
         message.idempotencyKey === input.idempotencyKey
     )
+    // A person's @Name asks the member it names, as an assignment does:
+    // read from the body, against the thread's identities, and added to
+    // whom the message's own fields address. A retry takes the ones its
+    // saved message named, not today's names; one saved with none on record
+    // is read again.
+    const mentioned =
+      actor.kind !== "human"
+        ? []
+        : ((saved && threadBodyMentions(existing)[saved.id]) ??
+          bodyMentions(
+            input.body,
+            existing.identities.filter(
+              (candidate) => candidate.status === "active"
+            ),
+            actor.id
+          ))
+    // A retry keeps what its saved reply was: an answer to the turn's message,
+    // its assignment or a mention, only if it was recorded as one, whatever
+    // was assigned since.
     if (
       turnMessage &&
       !(saved
         ? existing.messages.some(
             (message) =>
               message.id === turnMessage &&
-              message.responseRequest?.respondedBy === saved.id
+              messageAsks(existing, message).some(
+                (ask) => ask.respondedBy === saved.id
+              )
           )
         : asksIdentity(existing, turnMessage, replyingAs))
     ) {
@@ -590,6 +660,7 @@ export async function postThreadMessageWithStored(
       authorIdentityId: input.authorIdentityId,
       to: input.to,
       notifyIdentityIds: input.notifyIdentityIds,
+      ...(mentioned.length ? { mentionedIdentityIds: mentioned } : {}),
       responseIdentityId: input.responseIdentityId,
       body: input.body,
       idempotencyKey: input.idempotencyKey,
@@ -673,16 +744,16 @@ export async function postThreadMessageWithStored(
           leaseId: input.deliveryLeaseId,
         })
       }
-      // An answer to an ask, in a thread of three or more, is for the room:
-      // there is no one "other" member to infer, and it asks nobody back.
-      const answersInRoom =
-        input.responseTo !== undefined &&
+      // A message that names nobody, in a thread of three or more, is for
+      // the room: there is no one "other" member to infer, and it asks
+      // nobody. In a thread of two it is for the other member, as before.
+      const toRoom =
         existing.members.filter((member) => member.id !== actor.id).length > 1
       recipient = explicitRecipient
         ? explicitRecipient
         : input.notifyIdentityIds === undefined &&
             input.responseIdentityId === undefined &&
-            !answersInRoom
+            !toRoom
           ? otherParticipant(existing.members, actor.id)
           : undefined
       const replyLocation = location
@@ -699,6 +770,7 @@ export async function postThreadMessageWithStored(
           authorIdentityId: input.authorIdentityId,
           recipient,
           notifyIdentityIds: input.notifyIdentityIds,
+          ...(mentioned.length ? { mentionedIdentityIds: mentioned } : {}),
           responseIdentityId: input.responseIdentityId,
           body: input.body,
           idempotencyKey: input.idempotencyKey,
@@ -707,6 +779,15 @@ export async function postThreadMessageWithStored(
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
           ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
+          ...(actor.kind === "human"
+            ? {
+                mentionAskIdentityIds: await identitiesThatMayReply(
+                  replyLocation,
+                  [...(input.notifyIdentityIds ?? []), ...mentioned],
+                  existing
+                ),
+              }
+            : {}),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -772,6 +853,14 @@ export async function postThreadMessageWithStored(
       const attentionContext = await participantContextForUnknownDefaultIdentities([], targetIds, location)
       await assertCurrentThreadRecipients(location, actor.id, recipient, input)
       result = await createThread(location, {
+        ...(actor.kind === "human"
+          ? {
+              mentionAskIdentityIds: await identitiesThatMayReply(
+                location,
+                input.notifyIdentityIds ?? []
+              ),
+            }
+          : {}),
         title: input.title,
         author: actor,
         authorIdentityId: input.authorIdentityId,
@@ -790,6 +879,7 @@ export async function postThreadMessageWithStored(
   }
 
   if (responseTo) {
+    // The ask it answers is its author's: the assignment, or a mention.
     const responseRequest = result.thread.messages.find(
       (message) => message.id === responseTo
     )?.responseRequest
@@ -798,7 +888,10 @@ export async function postThreadMessageWithStored(
       threadId: result.thread.id,
       location: threadLocation(result.thread),
       participantId: actor.id,
-      identityId: responseRequest?.identityId,
+      identityId:
+        responseRequest?.identityId === result.message.authorIdentityId
+          ? responseRequest.identityId
+          : result.message.authorIdentityId,
     })
   } else if (turnMessage) {
     await markThreadDeliveryReplied({
@@ -832,36 +925,38 @@ export async function postThreadMessageWithStored(
         : {}),
     })
   }
-  const activity = result.message.responseRequest
-    ? await (async (request) => {
-        const target = result.thread.identities.find(
-          (identity) => identity.id === request.identityId
-        )
-        if (!target) {
-          throw new ThreadError(
-            "FORBIDDEN",
-            `Response target is not part of this thread: ${request.identityId}`
-          )
-        }
-        return (
-          (await getThreadActivity(
-            resultLocation,
-            result.thread.id,
-            result.message.id,
-            request.identityId
-          )) ??
-          (await queueThreadDelivery({
-            messageId: result.message.id,
-            threadId: result.thread.id,
-            location: resultLocation,
-            authorId: actor.id,
-            participantId: target.memberId,
-            identityId: target.id,
-            threadRevision: result.thread.revision,
-          }))
-        )
-      })(result.message.responseRequest)
-    : undefined
+  // Every open ask of the message waits on its identity: its assignment,
+  // and each member a person's mention asked. The first is its activity.
+  let activity: ThreadActivity | undefined
+  for (const request of messageAsks(result.thread, result.message)) {
+    if (request.status !== "open") continue
+    const target = result.thread.identities.find(
+      (identity) => identity.id === request.identityId
+    )
+    if (!target) {
+      throw new ThreadError(
+        "FORBIDDEN",
+        `Response target is not part of this thread: ${request.identityId}`
+      )
+    }
+    const queued =
+      (await getThreadActivity(
+        resultLocation,
+        result.thread.id,
+        result.message.id,
+        request.identityId
+      )) ??
+      (await queueThreadDelivery({
+        messageId: result.message.id,
+        threadId: result.thread.id,
+        location: resultLocation,
+        authorId: actor.id,
+        participantId: target.memberId,
+        identityId: target.id,
+        threadRevision: result.thread.revision,
+      }))
+    activity ??= queued
+  }
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.
   await noteThreadMessage({
@@ -1530,6 +1625,25 @@ export async function readThreadMessage(
   return { message }
 }
 
+/** Whether a thread message still waits on this identity's answer. */
+export async function threadAskOpen(input: {
+  location?: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<boolean> {
+  const thread = await findThread(input.threadId, input.location)
+  const message = thread.messages.find(
+    (candidate) => candidate.id === input.messageId
+  )
+  if (!message) {
+    throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+  }
+  return messageAsks(thread, message).some(
+    (ask) => ask.status === "open" && ask.identityId === input.identityId
+  )
+}
+
 async function threadForManagement(
   identity: ThreadIdentity,
   location: ThreadLocation,
@@ -1726,7 +1840,7 @@ export async function waitForThreadReply(
       ? freshThread.messages.find((message) => message.id === input.messageId)
       : undefined
     const expectedResponseMessages = responseMessages(
-      freshThread.messages,
+      freshThread,
       input.messageId
     )
     const current = awaitedResult(
@@ -1813,7 +1927,7 @@ export async function waitForThreadReply(
         actorId,
         input.after,
         input.messageId,
-        responseMessages(finalThread.messages, input.messageId)
+        responseMessages(finalThread, input.messageId)
       )
       const finalExpectedReplyIdentityId = input.messageId
         ? finalThread.messages.find((message) => message.id === input.messageId)
@@ -2092,6 +2206,7 @@ export async function claimNextDelivery(
       const current: Array<{ message: ThreadMessage; ask: boolean }> = []
       const stale: string[] = []
       let missing = false
+      const mentions = mentionAsksByMessage(thread)
       for (const member of claim.messages ?? []) {
         const message = thread.messages.find(
           (candidate) => candidate.id === member.messageId
@@ -2101,8 +2216,9 @@ export async function claimNextDelivery(
           message !== undefined &&
           present &&
           (!member.ask ||
-            (message.responseRequest?.status === "open" &&
-              message.responseRequest.identityId === claim.identityId))
+            messageAsks(thread, message, mentions).some(
+              (ask) => ask.status === "open" && ask.identityId === claim.identityId
+            ))
         if (applies) current.push({ message, ask: member.ask })
         else stale.push(member.messageId)
       }

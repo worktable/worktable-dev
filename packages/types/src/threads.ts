@@ -555,6 +555,174 @@ export type LegacyThreadMessage = z.infer<typeof LegacyThreadMessageSchema>
 export type ThreadMember = z.infer<typeof ThreadMemberSchema>
 export type ConversationIdentity = z.infer<typeof ConversationIdentitySchema>
 export type ThreadResponseRequest = z.infer<typeof ThreadResponseRequestSchema>
+
+/** What one message asks of one conversation identity. */
+export type ThreadAsk = ThreadResponseRequest
+
+/** An ask a person's @mention made, and how it ended. */
+export type ThreadMentionAsk = ThreadAsk & { messageId: string }
+
+/**
+ * The asks people's @mentions made, kept at the thread's top level, which
+ * every V3 reader keeps as it is. Mentions from before they asked, and every
+ * agent's, are not there: those only tell. Kept out of the schema, so no
+ * listed result changes shape.
+ */
+export const MENTION_ASKS_KEY = "mentionAsks"
+
+const ThreadMentionAskSchema = z
+  .object({
+    messageId: z.string(),
+    identityId: z.string(),
+    status: z.enum(["open", "responded", "withdrawn"]),
+    respondedBy: z.string().optional(),
+    resolvedAt: z.string().optional(),
+  })
+  .strict()
+
+/** A thread's mention-asks; none when it has no readable list. */
+export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
+  const parsed = z
+    .array(ThreadMentionAskSchema)
+    .safeParse((thread as Record<string, unknown>)[MENTION_ASKS_KEY])
+  return parsed.success ? parsed.data : []
+}
+
+/** A thread's mention-asks by message, read once for a pass over the thread. */
+export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
+  const byMessage = new Map<string, ThreadAsk[]>()
+  for (const { messageId, ...ask } of threadMentionAsks(thread)) {
+    const asks = byMessage.get(messageId)
+    if (asks) asks.push(ask)
+    else byMessage.set(messageId, [ask])
+  }
+  return byMessage
+}
+
+/**
+ * What a message asks, and of whom: its assigned request, then its mentions'.
+ * An assignment stands for a mention of the same identity. A pass over many
+ * messages hands in mentionAsksByMessage(thread).
+ */
+export function messageAsks(
+  thread: object,
+  message: ThreadMessageV3,
+  mentions: Map<string, ThreadAsk[]> = mentionAsksByMessage(thread)
+): ThreadAsk[] {
+  const request = message.responseRequest
+  const asked = (mentions.get(message.id) ?? []).filter(
+    (ask) => ask.identityId !== request?.identityId
+  )
+  return request ? [request, ...asked] : asked
+}
+
+/**
+ * The asks a person's message makes of the identities it notifies that may
+ * reply: each one not already asked by its assignment and not the author's
+ * own.
+ */
+export function newMentionAsks(
+  thread: { identities: readonly { id: string; memberId: string }[] },
+  message: ThreadMessageV3,
+  mayReply: readonly string[]
+): ThreadMentionAsk[] {
+  return message.notifyIdentityIds
+    .flatMap((identityId) => {
+      if (!mayReply.includes(identityId)) return []
+      if (identityId === message.responseRequest?.identityId) return []
+      const identity = thread.identities.find((candidate) => candidate.id === identityId)
+      if (!identity || identity.memberId === message.authorMemberId) return []
+      return [{ messageId: message.id, identityId, status: "open" as const }]
+    })
+    .slice(0, MAX_MENTION_ASKS)
+}
+
+/** The most members one message's mentions ask; mentions past it only tell. */
+export const MAX_MENTION_ASKS = 10
+
+/** The most @ marks a body is read for mentions; more are left as text. */
+export const MAX_BODY_MENTION_MARKS = 100
+
+/** The whole character before index i, a surrogate pair read as one. */
+function characterBefore(text: string, index: number): string {
+  if (index <= 0) return ""
+  const low = text.charCodeAt(index - 1)
+  const start =
+    index >= 2 &&
+    low >= 0xdc00 &&
+    low <= 0xdfff &&
+    text.charCodeAt(index - 2) >= 0xd800 &&
+    text.charCodeAt(index - 2) <= 0xdbff
+      ? index - 2
+      : index - 1
+  return String.fromCodePoint(text.codePointAt(start)!)
+}
+
+/** The whole character at index i, a surrogate pair read as one. */
+function characterAt(text: string, index: number): string {
+  const point = text.codePointAt(index)
+  return point === undefined ? "" : String.fromCodePoint(point)
+}
+
+/**
+ * The identities a body mentions as @Name, from these. At each @ the longest
+ * name that fits wins, so @Claude Code is not also @Claude, and a name the
+ * author goes by is matched before being left out: "@Ann Marie" by Ann Marie
+ * names nobody, not Ann. Only the first MAX_BODY_MENTION_MARKS marks are read.
+ */
+export function bodyMentions(
+  body: string,
+  identities: readonly { id: string; name: string; memberId?: string }[],
+  authorMemberId?: string
+): string[] {
+  const byName = new Map<string, string>()
+  for (const identity of identities) {
+    const name = identity.name.toLowerCase()
+    if (name && !byName.has(name)) byName.set(name, identity.id)
+  }
+  const lengths = [...new Set([...byName.keys()].map((name) => name.length))].sort(
+    (a, b) => b - a
+  )
+  const found = new Set<string>()
+  let marks = 0
+  for (const at of body.matchAll(/@/g)) {
+    if (++marks > MAX_BODY_MENTION_MARKS) break
+    const index = at.index ?? 0
+    if (/[\p{L}\p{N}_@]/u.test(characterBefore(body, index))) continue
+    for (const length of lengths) {
+      const end = index + 1 + length
+      if (end > body.length) continue
+      const id = byName.get(body.slice(index + 1, end).toLowerCase())
+      if (id && !/[\p{L}\p{N}_]/u.test(characterAt(body, end))) {
+        found.add(id)
+        break
+      }
+    }
+  }
+  const authors = new Set(
+    identities.flatMap((identity) =>
+      authorMemberId !== undefined && identity.memberId === authorMemberId
+        ? [identity.id]
+        : []
+    )
+  )
+  return [...found].filter((id) => !authors.has(id))
+}
+
+/**
+ * The identities each person's message named by @mention in its body, as
+ * they were when it was posted: a retry checks against these, whatever the
+ * names are now. Kept at the thread's top level like mention-asks.
+ */
+export const BODY_MENTIONS_KEY = "bodyMentions"
+
+/** A thread's saved body mentions by message; none when it has no readable record. */
+export function threadBodyMentions(thread: object): Record<string, string[]> {
+  const parsed = z
+    .record(z.string(), z.array(z.string()))
+    .safeParse((thread as Record<string, unknown>)[BODY_MENTIONS_KEY])
+  return parsed.success ? parsed.data : {}
+}
 export type ThreadMessageV3 = z.infer<typeof ThreadMessageV3Schema>
 export type ThreadMessage = ThreadMessageV3
 export type ThreadLocation = z.infer<typeof ThreadLocationSchema>

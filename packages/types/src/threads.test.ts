@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
+  bodyMentions,
+  MAX_BODY_MENTION_MARKS,
   ThreadSchema,
   ThreadV3Schema,
   threadLocation,
@@ -30,6 +32,32 @@ const base = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 }
+
+describe("mentions in a message body", () => {
+  it("finds each @Name, the longest name that fits, never inside a word", () => {
+    const identities = [
+      { id: "idt_claude", name: "Claude" },
+      { id: "idt_claude_code", name: "Claude Code" },
+      { id: "idt_pip", name: "Pip" },
+    ]
+    expect(
+      bodyMentions("@claude code and @Pip, mail ops@pip.dev", identities).sort()
+    ).toEqual(["idt_claude_code", "idt_pip"])
+    expect(bodyMentions("@Claude, and @Pipeline", identities)).toEqual(["idt_claude"])
+    // A name the author goes by is matched first, then left out.
+    const people = [
+      { id: "idt_ann", name: "Ann", memberId: "ptc_ann" },
+      { id: "idt_ann_marie", name: "Ann Marie", memberId: "ptc_author" },
+    ]
+    expect(bodyMentions("@Ann Marie, notes for later", people, "ptc_author")).toEqual([])
+    // Whole characters on either side: a letter beyond the basic plane
+    // joins a name, an emoji doesn't.
+    expect(bodyMentions("𝐀@Pip and @Pip𝐀", identities)).toEqual([])
+    expect(bodyMentions("😀@Pip", identities)).toEqual(["idt_pip"])
+    // Only the first marks are read.
+    expect(bodyMentions(`${"@x ".repeat(MAX_BODY_MENTION_MARKS)}@Pip`, identities)).toEqual([])
+  })
+})
 
 describe("portable thread versions", () => {
   it("parses V1 and normalizes its Space location", () => {

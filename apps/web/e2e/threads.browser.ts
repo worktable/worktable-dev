@@ -248,7 +248,8 @@ test("starts with multiple mentions and a separately chosen responder", async ({
   const names = new Map(saved.thread.identities.map((identity: {id: string; name: string}) => [identity.id, identity.name]))
   expect(saved.messages[0].notifyIdentityIds.map((id: string) => names.get(id))).toEqual(["Finn"])
   expect(names.get(saved.messages[0].responseRequest.identityId)).toBe("Atlas")
-  expect(saved.activities).toHaveLength(1)
+  // A person's mention asks too: Atlas answers the assignment, Finn the mention.
+  expect(saved.activities.map((activity: {identityId: string}) => names.get(activity.identityId)).sort()).toEqual(["Atlas", "Finn"])
 })
 
 test("recovers committed creation and direct replies after participant refresh failure", async ({

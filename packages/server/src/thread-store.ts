@@ -24,12 +24,19 @@ import type {
 } from "@worktable/types"
 import {
   defaultConversationIdentityId,
+  BODY_MENTIONS_KEY,
+  threadBodyMentions,
+  MENTION_ASKS_KEY,
+  mentionAsksByMessage,
+  messageAsks,
+  newMentionAsks,
   PortableThreadSchema,
   prospectiveDefaultConversationIdentities,
   THREAD_LIFETIME_KEY,
   ThreadV3Schema,
   ThreadTitleSchema,
   threadBodyMentionsIdentity,
+  threadMentionAsks,
   threadLifetimeChoice,
   threadLocation,
   threadLocationKey,
@@ -101,6 +108,16 @@ export interface AppendThreadMessageInput {
    * one: in the app, the newest message from someone else above the box.
    */
   answering?: string
+  /**
+   * The identities a person's body mentions as @Name, notified on top of
+   * whom the fields above address.
+   */
+  mentionedIdentityIds?: readonly string[]
+  /**
+   * The notified identities its mentions ask, as a person's do: those who may
+   * reply here. An agent's mentions only tell.
+   */
+  mentionAskIdentityIds?: readonly string[]
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -402,20 +419,22 @@ function idempotencyMatchKey(authorMemberId: string, key: string): string {
 function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
+  const mentions = mentionAsksByMessage(thread)
   for (const message of thread.messages) {
-    const responseRequest = message.responseRequest
-    if (!responseRequest) continue
-    const reply = responseRequest.respondedBy
-      ? byId.get(responseRequest.respondedBy)
-      : undefined
-    requests.push({
-      messageId: message.id,
-      authorMemberId: message.authorMemberId,
-      createdAt: message.createdAt,
-      responseRequest,
-      ...(reply ? { repliedAt: reply.createdAt } : {}),
-      ...(responseRequest.status === "open" ? { openMessage: message } : {}),
-    })
+    // Its assigned request, and each identity a person's mention asked.
+    for (const responseRequest of messageAsks(thread, message, mentions)) {
+      const reply = responseRequest.respondedBy
+        ? byId.get(responseRequest.respondedBy)
+        : undefined
+      requests.push({
+        messageId: message.id,
+        authorMemberId: message.authorMemberId,
+        createdAt: message.createdAt,
+        responseRequest,
+        ...(reply ? { repliedAt: reply.createdAt } : {}),
+        ...(responseRequest.status === "open" ? { openMessage: message } : {}),
+      })
+    }
   }
   // A reply stops telling its author once they write in the thread after
   // it or react to it.
@@ -745,6 +764,20 @@ function messageCreationIntent(message: ThreadMessage): {
   )
 }
 
+/**
+ * Whom a person's post naming members only in its body was addressed to: the
+ * member it asked, when it was inferred to ask one, never one it mentioned.
+ */
+function mentionRetryRecipient(
+  thread: Thread,
+  message: ThreadMessage
+): ParticipantRef | undefined {
+  const asked = messageCreationIntent(message).responseIdentityId
+  const memberId = thread.identities.find((identity) => identity.id === asked)
+    ?.memberId
+  return thread.members.find((member) => member.id === memberId)
+}
+
 function messageRecipientForRetry(
   thread: Thread,
   message: ThreadMessage,
@@ -798,7 +831,10 @@ function resolvedIntent(
       "The recipient has no active conversation identity in this thread"
     )
   }
-  const requestedNotifyIdentityIds = input.notifyIdentityIds ?? []
+  const requestedNotifyIdentityIds = [
+    ...(input.notifyIdentityIds ?? []),
+    ...(input.mentionedIdentityIds ?? []),
+  ]
   const responseIdentityId =
     input.responseIdentityId === null
       ? undefined
@@ -875,9 +911,13 @@ function responseTargetForMessage(
   thread: Thread,
   messageId: string
 ): string | undefined {
-  return thread.messages.find(
-    (source) => source.responseRequest?.respondedBy === messageId
-  )?.id
+  return (
+    thread.messages.find(
+      (source) => source.responseRequest?.respondedBy === messageId
+    )?.id ??
+    threadMentionAsks(thread).find((ask) => ask.respondedBy === messageId)
+      ?.messageId
+  )
 }
 
 /**
@@ -1003,7 +1043,9 @@ export function findThreadAppendRetry(
           (member) => member.id === input.to ||
             member.name.toLocaleLowerCase() === recipientNeedle
         )
-      : messageRecipientForRetry(thread, existing, input.author.id)
+      : input.mentionedIdentityIds?.length
+        ? mentionRetryRecipient(thread, existing)
+        : messageRecipientForRetry(thread, existing, input.author.id)
   const intendedRecipient = hasExplicitTargets
     ? true
     : input.to
@@ -1218,6 +1260,11 @@ export async function createThread(
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
     }
+    const mentionAsks = newMentionAsks(
+      { identities },
+      message,
+      input.mentionAskIdentityIds ?? []
+    )
     const thread: Thread = {
       type: "worktable.thread",
       version: 3,
@@ -1233,6 +1280,7 @@ export async function createThread(
       identities,
       revision: 1,
       messages: [message],
+      ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1317,9 +1365,12 @@ export async function appendThreadMessage(
           )
         : []
     )
+    const mentions = mentionAsksByMessage(thread)
     const waitsOnAuthor = (candidate: ThreadMessage) =>
-      candidate.responseRequest?.status === "open" &&
-      candidate.responseRequest.identityId === intent.authorIdentityId
+      messageAsks(thread, candidate, mentions).some(
+        (ask) =>
+          ask.status === "open" && ask.identityId === intent.authorIdentityId
+      )
     const answeredId =
       input.responseTo ??
       (input.author.kind !== "human"
@@ -1362,13 +1413,30 @@ export async function appendThreadMessage(
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
     }
+    // A mention that asked this identity is answered by replying to it, and
+    // a person's reply lets go of every other mention that asked them.
+    let answeredMention = false
+    const mentionAsks = threadMentionAsks(thread).map((ask) => {
+      if (ask.status !== "open") return ask
+      if (ask.messageId === answeredId && ask.identityId === intent.authorIdentityId) {
+        answeredMention = true
+        return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
+      }
+      return personIdentityIds.has(ask.identityId)
+        ? { ...ask, status: "withdrawn" as const, resolvedAt: now }
+        : ask
+    })
+    mentionAsks.push(
+      ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
+    )
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
-        if (
-          request?.identityId !== intent.authorIdentityId ||
-          request.status !== "open"
-        ) {
+        const assigned =
+          request?.identityId === intent.authorIdentityId &&
+          request.status === "open"
+        if (!assigned && answeredMention) return candidate
+        if (!assigned) {
           throw new ThreadError(
             "FORBIDDEN",
             "This conversation identity does not have an open response request for that message"
@@ -1401,6 +1469,15 @@ export async function appendThreadMessage(
       ...named,
       revision: stored.revision + 1,
       messages: [...messages, message],
+      ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(input.mentionedIdentityIds?.length
+        ? {
+            [BODY_MENTIONS_KEY]: {
+              ...threadBodyMentions(named),
+              [message.id]: [...input.mentionedIdentityIds],
+            },
+          }
+        : {}),
       updatedAt: now,
     }
     await writeThreadFile(next)
@@ -1813,8 +1890,19 @@ export async function withdrawThreadRequests(
       changed = true
       return withRequestWithdrawn(candidate, request.identityId, now)
     })
+    const mentionAsks = threadMentionAsks(thread).map((ask) => {
+      if (ask.status !== "open" || !identityIds.has(ask.identityId)) return ask
+      changed = true
+      return { ...ask, status: "withdrawn" as const, resolvedAt: now }
+    })
     return changed
-      ? { ...thread, messages, revision: thread.revision + 1, updatedAt: now }
+      ? {
+          ...thread,
+          messages,
+          ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+          revision: thread.revision + 1,
+          updatedAt: now,
+        }
       : thread
   })
 }

@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { defaultConversationIdentityId, prospectiveDefaultConversationIdentities } from "@worktable/types"
-import { createToken, revokeToken, type TokenIdentity } from "./token-store.ts"
+import { createToken, revokeToken, type TokenIdentity, verifyToken } from "./token-store.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { upsertAgentConnection } from "./agent-connection-store.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
@@ -46,6 +46,7 @@ import {
   assignResponseRequest,
   claimNextDelivery,
   claimNextThreadDelivery,
+  dismissThreadRequests,
   failDelivery,
   listThreadParticipants,
   listThreadSummaries,
@@ -54,9 +55,10 @@ import {
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
+  threadAskOpen,
   waitForThreadReply,
 } from "./thread-service.ts"
-import { assignThreadMessage, threadPath } from "./thread-store.ts"
+import { assignThreadMessage, renameThreadMember, threadPath } from "./thread-store.ts"
 import {
   inboxSignalRevision,
   threadSignalRevision,
@@ -276,11 +278,16 @@ describe("thread service", () => {
       await postThreadMessage(mara, { ...followup, body: "Joining too", idempotencyKey: `joined-mara-${location.kind}`, notifyIdentityIds: [], responseIdentityId: null })
       expect((await postThreadMessage(owner, followup)).messageId).toBe(replied.messageId)
       expect((await postThreadMessage(owner, ask)).messageId).toBe(addressed.messageId)
-      await expect(postThreadMessage(owner, { ...ask, idempotencyKey: `ambiguous-${location.kind}` })).rejects.toThrow("A recipient is required")
+      // Naming nobody in a thread of three is a message to the room: saved,
+      // asking no one.
+      const toRoom = await postThreadMessage(owner, { ...ask, idempotencyKey: `room-${location.kind}` })
+      expect(toRoom.activity).toBeUndefined()
+      const roomMessage = (await readThreadMessages(owner, created.threadId)).messages.find((message) => message.id === toRoom.messageId)
+      expect(roomMessage?.responseRequest).toBeUndefined()
     })
   }
 
-  it("starts a multi-mention thread with only its chosen responder queued", async () => {
+  it("starts a multi-mention thread asking its chosen responder and each member a person mentions", async () => {
     const offered = await listThreadParticipants(owner, { kind: "worktable" })
     const identities = prospectiveDefaultConversationIdentities([], offered)
     const finnId = identities.find((identity) => identity.name === "Finn")!.id
@@ -299,7 +306,8 @@ describe("thread service", () => {
     expect(read.thread.members.map((member) => member.name).sort()).toEqual(["Atlas", "Finn", "Owner"])
     expect(read.messages[0]!.notifyIdentityIds).toEqual([finnId])
     expect(read.messages[0]!.responseRequest).toMatchObject({ identityId: atlasId, status: "open" })
-    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    // A person's mention asks Finn too.
+    expect((await claimNextThreadDelivery(finn, 0, 2))?.messageId).toBe(created.messageId)
     expect((await claimNextThreadDelivery(atlas, 0, 2))?.messageId).toBe(created.messageId)
     expect((await postThreadMessage(owner, input)).messageId).toBe(created.messageId)
 
@@ -317,6 +325,162 @@ describe("thread service", () => {
     expect(saved.thread.identities.find((identity) => identity.id === duplicate.id)?.name).toBe(duplicate.name)
     expect(saved.thread.members).toHaveLength(2)
     expect(saved.messages[0]!.responseRequest).toBeUndefined()
+  })
+
+  it("lets anyone talk to the room, and asks each member a person @mentions", async () => {
+    const kickoff = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Kick-off for the launch.",
+      idempotencyKey: "room-kickoff",
+    })
+    const where = { location: kickoff.location, threadId: kickoff.threadId }
+    // Finn joins by talking to the room: three members now.
+    await postThreadMessage(finn, {
+      ...where,
+      body: "Joining.",
+      idempotencyKey: "room-finn-joins",
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const first = (await claimNextThreadDelivery(atlas, 0, 2))!
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "On it.",
+      idempotencyKey: "room-atlas-answers",
+      responseTo: kickoff.messageId,
+      deliveryLeaseId: first.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+
+    // An agent's message naming nobody, as a runtime's own recovery post is:
+    // saved for the room, asking no one.
+    const recovery = await postThreadMessage(atlas, {
+      ...where,
+      body: "I'm continuing your interrupted request now.",
+      idempotencyKey: "room-atlas-recovery",
+    })
+    expect(recovery.activity).toBeUndefined()
+
+    // A person's @Name asks each member it names. Retried, it is the same
+    // message, and a read shows the thread without the server's own record
+    // of whom mentions asked.
+    const mentions = {
+      ...where,
+      body: "@Atlas and @Finn, which room is the demo in?",
+      idempotencyKey: "room-mentions",
+    }
+    const asked = await postThreadMessage(owner, mentions)
+    expect((await postThreadMessage(owner, mentions)).messageId).toBe(asked.messageId)
+    expect((await readThreadMessages(owner, kickoff.threadId)).thread).not.toHaveProperty("mentionAsks")
+    const atlasTurn = (await claimNextThreadDelivery(atlas, 0, 2))!
+    const finnTurn = (await claimNextThreadDelivery(finn, 0, 2))!
+    expect([atlasTurn.messageId, finnTurn.messageId]).toEqual([
+      asked.messageId,
+      asked.messageId,
+    ])
+    // An agent's @mention only tells, and a message that answers nothing
+    // leaves the agent's own ask waiting.
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "@Finn, you know the rooms best.",
+      idempotencyKey: "room-atlas-mentions",
+      notifyIdentityIds: [finnTurn.identityId],
+      responseIdentityId: null,
+    })
+    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    const atlasAsk = { ...where, messageId: asked.messageId, identityId: atlasTurn.identityId }
+    expect(await threadAskOpen(atlasAsk)).toBe(true)
+    // Finn answers with responseTo: Finn's ask closes, Atlas's still waits.
+    const answer = {
+      ...where,
+      body: "Cedar.",
+      idempotencyKey: "room-finn-answers",
+      responseTo: asked.messageId,
+      deliveryLeaseId: finnTurn.leaseId,
+    }
+    const answered = await postThreadMessage(finn, answer)
+    expect((await postThreadMessage(finn, answer)).messageId).toBe(answered.messageId)
+    const waited = await waitForThreadReply(owner, {
+      ...where,
+      after: 0,
+      messageId: asked.messageId,
+      waitSeconds: 0,
+    })
+    expect(waited.messages.map((message) => message.id)).toEqual([answered.messageId])
+    const activities = (await readThreadMessages(owner, kickoff.threadId)).activities
+    const askedOf = (identityId: string) =>
+      activities.find(
+        (activity) =>
+          activity.messageId === asked.messageId && activity.identityId === identityId
+      )?.state
+    expect(askedOf(finnTurn.identityId)).toBe("replied")
+    expect(askedOf(atlasTurn.identityId)).toBe("queued")
+
+    // Assigned to Atlas as well, one answer settles both.
+    await assignResponseRequest(owner, { ...where, messageId: asked.messageId, identityId: atlasTurn.identityId })
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "Room 4.",
+      idempotencyKey: "room-atlas-answers-mention",
+      responseTo: asked.messageId,
+    })
+    expect(await threadAskOpen(atlasAsk)).toBe(false)
+
+    // Named and mentioned at once, a retry is the same message.
+    const review = { ...where, to: "Atlas", body: "@Atlas, please review.", idempotencyKey: "room-review" }
+    expect((await postThreadMessage(owner, review)).messageId).toBe(
+      (await postThreadMessage(owner, review)).messageId
+    )
+
+    // Renamed since, a body-only mention's retry is the same message; one
+    // whose own fields changed is not.
+    const slides = { ...where, body: "@Atlas, the slides?", idempotencyKey: "room-slides", responseIdentityId: null }
+    const slidesPosted = await postThreadMessage(owner, slides)
+    await renameThreadMember((await resolveParticipant(atlas)).participant.id, "Atlas Prime")
+    expect((await postThreadMessage(owner, slides)).messageId).toBe(slidesPosted.messageId)
+    await expect(
+      postThreadMessage(owner, { ...slides, notifyIdentityIds: [finnTurn.identityId] })
+    ).rejects.toThrow("Idempotency key")
+
+    // Done lets go of a mention.
+    const booking = await postThreadMessage(owner, { ...where, body: "@Atlas Prime, book it too.", idempotencyKey: "room-book" })
+    const bookingAsk = { ...where, messageId: booking.messageId, identityId: atlasTurn.identityId }
+    expect(await threadAskOpen(bookingAsk)).toBe(true)
+    await dismissThreadRequests(atlas, where)
+    expect(await threadAskOpen(bookingAsk)).toBe(false)
+  })
+
+  it("only tells an agent a person @mentions if it can't reply there", async () => {
+    // An agent whose credential may read threads but not write in them.
+    const credential = await createToken({ scopes: ["threads:read"], agent: "claude-code@reader" })
+    const reader = (await verifyToken(credential.token))!
+    const { participant } = await resolveParticipant(reader, { name: "Reader" })
+    const kickoff = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Kick-off.",
+      idempotencyKey: "reader-kickoff",
+    })
+    const where = { location: kickoff.location, threadId: kickoff.threadId }
+    await postThreadMessage(reader, {
+      ...where,
+      body: "Following along.",
+      idempotencyKey: "reader-joins",
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const asked = await postThreadMessage(owner, {
+      ...where,
+      body: "@Reader, have a look.",
+      idempotencyKey: "reader-mention",
+    })
+    expect(
+      await threadAskOpen({
+        ...where,
+        messageId: asked.messageId,
+        identityId: defaultConversationIdentityId(participant.id),
+      })
+    ).toBe(false)
   })
 
   it("keeps Worktable deliveries from legacy adapters until they opt into V2 locations", async () => {

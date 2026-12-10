@@ -230,7 +230,7 @@ describe("a reply tells whoever wrote the message it answers", () => {
     // Owner, Atlas, Finn and Nova in one thread.
     const kickoff = await postThreadMessage(owner, { ...where, to: "Atlas", body: "Kick-off.", idempotencyKey: "kickoff", expectsReply: false })
     const room = { ...where, threadId: kickoff.threadId }
-    await postThreadMessage(finn, { ...room, body: "Joining.", idempotencyKey: "finn-joins" })
+    const joined = await postThreadMessage(finn, { ...room, body: "Joining.", idempotencyKey: "finn-joins" })
     await postThreadMessage(nova, { ...room, body: "Joining too.", idempotencyKey: "nova-joins" })
     // An agent's message to the room tells nobody.
     expect([await rooms(atlas), await rooms(finn), await rooms(nova)]).toEqual([0, 0, 0])
@@ -238,6 +238,22 @@ describe("a reply tells whoever wrote the message it answers", () => {
     const question = await postThreadMessage(owner, { ...room, body: "Which room is the demo in?", idempotencyKey: "question" })
     // Nova's message was the newest: Nova is told of the reply instead.
     expect([await rooms(atlas), await rooms(finn), await rooms(nova)]).toEqual([1, 1, 0])
+    // A reply that names an agent's message is for that agent, not the room.
+    const toFinn = await postThreadMessage(owner, {
+      ...room,
+      body: "Welcome, Finn.",
+      idempotencyKey: "welcome-finn",
+      inReplyTo: joined.messageId,
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    expect([await rooms(atlas), await rooms(finn), await rooms(nova)]).toEqual([1, 1, 0])
+    const { participant: finnParticipant } = await resolveParticipant(finn)
+    expect(
+      (await pendingFor(finnParticipant.id)).some(
+        (entry) => entry.kind === "threadReply" && entry.source.messageId === toFinn.messageId
+      )
+    ).toBe(true)
     // A person wrote it in the app, so its words are quoted unasked.
     const atlasId = (await resolveParticipant(atlas)).participant.id
     const told = async () =>

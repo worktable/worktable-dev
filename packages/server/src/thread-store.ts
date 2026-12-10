@@ -1649,6 +1649,14 @@ export async function appendThreadMessage(
       input.nameIfUnnamed !== undefined && hasAutomaticTitle(thread)
         ? withChosenTitle(thread, ThreadTitleSchema.parse(input.nameIfUnnamed))
         : thread
+    // A reply that names an agent's message is for that agent, who is told
+    // of it as a reply: not a message to the whole room.
+    const repliedTo = message.inReplyTo
+      ? named.messages.find((candidate) => candidate.id === message.inReplyTo)
+      : undefined
+    const repliesToAgent =
+      named.members.find((member) => member.id === repliedTo?.authorMemberId)
+        ?.kind === "agent"
     const next: Thread = {
       ...named,
       revision: stored.revision + 1,
@@ -1665,7 +1673,8 @@ export async function appendThreadMessage(
       ...(input.toRoom &&
       named.members.length > 2 &&
       !message.notifyIdentityIds.length &&
-      !message.responseRequest
+      !message.responseRequest &&
+      !repliesToAgent
         ? {
             [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(
               -ROOM_MESSAGES_KEPT

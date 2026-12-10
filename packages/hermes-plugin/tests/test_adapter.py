@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import pytest
 
@@ -251,7 +251,11 @@ async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
     # The model staying silent where Hermes expected an answer: no words of the agent's.
     silent = asyncio.create_task(adapter.dispatch(replace(turn(), reply_expected=False)))
     await asyncio.sleep(0)
-    assert _events[-1].reply_expected is False
+    # Told to Hermes where its MessageEvent has the field; an older Hermes gets nothing new.
+    if "reply_expected" in {field.name for field in fields(_events[-1])}:
+        assert _events[-1].reply_expected is False
+    else:
+        assert not hasattr(_events[-1], "reply_expected")
     await adapter.send(
         "atlas/thr_1",
         "\u26a0\ufe0f The model returned only a silence marker for a message that needed a reply.",

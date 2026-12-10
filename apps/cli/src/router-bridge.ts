@@ -16,6 +16,7 @@ import { z } from "zod"
 import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/bridge"
 import {
   createRouter,
+  NoAnswerInTime,
   type Directory,
   type RouterHost,
   type Tool,
@@ -625,6 +626,8 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         // This computer's app may have just quit: serve it here instead.
         if (attempt === 0 && !signal.aborted && !isCloud(handle) && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
           continue
+        // Sent, and no answer: it may have been carried out.
+        if (error instanceof McpError && error.code === ErrorCode.RequestTimeout && !signal.aborted) throw new NoAnswerInTime()
         throw error
       }
     }

@@ -31,3 +31,19 @@ export function dataResult(data: Record<string, unknown>, lines: string[] = []):
     structuredContent: data,
   }
 }
+
+/**
+ * What a host throws when it sent a call and no answer came in time: unlike a
+ * Worktable that couldn't be reached, the call may have been carried out.
+ */
+export class NoAnswerInTime extends Error {
+  readonly noAnswerInTime = true
+  constructor(message = "The Worktable didn't answer in time.") {
+    super(message)
+  }
+}
+
+/** Whether `error` says a call was sent and went unanswered, from any copy of this package. */
+export function isNoAnswerInTime(error: unknown): boolean {
+  return (error as { noAnswerInTime?: unknown } | null)?.noAnswerInTime === true
+}

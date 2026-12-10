@@ -170,14 +170,14 @@ describe("routing a call", () => {
       error: {
         code: "space_elsewhere",
         message:
-          'The Space "sales" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme, a Team Worktable. Name Acme to write there.',
+          `The Space "sales" isn't in Ana's Worktable, your Default Worktable. It's in Acme, a Team Worktable. To write there, give the Space id as "sales@${ACME}".`,
         worktables: [{ handle: ACME, name: "Acme", isDefault: false }],
       },
     })
     expect(write("projects")).toMatchObject({
       error: {
         message:
-          'The Space "projects" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme (a Team Worktable) and Northwind (a Team Worktable). Name the one you mean to write there.',
+          `The Space "projects" isn't in Ana's Worktable, your Default Worktable. It's in Acme (a Team Worktable, "projects@${ACME}") and Northwind (a Team Worktable, "projects@${NORTHWIND}"). Ask the person which one, then give the Space id that way.`,
       },
     })
     // The same answer while the Default is down, from its last known Spaces.

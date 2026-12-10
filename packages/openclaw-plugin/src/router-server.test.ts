@@ -199,7 +199,7 @@ describe("the OpenClaw router", () => {
     const refused = await first.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
     expect(JSON.parse(refused.content[0]!.text)).toMatchObject({
       code: "space_elsewhere",
-      error: expect.stringContaining("It's in Acme, a Team Worktable. Name Acme to write there."),
+      error: expect.stringContaining(`It's in Acme, a Team Worktable. To write there, give the Space id as "launch@p3x8w2ra".`),
     })
     const read = await first.call("worktable_docs_read", { spaceId: "launch", docPath: "plan" })
     expect(read.isError).toBeUndefined()

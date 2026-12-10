@@ -20,7 +20,17 @@ export type Route =
    * the router picked it by the D3 rule, or a write's plain Space id sent
    * it to the Default: if it can't be reached, the write stops there (D4).
    */
-  | { kind: "one"; handle: string; args: Record<string, unknown>; unnamed?: true }
+  | {
+      kind: "one"
+      handle: string
+      args: Record<string, unknown>
+      unnamed?: true
+      /**
+       * A read of a Space no Worktable lists yet, such as one just made: if
+       * `handle` answers with an error, these are asked in turn.
+       */
+      then?: string[]
+    }
   /** Ask every Worktable where these ids are, then route again with the answers. */
   | { kind: "locate"; ids: string[] }
   /** Several Worktables, in this order, answered as `merge` says. */
@@ -321,8 +331,12 @@ export function routeCall(
   const all = directory.worktables
   if (options.readOnly) {
     // Reads continue wherever is up, the Default first.
-    const up = order.map((handle) => byHandle(directory, handle)!).find((worktable) => worktable.available)
-    return up ? to(up.handle, true) : error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+    const up = order.map((handle) => byHandle(directory, handle)!).filter((worktable) => worktable.available)
+    if (up.length === 0) return error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+    // A Space none lists may be new: the others are asked if the first has none.
+    if (plain.length > 0 && up.length > 1)
+      return { kind: "one", handle: up[0]!.handle, args, unnamed: true, then: up.slice(1).map((worktable) => worktable.handle) }
+    return to(up[0]!.handle, true)
   }
   const pick = home ?? (all.length === 1 ? all[0] : undefined)
   if (!pick) return error(ambiguousWorktable("This could go in any of your Worktables", all))

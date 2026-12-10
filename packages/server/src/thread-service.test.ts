@@ -3093,7 +3093,7 @@ describe("thread service", () => {
     }
   })
 
-  it("brings no reply again once its agent read it or wrote after it (preview)", async () => {
+  it("brings no reply again once its agent read it or wrote after it, whatever was cleared (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -3122,16 +3122,43 @@ describe("thread service", () => {
           notifyIdentityIds: [],
           responseIdentityId: null,
         })
-      // Read before a turn took it: no turn brings it again.
-      const read = await reply("seen-read", "Great.")
+      // Read before a turn took it: no turn brings it, even once the post is
+      // sent again after its retired copy is gone.
+      const readInput = {
+        ...where,
+        body: "Great.",
+        idempotencyKey: "seen-read",
+        inReplyTo: report.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      }
+      const read = await postThreadMessage(owner, readInput)
       await markOpened(atlas, { kind: "thread", threadId: where.threadId, messageIds: [read.messageId] })
       expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
-      // Written after: the same.
+      expect((await postThreadMessage(owner, readInput)).messageId).toBe(read.messageId)
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // Written after, even when clearing its copy failed then and the next
+      // post finds nothing new to clear: the same.
       await reply("seen-written", "Thanks again.")
+      const failing = spyOn(deliveryStore, "retireSeenLines").mockRejectedValueOnce(
+        new Error("The delivery file could not be saved.")
+      )
+      try {
+        await postThreadMessage(atlas, {
+          ...where,
+          body: "Any time.",
+          idempotencyKey: "seen-any-time",
+          expectsReply: false,
+          notifyIdentityIds: [],
+          responseIdentityId: null,
+        })
+      } finally {
+        failing.mockRestore()
+      }
       await postThreadMessage(atlas, {
         ...where,
-        body: "Any time.",
-        idempotencyKey: "seen-any-time",
+        body: "See you Monday.",
+        idempotencyKey: "seen-monday",
         expectsReply: false,
         notifyIdentityIds: [],
         responseIdentityId: null,
@@ -3164,6 +3191,23 @@ describe("thread service", () => {
       const turns = { threads: true, comments: true }
       const quiet = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
       expect(quiet.items ?? []).toEqual([])
+      // Nor with a request it can't take, its delivery failed for good.
+      const stuck = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Ship it.",
+        idempotencyKey: "quiet-stuck",
+      })
+      const taken = (await claimNextDelivery(atlas, 0, 2, { turns: true }))!
+      expect(taken.messageId).toBe(stuck.messageId)
+      await failDelivery(atlas, {
+        messageId: taken.messageId,
+        leaseId: taken.leaseId,
+        retryable: false,
+        code: "AGENT_FAILED",
+        message: "It broke.",
+      })
+      const stillQuiet = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
+      expect(stillQuiet.items ?? []).toEqual([])
       // A wait that finds the reply waiting brings it with the ask that wakes it.
       const atlasId = (await resolveParticipant(atlas)).participant.id
       const looked = new Promise<void>((resolve) => {

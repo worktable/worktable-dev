@@ -121,6 +121,7 @@ import {
   onPendingChange,
   pendingFor,
   pendingFrom,
+  settledLines,
 } from "./pending-list.ts"
 import { ownerIdentity } from "./auth.ts"
 import { askingTextHash } from "./annotation-requests.ts"
@@ -1046,10 +1047,22 @@ export async function postThreadMessageWithStored(
       messageId: result.message.id,
       authorId: actor.id,
       createdAt: result.message.createdAt,
-      recipients: roomReadersWaiting(result.thread, result.message).map((reader) => ({
-        participantId: reader.memberId,
-        identityId: reader.identityId,
-      })),
+      recipients: (
+        await Promise.all(
+          roomReadersWaiting(result.thread, result.message).map(async (reader) =>
+            (
+              await linesSeenBy(result.thread, reader.memberId, [result.message])
+            ).has(result.message.id)
+              ? []
+              : [reader]
+          )
+        )
+      )
+        .flat()
+        .map((reader) => ({
+          participantId: reader.memberId,
+          identityId: reader.identityId,
+        })),
     }))
       signalInbox(participantId)
   }
@@ -1065,15 +1078,14 @@ export async function postThreadMessageWithStored(
     const member = result.thread.members.find(
       (candidate) => candidate.id === identity?.memberId
     )
+    // A replay queues it again only while the agent hasn't seen it.
     if (
       identity &&
       member?.kind === "agent" &&
       member.id !== actor.id &&
-      !result.thread.messages.some(
-        (later) =>
-          later.sequence > result.message.sequence &&
-          later.authorMemberId === member.id
-      )
+      !(
+        await linesSeenBy(result.thread, member.id, [result.message])
+      ).has(result.message.id)
     ) {
       const woken = await noteRoomMessage({
         location: resultLocation,
@@ -1124,12 +1136,14 @@ export async function postThreadMessageWithStored(
         ? [message.id]
         : []
     })
+    // Only early cleanup: a claim drops a line the agent wrote after anyway,
+    // so the post stands if this fails.
     await retireSeenLines({
       participantId: actor.id,
       location: resultLocation,
       threadId: result.thread.id,
       messageIds: seen,
-    })
+    }).catch(() => undefined)
   }
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.
@@ -2247,6 +2261,51 @@ export async function claimNextThreadDelivery(
 }
 
 /** The next thread message or, when the runtime takes them, page of comments. */
+/**
+ * The replies to this agent and messages to the room here that it has seen:
+ * it wrote in the thread after them, or read or let go of them (preview).
+ * Decided from the thread and the pending list's marks, as their waiting
+ * items are, never from whether a delivery record is still there, so a turn
+ * never brings one again whatever was or wasn't cleaned up before. Other
+ * lines, such as what was said during a turn, aren't judged here.
+ */
+async function linesSeenBy(
+  thread: Thread,
+  participantId: string,
+  messages: readonly ThreadMessage[]
+): Promise<Set<string>> {
+  if (!messages.length || configuredMcpSurface() !== "preview") return new Set()
+  const identities = thread.identities
+    .filter((identity) => identity.memberId === participantId)
+    .map((identity) => identity.id)
+  const rooms = new Set(threadRoomMessages(thread))
+  const lines = messages.filter((message) => {
+    const replied = repliedIdentity(thread, message)
+    return rooms.has(message.id) || (replied !== undefined && identities.includes(replied))
+  })
+  if (!lines.length) return new Set()
+  const lastWrote = Math.max(
+    -1,
+    ...thread.messages
+      .filter((message) => message.authorMemberId === participantId)
+      .map((message) => message.sequence)
+  )
+  const seen = new Set(
+    lines
+      .filter((message) => message.sequence < lastWrote)
+      .map((message) => message.id)
+  )
+  const rest = lines.filter((message) => !seen.has(message.id))
+  if (rest.length)
+    for (const id of await settledLines(
+      thread.id,
+      identities,
+      rest.map((message) => message.id)
+    ))
+      seen.add(id)
+  return seen
+}
+
 export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,
@@ -2378,10 +2437,22 @@ export async function claimNextDelivery(
         targetMember !== undefined
       // Each message of the turn is checked as it is now: an ask must still
       // wait on this identity, and a message to read must still be there.
+      // A line that asks nothing must still be one the agent hasn't seen.
       const current: Array<{ message: ThreadMessage; ask: boolean }> = []
       const stale: string[] = []
       let missing = false
       const mentions = mentionAsksByMessage(thread)
+      const seen = await linesSeenBy(
+        thread,
+        participant.id,
+        (claim.messages ?? []).flatMap((member) => {
+          if (member.ask) return []
+          const message = thread.messages.find(
+            (candidate) => candidate.id === member.messageId
+          )
+          return message ? [message] : []
+        })
+      )
       for (const member of claim.messages ?? []) {
         const message = thread.messages.find(
           (candidate) => candidate.id === member.messageId
@@ -2390,10 +2461,11 @@ export async function claimNextDelivery(
         const applies =
           message !== undefined &&
           present &&
-          (!member.ask ||
-            messageAsks(thread, message, mentions).some(
-              (ask) => ask.status === "open" && ask.identityId === claim.identityId
-            ))
+          (member.ask
+            ? messageAsks(thread, message, mentions).some(
+                (ask) => ask.status === "open" && ask.identityId === claim.identityId
+              )
+            : !seen.has(message.id))
         if (applies) current.push({ message, ask: member.ask })
         else stale.push(member.messageId)
       }

@@ -1090,6 +1090,29 @@ export async function pendingFor(participantId: string): Promise<PendingEntry[]>
     .sort((a, b) => b.revision - a.revision)
 }
 
+/**
+ * Which of these lines in a thread, replies or messages to the room, their
+ * recipient has seen: read or let go. The marks last while the thread still
+ * shows the line as open, which ends once the recipient writes after it.
+ */
+export async function settledLines(
+  threadId: string,
+  identityIds: readonly string[],
+  messageIds: readonly string[]
+): Promise<Set<string>> {
+  await settled()
+  const marks = state!.marks.settled ?? {}
+  return new Set(
+    messageIds.filter((messageId) =>
+      identityIds.some(
+        (identityId) =>
+          marks[`rpl:${threadId}:${messageId}:${identityId}`] !== undefined ||
+          marks[`room:${threadId}:${messageId}:${identityId}`] !== undefined
+      )
+    )
+  )
+}
+
 /** Open items a participant asked of others, newest first. */
 export async function pendingFrom(participantId: string): Promise<PendingEntry[]> {
   await settled()

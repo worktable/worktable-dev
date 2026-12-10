@@ -193,20 +193,23 @@ export async function readPending(
   if (input.signal?.aborted) {
     return { revision, count: 0, items: [] }
   }
-  if (input.quietAlone && notices.every(quietNotice)) {
+  // Nothing it can take wakes it: agents' replies are left, not shown, and
+  // the cursor stays below them and anything else left to take later, so
+  // they come with what wakes the wait next, as anything a read leaves does.
+  const notReady = (left: readonly PendingNotice[]): QuietPendingReadResult => {
     noteCheckIn(participant.id)
-    // Not shown: the cursor stays below them, so they come with what wakes
-    // the wait next, as anything a read leaves does.
-    const oldest = Math.min(...notices.map((notice) => notice.revision))
+    const oldest = Math.min(...left.map((notice) => notice.revision))
     const result: QuietPendingReadResult = {
-      revision: notices.length ? Math.min(revision, oldest - 1) : revision,
+      revision: left.length ? Math.min(revision, oldest - 1) : revision,
       count: 0,
       items: [],
     }
     // A wait that carries what it was left asks which items those are.
-    if (input.carried) result.quiet = notices.map((notice) => notice.itemId)
+    if (input.carried)
+      result.quiet = left.filter(quietNotice).map((notice) => notice.itemId)
     return result
   }
+  if (input.quietAlone && notices.every(quietNotice)) return notReady(notices)
   // Oldest first, so passing the returned revision as since reads the rest.
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
   let items: PendingNotice[]
@@ -216,19 +219,46 @@ export async function readPending(
   let later = new Set<string>()
   if (skipOtherHolds && input.holdId) {
     const byId = new Map(entries.map((entry) => [entry.itemId, entry]))
-    const claimed = await holdForWait(
-      participant.id,
-      ordered.flatMap((item) => byId.get(item.itemId) ?? []),
-      {
-        holdId: input.holdId,
-        limit: PENDING_READ_LIMIT,
-        ...(input.holdTurns ? { turns: input.holdTurns } : {}),
-        ...(input.holdDurationMs !== undefined
-          ? { durationMs: input.holdDurationMs }
-          : {}),
-        ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
-      }
+    const hold = (some: readonly PendingNotice[], limit: number) =>
+      holdForWait(
+        participant.id,
+        some.flatMap((item) => byId.get(item.itemId) ?? []),
+        {
+          holdId: input.holdId!,
+          limit,
+          ...(input.holdTurns ? { turns: input.holdTurns } : {}),
+          ...(input.holdDurationMs !== undefined
+            ? { durationMs: input.holdDurationMs }
+            : {}),
+          ...(input.holdNonce !== undefined ? { nonce: input.holdNonce } : {}),
+        }
+      )
+    // A wait is ready only on something it can take that isn't an agent's
+    // reply, such as a request not marked failed: those replies are held
+    // only once it is, and come with it.
+    const quiet = input.quietAlone ? ordered.filter(quietNotice) : []
+    const claimed = await hold(
+      input.quietAlone ? ordered.filter((item) => !quietNotice(item)) : ordered,
+      PENDING_READ_LIMIT
     )
+    if (quiet.length && !input.signal?.aborted) {
+      if (claimed.revisions.size === 0) {
+        const laterIds = new Set(claimed.later)
+        return notReady([
+          ...quiet,
+          ...ordered.filter((item) => laterIds.has(item.itemId)),
+        ])
+      }
+      const alongside = await hold(
+        quiet,
+        Math.max(0, PENDING_READ_LIMIT - claimed.revisions.size)
+      )
+      for (const [itemId, at] of alongside.revisions)
+        claimed.revisions.set(itemId, at)
+      claimed.newlyHeld.push(...alongside.newlyHeld)
+      claimed.later.push(...alongside.later)
+      claimed.remaining += alongside.remaining
+    }
     if (input.signal?.aborted) {
       await releaseForWait(participant.id, claimed.newlyHeld, input.holdId)
       return { revision, count: 0, items: [] }

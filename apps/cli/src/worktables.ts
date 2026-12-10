@@ -15,6 +15,7 @@ import {
   ROUTED_PROGRAMS,
   type RoutedProgram,
 } from "./routed-programs.ts"
+import { openUrl } from "./open-url.ts"
 import { style, UsageError } from "./style.ts"
 import {
   claudeCodeAdd,
@@ -558,7 +559,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
         install,
         async (url) => {
           console.log(`Sign in for ${PROGRAM_LABELS[program]}: ${url.href}`)
-          if (options.browser !== false) await openUrl(url.href)
+          if (options.browser !== false) openUrl(url.href)
         },
         store
       )
@@ -666,14 +667,4 @@ export async function logoutCloud(): Promise<void> {
     return
   }
   console.log("Signed out of Worktable Cloud. Each program reaches Cloud with its own sign-in again.")
-}
-
-async function openUrl(url: string): Promise<void> {
-  const command =
-    process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url]
-  try {
-    Bun.spawn(command, { stdout: "ignore", stderr: "ignore" }).unref()
-  } catch {
-    // The address is printed; opening it is a convenience.
-  }
 }

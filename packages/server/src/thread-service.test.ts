@@ -32,7 +32,7 @@ import {
 } from "./store.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { markPendingItemsReleased, pendingFor, pendingIfReady, pendingList, pendingRevision } from "./pending-list.ts"
-import { PENDING_READ_LIMIT, readPending } from "./pending-read.ts"
+import { markOpened, onCheckIn, PENDING_READ_LIMIT, readPending } from "./pending-read.ts"
 import { releaseForWait, releaseWaitTask } from "./session-turns.ts"
 import { waitForPending } from "./pending-wait.ts"
 import * as agentOwner from "./agent-owner.ts"
@@ -3043,6 +3043,106 @@ describe("thread service", () => {
     }
   })
 
+  it("never makes a turn ready for an agent's reply alone, until it is assigned (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const turns = { turns: true }
+      const atlasId = (await resolveParticipant(atlas)).participant.id
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      const ask = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Tell me when the pricing page is live.",
+        idempotencyKey: "rides-ask",
+      })
+      const where = { location: ask.location, threadId: ask.threadId }
+      const first = (await claimNextDelivery(atlas, 0, 2, turns))!
+      const report = await postThreadMessage(atlas, {
+        ...where,
+        body: "The pricing page is live.",
+        idempotencyKey: "rides-report",
+        responseTo: ask.messageId,
+        deliveryLeaseId: first.leaseId,
+      })
+      const nice = await postThreadMessage(finn, {
+        ...where,
+        body: "Nice.",
+        idempotencyKey: "rides-finn",
+        inReplyTo: report.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      // Finn's reply only rides: nothing is ready, so a claim doesn't spin.
+      expect(await nextThreadDeliveryEligibleAt(atlasId, { allowWorktable: true })).toBeUndefined()
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // Assigned to Atlas, it asks: it starts a turn.
+      await assignResponseRequest(owner, {
+        ...where,
+        messageId: nice.messageId,
+        identityId: first.identityId,
+      })
+      const turn = (await claimNextDelivery(atlas, 0, 2, turns)) as {
+        messageId: string
+        turn: { asks: string[] }
+      }
+      expect(turn.messageId).toBe(nice.messageId)
+      expect(turn.turn.asks).toEqual([nice.messageId])
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
+  it("brings no reply again once its agent read it or wrote after it (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      await pendingList()
+      const turns = { turns: true }
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      const kickoff = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Tell me when the pricing page is live.",
+        idempotencyKey: "seen-kickoff",
+        expectsReply: false,
+      })
+      const where = { location: kickoff.location, threadId: kickoff.threadId }
+      const report = await postThreadMessage(atlas, {
+        ...where,
+        body: "The pricing page is live.",
+        idempotencyKey: "seen-report",
+        expectsReply: false,
+      })
+      const reply = (key: string, body: string) =>
+        postThreadMessage(owner, {
+          ...where,
+          body,
+          idempotencyKey: key,
+          inReplyTo: report.messageId,
+          notifyIdentityIds: [],
+          responseIdentityId: null,
+        })
+      // Read before a turn took it: no turn brings it again.
+      const read = await reply("seen-read", "Great.")
+      await markOpened(atlas, { kind: "thread", threadId: where.threadId, messageIds: [read.messageId] })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // Written after: the same.
+      await reply("seen-written", "Thanks again.")
+      await postThreadMessage(atlas, {
+        ...where,
+        body: "Any time.",
+        idempotencyKey: "seen-any-time",
+        expectsReply: false,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("never wakes a session for an agent's reply alone: it comes with the next ask (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
@@ -3064,12 +3164,23 @@ describe("thread service", () => {
       const turns = { threads: true, comments: true }
       const quiet = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
       expect(quiet.items ?? []).toEqual([])
+      // A wait that finds the reply waiting brings it with the ask that wakes it.
+      const atlasId = (await resolveParticipant(atlas)).participant.id
+      const looked = new Promise<void>((resolve) => {
+        const off = onCheckIn((participantId) => {
+          if (participantId !== atlasId) return
+          off()
+          resolve()
+        })
+      })
+      const waiting = waitForPending(atlas, {}, { seconds: 10, hold: true, holdTurns: turns })
+      await looked
       const ask = await postThreadMessage(owner, {
         to: "Atlas",
         body: "Check the docs too.",
         idempotencyKey: "quiet-ask",
       })
-      const woken = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
+      const woken = await waiting
       expect(woken.items?.map((item) => item.kind).sort()).toEqual(["threadReply", "threadRequest"])
       expect(woken.items?.some((item) => item.messageId === ask.messageId)).toBe(true)
     } finally {

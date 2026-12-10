@@ -133,6 +133,9 @@ export async function waitForPending(
     )
       changed.resolve()
   })
+  const carry: Carry = { items: [] }
+  // Never past what the wait's reads left for a waking item.
+  const cursor = (since: number) => Math.min(since, carry.floor ?? since)
   try {
     const currentRevision = (await readPending(reader, { mode: "count" })).revision
     const since = waitSince(input.since, currentRevision)
@@ -155,12 +158,12 @@ export async function waitForPending(
         onNewlyAcquired: (ids) => {
           newlyAcquired = ids
         },
-      })
+      }, carry)
       if (options.signal?.aborted) {
         if (activeHoldId && newlyAcquired.length > 0) {
           await releaseForWait(participant.id, newlyAcquired, activeHoldId)
         }
-        return { revision: since, count: 0, holdId }
+        return { revision: cursor(since), count: 0, holdId }
       }
       if (unshown) return { ...unshown, holdId }
     }
@@ -183,7 +186,7 @@ export async function waitForPending(
     })
     while (true) {
       if (options.signal?.aborted) {
-        return { revision: since, count: 0, holdId }
+        return { revision: cursor(since), count: 0, holdId }
       }
       noteWaiting(participant.id)
       const waiting = changed.promise
@@ -199,16 +202,16 @@ export async function waitForPending(
         onNewlyAcquired: (ids) => {
           newlyAcquired = ids
         },
-      })
+      }, carry)
       if (options.signal?.aborted) {
         if (activeHoldId && newlyAcquired.length > 0) {
           await releaseForWait(participant.id, newlyAcquired, activeHoldId)
         }
-        return { revision: since, count: 0, holdId }
+        return { revision: cursor(since), count: 0, holdId }
       }
       if (ready) return { ...ready, holdId }
       if (Date.now() >= deadline)
-        return { revision: since, count: 0, holdId }
+        return { revision: cursor(since), count: 0, holdId }
       await Promise.race([waiting, ended])
       changed = Promise.withResolvers<void>()
     }
@@ -234,12 +237,27 @@ async function readyPending(
     | "holdDurationMs"
     | "signal"
     | "onNewlyAcquired"
-  > & { since: number }
+  > & { since: number },
+  carry: Carry
 ): Promise<PendingReadResult | null> {
   const result = await readPending(reader, {
     ...input,
     mode: "notices",
     quietAlone: true,
+    carried: carry.items,
   })
-  return result.items?.length ? result : null
+  if (result.items?.length) return result
+  // Left for what wakes the wait: read again then, and the cursor this wait
+  // returns stays below them.
+  if (result.quiet?.length) {
+    carry.items = [...new Set([...carry.items, ...result.quiet])]
+    carry.floor = Math.min(carry.floor ?? result.revision, result.revision)
+  }
+  return null
+}
+
+/** Agents' replies a wait's reads left alone, for what wakes it. */
+interface Carry {
+  items: string[]
+  floor?: number
 }

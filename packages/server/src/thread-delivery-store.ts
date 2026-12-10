@@ -762,6 +762,14 @@ function active(record: DeliveryRecord): boolean {
   )
 }
 /**
+ * A line that only rides: it asks the agent nothing and comes with a turn
+ * something else starts. Once it asks, it starts one like any ask.
+ */
+function riding(record: DeliveryRecord): boolean {
+  return record.context === true && record.rides === true
+}
+
+/**
  * A message carried to read in a turn that ended without an answer: it asks
  * nothing, so there is nothing to retry or confirm. It is let go.
  */
@@ -1352,7 +1360,7 @@ export async function grokBotDeliveries(participantId: string) {
       nextAttemptAt: record.nextAttemptAt,
       error: record.error,
       comment: record.comment !== undefined,
-      rides: record.rides === true,
+      rides: riding(record),
     }))
 }
 
@@ -1440,6 +1448,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
     record.context === true && (held(record) || record.batchId !== undefined)
   record.context = undefined
   record.roomAnswered = undefined
+  record.rides = undefined
   if (handedToRead) {
     record.session = undefined
     record.leaseId = undefined
@@ -1712,6 +1721,39 @@ export async function retireRoomMessage(input: {
     for (const record of taken) record.roomAnswered = true
     await saveFile(file)
     for (const record of waiting) notify(record)
+  })
+}
+
+/**
+ * Lines an agent has seen another way, by reading them or writing in the
+ * thread after them: copies no turn has taken yet are let go, so no turn
+ * brings them again.
+ */
+export async function retireSeenLines(input: {
+  participantId: string
+  location: ThreadLocation
+  threadId: string
+  messageIds: readonly string[]
+}): Promise<void> {
+  if (!input.messageIds.length) return
+  const conversation = threadLocationKey(input.location)
+  await serialized(async () => {
+    const file = await loadFile()
+    const now = new Date().toISOString()
+    const seen = file.deliveries.filter(
+      (record) =>
+        record.participantId === input.participantId &&
+        record.context === true &&
+        record.state === "queued" &&
+        record.batchId === undefined &&
+        record.threadId === input.threadId &&
+        input.messageIds.includes(record.messageId) &&
+        threadLocationKey(record.location) === conversation
+    )
+    if (!seen.length) return
+    for (const record of seen) letGo(record, now)
+    await saveFile(file)
+    for (const record of seen) notify(record)
   })
 }
 
@@ -2239,7 +2281,9 @@ export async function nextThreadDeliveryEligibleAt(
       (!options.allowWorktable && record.location.kind === "worktable") ||
       (options.isDeliverable && !options.isDeliverable(record.location)) ||
       record.state === "replied" ||
-      record.state === "failed"
+      record.state === "failed" ||
+      // As the claim: a line that only rides never makes a turn ready.
+      riding(record)
     ) {
       continue
     }
@@ -2365,7 +2409,7 @@ export async function claimThreadDelivery(
       // runtime doesn't take.
       if (candidate) continue
       // A line that only rides comes with a turn something else starts.
-      if (record.rides) continue
+      if (riding(record)) continue
       // One turn per conversation at a time.
       const key = conversationKey(record)
       if (busy.has(key) || blocked.has(key)) continue

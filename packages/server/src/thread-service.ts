@@ -61,6 +61,7 @@ import {
   markThreadDeliveryReplied,
   noteRoomMessage,
   retireRoomMessage,
+  retireSeenLines,
   noteThreadMessage,
   turnReadAt,
   noteTurnReadThrough,
@@ -1101,6 +1102,35 @@ export async function postThreadMessageWithStored(
       messageId: answeredRoom,
       answeredBy: actor.id,
     })
+  // Writing after a reply or a message to the room ends it for the writer,
+  // as its waiting item does: no later turn brings it again (preview).
+  if (actor.kind === "agent" && configuredMcpSurface() === "preview") {
+    const mine = new Set(
+      result.thread.identities
+        .filter((identity) => identity.memberId === actor.id)
+        .map((identity) => identity.id)
+    )
+    const rooms = new Set(threadRoomMessages(result.thread))
+    const before = result.thread.messages.filter(
+      (message) => message.sequence < result.message.sequence
+    )
+    const lastWrote = [...before]
+      .reverse()
+      .find((message) => message.authorMemberId === actor.id)?.sequence
+    const seen = before.flatMap((message) => {
+      if (lastWrote !== undefined && message.sequence <= lastWrote) return []
+      const replied = repliedIdentity(result.thread, message)
+      return rooms.has(message.id) || (replied && mine.has(replied))
+        ? [message.id]
+        : []
+    })
+    await retireSeenLines({
+      participantId: actor.id,
+      location: resultLocation,
+      threadId: result.thread.id,
+      messageIds: seen,
+    })
+  }
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.
   await noteThreadMessage({

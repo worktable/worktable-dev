@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -7,9 +7,10 @@ import {
   forgetProfileForTests,
   profileWithin,
   startWorktableProfileReporter,
+  worktableProfile,
   type WorktableProfile,
 } from "./cloud-routed.ts"
-import { writeSpace } from "./store.ts"
+import { getSpacesBaseDir, writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride, writeWorkspaceManifest } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { worktableLabel } from "./worktable-handle.ts"
@@ -144,4 +145,26 @@ test("a profile for a heartbeat leaves out Spaces past its size", () => {
   expect(within.spaces).toEqual(profile.spaces.slice(0, within.spaces.length))
   const small = { ...profile, spaces: profile.spaces.slice(0, 3) }
   expect(profileWithin(small, 32 * 1024)).toBe(small)
+})
+
+test("a Space id longer than Cloud takes is left out, and Spaces that can't be read aren't reported as none", async () => {
+  // As an imported package can leave one; Worktable itself makes none so long.
+  const base = getSpacesBaseDir()
+  const long = "x".repeat(201)
+  await mkdir(join(base, long), { recursive: true })
+  await writeFile(join(base, long, "space.json"), JSON.stringify({ id: long, name: "Too long" }))
+  forgetProfileForTests()
+  const reports = recorder()
+  const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 5, retryMs: [5] })
+  try {
+    await reports.until(1)
+    expect(reports.posted[0]!.spaces.map((entry) => entry.id)).toEqual(["general"])
+  } finally {
+    await stop()
+  }
+  // The Spaces folder is a file: no answer, so nothing is reported.
+  await rm(base, { recursive: true, force: true })
+  await writeFile(base, "")
+  forgetProfileForTests()
+  expect(await worktableProfile()).toBeNull()
 })

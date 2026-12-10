@@ -162,6 +162,7 @@ describe("locating ids for a router", () => {
       )
     const gateway = { "x-worktable-gateway": "gateway-secret-for-tests-0123456789abcdef" }
     try {
+      process.env["WORKTABLE_CLOUD_ROUTED"] = "0"
       expect((await ask(gateway)).status).toBe(404)
       process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
       expect((await ask({ "x-worktable-gateway": "not-the-secret" })).status).toBe(404)

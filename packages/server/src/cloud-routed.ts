@@ -45,11 +45,14 @@ async function spaceList(): Promise<WorktableProfile["spaces"]> {
   let entries
   try {
     entries = await readdir(base, { withFileTypes: true })
-  } catch {
-    return spaces
+  } catch (error) {
+    // No Spaces folder yet is no Spaces; any other failure is no answer.
+    if ((error as { code?: unknown }).code === "ENOENT") return spaces
+    throw error
   }
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue
+    // Cloud takes Space ids up to 200 characters; a longer one can't route.
+    if (!entry.isDirectory() || entry.name.length > MAX_NAME) continue
     try {
       const raw = (await Bun.file(join(base, entry.name, "space.json")).json()) as {
         id?: unknown
@@ -80,10 +83,14 @@ export async function worktableProfile(): Promise<WorktableProfile | null> {
     })
   }
   const read = (spacesRead ??= spaceList())
-  const spaces = await read.catch(() => {
+  let spaces: WorktableProfile["spaces"]
+  try {
+    spaces = await read
+  } catch {
+    // Unread Spaces are never reported as none: read again next time.
     if (spacesRead === read) spacesRead = null
-    return []
-  })
+    return null
+  }
   return {
     handle: worktable.handle,
     name: worktable.name.slice(0, MAX_NAME),

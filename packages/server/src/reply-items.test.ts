@@ -251,7 +251,7 @@ describe("a reply tells whoever wrote the message it answers", () => {
     const { participant: finnParticipant } = await resolveParticipant(finn)
     expect(
       (await pendingFor(finnParticipant.id)).some(
-        (entry) => entry.kind === "threadReply" && entry.source.messageId === toFinn.messageId
+        (entry) => entry.source.kind === "threadReply" && entry.source.messageId === toFinn.messageId
       )
     ).toBe(true)
     // A person wrote it in the app, so its words are quoted unasked.

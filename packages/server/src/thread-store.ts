@@ -1649,10 +1649,10 @@ export async function appendThreadMessage(
       input.nameIfUnnamed !== undefined && hasAutomaticTitle(thread)
         ? withChosenTitle(thread, ThreadTitleSchema.parse(input.nameIfUnnamed))
         : thread
-    // A reply that names an agent's message is for that agent, who is told
-    // of it as a reply: not a message to the whole room.
-    const repliedTo = message.inReplyTo
-      ? named.messages.find((candidate) => candidate.id === message.inReplyTo)
+    // A reply whose writer names an agent's message is for that agent, who
+    // is told of it as a reply: not a message to the whole room.
+    const repliedTo = namedTargetId
+      ? named.messages.find((candidate) => candidate.id === namedTargetId)
       : undefined
     const repliesToAgent =
       named.members.find((member) => member.id === repliedTo?.authorMemberId)

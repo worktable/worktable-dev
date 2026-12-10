@@ -10,7 +10,7 @@ import {
   type WorktableProfile,
 } from "./cloud-routed.ts"
 import { writeSpace } from "./store.ts"
-import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, setWorkspaceRootOverride, writeWorkspaceManifest } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { worktableLabel } from "./worktable-handle.ts"
 
@@ -96,6 +96,11 @@ test("reports the Worktable's handle and Spaces at start, and again when a Space
     await reports.until(3)
     expect(reports.posted).toHaveLength(3)
     expect(reports.posted[2]!.spaces.map((entry) => entry.id)).toEqual(["general", "ops", "sales"])
+
+    // A rename writes the manifest alone; it is reported too.
+    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), name: "Renamed" })
+    await reports.until(4)
+    expect(reports.posted[3]!.name).toBe("Renamed")
   } finally {
     await stop()
   }

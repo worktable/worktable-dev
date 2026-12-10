@@ -10,7 +10,7 @@
 // - accepts a coding agent's sign-in at the shared install address,
 //   `<shared resource>/i/<install>`, as the agent the gateway names;
 // - tells Cloud its handle, name and Spaces when it starts and when they
-//   change, so the gateway knows where a plain Space id lives without asking
+//   change (a Space event or a manifest write), so the gateway knows where a plain Space id lives without asking
 //   every Worktable on every call.
 //
 // All of it is behind WORKTABLE_CLOUD_ROUTED=1, which Cloud sets on its
@@ -22,6 +22,7 @@ import type { WorktableProfileReport } from "@worktable/hosted-contract"
 import { cameThroughGateway, cloudRouted } from "./hosted.ts"
 import { getSpacesBaseDir } from "./store.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
+import { onWorkspaceManifestWrite } from "./workspace.ts"
 import { currentWorktable } from "./worktable-handle.ts"
 
 export { cloudRouted }
@@ -157,12 +158,21 @@ export function startWorktableProfileReporter(
     }
   }
 
-  const stop = onWorkspaceChange((event) => {
+  const stopSpaces = onWorkspaceChange((event) => {
     if (event.type === "space" || event.type === "workspaceReset") {
       attempt = 0
       schedule(settleMs)
     }
   })
+  // A rename writes the manifest and nothing else.
+  const stopManifest = onWorkspaceManifestWrite(() => {
+    attempt = 0
+    schedule(settleMs)
+  })
+  const stop = () => {
+    stopSpaces()
+    stopManifest()
+  }
   running = running.then(report)
   return async () => {
     stopped = true

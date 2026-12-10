@@ -578,6 +578,18 @@ export function writeWorkspaceManifest(manifest: WorkspaceManifest): void {
   // process): the loser of an overlapping rename must not ENOENT on a tmp file
   // the winner already moved.
   writeWorkspaceManifestAt(root, manifest);
+  for (const listener of manifestListeners) listener();
+}
+
+const manifestListeners = new Set<() => void>();
+
+/**
+ * Called after each manifest write, such as a rename, for state derived
+ * from it (Cloud's routing profile, cloud-routed.ts). Listeners must not throw.
+ */
+export function onWorkspaceManifestWrite(listener: () => void): () => void {
+  manifestListeners.add(listener);
+  return () => manifestListeners.delete(listener);
 }
 
 export const workspace: WorkspaceProvider = {

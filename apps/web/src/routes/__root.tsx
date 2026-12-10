@@ -926,6 +926,13 @@ function PreloadScreensWhenIdle() {
             module.loadSidebarContents(queryClient)
           ),
         route("/spaces/$spaceId"),
+        // Space Home's page is its own chunk. Loaded ahead, a first visit
+        // renders it at once instead of suspending, which React holds for
+        // 300 ms before it reveals.
+        () =>
+          import("@/components/spaces/space-overview-loader").then((module) =>
+            module.loadSpaceOverview()
+          ),
         route("/spaces/$spaceId/documents/$"),
         ...rendererPreloads,
         route("/spaces/$spaceId/threads/$"),

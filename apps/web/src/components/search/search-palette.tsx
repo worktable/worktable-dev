@@ -9,7 +9,11 @@ import {
   type RefObject,
 } from "react"
 import { Link, useRouterState, type LinkProps } from "@tanstack/react-router"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import {
   Database,
   History,
@@ -390,25 +394,35 @@ function PaletteBody({
   }, [input])
 
   const typed = query.trim()
-  const [searched, setSearched] = useState(typed)
+  const [rested, setRested] = useState(typed)
   useEffect(() => {
-    const timeout = window.setTimeout(() => setSearched(typed), SEARCH_DELAY_MS)
+    const timeout = window.setTimeout(() => setRested(typed), SEARCH_DELAY_MS)
     return () => window.clearTimeout(timeout)
   }, [typed])
+  const searchFor = (text: string) =>
+    searchQueryOptions({
+      query: text,
+      maxResults: 50,
+      includeArchived: true,
+      archivedLast: true,
+      ...(kind ? { kind } : {}),
+      ...(spaceId ? { spaceId } : {}),
+    })
+  // Typing rests before a new search is sent; a search the tab has already
+  // answered shows at once.
+  const queryClient = useQueryClient()
+  const searched =
+    typed !== rested &&
+    queryClient.getQueryData(searchFor(typed).queryKey) !== undefined
+      ? typed
+      : rested
 
   const {
     data: found,
     isPlaceholderData,
     isError,
   } = useQuery({
-    ...searchQueryOptions({
-      query: searched,
-      maxResults: 50,
-      includeArchived: true,
-      archivedLast: true,
-      ...(kind ? { kind } : {}),
-      ...(spaceId ? { spaceId } : {}),
-    }),
+    ...searchFor(searched),
     select: (answer) => answer,
     placeholderData: keepPreviousData,
   })

@@ -211,6 +211,12 @@ interface ListState {
   building: boolean
   saveTimer: ReturnType<typeof setTimeout> | null
   holdTimer: ReturnType<typeof setTimeout> | null
+  /**
+   * Where this list's marks live, fixed when it was built: a save that
+   * fires after the app folder or workspace changed writes here, never into
+   * the new one.
+   */
+  path: string
 }
 
 let state: ListState | null = null
@@ -238,9 +244,9 @@ function marksPath(): string {
   return join(getAppDir(), "pending", `${workspaceCacheKey()}.json`)
 }
 
-async function loadMarks(): Promise<MarksFile> {
+async function loadMarks(path: string): Promise<MarksFile> {
   try {
-    const parsed = JSON.parse(await readFile(marksPath(), "utf8")) as MarksFile
+    const parsed = JSON.parse(await readFile(path, "utf8")) as MarksFile
     if (parsed?.type === "worktable.pending" && parsed.version === 1) {
       return {
         type: "worktable.pending",
@@ -273,7 +279,7 @@ function scheduleSave(current: ListState): void {
 }
 
 async function saveMarks(current: ListState): Promise<void> {
-  const path = marksPath()
+  const path = current.path
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp-${process.pid}-${(saveCounter += 1)}`
   await writeFile(tmp, `${JSON.stringify(current.marks)}\n`, { mode: 0o600 })
@@ -859,7 +865,7 @@ async function rescanThreadLocation(
 // ── Building and following ─────────────────────────────────
 
 async function build(current: ListState): Promise<void> {
-  current.marks = await loadMarks()
+  current.marks = await loadMarks(current.path)
   settledStillShown.clear()
   const spaces: SpaceFile[] = await listSpaces()
   const scan = await runWithoutTeamIdentity(() => scanAllThreadDigests(spaces))
@@ -925,6 +931,7 @@ export function pendingList(): Promise<void> {
     building: true,
     saveTimer: null,
     holdTimer: null,
+    path: marksPath(),
   }
   state = current
   // The previous list's marks are saved before this one reads them.

@@ -16,7 +16,7 @@ import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
 import type { TurnKinds } from "../session-turns.ts"
 import { reservedAnnotationInput } from "../annotation-origin.ts"
-import { assertCurrentTeamIdentity, assertSpaceAccess, currentRequestIdentity } from "../team-policy.ts"
+import { assertCurrentTeamIdentity, assertSpaceAccess, canAccessSpace, canAccessWorktableThreads, currentRequestIdentity } from "../team-policy.ts"
 import {
   renderDocumentPreview,
   renderFrozenHtmlPreview,
@@ -880,6 +880,11 @@ function waitTurnKinds(scopes: string[]): TurnKinds {
   return {
     threads: allowsScope(scopes, "threads:participate"),
     comments: allowsScope(scopes, "annotations:reply"),
+    // Where it can only read, as a runtime's claim leaves such work queued.
+    answerable: (location) =>
+      location.kind === "space"
+        ? canAccessSpace(location.spaceId, "edit")
+        : canAccessWorktableThreads("edit"),
   }
 }
 

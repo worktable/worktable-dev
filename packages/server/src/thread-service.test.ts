@@ -2846,6 +2846,32 @@ describe("thread service", () => {
     expect(asked).not.toHaveProperty("interrupted")
   })
 
+  it("lets go of a session's hold on an ask that is assigned again, so its old wait can't free a runtime's turn", async () => {
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the press kit.",
+      idempotencyKey: "session-reassigned",
+    })
+    const atlasId = (await resolveParticipant(atlas)).participant.id
+    const identityId = defaultConversationIdentityId(atlasId)
+    const message = { location: asked.location, threadId: asked.threadId, messageId: asked.messageId }
+    const taken = await deliveryStore.takeSessionTurns(
+      atlasId,
+      [{ key: "press-kit", ...message, identityId }],
+      { holdId: "old-wait", nonce: "old-task" }
+    )
+    expect([...taken.held]).toEqual(["press-kit"])
+
+    // Unassigned and assigned again, then a runtime takes it.
+    await assignResponseRequest(finn, { ...message, identityId: null })
+    await assignResponseRequest(finn, { ...message, identityId })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claim.messageId).toBe(asked.messageId)
+    // Ending the old wait leaves the runtime's turn where it is.
+    await deliveryStore.releaseSessionTurns(atlasId, { nonce: "old-task" })
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+  })
+
   it("gives one agent's sessions and runtime one holder per conversation (preview)", async () => {
     await pendingList()
     // A session waiting as Atlas, on the preview surface, where its hold is a turn.
@@ -2936,6 +2962,23 @@ describe("thread service", () => {
     expect(shown(readOnly)).toContain(fifth.messageId)
     expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
       fifth.messageId
+    )
+
+    // Nor does a wait that may take part but can't answer where the ask is,
+    // as when its Space grant is read-only: the runtime claims it.
+    const sixth = await asked("Check the careers page.", "one-holder-sixth")
+    const cannotAnswer = await waitForPending(
+      atlas,
+      {},
+      {
+        seconds: 0,
+        hold: true,
+        holdTurns: { threads: true, comments: true, answerable: () => false },
+      }
+    )
+    expect(shown(cannotAnswer)).toContain(sixth.messageId)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      sixth.messageId
     )
   })
 

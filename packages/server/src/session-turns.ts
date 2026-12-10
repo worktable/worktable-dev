@@ -10,6 +10,7 @@
 // Requests in threads and comments are held this way. Replies have no turn
 // of their own yet, so the pending list still holds them for one wait.
 
+import type { ThreadLocation } from "@worktable/types"
 import {
   acquirePendingHolds,
   isPendingHeldByOther,
@@ -40,6 +41,11 @@ import {
 export interface TurnKinds {
   threads: boolean
   comments: boolean
+  /**
+   * Whether the credential may answer where an item lives, as a runtime's
+   * claim checks: one it can only read there holds no turn.
+   */
+  answerable?: (location: ThreadLocation) => boolean
 }
 
 /** The turn an item is held by for a wait of these kinds, when it is. */
@@ -49,7 +55,15 @@ function turnRefFor(
 ): SessionTurnRef | null {
   const ref = turnRef(entry)
   if (!ref || !kinds) return null
-  return ("requestId" in ref ? kinds.comments : kinds.threads) ? ref : null
+  if (!("requestId" in ref ? kinds.comments : kinds.threads)) return null
+  const source = entry.source
+  const location: ThreadLocation | undefined =
+    source.kind === "threadRequest"
+      ? source.location
+      : source.kind === "comment"
+        ? { kind: "space", spaceId: source.spaceId }
+        : undefined
+  return location && kinds.answerable && !kinds.answerable(location) ? null : ref
 }
 
 /** The turn an item belongs to, when it has one. */

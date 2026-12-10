@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { existsSync } from "node:fs"
 import { Hono } from "hono"
 import type { Annotation } from "@worktable/types"
 import { apiErrorResponse } from "./api-error-response.ts"
@@ -105,6 +106,25 @@ afterEach(async () => {
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
   await rm(appDir, { recursive: true, force: true })
+})
+
+describe("the pending list's marks", () => {
+  it("are saved where the list came from, even once the app folder has changed", async () => {
+    const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
+    await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
+    expect(await replies(atlas)).toHaveLength(1)
+    // Another Worktable's folder takes over before the list is saved.
+    const other = await mkdtemp(join(tmpdir(), "worktable-reply-items-other-"))
+    setAppDirOverride(other)
+    try {
+      await savePendingList()
+      expect(existsSync(join(other, "pending"))).toBe(false)
+      expect(existsSync(join(appDir, "pending"))).toBe(true)
+    } finally {
+      setAppDirOverride(appDir)
+      await rm(other, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("a reply tells whoever wrote the message it answers", () => {

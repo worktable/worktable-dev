@@ -737,6 +737,7 @@ function active(record: DeliveryRecord): boolean {
  * nothing, so there is nothing to retry or confirm. It is let go.
  */
 function letGo(record: DeliveryRecord, now: string): void {
+  record.session = undefined
   record.state = "failed"
   record.leaseId = undefined
   record.leaseExpiresAt = undefined
@@ -913,11 +914,13 @@ function scheduleSessionLapse(file: DeliveryFile): void {
     participants.add(record.participantId)
   }
   if (!Number.isFinite(earliest)) return
-  const workspace = workspaceCacheKey()
+  // Set for this delivery file: fired after the app folder or workspace
+  // changed, it does nothing there.
+  const path = deliveryPath()
   sessionLapseTimer = setTimeout(
     () => {
       sessionLapseTimer = undefined
-      if (workspaceCacheKey() !== workspace) return
+      if (deliveryPath() !== path) return
       void serialized(async () => {
         const current = await loadFile()
         const nowMs = Date.now()
@@ -1318,6 +1321,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
     record.context === true && (held(record) || record.batchId !== undefined)
   record.context = undefined
   if (handedToRead) {
+    record.session = undefined
     record.leaseId = undefined
     record.leaseExpiresAt = undefined
     record.handedAt = undefined
@@ -1725,6 +1729,8 @@ export async function reconcileThreadDeliveries(
       }
       file.canonicalRevisions[canonicalKey] = snapshotRevision
       metadataChanged = true
+      // No longer asked: no session holds it either.
+      record.session = undefined
       record.state = "failed"
       record.leaseId = undefined
       record.leaseExpiresAt = undefined
@@ -1771,6 +1777,7 @@ export async function reconcileThreadDeliveries(
           existing.state = input.replied ? "replied" : "queued"
           // Asked afresh, of someone else: none of the old work carries over.
           existing.interrupted = undefined
+          existing.session = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined
@@ -1799,8 +1806,10 @@ export async function reconcileThreadDeliveries(
           input.threadRevision > (previousCanonicalRevisions[canonicalKey] ?? 0)
         ) {
           existing.state = "queued"
-          // Assigned again: a new ask, not the one that was interrupted.
+          // Assigned again: a new ask, not the one that was interrupted or
+          // held by a session.
           existing.interrupted = undefined
+          existing.session = undefined
           existing.attempts = 0
           existing.leaseId = undefined
           existing.leaseExpiresAt = undefined
@@ -2178,6 +2187,8 @@ export async function claimThreadDelivery(
       for (const record of turn) {
         record.batchId = turnId
         record.handedAt = now
+        // A runtime's lease: no session's wait holds it.
+        record.session = undefined
         record.state = "leased"
         record.leaseId = leaseId
         record.leaseExpiresAt = leaseExpiresAt

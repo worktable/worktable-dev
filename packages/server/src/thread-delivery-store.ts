@@ -1082,12 +1082,15 @@ export async function takeSessionTurns(
   newlyHeld: string[]
   /** Items the store has no turn for, such as after app data was lost. */
   untracked: Set<string>
+  /** Items waiting out a retry delay: takeable later, as they are. */
+  later: Set<string>
 }> {
   const result = {
     held: new Set<string>(),
     elsewhere: new Set<string>(),
     newlyHeld: [] as string[],
     untracked: new Set<string>(),
+    later: new Set<string>(),
   }
   if (!refs.length) return result
   // A Grok Bot takes its work by its routine's claims, never by a wait.
@@ -1119,11 +1122,11 @@ export async function takeSessionTurns(
         result.held.add(ref.key)
         continue
       }
-      if (
-        record.state !== "queued" ||
-        (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs)
-      )
+      if (record.state !== "queued") continue
+      if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > nowMs) {
+        result.later.add(ref.key)
         continue
+      }
       // One turn per conversation: a second item there joins the session's.
       const turn = current ?? {
         leaseId: newWorktableId("lease", randomBytes(18).toString("base64url")),

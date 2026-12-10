@@ -133,6 +133,8 @@ export async function holdForWait(
   revisions: Map<string, number>
   newlyHeld: string[]
   remaining: number
+  /** Items reached but waiting out a retry delay, to read again later. */
+  later: string[]
 }> {
   const ref = (entry: PendingEntry) => turnRefFor(entry, holder.turns)
   // A comment sent to a session has a turn once the store knows it. A thread
@@ -143,12 +145,14 @@ export async function holdForWait(
   // as one already marked for a person, never stands in for one behind it.
   const heldIds = new Set<string>()
   const newlyHeld: string[] = []
+  const later: string[] = []
   let next = 0
   while (heldIds.size < holder.limit && next < ordered.length) {
     const chosen = ordered.slice(next, next + holder.limit - heldIds.size)
     next += chosen.length
     const refs = chosen.flatMap((entry) => ref(entry) ?? [])
     const turns = await takeSessionTurns(participantId, refs, holder)
+    later.push(...turns.later)
     // Whatever has no turn of its own is held by the pending list: replies,
     // and a request the store lost track of.
     const pendingHeld = (entry: PendingEntry) =>
@@ -179,7 +183,7 @@ export async function holdForWait(
   for (const entry of ordered)
     if (heldIds.has(entry.itemId))
       revisions.set(entry.itemId, live.get(entry.itemId) ?? entry.revision)
-  return { revisions, newlyHeld, remaining }
+  return { revisions, newlyHeld, remaining, later }
 }
 
 /** Give back what one wait newly held, as when its request was aborted. */

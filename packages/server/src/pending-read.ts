@@ -175,6 +175,9 @@ export async function readPending(
   const ordered = notices.slice().sort((a, b) => a.revision - b.revision)
   let items: PendingNotice[]
   let more: number
+  // Items this read reached but couldn't take yet, which nothing else will
+  // offer again: the cursor stays below them too.
+  let later = new Set<string>()
   if (skipOtherHolds && input.holdId) {
     const byId = new Map(entries.map((entry) => [entry.itemId, entry]))
     const claimed = await holdForWait(
@@ -195,6 +198,7 @@ export async function readPending(
       return { revision, count: 0, items: [] }
     }
     input.onNewlyAcquired?.(claimed.newlyHeld)
+    later = new Set(claimed.later)
     items = ordered
       .flatMap((item) => {
         const liveRevision = claimed.revisions.get(item.itemId)
@@ -223,8 +227,21 @@ export async function readPending(
   clearPendingReleased(itemIds)
   noteCheckIn(participant.id)
   const lastRevision = items.at(-1)!.revision
+  // With items left for the next read, the cursor stays below the oldest of
+  // them: one this read never reached, or one it reached but couldn't take
+  // yet. Even if an item it returned got a newer revision while it was read,
+  // reading on never skips one it left. An item it can't take at all, held
+  // elsewhere or failed, doesn't hold the cursor back.
+  const leftover = new Set(
+    ordered.slice(ordered.length - more).map((item) => item.itemId)
+  )
+  const left = ordered.find(
+    (item) => leftover.has(item.itemId) || later.has(item.itemId)
+  )
   return {
-    revision: more > 0 ? lastRevision : Math.max(revision, lastRevision),
+    revision: left
+      ? Math.min(lastRevision, left.revision - 1)
+      : Math.max(revision, lastRevision),
     count: items.length + more,
     items,
     ...(more > 0 ? { more } : {}),

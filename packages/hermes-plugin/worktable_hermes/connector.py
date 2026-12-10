@@ -14,10 +14,12 @@ from .store import DeliveryStore
 
 HEARTBEAT_SECONDS = 15
 MAX_CONCURRENT_TURNS = 4
-# After a gateway restart Hermes resumes an interrupted turn by itself. A
-# redelivered message waits this long for that reply before running again.
+# Kept for callers that still pass it: Worktable hands an interrupted turn
+# back, and the plugin runs it then rather than waiting for Hermes to resume.
 RESUME_WAIT_SECONDS = 300
 SHUTDOWN_DRAIN_SECONDS = 5
+# Times the agent reads what others wrote before its answer is posted.
+MAX_MOVED_ROUNDS = 3
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,12 @@ class Turn:
     attempt: int = 1
     # Ask the agent for a topic line: nobody has named the thread yet.
     name_thread: bool = False
+    # A Hermes chat command of the plugin's own, such as /discard.
+    control: bool = False
+
+
+class _Quiet(Exception):
+    """The turn asked nothing and the agent had nothing to add."""
 
 
 class TurnError(Exception):
@@ -216,9 +224,15 @@ class Connector:
                 else:
                     if claimed.get("thread", {}).get("version") == 3:
                         reply = {**reply, "deliveryLeaseId": lease_id}
-                    await self._tools.reply(reply)
+                    await self._post(claimed, conversation, event, reply)
                 self._store.complete(conversation, event)
             logger.info("Completed Worktable message %s in %s", message_id, claimed["threadId"])
+        except _Quiet:
+            # Nothing asked it, and it had nothing to add: the turn ends
+            # without a post, and nothing shows as failed.
+            self._store.complete(conversation, event)
+            logger.info("Ended Worktable turn %s in %s with nothing to add", message_id, claimed["threadId"])
+            await self._fail(claimed, False, "NOTHING_TO_ADD", "Nothing to add.")
         except TurnError as error:
             if stop is not None and stop.is_set():
                 # Hermes resumes this turn after it restarts; the pending record
@@ -257,36 +271,40 @@ class Connector:
                 group=len({author["id"] for author in authors}) > 1,
             )
         else:
+            message_body = (claimed.get("message") or {}).get("body") or ""
             turn = Turn(
                 conversation_id=conversation,
                 message_id=claimed["messageId"],
                 thread_id=claimed["threadId"],
                 thread_title=(claimed.get("thread") or {}).get("title") or "Worktable thread",
-                body=(claimed.get("message") or {}).get("body") or "",
+                body=deliveries.turn_text(claimed)
+                if deliveries.whole_turn(claimed)
+                else f"{deliveries.INTERRUPTED_NOTE}\n\n{message_body}"
+                if claimed.get("interrupted")
+                else message_body,
                 sender=deliveries.sender(claimed),
                 group=len((claimed.get("thread") or {}).get("members") or []) > 2,
                 name_thread=deliveries.names_thread(claimed),
             )
-        body: Optional[str] = None
+        if deliveries.is_comments(claimed) and claimed.get("interrupted"):
+            turn = replace(turn, body=f"{deliveries.INTERRUPTED_NOTE}\n\n{turn.body}")
         shape = self._reply_shape(claimed)
-        pending = self._store.pending(conversation)
-        if pending and pending.get("event") == event:
-            # This message was running when the gateway stopped.
-            body = await self._dispatcher.resumed_reply(turn, self._resume_wait_seconds)
-            retained = self._store.retained(event)
-            if retained:
-                return retained
-            if body is not None:
-                # Read as the turn that wrote it was asked: the thread may
-                # have been named since.
-                asked = bool((pending.get("delivery") or {}).get("nameThread"))
-                shape = {key: value for key, value in shape.items() if key != "nameThread"}
-                if asked:
-                    shape["nameThread"] = True
-        if body is None:
+        # A turn handed back after a restart runs again here: Worktable is the
+        # one that recovers it, not Hermes.
+        attempt = self._store.begin(conversation, event, shape)
+        try:
+            body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
+        except TurnError as error:
+            if error.code != "HERMES_PAUSED":
+                raise
+            # Hermes paused the chat for a turn lost in a restart, which
+            # Worktable has handed back here. Drop the lost one and run it.
+            await self._discard(turn)
             attempt = self._store.begin(conversation, event, shape)
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         if not body.strip():
+            if deliveries.quiet_allowed(claimed):
+                raise _Quiet()
             raise TurnError("EMPTY_REPLY", "Hermes returned an empty reply", retryable=False)
         reply = self._reply(shape, body)
         self._store.retain(event, reply)
@@ -326,6 +344,61 @@ class Connector:
             f"hermes:{shape['messageId']}:{shape['identityId']}:reply",
             topic,
         )
+
+    async def _discard(self, turn: Turn) -> None:
+        """Lift Hermes' pause on a chat whose lost turn Worktable handed back."""
+        try:
+            await self._dispatcher.dispatch(
+                replace(turn, body="/discard", message_id=f"{turn.message_id}/discard", control=True, name_thread=False)
+            )
+        except TurnError:
+            pass
+
+    async def _post(self, claimed: dict, conversation: str, event: str, reply: dict) -> None:
+        """Post the answer. If others wrote since the turn was handed out, the
+        agent reads them, then posts again or, when nothing asked it, stays
+        quiet; the turn never fails to be tried again for it."""
+        for round_ in range(1, MAX_MOVED_ROUNDS + 2):
+            try:
+                await self._tools.reply(reply)
+                return
+            except WorktableError as error:
+                details = error.details
+                moved = details.get("messages")
+                read_through = details.get("readThrough")
+                if (
+                    error.code != "CONVERSATION_MOVED"
+                    or not isinstance(moved, list)
+                    or not isinstance(read_through, int)
+                    or round_ > MAX_MOVED_ROUNDS
+                ):
+                    raise
+                quiet = deliveries.quiet_allowed(claimed)
+                again = await self._dispatcher.dispatch(
+                    Turn(
+                        conversation_id=conversation,
+                        message_id=f"{claimed['messageId']}/moved-{round_}",
+                        thread_id=claimed["threadId"],
+                        thread_title=(claimed.get("thread") or {}).get("title") or "Worktable thread",
+                        body=deliveries.moved_text(moved, not quiet),
+                        sender=deliveries.sender(claimed),
+                        group=len((claimed.get("thread") or {}).get("members") or []) > 2,
+                    )
+                )
+                if not again.strip():
+                    if quiet:
+                        raise _Quiet()
+                    # An ask still gets its answer: the one already written.
+                    reply = {**reply, "readThrough": read_through}
+                    continue
+                answer = self._reply(self._reply_shape(claimed), again)
+                answer["idempotencyKey"] = reply["idempotencyKey"]
+                self._store.retain(event, answer)
+                reply = {
+                    **answer,
+                    **({"deliveryLeaseId": reply["deliveryLeaseId"]} if "deliveryLeaseId" in reply else {}),
+                    "readThrough": read_through,
+                }
 
     def retain_resumed_reply(self, conversation: str, body: str) -> bool:
         """Keep a reply Hermes resumed on its own, for the message's next delivery."""

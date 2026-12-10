@@ -225,6 +225,36 @@ async def test_a_restart_notice_is_not_a_reply(subject):
     assert adapter._stop.is_set()
 
 
+async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
+    adapter, _events = subject
+    running = asyncio.create_task(adapter.dispatch(turn()))
+    await asyncio.sleep(0)
+
+    # Saved to answer later: not an answer, and the turn waits on.
+    await adapter.send(
+        "atlas/thr_1",
+        "\u23f3 Your message is saved and will be answered when the work running in this conversation finishes.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    assert not running.done()
+    # Paused for a turn lost in a restart: the turn learns of it, nothing is posted.
+    await adapter.send(
+        "atlas/thr_1",
+        "\u23f8\ufe0f This conversation is paused: a previous turn did not finish when Hermes restarted.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    with pytest.raises(TurnError) as raised:
+        await running
+    assert raised.value.code == "HERMES_PAUSED" and not raised.value.retryable
+    # With no turn waiting, the notice is dropped rather than posted.
+    result = await adapter.send(
+        "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}
+    )
+    assert result.success
+
+
 async def test_a_refused_pairing_stops_instead_of_retrying(subject, monkeypatch):
     adapter, _events = subject
     adapter._ctx.settings["pending_pairing_code"] = "ABCDE-12345"

@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Optional
 
 import pytest
@@ -56,6 +57,8 @@ class FakeTools:
         self.messages = []
         self.comment_replies = []
         self.lose_lease = False
+        # Refusals for the next replies, in order.
+        self.refusals = []
 
     async def participants(self):
         return []
@@ -73,6 +76,8 @@ class FakeTools:
         self.messages.append(message)
 
     async def reply(self, reply):
+        if self.refusals:
+            raise self.refusals.pop(0)
         self.replies.append(reply)
         return {"messageId": "msg_reply"}
 
@@ -94,7 +99,10 @@ class FakeDispatcher:
             await self.gate.wait()
         if self.error:
             raise self.error
-        return self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     async def resumed_reply(self, turn, timeout):
         return self.resumed
@@ -370,26 +378,56 @@ async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():
     assert [reply["body"] for reply in tools.replies] == ["Resumed answer."]
 
 
-async def test_a_redelivered_message_takes_the_resumed_reply_while_waiting():
+async def test_drops_hermes_pause_on_a_handed_back_turn_and_runs_it_never_posting_the_notice():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())
     store.begin("atlas/thr_1", "atlas/thr_1/msg_1", {})
-    dispatcher = FakeDispatcher()
-    dispatcher.resumed = "Answer after restart."
+    # Hermes paused the chat for the turn lost in its restart.
+    paused = TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
+    dispatcher = FakeDispatcher([paused, "Dropped the lost turn.", "Answer after restart."])
 
-    await connector(tools, dispatcher, store).handle(claimed(lease_id="lease_2"))
+    await connector(tools, dispatcher, store).handle({**claimed(lease_id="lease_2"), "interrupted": True})
 
-    assert dispatcher.turns == []
-    assert tools.replies[0]["body"] == "Answer after restart."
+    assert [turn.body.splitlines()[-1] for turn in dispatcher.turns] == [
+        "Summarize the launch plan",
+        "/discard",
+        "Summarize the launch plan",
+    ]
+    assert "stopped before you finished" in dispatcher.turns[0].body
+    assert [turn.control for turn in dispatcher.turns] == [False, True, False]
+    assert [reply["body"] for reply in tools.replies] == ["Answer after restart."]
+    assert tools.failures == []
 
-    # A turn asked for a topic is read that way when it resumes, though the
-    # thread was named while Hermes restarted.
-    store.begin("atlas/thr_1", "atlas/thr_1/msg_2", {"nameThread": True})
-    dispatcher.resumed = "Topic: Launch plan\n\nAnswer after restart."
-    await connector(tools, dispatcher, store).handle({**claimed("msg_2"), "titleChosen": True})
 
-    assert tools.replies[1]["title"] == "Launch plan"
-    assert tools.replies[1]["body"] == "Answer after restart."
+async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_before_posting_again():
+    tools = FakeTools()
+    # A message to the room: nothing in the turn asks Hermes.
+    room = claimed("msg_room", body="Who has the slides?")
+    said = {"id": "msg_said", "body": "Use the staging link.", "authorMemberId": OWNER, "authorIdentityId": f"idt_{OWNER}"}
+    room["turn"] = {"id": "trn_room", "messages": [room["message"], said], "asks": [], "connectedBy": {}}
+    dispatcher = FakeDispatcher(["", "Here is the summary.", "Updated: use staging."])
+    subject = connector(tools, dispatcher)
+
+    await subject.handle(room)
+
+    assert "Use the staging link." in dispatcher.turns[0].body
+    assert "Nothing here asks you" in dispatcher.turns[0].body
+    assert tools.replies == []
+    assert tools.failures == [{"messageId": "msg_room", "retryable": False, "code": "NOTHING_TO_ADD"}]
+
+    # An ask: others wrote before the answer was posted. Hermes reads them and
+    # posts again with how far it read; the turn never fails to be retried.
+    ask = claimed("msg_ask", body="Check the launch link.")
+    ask["turn"] = {"id": "trn_ask", "messages": [ask["message"]], "asks": ["msg_ask"], "connectedBy": {}}
+    moved = {"code": "CONVERSATION_MOVED", "error": "Others wrote first.", "messages": [{"from": "Sam", "body": "It moved to staging."}], "readThrough": 4}
+    tools.refusals.append(WorktableError("CONVERSATION_MOVED", json.dumps(moved)))
+
+    await subject.handle(ask)
+
+    assert dispatcher.turns[1].body == "Check the launch link."
+    assert "It moved to staging." in dispatcher.turns[2].body
+    assert [(reply["body"], reply["readThrough"]) for reply in tools.replies] == [("Updated: use staging.", 4)]
+    assert len(tools.failures) == 1
 
 
 async def test_runs_the_message_again_when_hermes_does_not_resume_it():

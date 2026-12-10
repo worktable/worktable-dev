@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Awaitable, Callable, Optional
 
 ToolCall = Callable[[str, dict, float], Awaitable[dict]]
@@ -13,12 +14,27 @@ ToolCall = Callable[[str, dict, float], Awaitable[dict]]
 # agent's own Worktable tools while it is working.
 CLAIM_WAIT_SECONDS = 5
 TOOL_TIMEOUT_SECONDS = 35
+# How long a Worktable that refused turns is believed before asking again.
+TURNS_REFUSAL_SECONDS = 30 * 60
 
 
 class WorktableError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+    @property
+    def details(self) -> dict:
+        """What Worktable returned with the error, such as the messages a refused post missed."""
+        text = str(self)
+        start = text.find("{")
+        if start < 0:
+            return {}
+        try:
+            parsed, _ = json.JSONDecoder().raw_decode(text[start:])
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
 
 
 def _error_code(text: str) -> str:
@@ -60,10 +76,10 @@ def parse_envelope(envelope: dict) -> dict:
     raise WorktableError("INVALID_RESULT", "Worktable returned an empty result")
 
 
-def _refused_comments_option(error: Exception) -> bool:
-    """An older Worktable rejects the claim's comments option by name."""
+def _refused_option(error: Exception, option: str) -> bool:
+    """An older Worktable rejects a claim option it doesn't know by name."""
     text = str(error)
-    return "comments" in text and re.search(r"unrecognized|unknown|invalid", text, re.IGNORECASE) is not None
+    return option in text and re.search(r"unrecognized|unknown|invalid", text, re.IGNORECASE) is not None
 
 
 class WorktableTools:
@@ -71,8 +87,10 @@ class WorktableTools:
 
     def __init__(self, call: ToolCall) -> None:
         self._call = call
-        # Ask for comments too, until a Worktable says it doesn't know them.
+        # Ask for comments too, until a Worktable says it doesn't know them,
+        # and for turns, unless one refused them lately.
         self._asks_comments = True
+        self._turns_refused_at: Optional[float] = None
 
     async def _request(self, tool: str, request: dict, timeout: float = TOOL_TIMEOUT_SECONDS) -> dict:
         return await self._call(tool, {"request": request}, timeout)
@@ -81,21 +99,31 @@ class WorktableTools:
         result = await self._request("worktable_threads_read", {"action": "participants"})
         return list(result.get("participants") or [])
 
-    async def claim(self, wait_seconds: int = CLAIM_WAIT_SECONDS) -> Optional[dict]:
-        request = {"action": "claim", "waitSeconds": wait_seconds, "threadLocationVersion": 2}
+    async def claim(self, wait_seconds: int = CLAIM_WAIT_SECONDS, now: Optional[float] = None) -> Optional[dict]:
+        now = time.monotonic() if now is None else now
+        turns = self._turns_refused_at is None or now - self._turns_refused_at >= TURNS_REFUSAL_SECONDS
+        request = {
+            "action": "claim",
+            "waitSeconds": wait_seconds,
+            "threadLocationVersion": 2,
+            **({"comments": True} if self._asks_comments else {}),
+            **({"turns": True} if turns else {}),
+        }
         try:
-            result = await self._request(
-                "worktable_thread_delivery",
-                {**request, **({"comments": True} if self._asks_comments else {})},
-                timeout=wait_seconds + TOOL_TIMEOUT_SECONDS,
-            )
-        except WorktableError as error:
-            if not self._asks_comments or not _refused_comments_option(error):
-                raise
-            self._asks_comments = False
             result = await self._request(
                 "worktable_thread_delivery", request, timeout=wait_seconds + TOOL_TIMEOUT_SECONDS
             )
+        except WorktableError as error:
+            if turns and _refused_option(error, "turns"):
+                # An older Worktable: claim without turns, and ask again later.
+                self._turns_refused_at = now
+                return await self.claim(wait_seconds, now)
+            if not self._asks_comments or not _refused_option(error, "comments"):
+                raise
+            self._asks_comments = False
+            return await self.claim(wait_seconds, now)
+        if turns:
+            self._turns_refused_at = None
         delivery = result.get("delivery")
         return delivery if isinstance(delivery, dict) else None
 

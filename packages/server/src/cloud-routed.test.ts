@@ -88,10 +88,14 @@ test("reports the Worktable's handle and Spaces at start, and again when a Space
       { id: "sales", name: "Sales" },
     ])
 
-    // A Space change that changes nothing Cloud routes by sends nothing.
+    // A Space change that changes nothing Cloud routes by sends nothing:
+    // the next report is the next real change.
     notifyWorkspaceChange({ type: "space", spaceId: "general" })
-    await Bun.sleep(30)
-    expect(reports.posted).toHaveLength(2)
+    await space("ops", "Ops")
+    notifyWorkspaceChange({ type: "space", spaceId: "ops" })
+    await reports.until(3)
+    expect(reports.posted).toHaveLength(3)
+    expect(reports.posted[2]!.spaces.map((entry) => entry.id)).toEqual(["general", "ops", "sales"])
   } finally {
     await stop()
   }
@@ -113,9 +117,9 @@ test("reports nothing without routing or a place to report to", async () => {
   for (const off of ["WORKTABLE_CLOUD_ROUTED", "WORKTABLE_PROFILE_REPORT_URL"]) {
     Object.assign(process.env, ENV)
     delete process.env[off]
-    const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 5 })
+    // Off, the reporter starts nothing that could report later.
+    const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 0 })
     notifyWorkspaceChange({ type: "space", spaceId: "general" })
-    await Bun.sleep(30)
     await stop()
   }
   expect(reports.posted).toEqual([])

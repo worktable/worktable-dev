@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import pytest
 
@@ -223,6 +223,60 @@ async def test_a_restart_notice_is_not_a_reply(subject):
         await running
     assert raised.value.code == "CHANNEL_STOPPED"
     assert adapter._stop.is_set()
+
+
+async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
+    adapter, _events = subject
+    running = asyncio.create_task(adapter.dispatch(turn()))
+    await asyncio.sleep(0)
+
+    # Saved to answer later: not an answer, and the turn waits on.
+    await adapter.send(
+        "atlas/thr_1",
+        "\u23f3 Your message is saved and will be answered when the work running in this conversation finishes.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    assert not running.done()
+    # Paused for a turn lost in a restart: the turn learns of it, nothing is posted.
+    await adapter.send(
+        "atlas/thr_1",
+        "\u23f8\ufe0f This conversation is paused: a previous turn did not finish when Hermes restarted.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    with pytest.raises(TurnError) as raised:
+        await running
+    assert raised.value.code == "HERMES_PAUSED" and not raised.value.retryable
+    # The model staying silent where Hermes expected an answer: no words of the agent's.
+    silent = asyncio.create_task(adapter.dispatch(replace(turn(), reply_expected=False)))
+    await asyncio.sleep(0)
+    # Told to Hermes where its MessageEvent has the field; an older Hermes gets nothing new.
+    if "reply_expected" in {field.name for field in fields(_events[-1])}:
+        assert _events[-1].reply_expected is False
+    else:
+        assert not hasattr(_events[-1], "reply_expected")
+    await adapter.send(
+        "atlas/thr_1",
+        "\u26a0\ufe0f The model returned only a silence marker for a message that needed a reply.",
+        reply_to="msg_1",
+        metadata={"notify": True},
+    )
+    with pytest.raises(TurnError) as raised:
+        await silent
+    # Final, like an empty answer: the work never runs again.
+    assert raised.value.code == "EMPTY_REPLY" and not raised.value.retryable
+    # An answer that quotes the phrase is still an answer.
+    quoting = asyncio.create_task(adapter.dispatch(turn()))
+    await asyncio.sleep(0)
+    quote = 'The log says "returned only a silence marker"; raise the output limit.'
+    await adapter.send("atlas/thr_1", quote, reply_to="msg_1", metadata={"notify": True})
+    assert await quoting == quote
+    # With no turn waiting, the notice is dropped rather than posted.
+    result = await adapter.send(
+        "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}
+    )
+    assert result.success
 
 
 async def test_a_refused_pairing_stops_instead_of_retrying(subject, monkeypatch):

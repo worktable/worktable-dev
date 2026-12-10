@@ -49,6 +49,9 @@ function dispatchMessageId(eventId: string, messageId: string): string {
 
 function visibleText(payload: ReplyPayload): string {
   if (
+    // OpenClaw's own notice that the run failed, such as "Agent couldn't
+    // generate a response" after a silent turn: never the agent's words.
+    payload.isError ||
     payload.isReasoning ||
     payload.isCommentary ||
     payload.isCompactionNotice ||
@@ -107,8 +110,8 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
       // message alone.
       BodyForAgent: [
         input.worktable
-          ? `${worktablePrefix(input.worktable)} ${input.body}`
-          : input.body,
+          ? `${worktablePrefix(input.worktable)} ${input.agentBody ?? input.body}`
+          : (input.agentBody ?? input.body),
         // The agent names a thread nobody named in its answer; the connector
         // takes the line off before posting it.
         ...(input.nameThread ? [TOPIC_REQUEST] : []),

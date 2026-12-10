@@ -77,6 +77,10 @@ class DeliveryStore:
     def retain(self, event: str, reply: dict) -> None:
         self._update("outbox", lambda outbox: outbox.__setitem__(event, reply))
 
+    def discard_retained(self, event: str) -> None:
+        """Drop a kept answer that no longer answers anything in its turn."""
+        self._update("outbox", lambda outbox: outbox.pop(event, None))
+
     def pending(self, conversation: str) -> Optional[dict]:
         record = self._read("pending").get(conversation)
         return record if isinstance(record, dict) else None

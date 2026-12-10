@@ -46,6 +46,33 @@ interface TopicRequestEntry {
   askedAt: string
 }
 
+/**
+ * Turns this process is running, by event id. Only an answer for a turn it
+ * isn't running itself, left from before a restart, or one it is waiting on
+ * for that answer, is kept for the turn; any other send to the thread is the
+ * agent's own message.
+ */
+export const turnsInProcess = new Map<string, "running" | "awaiting">()
+
+/** Whether an answer sent for this turn now is one OpenClaw finished alone. */
+export function keepsRecoveredAnswer(eventId: string): boolean {
+  return turnsInProcess.get(eventId) !== "running"
+}
+
+/** A turn OpenClaw is running for a conversation, and where its answer goes. */
+export interface PendingWorktableTurn {
+  eventId: string
+  /** The answer as it will be posted, without its body. */
+  reply: RetainedWorktableReply
+  /** The agent was asked to start its answer with a topic line. */
+  nameThread?: boolean
+}
+
+interface PendingTurnEntry extends PendingWorktableTurn {
+  threadTarget: string
+  startedAt: string
+}
+
 interface ReplyOutboxFile {
   type: "worktable.openclaw-reply-outbox"
   version: 1
@@ -56,17 +83,30 @@ interface ReplyOutboxFile {
    * channel's outbound route, not the turn, and reads this to name the thread.
    */
   topics?: TopicRequestEntry[]
+  /**
+   * The turn each conversation is running. An answer OpenClaw finishes on its
+   * own after a restart reaches the channel's outbound route; it is kept for
+   * that turn here, and posted when Worktable hands the turn back.
+   */
+  turns?: PendingTurnEntry[]
 }
 
 export interface ReplyOutbox {
   get(eventId: string): Promise<RetainedWorktableReply | undefined>
   put(eventId: string, reply: RetainedWorktableReply): Promise<void>
+  /** Keep this answer in place of any kept before, in one write: if it fails, the old one stays. */
+  replace(eventId: string, reply: RetainedWorktableReply): Promise<void>
   delete(eventId: string): Promise<void>
   /** Record that the agent answering in this thread was asked for a topic. */
   askTopic(threadTarget: string): Promise<void>
   /** Whether the agent answering in this thread was asked for a topic. */
   askedTopic(threadTarget: string): Promise<boolean>
   forgetTopic(threadTarget: string): Promise<void>
+  /** Record the turn a conversation is running, until it ends. */
+  beginTurn(threadTarget: string, turn: PendingWorktableTurn): Promise<void>
+  /** The turn a conversation is running, if any. */
+  pendingTurn(threadTarget: string): Promise<PendingWorktableTurn | undefined>
+  endTurn(threadTarget: string, eventId: string): Promise<void>
 }
 
 function emptyOutbox(): ReplyOutboxFile {
@@ -144,6 +184,20 @@ function parseOutbox(value: unknown): ReplyOutboxFile {
           Number.isFinite(Date.parse((entry as { askedAt: string }).askedAt))
       )
     : []
+  const turns = (value as { turns?: unknown }).turns
+  file.turns = Array.isArray(turns)
+    ? turns.filter(
+        (entry): entry is PendingTurnEntry =>
+          !!entry &&
+          typeof entry === "object" &&
+          typeof (entry as { threadTarget?: unknown }).threadTarget ===
+            "string" &&
+          typeof (entry as { eventId?: unknown }).eventId === "string" &&
+          typeof (entry as { startedAt?: unknown }).startedAt === "string" &&
+          Number.isFinite(Date.parse((entry as { startedAt: string }).startedAt)) &&
+          isRetainedReply((entry as { reply?: unknown }).reply)
+      )
+    : []
   return file
 }
 
@@ -154,13 +208,18 @@ function pruneExpired(file: ReplyOutboxFile, now = Date.now()): boolean {
   const topics = (file.topics ?? []).filter(
     (entry) => now - Date.parse(entry.askedAt) <= OUTBOX_TTL_MS
   )
+  const turns = (file.turns ?? []).filter(
+    (entry) => now - Date.parse(entry.startedAt) <= OUTBOX_TTL_MS
+  )
   if (
     retained.length === file.replies.length &&
-    topics.length === (file.topics ?? []).length
+    topics.length === (file.topics ?? []).length &&
+    turns.length === (file.turns ?? []).length
   )
     return false
   file.replies = retained
   file.topics = topics
+  file.turns = turns
   return true
 }
 
@@ -256,6 +315,24 @@ export function createOpenClawReplyOutbox(
         await writeJsonFileAtomically(filePath, file)
       })
     },
+    replace(eventId, reply) {
+      return locked(async (file) => {
+        pruneExpired(file)
+        const others = file.replies.filter((entry) => entry.eventId !== eventId)
+        if (others.length >= MAX_RETAINED_REPLIES) {
+          throw Object.assign(new Error("Worktable reply outbox is full"), {
+            code: "DURABLE_REPLY_OUTBOX_FULL",
+          })
+        }
+        await writeJsonFileAtomically(filePath, {
+          ...file,
+          replies: [
+            ...others,
+            { eventId, reply, retainedAt: new Date().toISOString() },
+          ],
+        })
+      })
+    },
     delete(eventId) {
       return locked(async (file) => {
         const before = file.replies.length
@@ -297,13 +374,62 @@ export function createOpenClawReplyOutbox(
         }
       })
     },
+    beginTurn(threadTarget, turn) {
+      return locked(async (file) => {
+        pruneExpired(file)
+        const turns = (file.turns ?? []).filter(
+          (entry) => entry.threadTarget !== threadTarget
+        )
+        turns.push({ ...turn, threadTarget, startedAt: new Date().toISOString() })
+        file.turns = turns.slice(-MAX_RETAINED_REPLIES)
+        await writeJsonFileAtomically(filePath, file)
+      })
+    },
+    pendingTurn(threadTarget) {
+      return locked(async (file) => {
+        const entry = (file.turns ?? []).find(
+          (candidate) =>
+            candidate.threadTarget === threadTarget &&
+            Date.now() - Date.parse(candidate.startedAt) <= OUTBOX_TTL_MS
+        )
+        return entry
+          ? {
+              eventId: entry.eventId,
+              reply: entry.reply,
+              ...(entry.nameThread ? { nameThread: true } : {}),
+            }
+          : undefined
+      })
+    },
+    endTurn(threadTarget, eventId) {
+      return locked(async (file) => {
+        const before = (file.turns ?? []).length
+        file.turns = (file.turns ?? []).filter(
+          (entry) =>
+            entry.threadTarget !== threadTarget || entry.eventId !== eventId
+        )
+        if (pruneExpired(file) || file.turns.length !== before) {
+          await writeJsonFileAtomically(filePath, file)
+        }
+      })
+    },
   }
 }
 
 export function createMemoryReplyOutbox(): ReplyOutbox {
   const replies = new Map<string, RetainedWorktableReply>()
   const topics = new Set<string>()
+  const turns = new Map<string, PendingWorktableTurn>()
   return {
+    beginTurn(threadTarget, turn) {
+      turns.set(threadTarget, turn)
+      return Promise.resolve()
+    },
+    pendingTurn: (threadTarget) => Promise.resolve(turns.get(threadTarget)),
+    endTurn(threadTarget, eventId) {
+      if (turns.get(threadTarget)?.eventId === eventId) turns.delete(threadTarget)
+      return Promise.resolve()
+    },
     askTopic(threadTarget) {
       topics.add(threadTarget)
       return Promise.resolve()
@@ -314,6 +440,10 @@ export function createMemoryReplyOutbox(): ReplyOutbox {
       return Promise.resolve()
     },
     get: (eventId) => Promise.resolve(replies.get(eventId)),
+    replace(eventId, reply) {
+      replies.set(eventId, reply)
+      return Promise.resolve()
+    },
     put(eventId, reply) {
       const existing = replies.get(eventId)
       if (existing && !sameReply(existing, reply)) {

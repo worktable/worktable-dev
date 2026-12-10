@@ -750,11 +750,13 @@ describe("thread MCP operations", () => {
     // Read once, it isn't shown again in the same turn.
     expect(await answer(turn, second.messageId)).toEqual([])
 
+    // The ask comes next; the line Atlas read before posting doesn't come
+    // back as a turn of its own.
     const next = (await claim(atlasPreview))!
     expect(next.turn.messages.map((message) => message.id)).toEqual([
-      added.messageId,
       third.messageId,
     ])
+    void added
     expect(next.turn.asks).toEqual([third.messageId])
     expect(next.messageId).toBe(third.messageId)
     await answer(next, third.messageId)

@@ -794,12 +794,15 @@ const UNCONFIRMED_AGENT = "The agent took this message and then stopped reportin
 
 /**
  * Whether a runtime gets back, once, a turn it took and then went quiet on.
- * A Grok Bot's routine is told never to rerun uncertain work, so it doesn't
- * until its routine text says how to pick an interrupted turn up again.
+ * A Grok Bot's routine says how to pick an interrupted turn up again only in
+ * the text that claims turns, so a Bot whose routine doesn't claim them yet
+ * keeps its old rule: it never reruns uncertain work.
  */
-const HANDS_BACK_INTERRUPTED: Record<"runtime" | "grok-bot", boolean> = {
-  runtime: true,
-  "grok-bot": false,
+function handsBackInterrupted(file: DeliveryFile, record: DeliveryRecord): boolean {
+  return (
+    record.managedBy !== "grok-bot" ||
+    (file.turnParticipants ?? []).includes(record.participantId)
+  )
 }
 
 /**
@@ -853,7 +856,7 @@ function settleLapsed(
         : "wait"
       : !preRoutine &&
           !record.interrupted &&
-          HANDS_BACK_INTERRUPTED[record.managedBy ?? "runtime"]
+          handsBackInterrupted(file, record)
         ? "hand-back"
         : "unconfirmed"
     if (

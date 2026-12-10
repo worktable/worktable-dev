@@ -33,6 +33,20 @@ TURN_TIMEOUT_SECONDS = 45 * 60
 # Hermes answers a message that arrives while it drains for a restart with this
 # notice instead of running it.
 DRAINING_NOTICE = re.compile(r"^\W*Gateway is (?:restarting|shutting down) and is not accepting new work")
+# Hermes paused this chat after a restart lost a turn in it. Worktable hands
+# that turn back, so the notice is never posted: the plugin drops the lost
+# turn and runs the handed-back one.
+PAUSED_NOTICE = re.compile(r"^\W*This conversation is paused")
+# Hermes saved the message to answer later. Not an answer: the turn waits.
+SAVED_NOTICE = re.compile(r"^\W*(?:Hermes is restarting|Your message is saved)")
+# Hermes' notice that the model stayed silent on a message it thought needed an
+# answer: the agent said nothing, which is never posted as its words.
+# The whole notice, as Hermes sends it: an answer that quotes the phrase is
+# still an answer.
+SILENCE_NOTICE = re.compile(
+    r"^\W*The model returned only a silence marker for a message that needed a reply\."
+    r"(?:\s+Try again or rephrase\.)?\s*$"
+)
 
 COLLABORATION_PROMPT = (
     "You are answering a message in a Worktable thread. Your final reply is posted to the "
@@ -168,8 +182,12 @@ class WorktableAdapter(BasePlatformAdapter):
                 user_name=turn.sender["name"],
             ),
             channel_prompt=COLLABORATION_PROMPT,
-            allow_gateway_control=False,
+            # Only the plugin's own commands, never a message's words.
+            allow_gateway_control=turn.control,
         )
+        if turn.reply_expected is not None and hasattr(event, "reply_expected"):
+            # A turn that asks nothing may end in silence (NO_REPLY).
+            event.reply_expected = turn.reply_expected
         await self.handle_message(event)
         try:
             return await self._settle(turn.conversation_id, future, TURN_TIMEOUT_SECONDS)
@@ -210,6 +228,19 @@ class WorktableAdapter(BasePlatformAdapter):
             # restarts, and that reply is the answer.
             return SendResult(success=True, message_id=message_id)
         waiter = self._waiters.get(chat_id)
+        if PAUSED_NOTICE.match(content or ""):
+            if waiter and not waiter.future.done():
+                waiter.future.set_exception(
+                    TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
+                )
+            return SendResult(success=True, message_id=message_id)
+        if SAVED_NOTICE.match(content or ""):
+            return SendResult(success=True, message_id=message_id)
+        if SILENCE_NOTICE.match(content or ""):
+            # The model chose silence: as final as an empty answer, never run again.
+            if waiter and not waiter.future.done():
+                waiter.future.set_exception(TurnError("EMPTY_REPLY", "The agent had nothing to say", retryable=False))
+            return SendResult(success=True, message_id=message_id)
         if DRAINING_NOTICE.match(content or ""):
             # Hermes is about to restart. Leave this and any new message for
             # after the restart.

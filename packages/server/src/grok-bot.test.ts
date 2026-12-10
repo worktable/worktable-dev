@@ -10,6 +10,7 @@ import type { TokenIdentity } from "./token-store.ts"
 import {
   acceptDelivery,
   assignResponseRequest,
+  claimNextDelivery,
   claimNextThreadDelivery,
   listThreadParticipants,
   listThreadParticipantsForDisplay,
@@ -770,6 +771,33 @@ describe("Grok Bot", () => {
     const again = (await claimNextThreadDelivery(grok, 0, 2))!
     expect(again).toMatchObject({ messageId: task.messageId, attempt: 2 })
     expect(again.leaseId).not.toBe(lost.leaseId)
+  })
+
+  it("hands an interrupted turn back once when its routine claims turns, and keeps the old rule otherwise", async () => {
+    await verified()
+    const task = await assign("Draft the launch email")
+    // A routine that claims turns gets an interrupted turn back once.
+    const turns = { turns: true, comments: true }
+    const first = (await claimNextDelivery(grok, 0, 2, turns))!
+    await acceptDelivery(grok, first.messageId, first.leaseId)
+    await expire(task.messageId)
+    const again = (await claimNextDelivery(grok, 0, 2, turns))!
+    expect(again).toMatchObject({ messageId: task.messageId, interrupted: true })
+    expect(again.leaseId).not.toBe(first.leaseId)
+    // Quiet again, it is marked for a person.
+    await acceptDelivery(grok, again.messageId, again.leaseId)
+    await expire(task.messageId)
+    expect(await claimNextDelivery(grok, 0, 2, turns)).toBeNull()
+    expect((await grokBotInventory([])).grokBots[0]).toMatchObject({
+      uncertain: { messageId: task.messageId },
+    })
+    // A routine that claims one message at a time keeps mark-at-once.
+    const other = await assign("Book the demo room")
+    const single = (await claimNextThreadDelivery(grok, 0, 2))!
+    expect(single.messageId).toBe(other.messageId)
+    await acceptDelivery(grok, single.messageId, single.leaseId)
+    await expire(other.messageId)
+    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
   })
 
   it("commits a reply atomically against expiry and retry", async () => {

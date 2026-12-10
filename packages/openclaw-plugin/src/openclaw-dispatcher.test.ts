@@ -54,6 +54,8 @@ describe("OpenClawAgentDispatcher", () => {
         deliver: (payload: Record<string, unknown>) => Promise<void>
       }
       await delivery.deliver({ text: "Working details", isReasoning: true })
+      // OpenClaw's own failure notice is never the agent's words.
+      await delivery.deliver({ text: "⚠️ Agent couldn't generate a response.", isError: true })
       await delivery.deliver({ text: "The durable final answer." })
     })
     const dispatcher = new OpenClawAgentDispatcher(

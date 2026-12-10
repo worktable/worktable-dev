@@ -21,7 +21,10 @@ export class FakeWorktableClient implements WorktableClient {
     body: string
     title?: string
     idempotencyKey: string
+    readThrough?: number
   }> = []
+  /** Refusals for the next replies, in order: each is thrown instead of posting. */
+  readonly replyRefusals: Error[] = []
   readonly progressEvents: Array<{
     messageId: string
     phase: "working" | "receiving"
@@ -113,7 +116,10 @@ export class FakeWorktableClient implements WorktableClient {
     deliveryLeaseId?: string
     body: string
     idempotencyKey: string
+    readThrough?: number
   }): Promise<WorktablePostResult> {
+    const refusal = this.replyRefusals.shift()
+    if (refusal) return Promise.reject(refusal)
     this.replies.push(input)
     this.#replyCounter += 1
     return Promise.resolve({

@@ -47,11 +47,97 @@ def event_id(delivery: dict) -> str:
             ",".join(sorted(comment["requestId"] for comment in delivery["comments"])).encode()
         ).hexdigest()[:22]
         return f"{conversation_id(delivery)}/{batch}"
+    turn = delivery.get("turn")
+    if turn:
+        # A turn keeps its id across retries, so a turn handed back finds the
+        # answer Hermes already gave it, even if a line left it.
+        return f"{conversation_id(delivery)}/{turn['id']}"
     return f"{conversation_id(delivery)}/{delivery['messageId']}"
+
+
+INTERRUPTED_NOTE = (
+    "You started on this before and were stopped before you finished. Check in Worktable what "
+    "you already did, and don't repeat anything that's done."
+)
+QUIET_NOTE = (
+    "Nothing here asks you to answer. Reply only if you have something useful to add; otherwise "
+    "reply NO_REPLY."
+)
+
+
+# What an agent replies to say it has nothing to add.
+NO_REPLY = "NO_REPLY"
+
+
+def says_nothing(reply: str) -> bool:
+    """An empty reply, or the agent saying it has nothing to add."""
+    return not reply.strip() or reply.strip() == NO_REPLY
+
+
+def quiet_allowed(delivery: dict) -> bool:
+    """Nothing in the turn asks for an answer, so it may end without one."""
+    turn = delivery.get("turn")
+    return bool(turn) and not turn.get("asks")
+
+
+def whole_turn(delivery: dict) -> bool:
+    """A turn read as a whole: more than the one message that asks."""
+    turn = delivery.get("turn")
+    return bool(turn) and not (len(turn.get("messages") or []) == 1 and len(turn.get("asks") or []) == 1)
+
+
+def turn_text(delivery: dict) -> str:
+    """A turn as the agent reads it: who wrote what, and what asks it."""
+    turn = delivery["turn"]
+    asks = set(turn.get("asks") or [])
+    lines: list[str] = []
+    if delivery.get("interrupted"):
+        lines += [INTERRUPTED_NOTE, ""]
+    for message in turn.get("messages") or []:
+        author = author_of(delivery, message)
+        lines += [f"{author['name']}{' (asks you)' if message.get('id') in asks else ''}:", message.get("body") or "", ""]
+    lines.append("Answer what asks you." if asks else QUIET_NOTE)
+    return "\n".join(lines)
+
+
+def moved_text(messages: list[dict], asks: bool) -> str:
+    """Others wrote before the agent's answer was posted: what they said."""
+    lines = ["Your answer wasn't posted: others wrote in this thread first.", ""]
+    for message in messages:
+        lines += [f"{message.get('from') or 'Someone'}:", message.get("body") or "", ""]
+    lines.append(
+        "Reply with your answer as you'd post it now."
+        if asks
+        else "Reply with what you'd post now, or NO_REPLY to post nothing."
+    )
+    return "\n".join(lines)
+
+
+def answers_in_turn(delivery: dict, reply: dict) -> bool:
+    """Whether a kept answer still answers a message of this turn as it came
+    back. A message can leave a turn between tries, say once it stops asking."""
+    target = reply.get("responseTo") or reply.get("inReplyTo")
+    turn = delivery.get("turn")
+    if reply.get("comments") or not target or not turn:
+        return True
+    return any(message.get("id") == target for message in turn.get("messages") or [])
 
 
 def authors(delivery: dict) -> list[dict]:
     """Whose words start the turn; each must pass the owner rule."""
+    turn = delivery.get("turn")
+    if turn and not is_comments(delivery):
+        # Every author in the turn, as on a page of comments; the message it
+        # leads with comes first.
+        found = [sender(delivery)]
+        for message in turn.get("messages") or []:
+            author = author_of(delivery, message)
+            if any(seen["id"] == author["id"] for seen in found):
+                continue
+            if author["kind"] == "agent":
+                author["connectedBy"] = (turn.get("connectedBy") or {}).get(author["id"])
+            found.append(author)
+        return found
     if not is_comments(delivery):
         return [sender(delivery)]
     found = []
@@ -96,7 +182,10 @@ def comments_text(delivery: dict) -> str:
 
 
 def sender(delivery: dict) -> dict:
-    message = delivery.get("message") or {}
+    return author_of(delivery, delivery.get("message") or {})
+
+
+def author_of(delivery: dict, message: dict) -> dict:
     thread = delivery.get("thread") or {}
     member_id = message.get("authorMemberId") or message.get("authorId")
     if not member_id:

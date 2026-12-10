@@ -397,7 +397,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   // Worktable Cloud, after `worktable login`: one source of several
   // Worktables. Cloud's router sends each call on to the Worktable it names.
-  let cloudList: { at: number; worktables: CloudWorktable[]; ok: boolean } | undefined
+  let cloudList: { at: number; worktables: CloudWorktable[]; ok: boolean; key: string } | undefined
   /** One locate at Cloud answers for each of its Worktables the router asks about. */
   const cloudLocates = new Map<string, Promise<Record<string, string[]> | null>>()
   function cloudSignIn(): { origin: string; install: string } | null {
@@ -405,17 +405,24 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     const install = cloud?.installs[program]
     return cloud && install ? { origin: cloud.origin, install } : null
   }
+  /** Cloud's Worktables share one connection per sign-in. */
+  function cloudConnectionKey(): string {
+    const signIn = cloudSignIn()
+    return `${CLOUD_CONNECTION} ${signIn?.origin ?? ""} ${signIn?.install ?? ""}`
+  }
   function isCloud(handle: string): boolean {
     return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) &&
       !routerState()?.worktables.some((worktable) => worktable.handle === handle)
   }
   async function cloudWorktables(): Promise<CloudWorktable[]> {
     if (!cloudSignIn()) return []
+    // Another sign-in's list says nothing about this one.
+    if (cloudList && cloudList.key !== cloudConnectionKey()) cloudList = undefined
     if (cloudList && Date.now() - cloudList.at < (cloudList.ok ? CLOUD_TTL_MS : PROFILE_RETRY_MS)) return cloudList.worktables
     try {
       store ??= openAgentKeyStore()
       const worktables = await cloudDirectory(program, store, AbortSignal.timeout(PROFILE_BUDGET_MS))
-      cloudList = { at: Date.now(), worktables, ok: true }
+      cloudList = { at: Date.now(), worktables, ok: true, key: cloudConnectionKey() }
     } catch (error) {
       log(`Worktable Cloud can't be reached: ${(error as Error).message}`)
       // What Cloud last said, none of it up, until it answers again.
@@ -423,6 +430,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         at: Date.now(),
         worktables: (cloudList?.worktables ?? []).map((worktable) => ({ ...worktable, available: false })),
         ok: false,
+        key: cloudConnectionKey(),
       }
     }
     return cloudList.worktables
@@ -438,11 +446,17 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   async function openCloud(): Promise<Upstream> {
     const signIn = cloudSignIn()
     if (!signIn) throw new Error("Sign in to Worktable Cloud with `worktable login`.")
+    const sameSignIn = () => {
+      const now = cloudSignIn()
+      return now?.origin === signIn.origin && now.install === signIn.install
+    }
     store ??= openAgentKeyStore()
     const keys = store
     const endpoint = new URL(sharedInstallAddress(signIn.origin, signIn.install))
     // A fresh token on every request; Cloud's own refresh when one runs out.
     const withToken: FetchLike = async (url, init) => {
+      // A token for another sign-in never goes to this one's address.
+      if (!sameSignIn()) throw new Error("The Worktable Cloud sign-in changed.")
       const send = async (force: boolean) => {
         const token = await cloudAccessToken(program, keys, { force })
         if (!token) throw new Error("Sign in to Worktable Cloud again with `worktable login`.")
@@ -514,7 +528,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   function upstreamFor(handle: string): Promise<Upstream> {
     const cloud = isCloud(handle)
-    const key = cloud ? CLOUD_CONNECTION : handle
+    const key = cloud ? cloudConnectionKey() : handle
     let connection = connections.get(key)
     if (!connection) {
       connection = cloud ? openCloud() : open(worktableFor(handle))
@@ -538,7 +552,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
    * only once they're done.
    */
   function drop(handle: string, connection: Promise<Upstream>): void {
-    const key = isCloud(handle) ? CLOUD_CONNECTION : handle
+    const key = isCloud(handle) ? cloudConnectionKey() : handle
     if (connections.get(key) !== connection) return
     connections.delete(key)
     const close = () => void connection.then((upstream) => upstream.client.close()).catch(() => undefined)

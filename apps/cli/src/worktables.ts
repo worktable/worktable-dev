@@ -533,6 +533,10 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
   if (options.client && programs.length === 0)
     throw new UsageError(`worktable login signs in ${ROUTED_PROGRAMS.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
   if (programs.length === 0) throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
+  // Signed in elsewhere: that sign-in and the entries it replaced go first.
+  const current = readRouterState()?.cloud
+  if (current && current.origin !== origin)
+    throw new UsageError(`This computer is signed in to ${current.origin}. Run \`worktable logout\` first.`)
   const { settleKeyStore, hasBridgeEntry } = await import("./agent-entries.ts")
   await settleKeyStore(programs)
   const store = openAgentKeyStore()

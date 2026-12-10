@@ -25,6 +25,8 @@ export const PROGRAM_HEADER = "x-worktable-program"
 /** Refresh this long before a token runs out. */
 const REFRESH_EARLY_MS = 60_000
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000
+/** Each request a token refresh makes. */
+const REFRESH_TIMEOUT_MS = 5_000
 
 /** What the key store keeps for one program's Cloud sign-in. */
 interface StoredSignIn {
@@ -232,8 +234,11 @@ export async function cloudAccessToken(
   if (running) return await running
   const refresh = (async () => {
     const provider = new CloudSignInProvider(store, program, stored)
-    // With tokens that carry a refresh token, auth() refreshes them.
-    const result = await auth(provider, { serverUrl: sharedInstallAddress(signIn.origin, install) }).catch(() => null)
+    // With tokens that carry a refresh token, auth() refreshes them, each
+    // request bounded so a stalled sign-in can't hold up the bridge.
+    const bounded: typeof fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      fetch(input, { ...init, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })) as typeof fetch
+    const result = await auth(provider, { serverUrl: sharedInstallAddress(signIn.origin, install), fetchFn: bounded }).catch(() => null)
     return result === "AUTHORIZED" ? (provider.current.tokens?.access_token ?? null) : null
   })()
   refreshing.set(program, refresh)

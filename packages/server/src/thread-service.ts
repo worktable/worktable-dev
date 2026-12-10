@@ -798,10 +798,9 @@ export async function postThreadMessageWithStored(
           ? otherParticipant(existing.members, actor.id)
           : undefined
       // What the writer has read: what it says, or for a runtime that reads
-      // turns whole, posting under its lease, the thread when its turn was
-      // handed to it, or as far as a checked post under that lease has since
-      // shown it read. A post the check never saw, such as one over HTTP,
-      // moves nothing.
+      // turns whole, posting under its lease, the thread as its claim read it,
+      // or as far as a checked post under that lease has since shown it read.
+      // A post the check never saw, such as one over HTTP, moves nothing.
       let readThrough = input.readThrough
       if (
         readThrough === undefined &&
@@ -810,12 +809,12 @@ export async function postThreadMessageWithStored(
       ) {
         const read = await turnReadAt(actor.id, input.deliveryLeaseId)
         if (read)
-          readThrough = Math.max(
+          readThrough =
+            read.readThrough ??
+            // A turn handed out before what its claim read was kept.
             existing.messages
               .filter((message) => message.createdAt <= read.handedAt)
-              .reduce((newest, message) => Math.max(newest, message.sequence), 0),
-            read.readThrough ?? 0
-          )
+              .reduce((newest, message) => Math.max(newest, message.sequence), 0)
       }
       const replyLocation = location
       const append = async () => {
@@ -1072,6 +1071,7 @@ export async function postThreadMessageWithStored(
     location: resultLocation,
     threadId: result.thread.id,
     messageId: result.message.id,
+    sequence: result.message.sequence,
     authorId: actor.id,
     createdAt: result.message.createdAt,
   })
@@ -2358,6 +2358,14 @@ export async function claimNextDelivery(
           messageIds: stale,
         })
       }
+      // The thread as this claim read it is what the turn shows: a message
+      // written after this read is checked against later, whatever its time.
+      if (options.turns)
+        await noteTurnReadThrough(
+          participant.id,
+          claim.leaseId,
+          thread.messages.at(-1)?.sequence ?? 0
+        )
       const lead = current.find((item) => item.ask) ?? current[0]!
       const message = lead.message
       const author = thread.members.find(

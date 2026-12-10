@@ -960,7 +960,7 @@ describe("thread MCP operations", () => {
     }
   })
 
-  it("checks a turn's post from what checked posts showed, never from one the check didn't see, on the preview surface", async () => {
+  it("checks a turn's post from what its claim read and checked posts showed, never a write's time or a post the check didn't see, on the preview surface", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -976,11 +976,18 @@ describe("thread MCP operations", () => {
         arguments: { waitSeconds: 0, threadLocationVersion: 2, turns: true },
       })
       const turn = (claimed.structuredContent as { delivery: { leaseId: string; location: unknown } }).delivery
-      // Finn adds a line, then Atlas posts without the check, as over HTTP.
-      await call(finnClient, "worktable_threads_write", {
-        action: "post", threadId: asked.threadId, body: "Use staging, not production.",
-        idempotencyKey: "frontier-line", responseIdentityId: null, notifyIdentityIds: [],
-      })
+      // Finn adds a line written after the claim read the thread, though its
+      // time says before (a write stamped early, committed late), then Atlas
+      // posts without the check, as over HTTP.
+      setSystemTime(new Date(Date.now() - 60_000))
+      try {
+        await call(finnClient, "worktable_threads_write", {
+          action: "post", threadId: asked.threadId, body: "Use staging, not production.",
+          idempotencyKey: "frontier-line", responseIdentityId: null, notifyIdentityIds: [],
+        })
+      } finally {
+        setSystemTime()
+      }
       await postThreadMessage(
         { agent: "openclaw@personal", principal: atlas, scopes },
         { threadId: asked.threadId, body: "Looking now.", idempotencyKey: "frontier-unchecked", responseIdentityId: null, notifyIdentityIds: [] }

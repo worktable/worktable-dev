@@ -66,8 +66,8 @@ interface DeliveryRecord {
    */
   handedAt?: string
   /**
-   * How far a checked post under this turn's lease showed the agent had
-   * read the thread (preview).
+   * The newest message of the thread the turn's claim read, raised by each
+   * checked post under its lease: how far the agent has seen (preview).
    */
   readThrough?: number
   /**
@@ -1525,6 +1525,8 @@ export async function noteThreadMessage(input: {
   location: ThreadLocation
   threadId: string
   messageId: string
+  /** Its place in the thread: the order it was written in. */
+  sequence: number
   authorId: string
   createdAt: string
 }): Promise<void> {
@@ -1543,7 +1545,12 @@ export async function noteThreadMessage(input: {
         record.participantId !== input.authorId &&
         record.threadId === input.threadId &&
         held(record) &&
-        (record.handedAt === undefined || record.handedAt <= input.createdAt) &&
+        // A turn shows what its claim read: a message written after that
+        // read is a follow-up for it, whenever its time says it was written.
+        // A turn read before this was kept falls back to when it was handed.
+        (record.readThrough !== undefined
+          ? input.sequence > record.readThrough
+          : record.handedAt === undefined || record.handedAt <= input.createdAt) &&
         (record.leaseExpiresAt === undefined ||
           record.leaseExpiresAt > input.createdAt) &&
         threadLocationKey(record.location) === conversation

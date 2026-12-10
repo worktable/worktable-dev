@@ -295,6 +295,9 @@ class Connector:
         try:
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         except TurnError as error:
+            # Finished with nothing to say, where nothing asked it to.
+            if error.code == "NO_REPLY" and deliveries.quiet_allowed(claimed):
+                raise _Quiet() from None
             if error.code != "HERMES_PAUSED":
                 raise
             # Hermes paused the chat for a turn lost in a restart, which
@@ -302,7 +305,7 @@ class Connector:
             await self._discard(turn)
             attempt = self._store.begin(conversation, event, shape)
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
-        if not body.strip():
+        if deliveries.says_nothing(body):
             if deliveries.quiet_allowed(claimed):
                 raise _Quiet()
             raise TurnError("EMPTY_REPLY", "Hermes returned an empty reply", retryable=False)
@@ -374,18 +377,23 @@ class Connector:
                 ):
                     raise
                 quiet = deliveries.quiet_allowed(claimed)
-                again = await self._dispatcher.dispatch(
-                    Turn(
-                        conversation_id=conversation,
-                        message_id=f"{claimed['messageId']}/moved-{round_}",
-                        thread_id=claimed["threadId"],
-                        thread_title=(claimed.get("thread") or {}).get("title") or "Worktable thread",
-                        body=deliveries.moved_text(moved, not quiet),
-                        sender=deliveries.sender(claimed),
-                        group=len((claimed.get("thread") or {}).get("members") or []) > 2,
+                try:
+                    again = await self._dispatcher.dispatch(
+                        Turn(
+                            conversation_id=conversation,
+                            message_id=f"{claimed['messageId']}/moved-{round_}",
+                            thread_id=claimed["threadId"],
+                            thread_title=(claimed.get("thread") or {}).get("title") or "Worktable thread",
+                            body=deliveries.moved_text(moved, not quiet),
+                            sender=deliveries.sender(claimed),
+                            group=len((claimed.get("thread") or {}).get("members") or []) > 2,
+                        )
                     )
-                )
-                if not again.strip():
+                except TurnError as error:
+                    if error.code != "NO_REPLY":
+                        raise
+                    again = ""
+                if deliveries.says_nothing(again):
                     if quiet:
                         raise _Quiet()
                     # An ask still gets its answer: the one already written.

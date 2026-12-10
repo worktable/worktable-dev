@@ -61,8 +61,17 @@ INTERRUPTED_NOTE = (
 )
 QUIET_NOTE = (
     "Nothing here asks you to answer. Reply only if you have something useful to add; otherwise "
-    "reply with nothing."
+    "reply NO_REPLY."
 )
+
+
+# What an agent replies to say it has nothing to add.
+NO_REPLY = "NO_REPLY"
+
+
+def says_nothing(reply: str) -> bool:
+    """An empty reply, or the agent saying it has nothing to add."""
+    return not reply.strip() or reply.strip() == NO_REPLY
 
 
 def quiet_allowed(delivery: dict) -> bool:
@@ -99,7 +108,7 @@ def moved_text(messages: list[dict], asks: bool) -> str:
     lines.append(
         "Reply with your answer as you'd post it now."
         if asks
-        else "Reply with what you'd post now, or with nothing to post nothing."
+        else "Reply with what you'd post now, or NO_REPLY to post nothing."
     )
     return "\n".join(lines)
 

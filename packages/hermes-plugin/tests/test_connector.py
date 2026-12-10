@@ -405,7 +405,7 @@ async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_be
     room = claimed("msg_room", body="Who has the slides?")
     said = {"id": "msg_said", "body": "Use the staging link.", "authorMemberId": OWNER, "authorIdentityId": f"idt_{OWNER}"}
     room["turn"] = {"id": "trn_room", "messages": [room["message"], said], "asks": [], "connectedBy": {}}
-    dispatcher = FakeDispatcher(["", "Here is the summary.", "Updated: use staging."])
+    dispatcher = FakeDispatcher(["NO_REPLY", "Here is the summary.", "Updated: use staging."])
     subject = connector(tools, dispatcher)
 
     await subject.handle(room)

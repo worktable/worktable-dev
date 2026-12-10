@@ -199,6 +199,18 @@ describe("a router across three Worktables", () => {
     expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })
   })
 
+  it("waits for the first Worktable to answer a search when none answers in time", async () => {
+    const { ana, acme, northwind, call } = setup({ searchBudgetMs: 100 })
+    ana.delay = 5_000
+    acme.delay = 300
+    northwind.delay = 5_000
+    const started = Date.now()
+    const result = await call("worktable_search", { query: "plan" })
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect((data(result)["results"] as Array<{ title: string }>).map((item) => item.title)).toEqual(["Acme 1", "Acme 2"])
+    expect(text(result)).toContain(`Ana's Worktable (@${ANA}, your Default), Northwind (@${NORTHWIND}) can't be reached right now`)
+  })
+
   it("keeps one search's limit and names a Worktable whose search failed", async () => {
     const { northwind, call } = setup()
     northwind.searchError = true

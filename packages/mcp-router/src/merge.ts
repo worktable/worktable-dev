@@ -131,8 +131,6 @@ export function mergeSearch(
     const scope = ok[0]!.result.structuredContent["scope"]
     if (scope !== undefined) data["scope"] = scope
   }
-  const notices = joinedNotices(ok.map(({ result }) => result.structuredContent["notices"]))
-  if (notices) data["notices"] = notices
   // A Worktable that answered with an error is named with it, so missing
   // results never read as nothing found there.
   const failed = results
@@ -141,7 +139,14 @@ export function mergeSearch(
       const reason = result.content.find((item) => item.type === "text")?.text
       return `${describeWorktable(worktable)} couldn't search${reason ? `: ${reason}` : "."}`
     })
-  return dataResult(data, [...lateLine(late), ...failed])
+  // In the data's notices, which every search lists: some clients show the agent only the data.
+  const notices = joinedNotices([
+    ...lateLine(late),
+    ...failed,
+    ...ok.map(({ result }) => result.structuredContent["notices"]),
+  ])
+  if (notices) data["notices"] = notices
+  return dataResult(data)
 }
 
 /**

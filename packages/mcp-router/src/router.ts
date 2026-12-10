@@ -495,7 +495,10 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     let last: ToolResult | undefined
     for (const handle of handles) {
       if (!entry(dir, handle).available && handles.length > 1) continue
-      const result = await reach(handle, "worktable_delivery_claim", sweep, signal)
+      const sent = await attempt(handle, "worktable_delivery_claim", sweep, signal)
+      // It may hold a lease the agent doesn't know of: claiming on would take a second.
+      if (sent === "no-answer") return errorResult(outcomeUnknown(entry(dir, handle)))
+      const result = sent
       if (!result) continue
       last = named(result, entry(dir, handle), "worktable_delivery_claim")
       if (!result.isError && result.structuredContent?.["delivery"]) return last
@@ -515,7 +518,8 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     if (args["waitSeconds"] !== 0 && handles.length > 1) {
       const first = handles.find((handle) => reachable(handle) !== false)
       if (first) {
-        const result = await reach(first, "worktable_delivery_claim", args, signal)
+        const result = await attempt(first, "worktable_delivery_claim", args, signal)
+        if (result === "no-answer") return errorResult(outcomeUnknown(entry(dir, first)))
         if (result) return named(result, entry(dir, first), "worktable_delivery_claim")
       }
     }
@@ -548,6 +552,14 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   }
 
   return {
+    /**
+     * The host learned some other way that a Worktable didn't answer, such as
+     * a missed connection handshake: treated as a failed call, until it is
+     * tried again.
+     */
+    noteUnreachable(handle: string): void {
+      lastCall.set(handle, { ok: false, at: Date.now() })
+    },
     listTools<T extends Tool>(base: T[]): T[] {
       for (const tool of base) {
         readOnly.set(tool.name, tool.annotations?.readOnlyHint === true)

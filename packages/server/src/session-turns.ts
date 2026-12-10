@@ -19,8 +19,9 @@ import {
   pendingRevision,
   releasePendingHoldsByNonce,
   releasePendingHoldsForItems,
+  announcePendingReleased,
   flushPendingMarks,
-  releasePendingItems,
+  markPendingItemsReleased,
   type PendingEntry,
 } from "./pending-list.ts"
 import {
@@ -215,8 +216,12 @@ export async function releaseForWait(
   // whichever way an item was held. By item in the store, so a turn whose
   // thread has since left the pending list, as an archived one does, comes
   // back too.
-  await releaseSessionTurns(participantId, { holdId, itemIds })
-  releasePendingHoldsForItems(itemIds, holdId)
+  try {
+    await releaseSessionTurns(participantId, { holdId, itemIds })
+  } finally {
+    // Reply holds come back even if the store couldn't be read.
+    releasePendingHoldsForItems(itemIds, holdId)
+  }
 }
 
 /**
@@ -265,7 +270,7 @@ export async function releaseWaitTask(
 // A turn that ends without an answer is offered to a wait again, saved
 // before the store's write that ends the turn holds.
 onSessionTurnsEnded(async (ended) => {
-  const released = releasePendingItems(
+  const itemIds = new Set(
     ended.flatMap((turn) => {
       if (!turn.waitsAgain) return []
       const itemId = turn.requestId
@@ -276,5 +281,8 @@ onSessionTurnsEnded(async (ended) => {
       return turn.wasHeld || !pendingMarks(itemId)?.deliveredAt ? [itemId] : []
     })
   )
-  if (released.length) await flushPendingMarks()
+  const released = markPendingItemsReleased([...itemIds])
+  if (!released.length) return
+  await flushPendingMarks()
+  return () => announcePendingReleased(released)
 })

@@ -31,7 +31,7 @@ import {
   writeSpace,
 } from "./store.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor, pendingIfReady, pendingList, pendingRevision, releasePendingItems } from "./pending-list.ts"
+import { markPendingItemsReleased, pendingFor, pendingIfReady, pendingList, pendingRevision } from "./pending-list.ts"
 import { PENDING_READ_LIMIT, readPending } from "./pending-read.ts"
 import { releaseForWait, releaseWaitTask } from "./session-turns.ts"
 import { waitForPending } from "./pending-wait.ts"
@@ -2870,7 +2870,7 @@ describe("thread service", () => {
     const taking = spyOn(deliveryStore, "takeSessionTurns").mockImplementationOnce(
       async (...args) => {
         taking.mockRestore()
-        releasePendingItems([oldest])
+        markPendingItemsReleased([oldest])
         await deliveryStore.takeSessionTurns(
           args[0],
           [{ key: "other", location: newest.location, threadId: newest.threadId, messageId: newest.messageId, identityId }],
@@ -3057,6 +3057,40 @@ describe("thread service", () => {
       await readFile(join(appDir, "pending", `${workspaceCacheKey()}.json`), "utf8")
     ) as { items: Record<string, { releasedAt?: string }> }
     expect(marks.items[itemId]?.releasedAt).toBeDefined()
+  })
+
+  it("tells a waiting session of an ask given back only once the store has let it go (preview)", async () => {
+    await pendingList()
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Proofread the launch post.",
+      idempotencyKey: "given-back-wakes",
+    })
+    const turns = { threads: true, comments: true }
+    // Session B holds the ask; session A waits, with nothing to take.
+    const b = await readPending(atlas, {
+      mode: "notices",
+      holdId: "session-b",
+      holdNonce: "session-b-task",
+      holdTurns: turns,
+    })
+    expect(b.items?.map((item) => item.messageId)).toEqual([asked.messageId])
+    const started = Date.now()
+    const waiting = waitForPending(atlas, { holdId: "session-a" }, {
+      seconds: 20,
+      hold: true,
+      holdTurns: turns,
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    // B's task is cancelled: its turn is given back, and A takes the ask
+    // straight away, not at its deadline.
+    await deliveryStore.releaseSessionTurns(
+      (await resolveParticipant(atlas)).participant.id,
+      { nonce: "session-b-task" }
+    )
+    const a = await waiting
+    expect(a.items?.map((item) => item.messageId)).toEqual([asked.messageId])
+    expect(Date.now() - started).toBeLessThan(10_000)
   })
 
   it("gives a wait's turn back even once its thread has left the pending list (preview)", async () => {

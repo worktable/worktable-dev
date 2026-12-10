@@ -435,18 +435,25 @@ async function saveFile(file: DeliveryFile): Promise<void> {
       record.returned = undefined
     }
   }
-  // Offered again before the write that ends their turns holds: a crash
-  // between the two shows an item once too often, never leaves one unsaid.
+  // Their items are saved as offered again before the write that ends their
+  // turns holds, so a crash between the two shows an item once too often,
+  // never leaves one unsaid. That saving is part of this write: if it fails,
+  // nothing is written, and the next write tries again. Waits are told only
+  // once the write holds.
   endedSessionTurns.push(...freed)
   const ended = endedSessionTurns.splice(0)
-  if (ended.length)
-    for (const listener of sessionTurnListeners) {
-      try {
-        await listener(ended)
-      } catch {
-        // A view of the turns never fails the write.
+  const announcements: Array<() => void> = []
+  if (ended.length) {
+    try {
+      for (const listener of sessionTurnListeners) {
+        const announce = await listener(ended)
+        if (announce) announcements.push(announce)
       }
+    } catch (error) {
+      endedSessionTurns.unshift(...ended)
+      throw error
     }
+  }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp-${process.pid}-${tmpCounter++}`
   await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, "utf8")
@@ -454,6 +461,13 @@ async function saveFile(file: DeliveryFile): Promise<void> {
   await rename(tmp, path)
   commentTakers = new Set(file.commentParticipants ?? [])
   heldOnDisk = now
+  for (const announce of announcements) {
+    try {
+      announce()
+    } catch {
+      // Telling waits never fails the write.
+    }
+  }
   scheduleSessionLapse(file)
 }
 
@@ -875,13 +889,19 @@ export interface SessionTurnEnd {
 }
 
 const endedSessionTurns: SessionTurnEnd[] = []
-const sessionTurnListeners = new Set<
-  (ended: SessionTurnEnd[]) => void | Promise<void>
->()
+/**
+ * Hears turns end before the write that ends them: what it must save, it
+ * saves (a failure fails the write), and what it returns runs once the
+ * write holds.
+ */
+type SessionTurnEndListener = (
+  ended: SessionTurnEnd[]
+) => Promise<(() => void) | void> | (() => void) | void
+const sessionTurnListeners = new Set<SessionTurnEndListener>()
 
 /** Hear turns end without an answer: a session's or a runtime's, lapsed or given back. */
 export function onSessionTurnsEnded(
-  listener: (ended: SessionTurnEnd[]) => void | Promise<void>
+  listener: SessionTurnEndListener
 ): () => void {
   sessionTurnListeners.add(listener)
   return () => sessionTurnListeners.delete(listener)

@@ -232,8 +232,9 @@ class WorktableAdapter(BasePlatformAdapter):
         if SAVED_NOTICE.match(content or ""):
             return SendResult(success=True, message_id=message_id)
         if SILENCE_NOTICE.search(content or ""):
+            # The model chose silence: as final as an empty answer, never run again.
             if waiter and not waiter.future.done():
-                waiter.future.set_exception(TurnError("NO_REPLY", "The agent had nothing to say"))
+                waiter.future.set_exception(TurnError("EMPTY_REPLY", "The agent had nothing to say", retryable=False))
             return SendResult(success=True, message_id=message_id)
         if DRAINING_NOTICE.match(content or ""):
             # Hermes is about to restart. Leave this and any new message for

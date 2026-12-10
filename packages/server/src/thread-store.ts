@@ -1520,6 +1520,9 @@ export async function appendThreadMessage(
             messages: shown.map((candidate) => ({
               id: candidate.id,
               sequence: candidate.sequence,
+              // Who wrote it, so a runtime can apply its owner rule before
+              // its agent reads the words.
+              authorMemberId: candidate.authorMemberId,
               from:
                 thread.identities.find(
                   (identity) => identity.id === candidate.authorIdentityId

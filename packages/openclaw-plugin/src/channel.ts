@@ -190,10 +190,17 @@ export function resolveWorktableCommentsTarget(
 function normalizeTarget(raw: string): string | undefined {
   const target = raw.trim()
   if (COMMENTS_TARGET.test(target)) return target
-  if (/^thread:[A-Za-z0-9][A-Za-z0-9_-]*\/thr_[A-Za-z0-9_-]+$/.test(target)) {
+  if (
+    /^thread:[A-Za-z0-9][A-Za-z0-9_-]*\/thr_[A-Za-z0-9_-]+(?:\/idt_[A-Za-z0-9_-]+)?$/.test(
+      target
+    )
+  ) {
     return target
   }
-  if (/^(participant:ptc_|thread:thr_)[A-Za-z0-9_-]+$/.test(target)) {
+  if (/^thread:thr_[A-Za-z0-9_-]+(?:\/idt_[A-Za-z0-9_-]+)?$/.test(target)) {
+    return target
+  }
+  if (/^participant:ptc_[A-Za-z0-9_-]+$/.test(target)) {
     return target
   }
   if (/^ptc_[A-Za-z0-9_-]+$/.test(target)) return `participant:${target}`
@@ -201,17 +208,33 @@ function normalizeTarget(raw: string): string | undefined {
   return undefined
 }
 
+/**
+ * A thread target's Space, thread and, for an identity other than the
+ * agent's default, that identity, which what is sent there goes out as.
+ */
 export function resolveWorktableThreadTarget(
   target: string,
   _legacyDefaultSpaceId?: string
-): { spaceId?: string; threadId: string } | null {
+): { spaceId?: string; threadId: string; authorIdentityId?: string } | null {
   const qualified =
-    /^thread:([A-Za-z0-9][A-Za-z0-9_-]*)\/(thr_[A-Za-z0-9_-]+)$/.exec(target)
+    /^thread:([A-Za-z0-9][A-Za-z0-9_-]*)\/(thr_[A-Za-z0-9_-]+)(?:\/(idt_[A-Za-z0-9_-]+))?$/.exec(
+      target
+    )
   if (qualified) {
-    return { spaceId: qualified[1]!, threadId: qualified[2]! }
+    return {
+      spaceId: qualified[1]!,
+      threadId: qualified[2]!,
+      ...(qualified[3] ? { authorIdentityId: qualified[3] } : {}),
+    }
   }
-  const unqualified = /^thread:(thr_[A-Za-z0-9_-]+)$/.exec(target)
-  return unqualified ? { threadId: unqualified[1]! } : null
+  const unqualified =
+    /^thread:(thr_[A-Za-z0-9_-]+)(?:\/(idt_[A-Za-z0-9_-]+))?$/.exec(target)
+  return unqualified
+    ? {
+        threadId: unqualified[1]!,
+        ...(unqualified[2] ? { authorIdentityId: unqualified[2] } : {}),
+      }
+    : null
 }
 
 export function worktableThreadHandle(thread: WorktableThreadSummary): string {
@@ -573,22 +596,26 @@ export const worktableChannel = createChatChannelPlugin({
         // OpenClaw finished a turn on its own after a restart. Worktable hands
         // that turn back, and the answer is posted under its lease then: it
         // is kept for the turn, not posted here on its own.
-        const running = await outboxFor(undefined, account.accountId)
-          .pendingTurn(target)
-          .catch(() => undefined)
+        // Storage errors propagate, so OpenClaw sends it again rather than
+        // the answer being posted on its own or lost.
+        const kept = outboxFor(undefined, account.accountId)
+        const running = await kept.pendingTurn(target)
         if (running && keepsRecoveredAnswer(running.eventId)) {
           const { splitTopic: topicOf } = await import("./thread-topic.js")
-          const { topic, body } = running.nameThread
-            ? topicOf(ctx.text)
-            : { topic: undefined, body: ctx.text }
-          await outboxFor(undefined, account.accountId)
-            .put(running.eventId, {
-              ...running.reply,
-              body,
-              ...(topic ? { title: topic } : {}),
-            })
-            // Kept already: OpenClaw sent it again.
-            .catch(() => undefined)
+          const earlier = await kept.get(running.eventId)
+          // OpenClaw may send an answer in parts: a later part is added to
+          // what is kept, and a part sent again is kept once.
+          if (earlier && earlier.body.includes(ctx.text.trim()))
+            return { messageId: `kept:${running.eventId}`, conversationId: target }
+          const { topic, body } =
+            running.nameThread && !earlier
+              ? topicOf(ctx.text)
+              : { topic: undefined, body: ctx.text }
+          const reply = earlier
+            ? { ...earlier, body: `${earlier.body}\n\n${body}` }
+            : { ...running.reply, body, ...(topic ? { title: topic } : {}) }
+          if (earlier) await kept.delete(running.eventId)
+          await kept.put(running.eventId, reply)
           return { messageId: `kept:${running.eventId}`, conversationId: target }
         }
         // A turn about comments, finished after a restart: its answer goes on

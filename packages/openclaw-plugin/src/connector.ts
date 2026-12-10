@@ -159,9 +159,16 @@ function deliveryConversationId(delivery: ClaimedWorktableDelivery): string {
 
 function deliveryThreadTarget(delivery: ClaimedWorktableDelivery): string {
   const location = deliveryLocation(delivery)
-  return location.kind === "space"
-    ? `thread:${location.spaceId}/${delivery.threadId}`
-    : `thread:${delivery.threadId}`
+  const thread =
+    location.kind === "space"
+      ? `thread:${location.spaceId}/${delivery.threadId}`
+      : `thread:${delivery.threadId}`
+  // Each identity is its own conversation, as Worktable keeps them: a
+  // non-default one names itself, so what is sent there goes out as it.
+  const identity = delivery.thread.identities.find(
+    (candidate) => candidate.id === delivery.identityId
+  )
+  return identity?.default ? thread : `${thread}/${delivery.identityId}`
 }
 
 function deliveryEventId(delivery: ClaimedWorktableDelivery): string {
@@ -245,14 +252,24 @@ function movedText(
 function movedDetails(
   error: unknown
 ):
-  | { messages: Array<{ from?: string; body?: string }>; readThrough: number }
+  | {
+      messages: Array<{ from?: string; body?: string; authorMemberId?: string }>
+      readThrough: number
+    }
   | undefined {
   if (errorCode(error) !== "CONVERSATION_MOVED") return undefined
   const details = (error as { details?: Record<string, unknown> }).details
   const readThrough = details?.readThrough
   const messages = details?.messages
   return typeof readThrough === "number" && Array.isArray(messages)
-    ? { messages: messages as Array<{ from?: string; body?: string }>, readThrough }
+    ? {
+        messages: messages as Array<{
+          from?: string
+          body?: string
+          authorMemberId?: string
+        }>,
+        readThrough,
+      }
     : undefined
 }
 
@@ -1158,6 +1175,15 @@ export class WorktableConnector {
               const moved = movedDetails(error)
               if (!moved || round > MAX_MOVED_ROUNDS) throw error
               readThrough = moved.readThrough
+              // The owner rule holds here as for the turn: words from an
+              // author it refuses, or one the thread didn't list, never reach
+              // the agent.
+              const trusted = moved.messages.filter((message) =>
+                this.#trustedAuthor(delivery, ownership, message.authorMemberId)
+              )
+              // Nothing it may read: the answer it wrote from what it could
+              // read is posted as it is.
+              if (!trusted.length) continue
               const again = await this.#dispatcher.dispatch(
                 {
                   accountId: this.#accountId,
@@ -1169,7 +1195,7 @@ export class WorktableConnector {
                     : {}),
                   threadId: turn.threadId,
                   messageId: `${delivery.messageId}/moved-${round}`,
-                  body: movedText(moved.messages, !turn.quietAllowed),
+                  body: movedText(trusted, !turn.quietAllowed),
                   ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
                   sender,
                   commandAuthorized: false,
@@ -1324,6 +1350,34 @@ export class WorktableConnector {
       turnAbort.signal.removeEventListener("abort", stopHeartbeat)
       stopHeartbeat()
     }
+  }
+
+  /**
+   * Whether a message by this author may reach the agent, by the owner rule
+   * as it stands now: never one the thread didn't list.
+   */
+  #trustedAuthor(
+    delivery: ClaimedWorktableDelivery | ClaimedWorktableComments,
+    ownership: Awaited<ReturnType<typeof resolveOwnership>>,
+    authorId: string | undefined
+  ): boolean {
+    if (delivery.kind === "comments" || !authorId) return false
+    const listed = delivery.thread.members.find(
+      (member) => member.id === authorId
+    )
+    if (!listed) return false
+    const connectedBy =
+      listed.kind === "agent"
+        ? (delivery.turn?.connectedBy?.[authorId] ?? null)
+        : undefined
+    return decideAccess(
+      this.#access(),
+      connectedBy === undefined
+        ? ownership
+        : { ...ownership, authorOwner: memberId(connectedBy) },
+      { id: authorId, kind: listed.kind },
+      this.#name
+    ).allowed
   }
 
   /**

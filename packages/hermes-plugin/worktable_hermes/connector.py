@@ -227,7 +227,7 @@ class Connector:
                 else:
                     if claimed.get("thread", {}).get("version") == 3:
                         reply = {**reply, "deliveryLeaseId": lease_id}
-                    await self._post(claimed, conversation, event, reply)
+                    await self._post(claimed, conversation, event, reply, ownership)
                 self._store.complete(conversation, event)
             logger.info("Completed Worktable message %s in %s", message_id, claimed["threadId"])
         except _Quiet:
@@ -300,7 +300,7 @@ class Connector:
             body = await self._dispatcher.dispatch(replace(turn, attempt=attempt))
         except TurnError as error:
             # Finished with nothing to say, where nothing asked it to.
-            if error.code == "NO_REPLY" and deliveries.quiet_allowed(claimed):
+            if error.code in ("NO_REPLY", "EMPTY_REPLY") and deliveries.quiet_allowed(claimed):
                 raise _Quiet() from None
             if error.code != "HERMES_PAUSED":
                 raise
@@ -361,7 +361,19 @@ class Connector:
         except TurnError:
             pass
 
-    async def _post(self, claimed: dict, conversation: str, event: str, reply: dict) -> None:
+    def _trusted(self, claimed: dict, ownership: Ownership, author_id: Optional[str]) -> bool:
+        """Whether words by this author may reach the agent, by the owner rule
+        as it stands now: never one the thread didn't list."""
+        if not author_id:
+            return False
+        author = deliveries.author_of(claimed, {"authorMemberId": author_id})
+        if author["kind"] == "agent":
+            author["connectedBy"] = ((claimed.get("turn") or {}).get("connectedBy") or {}).get(author_id)
+        return _refusal(self._access(), ownership, [author], self._name) is None
+
+    async def _post(
+        self, claimed: dict, conversation: str, event: str, reply: dict, ownership: Ownership
+    ) -> None:
         """Post the answer. If others wrote since the turn was handed out, the
         agent reads them, then posts again or, when nothing asked it, stays
         quiet; the turn never fails to be tried again for it."""
@@ -381,6 +393,15 @@ class Connector:
                 ):
                     raise
                 quiet = deliveries.quiet_allowed(claimed)
+                # The owner rule holds here as for the turn: words from an
+                # author it refuses, or one the thread didn't list, never reach
+                # the agent.
+                moved = [message for message in moved if self._trusted(claimed, ownership, message.get("authorMemberId"))]
+                if not moved:
+                    # Nothing it may read: the answer it wrote from what it
+                    # could read is posted as it is.
+                    reply = {**reply, "readThrough": read_through}
+                    continue
                 try:
                     again = await self._dispatcher.dispatch(
                         Turn(
@@ -395,7 +416,7 @@ class Connector:
                         )
                     )
                 except TurnError as error:
-                    if error.code != "NO_REPLY":
+                    if error.code not in ("NO_REPLY", "EMPTY_REPLY"):
                         raise
                     again = ""
                 if deliveries.says_nothing(again):

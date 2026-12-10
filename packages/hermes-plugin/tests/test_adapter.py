@@ -264,7 +264,8 @@ async def test_hermes_pause_and_saved_notices_are_never_posted(subject):
     )
     with pytest.raises(TurnError) as raised:
         await silent
-    assert raised.value.code == "NO_REPLY"
+    # Final, like an empty answer: the work never runs again.
+    assert raised.value.code == "EMPTY_REPLY" and not raised.value.retryable
     # With no turn waiting, the notice is dropped rather than posted.
     result = await adapter.send(
         "atlas/thr_1", "\u23f8\ufe0f This conversation is paused: again.", metadata={"notify": True}

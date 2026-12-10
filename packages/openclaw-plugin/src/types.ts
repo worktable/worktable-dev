@@ -273,6 +273,8 @@ export interface WorktableClient {
     threadId?: string
     location?: WorktableThreadLocation
     spaceId?: string
+    /** Posted as this identity of the agent's, rather than its default. */
+    authorIdentityId?: string
     body: string
     /** Names the thread, if nobody has. */
     title?: string

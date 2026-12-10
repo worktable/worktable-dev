@@ -594,6 +594,8 @@ export class McpWorktableClient implements WorktableClient {
     threadId?: string
     location?: import("./types.js").WorktableThreadLocation
     spaceId?: string
+    /** Posted as this identity of the agent's, rather than its default. */
+    authorIdentityId?: string
     body: string
     title?: string
     idempotencyKey: string

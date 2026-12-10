@@ -9,6 +9,7 @@
 import { resolveParticipant } from "./participant-store.ts"
 import {
   clearPendingReleased,
+  flushPendingMarks,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
@@ -331,11 +332,15 @@ export async function markOpened(
     const mine = await pendingFor(participant.id)
     // A reply only asked to be seen: reading it ends it, and no turn brings
     // it again. A request waits on.
-    if (shownMessages)
-      await retireLinesOf(
-        participant.id,
-        settlePendingReplies(repliesOpened(mine, opened))
-      )
+    if (shownMessages) {
+      const settled = settlePendingReplies(repliesOpened(mine, opened))
+      if (settled.length) {
+        // The mark is what a claim checks, so it is saved before the copies
+        // go, and a restart between them can't bring a read reply back.
+        await flushPendingMarks().catch(() => undefined)
+        await retireLinesOf(participant.id, settled)
+      }
+    }
     const itemIds = mine.flatMap((entry) => {
       const source = entry.source
       if (opened.kind === "comment") {

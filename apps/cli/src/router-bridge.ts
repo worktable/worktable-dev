@@ -16,6 +16,7 @@ import { z } from "zod"
 import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/bridge"
 import {
   createRouter,
+  NoAnswerInTime,
   type Directory,
   type RouterHost,
   type Tool,
@@ -608,8 +609,11 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   async function call(handle: string, name: string, args: Record<string, unknown>, signal: AbortSignal) {
     for (let attempt = 0; ; attempt++) {
       const connection = upstreamFor(handle)
+      // Whether the call itself went out: a connection that timed out sent nothing.
+      let calling = false
       try {
         const upstream = await connection
+        calling = true
         // Cloud's router sends a call on to the Worktable it names.
         const sent = isCloud(handle) ? { ...args, worktable: handle } : args
         return (await upstream.client.callTool({ name, arguments: sent }, CallToolResultSchema, {
@@ -625,6 +629,8 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         // This computer's app may have just quit: serve it here instead.
         if (attempt === 0 && !signal.aborted && !isCloud(handle) && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
           continue
+        // Sent, and no answer: it may have been carried out.
+        if (calling && error instanceof McpError && error.code === ErrorCode.RequestTimeout && !signal.aborted) throw new NoAnswerInTime()
         throw error
       }
     }

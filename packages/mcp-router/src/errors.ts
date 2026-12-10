@@ -7,6 +7,7 @@ export type RouterErrorCode =
   | "default_unreachable"
   | "worktable_unreachable"
   | "space_elsewhere"
+  | "outcome_unknown"
 
 export interface RouterError {
   code: RouterErrorCode
@@ -42,6 +43,18 @@ export function defaultUnreachable(name: string, others: Named[] = []): RouterEr
       others.length ? "Name another Worktable to create this there, or try again later." : "Try again later."
     }`,
     ...(others.length ? { worktables: listed(others) } : {}),
+  }
+}
+
+/**
+ * A change was sent and no answer came in time: it may have been made. The
+ * agent checks before trying again, so it doesn't make it twice.
+ */
+export function outcomeUnknown(worktable: Named): RouterError {
+  const who = worktable.isDefault ? `${worktable.name}, your Default Worktable,` : `${worktable.name} (@${worktable.handle})`
+  return {
+    code: "outcome_unknown",
+    message: `${who} didn't answer in time, so this may have been done. Check whether it was before you try again.`,
   }
 }
 
@@ -106,10 +119,14 @@ export function spaceElsewhere(spaceIds: string[], home: Named | undefined, hold
   const first = home
     ? `${spaces} ${several ? "aren't" : "isn't"} in ${home.name}, your Default Worktable. ${several ? "They're" : "It's"}`
     : `You have no Default Worktable. ${spaces} ${several ? "are" : "is"}`
+  // Every agent can name a Space as `space@handle`; not every one has a
+  // worktable argument.
+  const ids = (worktable: Named) => and(spaceIds.map((id) => JSON.stringify(`${id}@${worktable.handle}`)))
+  const as = several ? "the Space ids" : "the Space id"
   const [only] = holders
   const message =
     holders.length === 1
-      ? `${first} in ${only!.name}, ${kindOf(only!)}. Name ${only!.name} to write there.`
-      : `${first} in ${and(holders.map((worktable) => `${worktable.name} (${kindOf(worktable)})`))}. Name the one you mean to write there.`
+      ? `${first} in ${only!.name}, ${kindOf(only!)}. To write there, give ${as} as ${ids(only!)}.`
+      : `${first} in ${and(holders.map((worktable) => `${worktable.name} (${kindOf(worktable)}, ${ids(worktable)})`))}. Ask the person which one, then give ${as} that way.`
   return { code: "space_elsewhere", message, worktables: listed(holders) }
 }

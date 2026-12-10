@@ -1,9 +1,9 @@
 import type { PendingCursor } from "./cursor.ts"
 import type { Directory, WorktableEntry } from "./directory.ts"
-import { defaultUnreachable, worktableUnreachable, type RouterError } from "./errors.ts"
+import { defaultUnreachable, outcomeUnknown, worktableUnreachable, type RouterError } from "./errors.ts"
 import { mergePending, mergeSearch, mergeState, type PerWorktable } from "./merge.ts"
 import { routeCall, withWorktableArgument, type Route } from "./route.ts"
-import type { Tool, ToolResult } from "./tool.ts"
+import { isNoAnswerInTime, type Tool, type ToolResult } from "./tool.ts"
 
 /**
  * What a host does for the router: where its Worktables are, and the calls.
@@ -52,6 +52,8 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const searchBudgetMs = options.searchBudgetMs ?? 1500
   const locateBudgetMs = options.locateBudgetMs ?? 5000
   const readOnly = new Map<string, boolean>()
+  /** Tools whose results may carry fields their output schema doesn't list. */
+  const openOutput = new Set<string>()
   const located = new Map<string, string[]>()
   const lastCall = new Map<string, { ok: boolean; at: number }>()
   const cursors = new Map<number, PendingCursor>()
@@ -92,13 +94,24 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     }
   }
 
-  /** A call to one Worktable; undefined when it couldn't be reached. */
+  /** A call to one Worktable; undefined when it couldn't be reached or didn't answer. */
   async function reach(
     handle: string,
     name: string,
     args: Record<string, unknown>,
     signal: AbortSignal
   ): Promise<ToolResult | undefined> {
+    const result = await attempt(handle, name, args, signal)
+    return result === "no-answer" ? undefined : result
+  }
+
+  /** As reach, telling a call that was sent and went unanswered from one that never arrived. */
+  async function attempt(
+    handle: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<ToolResult | undefined | "no-answer"> {
     try {
       const result = await host.call(handle, name, args, signal)
       lastCall.set(handle, { ok: true, at: Date.now() })
@@ -106,7 +119,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     } catch (error) {
       if (signal.aborted) throw error
       lastCall.set(handle, { ok: false, at: Date.now() })
-      return undefined
+      return isNoAnswerInTime(error) ? "no-answer" : undefined
     }
   }
 
@@ -136,16 +149,23 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     return found
   }
 
-  /** The result names its Worktable, as a preview Worktable's own results do. */
-  function named(result: ToolResult, worktable: WorktableEntry): ToolResult {
+  /**
+   * The result names its Worktable, as a preview Worktable's own results do:
+   * in its data, which is all some clients show the agent, and in its text.
+   */
+  function named(result: ToolResult, worktable: WorktableEntry, tool: string): ToolResult {
     if (result.isError || result.structuredContent?.["worktable"]) return result
     if (result.content.some((item) => item.type === "text" && item.text?.startsWith("From the Worktable "))) return result
+    const structured = result.structuredContent && openOutput.has(tool)
     return {
       ...result,
       content: [
         ...result.content,
         { type: "text", text: `From the Worktable ${JSON.stringify(worktable.name)} (@${worktable.handle}).` },
       ],
+      ...(structured
+        ? { structuredContent: { ...result.structuredContent, worktable: { handle: worktable.handle, name: worktable.name } } }
+        : {}),
     }
   }
 
@@ -161,8 +181,18 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     signal: AbortSignal
   ): Promise<ToolResult> {
     const target = entry(dir, route.handle)
-    const result = await reach(route.handle, name, route.args, signal)
-    if (result) return named(result, target)
+    const sent = await attempt(route.handle, name, route.args, signal)
+    // A change that went unanswered may have been made: never "try again" blind.
+    if (sent === "no-answer" && !readOnly.get(name)) return errorResult(outcomeUnknown(target))
+    const result = sent === "no-answer" ? undefined : sent
+    if (result?.isError && route.then) {
+      // A Space no Worktable lists yet: the first that has it answers.
+      for (const next of route.then) {
+        const other = await reach(next, name, route.args, signal)
+        if (other && !other.isError) return named(other, entry(dir, next), name)
+      }
+    }
+    if (result) return named(result, target, name)
     // Nothing named this Worktable: a read goes on elsewhere, a write stops (D4).
     if (route.unnamed && readOnly.get(name)) return retry()
     if (route.unnamed && target.isDefault)
@@ -467,7 +497,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       if (!entry(dir, handle).available && handles.length > 1) continue
       const result = await reach(handle, "worktable_delivery_claim", sweep, signal)
       if (!result) continue
-      last = named(result, entry(dir, handle))
+      last = named(result, entry(dir, handle), "worktable_delivery_claim")
       if (!result.isError && result.structuredContent?.["delivery"]) return last
     }
     // Nothing waiting anywhere. A claim that asked to wait waits on the first
@@ -486,7 +516,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       const first = handles.find((handle) => reachable(handle) !== false)
       if (first) {
         const result = await reach(first, "worktable_delivery_claim", args, signal)
-        if (result) return named(result, entry(dir, first))
+        if (result) return named(result, entry(dir, first), "worktable_delivery_claim")
       }
     }
     return last ?? errorResult(worktableUnreachable(entry(dir, handles[0]!)))
@@ -519,7 +549,12 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
 
   return {
     listTools<T extends Tool>(base: T[]): T[] {
-      for (const tool of base) readOnly.set(tool.name, tool.annotations?.readOnlyHint === true)
+      for (const tool of base) {
+        readOnly.set(tool.name, tool.annotations?.readOnlyHint === true)
+        const output = tool["outputSchema"] as { additionalProperties?: unknown } | undefined
+        if (output && output.additionalProperties !== false) openOutput.add(tool.name)
+        else openOutput.delete(tool.name)
+      }
       return withWorktableArgument(base)
     },
     callTool,

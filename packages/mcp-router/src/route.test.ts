@@ -53,9 +53,9 @@ const rows: Row[] = [
   ["1 unknown", { name: "worktable_docs_read", arguments: { worktable: "Globex" } }, { code: "unknown_worktable" }],
   // 2. A Space written space@handle, at the top or inside location.
   ["2 spaceId", { name: "worktable_docs_read", arguments: { spaceId: `general@${NORTHWIND}`, docPath: "a" } },
-    { kind: "one", handle: NORTHWIND, args: { spaceId: `general@${NORTHWIND}`, docPath: "a" } }],
+    { kind: "one", handle: NORTHWIND, args: { spaceId: "general", docPath: "a" } }],
   ["2 location", { name: "worktable_threads_post", arguments: { location: { kind: "space", spaceId: `sales@${ACME}` }, body: "Hi" } },
-    { kind: "one", handle: ACME }],
+    { kind: "one", handle: ACME, args: { location: { kind: "space", spaceId: "sales" }, body: "Hi" } }],
   ["2 move's destination", { name: "worktable_files_update", arguments: { spaceId: "general", path: "plan", toSpaceId: `sales@${ACME}` } },
     { kind: "one", handle: ACME }],
   ["2 move between Worktables", { name: "worktable_files_update", arguments: { spaceId: `general@${ANA}`, path: "plan", toSpaceId: `sales@${ACME}` } },
@@ -170,14 +170,14 @@ describe("routing a call", () => {
       error: {
         code: "space_elsewhere",
         message:
-          'The Space "sales" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme, a Team Worktable. Name Acme to write there.',
+          `The Space "sales" isn't in Ana's Worktable, your Default Worktable. It's in Acme, a Team Worktable. To write there, give the Space id as "sales@${ACME}".`,
         worktables: [{ handle: ACME, name: "Acme", isDefault: false }],
       },
     })
     expect(write("projects")).toMatchObject({
       error: {
         message:
-          'The Space "projects" isn\'t in Ana\'s Worktable, your Default Worktable. It\'s in Acme (a Team Worktable) and Northwind (a Team Worktable). Name the one you mean to write there.',
+          `The Space "projects" isn't in Ana's Worktable, your Default Worktable. It's in Acme (a Team Worktable, "projects@${ACME}") and Northwind (a Team Worktable, "projects@${NORTHWIND}"). Ask the person which one, then give the Space id that way.`,
       },
     })
     // The same answer while the Default is down, from its last known Spaces.

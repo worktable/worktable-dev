@@ -20,7 +20,17 @@ export type Route =
    * the router picked it by the D3 rule, or a write's plain Space id sent
    * it to the Default: if it can't be reached, the write stops there (D4).
    */
-  | { kind: "one"; handle: string; args: Record<string, unknown>; unnamed?: true }
+  | {
+      kind: "one"
+      handle: string
+      args: Record<string, unknown>
+      unnamed?: true
+      /**
+       * A read of a Space no Worktable lists yet, such as one just made: if
+       * `handle` answers with an error, these are asked in turn.
+       */
+      then?: string[]
+    }
   /** Ask every Worktable where these ids are, then route again with the answers. */
   | { kind: "locate"; ids: string[] }
   /** Several Worktables, in this order, answered as `merge` says. */
@@ -190,8 +200,8 @@ export function routeCall(
   const fanout = merge === "state" && spaces.length > 0 ? undefined : merge
   const to = (handle: string, unnamed = false): Route =>
     fanout
-      ? { kind: "fanout", handles: [handle], merge: fanout, args }
-      : { kind: "one", handle, args, ...(unnamed ? { unnamed: true as const } : {}) }
+      ? { kind: "fanout", handles: [handle], merge: fanout, args: ownSpaceIds(args, handle) }
+      : { kind: "one", handle, args: ownSpaceIds(args, handle), ...(unnamed ? { unnamed: true as const } : {}) }
   const error = (routerError: RouterError): Route => ({ kind: "error", error: routerError })
 
   // Steps 1 to 3: everything that names a Worktable outright must agree.
@@ -321,8 +331,12 @@ export function routeCall(
   const all = directory.worktables
   if (options.readOnly) {
     // Reads continue wherever is up, the Default first.
-    const up = order.map((handle) => byHandle(directory, handle)!).find((worktable) => worktable.available)
-    return up ? to(up.handle, true) : error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+    const up = order.map((handle) => byHandle(directory, handle)!).filter((worktable) => worktable.available)
+    if (up.length === 0) return error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+    // A Space none lists may be new: the others are asked if the first has none.
+    if (plain.length > 0 && up.length > 1)
+      return { kind: "one", handle: up[0]!.handle, args, unnamed: true, then: up.slice(1).map((worktable) => worktable.handle) }
+    return to(up[0]!.handle, true)
   }
   const pick = home ?? (all.length === 1 ? all[0] : undefined)
   if (!pick) return error(ambiguousWorktable("This could go in any of your Worktables", all))
@@ -336,4 +350,33 @@ export function routeCall(
         : worktableUnreachable(pick)
     )
   return to(pick.handle, true)
+}
+
+/**
+ * The call's arguments as the Worktable at `handle` takes them: a Space it
+ * names as `space@handle` is its own plain Space id. Released Worktables
+ * don't read the handle form; the router has already chosen by it.
+ */
+export function ownSpaceIds(args: Record<string, unknown>, handle: string): Record<string, unknown> {
+  const own = (value: Record<string, unknown>) => {
+    let changed: Record<string, unknown> | null = null
+    for (const key of ["spaceId", "toSpaceId"]) {
+      const spaceId = value[key]
+      if (typeof spaceId !== "string") continue
+      const split = splitSpaceId(spaceId)
+      if (split.handle !== handle) continue
+      changed ??= { ...value }
+      changed[key] = split.spaceId
+    }
+    return changed ?? value
+  }
+  let result = own(args)
+  // Where a Space is named inside an argument: pending's scope and a thread's location.
+  for (const key of ["scope", "location"]) {
+    const nested = result[key]
+    if (!nested || typeof nested !== "object" || Array.isArray(nested)) continue
+    const owned = own(nested as Record<string, unknown>)
+    if (owned !== nested) result = { ...result, [key]: owned }
+  }
+  return result
 }

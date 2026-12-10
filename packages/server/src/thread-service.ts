@@ -2260,7 +2260,6 @@ export async function claimNextThreadDelivery(
   )) as ClaimedThreadMessage | null
 }
 
-/** The next thread message or, when the runtime takes them, page of comments. */
 /**
  * The replies to this agent and messages to the room here that it has seen:
  * it wrote in the thread after them, or read or let go of them (preview).
@@ -2306,6 +2305,7 @@ async function linesSeenBy(
   return seen
 }
 
+/** The next thread message or, when the runtime takes them, page of comments. */
 export async function claimNextDelivery(
   identity: ThreadIdentity,
   waitSeconds = MAX_WAIT_SECONDS,

@@ -59,6 +59,11 @@ interface DeliveryRecord {
    */
   context?: true
   /**
+   * A person's message to the room that another agent answered while this
+   * copy was in a turn: if the turn ends without an answer, it is let go.
+   */
+  roomAnswered?: true
+  /**
    * When the turn this went out in was handed to the agent. A message said in
    * the conversation after it is a follow-up for that turn; one said before
    * it, the agent read with the turn, and a post under its lease is checked
@@ -840,7 +845,9 @@ function settleLapsed(
         : "unconfirmed"
     if (
       record.context &&
-      (outcome === "never-confirmed" || outcome === "unconfirmed")
+      (outcome === "never-confirmed" ||
+        outcome === "unconfirmed" ||
+        record.roomAnswered)
     ) {
       letGo(record, now)
       continue
@@ -1426,6 +1433,7 @@ function asAsk(record: DeliveryRecord, now: string): void {
   const handedToRead =
     record.context === true && (held(record) || record.batchId !== undefined)
   record.context = undefined
+  record.roomAnswered = undefined
   if (handedToRead) {
     record.session = undefined
     record.leaseId = undefined
@@ -1659,7 +1667,8 @@ export async function noteRoomMessage(input: {
 
 /**
  * An agent answered a person's message to the room: other agents' copies of
- * it that no turn has taken yet are let go.
+ * it that wait, for a first turn or to go again, are let go, and one in a
+ * turn is let go if that turn ends without an answer.
  */
 export async function retireRoomMessage(input: {
   location: ThreadLocation
@@ -1671,18 +1680,26 @@ export async function retireRoomMessage(input: {
   await serialized(async () => {
     const file = await loadFile()
     const now = new Date().toISOString()
-    const waiting = file.deliveries.filter(
+    const copies = file.deliveries.filter(
       (record) =>
         record.context === true &&
-        record.state === "queued" &&
-        record.batchId === undefined &&
+        record.state !== "replied" &&
+        record.state !== "failed" &&
         record.messageId === input.messageId &&
         record.threadId === input.threadId &&
         record.participantId !== input.answeredBy &&
         threadLocationKey(record.location) === conversation
     )
-    if (!waiting.length) return
+    // Waiting, for a first turn or to go again: let go now.
+    const waiting = copies.filter((record) => record.state === "queued")
+    // One already in a turn stays there; if that turn ends unanswered, it
+    // doesn't come back.
+    const taken = copies.filter(
+      (record) => !waiting.includes(record) && !record.roomAnswered
+    )
+    if (!waiting.length && !taken.length) return
     for (const record of waiting) letGo(record, now)
+    for (const record of taken) record.roomAnswered = true
     await saveFile(file)
     for (const record of waiting) notify(record)
   })
@@ -2567,7 +2584,7 @@ export async function failThreadDelivery(input: {
         (member.managedBy !== "grok-bot" &&
           input.retryable &&
           member.attempts < MAX_ATTEMPTS)
-      if (!retry && member.context) {
+      if ((!retry || member.roomAnswered) && member.context) {
         letGo(member, new Date(nowMs).toISOString())
         continue
       }

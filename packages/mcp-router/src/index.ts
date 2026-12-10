@@ -1,6 +1,6 @@
 export { HANDLE_LENGTH, handleOfId, isWorktableHandle, splitSpaceId } from "./ids.ts"
 export type { HandleIdKind } from "./ids.ts"
-export { claimOrder, defaultWorktable } from "./directory.ts"
+export { claimOrder, defaultWorktable, routedInstructions, routedLine } from "./directory.ts"
 export type { Directory, WorktableAccess, WorktableEntry } from "./directory.ts"
 export { defaultUnreachable, describeWorktable, routerErrorCode } from "./errors.ts"
 export type { RouterError, RouterErrorCode } from "./errors.ts"

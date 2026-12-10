@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "@worktable/server/app-storage"
 import { fileKeyStore } from "./agent-keys.ts"
-import { CLOUD_KEY, cloudAccessToken, cloudDirectory, signInProgram } from "./cloud-login.ts"
+import { CLOUD_KEY, cloudAccessToken, cloudDirectory, forgetCloudDirectory, keptCloudDirectory, signInProgram } from "./cloud-login.ts"
 import { updateRouterState } from "./router-state.ts"
 
 // `worktable login` against a stand-in for Worktable Cloud: its discovery,
@@ -124,6 +124,12 @@ test("signs a program in at its install's shared address, keeps the tokens in th
   ])
   expect(issued).toBe(2)
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-2")
+  // Kept for the bridge's next start, for this sign-in only.
+  expect(keptCloudDirectory("codex", { origin, install: INSTALL }).map((worktable) => worktable.handle)).toEqual(["aaaaaaaa", "bbbbbbbb"])
+  expect(keptCloudDirectory("codex", { origin, install: "zyxwvutsrqponmlkjihgfedc" })).toEqual([])
+  // A new sign-in, perhaps another account at the same install, starts from nothing.
+  forgetCloudDirectory("codex")
+  expect(keptCloudDirectory("codex", { origin, install: INSTALL })).toEqual([])
   // Calls at once share one refresh: a refresh token is used once.
   await Promise.all([cloudDirectory("codex", store), cloudDirectory("codex", store), cloudDirectory("codex", store)])
   expect(issued).toBe(3)

@@ -6,6 +6,7 @@ import {
   getInitialTeamOrganization,
 } from "./team-initialization.ts"
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import { APIError } from "better-auth/api"
 import {
   admitWorkspaceRequest,
@@ -38,7 +39,9 @@ import {
   setupSummary,
 } from "./personal-setup.ts"
 import {
+  DEFAULT_WORKSPACE_NAME,
   ensureWorkspaceManifest,
+  getWorkspaceManifestPath,
   workspaceCacheKey,
   getWorkspaceRoot,
   writeWorkspaceManifest,
@@ -96,6 +99,26 @@ async function carryOverEarlySetup(ownerKey: string): Promise<void> {
         completedAt: new Date().toISOString(),
       },
     })
+}
+
+/** The longest name a Worktable takes, as Settings allows. */
+const CLOUD_NAME_MAX = 200
+
+/**
+ * A hosted Worktable still under the default name goes by the one Cloud gave
+ * it, so an agent that connects before its owner first opens it reads the
+ * right name. A name anyone chose stays: once its team begins, its owner
+ * names it here, and Cloud learns the name from its team directory.
+ */
+export function adoptInitialName(): void {
+  if (!isHosted()) return
+  const name = process.env[ENV.INITIAL_NAME]?.trim()
+  if (!name || name.length > CLOUD_NAME_MAX) return
+  // Only an existing workspace: a missing one is recovery's to restore.
+  if (!existsSync(getWorkspaceManifestPath())) return
+  if (currentTeamWorktable()) return
+  const manifest = ensureWorkspaceManifest()
+  if (manifest.name === DEFAULT_WORKSPACE_NAME) writeWorkspaceManifest({ ...manifest, name })
 }
 
 /**

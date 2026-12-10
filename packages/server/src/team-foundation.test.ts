@@ -2073,12 +2073,18 @@ test("an agent that connected before its owner first opened a Cloud Worktable ca
     hosted: process.env.WORKTABLE_HOSTED,
     issuer: process.env.WORKTABLE_AUTH_SERVER_URL,
     owner: process.env.WORKTABLE_OWNER_SUBJECT,
+    name: process.env.WORKTABLE_INITIAL_NAME,
   }
   process.env.WORKTABLE_HOSTED = "1"
   process.env.WORKTABLE_AUTH_SERVER_URL = "https://identity.example.test"
   process.env.WORKTABLE_OWNER_SUBJECT = "user_mara"
+  process.env.WORKTABLE_INITIAL_NAME = "Mara's Worktable"
   try {
-    const { resolveVerifiedCloudMember } = await import("./team-cloud.ts")
+    const { adoptInitialName, resolveVerifiedCloudMember } = await import("./team-cloud.ts")
+    // Before anyone opens it, it goes by the name Cloud gave it, which is
+    // what its first agent reads.
+    adoptInitialName()
+    expect(ensureWorkspaceManifest().name).toBe("Mara's Worktable")
     // Signing up from an app: the agent connects and writes a Doc before
     // anyone opens the Worktable, so its team doesn't exist yet.
     expect(teamsEnabled()).toBe(false)
@@ -2112,11 +2118,16 @@ test("an agent that connected before its owner first opened a Cloud Worktable ca
       name: "Mara's Worktable",
       onboarding: { status: "complete" },
     })
+    // Once its team has begun, its owner names it; Cloud's first name doesn't come back.
+    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), name: "Studio" })
+    adoptInitialName()
+    expect(ensureWorkspaceManifest().name).toBe("Studio")
   } finally {
     for (const [key, value] of [
       ["WORKTABLE_HOSTED", previous.hosted],
       ["WORKTABLE_AUTH_SERVER_URL", previous.issuer],
       ["WORKTABLE_OWNER_SUBJECT", previous.owner],
+      ["WORKTABLE_INITIAL_NAME", previous.name],
     ] as const) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value

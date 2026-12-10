@@ -1,6 +1,7 @@
 import { countedByGateway, requestAnalyticsContext, withAnalyticsContext, shutdownAnalytics, type SaveAnalyticsContext } from "./analytics.ts";
 import { finalizeRestoredSharingPolicy } from "./share-links-store.ts";
 import { recoverTeamInitialization } from "./team-initialization.ts";
+import { adoptInitialName } from "./team-cloud.ts";
 import { resetTeamSpacePoliciesAfterContentReplacement, finalizePendingTeamSpacePolicyReset } from "./team-policy.ts";
 import { serveTeamDirectory, TEAM_DIRECTORY_PATH } from "./team-directory.ts"
 import { finalizeCommittedTeamSnapshotRestore } from "./workspace-snapshot-restore.ts"
@@ -2388,6 +2389,14 @@ export function startServer(
   if (!workspaceRejected) timeBootTask("pending list build", pendingList());
   const stopBackupNotifier = startWorkspaceBackupNotifier();
   // Cloud's router learns this Worktable's handle and Spaces from it.
+  // After replacement recovery, so it never creates a workspace recovery would restore.
+  if (!workspaceRejected) {
+    try {
+      adoptInitialName();
+    } catch (error) {
+      console.error("[server] Couldn't take the Worktable's name from Cloud:", (error as Error).message);
+    }
+  }
   const stopProfileReporter = workspaceRejected ? () => Promise.resolve() : startWorktableProfileReporter();
   // What this Worktable takes on disk: counted in the background shortly
   // after start, then kept current from notes and a slow recount. Settings

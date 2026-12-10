@@ -5,6 +5,10 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
 import { randomBytes } from "node:crypto"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { getAppDir } from "@worktable/server/app-storage"
+import { withFileLock } from "./file-lock.ts"
 import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
 import { readRouterState, type CloudSignIn } from "./router-state.ts"
 import { PROGRAM_LABELS, type RoutedProgram } from "./routed-programs.ts"
@@ -228,6 +232,7 @@ export async function signInProgram(
       }
     }
     await provider.keep()
+    forgetCloudDirectory(program)
   } finally {
     void server.stop(true)
   }
@@ -323,18 +328,72 @@ export async function cloudFetch(
   return send(true)
 }
 
-/** The program's Worktables on Cloud. */
+/** The program's Worktables on Cloud, kept on disk for the bridge's next start. */
 export async function cloudDirectory(
   program: RoutedProgram,
   store?: AgentKeyStore,
   signal?: AbortSignal
 ): Promise<CloudWorktable[]> {
+  const at = currentSignIn(program)
   const response = await cloudFetch(program, "/directory", { ...(signal ? { signal } : {}) }, store)
   const answer = (await response.json().catch(() => null)) as { worktables?: unknown; error?: unknown } | null
   if (!response.ok) {
     throw new Error(typeof answer?.error === "string" ? answer.error : `Worktable Cloud answered ${response.status}.`)
   }
-  return Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
+  const worktables = Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
+  // An answer for a sign-in that has since changed isn't kept.
+  if (at && stillSignedIn(program, at)) keepCloudDirectory(program, at, worktables)
+  return worktables
+}
+
+interface CloudDirectoryCache {
+  version: 1
+  programs: Partial<Record<RoutedProgram, { origin: string; install: string; worktables: CloudWorktable[] }>>
+}
+
+function cloudDirectoryPath(): string {
+  return join(getAppDir(), "router-cloud.json")
+}
+
+function readCloudDirectories(): CloudDirectoryCache {
+  try {
+    const parsed = JSON.parse(readFileSync(cloudDirectoryPath(), "utf8")) as Partial<CloudDirectoryCache>
+    if (parsed.version === 1 && parsed.programs && typeof parsed.programs === "object") return parsed as CloudDirectoryCache
+  } catch {
+    // None yet, or unreadable: it is only a cache.
+  }
+  return { version: 1, programs: {} }
+}
+
+function keepCloudDirectory(program: RoutedProgram, at: CloudSignInAt | null, worktables: CloudWorktable[]): void {
+  const path = cloudDirectoryPath()
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    withFileLock(path, () => {
+      const cache = readCloudDirectories()
+      if (at) cache.programs[program] = { origin: at.origin, install: at.install, worktables }
+      else delete cache.programs[program]
+      const tmp = `${path}.tmp.${process.pid}`
+      writeFileSync(tmp, `${JSON.stringify(cache)}\n`, { mode: 0o600 })
+      renameSync(tmp, path)
+    })
+  } catch {
+    // Only a cache: the next read tries again.
+  }
+}
+
+/**
+ * Forget what Cloud last listed for the program: a new sign-in can be another
+ * account at the same install, and a signed-out program reaches none of it.
+ */
+export function forgetCloudDirectory(program: RoutedProgram): void {
+  keepCloudDirectory(program, null, [])
+}
+
+/** What Cloud last listed for this sign-in of the program, for naming its Worktables before Cloud answers. */
+export function keptCloudDirectory(program: RoutedProgram, at: CloudSignInAt): CloudWorktable[] {
+  const kept = readCloudDirectories().programs[program]
+  return kept?.origin === at.origin && kept.install === at.install && Array.isArray(kept.worktables) ? kept.worktables : []
 }
 
 /** Which of the agent's Cloud Worktables has each old id, by handle; null when Cloud can't say. */

@@ -9,15 +9,12 @@
 
 import { createInterface } from "node:readline"
 import type { Readable, Writable } from "node:stream"
-import { createRouter, type Tool, type ToolResult } from "./router-core.js"
+import { createRouter, routedInstructions, type Tool, type ToolResult } from "./router-core.js"
 import { createRouterHost, trustedReadOnly, type RouterHostOptions, type Routes } from "./router-host.js"
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 /** How long start-up waits for the tool list and instructions before answering without instructions. */
 const START_BUDGET_MS = 8_000
-
-const SEVERAL_WORKTABLES_LINE =
-  "You can reach several Worktables. Don't move content between them unless the person asks."
 
 type Id = string | number
 
@@ -39,11 +36,21 @@ function errorText(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] }
 }
 
+/** What `work` gives, unless `signal` gives up on it first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    signal.addEventListener("abort", stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+  })
+}
+
 /** Serves until the input ends. */
 export async function serveRouter(options: RouterServerOptions): Promise<void> {
   const { routes, output } = options
   const log = options.log ?? (() => undefined)
-  const { host, toolList, close } = createRouterHost(routes, options)
+  const { host, toolList, close, knownKind } = createRouterHost(routes, options)
   const router = createRouter(host)
   const inFlight = new Map<Id, AbortController>()
 
@@ -73,14 +80,30 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
   async function initialize(params: Record<string, unknown> | undefined) {
     const asked = typeof params?.protocolVersion === "string" ? params.protocolVersion : undefined
     let instructions: string | undefined
+    // One budget for everything start-up waits on.
+    const deadline = AbortSignal.timeout(START_BUDGET_MS)
     try {
-      instructions = (await tools(AbortSignal.timeout(START_BUDGET_MS))).instructions
+      instructions = (await tools(deadline)).instructions
     } catch (error) {
       log(`Starting without the Default's instructions: ${error instanceof Error ? error.message : String(error)}`)
     }
-    const text = [instructions, routes.worktables.length > 1 ? SEVERAL_WORKTABLES_LINE : undefined]
-      .filter(Boolean)
-      .join("\n\n")
+    // Every Worktable it reaches and its Default, where the Default named itself alone.
+    let text = instructions ?? ""
+    if (routes.worktables.length > 1) {
+      const directory = await untilAborted(host.directory(deadline), deadline).catch(() => null)
+      // A Worktable not yet known to be personal goes by its handle, as a Team one does.
+      text = routedInstructions(
+        instructions,
+        (directory?.worktables ?? routes.worktables.map((worktable) => ({ ...worktable, isDefault: worktable.handle === routes.default }))).map(
+          (worktable) => ({
+            handle: worktable.handle,
+            name: worktable.name,
+            kind: knownKind(worktable.handle) === "personal" ? ("personal" as const) : ("team" as const),
+            isDefault: worktable.isDefault,
+          })
+        )
+      )
+    }
     return {
       protocolVersion: asked && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: { listChanged: false } },

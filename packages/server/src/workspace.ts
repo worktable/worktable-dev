@@ -553,7 +553,7 @@ export function prepareWorkspaceTarget(
     type: "worktable.workspace",
     version: 2,
     id: makeId("ws"),
-    name: "Local Workspace",
+    name: DEFAULT_WORKSPACE_NAME,
     createdAt: new Date().toISOString(),
     cloud: { status: "unlinked" },
     onboarding: { version: 1, status: "pending" },
@@ -561,6 +561,9 @@ export function prepareWorkspaceTarget(
   writeWorkspaceManifestAt(root, manifest);
   return { path: root, created: true, manifest };
 }
+
+/** A new workspace's name, until someone names it. */
+export const DEFAULT_WORKSPACE_NAME = "Local Workspace"
 
 export function ensureWorkspaceManifest(): WorkspaceManifest {
   return prepareWorkspaceTarget(getWorkspaceRoot(), "create-or-open").manifest;

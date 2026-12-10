@@ -30,6 +30,7 @@ import {
   cloudOrigin,
   newInstallId,
   signInProgram,
+  forgetCloudDirectory,
   type CloudWorktable,
 } from "./cloud-login.ts"
 
@@ -654,6 +655,7 @@ export async function logoutCloud(): Promise<void> {
   // finishes meanwhile doesn't save its tokens again.
   for (const program of ROUTED_PROGRAMS) {
     if (unrestored.includes(program) || !cloud.installs[program]) continue
+    forgetCloudDirectory(program)
     try {
       await store.delete(program, CLOUD_KEY)
     } catch (error) {

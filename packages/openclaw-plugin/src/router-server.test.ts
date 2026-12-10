@@ -141,8 +141,9 @@ describe("the OpenClaw router", () => {
 
     const init = (await router.request("initialize", { protocolVersion: "2025-06-18" })).result as Record<string, string>
     expect(init.protocolVersion).toBe("2025-06-18")
-    expect(init.instructions).toContain(`"Ana's Worktable"`)
-    expect(init.instructions).toContain("You can reach several Worktables.")
+    // Each Worktable and the Default, in place of the Default naming itself alone.
+    expect(init.instructions).toContain(`You can reach several Worktables: "Ana's Worktable" (@k7q2m9xd, your Default) and`)
+    expect(init.instructions).not.toContain("You are connected to the Worktable")
 
     const listed = (await router.request("tools/list")).result as {
       tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>

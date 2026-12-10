@@ -17,6 +17,7 @@ import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/br
 import {
   createRouter,
   NoAnswerInTime,
+  routedInstructions,
   routerErrorCode,
   type Directory,
   type RouterHost,
@@ -45,6 +46,7 @@ import {
   currentSignIn,
   cloudDirectory,
   cloudLocate,
+  keptCloudDirectory,
   PROGRAM_HEADER,
   sharedInstallAddress,
   type CloudSignInAt,
@@ -90,8 +92,37 @@ const TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 const TASK_PROGRAMS: ReadonlySet<RoutedProgram> = new Set(["claude-code"])
 const TaskParams = z.object({ taskId: z.string().min(1) })
 
-const SEVERAL_WORKTABLES_LINE =
-  "You can reach several Worktables. Don't move content between them unless the person asks."
+/**
+ * The instructions at start: the Default's own, with the line naming every
+ * Worktable the program reaches in place of the Default naming itself alone.
+ * Cloud's Worktables are the ones it last listed; this computer's are its own.
+ */
+function startInstructions(
+  program: RoutedProgram,
+  state: RouterState | null,
+  reachable: RouterWorktable[],
+  base: string | undefined,
+  profiles: Map<string, Profile>
+): string {
+  const install = state?.cloud?.installs[program]
+  const signedIn = Boolean(state?.cloud && install)
+  const cloud = state?.cloud && install ? keptCloudDirectory(program, { origin: state.cloud.origin, install }) : []
+  // As the bridge chooses at run time: Cloud's Default among its own
+  // Worktables, else this computer's. Signed in, but with nothing from Cloud
+  // yet, the Default is Cloud's to say, so none is named.
+  const cloudDefault = cloud.find((worktable) => worktable.isDefault && !reachable.some((own) => own.handle === worktable.handle))?.handle
+  const localDefault = !signedIn || cloud.length > 0 ? state?.default : undefined
+  const local = reachable.map((worktable) => ({
+    handle: worktable.handle,
+    name: worktable.name,
+    // Unread yet: this computer's is the person's own; another is named only once known.
+    kind: profiles.get(worktable.handle)?.kind ?? (worktable.kind === "this-computer" ? ("personal" as const) : ("team" as const)),
+    isDefault: !cloudDefault && worktable.handle === localDefault,
+  }))
+  const listed = [...local, ...cloud.filter((worktable) => !local.some((own) => own.handle === worktable.handle))]
+  if (listed.length < 2 && !state?.cloud) return base ?? ""
+  return routedInstructions(base, listed)
+}
 
 /** Each Worktable's first call waits this long for its Spaces before treating it as down. */
 const PROFILE_BUDGET_MS = 5_000
@@ -781,10 +812,15 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   }
 
   const router = createRouter(host)
-  const worktableCount = startState?.worktables.length ?? 0
-  const instructions = [cached?.instructions, worktableCount > 1 || startState?.cloud ? SEVERAL_WORKTABLES_LINE : undefined]
-    .filter(Boolean)
-    .join("\n\n")
+  // Only the Worktables this program holds a key for, as its calls see them.
+  const reachable = startState
+    ? (
+        await Promise.all(
+          startState.worktables.map(async (worktable) => ((await keyFor(worktable.handle).catch(() => null)) ? worktable : null))
+        )
+      ).filter((worktable): worktable is RouterWorktable => worktable !== null)
+    : []
+  const instructions = startInstructions(program, startState, reachable, cached?.instructions, stored)
 
   /** The program's name from initialize, or from a 2026-07-28 request's own envelope. */
   function noteClient(info: { name?: unknown; version?: unknown } | undefined): void {

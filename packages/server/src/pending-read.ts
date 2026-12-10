@@ -27,6 +27,7 @@ import {
 import { settleLapsedSessionTurns } from "./thread-delivery-store.ts"
 import {
   noticesFor,
+  quietNotice,
   type NoticeTarget,
   type PendingNotice,
 } from "./pending-notices.ts"
@@ -37,6 +38,11 @@ import { wsManager } from "./ws.ts"
 export const PENDING_READ_LIMIT = 20
 
 export interface PendingReadInput {
+  /**
+   * A wait: agents' replies alone don't make it ready. They ask nothing and
+   * wake nobody, and come with whatever else wakes it (preview).
+   */
+  quietAlone?: boolean
   /** Only items in this Space, Doc or thread. */
   scope?: NoticeTarget
   /** Only items the list saw after this revision. */
@@ -169,6 +175,10 @@ export async function readPending(
     return { revision, count: notices.length }
   }
   if (input.signal?.aborted) {
+    return { revision, count: 0, items: [] }
+  }
+  if (input.quietAlone && notices.every(quietNotice)) {
+    noteCheckIn(participant.id)
     return { revision, count: 0, items: [] }
   }
   // Oldest first, so passing the returned revision as since reads the rest.

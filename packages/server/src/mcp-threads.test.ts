@@ -888,7 +888,10 @@ describe("thread MCP operations", () => {
       // nothing, and Finn's session finds it in what waits.
       const room = await postThreadMessage(owner, { ...where, body: "Which room is the demo in?", idempotencyKey: "room-question" })
       const turn = (await claim())!
-      expect(turn.turn).toMatchObject({ asks: [], messages: [{ id: room.messageId }] })
+      // Finn's "Joining." answered Atlas's message, so it rides along.
+      expect(turn.turn.asks).toEqual([])
+      expect(turn.turn.messages.map((message) => message.id).at(-1)).toBe(room.messageId)
+      expect(turn.turn.messages).toHaveLength(2)
       expect(await roomItems()).toHaveLength(1)
 
       // Finn answers first, with responseTo as worktable_pending says: a plain

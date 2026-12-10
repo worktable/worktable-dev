@@ -4119,6 +4119,8 @@ async function _dispatchOperationInner(
                 : {}),
               skipHeldTurns: true,
               includeReleased: waitHold.includeReleased,
+              // A wait: agents' replies alone don't make it ready.
+              quietAlone: true,
             }
           : {}),
       })

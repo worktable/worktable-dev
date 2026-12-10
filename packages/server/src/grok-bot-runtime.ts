@@ -116,6 +116,8 @@ export function startGrokBotRuntime(
       const queued = deliveries.filter(
         (d) =>
           d.state === "queued" &&
+          // A line that only rides in a turn never rings the routine.
+          !d.rides &&
           (!d.comment || comments) &&
           (connection.verifiedAt ||
             connection.probe?.messageId === d.messageId) &&

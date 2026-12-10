@@ -555,9 +555,8 @@ function commentReplyItems(
     const answers = reply.answers
     if (!answers || !reply.createdAt) return []
     const to = answers.to.id
-    // Writing on the comment after it, or reacting to it, answers it.
+    // Writing on the comment after it answers it; a reaction clears nothing.
     if (thread.slice(index + 1).some((later) => later.by === to)) return []
-    if (reply.reactions?.some((reaction) => reaction.by === to)) return []
     return [
       {
         itemId: `rpl:${annotation.id}:${reply.id}:${to}`,

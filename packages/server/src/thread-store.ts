@@ -520,8 +520,8 @@ function digestThread(thread: Thread): ThreadDigest {
       })
     }
   }
-  // A reply stops telling its author once they write in the thread after
-  // it or react to it.
+  // A reply stops telling its author once they write in the thread after it
+  // or read it (the pending list's read marks).
   const replies: ThreadReplyDigest[] = []
   const lastWrote = new Map<string, number>()
   thread.messages.forEach((message, index) =>
@@ -534,9 +534,8 @@ function digestThread(thread: Thread): ThreadDigest {
       (candidate) => candidate.id === answers.identityId
     )
     if (!identity) return
+    // Writing after it ends it; a reaction clears nothing.
     if ((lastWrote.get(identity.memberId) ?? -1) > index) return
-    if (message.reactions?.some((reaction) => reaction.by === identity.memberId))
-      return
     replies.push({ message, memberId: identity.memberId, identityId: identity.id })
   })
   // A person's message to a room of three or more that asks nobody is for

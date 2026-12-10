@@ -1051,6 +1051,41 @@ export async function postThreadMessageWithStored(
     }))
       signalInbox(participantId)
   }
+  // A reply to an agent's message is new in that conversation for the agent:
+  // a line of its next turn there (preview). A person's reply starts that
+  // turn; an agent's only rides in one, so agents answering each other stop.
+  // A replay notes it again only for an agent that hasn't written since.
+  const repliedTo = result.message.answers?.identityId
+  if (repliedTo && configuredMcpSurface() === "preview") {
+    const identity = result.thread.identities.find(
+      (candidate) => candidate.id === repliedTo
+    )
+    const member = result.thread.members.find(
+      (candidate) => candidate.id === identity?.memberId
+    )
+    if (
+      identity &&
+      member?.kind === "agent" &&
+      member.id !== actor.id &&
+      !result.thread.messages.some(
+        (later) =>
+          later.sequence > result.message.sequence &&
+          later.authorMemberId === member.id
+      )
+    ) {
+      const woken = await noteRoomMessage({
+        location: resultLocation,
+        threadId: result.thread.id,
+        messageId: result.message.id,
+        authorId: actor.id,
+        createdAt: result.message.createdAt,
+        recipients: [{ participantId: member.id, identityId: identity.id }],
+        rides: actor.kind !== "human",
+      })
+      if (actor.kind === "human")
+        for (const participantId of woken) signalInbox(participantId)
+    }
+  }
   // An agent's answer to a person's message to the room: the room has its
   // answer, so other agents' copies of it are let go, at once if they wait
   // and once their turn ends if a turn holds them.

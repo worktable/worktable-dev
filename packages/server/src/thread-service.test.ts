@@ -2976,6 +2976,94 @@ describe("thread service", () => {
     }
   })
 
+  it("brings a reply to an agent's message in its next turn: a person's starts one, an agent's rides (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const turns = { turns: true }
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // Atlas reports to the owner, asking nothing.
+      const kickoff = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Tell me when the pricing page is live.",
+        idempotencyKey: "replies-kickoff",
+        expectsReply: false,
+      })
+      const where = { location: kickoff.location, threadId: kickoff.threadId }
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      const report = await postThreadMessage(atlas, {
+        ...where,
+        body: "The pricing page is live.",
+        idempotencyKey: "replies-report",
+        expectsReply: false,
+      })
+      // Finn's reply to it asks nothing and starts no turn.
+      await postThreadMessage(finn, {
+        ...where,
+        body: "Nice.",
+        idempotencyKey: "replies-finn",
+        inReplyTo: report.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // The owner's reply starts one, and Finn's line rides in it.
+      const owner_ = await postThreadMessage(owner, {
+        ...where,
+        body: "Can you add the FAQ link?",
+        idempotencyKey: "replies-owner",
+        inReplyTo: report.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      const turn = (await claimNextDelivery(atlas, 0, 2, turns)) as {
+        turn: { asks: string[]; messages: Array<{ id: string }> }
+      }
+      expect(turn.turn.asks).toEqual([])
+      const lines = turn.turn.messages.map((message) => message.id)
+      expect(lines).toHaveLength(2)
+      expect(lines).toContain(owner_.messageId)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
+  it("never wakes a session for an agent's reply alone: it comes with the next ask (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      await pendingList()
+      const report = await postThreadMessage(atlas, {
+        to: "Finn",
+        body: "Deployed.",
+        idempotencyKey: "quiet-report",
+        expectsReply: false,
+      })
+      await postThreadMessage(finn, {
+        threadId: report.threadId,
+        body: "Thanks.",
+        idempotencyKey: "quiet-thanks",
+        inReplyTo: report.messageId,
+        responseIdentityId: null,
+      })
+      const turns = { threads: true, comments: true }
+      const quiet = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
+      expect(quiet.items ?? []).toEqual([])
+      const ask = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Check the docs too.",
+        idempotencyKey: "quiet-ask",
+      })
+      const woken = await waitForPending(atlas, {}, { seconds: 0, hold: true, holdTurns: turns })
+      expect(woken.items?.map((item) => item.kind).sort()).toEqual(["threadReply", "threadRequest"])
+      expect(woken.items?.some((item) => item.messageId === ask.messageId)).toBe(true)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

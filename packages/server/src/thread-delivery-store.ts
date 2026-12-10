@@ -64,6 +64,11 @@ interface DeliveryRecord {
    */
   roomAnswered?: true
   /**
+   * A line that rides in the agent's next turn in its conversation and never
+   * starts one: an agent's reply to this agent's message, which asks nothing.
+   */
+  rides?: true
+  /**
    * When the turn this went out in was handed to the agent. A message said in
    * the conversation after it is a follow-up for that turn; one said before
    * it, the agent read with the turn, and a post under its lease is checked
@@ -1347,6 +1352,7 @@ export async function grokBotDeliveries(participantId: string) {
       nextAttemptAt: record.nextAttemptAt,
       error: record.error,
       comment: record.comment !== undefined,
+      rides: record.rides === true,
     }))
 }
 
@@ -1606,10 +1612,11 @@ export async function noteThreadMessage(input: {
 }
 
 /**
- * A person wrote to the room, naming nobody. Each agent there whose runtime
- * reads turns whole gets it to read, as a turn of its own in that thread;
- * the others hear of it in what waits for them (preview). Returns the
- * agents it queued for.
+ * A message for these agents to read, as a line of their turn in that thread
+ * (preview): a person's message to the room, or a reply to an agent's
+ * message. Only agents whose runtime reads turns whole get it; the others
+ * hear of it in what waits for them. A line that rides never starts a turn.
+ * Returns the agents it queued for.
  */
 export async function noteRoomMessage(input: {
   location: ThreadLocation
@@ -1618,6 +1625,8 @@ export async function noteRoomMessage(input: {
   authorId: string
   createdAt: string
   recipients: ReadonlyArray<{ participantId: string; identityId: string }>
+  /** Only rides in a turn that something else starts. */
+  rides?: boolean
 }): Promise<string[]> {
   const takers = (await readDeliveryState()).turnParticipants
   const wanted = input.recipients.filter(
@@ -1652,6 +1661,7 @@ export async function noteRoomMessage(input: {
         revision: 0,
         attempts: 0,
         context: true,
+        ...(input.rides ? { rides: true as const } : {}),
         createdAt: input.createdAt,
         updatedAt: new Date().toISOString(),
       }
@@ -2354,6 +2364,8 @@ export async function claimThreadDelivery(
       // Chosen already: the rest of the scan only lets go of what this
       // runtime doesn't take.
       if (candidate) continue
+      // A line that only rides comes with a turn something else starts.
+      if (record.rides) continue
       // One turn per conversation at a time.
       const key = conversationKey(record)
       if (busy.has(key) || blocked.has(key)) continue

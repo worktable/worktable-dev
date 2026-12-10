@@ -121,9 +121,15 @@ export async function waitForPending(
   const activeHoldId = useHold ? holdId : undefined
   let changed = Promise.withResolvers<void>()
   const off = onPendingChange((change) => {
+    const source = change.entry.source
     if (
       (change.type === "added" || change.type === "released") &&
-      change.entry.recipient.participantId === participant.id
+      change.entry.recipient.participantId === participant.id &&
+      // An agent's reply wakes nobody: it comes with what does.
+      !(
+        (source.kind === "threadReply" || source.kind === "commentReply") &&
+        source.from.kind === "agent"
+      )
     )
       changed.resolve()
   })
@@ -230,6 +236,10 @@ async function readyPending(
     | "onNewlyAcquired"
   > & { since: number }
 ): Promise<PendingReadResult | null> {
-  const result = await readPending(reader, { ...input, mode: "notices" })
+  const result = await readPending(reader, {
+    ...input,
+    mode: "notices",
+    quietAlone: true,
+  })
   return result.items?.length ? result : null
 }

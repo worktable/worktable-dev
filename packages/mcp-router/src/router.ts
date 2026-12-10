@@ -193,20 +193,28 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   ): Promise<ToolResult> {
     const controller = linked(signal)
     const settled = new Map<string, ToolResult | undefined>()
+    let answered!: () => void
+    const firstAnswer = new Promise<void>((resolve) => (answered = resolve))
     const calls = handles.map((handle) =>
       reach(handle, name, args, controller.signal).then(
-        (result) => void settled.set(handle, result),
+        (result) => {
+          settled.set(handle, result)
+          if (result) answered()
+        },
         () => undefined
       )
     )
+    const all = Promise.all(calls)
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      Promise.all(calls),
+      all,
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, searchBudgetMs)
       }),
     ])
     clearTimeout(timer)
+    // None has answered yet: the first that does answers, rather than none.
+    if (![...settled.values()].some(Boolean)) await Promise.race([all, firstAnswer])
     controller.abort()
     if (signal.aborted) throw signal.reason
     // Late isn't down: a slow search leaves a Worktable marked as it was.

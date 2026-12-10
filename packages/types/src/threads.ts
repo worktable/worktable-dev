@@ -597,17 +597,28 @@ export const ROOM_MESSAGES_KEY = "roomMessages"
 export const ROOM_MESSAGES_KEPT = 100
 
 /**
- * Of those, the ones a person wrote in the app: only their words are quoted
- * to an agent unasked. Kept like the room list, the newest ROOM_MESSAGES_KEPT.
+ * The messages a person wrote in the app, not an agent or a connected app
+ * signed in as them: only their words are quoted to an agent unasked. Kept
+ * at the thread's top level like mention-asks, the newest PERSON_WORDS_KEPT.
+ * A message with no record, older or dropped, is never quoted unasked.
+ */
+export const PERSON_WORDS_KEY = "personWords"
+export const PERSON_WORDS_KEPT = 200
+
+/**
+ * Where development builds kept the same, for messages to the room only.
+ * Still read; no longer written.
  */
 export const ROOM_PERSON_WORDS_KEY = "roomPersonWords"
 
-/** A thread's room messages a person wrote in the app, by id. */
-export function threadRoomPersonWords(thread: object): string[] {
-  const parsed = z
-    .array(z.string())
-    .safeParse((thread as Record<string, unknown>)[ROOM_PERSON_WORDS_KEY])
-  return parsed.success ? parsed.data : []
+/** A thread's messages a person wrote in the app, by id. */
+export function threadPersonWords(thread: object): string[] {
+  const record = thread as Record<string, unknown>
+  const ids = (key: string) => {
+    const parsed = z.array(z.string()).safeParse(record[key])
+    return parsed.success ? parsed.data : []
+  }
+  return [...ids(ROOM_PERSON_WORDS_KEY), ...ids(PERSON_WORDS_KEY)]
 }
 
 /** A thread's messages to the room, by id; none when it has no readable list. */

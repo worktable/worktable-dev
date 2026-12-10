@@ -41,6 +41,7 @@ import {
   MENTION_ASKS_KEY,
   ROOM_MESSAGES_KEY,
   ROOM_PERSON_WORDS_KEY,
+  PERSON_WORDS_KEY,
   threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
@@ -504,6 +505,7 @@ async function readResult(
   delete shown[BODY_MENTIONS_KEY]
   delete shown[ROOM_MESSAGES_KEY]
   delete shown[ROOM_PERSON_WORDS_KEY]
+  delete shown[PERSON_WORDS_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
@@ -947,6 +949,7 @@ export async function postThreadMessageWithStored(
         inReplyTo: input.inReplyTo,
         responseTo,
         expectsReply: input.expectsReply,
+        writtenInApp: writtenInAppByPerson(identity),
         participants: attentionContext.participants,
         availableParticipants: offered,
       })

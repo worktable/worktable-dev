@@ -28,8 +28,9 @@ import {
   threadBodyMentions,
   MENTION_ASKS_KEY,
   ROOM_MESSAGES_KEPT,
-  ROOM_PERSON_WORDS_KEY,
-  threadRoomPersonWords,
+  PERSON_WORDS_KEPT,
+  PERSON_WORDS_KEY,
+  threadPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,
   mentionAsksByMessage,
@@ -375,6 +376,8 @@ export interface ThreadRequestDigest {
   repliedAt?: string
   /** The whole message while its request is open, for Pending. */
   openMessage?: ThreadMessage
+  /** A person wrote it in the app: its words may be quoted unasked. */
+  personWords: boolean
 }
 
 /**
@@ -504,6 +507,7 @@ function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
   const mentions = mentionAsksByMessage(thread)
+  const personWords = new Set(threadPersonWords(thread))
   for (const message of thread.messages) {
     // Its assigned request, and each identity a person's mention asked.
     for (const responseRequest of messageAsks(thread, message, mentions)) {
@@ -517,6 +521,7 @@ function digestThread(thread: Thread): ThreadDigest {
         responseRequest,
         ...(reply ? { repliedAt: reply.createdAt } : {}),
         ...(responseRequest.status === "open" ? { openMessage: message } : {}),
+        personWords: personWords.has(message.id),
       })
     }
   }
@@ -545,7 +550,6 @@ function digestThread(thread: Thread): ThreadDigest {
   const rooms: ThreadReplyDigest[] = []
   if (thread.members.length > 2) {
     const roomMessages = new Set(threadRoomMessages(thread))
-    const personWords = new Set(threadRoomPersonWords(thread))
     const agents = new Set(
       thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
     )
@@ -1408,6 +1412,7 @@ export async function createThread(
       revision: 1,
       messages: [message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(input.writtenInApp ? { [PERSON_WORDS_KEY]: [message.id] } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1647,14 +1652,13 @@ export async function appendThreadMessage(
             [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(
               -ROOM_MESSAGES_KEPT
             ),
-            ...(input.writtenInApp
-              ? {
-                  [ROOM_PERSON_WORDS_KEY]: [
-                    ...threadRoomPersonWords(named),
-                    message.id,
-                  ].slice(-ROOM_MESSAGES_KEPT),
-                }
-              : {}),
+          }
+        : {}),
+      ...(input.writtenInApp
+        ? {
+            [PERSON_WORDS_KEY]: [...threadPersonWords(named), message.id].slice(
+              -PERSON_WORDS_KEPT
+            ),
           }
         : {}),
       updatedAt: now,

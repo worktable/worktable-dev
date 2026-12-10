@@ -97,6 +97,11 @@ export interface PendingThreadRequestSource {
   /** The identity it was assigned to, by its name in the thread. */
   recipientName: string
   excerpt: string
+  /**
+   * Worktable recorded that a person wrote it in the app, not an agent or a
+   * connected app signed in as them: it may be quoted unasked.
+   */
+  personWords?: boolean
 }
 
 /**
@@ -730,7 +735,7 @@ function threadGroup(location: ThreadLocation, threadId: string): string {
 
 function threadItems(digest: ThreadDigest): Derived[] {
   const thread = digest.summary
-  return digest.requests.flatMap(({ openMessage: message, responseRequest }) => {
+  return digest.requests.flatMap(({ openMessage: message, responseRequest, personWords }) => {
     if (!message || responseRequest.status !== "open") return []
     const identity = thread.identities.find(
       (candidate) => candidate.id === responseRequest.identityId
@@ -781,6 +786,7 @@ function threadItems(digest: ThreadDigest): Derived[] {
           },
           recipientName: identity.name,
           excerpt: excerpt(message.body),
+          personWords: personWords === true,
         },
       },
     ]

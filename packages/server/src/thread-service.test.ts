@@ -31,7 +31,8 @@ import {
   writeSpace,
 } from "./store.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { pendingFor, pendingIfReady, pendingRevision } from "./pending-list.ts"
+import { pendingFor, pendingIfReady, pendingList, pendingRevision } from "./pending-list.ts"
+import { waitForPending } from "./pending-wait.ts"
 import * as agentOwner from "./agent-owner.ts"
 import * as deliveryStore from "./thread-delivery-store.ts"
 import {
@@ -1699,14 +1700,13 @@ describe("thread service", () => {
     expect(beforeAtlas.timedOut).toBe(true)
     expect(beforeAtlas.messages).toEqual([])
 
+    // Answered with responseTo alone, as worktable_pending says: in a thread
+    // of three it is for the room, and asks nobody back.
     await postThreadMessage(atlas, {
       threadId: first.threadId,
-      to: "Finn",
       body: "Atlas supplied the addressed answer.",
       idempotencyKey: "group-recipient-atlas",
-      inReplyTo: first.messageId,
       responseTo: first.messageId,
-      expectsReply: false,
     })
     const afterAtlas = await waitForThreadReply(finn, {
       threadId: first.threadId,
@@ -2844,6 +2844,142 @@ describe("thread service", () => {
     const asked = (await claimNextDelivery(atlas, 0, undefined, turns))!
     expect(asked).toMatchObject({ messageId: line.messageId, attempt: 1, turn: { asks: [line.messageId] } })
     expect(asked).not.toHaveProperty("interrupted")
+  })
+
+  it("lets go of a session's hold on an ask that is assigned again, so its old wait can't free a runtime's turn", async () => {
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the press kit.",
+      idempotencyKey: "session-reassigned",
+    })
+    const atlasId = (await resolveParticipant(atlas)).participant.id
+    const identityId = defaultConversationIdentityId(atlasId)
+    const message = { location: asked.location, threadId: asked.threadId, messageId: asked.messageId }
+    const taken = await deliveryStore.takeSessionTurns(
+      atlasId,
+      [{ key: "press-kit", ...message, identityId }],
+      { holdId: "old-wait", nonce: "old-task" }
+    )
+    expect([...taken.held]).toEqual(["press-kit"])
+
+    // Unassigned and assigned again, then a runtime takes it.
+    await assignResponseRequest(finn, { ...message, identityId: null })
+    await assignResponseRequest(finn, { ...message, identityId })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claim.messageId).toBe(asked.messageId)
+    // Ending the old wait leaves the runtime's turn where it is.
+    await deliveryStore.releaseSessionTurns(atlasId, { nonce: "old-task" })
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+  })
+
+  it("gives one agent's sessions and runtime one holder per conversation (preview)", async () => {
+    await pendingList()
+    // A session waiting as Atlas, on the preview surface, where its hold is a turn.
+    const wait = (holdId?: string) =>
+      waitForPending(
+        atlas,
+        holdId ? { holdId } : {},
+        { seconds: 0, hold: true, holdTurns: { threads: true, comments: true } }
+      )
+    const asked = (body: string, key: string) =>
+      postThreadMessage(finn, { to: "Atlas", body, idempotencyKey: key })
+    const shown = (result: Awaited<ReturnType<typeof wait>>) =>
+      (result.items ?? []).map((item) => item.messageId)
+
+    // A session holds the ask: Atlas's runtime and its other sessions skip it.
+    const first = await asked("Check the launch link.", "one-holder-first")
+    const session = await wait()
+    expect(shown(session)).toEqual([first.messageId])
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+    expect(shown(await wait())).toEqual([])
+
+    // A runtime holds the ask: a waiting session skips it, and so does a wait
+    // that holds nothing itself, as on the released surface.
+    const second = await asked("Check the press page.", "one-holder-second")
+    const claimed = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claimed.messageId).toBe(second.messageId)
+    expect(shown(await wait())).toEqual([])
+    const plain = () => waitForPending(atlas, {}, { seconds: 0, hold: false })
+    expect(shown(await plain())).toEqual([])
+    // The runtime gives it back: it is offered to a wait again.
+    await failDelivery(atlas, {
+      messageId: claimed.messageId,
+      leaseId: claimed.leaseId,
+      retryable: true,
+      code: "STOPPED",
+      message: "Stopped before answering.",
+    })
+    expect(shown(await plain())).toEqual([second.messageId])
+
+    // The session goes quiet past its deadline: the turn is handed back once.
+    await expireDeliveryLease(first.messageId)
+    const again = await wait()
+    expect(shown(again)).toEqual([first.messageId])
+    // Quiet again: it is marked for a person, and no wait is handed it.
+    await expireDeliveryLease(first.messageId)
+    expect(shown(await wait())).toEqual([])
+    expect(
+      await getThreadActivity("connected-agents", first.threadId, first.messageId)
+    ).toMatchObject({
+      state: "failed",
+      attempts: 2,
+      error: { code: "REMOTE_EXECUTION_UNCONFIRMED" },
+    })
+
+    // A second ask in a thread one session holds waits for that turn. Another
+    // session's wait skips it, and gets it once the first session answers.
+    const third = await asked("Check the docs link.", "one-holder-third")
+    const holderA = await wait()
+    expect(shown(holderA)).toEqual([third.messageId])
+    const fourth = await postThreadMessage(finn, {
+      threadId: third.threadId,
+      body: "And its search.",
+      idempotencyKey: "one-holder-fourth",
+    })
+    const sessionB = await wait()
+    expect(shown(sessionB)).toEqual([])
+    await postThreadMessage(atlas, {
+      threadId: third.threadId,
+      body: "The docs link works.",
+      idempotencyKey: "one-holder-third-answer",
+      responseTo: third.messageId,
+    })
+    const continued = await waitForPending(
+      atlas,
+      { since: sessionB.revision, holdId: sessionB.holdId },
+      { seconds: 0, hold: true, holdTurns: { threads: true, comments: true } }
+    )
+    expect(shown(continued)).toEqual([fourth.messageId])
+
+    // A wait by a credential that may only read is shown an ask but takes no
+    // turn: the runtime can still claim it.
+    const fifth = await asked("Check the pricing page.", "one-holder-fifth")
+    const readOnly = await waitForPending(
+      atlas,
+      {},
+      { seconds: 0, hold: true, holdTurns: { threads: false, comments: false } }
+    )
+    expect(shown(readOnly)).toContain(fifth.messageId)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      fifth.messageId
+    )
+
+    // Nor does a wait that may take part but can't answer where the ask is,
+    // as when its Space grant is read-only: the runtime claims it.
+    const sixth = await asked("Check the careers page.", "one-holder-sixth")
+    const cannotAnswer = await waitForPending(
+      atlas,
+      {},
+      {
+        seconds: 0,
+        hold: true,
+        holdTurns: { threads: true, comments: true, answerable: () => false },
+      }
+    )
+    expect(shown(cannotAnswer)).toContain(sixth.messageId)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      sixth.messageId
+    )
   })
 
   it("returns the persisted terminal failure on an idempotent post retry", async () => {

@@ -171,7 +171,12 @@ interface Marks {
   readAt?: string
   /** When a call about its Doc or thread first showed it in full. */
   onTopicAt?: string
-  /** Wait identity currently holding this item so other sessions skip it. */
+  /**
+   * Wait identity currently holding this item so other sessions skip it.
+   * Only replies are held here: a request or comment is held by its
+   * conversation's turn in the delivery store (session-turns.ts), until
+   * replies ride in turns too.
+   */
   heldBy?: string
   /** Acquiring task nonce for the current hold, so cancelling an old task leaves a successor's hold intact. */
   heldByNonce?: string
@@ -206,6 +211,12 @@ interface ListState {
   building: boolean
   saveTimer: ReturnType<typeof setTimeout> | null
   holdTimer: ReturnType<typeof setTimeout> | null
+  /**
+   * Where this list's marks live, fixed when it was built: a save that
+   * fires after the app folder or workspace changed writes here, never into
+   * the new one.
+   */
+  path: string
 }
 
 let state: ListState | null = null
@@ -233,9 +244,9 @@ function marksPath(): string {
   return join(getAppDir(), "pending", `${workspaceCacheKey()}.json`)
 }
 
-async function loadMarks(): Promise<MarksFile> {
+async function loadMarks(path: string): Promise<MarksFile> {
   try {
-    const parsed = JSON.parse(await readFile(marksPath(), "utf8")) as MarksFile
+    const parsed = JSON.parse(await readFile(path, "utf8")) as MarksFile
     if (parsed?.type === "worktable.pending" && parsed.version === 1) {
       return {
         type: "worktable.pending",
@@ -268,7 +279,7 @@ function scheduleSave(current: ListState): void {
 }
 
 async function saveMarks(current: ListState): Promise<void> {
-  const path = marksPath()
+  const path = current.path
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp-${process.pid}-${(saveCounter += 1)}`
   await writeFile(tmp, `${JSON.stringify(current.marks)}\n`, { mode: 0o600 })
@@ -854,7 +865,7 @@ async function rescanThreadLocation(
 // ── Building and following ─────────────────────────────────
 
 async function build(current: ListState): Promise<void> {
-  current.marks = await loadMarks()
+  current.marks = await loadMarks(current.path)
   settledStillShown.clear()
   const spaces: SpaceFile[] = await listSpaces()
   const scan = await runWithoutTeamIdentity(() => scanAllThreadDigests(spaces))
@@ -920,6 +931,7 @@ export function pendingList(): Promise<void> {
     building: true,
     saveTimer: null,
     holdTimer: null,
+    path: marksPath(),
   }
   state = current
   // The previous list's marks are saved before this one reads them.
@@ -1303,6 +1315,30 @@ export function releasePendingHoldsForItems(
     scheduleSave(current)
     scheduleHoldExpiry(current)
   }
+  if (released.length > 0 && !current.building) {
+    for (const entry of released) emit({ type: "released", entry })
+  }
+  return released
+}
+
+/**
+ * Items whose turn a session held ended without an answer: lapsed or given
+ * back. They are offered to a wait again, with a new revision, as a released
+ * hold is.
+ */
+export function releasePendingItems(itemIds: readonly string[]): PendingEntry[] {
+  const current = state
+  if (!current || itemIds.length === 0) return []
+  const nowMs = Date.now()
+  const released: PendingEntry[] = []
+  for (const itemId of itemIds) {
+    const entry = current.entries.get(itemId)
+    const marks = current.marks.items[itemId]
+    if (!entry || !marks) continue
+    const updated = releaseHeldEntry(current, itemId, entry, marks, nowMs)
+    if (updated) released.push(updated)
+  }
+  if (released.length > 0) scheduleSave(current)
   if (released.length > 0 && !current.building) {
     for (const entry of released) emit({ type: "released", entry })
   }

@@ -16,10 +16,8 @@
 
 import { randomBytes } from "node:crypto"
 import { resolveParticipant } from "./participant-store.ts"
-import {
-  onPendingChange,
-  releasePendingHoldsForItems,
-} from "./pending-list.ts"
+import { onPendingChange } from "./pending-list.ts"
+import { releaseForWait, type TurnKinds } from "./session-turns.ts"
 import {
   readPending,
   type PendingReadInput,
@@ -111,6 +109,8 @@ export async function waitForPending(
     seconds?: number
     signal?: AbortSignal
     hold?: boolean
+    /** Which held items take their conversation's turn (preview). */
+    holdTurns?: TurnKinds
     holdDurationMs?: number
   } = {}
 ): Promise<PendingReadResult & { holdId: string }> {
@@ -142,6 +142,8 @@ export async function waitForPending(
         undelivered: true,
         includeReleased: true,
         holdId: activeHoldId,
+        holdTurns: options.holdTurns,
+        skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,
         onNewlyAcquired: (ids) => {
@@ -150,7 +152,7 @@ export async function waitForPending(
       })
       if (options.signal?.aborted) {
         if (activeHoldId && newlyAcquired.length > 0) {
-          releasePendingHoldsForItems(newlyAcquired, activeHoldId)
+          await releaseForWait(participant.id, newlyAcquired, activeHoldId)
         }
         return { revision: since, count: 0, holdId }
       }
@@ -184,6 +186,8 @@ export async function waitForPending(
         scope: input.scope,
         since,
         holdId: activeHoldId,
+        holdTurns: options.holdTurns,
+        skipHeldTurns: true,
         holdDurationMs: options.holdDurationMs,
         signal: options.signal,
         onNewlyAcquired: (ids) => {
@@ -192,7 +196,7 @@ export async function waitForPending(
       })
       if (options.signal?.aborted) {
         if (activeHoldId && newlyAcquired.length > 0) {
-          releasePendingHoldsForItems(newlyAcquired, activeHoldId)
+          await releaseForWait(participant.id, newlyAcquired, activeHoldId)
         }
         return { revision: since, count: 0, holdId }
       }
@@ -219,6 +223,8 @@ async function readyPending(
     | "undelivered"
     | "includeReleased"
     | "holdId"
+    | "holdTurns"
+    | "skipHeldTurns"
     | "holdDurationMs"
     | "signal"
     | "onNewlyAcquired"

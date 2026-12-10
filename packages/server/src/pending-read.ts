@@ -8,19 +8,23 @@
 
 import { resolveParticipant } from "./participant-store.ts"
 import {
-  acquirePendingHolds,
   clearPendingReleased,
-  isPendingHeldByOther,
   markPendingDelivered,
   markPendingOnTopic,
   markPendingRead,
   pendingFor,
   pendingMarks,
   pendingRevision,
-  releasePendingHoldsForItems,
   settlePendingReplies,
   type PendingEntry,
 } from "./pending-list.ts"
+import {
+  heldElsewhere,
+  holdForWait,
+  releaseForWait,
+  type TurnKinds,
+} from "./session-turns.ts"
+import { settleLapsedSessionTurns } from "./thread-delivery-store.ts"
 import {
   noticesFor,
   type NoticeTarget,
@@ -43,12 +47,22 @@ export interface PendingReadInput {
   mode?: "count" | "notices"
   /** Wait identity holding items returned by this read. */
   holdId?: string
+  /**
+   * The hold is a turn for requests and comments, shared with the agent's
+   * runtimes (preview). Off, the pending list holds every item for the wait.
+   */
+  holdTurns?: TurnKinds
   /** Acquiring task nonce, so tasks/cancel only releases its own holds. */
   holdNonce?: string
   /** Internal override for hold duration; defaults to the delivery execution deadline. */
   holdDurationMs?: number
   /** Include items whose prior hold was released/expired even when `undelivered` is true. */
   includeReleased?: boolean
+  /**
+   * A wait: skip what another holder of this agent's has, a runtime or a
+   * session holding its conversation's turn, even without a hold of its own.
+   */
+  skipHeldTurns?: boolean
   /** Abort signal: avoid acquiring holds or marking delivered once aborted. */
   signal?: AbortSignal
   /** Internal hook reporting item IDs newly claimed by this call (for abort rollback). */
@@ -114,6 +128,9 @@ export async function readPending(
   input: PendingReadInput = {}
 ): Promise<PendingReadResult> {
   const { participant } = await resolveParticipant(reader)
+  // A turn a session held that ran out is handed back (or marked) first, so
+  // this read offers it as it now stands.
+  if (input.holdId && input.holdTurns) await settleLapsedSessionTurns(participant.id)
   const revision = await pendingRevision(participant.id)
   // A revision the list never gave (state lost, or from elsewhere) reads as
   // "everything not yet shown": a notice too many beats one missed.
@@ -121,7 +138,7 @@ export async function readPending(
   const since = unknownSince ? 0 : (input.since ?? 0)
   const undelivered = input.undelivered === true || unknownSince
   const skipOtherHolds = Boolean(input.holdId)
-  const entries = (await pendingFor(participant.id)).filter((entry) => {
+  const candidates = (await pendingFor(participant.id)).filter((entry) => {
     if (entry.revision <= since) return false
     if (undelivered) {
       const marks = pendingMarks(entry.itemId)
@@ -129,11 +146,20 @@ export async function readPending(
         return false
       }
     }
-    if (skipOtherHolds && isPendingHeldByOther(entry.itemId, input.holdId)) {
-      return false
-    }
     return true
   })
+  // A wait skips what another holder of this agent's has: a runtime, or
+  // another session, holding its conversation's turn.
+  const elsewhere =
+    skipOtherHolds || input.skipHeldTurns
+    ? await heldElsewhere(
+        participant.id,
+        candidates,
+        input.holdId,
+        input.holdTurns
+      )
+    : new Set<string>()
+  const entries = candidates.filter((entry) => !elsewhere.has(entry.itemId))
   const scope = input.scope ?? {}
   const notices = (await noticesFor(entries, reader, scope)).filter((notice) =>
     inScope(notice, scope)
@@ -150,11 +176,14 @@ export async function readPending(
   let items: PendingNotice[]
   let more: number
   if (skipOtherHolds && input.holdId) {
-    const claimed = acquirePendingHolds(
-      ordered.map((item) => item.itemId),
-      input.holdId,
+    const byId = new Map(entries.map((entry) => [entry.itemId, entry]))
+    const claimed = await holdForWait(
+      participant.id,
+      ordered.flatMap((item) => byId.get(item.itemId) ?? []),
       {
+        holdId: input.holdId,
         limit: PENDING_READ_LIMIT,
+        ...(input.holdTurns ? { turns: input.holdTurns } : {}),
         ...(input.holdDurationMs !== undefined
           ? { durationMs: input.holdDurationMs }
           : {}),
@@ -162,13 +191,13 @@ export async function readPending(
       }
     )
     if (input.signal?.aborted) {
-      releasePendingHoldsForItems(claimed.newlyAcquired, input.holdId)
+      await releaseForWait(participant.id, claimed.newlyHeld, input.holdId)
       return { revision, count: 0, items: [] }
     }
-    input.onNewlyAcquired?.(claimed.newlyAcquired)
+    input.onNewlyAcquired?.(claimed.newlyHeld)
     items = ordered
       .flatMap((item) => {
-        const liveRevision = claimed.claimedRevisions.get(item.itemId)
+        const liveRevision = claimed.revisions.get(item.itemId)
         return liveRevision === undefined
           ? []
           : [
@@ -178,7 +207,7 @@ export async function readPending(
             ]
       })
       .sort((a, b) => a.revision - b.revision)
-    more = claimed.remainingEligible
+    more = claimed.remaining
   } else {
     items = ordered.slice(0, PENDING_READ_LIMIT)
     more = ordered.length - items.length

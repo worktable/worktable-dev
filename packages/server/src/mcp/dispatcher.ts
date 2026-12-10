@@ -14,8 +14,9 @@ import {
 import { markOpened, readPending } from "../pending-read.ts"
 import { passageAuthorForTarget } from "../passage-author.ts"
 import { waitForPending } from "../pending-wait.ts"
+import type { TurnKinds } from "../session-turns.ts"
 import { reservedAnnotationInput } from "../annotation-origin.ts"
-import { assertCurrentTeamIdentity, assertSpaceAccess, currentRequestIdentity } from "../team-policy.ts"
+import { assertCurrentTeamIdentity, assertSpaceAccess, canAccessSpace, canAccessWorktableThreads, currentRequestIdentity } from "../team-policy.ts"
 import {
   renderDocumentPreview,
   renderFrozenHtmlPreview,
@@ -185,6 +186,7 @@ import {
   setRegisteredDocumentArchived,
 } from "../document-write-service.ts"
 import {
+  allowsScope,
   hasScope,
   type RequestPrincipal,
   type TokenIdentity,
@@ -868,6 +870,23 @@ const CHANGED_SINCE_HISTORIES = 25
 
 /** The most of a Record's history one read returns, past its first change. */
 const RECORD_HISTORY_PAGE_BYTES = 64 * 1024
+
+/**
+ * What a session's wait holds as turns (preview): only what this credential
+ * could take part in itself. A read-only wait holds no turn a runtime would
+ * wait behind.
+ */
+function waitTurnKinds(scopes: string[]): TurnKinds {
+  return {
+    threads: allowsScope(scopes, "threads:participate"),
+    comments: allowsScope(scopes, "annotations:reply"),
+    // Where it can only read, as a runtime's claim leaves such work queued.
+    answerable: (location) =>
+      location.kind === "space"
+        ? canAccessSpace(location.spaceId, "edit")
+        : canAccessWorktableThreads("edit"),
+  }
+}
 
 /**
  * The archive change an update asks for, if any. Held on the preview surface:
@@ -4061,7 +4080,13 @@ async function _dispatchOperationInner(
             since: input.since,
             ...(context.surface === "preview" && holdId ? { holdId } : {}),
           },
-          { signal: context.signal, hold: context.surface === "preview" }
+          {
+            signal: context.signal,
+            hold: context.surface === "preview",
+            ...(context.surface === "preview"
+              ? { holdTurns: waitTurnKinds(identity.scopes) }
+              : {}),
+          }
         )
         if (context.surface !== "preview") {
           return {
@@ -4082,6 +4107,10 @@ async function _dispatchOperationInner(
           ? {
               holdId: waitHold.holdId,
               holdNonce: waitHold.nonce,
+              ...(context.surface === "preview"
+                ? { holdTurns: waitTurnKinds(identity.scopes) }
+                : {}),
+              skipHeldTurns: true,
               includeReleased: waitHold.includeReleased,
             }
           : {}),

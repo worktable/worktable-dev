@@ -22,10 +22,8 @@ import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
 import { currentRequestIdentity } from "../team-policy.ts"
 import {
-  isPendingHeldByOther,
   pendingIfReady,
   pendingRevision,
-  releasePendingHoldsByNonce,
   type PendingEntry,
 } from "../pending-list.ts"
 import {
@@ -33,6 +31,7 @@ import {
   noteWaiting,
   waitSince,
 } from "../pending-wait.ts"
+import { heldElsewhere, noteWaitPoll, releaseWaitTask } from "../session-turns.ts"
 import { ownSpaceId, WrongWorktableError } from "../worktable-handle.ts"
 import {
   EventsError,
@@ -592,6 +591,7 @@ async function pendingWaitTask(
   }
   const now = new Date().toISOString()
   const holderId = task.holdId ?? task.id
+  if (exchange.server.surface === "preview") await noteWaitPoll()
   // Nothing new in scope since the wait started: answer without building a
   // read. Items elsewhere move the revision, so they are filtered here too,
   // or every later poll would run a full read.
@@ -601,15 +601,26 @@ async function pendingWaitTask(
   }
   const since = waitSince(task.since, revision)
   const scope = task.scope ?? {}
+  const fresh = entries?.filter(
+    (entry) =>
+      entry.revision > since &&
+      (!scope.spaceId || entry.scope.spaceId === scope.spaceId) &&
+      (!scope.threadId || entry.scope.threadId === scope.threadId)
+  )
   if (
-    entries &&
-    !entries.some(
-      (entry) =>
-        entry.revision > since &&
-        !isPendingHeldByOther(entry.itemId, holderId) &&
-        (!scope.spaceId || entry.scope.spaceId === scope.spaceId) &&
-        (!scope.threadId || entry.scope.threadId === scope.threadId)
-    )
+    fresh &&
+    (fresh.length === 0 ||
+      (
+        await heldElsewhere(
+          fresh[0]!.recipient.participantId,
+          fresh,
+          holderId,
+          // A pre-check only: the read that follows holds by the caller's scopes.
+          exchange.server.surface === "preview"
+            ? { threads: true, comments: true }
+            : undefined
+        )
+      ).size === fresh.length)
   ) {
     return { status: "working", ...taskStatus(task, taskId, now) }
   }
@@ -640,7 +651,7 @@ async function cancelPendingWaitTask(
   const identity = callerIdentity(exchange)
   if (identity) {
     const { participant } = await resolveParticipant(identity)
-    releasePendingHoldsByNonce(participant.id, task.id)
+    await releaseWaitTask(participant.id, task.id)
   }
   return {}
 }

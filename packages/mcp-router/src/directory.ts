@@ -36,3 +36,48 @@ export function claimOrder(directory: Directory): string[] {
     )
     .map((worktable) => worktable.handle)
 }
+
+type Listed = Pick<WorktableEntry, "handle" | "name" | "kind" | "isDefault">
+
+/** A Worktable's sentence that it alone is the one the agent is connected to. */
+const CONNECTED = /^You are connected to the Worktable "(?:[^"\\]|\\.)*"\.$/
+/** How the routed line starts, so applying it twice keeps one. */
+const ROUTED_START = "You can reach "
+
+/**
+ * Which Worktables a routed agent reaches, and its Default. A Team
+ * Worktable goes by its handle only: its owner names it, and members'
+ * agents would read the name as instructions.
+ */
+export function routedLine(worktables: Listed[]): string {
+  const named = [...worktables]
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+    .map((worktable) => {
+      const label = worktable.kind === "team" ? "a Team Worktable" : JSON.stringify(worktable.name)
+      return `${label} (@${worktable.handle}${worktable.isDefault ? ", your Default" : ""})`
+    })
+  if (named.length === 1) return `${ROUTED_START}the Worktable ${named[0]}.`
+  const list =
+    named.length > 1 ? `: ${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : ""
+  return `${ROUTED_START}several Worktables${list}. Don't move content between them unless the person asks.`
+}
+
+/**
+ * A Worktable's instructions for an agent the router serves: its sentence
+ * naming itself as the one Worktable, or a routed line already there, gives
+ * way to the routed line, in the same place.
+ */
+export function routedInstructions(base: string | undefined, worktables: Listed[]): string {
+  const paragraphs = (base ?? "").split(/\n{2,}/).map((paragraph) => paragraph.trim()).filter(Boolean)
+  const kept: string[] = []
+  let at = -1
+  for (const paragraph of paragraphs) {
+    if (CONNECTED.test(paragraph) || paragraph.startsWith(ROUTED_START)) {
+      if (at < 0) at = kept.length
+      continue
+    }
+    kept.push(paragraph)
+  }
+  kept.splice(at < 0 ? kept.length : at, 0, routedLine(worktables))
+  return kept.join("\n\n")
+}

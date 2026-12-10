@@ -9,15 +9,12 @@
 
 import { createInterface } from "node:readline"
 import type { Readable, Writable } from "node:stream"
-import { createRouter, type Tool, type ToolResult } from "./router-core.js"
+import { createRouter, routedInstructions, type Tool, type ToolResult } from "./router-core.js"
 import { createRouterHost, trustedReadOnly, type RouterHostOptions, type Routes } from "./router-host.js"
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 /** How long start-up waits for the tool list and instructions before answering without instructions. */
 const START_BUDGET_MS = 8_000
-
-const SEVERAL_WORKTABLES_LINE =
-  "You can reach several Worktables. Don't move content between them unless the person asks."
 
 type Id = string | number
 
@@ -78,9 +75,21 @@ export async function serveRouter(options: RouterServerOptions): Promise<void> {
     } catch (error) {
       log(`Starting without the Default's instructions: ${error instanceof Error ? error.message : String(error)}`)
     }
-    const text = [instructions, routes.worktables.length > 1 ? SEVERAL_WORKTABLES_LINE : undefined]
-      .filter(Boolean)
-      .join("\n\n")
+    // Every Worktable it reaches and its Default, where the Default named itself alone.
+    let text = instructions ?? ""
+    if (routes.worktables.length > 1) {
+      const directory = await host.directory(AbortSignal.timeout(START_BUDGET_MS)).catch(() => null)
+      text = routedInstructions(
+        instructions,
+        directory?.worktables ??
+          routes.worktables.map((worktable) => ({
+            handle: worktable.handle,
+            name: worktable.name,
+            kind: "team" as const,
+            isDefault: worktable.handle === routes.default,
+          }))
+      )
+    }
     return {
       protocolVersion: asked && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
       capabilities: { tools: { listChanged: false } },

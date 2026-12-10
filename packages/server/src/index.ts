@@ -1,6 +1,7 @@
 import { countedByGateway, requestAnalyticsContext, withAnalyticsContext, shutdownAnalytics, type SaveAnalyticsContext } from "./analytics.ts";
 import { finalizeRestoredSharingPolicy } from "./share-links-store.ts";
 import { recoverTeamInitialization } from "./team-initialization.ts";
+import { adoptInitialName } from "./team-cloud.ts";
 import { resetTeamSpacePoliciesAfterContentReplacement, finalizePendingTeamSpacePolicyReset } from "./team-policy.ts";
 import { serveTeamDirectory, TEAM_DIRECTORY_PATH } from "./team-directory.ts"
 import { finalizeCommittedTeamSnapshotRestore } from "./workspace-snapshot-restore.ts"
@@ -1298,6 +1299,11 @@ export function startServer(
   recoverTeamInitialization();
   finalizePendingTeamSpacePolicyReset();
   finalizeRestoredSharingPolicy();
+  try {
+    adoptInitialName();
+  } catch (error) {
+    console.error("[server] Couldn't take the Worktable's name from Cloud:", (error as Error).message);
+  }
   const bindIsLoopback =
     hostname === undefined || isLoopbackBindHost(hostname);
   const exposedBind = authRequired() || !bindIsLoopback;

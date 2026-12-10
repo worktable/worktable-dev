@@ -361,8 +361,9 @@ it("routes Codex's calls across its Worktables", async () => {
   // It starts from files alone: with Acme down, it still opens with what Acme
   // last told Codex.
   const cursor = await bridge(env, "cursor")
-  expect(cursor.getInstructions()).toContain('You are connected to the Worktable "Acme".')
-  expect(cursor.getInstructions()).toContain("You can reach several Worktables.")
+  // Acme's own instructions, with every Worktable named in place of Acme naming itself alone.
+  expect(cursor.getInstructions()).not.toContain("You are connected to the Worktable")
+  expect(cursor.getInstructions()).toMatch(/You can reach several Worktables: .*"Acme" \(@[0-9a-z]{8}, your Default\)/)
   expect((await cursor.listTools()).tools.length).toBe(listed.tools.length)
   const copied = (await cursor.callTool({ name: "worktable_state", arguments: {} })) as Result
   expect(copied.isError).toBe(true)

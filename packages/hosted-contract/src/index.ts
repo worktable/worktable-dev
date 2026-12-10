@@ -212,6 +212,8 @@ export const ENV = {
   LEGACY_RESOURCE_URL: "WORKTABLE_LEGACY_RESOURCE_URL",
   /** The AS subject (WorkOS user id) that owns this instance. */
   OWNER_SUBJECT: "WORKTABLE_OWNER_SUBJECT",
+  /** The name Cloud gave the Worktable, which it goes by until its team begins. */
+  INITIAL_NAME: "WORKTABLE_INITIAL_NAME",
   /** Stable control-plane workspace identity used by browser assertions. */
   CLOUD_WORKSPACE_ID: "WORKTABLE_CLOUD_WORKSPACE_ID",
   /** JSON keyring used only to verify gateway-minted browser assertions. */

@@ -98,6 +98,24 @@ async function carryOverEarlySetup(ownerKey: string): Promise<void> {
     })
 }
 
+/** The longest name Cloud gives a Worktable. */
+const CLOUD_NAME_MAX = 100
+
+/**
+ * Before its team begins, a hosted Worktable goes by the name Cloud gave it:
+ * nobody can rename it until its owner first opens it, and an agent that
+ * connects first would otherwise read the default name. From then on its
+ * owner names it here, and Cloud learns the name from its team directory.
+ */
+export function adoptInitialName(): void {
+  if (!isHosted()) return
+  const name = process.env[ENV.INITIAL_NAME]?.trim()
+  if (!name || name.length > CLOUD_NAME_MAX) return
+  if (currentTeamWorktable()) return
+  const manifest = ensureWorkspaceManifest()
+  if (manifest.name !== name) writeWorkspaceManifest({ ...manifest, name })
+}
+
 /**
  * `enrollment` admits a verified non-member. `"deferred"` admits one without
  * binding their identity yet, for the acceptance route, which binds only

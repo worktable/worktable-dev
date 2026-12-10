@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
-import type { Directory, WorktableEntry } from "./directory.ts"
+import { routedInstructions, type Directory, type WorktableEntry } from "./directory.ts"
 import { routeCall, withWorktableArgument, type Route, type RouteOptions } from "./route.ts"
 
 const ANA = "k7q2m9xd"
@@ -285,5 +285,21 @@ describe("an id or Space that carries a handle", () => {
       ),
       { numRuns: 2000 }
     )
+  })
+})
+
+describe("a routed agent's instructions", () => {
+  it("name every Worktable it reaches and its Default, where the Worktable named itself", () => {
+    const base = 'Skills come first.\n\nYou are connected to the Worktable "Local Workspace".\n\nWorktable stores private Docs.'
+    const worktables = [
+      { handle: ACME, name: "Acme", kind: "team" as const, isDefault: false },
+      { handle: ANA, name: "Ana's Worktable", kind: "personal" as const, isDefault: true },
+    ]
+    const routed = routedInstructions(base, worktables)
+    expect(routed).toBe(
+      `Skills come first.\n\nYou can reach several Worktables: "Ana's Worktable" (@${ANA}, your Default) and a Team Worktable (@${ACME}). Don't move content between them unless the person asks.\n\nWorktable stores private Docs.`
+    )
+    // Applied again, as the gateway and then the bridge do, it stays one line.
+    expect(routedInstructions(routed, worktables)).toBe(routed)
   })
 })

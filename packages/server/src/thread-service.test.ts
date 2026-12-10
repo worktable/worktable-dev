@@ -24,7 +24,7 @@ import { defaultConversationIdentityId, prospectiveDefaultConversationIdentities
 import { createToken, revokeToken, type TokenIdentity } from "./token-store.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { upsertAgentConnection } from "./agent-connection-store.ts"
-import { setWorkspaceRootOverride } from "./workspace.ts"
+import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
 import {
   notePathEventIfSuppressed,
   setSpaceArchived,
@@ -33,6 +33,7 @@ import {
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingFor, pendingIfReady, pendingList, pendingRevision, releasePendingItems } from "./pending-list.ts"
 import { PENDING_READ_LIMIT, readPending } from "./pending-read.ts"
+import { releaseForWait, releaseWaitTask } from "./session-turns.ts"
 import { waitForPending } from "./pending-wait.ts"
 import * as agentOwner from "./agent-owner.ts"
 import * as deliveryStore from "./thread-delivery-store.ts"
@@ -2979,6 +2980,130 @@ describe("thread service", () => {
     } finally {
       setSystemTime()
     }
+  })
+
+  it("gives back every turn a wait took when a later take fails (preview)", async () => {
+    await pendingList()
+    const asks = []
+    for (let n = 1; n <= PENDING_READ_LIMIT + 1; n += 1)
+      asks.push(
+        await postThreadMessage(finn, {
+          to: "Atlas",
+          body: `Review section ${n}.`,
+          idempotencyKey: `rollback-ask-${n}`,
+        })
+      )
+    const identityId = defaultConversationIdentityId(
+      (await resolveParticipant(atlas)).participant.id
+    )
+    // Another wait holds the second ask, so the wait needs a second take,
+    // and that one fails.
+    const second = asks[1]!
+    const original = deliveryStore.takeSessionTurns
+    let takes = 0
+    const taking = spyOn(deliveryStore, "takeSessionTurns").mockImplementation(
+      async (...args) => {
+        takes += 1
+        if (takes === 1)
+          await original(
+            args[0],
+            [{ key: "other", location: second.location, threadId: second.threadId, messageId: second.messageId, identityId }],
+            { holdId: "other-wait" }
+          )
+        if (takes === 2) throw new Error("The store could not be read")
+        return original(...args)
+      }
+    )
+    try {
+      await expect(
+        readPending(atlas, {
+          mode: "notices",
+          holdId: "rollback-wait",
+          holdTurns: { threads: true, comments: true },
+        })
+      ).rejects.toThrow("could not be read")
+    } finally {
+      taking.mockRestore()
+    }
+    // What the failed wait took is free again: a runtime claims the oldest.
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(asks[0]!.messageId)
+  })
+
+  it("saves an ask offered again before the turn it was given back from ends on disk (preview)", async () => {
+    await pendingList()
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Draft the release note.",
+      idempotencyKey: "durable-reoffer",
+    })
+    const identityId = defaultConversationIdentityId(
+      (await resolveParticipant(atlas)).participant.id
+    )
+    const itemId = `thr:${asked.threadId}:${asked.messageId}:${identityId}`
+    const shown = await readPending(atlas, {
+      mode: "notices",
+      holdId: "durable-wait",
+      holdNonce: "durable-task",
+      holdTurns: { threads: true, comments: true },
+    })
+    expect(shown.items?.map((item) => item.itemId)).toEqual([itemId])
+    // The wait's task is cancelled: its turn is given back. By the time the
+    // store has written that, the offer to wait again is on disk too.
+    await deliveryStore.releaseSessionTurns(
+      (await resolveParticipant(atlas)).participant.id,
+      { nonce: "durable-task" }
+    )
+    const marks = JSON.parse(
+      await readFile(join(appDir, "pending", `${workspaceCacheKey()}.json`), "utf8")
+    ) as { items: Record<string, { releasedAt?: string }> }
+    expect(marks.items[itemId]?.releasedAt).toBeDefined()
+  })
+
+  it("gives a wait's turn back even once its thread has left the pending list (preview)", async () => {
+    await pendingList()
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Tidy the changelog.",
+      idempotencyKey: "archived-release",
+    })
+    const atlasId = (await resolveParticipant(atlas)).participant.id
+    const identityId = defaultConversationIdentityId(atlasId)
+    const itemId = `thr:${asked.threadId}:${asked.messageId}:${identityId}`
+    const message = { location: asked.location, threadId: asked.threadId, messageId: asked.messageId }
+    await deliveryStore.takeSessionTurns(atlasId, [{ key: itemId, ...message, identityId }], {
+      holdId: "archived-wait",
+      durationMs: 365 * 24 * 60 * 60_000,
+    })
+    // Quiet long enough to archive: the thread's request leaves the list.
+    setSystemTime(new Date(Date.now() + 60 * 24 * 60 * 60_000))
+    try {
+      expect((await pendingFor(atlasId)).map((entry) => entry.itemId)).not.toContain(itemId)
+      await releaseForWait(atlasId, [itemId], "archived-wait")
+      expect(
+        await getThreadActivity("connected-agents", asked.threadId, asked.messageId)
+      ).toMatchObject({ state: "queued" })
+    } finally {
+      setSystemTime()
+    }
+  })
+
+  it("takes nothing for a wait task cancelled while its take was on its way (preview)", async () => {
+    const asked = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the status page.",
+      idempotencyKey: "cancelled-take",
+    })
+    const atlasId = (await resolveParticipant(atlas)).participant.id
+    const identityId = defaultConversationIdentityId(atlasId)
+    const message = { location: asked.location, threadId: asked.threadId, messageId: asked.messageId }
+    await releaseWaitTask(atlasId, "cancelled-task")
+    const taken = await deliveryStore.takeSessionTurns(
+      atlasId,
+      [{ key: "status", ...message, identityId }],
+      { holdId: "cancelled-wait", nonce: "cancelled-task" }
+    )
+    expect(taken.held.size).toBe(0)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(asked.messageId)
   })
 
   it("lets go of a session's hold on an ask that is assigned again, so its old wait can't free a runtime's turn", async () => {

@@ -435,6 +435,18 @@ async function saveFile(file: DeliveryFile): Promise<void> {
       record.returned = undefined
     }
   }
+  // Offered again before the write that ends their turns holds: a crash
+  // between the two shows an item once too often, never leaves one unsaid.
+  endedSessionTurns.push(...freed)
+  const ended = endedSessionTurns.splice(0)
+  if (ended.length)
+    for (const listener of sessionTurnListeners) {
+      try {
+        await listener(ended)
+      } catch {
+        // A view of the turns never fails the write.
+      }
+    }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp-${process.pid}-${tmpCounter++}`
   await writeFile(tmp, `${JSON.stringify(file, null, 2)}\n`, "utf8")
@@ -442,18 +454,6 @@ async function saveFile(file: DeliveryFile): Promise<void> {
   await rename(tmp, path)
   commentTakers = new Set(file.commentParticipants ?? [])
   heldOnDisk = now
-  endedSessionTurns.push(...freed)
-  // Told once the write holds, so a listener never sees a turn end that
-  // didn't happen.
-  const ended = endedSessionTurns.splice(0)
-  if (ended.length)
-    for (const listener of sessionTurnListeners) {
-      try {
-        listener(ended)
-      } catch {
-        // A view of the turns never fails the write.
-      }
-    }
   scheduleSessionLapse(file)
 }
 
@@ -875,11 +875,13 @@ export interface SessionTurnEnd {
 }
 
 const endedSessionTurns: SessionTurnEnd[] = []
-const sessionTurnListeners = new Set<(ended: SessionTurnEnd[]) => void>()
+const sessionTurnListeners = new Set<
+  (ended: SessionTurnEnd[]) => void | Promise<void>
+>()
 
 /** Hear turns end without an answer: a session's or a runtime's, lapsed or given back. */
 export function onSessionTurnsEnded(
-  listener: (ended: SessionTurnEnd[]) => void
+  listener: (ended: SessionTurnEnd[]) => void | Promise<void>
 ): () => void {
   sessionTurnListeners.add(listener)
   return () => sessionTurnListeners.delete(listener)
@@ -897,6 +899,17 @@ function sessionEnd(record: DeliveryRecord): SessionTurnEnd {
 }
 
 let sessionLapseTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Wait tasks cancelled lately, so a take still on its way holds nothing. */
+const cancelledNonces = new Set<string>()
+const CANCELLED_NONCES_KEPT = 1024
+
+/** The pending-list item a record is a turn for. */
+function sessionItemId(record: DeliveryRecord): string {
+  return record.comment
+    ? `cmt:${record.threadId}:${record.comment.requestId}`
+    : `thr:${record.threadId}:${record.messageId}:${record.identityId}`
+}
 
 /**
  * A session can't report progress, so nothing else tells Worktable its turn
@@ -1096,6 +1109,7 @@ export async function takeSessionTurns(
   // A Grok Bot takes its work by its routine's claims, never by a wait.
   if (await grokBotPolicy(participantId)) return result
   return serialized(async () => {
+    if (holder.nonce && cancelledNonces.has(holder.nonce)) return result
     const file = await loadFile()
     const nowMs = Date.now()
     const now = new Date(nowMs).toISOString()
@@ -1167,9 +1181,18 @@ export async function takeSessionTurns(
  */
 export async function releaseSessionTurns(
   participantId: string,
-  which: { nonce: string } | { holdId: string; refs: readonly SessionTurnRef[] }
+  which:
+    | { nonce: string }
+    | { holdId: string; refs: readonly SessionTurnRef[] }
+    | { holdId: string; itemIds: readonly string[] }
 ): Promise<void> {
   await serialized(async () => {
+    // A cancelled task takes nothing more, even a take already on its way.
+    if ("nonce" in which) {
+      cancelledNonces.add(which.nonce)
+      if (cancelledNonces.size > CANCELLED_NONCES_KEPT)
+        cancelledNonces.delete(cancelledNonces.values().next().value!)
+    }
     const file = await loadFile()
     const nowMs = Date.now()
     const now = new Date(nowMs).toISOString()
@@ -1181,6 +1204,14 @@ export async function releaseSessionTurns(
               held(record) &&
               record.session?.nonce === which.nonce
           )
+        : "itemIds" in which
+          ? file.deliveries.filter(
+              (record) =>
+                record.participantId === participantId &&
+                held(record) &&
+                record.session?.holdId === which.holdId &&
+                which.itemIds.includes(sessionItemId(record))
+            )
         : which.refs.flatMap((ref) => {
             const record = findTurnRecord(file, participantId, ref)
             return record &&

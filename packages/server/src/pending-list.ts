@@ -1374,6 +1374,18 @@ export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[]
   return closed
 }
 
+/**
+ * Write the marks as they stand now, without waiting for a build to finish:
+ * what a caller has just changed holds before it goes on.
+ */
+export async function flushPendingMarks(): Promise<void> {
+  const current = state
+  if (!current) return
+  if (current.saveTimer) clearTimeout(current.saveTimer)
+  current.saveTimer = null
+  await saveMarks(current)
+}
+
 /** Write the revisions and marks now, as at shutdown. */
 export async function savePendingList(): Promise<void> {
   const current = state

@@ -885,12 +885,28 @@ export async function postThreadMessageWithStored(
         readThrough !== undefined &&
         input.checkTurnRead &&
         input.deliveryLeaseId
-      )
+      ) {
         await noteTurnReadThrough(
           actor.id,
           input.deliveryLeaseId,
           result.message.sequence
         )
+        // The check passed, so it read everything said before its post: a
+        // line said during its turn that it read then doesn't come back as a
+        // turn of its own. Only early cleanup; it may fail.
+        await retireSeenLines({
+          participantId: actor.id,
+          location: threadLocation(result.thread),
+          threadId: result.thread.id,
+          messageIds: result.thread.messages
+            .filter(
+              (message) =>
+                message.sequence < result.message.sequence &&
+                message.authorMemberId !== actor.id
+            )
+            .map((message) => message.id),
+        }).catch(() => undefined)
+      }
     }
   } else {
     location =

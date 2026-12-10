@@ -49,6 +49,9 @@ function dispatchMessageId(eventId: string, messageId: string): string {
 
 function visibleText(payload: ReplyPayload): string {
   if (
+    // OpenClaw's own notice that the run failed, such as "Agent couldn't
+    // generate a response" after a silent turn: never the agent's words.
+    payload.isError ||
     payload.isReasoning ||
     payload.isCommentary ||
     payload.isCompactionNotice ||

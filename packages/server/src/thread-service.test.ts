@@ -2797,6 +2797,102 @@ describe("thread service", () => {
     })
   })
 
+  it("shows a post refused for what others wrote since a page at a time", async () => {
+    const start = await postThreadMessage(finn, { to: "Atlas", body: "Start.", idempotencyKey: "moved-start" })
+    for (let line = 1; line <= 21; line += 1)
+      await postThreadMessage(finn, {
+        threadId: start.threadId,
+        body: `Line ${line}.`,
+        idempotencyKey: `moved-${line}`,
+        responseIdentityId: null,
+        notifyIdentityIds: [],
+      })
+    const post = (readThrough: number) =>
+      postThreadMessage(atlas, {
+        threadId: start.threadId,
+        body: "Read it all.",
+        idempotencyKey: "moved-answer",
+        readThrough,
+        responseIdentityId: null,
+        notifyIdentityIds: [],
+      })
+    type Moved = { messages: Array<{ body: string }>; readThrough: number; more?: true }
+    const refused = async (readThrough: number): Promise<Moved> => {
+      try {
+        await post(readThrough)
+      } catch (error) {
+        return (error as { details: Moved }).details
+      }
+      throw new Error("The post went through")
+    }
+    const first = await refused(0)
+    expect(first).toMatchObject({ more: true, readThrough: 20 })
+    expect(first.messages).toHaveLength(20)
+    const second = await refused(first.readThrough)
+    expect(second.messages.map((message) => message.body)).toEqual(["Line 20.", "Line 21."])
+    expect(second.more).toBeUndefined()
+    expect(await post(second.readThrough)).toMatchObject({ threadId: start.threadId })
+  })
+
+  it("lets other agents' copies of a room message go once one answers, and keeps that answer's retry (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const turns = { turns: true }
+      // Atlas takes turns; Mara answers as a session does, with no lease.
+      await resolveParticipant(mara, { name: "Mara" })
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      const kickoff = await postThreadMessage(owner, {
+        to: "Mara",
+        body: "Kick-off.",
+        idempotencyKey: "rooms-kickoff",
+        expectsReply: false,
+      })
+      const where = { location: kickoff.location, threadId: kickoff.threadId }
+      await postThreadMessage(atlas, {
+        ...where,
+        body: "Joining.",
+        idempotencyKey: "rooms-atlas-joins",
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      const room = await postThreadMessage(owner, {
+        ...where,
+        body: "Who has the slides?",
+        idempotencyKey: "rooms-question",
+      })
+      // A response that names another message to reply to is refused.
+      await expect(
+        postThreadMessage(mara, {
+          ...where,
+          body: "I do.",
+          idempotencyKey: "rooms-conflict",
+          responseTo: room.messageId,
+          inReplyTo: kickoff.messageId,
+        })
+      ).rejects.toThrow("different source message")
+      const answer = {
+        ...where,
+        body: "I do.",
+        idempotencyKey: "rooms-answer",
+        responseTo: room.messageId,
+      }
+      const answered = await postThreadMessage(mara, answer)
+      // The room has its answer: Atlas's copy, never taken, is let go.
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      // Its retry is the same message, even once the room's record no longer
+      // holds the message.
+      const path = threadPath(where.location, where.threadId)
+      const stored = JSON.parse(await readFile(path, "utf8"))
+      stored.roomMessages = []
+      await writeFile(path, JSON.stringify(stored))
+      expect((await postThreadMessage(mara, answer)).messageId).toBe(answered.messageId)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("serializes delivery claims across Worktable processes", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",

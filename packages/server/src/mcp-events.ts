@@ -166,7 +166,7 @@ export const ITEM_SENT_DEFINITION = {
       itemId: { type: "string" },
       kind: {
         type: "string",
-        enum: ["comment", "threadRequest", "threadReply", "commentReply"],
+        enum: ["comment", "threadRequest", "threadReply", "commentReply", "threadRoom"],
       },
       spaceId: { type: ["string", "null"] },
       threadId: { type: "string" },
@@ -1042,7 +1042,9 @@ async function eventBody(
     ? "A reply to your message"
     : notice.kind === "comment"
       ? "A comment"
-      : "A thread message"
+      : notice.kind === "threadRoom"
+        ? "A message to the room"
+        : "A thread message"
   const text = [
     `${what}${from ? ` from ${from}` : ""} ${reply ? "came" : "is waiting for you"} in Worktable${excerpt ? `: “${excerpt}”` : "."}`,
     `Open it with ${notice.open.tool} ${JSON.stringify(notice.open.arguments)}.`,

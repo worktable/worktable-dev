@@ -31,6 +31,7 @@ import {
 import { CommentMessageNotFoundError } from "../comment-reactions.ts";
 import { completeHelpEvidence, setupKeyForIdentity } from "../personal-setup.ts";
 import { assertSpaceAccess, commentAccess } from "../team-policy.ts";
+import { writtenInAppByPerson } from "../written-in-app.ts";
 import {
   isHtmlDocumentPath,
   usesHtmlDocumentStorageV2,
@@ -173,8 +174,7 @@ annotationsRouter.get("/recipients", requireScope("annotations:read"), async (c)
 
 /** A person wrote this in the app, not an agent or a connected app. */
 function byPerson(c: Context): boolean {
-  const identity = c.get("identity");
-  return identity.principal.type === "human" && !identity.agent && identity.credentialClass !== "resource";
+  return writtenInAppByPerson(c.get("identity"));
 }
 
 annotationsRouter.get("/", requireScope("annotations:read"), async (c) => {

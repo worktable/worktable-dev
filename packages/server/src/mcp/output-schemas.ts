@@ -981,7 +981,7 @@ const PendingOutputSchema = z.looseObject({
 export const PendingItemsWithReplies = z
   .array(
     PendingNoticeSchema.extend({
-      kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply"]),
+      kind: z.enum(["comment", "threadRequest", "threadReply", "commentReply", "threadRoom"]),
     })
   )
   .optional()

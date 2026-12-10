@@ -27,6 +27,11 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  ROOM_MESSAGES_KEPT,
+  ROOM_PERSON_WORDS_KEY,
+  threadRoomPersonWords,
+  ROOM_MESSAGES_KEY,
+  threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
   newMentionAsks,
@@ -66,6 +71,9 @@ import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { newWorktableId } from "./worktable-handle.ts"
 
+/** The most messages a refused post shows of what others wrote since. */
+const MOVED_PAGE_SIZE = 20
+
 export type ThreadErrorCode =
   | "THREAD_NOT_FOUND"
   | "IDEMPOTENCY_CONFLICT"
@@ -74,14 +82,22 @@ export type ThreadErrorCode =
   | "AMBIGUOUS_THREAD_LOCATION"
   | "FORBIDDEN"
   | "TITLE_CONFLICT"
+  | "CONVERSATION_MOVED"
 
 export class ThreadError extends Error {
   readonly code: ThreadErrorCode
+  /** What a caller needs to act on it, returned with the error. */
+  readonly details?: Record<string, unknown>
 
-  constructor(code: ThreadErrorCode, message: string) {
+  constructor(
+    code: ThreadErrorCode,
+    message: string,
+    details?: Record<string, unknown>
+  ) {
     super(message)
     this.name = "ThreadError"
     this.code = code
+    if (details) this.details = details
   }
 }
 
@@ -118,6 +134,18 @@ export interface AppendThreadMessageInput {
    * reply here. An agent's mentions only tell.
    */
   mentionAskIdentityIds?: readonly string[]
+  /**
+   * A person's message that, asking nobody in a room of three or more, is
+   * for every agent there to read (preview).
+   */
+  toRoom?: boolean
+  /** A person wrote it in the app: its words may be quoted to an agent. */
+  writtenInApp?: boolean
+  /**
+   * The newest message the writer has read here. When others have written
+   * since, nothing is saved: the post is refused with what they wrote.
+   */
+  readThrough?: number
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -359,6 +387,8 @@ export interface ThreadReplyDigest {
   /** The member told of it: the answered message's author. */
   memberId: string
   identityId: string
+  /** A person wrote it in the app, so its words may be quoted (rooms). */
+  personWords?: boolean
 }
 
 /**
@@ -371,6 +401,11 @@ export interface ThreadDigest {
   requests: ThreadRequestDigest[]
   /** Replies that still tell their answered author, oldest first. */
   replies: ThreadReplyDigest[]
+  /**
+   * A person's messages to the room, naming nobody, that each agent in the
+   * thread has yet to read: one per agent, oldest first.
+   */
+  rooms: ThreadReplyDigest[]
   /** `idempotencyMatchKey` of every message. */
   idempotencyKeys: ReadonlySet<string>
 }
@@ -416,6 +451,55 @@ function idempotencyMatchKey(authorMemberId: string, key: string): string {
   return `${authorMemberId}\0${key}`
 }
 
+/**
+ * The agents a person's message to the room is for, each as its default
+ * active identity: every agent member but the author.
+ */
+export function roomReaders(
+  thread: Thread,
+  authorId: string
+): Array<{ memberId: string; identityId: string }> {
+  return thread.members.flatMap((member) => {
+    if (member.kind !== "agent" || member.id === authorId) return []
+    const active = thread.identities.filter(
+      (identity) => identity.memberId === member.id && identity.status === "active"
+    )
+    const identity = active.find((candidate) => candidate.default) ?? active[0]
+    return identity ? [{ memberId: member.id, identityId: identity.id }] : []
+  })
+}
+
+/**
+ * The agents still to read a person's message to the room, by what the
+ * thread shows: none once an agent has answered it, and none who wrote in
+ * the thread after it or reacted to it.
+ */
+export function roomReadersWaiting(
+  thread: Thread,
+  message: ThreadMessage
+): Array<{ memberId: string; identityId: string }> {
+  const later = thread.messages.filter(
+    (candidate) => candidate.sequence > message.sequence
+  )
+  const agents = new Set(
+    thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
+  )
+  if (
+    later.some(
+      (candidate) =>
+        agents.has(candidate.authorMemberId) &&
+        (candidate.inReplyTo === message.id ||
+          candidate.answers?.messageId === message.id)
+    )
+  )
+    return []
+  return roomReaders(thread, message.authorMemberId).filter(
+    (reader) =>
+      !later.some((candidate) => candidate.authorMemberId === reader.memberId) &&
+      !message.reactions?.some((reaction) => reaction.by === reader.memberId)
+  )
+}
+
 function digestThread(thread: Thread): ThreadDigest {
   const byId = new Map(thread.messages.map((message) => [message.id, message]))
   const requests: ThreadRequestDigest[] = []
@@ -455,10 +539,53 @@ function digestThread(thread: Thread): ThreadDigest {
       return
     replies.push({ message, memberId: identity.memberId, identityId: identity.id })
   })
+  // A person's message to a room of three or more that asks nobody is for
+  // every agent there to read, until one of them answers it, or each writes
+  // in the thread after it or reacts to it.
+  const rooms: ThreadReplyDigest[] = []
+  if (thread.members.length > 2) {
+    const roomMessages = new Set(threadRoomMessages(thread))
+    const personWords = new Set(threadRoomPersonWords(thread))
+    const agents = new Set(
+      thread.members.flatMap((member) => (member.kind === "agent" ? [member.id] : []))
+    )
+    const answeredByAgent = new Set(
+      thread.messages.flatMap((message) =>
+        agents.has(message.authorMemberId)
+          ? [message.inReplyTo, message.answers?.messageId].filter(
+              (id): id is string => id !== undefined
+            )
+          : []
+      )
+    )
+    thread.messages.forEach((message, index) => {
+      const author = thread.members.find(
+        (member) => member.id === message.authorMemberId
+      )
+      if (author?.kind !== "human" || !roomMessages.has(message.id)) return
+      if (answeredByAgent.has(message.id)) return
+      // One whose message it answers is told of that reply instead.
+      const answered = thread.identities.find(
+        (identity) => identity.id === message.answers?.identityId
+      )?.memberId
+      for (const reader of roomReaders(thread, author.id)) {
+        if (reader.memberId === answered) continue
+        if ((lastWrote.get(reader.memberId) ?? -1) > index) continue
+        if (message.reactions?.some((reaction) => reaction.by === reader.memberId))
+          continue
+        rooms.push({
+          message,
+          ...reader,
+          personWords: personWords.has(message.id),
+        })
+      }
+    })
+  }
   return {
     summary: summarizeThread(thread),
     requests,
     replies,
+    rooms,
     idempotencyKeys: new Set(
       thread.messages.map((message) =>
         idempotencyMatchKey(message.authorMemberId, message.idempotencyKey)
@@ -1351,6 +1478,40 @@ export async function appendThreadMessage(
         "A response cannot reply to a different source message"
       )
     }
+    // Others wrote since the writer last read: their post waits until they
+    // have read that. Checked under the thread's lock, so two can't both pass.
+    if (input.readThrough !== undefined) {
+      const since = thread.messages.filter(
+        (candidate) =>
+          candidate.sequence > input.readThrough! &&
+          candidate.authorMemberId !== input.author.id
+      )
+      // Oldest first, a page at a time: posting again with the readThrough
+      // returned shows the next page, until the writer has read them all.
+      const shown = since.slice(0, MOVED_PAGE_SIZE)
+      if (shown.length)
+        throw new ThreadError(
+          "CONVERSATION_MOVED",
+          "Others wrote in this thread since you last read it. Read what they said, then post again with the readThrough returned, or stay quiet.",
+          {
+            messages: shown.map((candidate) => ({
+              id: candidate.id,
+              sequence: candidate.sequence,
+              from:
+                thread.identities.find(
+                  (identity) => identity.id === candidate.authorIdentityId
+                )?.name ?? "Someone",
+              body: candidate.body,
+              createdAt: candidate.createdAt,
+            })),
+            readThrough:
+              since.length > shown.length
+                ? shown.at(-1)!.sequence
+                : thread.messages.at(-1)!.sequence,
+            ...(since.length > shown.length ? { more: true } : {}),
+          }
+        )
+    }
 
     const intent = resolvedIntent(thread, input)
     // A person's reply answers everything the thread had asked them: the
@@ -1476,6 +1637,24 @@ export async function appendThreadMessage(
               ...threadBodyMentions(named),
               [message.id]: [...input.mentionedIdentityIds],
             },
+          }
+        : {}),
+      ...(input.toRoom &&
+      named.members.length > 2 &&
+      !message.notifyIdentityIds.length &&
+      !message.responseRequest
+        ? {
+            [ROOM_MESSAGES_KEY]: [...threadRoomMessages(named), message.id].slice(
+              -ROOM_MESSAGES_KEPT
+            ),
+            ...(input.writtenInApp
+              ? {
+                  [ROOM_PERSON_WORDS_KEY]: [
+                    ...threadRoomPersonWords(named),
+                    message.id,
+                  ].slice(-ROOM_MESSAGES_KEPT),
+                }
+              : {}),
           }
         : {}),
       updatedAt: now,

@@ -48,7 +48,12 @@ import {
 } from "./workspace-events.ts"
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 
-export type PendingKind = "comment" | "threadRequest" | "threadReply" | "commentReply"
+export type PendingKind =
+  | "comment"
+  | "threadRequest"
+  | "threadReply"
+  | "commentReply"
+  | "threadRoom"
 
 export type PendingActor = {
   kind: "person" | "agent" | "system"
@@ -113,6 +118,25 @@ export interface PendingThreadReplySource {
   excerpt: string
 }
 
+/**
+ * A person wrote to a room the recipient is in, naming nobody (preview). It
+ * asks nothing: it leaves when the recipient reads it, reacts to it, writes
+ * in the thread after it, or lets it go.
+ */
+export interface PendingThreadRoomSource {
+  kind: "threadRoom"
+  location: ThreadLocation
+  threadId: string
+  threadTitle: string
+  /** The message to the room. */
+  messageId: string
+  createdAt: string
+  from: PendingActor
+  excerpt: string
+  /** A person wrote it in the app: its words may be quoted unasked. */
+  personWords: boolean
+}
+
 /** Someone replied to the recipient's comment or reply, on a comment. */
 export interface PendingCommentReplySource {
   kind: "commentReply"
@@ -135,6 +159,7 @@ export type PendingSource =
   | PendingThreadRequestSource
   | PendingThreadReplySource
   | PendingCommentReplySource
+  | PendingThreadRoomSource
 
 export interface PendingEntry {
   /** Stable for the request it stands for; a new request is a new item. */
@@ -813,9 +838,55 @@ function threadReplyItems(digest: ThreadDigest): Derived[] {
   })
 }
 
+/** A person's messages to a room each agent there has yet to read (preview). */
+function threadRoomItems(digest: ThreadDigest): Derived[] {
+  if (!repliesTell()) return []
+  const thread = digest.summary
+  return digest.rooms.flatMap(({ message, memberId, identityId, personWords }): Derived[] => {
+    const member = thread.members.find(
+      (candidate) => candidate.id === message.authorMemberId
+    )
+    const author = thread.identities.find(
+      (candidate) => candidate.id === message.authorIdentityId
+    )
+    return [
+      {
+        itemId: `room:${thread.id}:${message.id}:${identityId}`,
+        kind: "threadRoom",
+        recipient: { participantId: memberId, identityId },
+        lapsesWith: {
+          lastMessageAt: thread.lastMessage.createdAt,
+          ...(thread.lifetime ? { lifetime: thread.lifetime } : {}),
+        },
+        scope: {
+          spaceId:
+            thread.location.kind === "space" ? thread.location.spaceId : null,
+          threadId: thread.id,
+        },
+        createdAt: message.createdAt,
+        source: {
+          kind: "threadRoom",
+          location: thread.location,
+          threadId: thread.id,
+          threadTitle: thread.title,
+          messageId: message.id,
+          createdAt: message.createdAt,
+          from: {
+            kind: member?.kind === "human" ? "person" : (member?.kind ?? "agent"),
+            id: message.authorMemberId,
+            name: author?.name ?? member?.name ?? "Someone",
+          },
+          excerpt: excerpt(message.body),
+          personWords: personWords === true,
+        },
+      },
+    ]
+  })
+}
+
 function threadCloseReason(digest: ThreadDigest | undefined) {
   return (itemId: string): PendingCloseReason => {
-    if (itemId.startsWith("rpl:")) return "replied"
+    if (itemId.startsWith("rpl:") || itemId.startsWith("room:")) return "replied"
     const messageId = itemId.split(":")[2]
     const request = digest?.requests.find(
       (candidate) => candidate.messageId === messageId
@@ -836,7 +907,11 @@ function applyThreadDigests(
   for (const digest of threads) {
     const group = threadGroup(digest.summary.location, digest.summary.id)
     digests.set(group, digest)
-    groups.set(group, [...threadItems(digest), ...threadReplyItems(digest)])
+    groups.set(group, [
+      ...threadItems(digest),
+      ...threadReplyItems(digest),
+      ...threadRoomItems(digest),
+    ])
   }
   replaceGroups(current, prefix, groups, (group, itemId) =>
     threadCloseReason(digests.get(group))(itemId)
@@ -862,7 +937,11 @@ async function rescanThreadLocation(
     replaceGroup(
       current,
       group,
-      [...threadItems(digest), ...threadReplyItems(digest)],
+      [
+        ...threadItems(digest),
+        ...threadReplyItems(digest),
+        ...threadRoomItems(digest),
+      ],
       threadCloseReason(digest)
     )
   }
@@ -1376,14 +1455,16 @@ export function settlePendingReplies(itemIds: readonly string[]): PendingEntry[]
     const entry = current.entries.get(itemId)
     if (
       !entry ||
-      (entry.source.kind !== "threadReply" && entry.source.kind !== "commentReply")
+      (entry.source.kind !== "threadReply" &&
+        entry.source.kind !== "commentReply" &&
+        entry.source.kind !== "threadRoom")
     )
       continue
     current.marks.settled = { ...current.marks.settled, [itemId]: at }
     const group =
-      entry.source.kind === "threadReply"
-        ? threadGroup(entry.source.location, entry.source.threadId)
-        : commentGroup(entry.source.spaceId, entry.source.annotationId)
+      entry.source.kind === "commentReply"
+        ? commentGroup(entry.source.spaceId, entry.source.annotationId)
+        : threadGroup(entry.source.location, entry.source.threadId)
     close(current, group, itemId, "withdrawn")
     closed.push(entry)
   }

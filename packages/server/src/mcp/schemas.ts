@@ -825,6 +825,16 @@ export const PostThreadInputPreview = PostThreadInput.extend({
   title: ThreadTitleSchema.optional().describe(
     "A short, specific topic for a new thread. For an existing thread, use rename instead."
   ),
+  // Held for the preview surface (PREVIEW_CHANGES); a released Worktable
+  // ignores it.
+  readThrough: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe(
+      "The sequence of the newest message you have read in this thread. If others have written since, nothing is posted and their messages come back: read them, then post again or stay quiet."
+    ),
 })
 
 export const RenameThreadInput = z.object({

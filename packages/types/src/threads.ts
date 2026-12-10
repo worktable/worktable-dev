@@ -588,6 +588,36 @@ export function threadMentionAsks(thread: object): ThreadMentionAsk[] {
   return parsed.success ? parsed.data : []
 }
 
+/**
+ * The messages people wrote to the room for every agent there to read, kept
+ * at the thread's top level like mention-asks: the newest ROOM_MESSAGES_KEPT.
+ * Messages from before this was kept are not there, so they tell nobody.
+ */
+export const ROOM_MESSAGES_KEY = "roomMessages"
+export const ROOM_MESSAGES_KEPT = 100
+
+/**
+ * Of those, the ones a person wrote in the app: only their words are quoted
+ * to an agent unasked. Kept like the room list, the newest ROOM_MESSAGES_KEPT.
+ */
+export const ROOM_PERSON_WORDS_KEY = "roomPersonWords"
+
+/** A thread's room messages a person wrote in the app, by id. */
+export function threadRoomPersonWords(thread: object): string[] {
+  const parsed = z
+    .array(z.string())
+    .safeParse((thread as Record<string, unknown>)[ROOM_PERSON_WORDS_KEY])
+  return parsed.success ? parsed.data : []
+}
+
+/** A thread's messages to the room, by id; none when it has no readable list. */
+export function threadRoomMessages(thread: object): string[] {
+  const parsed = z
+    .array(z.string())
+    .safeParse((thread as Record<string, unknown>)[ROOM_MESSAGES_KEY])
+  return parsed.success ? parsed.data : []
+}
+
 /** A thread's mention-asks by message, read once for a pass over the thread. */
 export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
   const byMessage = new Map<string, ThreadAsk[]>()

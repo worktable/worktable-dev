@@ -39,6 +39,9 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  ROOM_MESSAGES_KEY,
+  ROOM_PERSON_WORDS_KEY,
+  threadRoomMessages,
   mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
@@ -56,7 +59,11 @@ import {
   getThreadActivity,
   latestThreadActivity,
   markThreadDeliveryReplied,
+  noteRoomMessage,
+  retireRoomMessage,
   noteThreadMessage,
+  turnReadAt,
+  noteTurnReadThrough,
   nextThreadDeliveryEligibleAt,
   releaseFromTurn,
   progressThreadDelivery,
@@ -75,9 +82,12 @@ import {
   type ThreadActivityLookup,
 } from "./thread-delivery-store.ts"
 import { reconcileCommentTurns } from "./session-turns.ts"
+import { configuredMcpSurface } from "./mcp/surface.ts"
+import { writtenInAppByPerson } from "./written-in-app.ts"
 import {
   appendThreadMessage,
   assignThreadMessage,
+  roomReadersWaiting,
   withdrawThreadRequests,
   createThread,
   reactToThreadMessage,
@@ -136,6 +146,16 @@ type ThreadIdentity = Pick<
 >
 
 export interface PostThreadInput {
+  /**
+   * The newest message the writer has read in the thread (preview). Others
+   * having written since refuses the post with what they wrote.
+   */
+  readThrough?: number
+  /**
+   * Check a post under the lease of a runtime that reads turns whole
+   * against what its turn showed it (preview).
+   */
+  checkTurnRead?: boolean
   title?: string
   location?: ThreadLocation
   /** @deprecated Use location instead. */
@@ -482,6 +502,8 @@ async function readResult(
   const shown: Record<string, unknown> & typeof thread = { ...thread }
   delete shown[MENTION_ASKS_KEY]
   delete shown[BODY_MENTIONS_KEY]
+  delete shown[ROOM_MESSAGES_KEY]
+  delete shown[ROOM_PERSON_WORDS_KEY]
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
@@ -637,22 +659,41 @@ export async function postThreadMessageWithStored(
             ),
             actor.id
           ))
-    // A retry keeps what its saved reply was: an answer to the turn's message,
-    // its assignment or a mention, only if it was recorded as one, whatever
-    // was assigned since.
+    // A turn's message, or a person's message to the room, may be answered
+    // with responseTo though it asked this identity nothing: that is a plain
+    // reply to it, which answers no ask and closes nothing. A retry keeps
+    // what its saved reply was: an answer to the message, its assignment or
+    // a mention, only if it was recorded as one, whatever was assigned since.
+    // One message is answered: a response that names another to reply to is
+    // refused, before anything is read as a plain reply.
+    if (responseTo && input.inReplyTo && input.inReplyTo !== responseTo) {
+      throw new ThreadError(
+        "FORBIDDEN",
+        "A response cannot reply to a different source message"
+      )
+    }
+    // A retry is read from what its saved reply was, whether or not the
+    // room's message is still among the newest kept.
+    const plainReplyTarget =
+      turnMessage ??
+      (responseTo &&
+      (threadRoomMessages(existing).includes(responseTo) ||
+        saved?.inReplyTo === responseTo)
+        ? responseTo
+        : undefined)
     if (
-      turnMessage &&
+      plainReplyTarget &&
       !(saved
         ? existing.messages.some(
             (message) =>
-              message.id === turnMessage &&
+              message.id === plainReplyTarget &&
               messageAsks(existing, message).some(
                 (ask) => ask.respondedBy === saved.id
               )
           )
-        : asksIdentity(existing, turnMessage, replyingAs))
+        : asksIdentity(existing, plainReplyTarget, replyingAs))
     ) {
-      input = { ...input, inReplyTo: input.inReplyTo ?? turnMessage }
+      input = { ...input, inReplyTo: input.inReplyTo ?? plainReplyTarget }
       responseTo = undefined
     }
     const replay = findThreadAppendRetry(existing, {
@@ -756,6 +797,25 @@ export async function postThreadMessageWithStored(
             !toRoom
           ? otherParticipant(existing.members, actor.id)
           : undefined
+      // What the writer has read: what it says, or for a runtime that reads
+      // turns whole, posting under its lease, the thread as its claim read it,
+      // or as far as a checked post under that lease has since shown it read.
+      // A post the check never saw, such as one over HTTP, moves nothing.
+      let readThrough = input.readThrough
+      if (
+        readThrough === undefined &&
+        input.checkTurnRead &&
+        input.deliveryLeaseId
+      ) {
+        const read = await turnReadAt(actor.id, input.deliveryLeaseId)
+        if (read)
+          readThrough =
+            read.readThrough ??
+            // A turn handed out before what its claim read was kept.
+            existing.messages
+              .filter((message) => message.createdAt <= read.handedAt)
+              .reduce((newest, message) => Math.max(newest, message.sequence), 0)
+      }
       const replyLocation = location
       const append = async () => {
         await assertCurrentThreadRecipients(
@@ -788,6 +848,9 @@ export async function postThreadMessageWithStored(
                 ),
               }
             : {}),
+          ...(readThrough !== undefined ? { readThrough } : {}),
+          toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
+          writtenInApp: writtenInAppByPerson(identity),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -811,6 +874,18 @@ export async function postThreadMessageWithStored(
                 )
             )
           : await append()
+      // A checked post under a turn's lease shows its writer read up to it.
+      if (
+        result.created &&
+        readThrough !== undefined &&
+        input.checkTurnRead &&
+        input.deliveryLeaseId
+      )
+        await noteTurnReadThrough(
+          actor.id,
+          input.deliveryLeaseId,
+          result.message.sequence
+        )
     }
   } else {
     location =
@@ -957,12 +1032,46 @@ export async function postThreadMessageWithStored(
       }))
     activity ??= queued
   }
+  // A person's message to a room of three or more, naming nobody, is for
+  // every agent there to read: a runtime that reads turns whole gets it as a
+  // turn (preview), and sessions find it in what waits for them. A replay
+  // notes it again for agents the thread shows haven't read it yet, in case
+  // the first try was saved but stopped before this.
+  if (threadRoomMessages(result.thread).includes(result.message.id)) {
+    for (const participantId of await noteRoomMessage({
+      location: resultLocation,
+      threadId: result.thread.id,
+      messageId: result.message.id,
+      authorId: actor.id,
+      createdAt: result.message.createdAt,
+      recipients: roomReadersWaiting(result.thread, result.message).map((reader) => ({
+        participantId: reader.memberId,
+        identityId: reader.identityId,
+      })),
+    }))
+      signalInbox(participantId)
+  }
+  // An agent's answer to a person's message to the room: the room has its
+  // answer, so other agents' copies of it that no turn has taken yet are let
+  // go. Lines that only follow a turn are left as they are.
+  const answeredRoom =
+    actor.kind === "agent"
+      ? (result.message.inReplyTo ?? result.message.answers?.messageId)
+      : undefined
+  if (answeredRoom && threadRoomMessages(result.thread).includes(answeredRoom))
+    await retireRoomMessage({
+      location: resultLocation,
+      threadId: result.thread.id,
+      messageId: answeredRoom,
+      answeredBy: actor.id,
+    })
   // Agents in the middle of a turn here read it in their next one. A replay
   // notes it again, in case the first try was saved but stopped before this.
   await noteThreadMessage({
     location: resultLocation,
     threadId: result.thread.id,
     messageId: result.message.id,
+    sequence: result.message.sequence,
     authorId: actor.id,
     createdAt: result.message.createdAt,
   })
@@ -2249,6 +2358,14 @@ export async function claimNextDelivery(
           messageIds: stale,
         })
       }
+      // The thread as this claim read it is what the turn shows: a message
+      // written after this read is checked against later, whatever its time.
+      if (options.turns)
+        await noteTurnReadThrough(
+          participant.id,
+          claim.leaseId,
+          thread.messages.at(-1)?.sequence ?? 0
+        )
       const lead = current.find((item) => item.ask) ?? current[0]!
       const message = lead.message
       const author = thread.members.find(

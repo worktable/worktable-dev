@@ -16,6 +16,20 @@ import {
   type RoutedProgram,
 } from "./routed-programs.ts"
 import { style, UsageError } from "./style.ts"
+import {
+  claudeCodeAdd,
+  removeWorktableEntry,
+  worktableEntries,
+  writeCodexUrl,
+} from "@worktable/mcp-connect"
+import {
+  CLOUD_KEY,
+  cloudDirectory,
+  cloudOrigin,
+  newInstallId,
+  signInProgram,
+  type CloudWorktable,
+} from "./cloud-login.ts"
 
 // The Worktables this computer's agents reach besides its own: `worktable add`,
 // `default` and `remove`, and the list in `worktable mcp status`. Behind agent
@@ -422,6 +436,12 @@ function worktableLines(state: RouterState): string[] {
 export function defaultWorktable(name?: string): void {
   requirePreviews()
   const state = readRouterState()
+  // Signed in to Cloud, the Default is the one chosen there, for every agent.
+  if (state?.cloud) {
+    const agentsPage = `${state.cloud.origin}/gateway/agents`
+    if (name !== undefined) throw new UsageError(`Your Default comes from Worktable Cloud. Change it on the Agents page: ${agentsPage}`)
+    console.log(`Your Default comes from Worktable Cloud. Change it on the Agents page: ${agentsPage}`)
+  }
   if (!state || state.worktables.length === 0) {
     console.log("No Worktables yet. Add one with `worktable add <address>`.")
     return
@@ -479,5 +499,122 @@ export function printWorktablesStatus(): void {
   for (const line of worktableLines(state)) console.log(line)
   if (state.keys) {
     console.log(`Keys are kept ${state.keys === "keychain" ? "in the keychain" : "in a private file"}.`)
+  }
+}
+
+/** A program's Cloud entries: an address on `origin` it reaches itself, with its own sign-in. */
+function cloudEntriesOf(program: RoutedProgram, origin: string): Array<{ entry: string; url: string; install?: string }> {
+  return worktableEntries(program).flatMap((entry) => {
+    if (!entry.url) return []
+    let url: URL
+    try {
+      url = new URL(entry.url)
+    } catch {
+      return []
+    }
+    if (url.origin !== origin) return []
+    const install = /\/api\/mcp\/(?:w\/[A-Za-z0-9_-]+\/)?i\/([A-Za-z0-9_-]{16,64})\/?$/.exec(url.pathname)?.[1]
+    return [{ entry: entry.name, url: entry.url, ...(install ? { install } : {}) }]
+  })
+}
+
+/**
+ * `worktable login`: sign each program set up here in to Worktable Cloud
+ * once, so the routing bridge reaches every Worktable its agent is in there.
+ * A program's own Cloud entries are folded in once Cloud answers it.
+ */
+export async function loginCloud(options: { cloud?: string; client?: string; browser?: boolean } = {}): Promise<void> {
+  requirePreviews()
+  const origin = cloudOrigin(options.cloud)
+  const programs = options.client
+    ? ROUTED_PROGRAMS.filter((program) => program === options.client)
+    : programsSetUp()
+  if (options.client && programs.length === 0)
+    throw new UsageError(`worktable login signs in ${ROUTED_PROGRAMS.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
+  if (programs.length === 0) throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
+  const { settleKeyStore, hasBridgeEntry } = await import("./agent-entries.ts")
+  await settleKeyStore(programs)
+  const store = openAgentKeyStore()
+  const signedIn: RoutedProgram[] = []
+  let listed: CloudWorktable[] = []
+  for (const program of programs) {
+    const entries = cloudEntriesOf(program, origin)
+    // The program's install carries over, so it stays the same member.
+    const install =
+      readRouterState()?.cloud?.installs[program] ?? entries.find((entry) => entry.install)?.install ?? newInstallId()
+    try {
+      await signInProgram(
+        program,
+        origin,
+        install,
+        async (url) => {
+          console.log(`Sign in for ${PROGRAM_LABELS[program]}: ${url.href}`)
+          if (options.browser !== false) await openUrl(url.href)
+        },
+        store
+      )
+      updateRouterState((router) => {
+        const cloud = router.cloud?.origin === origin ? router.cloud : { origin, installs: {} }
+        cloud.installs[program] = install
+        router.cloud = cloud
+      })
+      listed = await cloudDirectory(program, store)
+    } catch (error) {
+      console.error(`${PROGRAM_LABELS[program]} wasn't signed in: ${(error as Error).message}`)
+      process.exitCode = 1
+      continue
+    }
+    signedIn.push(program)
+    // Cloud answered, so the program's own Cloud entries are no longer needed.
+    if (entries.length > 0 && hasBridgeEntry(program)) {
+      for (const entry of entries) removeWorktableEntry(program, entry.entry)
+      updateRouterState((router) => {
+        const folded = (router.cloud!.folded ??= {})
+        folded[program] = [
+          ...(folded[program] ?? []).filter((kept) => !entries.some((entry) => entry.entry === kept.entry)),
+          ...entries.map(({ entry, url }) => ({ entry, url })),
+        ]
+      })
+    }
+  }
+  if (signedIn.length === 0) return
+  console.log(`Signed in to Worktable Cloud for ${signedIn.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
+  if (listed.length === 0) console.log("Your agents aren't in a Worktable there yet. Add them on the Agents page.")
+  for (const worktable of listed)
+    console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
+}
+
+/** `worktable logout`: forget each program's Cloud sign-in and put back the entries it replaced. */
+export async function logoutCloud(): Promise<void> {
+  requirePreviews()
+  const cloud = readRouterState()?.cloud
+  if (!cloud) {
+    console.log("Not signed in to Worktable Cloud.")
+    return
+  }
+  const store = openAgentKeyStore()
+  for (const program of ROUTED_PROGRAMS) {
+    if (cloud.installs[program]) await store.delete(program, CLOUD_KEY)
+    for (const { entry, url } of cloud.folded?.[program] ?? []) {
+      if (program === "codex") writeCodexUrl(url, undefined, undefined, entry)
+      else {
+        const added = claudeCodeAdd(url, undefined, entry)
+        if (!added.ok) console.error(`Claude Code's ${entry} entry wasn't put back: ${added.message ?? "unknown"}`)
+      }
+    }
+  }
+  updateRouterState((router) => {
+    delete router.cloud
+  })
+  console.log("Signed out of Worktable Cloud. Each program reaches Cloud with its own sign-in again.")
+}
+
+async function openUrl(url: string): Promise<void> {
+  const command =
+    process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url]
+  try {
+    Bun.spawn(command, { stdout: "ignore", stderr: "ignore" }).unref()
+  } catch {
+    // The address is printed; opening it is a convenience.
   }
 }

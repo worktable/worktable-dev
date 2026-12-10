@@ -38,6 +38,13 @@ import {
   type AgentKeyStore,
 } from "./agent-keys.ts"
 import { readRouterState, routerStatePath, type RouterState, type RouterWorktable } from "./router-state.ts"
+import {
+  cloudAccessToken,
+  cloudDirectory,
+  PROGRAM_HEADER,
+  sharedInstallAddress,
+  type CloudWorktable,
+} from "./cloud-login.ts"
 import { createPendingTasks, UnknownTaskError } from "./pending-tasks.ts"
 import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./routed-programs.ts"
 
@@ -90,6 +97,10 @@ const PROFILE_RETRY_MS = 30_000
 const CONNECT_TIMEOUT_MS = 10_000
 /** Longer than a held wait (25 s); the agent's own limit ends a call sooner. */
 const CALL_TIMEOUT_MS = 120_000
+/** How long Cloud's list of the agent's Worktables is used before it is read again. */
+const CLOUD_TTL_MS = 30_000
+/** The one connection every Cloud Worktable's calls share: Cloud's router sends each on. */
+const CLOUD_CONNECTION = "@cloud"
 /** Ids per locate request, the server's limit. */
 const LOCATE_BATCH = 50
 /** When a program that never lists tools has had its first answer, start loading what calls need anyway. */
@@ -373,10 +384,76 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   const refreshing = new Map<string, Promise<void>>()
   let toolSource: string | undefined
 
+  // Worktable Cloud, after `worktable login`: one source of several
+  // Worktables. Cloud's router sends each call on to the Worktable it names.
+  let cloudList: { at: number; worktables: CloudWorktable[]; ok: boolean } | undefined
+  function cloudSignIn(): { origin: string; install: string } | null {
+    const cloud = safeState()?.cloud
+    const install = cloud?.installs[program]
+    return cloud && install ? { origin: cloud.origin, install } : null
+  }
+  function isCloud(handle: string): boolean {
+    return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) &&
+      !routerState()?.worktables.some((worktable) => worktable.handle === handle)
+  }
+  async function cloudWorktables(): Promise<CloudWorktable[]> {
+    if (!cloudSignIn()) return []
+    if (cloudList && Date.now() - cloudList.at < (cloudList.ok ? CLOUD_TTL_MS : PROFILE_RETRY_MS)) return cloudList.worktables
+    try {
+      store ??= openAgentKeyStore()
+      const worktables = await cloudDirectory(program, store, AbortSignal.timeout(PROFILE_BUDGET_MS))
+      cloudList = { at: Date.now(), worktables, ok: true }
+    } catch (error) {
+      log(`Worktable Cloud can't be reached: ${(error as Error).message}`)
+      // What Cloud last said, none of it up, until it answers again.
+      cloudList = {
+        at: Date.now(),
+        worktables: (cloudList?.worktables ?? []).map((worktable) => ({ ...worktable, available: false })),
+        ok: false,
+      }
+    }
+    return cloudList.worktables
+  }
+
   function worktableFor(handle: string): RouterWorktable {
     const worktable = routerState()?.worktables.find((entry) => entry.handle === handle)
     if (!worktable) throw new Error(`@${handle} isn't one of this computer's Worktables any more.`)
     return worktable
+  }
+
+  /** The connection Cloud's Worktables share, with the program's Cloud sign-in. */
+  async function openCloud(): Promise<Upstream> {
+    const signIn = cloudSignIn()
+    if (!signIn) throw new Error("Sign in to Worktable Cloud with `worktable login`.")
+    store ??= openAgentKeyStore()
+    const keys = store
+    const endpoint = new URL(sharedInstallAddress(signIn.origin, signIn.install))
+    // A fresh token on every request; Cloud's own refresh when one runs out.
+    const withToken: FetchLike = async (url, init) => {
+      const send = async (force: boolean) => {
+        const token = await cloudAccessToken(program, keys, { force })
+        if (!token) throw new Error("Sign in to Worktable Cloud again with `worktable login`.")
+        const headers = new Headers(init?.headers)
+        headers.set("Authorization", `Bearer ${token}`)
+        headers.set(PROGRAM_HEADER, program)
+        return fetch(url, { ...init, headers, redirect: "error" })
+      }
+      const response = await send(false)
+      if (response.status !== 401) return response
+      await response.body?.cancel()
+      return send(true)
+    }
+    const client = new Client(clientInfo ?? { name: `worktable-${program}`, version: options.version }, {
+      capabilities: {},
+    })
+    const transport = new StreamableHTTPClientTransport(endpoint, { fetch: withToken })
+    try {
+      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS })
+    } catch (error) {
+      await client.close().catch(() => undefined)
+      throw error
+    }
+    return { client, origin: endpoint.origin, fetch: withToken, instructions: client.getInstructions(), inProcess: false }
   }
 
   async function open(worktable: RouterWorktable): Promise<Upstream> {
@@ -423,17 +500,19 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   }
 
   function upstreamFor(handle: string): Promise<Upstream> {
-    let connection = connections.get(handle)
+    const cloud = isCloud(handle)
+    const key = cloud ? CLOUD_CONNECTION : handle
+    let connection = connections.get(key)
     if (!connection) {
-      connection = open(worktableFor(handle))
-      connections.set(handle, connection)
+      connection = cloud ? openCloud() : open(worktableFor(handle))
+      connections.set(key, connection)
       connection.then(
         (upstream) => {
           if (upstream.inProcess) log(`Serving ${worktableFor(handle).name} in this process.`)
           if (handle === toolSource) void refreshTools(handle, upstream)
         },
         () => {
-          if (connections.get(handle) === connection) connections.delete(handle)
+          if (connections.get(key) === connection) connections.delete(key)
         }
       )
     }
@@ -446,8 +525,9 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
    * only once they're done.
    */
   function drop(handle: string, connection: Promise<Upstream>): void {
-    if (connections.get(handle) !== connection) return
-    connections.delete(handle)
+    const key = isCloud(handle) ? CLOUD_CONNECTION : handle
+    if (connections.get(key) !== connection) return
+    connections.delete(key)
     const close = () => void connection.then((upstream) => upstream.client.close()).catch(() => undefined)
     setTimeout(close, CALL_TIMEOUT_MS).unref()
   }
@@ -482,7 +562,9 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       const connection = upstreamFor(handle)
       try {
         const upstream = await connection
-        return (await upstream.client.callTool({ name, arguments: args }, CallToolResultSchema, {
+        // Cloud's router sends a call on to the Worktable it names.
+        const sent = isCloud(handle) ? { ...args, worktable: handle } : args
+        return (await upstream.client.callTool({ name, arguments: sent }, CallToolResultSchema, {
           signal,
           timeout: CALL_TIMEOUT_MS,
           resetTimeoutOnProgress: true,
@@ -493,7 +575,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
           return textResult(error.message)
         drop(handle, connection)
         // This computer's app may have just quit: serve it here instead.
-        if (attempt === 0 && !signal.aborted && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
+        if (attempt === 0 && !signal.aborted && !isCloud(handle) && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
           continue
         throw error
       }
@@ -544,29 +626,50 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         ])
         clearTimeout(timer)
       }
+      const local = new Set(listed.map((worktable) => worktable.handle))
+      const cloud = (await cloudWorktables()).filter((worktable) => !local.has(worktable.handle))
+      // With Cloud signed in, Cloud's Default is the Default.
+      const cloudDefault = cloud.find((worktable) => worktable.isDefault)?.handle
+      const chosenDefault = cloudDefault ?? defaultHandle
+      if (cloudDefault) toolSource = cloudDefault
+      else if (!toolSource) toolSource = cloud[0]?.handle
       const directory: Directory = {
-        worktables: listed.map((worktable) => {
-          const known = profiles.get(worktable.handle)
-          const profile = known?.profile
-          return {
+        worktables: [
+          ...listed.map((worktable) => {
+            const known = profiles.get(worktable.handle)
+            const profile = known?.profile
+            return {
+              handle: worktable.handle,
+              name: worktable.name,
+              kind: profile?.kind ?? "personal",
+              access: profile?.access ?? "edit",
+              spaces: profile?.spaces ?? [],
+              isDefault: worktable.handle === chosenDefault,
+              available: known?.ok ?? false,
+            }
+          }),
+          ...cloud.map((worktable) => ({
             handle: worktable.handle,
             name: worktable.name,
-            kind: profile?.kind ?? "personal",
-            access: profile?.access ?? "edit",
-            spaces: profile?.spaces ?? [],
-            isDefault: worktable.handle === defaultHandle,
-            available: known?.ok ?? false,
-          }
-        }),
+            kind: worktable.kind,
+            access: worktable.access,
+            spaces: worktable.spaces,
+            isDefault: worktable.handle === chosenDefault,
+            available: worktable.available,
+          })),
+        ],
       }
       return directory
     },
     async call(handle, name, args, signal) {
       const result = await call(handle, name, args, signal)
       // The agent's own look at a Worktable keeps its Spaces current.
-      if (name === "worktable_state" && args["spaceId"] === undefined) {
+      if (name === "worktable_state" && args["spaceId"] === undefined && !isCloud(handle)) {
         const profile = profileFrom(result)
         if (profile) learned(handle, profile)
+      } else if (name === "worktable_spaces_write" && !result.isError && isCloud(handle)) {
+        // Cloud reads the new Space from the Worktable's own report.
+        cloudList = undefined
       } else if (name === "worktable_spaces_write" && !result.isError) {
         // A Space just made is named by its plain id next; know where it is
         // first, from a read that starts after it was made.
@@ -576,6 +679,8 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       return result
     },
     async locate(handle, ids, signal) {
+      // Cloud's router finds old ids in its Worktables itself.
+      if (isCloud(handle)) return null
       const upstream = await upstreamFor(handle)
       const here: string[] = []
       for (let start = 0; start < ids.length; start += LOCATE_BATCH) {
@@ -595,7 +700,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
 
   const router = createRouter(host)
   const worktableCount = startState?.worktables.length ?? 0
-  const instructions = [cached?.instructions, worktableCount > 1 ? SEVERAL_WORKTABLES_LINE : undefined]
+  const instructions = [cached?.instructions, worktableCount > 1 || startState?.cloud ? SEVERAL_WORKTABLES_LINE : undefined]
     .filter(Boolean)
     .join("\n\n")
 

@@ -43,10 +43,13 @@ export class AgentKeysUnavailableError extends Error {
 
 const PROGRAM = /^[a-z0-9][a-z0-9-]{0,63}$/
 
-/** `<program>@<handle>`, for example `codex@p3x8w2ra`. */
+/**
+ * `<program>@<handle>`, for example `codex@p3x8w2ra`, or `<program>@cloud`
+ * for the program's Worktable Cloud sign-in (cloud-login.ts).
+ */
 export function agentKeyAccount(program: string, handle: string): string {
   if (!PROGRAM.test(program)) throw new Error(`Not a program id: ${program}`)
-  if (!isWorktableHandle(handle)) throw new Error(`Not a Worktable handle: ${handle}`)
+  if (handle !== "cloud" && !isWorktableHandle(handle)) throw new Error(`Not a Worktable handle: ${handle}`)
   return `${program}@${handle}`
 }
 

@@ -16,13 +16,26 @@ export interface RouterWorktable {
   address?: string
 }
 
+/**
+ * This computer's programs signed in to Worktable Cloud with `worktable
+ * login`: each at its own install, for every Worktable its agent is in.
+ */
+export interface CloudSignIn {
+  origin: string
+  /** Each signed-in program's install id. */
+  installs: Partial<Record<"codex" | "claude-code", string>>
+  /** The Cloud entries each program had, put back by `worktable logout`. */
+  folded?: Partial<Record<"codex" | "claude-code", Array<{ entry: string; url: string }>>>
+}
+
 export interface RouterState {
   version: 1
-  /** The Default Worktable's handle. */
+  /** The Default Worktable's handle. With Cloud signed in, Cloud's Default wins. */
   default?: string
   worktables: RouterWorktable[]
   /** Where agent keys were found to work when this computer was set up. */
   keys?: KeyStoreKind
+  cloud?: CloudSignIn
 }
 
 export class RouterStateError extends Error {
@@ -73,6 +86,26 @@ function parseWorktable(value: unknown): RouterWorktable | null {
   return { handle, name, kind, ...(address === undefined ? {} : { address }) }
 }
 
+const PROGRAMS = ["codex", "claude-code"] as const
+
+/** The Cloud sign-in, keeping only what it can read. */
+function parseCloud(value: unknown): CloudSignIn | undefined {
+  if (!isObject(value) || typeof value["origin"] !== "string") return undefined
+  const installs: CloudSignIn["installs"] = {}
+  const folded: NonNullable<CloudSignIn["folded"]> = {}
+  for (const program of PROGRAMS) {
+    const install = isObject(value["installs"]) ? value["installs"][program] : undefined
+    if (typeof install === "string") installs[program] = install
+    const entries = isObject(value["folded"]) ? value["folded"][program] : undefined
+    if (Array.isArray(entries))
+      folded[program] = entries.filter(
+        (entry): entry is { entry: string; url: string } =>
+          isObject(entry) && typeof entry["entry"] === "string" && typeof entry["url"] === "string"
+      )
+  }
+  return { origin: value["origin"], installs, ...(Object.keys(folded).length ? { folded } : {}) }
+}
+
 function parse(text: string, path: string): RouterState {
   let parsed: unknown
   try {
@@ -92,11 +125,13 @@ function parse(text: string, path: string): RouterState {
   if (worktables.some((entry) => entry === null)) {
     throw new RouterStateError(`${path} lists a Worktable it can't read.`)
   }
+  const cloud = parseCloud(parsed["cloud"])
   return {
     version: 1,
     ...(typeof fallback === "string" ? { default: fallback } : {}),
     worktables: worktables as RouterWorktable[],
     ...(keys === undefined ? {} : { keys }),
+    ...(cloud ? { cloud } : {}),
   }
 }
 

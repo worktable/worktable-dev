@@ -213,6 +213,8 @@ import {
 import { fail, style, UsageError } from "./style.ts"
 import {
   addWorktable,
+  loginCloud,
+  logoutCloud,
   agentPreviewsOn,
   defaultWorktable,
   printWorktablesStatus,
@@ -6007,6 +6009,21 @@ export function buildProgram(): Command {
     .description("Show this computer's Worktables, or set the Default")
     .argument("[name]", "the Worktable agents use when none is named")
     .action((name) => defaultWorktable(name))
+  program
+    .command("login", { hidden: worktablesHidden })
+    .description("Sign this computer's agents in to Worktable Cloud")
+    .option("--client <id>", "only this program: codex or claude-code")
+    .option("--no-browser", "print the sign-in address without opening it")
+    .addOption(new CommanderOption("--cloud <origin>", "Worktable Cloud's address").hideHelp())
+    .action(async (options: { client?: string; browser?: boolean; cloud?: string }) => {
+      await loginCloud(options)
+    })
+  program
+    .command("logout", { hidden: worktablesHidden })
+    .description("Sign this computer's agents out of Worktable Cloud")
+    .action(async () => {
+      await logoutCloud()
+    })
   program
     .command("remove", { hidden: worktablesHidden })
     .description("Remove a Worktable from this computer's agents")

@@ -130,3 +130,15 @@ export function spaceElsewhere(spaceIds: string[], home: Named | undefined, hold
       : `${first} in ${and(holders.map((worktable) => `${worktable.name} (${kindOf(worktable)}, ${ids(worktable)})`))}. Ask the person which one, then give ${as} that way.`
   return { code: "space_elsewhere", message, worktables: listed(holders) }
 }
+
+/** The code of a router's error answer, such as one another router sent back; null for anything else. */
+export function routerErrorCode(result: { isError?: boolean; content: Array<{ type: string; text?: string }> }): RouterErrorCode | null {
+  if (!result.isError) return null
+  const text = result.content[0]?.type === "text" ? result.content[0].text : undefined
+  try {
+    const code = (JSON.parse(text ?? "") as { code?: unknown }).code
+    return typeof code === "string" ? (code as RouterErrorCode) : null
+  } catch {
+    return null
+  }
+}

@@ -17,6 +17,7 @@ import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/br
 import {
   createRouter,
   NoAnswerInTime,
+  routerErrorCode,
   type Directory,
   type RouterHost,
   type Tool,
@@ -609,6 +610,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   async function call(handle: string, name: string, args: Record<string, unknown>, signal: AbortSignal) {
     for (let attempt = 0; ; attempt++) {
       const connection = upstreamFor(handle)
+      let result: ToolResult
       // Whether the call itself went out: a connection that timed out sent nothing.
       let calling = false
       try {
@@ -616,7 +618,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         calling = true
         // Cloud's router sends a call on to the Worktable it names.
         const sent = isCloud(handle) ? { ...args, worktable: handle } : args
-        return (await upstream.client.callTool({ name, arguments: sent }, CallToolResultSchema, {
+        result = (await upstream.client.callTool({ name, arguments: sent }, CallToolResultSchema, {
           signal,
           timeout: CALL_TIMEOUT_MS,
           resetTimeoutOnProgress: true,
@@ -633,6 +635,15 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         if (calling && error instanceof McpError && error.code === ErrorCode.RequestTimeout && !signal.aborted) throw new NoAnswerInTime()
         throw error
       }
+      // Cloud's router couldn't reach the Worktable this one named, or got no
+      // answer: this router decides what that means, as for its own, so a
+      // write to the Default gets D4 and a read goes on elsewhere.
+      if (isCloud(handle)) {
+        const code = routerErrorCode(result)
+        if (code === "worktable_unreachable" || code === "default_unreachable") throw new Error("Worktable Cloud can't reach it.")
+        if (code === "outcome_unknown") throw new NoAnswerInTime()
+      }
+      return result
     }
   }
 

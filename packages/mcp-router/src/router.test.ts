@@ -205,6 +205,8 @@ describe("a router across three Worktables", () => {
       ["Northwind 2", "Northwind"],
     ])
     expect(text(result)).toContain(`Ana's Worktable (@${ANA}, your Default) can't be reached right now`)
+    // In the data too, which is all some clients show the agent.
+    expect(data(result)["notices"]).toContain(`Ana's Worktable (@${ANA}, your Default) can't be reached right now`)
     // Slow isn't down: new work still goes to the Default.
     ana.delay = 0
     expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })

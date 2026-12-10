@@ -46,7 +46,9 @@ function textResult(result: unknown): Record<string, unknown> {
     try {
       const parsed = JSON.parse(text) as { code?: string; error?: string }
       const error = new Error(parsed.error ?? text)
-      Object.assign(error, { code: parsed.code })
+      // What Worktable returned with it, such as the messages a refused post
+      // missed.
+      Object.assign(error, { code: parsed.code, details: parsed })
       throw refusal(error)
     } catch (error) {
       if (error instanceof Error && "code" in error) throw error
@@ -63,37 +65,58 @@ type ThreadDeliveryCall = (
 export function claimWithThreadLocations(
   call: ThreadDeliveryCall,
   waitSeconds: number,
-  comments = false
+  comments = false,
+  turns = false
 ): Promise<Record<string, unknown>> {
   return call({
     action: "claim",
     waitSeconds,
     threadLocationVersion: 2,
     ...(comments ? { comments: true } : {}),
+    ...(turns ? { turns: true } : {}),
   })
 }
 
-/** A Worktable from before comments for runtimes refuses the option itself. */
-function refusedCommentsOption(error: unknown): boolean {
+/** A Worktable from before an option refuses the option by name. */
+function refusedOption(error: unknown, option: string): boolean {
   const text = error instanceof Error ? error.message : String(error)
-  return /comments/.test(text) && /unrecognized|unknown|invalid/i.test(text)
+  return text.includes(option) && /unrecognized|unknown|invalid/i.test(text)
 }
 
+/** How long a Worktable that refused turns is believed before asking again. */
+export const TURNS_REFUSAL_MS = 30 * 60 * 1_000
+
 /**
- * Claim, asking for comments too while this Worktable takes the option. One
- * that refuses it is asked once more without, and not asked again.
+ * Claim, asking for comments and turns too while this Worktable takes them.
+ * One that refuses comments is asked once more without, and not asked again.
+ * One that refuses turns is asked again later, in case it was upgraded.
  */
 export async function claimAskingForComments(
   call: ThreadDeliveryCall,
   waitSeconds: number,
-  asks: { comments: boolean }
+  asks: { comments: boolean; turnsRefusedAt?: number },
+  now = Date.now()
 ): Promise<Record<string, unknown>> {
+  const turns =
+    asks.turnsRefusedAt === undefined ||
+    now - asks.turnsRefusedAt >= TURNS_REFUSAL_MS
   try {
-    return await claimWithThreadLocations(call, waitSeconds, asks.comments)
+    const result = await claimWithThreadLocations(
+      call,
+      waitSeconds,
+      asks.comments,
+      turns
+    )
+    if (turns) asks.turnsRefusedAt = undefined
+    return result
   } catch (error) {
-    if (!asks.comments || !refusedCommentsOption(error)) throw error
+    if (turns && refusedOption(error, "turns")) {
+      asks.turnsRefusedAt = now
+      return claimAskingForComments(call, waitSeconds, asks, now)
+    }
+    if (!asks.comments || !refusedOption(error, "comments")) throw error
     asks.comments = false
-    return claimWithThreadLocations(call, waitSeconds)
+    return claimAskingForComments(call, waitSeconds, asks, now)
   }
 }
 
@@ -429,8 +452,13 @@ export class McpWorktableClient implements WorktableClient {
     return result.threads as WorktableThreadSummary[]
   }
 
-  /** Whether to ask for comments: until this Worktable says it doesn't know them. */
-  readonly #asks = { comments: true }
+  /**
+   * Whether to ask for comments, until this Worktable says it doesn't know
+   * them, and for turns, unless it refused them lately.
+   */
+  readonly #asks: { comments: boolean; turnsRefusedAt?: number } = {
+    comments: true,
+  }
 
   async claim(
     waitSeconds = 25,
@@ -548,6 +576,8 @@ export class McpWorktableClient implements WorktableClient {
     body: string
     title?: string
     idempotencyKey: string
+    /** The newest message the agent has read, after others wrote since its turn. */
+    readThrough?: number
   }): Promise<WorktablePostResult> {
     return (await this.#call("worktable_threads_write", {
       action: "post",

@@ -107,8 +107,8 @@ export class OpenClawAgentDispatcher implements AgentDispatcher {
       // message alone.
       BodyForAgent: [
         input.worktable
-          ? `${worktablePrefix(input.worktable)} ${input.body}`
-          : input.body,
+          ? `${worktablePrefix(input.worktable)} ${input.agentBody ?? input.body}`
+          : (input.agentBody ?? input.body),
         // The agent names a thread nobody named in its answer; the connector
         // takes the line off before posting it.
         ...(input.nameThread ? [TOPIC_REQUEST] : []),

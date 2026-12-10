@@ -736,6 +736,97 @@ describe("OpenClaw Worktable connector", () => {
     })
   })
 
+  it("reads a turn whole, ends it quietly when nothing asks and there's nothing to add, and reads what others wrote before posting again", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+    // A message to the room: nothing in the turn asks Atlas.
+    const room = delivery("msg_room", "thr_room", "Who has the slides?")
+    room.message.responseRequest = undefined
+    const said = { ...room.message, id: "msg_said", sequence: 2, body: "Use the staging link." }
+    room.turn = { id: "trn_room", messages: [room.message, said], asks: [], connectedBy: { ptc_finn: OWNER } }
+    client.deliveries.push(room)
+    dispatcher.reply = ""
+    expect(await connector.processOne()).toBe(true)
+    expect(dispatcher.calls[0]!.agentBody).toContain("Use the staging link.")
+    expect(dispatcher.calls[0]!.agentBody).toContain("Nothing here asks you")
+    expect(client.replies).toEqual([])
+    expect(client.failed).toEqual([
+      expect.objectContaining({ messageId: "msg_room", retryable: false, code: "NOTHING_TO_ADD" }),
+    ])
+
+    // An ask: others wrote before the answer was posted. Atlas reads them and
+    // posts again with how far it read; the turn never fails to be retried.
+    const ask = delivery("msg_ask", "thr_ask", "Check the launch link.")
+    ask.turn = { id: "trn_ask", messages: [ask.message], asks: ["msg_ask"], connectedBy: { ptc_finn: OWNER } }
+    client.deliveries.push(ask)
+    client.replyRefusals.push(
+      Object.assign(new Error("Others wrote in this thread since you last read it."), {
+        code: "CONVERSATION_MOVED",
+        details: {
+          messages: [{ id: "msg_more", sequence: 3, from: "Finn", body: "It moved to staging." }],
+          readThrough: 3,
+        },
+      })
+    )
+    dispatcher.reply = undefined
+    expect(await connector.processOne()).toBe(true)
+    // One ask in the turn reads as the message itself.
+    expect(dispatcher.calls[1]!.agentBody).toBeUndefined()
+    expect(dispatcher.calls[2]!.body).toContain("It moved to staging.")
+    expect(client.replies).toEqual([
+      expect.objectContaining({
+        responseTo: "msg_ask",
+        readThrough: 3,
+        body: "Reply 2 in thr_ask",
+      }),
+    ])
+    expect(client.failed).toHaveLength(1)
+  })
+
+  it("posts the answer OpenClaw finished on its own after a restart under the turn handed back", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const outbox = createMemoryReplyOutbox()
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: outbox,
+      accountId: "default",
+    })
+    const handedBack = delivery("msg_slow", "thr_slow", "Summarise the plan.")
+    handedBack.turn = { id: "trn_slow", messages: [handedBack.message], asks: ["msg_slow"], connectedBy: {} }
+    handedBack.interrupted = true
+    client.deliveries.push(handedBack)
+    // OpenClaw is busy finishing the turn itself, so this run says nothing;
+    // its answer reaches the outbound route, which keeps it for the turn.
+    dispatcher.reply = ""
+    dispatcher.before = async () => {
+      const running = await outbox.pendingTurn("thread:connected-agents/thr_slow")
+      await outbox.put(running!.eventId, { ...running!.reply, body: "The plan, summarised." })
+    }
+    expect(await connector.processOne()).toBe(true)
+    expect(dispatcher.calls[0]!.agentBody).toContain("stopped before you finished")
+    expect(client.replies).toEqual([
+      expect.objectContaining({
+        responseTo: "msg_slow",
+        deliveryLeaseId: "lease_msg_slow",
+        body: "The plan, summarised.",
+      }),
+    ])
+    expect(client.failed).toEqual([])
+    expect(await outbox.pendingTurn("thread:connected-agents/thr_slow")).toBeUndefined()
+  })
+
   it("preserves a migrated V1 Space conversation key", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()

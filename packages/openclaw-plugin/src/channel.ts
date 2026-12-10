@@ -561,6 +561,36 @@ export const worktableChannel = createChatChannelPlugin({
         const account = resolveWorktableAccount(ctx.cfg, ctx.accountId)
         const target = normalizeTarget(ctx.to)
         if (!target) throw new Error(`Invalid Worktable target: ${ctx.to}`)
+        const [
+          { isRestartNotice },
+          { createOpenClawReplyOutbox: outboxFor, keepsRecoveredAnswer },
+        ] = await Promise.all([
+            import("./connector.js"),
+            import("./reply-outbox.js"),
+          ])
+        // OpenClaw's own notices about a restart are never posted.
+        if (isRestartNotice(ctx.text)) return { messageId: "", conversationId: target }
+        // OpenClaw finished a turn on its own after a restart. Worktable hands
+        // that turn back, and the answer is posted under its lease then: it
+        // is kept for the turn, not posted here on its own.
+        const running = await outboxFor(undefined, account.accountId)
+          .pendingTurn(target)
+          .catch(() => undefined)
+        if (running && keepsRecoveredAnswer(running.eventId)) {
+          const { splitTopic: topicOf } = await import("./thread-topic.js")
+          const { topic, body } = running.nameThread
+            ? topicOf(ctx.text)
+            : { topic: undefined, body: ctx.text }
+          await outboxFor(undefined, account.accountId)
+            .put(running.eventId, {
+              ...running.reply,
+              body,
+              ...(topic ? { title: topic } : {}),
+            })
+            // Kept already: OpenClaw sent it again.
+            .catch(() => undefined)
+          return { messageId: `kept:${running.eventId}`, conversationId: target }
+        }
         // A turn about comments, finished after a restart: its answer goes on
         // the ones still waiting, not into a thread.
         const commentsTarget = resolveWorktableCommentsTarget(target)

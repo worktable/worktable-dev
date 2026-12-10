@@ -94,6 +94,8 @@ export interface ClaimedWorktableComments {
   connectedBy?: ClaimedWorktableDelivery["connectedBy"]
   /** The Worktable it came from, where Worktable names it (agent previews). */
   worktable?: WorktableLabel
+  /** An earlier lease took this page and stopped before it finished. */
+  interrupted?: boolean
 }
 
 export interface ClaimedWorktableDelivery {
@@ -124,6 +126,24 @@ export interface ClaimedWorktableDelivery {
    * Absent from a Worktable too old to take a title on a reply.
    */
   titleChosen?: boolean
+  /**
+   * The thread's turn: what is new for this agent there, oldest first, and
+   * which of it asks for an answer. Only from a Worktable that hands out
+   * turns, to a claim that asked for them.
+   */
+  turn?: WorktableTurn
+  /** An earlier lease took this turn and stopped before it finished. */
+  interrupted?: boolean
+}
+
+export interface WorktableTurn {
+  /** The same on every retry of this turn. */
+  id: string
+  messages: WorktableMessage[]
+  /** The messages that ask this agent to answer. */
+  asks: string[]
+  /** Who connected each agent that wrote in the turn, by member id. */
+  connectedBy?: Record<string, string | null>
 }
 
 export interface WorktablePostResult {
@@ -160,6 +180,11 @@ export interface AgentDispatchInput {
   threadId: string
   messageId: string
   body: string
+  /**
+   * What the agent reads, when it differs from the message itself: a turn of
+   * several messages, or one with a note. Commands are still read from body.
+   */
+  agentBody?: string
   sender: WorktableParticipant
   /** The Worktable the message came from, where Worktable names it. */
   worktable?: WorktableLabel

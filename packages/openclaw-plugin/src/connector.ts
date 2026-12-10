@@ -5,7 +5,11 @@ import {
   resolveOwnership,
   type WorktableAccess,
 } from "./access.js"
-import type { ReplyOutbox, RetainedWorktableReply } from "./reply-outbox.js"
+import {
+  turnsInProcess,
+  type ReplyOutbox,
+  type RetainedWorktableReply,
+} from "./reply-outbox.js"
 import { splitTopic } from "./thread-topic.js"
 import { createHash } from "node:crypto"
 import type {
@@ -13,11 +17,17 @@ import type {
   ClaimedWorktableComments,
   ClaimedWorktableDelivery,
   WorktableClient,
+  WorktableMessage,
   WorktableParticipant,
   WorktableThreadLocation,
 } from "./types.js"
 
 const HEARTBEAT_MS = 15_000
+/** Times the agent reads what others wrote before its answer is posted. */
+const MAX_MOVED_ROUNDS = 3
+/** How long a handed-back turn waits for the answer OpenClaw finishes alone. */
+const RECOVERED_WAIT_MS = 180_000
+const RECOVERED_POLL_MS = 2_000
 const MAX_CONCURRENT_TURNS = 4
 const DEFAULT_SHUTDOWN_DRAIN_MS = 5_000
 
@@ -163,19 +173,87 @@ function deliveryEventId(delivery: ClaimedWorktableDelivery): string {
  * as. An author the thread does not list is nobody this OpenClaw answers.
  */
 function deliveryAuthor(
-  delivery: ClaimedWorktableDelivery
+  delivery: ClaimedWorktableDelivery,
+  message: WorktableMessage = delivery.message
 ): { id: string; listed?: WorktableParticipant } {
-  const id = delivery.message.authorMemberId ?? delivery.message.authorId ?? ""
+  const id = message.authorMemberId ?? message.authorId ?? ""
   const member = delivery.thread.members.find(
     (participant) => participant.id === id
   )
   if (!id || !member) return { id }
   const identity = delivery.thread.identities.find(
     (candidate) =>
-      candidate.id === delivery.message.authorIdentityId &&
-      candidate.memberId === id
+      candidate.id === message.authorIdentityId && candidate.memberId === id
   )
   return { id, listed: { ...member, name: identity?.name ?? member.name } }
+}
+
+/** OpenClaw's notice that it is finishing an interrupted turn on its own. */
+const RECOVERY_NOTICE = /^I'm continuing your interrupted request now\b/
+
+/**
+ * A notice OpenClaw sends about a restart, not an answer: it is never posted
+ * to Worktable.
+ */
+export function isRestartNotice(text: string): boolean {
+  return isGatewayRestartNotice(text) || RECOVERY_NOTICE.test(text.trim())
+}
+
+const INTERRUPTED_NOTE =
+  "You started on this before and were stopped before you finished. Check in Worktable what you already did, and don't repeat anything that's done."
+const QUIET_NOTE =
+  "Nothing here asks you to answer. Reply only if you have something useful to add; otherwise reply NO_REPLY."
+
+/** A turn as the agent reads it: who wrote what, and what asks it. */
+function turnText(delivery: ClaimedWorktableDelivery): string {
+  const turn = delivery.turn!
+  const asks = new Set(turn.asks)
+  const lines: string[] = []
+  if (delivery.interrupted) lines.push(INTERRUPTED_NOTE, "")
+  for (const message of turn.messages) {
+    const author = deliveryAuthor(delivery, message)
+    lines.push(
+      `${author.listed?.name ?? "Someone"}${asks.has(message.id) ? " (asks you)" : ""}:`,
+      message.body,
+      ""
+    )
+  }
+  lines.push(asks.size ? "Answer what asks you." : QUIET_NOTE)
+  return lines.join("\n")
+}
+
+/** Others wrote before the agent's answer was posted: what they said. */
+function movedText(
+  messages: ReadonlyArray<{ from?: string; body?: string }>,
+  asks: boolean
+): string {
+  return [
+    "Your answer wasn't posted: others wrote in this thread first.",
+    "",
+    ...messages.flatMap((message) => [
+      `${message.from ?? "Someone"}:`,
+      message.body ?? "",
+      "",
+    ]),
+    asks
+      ? "Reply with your answer as you'd post it now."
+      : "Reply with what you'd post now, or NO_REPLY to post nothing.",
+  ].join("\n")
+}
+
+/** The messages a refused post missed, and how far to read to post again. */
+function movedDetails(
+  error: unknown
+):
+  | { messages: Array<{ from?: string; body?: string }>; readThrough: number }
+  | undefined {
+  if (errorCode(error) !== "CONVERSATION_MOVED") return undefined
+  const details = (error as { details?: Record<string, unknown> }).details
+  const readThrough = details?.readThrough
+  const messages = details?.messages
+  return typeof readThrough === "number" && Array.isArray(messages)
+    ? { messages: messages as Array<{ from?: string; body?: string }>, readThrough }
+    : undefined
 }
 
 function upgradeRetainedReply(
@@ -209,8 +287,12 @@ interface DeliveryTurn {
   threadId: string
   /** What the agent reads. */
   body: string
+  /** What the agent reads instead, when it isn't the message alone. */
+  agentBody?: string
   /** Whether the agent is asked to name the thread in its answer. */
   nameThread: boolean
+  /** Nothing in the turn asks for an answer: it may end without one. */
+  quietAllowed: boolean
   /** Whose words start the turn; each must pass the owner rule. */
   authors: Array<{
     id: string
@@ -232,14 +314,51 @@ function threadTurn(
   // Only a Worktable that says nobody named the thread takes a title on a
   // reply; an older one says nothing.
   const nameThread = delivery.titleChosen === false
+  const turn = delivery.turn
+  // A turn of one ask reads as that message, as one message always did, so
+  // the owner's commands in it still work.
+  const whole =
+    turn !== undefined &&
+    !(turn.messages.length === 1 && turn.asks.length === 1)
+  // Every author must pass the owner rule, as on a page of comments; the
+  // message the turn leads with comes first.
+  const lead = deliveryAuthor(delivery)
+  const authors = turn
+    ? [
+        lead,
+        ...turn.messages
+          .map((message) => {
+            const author = deliveryAuthor(delivery, message)
+            return author.listed?.kind === "agent"
+              ? { ...author, connectedBy: turn.connectedBy?.[author.id] ?? null }
+              : author
+          })
+          .filter((author) => author.id !== lead.id),
+      ].filter(
+        (author, index, all) =>
+          all.findIndex((other) => other.id === author.id) === index
+      )
+    : [lead]
   return {
     conversationId: deliveryConversationId(delivery),
-    eventId: deliveryEventId(delivery),
+    // A turn keeps its id across retries, so a turn handed back meets its
+    // retained answer even if a line left it.
+    eventId: turn
+      ? `${deliveryConversationId(delivery)}/${turn.id}`
+      : deliveryEventId(delivery),
     threadTarget: deliveryThreadTarget(delivery),
     threadId: delivery.threadId,
     body: delivery.message.body,
+    ...(whole || delivery.interrupted
+      ? {
+          agentBody: whole
+            ? turnText(delivery)
+            : `${INTERRUPTED_NOTE}\n\n${delivery.message.body}`,
+        }
+      : {}),
     nameThread,
-    authors: [deliveryAuthor(delivery)],
+    quietAllowed: turn !== undefined && turn.asks.length === 0,
+    authors,
     retain: (answer) => {
       const { topic, body } = nameThread
         ? splitTopic(answer)
@@ -257,7 +376,7 @@ function threadTurn(
           worktableOrigin
         ),
         ...(topic ? { title: topic } : {}),
-        idempotencyKey: `openclaw:${delivery.messageId}:${delivery.identityId}:reply`,
+        idempotencyKey: `openclaw:${turn?.id ?? delivery.messageId}:${delivery.identityId}:reply`,
       }
     },
     upgrade: (reply) => upgradeRetainedReply(delivery, reply),
@@ -315,7 +434,11 @@ function commentsTurn(delivery: ClaimedWorktableComments): DeliveryTurn {
       .join(",")}`,
     threadId: `comments:${path}`,
     body: commentsText(delivery),
+    ...(delivery.interrupted
+      ? { agentBody: `${INTERRUPTED_NOTE}\n\n${commentsText(delivery)}` }
+      : {}),
     nameThread: false,
+    quietAllowed: false,
     authors: delivery.comments.map((comment) => ({
       id: comment.from.id,
       listed: comment.from,
@@ -897,6 +1020,8 @@ export class WorktableConnector {
         return
       }
       claimed = true
+      // Set when the turn asks nothing and the agent had nothing to add.
+      let quiet = false
       await this.#withThreadTurn(conversationId, turnAbort.signal, async () => {
         let retained = await this.#replyOutbox.get(eventId)
         if (retained) retained = turn.upgrade(retained)
@@ -922,27 +1047,41 @@ export class WorktableConnector {
             await this.#replyOutbox
               .forgetTopic(turn.threadTarget)
               .catch(() => undefined)
-          const reply = await this.#dispatcher.dispatch(
-            {
-              accountId: this.#accountId,
-              location,
-              conversationId,
-              threadTarget: turn.threadTarget,
-              ...(location.kind === "space"
-                ? { spaceId: location.spaceId }
-                : {}),
-              threadId: turn.threadId,
-              messageId: delivery.messageId,
-              body: turn.body,
-              ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
+          // Should OpenClaw finish this turn on its own after a restart, its
+          // answer is kept for the turn rather than posted on its own.
+          turnsInProcess.set(eventId, "running")
+          await this.#replyOutbox
+            .beginTurn(turn.threadTarget, {
+              eventId,
+              reply: turn.retain(""),
               ...(turn.nameThread ? { nameThread: true } : {}),
-              sender,
-              commandAuthorized: current.owner,
-            },
-            {
-              onWorking: () => renewLease(),
-              onReceiving: (characters) => renewLease("receiving", characters),
-            },
+            })
+            .catch(() => undefined)
+          const dispatchInput = {
+            accountId: this.#accountId,
+            location,
+            conversationId,
+            threadTarget: turn.threadTarget,
+            ...(location.kind === "space"
+              ? { spaceId: location.spaceId }
+              : {}),
+            threadId: turn.threadId,
+            messageId: delivery.messageId,
+            body: turn.body,
+            ...(turn.agentBody ? { agentBody: turn.agentBody } : {}),
+            ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
+            ...(turn.nameThread ? { nameThread: true } : {}),
+            sender,
+            commandAuthorized: current.owner,
+          }
+          const callbacks = {
+            onWorking: () => renewLease(),
+            onReceiving: (characters: number) =>
+              renewLease("receiving", characters),
+          }
+          const reply = await this.#dispatcher.dispatch(
+            dispatchInput,
+            callbacks,
             turnAbort.signal
           )
           // OpenClaw returns normally from an interrupted turn. Its output is
@@ -950,7 +1089,22 @@ export class WorktableConnector {
           // A Gateway restart can answer before the channel hears it stop.
           if (turnAbort.signal.aborted || isGatewayRestartNotice(reply))
             throw channelStoppedError()
-          if (!reply.trim()) {
+          if (!reply.trim() && delivery.interrupted) {
+            // OpenClaw may still be finishing this turn on its own after the
+            // restart; its answer arrives on the outbound route, kept here.
+            turnsInProcess.set(eventId, "awaiting")
+            const recovered = await this.#awaitRecovered(
+              eventId,
+              turnAbort.signal
+            )
+            turnsInProcess.set(eventId, "running")
+            if (recovered) retained = turn.upgrade(recovered)
+          }
+          if (!retained && !reply.trim() && turn.quietAllowed) {
+            quiet = true
+            return
+          }
+          if (!retained && !reply.trim()) {
             terminalAfterDispatch = true
             // OpenClaw answers nothing to a command from someone it does not
             // take commands from. Say so, rather than report a failed turn.
@@ -967,35 +1121,117 @@ export class WorktableConnector {
               code: "EMPTY_REPLY",
             })
           }
-          retained = turn.retain(reply)
-          try {
-            await this.#replyOutbox.put(eventId, retained)
-          } catch (error) {
-            terminalAfterDispatch = true
-            throw error
+          if (!retained) {
+            retained = turn.retain(reply)
+            try {
+              await this.#replyOutbox.put(eventId, retained)
+            } catch (error) {
+              terminalAfterDispatch = true
+              throw error
+            }
           }
         }
         if (turnAbort.signal.aborted) throw channelStoppedError()
         if (lostLease) throw lostLease
-        if (delivery.kind === "comments")
+        if (delivery.kind === "comments") {
           await this.#client.replyToComments({
             messageId: delivery.messageId,
             leaseId: delivery.leaseId,
             body: retained.body,
           })
-        else
-          await this.#client.reply({
-            ...retained,
-            ...(delivery.thread.version === 3
-              ? { deliveryLeaseId: delivery.leaseId }
-              : {}),
-          })
+        } else {
+          // Others may have written since the turn was handed out: the agent
+          // reads what they said, then posts again or, when nothing asked
+          // it, stays quiet. The turn never fails to be tried again for it.
+          let readThrough: number | undefined
+          for (let round = 1; ; round += 1) {
+            try {
+              await this.#client.reply({
+                ...retained,
+                ...(delivery.thread.version === 3
+                  ? { deliveryLeaseId: delivery.leaseId }
+                  : {}),
+                ...(readThrough !== undefined ? { readThrough } : {}),
+              })
+              break
+            } catch (error) {
+              const moved = movedDetails(error)
+              if (!moved || round > MAX_MOVED_ROUNDS) throw error
+              readThrough = moved.readThrough
+              const again = await this.#dispatcher.dispatch(
+                {
+                  accountId: this.#accountId,
+                  location,
+                  conversationId,
+                  threadTarget: turn.threadTarget,
+                  ...(location.kind === "space"
+                    ? { spaceId: location.spaceId }
+                    : {}),
+                  threadId: turn.threadId,
+                  messageId: `${delivery.messageId}/moved-${round}`,
+                  body: movedText(moved.messages, !turn.quietAllowed),
+                  ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
+                  sender,
+                  commandAuthorized: false,
+                },
+                {
+                  onWorking: () => renewLease(),
+                  onReceiving: (characters: number) =>
+                    renewLease("receiving", characters),
+                },
+                turnAbort.signal
+              )
+              if (turnAbort.signal.aborted || isGatewayRestartNotice(again))
+                throw channelStoppedError()
+              if (!again.trim()) {
+                if (turn.quietAllowed) {
+                  quiet = true
+                  return
+                }
+                // An ask still gets its answer: the one already written.
+                continue
+              }
+              const answer: RetainedWorktableReply = {
+                ...turn.retain(again),
+                idempotencyKey: retained.idempotencyKey,
+              }
+              await this.#replyOutbox.delete(eventId)
+              await this.#replyOutbox.put(eventId, answer)
+              retained = answer
+            }
+          }
+        }
         replyAppended = true
         if (turn.nameThread)
           await this.#replyOutbox
             .forgetTopic(turn.threadTarget)
             .catch(() => undefined)
       })
+      if (quiet) {
+        // Nothing asked it, and it had nothing to add: the turn ends without
+        // a post, and nothing shows as failed.
+        await this.#client
+          .fail(
+            delivery.messageId,
+            delivery.leaseId,
+            false,
+            "NOTHING_TO_ADD",
+            "Nothing to add."
+          )
+          .catch(() => undefined)
+        await this.#dedupe.commit(eventId, { namespace }).catch((error) => {
+          stopOnLocalFailure?.(error)
+          this.#dedupe.release(eventId, { namespace, error })
+        })
+        await this.#replyOutbox.delete(eventId).catch(() => undefined)
+        await this.#replyOutbox
+          .endTurn(turn.threadTarget, eventId)
+          .catch(() => undefined)
+        this.#logger.info?.(
+          `Ended Worktable turn ${delivery.messageId} in ${delivery.threadId} with nothing to add`
+        )
+        return
+      }
       try {
         await this.#dedupe.commit(eventId, { namespace })
       } catch (error) {
@@ -1012,6 +1248,9 @@ export class WorktableConnector {
           `Worktable reply outbox cleanup failed for ${delivery.messageId} (${errorCode(error)})`
         )
       })
+      await this.#replyOutbox
+        .endTurn(turn.threadTarget, eventId)
+        .catch(() => undefined)
       this.#logger.info?.(
         `Completed Worktable message ${delivery.messageId} in ${delivery.threadId}`
       )
@@ -1037,6 +1276,9 @@ export class WorktableConnector {
         this.#logger.error?.(
           `Worktable message ${delivery.messageId} ended without a safely retryable reply (${errorCode(error)})`
         )
+        await this.#replyOutbox
+          .endTurn(turn.threadTarget, eventId)
+          .catch(() => undefined)
         await this.#client
           .fail(
             delivery.messageId,
@@ -1064,6 +1306,9 @@ export class WorktableConnector {
       this.#logger.error?.(
         `Worktable message ${delivery.messageId} failed (${errorCode(error)})`
       )
+      await this.#replyOutbox
+        .endTurn(turn.threadTarget, eventId)
+        .catch(() => undefined)
       await this.#client
         .fail(
           delivery.messageId,
@@ -1074,10 +1319,38 @@ export class WorktableConnector {
         )
         .catch(() => undefined)
     } finally {
+      turnsInProcess.delete(eventId)
       signal?.removeEventListener("abort", abortTurn)
       turnAbort.signal.removeEventListener("abort", stopHeartbeat)
       stopHeartbeat()
     }
+  }
+
+  /**
+   * The answer OpenClaw finished on its own for a turn cut short by a
+   * restart, once the outbound route has kept it; undefined if none comes.
+   */
+  async #awaitRecovered(
+    eventId: string,
+    signal: AbortSignal
+  ): Promise<RetainedWorktableReply | undefined> {
+    const deadline = Date.now() + RECOVERED_WAIT_MS
+    while (!signal.aborted && Date.now() < deadline) {
+      const kept = await this.#replyOutbox.get(eventId).catch(() => undefined)
+      if (kept) return kept
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, RECOVERED_POLL_MS)
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer)
+            resolve()
+          },
+          { once: true }
+        )
+      })
+    }
+    return undefined
   }
 
   async #withThreadTurn<T>(

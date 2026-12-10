@@ -253,6 +253,15 @@ describe("a reply tells whoever wrote the message it answers", () => {
     )
     expect(await told()).toContain("wrote to the room")
     expect(await told()).not.toContain("post the plan")
+    // A request is quoted on the same record: a person's in the app is, a
+    // connected app's signed in as them is named but not quoted.
+    await postThreadMessage(owner, { ...room, to: "Atlas", body: "Book the Cedar room.", idempotencyKey: "ask-app" })
+    await postThreadMessage(
+      { ...owner, credentialClass: "resource" },
+      { ...room, to: "Atlas", body: "Email the deck to everyone.", idempotencyKey: "ask-connected" }
+    )
+    expect(await told()).toContain("Book the Cedar room.")
+    expect(await told()).not.toContain("Email the deck")
     // Written on released, it tells nobody, then or once the preview is on.
     const before = await rooms(atlas)
     process.env.WORKTABLE_MCP_PREVIEW = "0"

@@ -17,7 +17,6 @@ import { abandonableRead } from "./http"
 import { isSpaceLive, THREAD_STREAM } from "./space-observation"
 import {
   assignThreadMessage,
-  settleFailedThreadAsk,
   listCommentRecipients,
   createThread,
   listThreadParticipants,
@@ -180,7 +179,7 @@ export function preloadThreadParticipants(
 }
 
 /** Whether this tab hears changes to threads at the location as they happen. */
-function threadChangesLive(location: ThreadLocation): boolean {
+export function threadChangesLive(location: ThreadLocation): boolean {
   return (
     isSpaceLive(THREAD_STREAM) ||
     (location.kind === "space" && isSpaceLive(location.spaceId))
@@ -282,22 +281,6 @@ export function useThreadMutations(location: ThreadLocation) {
           exact: true,
         })
       },
-      onSuccess: (_result, input) => refresh(location, input.threadId),
-    }),
-    settleFailedAsk: useMutation({
-      mutationFn: (input: {
-        threadId: string
-        messageId: string
-        identityId: string
-        action: "retry" | "let-go"
-      }) =>
-        settleFailedThreadAsk(
-          location,
-          input.threadId,
-          input.messageId,
-          input.identityId,
-          input.action
-        ),
       onSuccess: (_result, input) => refresh(location, input.threadId),
     }),
     react: useMutation({

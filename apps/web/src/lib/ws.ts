@@ -49,7 +49,6 @@ import type {
   ThreadActivity,
   ThreadHeldTurn,
   ThreadLocation,
-  ThreadPlace,
   ThreadReadResult,
   ThreadListItem,
   AgentConnectionInventory,
@@ -400,20 +399,12 @@ export function applyThreadEvent(
   }))
   const pending = { queryKey: activityQueryKeys.pending }
   const activity = { queryKey: activityQueryKeys.all }
-  // Read places and held turns (preview), loaded when one moves, so they
-  // stay off the startup bundle.
-  const chat =
-    message.type === "thread_places" && Array.isArray(message.data)
-      ? { places: message.data as ThreadPlace[] }
-      : message.type === "thread_activity" && message.turns
-        ? { turns: message.turns }
-        : undefined
-  if (chat && message.threadId) {
-    const threadId = message.threadId
-    void import("./thread-chat-events").then(({ patchThreadChat }) =>
-      patchThreadChat(queryClient, location, threadId, chat)
+  // Read places and held turns (preview) are patched by a module loaded
+  // when one arrives, so they stay off the startup bundle.
+  if (message.type === "thread_places" || message.turns)
+    void import("./thread-chat-events").then(({ applyThreadChatEvent }) =>
+      applyThreadChatEvent(queryClient, location, message)
     )
-  }
   if (message.type === "thread_places") return
   if (message.type === "thread_activity") {
     const update = message.data as ThreadActivity | undefined

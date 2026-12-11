@@ -57,8 +57,9 @@ import { toast } from "@worktable/ui/components/sonner"
 
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
-import { markThreadPlace } from "@/lib/threads-api"
+import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
 import {
+  threadChangesLive,
   useThread,
   useThreadMutations,
   useThreadParticipants,
@@ -983,13 +984,18 @@ function ThreadDetail({
                   turns: threadQuery.data.turns ?? [],
                   onSettleFailed: (messageId, identityId, action) =>
                     threadAction(
-                      () =>
-                        replyMutations.settleFailedAsk.mutateAsync({
+                      async () => {
+                        await settleFailedThreadAsk(
+                          selectedLocation,
                           threadId,
                           messageId,
                           identityId,
-                          action,
-                        }),
+                          action
+                        )
+                        // The socket shows it when it's open; else read again.
+                        if (!threadChangesLive(selectedLocation))
+                          await threadQuery.refetch()
+                      },
                       action === "retry" ? "Could not retry" : "Could not let go"
                     ),
                 }

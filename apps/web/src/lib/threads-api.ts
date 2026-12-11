@@ -171,32 +171,6 @@ export function assignThreadMessage(
   )
 }
 
-/** Starts a failed ask over, or lets go of it: `retry` or `let-go`. */
-export function settleFailedThreadAsk(
-  location: ThreadLocation,
-  threadId: string,
-  messageId: string,
-  identityId: string,
-  action: "retry" | "let-go"
-): Promise<{ ok: true }> {
-  return fetchJSON(
-    `${threadBase(location)}/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/${action}`,
-    { method: "POST", body: JSON.stringify({ identityId }) }
-  )
-}
-
-/** The person has read the open thread up to this message. */
-export function markThreadPlace(
-  location: ThreadLocation,
-  threadId: string,
-  sequence: number
-): Promise<{ ok: true }> {
-  return fetchJSON(
-    `${threadBase(location)}/${encodeURIComponent(threadId)}/place`,
-    { method: "PUT", body: JSON.stringify({ sequence }) }
-  )
-}
-
 /** Adds or takes away the caller's emoji on a message. */
 export function reactToThreadMessage(
   location: ThreadLocation,

@@ -168,14 +168,14 @@
 [data-slot="message"]:focus-within .message-floating,
 [data-slot="message"][data-active] .message-floating,
 .message-floating:has([data-popup-open]) {
-  border-color: var(--overlay-border);
+  border-color: var(--border);
   background: var(--popover);
   box-shadow: var(--overlay-floating-shadow);
 }
 
 @media (hover: hover) {
   [data-slot="message"]:hover .message-floating {
-    border-color: var(--overlay-border);
+    border-color: var(--border);
     background: var(--popover);
     box-shadow: var(--overlay-floating-shadow);
   }

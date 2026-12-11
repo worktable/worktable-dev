@@ -35,8 +35,17 @@ export async function loadSidebarContents(
   queryClient: QueryClient
 ): Promise<void> {
   // Space Home's page is its own chunk. Loaded ahead, a first visit renders
-  // it at once instead of suspending, which React holds for 300 ms.
-  void loadSpaceOverview().catch(() => {})
+  // it at once instead of suspending, which React holds for 300 ms. The idle
+  // queue loads one thing at a time, so this step ends when both have.
+  const overview = loadSpaceOverview().catch(() => {})
+  try {
+    await seedSidebarContents(queryClient)
+  } finally {
+    await overview
+  }
+}
+
+async function seedSidebarContents(queryClient: QueryClient): Promise<void> {
   const { spaces } = await fetchJSON<{ spaces: SidebarSpace[] }>(
     "/api/sidebar"
   )

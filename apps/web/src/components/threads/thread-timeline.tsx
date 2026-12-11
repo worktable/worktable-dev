@@ -384,7 +384,9 @@ function ThreadConversation({
     if (!places) return readers
     for (const place of places) {
       if (place.memberId === viewerMemberId) continue
-      const member = members.find((candidate) => candidate.id === place.memberId)
+      const member = members.find(
+        (candidate) => candidate.id === place.memberId
+      )
       if (!member) continue
       let read: ThreadMessage | undefined
       for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -424,7 +426,9 @@ function ThreadConversation({
     })
     viewport.addEventListener("scroll", measure, { passive: true })
     observer.observe(viewport)
-    const content = viewport.querySelector('[data-slot="message-scroller-content"]')
+    const content = viewport.querySelector(
+      '[data-slot="message-scroller-content"]'
+    )
     if (content) observer.observe(content)
     measure()
     return () => {
@@ -614,38 +618,40 @@ function ThreadConversation({
           }
         >
           <Arrival live={chat && message.sequence > newestAtOpen}>
-          <ThreadMessageRow
-            message={message}
-            replyTarget={
-              message.inReplyTo
-                ? messagesById.get(message.inReplyTo)
-                : undefined
-            }
-            members={members}
-            identities={identities}
-            targetMembers={targetMembers}
-            targetIdentities={targetIdentities}
-            viewerMemberId={viewerMemberId}
-            viewerIdentityId={viewerIdentityId}
-            implicitResponseIdentityId={implicitResponseIdentityId}
-            activities={
-              visibleActivities.length > 0 ? visibleActivities : NO_ACTIVITIES
-            }
-            groupedWithPrevious={groupedWithPrevious}
-            followsReplyTarget={
-              message.inReplyTo !== undefined &&
-              message.inReplyTo === previous?.id
-            }
-            onReply={reply}
-            onRespond={respond}
-            onAssign={assign}
-            onReact={canReact ? react : undefined}
-            onLoadReplyTarget={canLoadReplyTarget ? loadReplyTarget : undefined}
-            chat={chat}
-            readers={readersByMessage.get(message.id) ?? NO_READERS}
-            onSettleFailed={settleFailed}
-            onOpenInfo={canOpenInfo ? openInfo : undefined}
-          />
+            <ThreadMessageRow
+              message={message}
+              replyTarget={
+                message.inReplyTo
+                  ? messagesById.get(message.inReplyTo)
+                  : undefined
+              }
+              members={members}
+              identities={identities}
+              targetMembers={targetMembers}
+              targetIdentities={targetIdentities}
+              viewerMemberId={viewerMemberId}
+              viewerIdentityId={viewerIdentityId}
+              implicitResponseIdentityId={implicitResponseIdentityId}
+              activities={
+                visibleActivities.length > 0 ? visibleActivities : NO_ACTIVITIES
+              }
+              groupedWithPrevious={groupedWithPrevious}
+              followsReplyTarget={
+                message.inReplyTo !== undefined &&
+                message.inReplyTo === previous?.id
+              }
+              onReply={reply}
+              onRespond={respond}
+              onAssign={assign}
+              onReact={canReact ? react : undefined}
+              onLoadReplyTarget={
+                canLoadReplyTarget ? loadReplyTarget : undefined
+              }
+              chat={chat}
+              readers={readersByMessage.get(message.id) ?? NO_READERS}
+              onSettleFailed={settleFailed}
+              onOpenInfo={canOpenInfo ? openInfo : undefined}
+            />
           </Arrival>
         </MessageScrollerItem>
       )
@@ -687,55 +693,55 @@ function ThreadConversation({
   return (
     <JumpToMessageContext.Provider value={jumpToMessage}>
       <GlideContext.Provider value={glides}>
-      <MessageScroller>
-        <MessageScrollerViewport
-          ref={viewportRef}
-          aria-label="Thread conversation"
-          data-perf="thread-conversation"
-          fade="bottom"
-          className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
-          onScroll={showEarlierNearTop}
-        >
-          <MessageScrollerContent
-            className={cn(
-              "mx-auto w-full max-w-3xl gap-0 px-4 py-4 sm:px-6 sm:py-6",
-              // A short chat sits on its composer, as chat apps do.
-              chat && "justify-end"
-            )}
+        <MessageScroller>
+          <MessageScrollerViewport
+            ref={viewportRef}
+            aria-label="Thread conversation"
+            data-perf="thread-conversation"
+            fade="bottom"
+            className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
+            onScroll={showEarlierNearTop}
           >
-            {items}
-            {chat && turns ? (
-              <TypingRows
-                turns={turns}
-                members={members}
-                viewerMemberId={viewerMemberId}
-                first={items.length === 0}
-                answeredBy={
-                  newest && newest.sequence > newestAtOpen
-                    ? newest.authorMemberId
-                    : undefined
-                }
-              />
-            ) : null}
-          </MessageScrollerContent>
-        </MessageScrollerViewport>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <MessageScrollerButton
-                direction="end"
-                size="icon-lg"
-                variant="ghost"
-                className="size-11 rounded-full bg-popover p-0 shadow-[var(--overlay-floating-shadow)]"
-                aria-label="Jump to latest"
-              />
-            }
-          >
-            <ArrowDownIcon />
-          </TooltipTrigger>
-          <TooltipContent>Jump to latest</TooltipContent>
-        </Tooltip>
-      </MessageScroller>
+            <MessageScrollerContent
+              className={cn(
+                "mx-auto w-full max-w-3xl gap-0 px-4 py-4 sm:px-6 sm:py-6",
+                // A short chat sits on its composer, as chat apps do.
+                chat && "justify-end"
+              )}
+            >
+              {items}
+              {chat && turns ? (
+                <TypingRows
+                  turns={turns}
+                  members={members}
+                  viewerMemberId={viewerMemberId}
+                  first={items.length === 0}
+                  answeredBy={
+                    newest && newest.sequence > newestAtOpen
+                      ? newest.authorMemberId
+                      : undefined
+                  }
+                />
+              ) : null}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MessageScrollerButton
+                  direction="end"
+                  size="icon-lg"
+                  variant="ghost"
+                  className="size-11 rounded-full bg-popover p-0 shadow-[var(--overlay-floating-shadow)]"
+                  aria-label="Jump to latest"
+                />
+              }
+            >
+              <ArrowDownIcon />
+            </TooltipTrigger>
+            <TooltipContent>Jump to latest</TooltipContent>
+          </Tooltip>
+        </MessageScroller>
       </GlideContext.Provider>
     </JumpToMessageContext.Provider>
   )
@@ -876,28 +882,17 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   const toggleOnTap = (event: { target: EventTarget }) => {
     if (!window.matchMedia("(hover: none)").matches) return
     const target = event.target as HTMLElement
-    if (target.closest("a,button,input,textarea,[role=button],[data-popup-open]"))
+    if (
+      target.closest("a,button,input,textarea,[role=button],[data-popup-open]")
+    )
       return
     setActive((current) => !current)
   }
   const showsHeader = !own && !groupedWithPrevious
   const actions = (
-    <MessageActions
-      className={
-        own
-          ? // Beside the bubble; a phone has no room there, so above it.
-            cn(
-              "absolute end-full top-0.5 me-1",
-              "max-sm:end-0 max-sm:top-auto max-sm:bottom-full max-sm:me-0 max-sm:mb-1",
-              FLOATING_ON_TAP
-            )
-          : showsHeader
-            ? undefined
-            : cn("absolute end-0 -top-1", FLOATING_ON_TAP)
-      }
-    >
+    <MessageActions>
       {own ? (
-        <MessageTime iso={message.createdAt} className={REVEAL} />
+        <MessageTime iso={message.createdAt} className={cn(REVEAL, "ps-2")} />
       ) : null}
       {reactButton}
       <ThreadMessageAction
@@ -930,9 +925,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
       onClick={toggleOnTap}
     >
       {!own ? (
-        <MessageAvatar
-          className="size-7 min-w-7 self-start overflow-visible bg-transparent group-has-data-[slot=message-footer]/message:translate-y-0"
-        >
+        <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent group-has-data-[slot=message-footer]/message:translate-y-0">
           {showsHeader ? (
             <ThreadParticipantAvatar participant={author} className="size-7" />
           ) : (
@@ -950,13 +943,14 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
           own ? "max-w-[85%] sm:max-w-[75%]" : "w-full"
         )}
       >
+        {actions}
         {showsHeader ? (
-          <MessageHeader className="h-7 gap-2 overflow-visible px-0">
-            <span className="truncate text-[0.9375rem] leading-5 font-medium text-foreground">
+          // Name and time share a baseline, on a line as tall as the avatar.
+          <MessageHeader className="items-baseline gap-2 px-0">
+            <span className="truncate text-[0.9375rem] leading-7 font-medium text-foreground">
               {authorLabel}
             </span>
             <MessageTime iso={message.createdAt} />
-            {actions}
           </MessageHeader>
         ) : own ? (
           hideOwnDefaultAuthorLabel ? (
@@ -970,8 +964,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
             </MessageHeader>
           )
         ) : null}
-        <div className="relative flex flex-col group-data-[align=end]/message:items-end">
-          {showsHeader ? null : actions}
+        <div className="flex flex-col group-data-[align=end]/message:items-end">
           <Bubble
             align={own ? "end" : "start"}
             variant={own ? "secondary" : "ghost"}
@@ -1000,30 +993,33 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
         {chat ? (
           // The row of read avatars and failures opens and closes in place,
           // so lines don't shift when an avatar moves on or a ! appears.
-          <div className="thread-presence" data-closed={hasStatus ? undefined : ""}>
+          <div
+            className="thread-presence"
+            data-closed={hasStatus ? undefined : ""}
+          >
             <div>
               <div className={cn("flex pt-1", own && "justify-end")}>
-          <MessageFooter className="h-6 w-fit items-center gap-1 px-0 py-0.5">
-            {visibleActivities.map((activity) => (
-              <FailedAskMark
-                key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
-                activity={activity}
-                participantName={
-                  identities.find(
-                    (identity) => identity.id === activity.identityId
-                  )?.name ??
-                  members.find(
-                    (member) => member.id === activity.participantId
-                  )?.name ??
-                  "The agent"
-                }
-                onSettle={onSettleFailed}
-              />
-            ))}
-            {readers.length > 0 ? (
-              <ReadAvatars readers={readers} onOpen={onOpenInfo} />
-            ) : null}
-          </MessageFooter>
+                <MessageFooter className="h-6 w-fit items-center gap-1 px-0 py-0.5">
+                  {visibleActivities.map((activity) => (
+                    <FailedAskMark
+                      key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
+                      activity={activity}
+                      participantName={
+                        identities.find(
+                          (identity) => identity.id === activity.identityId
+                        )?.name ??
+                        members.find(
+                          (member) => member.id === activity.participantId
+                        )?.name ??
+                        "The agent"
+                      }
+                      onSettle={onSettleFailed}
+                    />
+                  ))}
+                  {readers.length > 0 ? (
+                    <ReadAvatars readers={readers} onOpen={onOpenInfo} />
+                  ) : null}
+                </MessageFooter>
               </div>
             </div>
           </div>
@@ -1137,7 +1133,9 @@ function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
     ) {
       element.animate(
         [
-          { transform: `translate(${before.x - here.x}px, ${before.y - here.y}px)` },
+          {
+            transform: `translate(${before.x - here.x}px, ${before.y - here.y}px)`,
+          },
           { transform: "none" },
         ],
         { duration: MOTION_MS, easing: MOTION_EASING }
@@ -1155,19 +1153,13 @@ function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
   )
 }
 
-/** A phone shows a message's actions floating over the text, on a pill. */
-const FLOATING_ON_TAP = "message-floating z-10"
-
-/** A message's time and actions, on one line. */
-function MessageActions({
-  className,
-  children,
-}: {
-  className?: string
-  children: ReactNode
-}) {
+/**
+ * A message's actions float at its top end, on a pill while the message is
+ * hovered or tapped, so they take no room from its name line or text.
+ */
+function MessageActions({ children }: { children: ReactNode }) {
   return (
-    <span className={cn("flex shrink-0 items-center gap-0.5", className)}>
+    <span className="message-floating absolute end-1 -top-3.5 z-10 flex items-center gap-0.5">
       {children}
     </span>
   )
@@ -1320,13 +1312,18 @@ function TypingRows({
   const [now, setNow] = useState(() => Date.now())
   const nextEnd = turns.reduce<number | undefined>((soonest, turn) => {
     const end = turn.until ? Date.parse(turn.until) : undefined
-    return end !== undefined && end > now && (soonest === undefined || end < soonest)
+    return end !== undefined &&
+      end > now &&
+      (soonest === undefined || end < soonest)
       ? end
       : soonest
   }, undefined)
   useEffect(() => {
     if (nextEnd === undefined) return
-    const timer = setTimeout(() => setNow(Date.now()), nextEnd - Date.now() + 50)
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      nextEnd - Date.now() + 50
+    )
     return () => clearTimeout(timer)
   }, [nextEnd])
   const working = new Set(
@@ -1358,7 +1355,10 @@ function TypingRows({
           <div className={gap}>
             <Message align="start" className="gap-2.5">
               <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent">
-                <ThreadParticipantAvatar participant={member} className="size-7" />
+                <ThreadParticipantAvatar
+                  participant={member}
+                  className="size-7"
+                />
               </MessageAvatar>
               <MessageContent className="gap-0">
                 <div

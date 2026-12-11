@@ -130,12 +130,29 @@
   }
 }
 
-/* On a phone, a tapped message's actions float over the text on a pill. */
-@media (width < 40rem) {
-  [data-slot="message"][data-active] .message-floating {
-    border-radius: 9999px;
+/* A message's actions float at its top end, on a pill while they show. */
+.message-floating {
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding-inline: 0.25rem;
+  transition:
+    background-color 150ms,
+    border-color 150ms,
+    box-shadow 150ms;
+}
+
+[data-slot="message"]:focus-within .message-floating,
+[data-slot="message"][data-active] .message-floating,
+.message-floating:has([data-popup-open]) {
+  border-color: var(--overlay-border);
+  background: var(--popover);
+  box-shadow: var(--overlay-floating-shadow);
+}
+
+@media (hover: hover) {
+  [data-slot="message"]:hover .message-floating {
+    border-color: var(--overlay-border);
     background: var(--popover);
-    padding-inline: 0.25rem;
     box-shadow: var(--overlay-floating-shadow);
   }
 }

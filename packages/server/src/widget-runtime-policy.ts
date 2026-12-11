@@ -7,7 +7,11 @@ import { queryTargetCollections } from "./record-store.ts"
  * Worktable: any website (the older answer), the sites a person allowed, or
  * nothing.
  */
-export function buildWidgetCsp(network: boolean | readonly string[], fontOrigin?: string): string {
+export function buildWidgetCsp(
+  network: boolean | readonly string[],
+  fontOrigin?: string,
+  options?: { scriptSrc?: string }
+): string {
   const reach = network === true
     ? " ws: wss: https:"
     : Array.isArray(network) && network.length > 0
@@ -19,7 +23,7 @@ export function buildWidgetCsp(network: boolean | readonly string[], fontOrigin?
     // still keeps it from sending anywhere.
     "sandbox allow-scripts allow-modals allow-forms",
     "default-src 'none'",
-    "script-src 'unsafe-inline'",
+    `script-src ${options?.scriptSrc ?? "'unsafe-inline'"}`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
     `font-src data:${fontOrigin ? ` ${new URL("/worktable-preview/fonts/", fontOrigin).href}` : ""}`,

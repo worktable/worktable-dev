@@ -45,3 +45,26 @@ export function resolveWidgetApiTarget(
   if (!isState && !isRecords) return null
   return url.pathname + url.search
 }
+
+/** Validate an external http(s) link opened from an HTML Doc frame. */
+export function parseWidgetExternalLink(
+  value: unknown
+): { href: string; host: string } | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2048)
+    return null
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    !url.host
+  ) {
+    return null
+  }
+  return { href: url.href, host: url.host }
+}

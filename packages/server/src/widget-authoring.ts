@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { documentFontPreloads, previewFontCss } from "./preview-fonts.ts"
 import type { McpSurface } from "./mcp/surface.ts"
 import {
@@ -564,18 +565,61 @@ input[type="range"] { cursor: pointer; }
 </style>`
 }
 
-export function buildWidgetRuntimeScript(
+const SCRIPT_PROTOCOL_RE = /^(?:javascript|vbscript):/i
+
+function stripControlAndSpace(value: string): string {
+  let out = ""
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x20) out += value[i]
+  }
+  return out
+}
+
+/**
+ * Whether authored HTML contains any script, inline event handler, or script
+ * URL. Pages without authored scripts run only Worktable's injected runtime,
+ * locked to its exact CSP script hash.
+ */
+export function hasAuthoredScripts(html: string): boolean {
+  let found = false
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      if (found) return
+      if (name.toLowerCase() === "script") {
+        found = true
+        return
+      }
+      for (const [attr, value] of Object.entries(attributes)) {
+        if (attr.toLowerCase().startsWith("on")) {
+          found = true
+          return
+        }
+        if (
+          typeof value === "string" &&
+          SCRIPT_PROTOCOL_RE.test(stripControlAndSpace(value))
+        ) {
+          found = true
+          return
+        }
+      }
+    },
+  })
+  parser.end(html)
+  return found
+}
+
+function buildWidgetRuntimeScriptBody(
   spaceId: string,
   widgetId: string,
-  options?: { mode: "share" }
+  scripted: boolean
 ): string {
-  if (options?.mode === "share") return buildWidgetShareRuntimeScript()
   const apiBase = `/api/spaces/${encodeURIComponent(spaceId)}/widgets/__document/${Buffer.from(widgetId, "utf8").toString("base64url")}`
   const config = JSON.stringify({
     spaceId,
     widgetId,
     apiBase,
     runtimeVersion: "2.0-smooth",
+    scripted,
   })
   const script = `(function(){
 const cfg=${config};
@@ -597,9 +641,18 @@ let frameKey='';
 const userActivation=navigator.userActivation;
 const userActivationGetter=userActivation&&Object.getOwnPropertyDescriptor(Object.getPrototypeOf(userActivation),'isActive')?.get;
 const eventIsTrustedGetter=Object.getOwnPropertyDescriptor(Event.prototype,'isTrusted')?.get;
+const composedPathFn=Event.prototype.composedPath;
+const preventDefaultFn=Event.prototype.preventDefault;
+const getAttributeFn=Element.prototype.getAttribute;
+const NativeURL=window.URL;
 const nativeApply=Reflect.apply;
 const enqueueMicrotask=typeof queueMicrotask==='function'?queueMicrotask.bind(window):function(callback){Promise.resolve().then(callback)};
 let trustedClickInProgress=false;
+let commentingMode=false;
+window.addEventListener('message',function(event){
+  if(event.source!==window.parent)return;
+  if(event.data&&event.data.type==='worktable.comment.set')commentingMode=event.data.mode===true;
+});
 window.addEventListener('click',function(event){
   let trusted=false;
   try{trusted=typeof eventIsTrustedGetter==='function'&&nativeApply(eventIsTrustedGetter,event,[])===true}catch{}
@@ -607,6 +660,32 @@ window.addEventListener('click',function(event){
   trustedClickInProgress=true;
   enqueueMicrotask(function(){trustedClickInProgress=false});
 },true);
+function handleExternalLink(event){
+  if(commentingMode)return;
+  if(event.type==='click'&&event.button!==0)return;
+  if(event.type==='auxclick'&&event.button!==1)return;
+  let path;
+  try{path=nativeApply(composedPathFn,event,[])}catch{return}
+  let anchor=null;
+  for(let i=0;i<path.length;i++){
+    if(path[i] instanceof HTMLAnchorElement){anchor=path[i];break}
+  }
+  if(!anchor)return;
+  let rawHref;
+  try{rawHref=nativeApply(getAttributeFn,anchor,['href'])}catch{return}
+  if(typeof rawHref!=='string')return;
+  const trimmed=rawHref.trim();
+  if(!trimmed||trimmed[0]==='#'||!/^https?:\\/\\//i.test(trimmed))return;
+  let url;
+  try{url=new NativeURL(trimmed)}catch{return}
+  if((url.protocol!=='http:'&&url.protocol!=='https:')||url.username||url.password||url.href.length>2048)return;
+  try{nativeApply(preventDefaultFn,event,[])}catch{}
+  // isTrusted is LegacyUnforgeable on the event itself, not Event.prototype.
+  if(event.isTrusted!==true)return;
+  postToParent({type:'worktable.link.open',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,url:url.href},'*');
+}
+window.addEventListener('click',handleExternalLink,true);
+window.addEventListener('auxclick',handleExternalLink,true);
 function hasActiveUserGesture(){
   if(typeof userActivationGetter==='function'){
     try{if(nativeApply(userActivationGetter,userActivation,[])===true)return true}catch{}
@@ -646,7 +725,7 @@ window.addEventListener('message',function(event){
   if(!d||(d.type!=='worktable.api.response'&&d.type!=='worktable.navigation.response')||typeof d.id!=='string') return;
   const cb=__wtPending[d.id]; if(!cb) return; delete __wtPending[d.id]; cb(d);
 });
-postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,frameKey:frameKey},'*');
+postToParent({type:'worktable.navigation.handshake',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken,frameKey:frameKey,scripted:cfg.scripted},'*');
 // Reveal parsed markup without waiting for images or other non-blocking assets.
 function announceDocumentReady(){
   postToParent({type:'worktable.document.ready',widgetId:cfg.widgetId,spaceId:cfg.spaceId,navigationToken:navigationToken},'*');
@@ -861,7 +940,30 @@ watchImages(function(images,index){
 // widgets keep working. (CSS tokens stay --ad-* for the same reason.)
 window.agentdash=window.worktable;window.__agentdashDiagnostics=diagnostics;
 })();`
-  return `<script data-worktable-runtime="sdk">${escapeClosingScript(script)}</script>`
+  return escapeClosingScript(script)
+}
+
+/** Deterministic CSP script-src hash for the injected runtime on scriptless pages. */
+export function widgetRuntimeScriptHash(
+  spaceId: string,
+  widgetId: string
+): string {
+  const body = buildWidgetRuntimeScriptBody(spaceId, widgetId, false)
+  return `'sha256-${createHash("sha256").update(body).digest("base64")}'`
+}
+
+export function buildWidgetRuntimeScript(
+  spaceId: string,
+  widgetId: string,
+  options?: { mode?: "share"; scripted?: boolean }
+): string {
+  if (options?.mode === "share") return buildWidgetShareRuntimeScript()
+  const body = buildWidgetRuntimeScriptBody(
+    spaceId,
+    widgetId,
+    options?.scripted ?? true
+  )
+  return `<script data-worktable-runtime="sdk">${body}</script>`
 }
 
 export function injectWidgetRuntime(
@@ -869,12 +971,16 @@ export function injectWidgetRuntime(
   spaceId: string,
   widgetId: string,
   /** `share` is the address of the share link serving the page. */
-  options?: { mode: "share"; share?: string | null }
+  options?: { mode?: "share"; share?: string | null; scripted?: boolean }
 ): string {
+  const scripted =
+    options?.mode === "share"
+      ? true
+      : (options?.scripted ?? hasAuthoredScripts(html))
   // Icons page code adds come from the page as written, not the runtime.
   const runtime =
-    buildWidgetRuntimeScript(spaceId, widgetId, options) +
-    htmlCodeIconsScript(html)
+    buildWidgetRuntimeScript(spaceId, widgetId, { ...options, scripted }) +
+    (options?.mode === "share" || scripted ? htmlCodeIconsScript(html) : "")
   const runtimeInsertionIndex = trustedRuntimeInsertionIndex(html)
   let output = `${html.slice(0, runtimeInsertionIndex)}${runtime}${html.slice(runtimeInsertionIndex)}`
   return injectWidgetHostStyles(

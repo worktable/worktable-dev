@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
-import { resolveWidgetApiTarget } from "./widget-broker"
+import { parseWidgetExternalLink, resolveWidgetApiTarget } from "./widget-broker"
 import { htmlDocumentApiPath } from "./html-document-api-path"
 
 const ORIGIN = "https://host.example"
@@ -179,5 +179,38 @@ describe("resolveWidgetApiTarget", () => {
         })
       )
     })
+  })
+})
+
+describe("parseWidgetExternalLink", () => {
+  it("accepts http and https links and extracts the host", () => {
+    expect(
+      parseWidgetExternalLink("https://mobbin.com/screens/831afadc?tab=web")
+    ).toEqual({
+      href: "https://mobbin.com/screens/831afadc?tab=web",
+      host: "mobbin.com",
+    })
+    expect(parseWidgetExternalLink("http://example.test:8080/a")).toEqual({
+      href: "http://example.test:8080/a",
+      host: "example.test:8080",
+    })
+  })
+
+  it("rejects non-web schemes, credentials, relative paths, and overlong URLs", () => {
+    for (const bad of [
+      "",
+      null,
+      123,
+      "plans/brief",
+      "#section",
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "mailto:hi@example.test",
+      "https://user:pass@example.test/secret",
+      "https://user@example.test/secret",
+      `https://example.test/${"a".repeat(2050)}`,
+    ]) {
+      expect(parseWidgetExternalLink(bad)).toBeNull()
+    }
   })
 })

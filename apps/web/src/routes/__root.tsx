@@ -919,20 +919,14 @@ function PreloadScreensWhenIdle() {
       router.loadRouteChunk(router.routesById[id])
     return preloadWhenIdle(
       [
-        // Every Space's tree, so opening one in the sidebar shows it at once.
+        // Every Space's tree and Space Home's page, so opening one shows
+        // at once.
         // Its loader is only ever needed here, so it loads with it.
         () =>
           import("@/lib/sidebar-contents").then((module) =>
             module.loadSidebarContents(queryClient)
           ),
         route("/spaces/$spaceId"),
-        // Space Home's page is its own chunk. Loaded ahead, a first visit
-        // renders it at once instead of suspending, which React holds for
-        // 300 ms before it reveals.
-        () =>
-          import("@/components/spaces/space-overview-loader").then((module) =>
-            module.loadSpaceOverview()
-          ),
         route("/spaces/$spaceId/documents/$"),
         ...rendererPreloads,
         route("/spaces/$spaceId/threads/$"),

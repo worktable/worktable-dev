@@ -8,6 +8,7 @@ import type {
   WithPicture,
 } from "@worktable/types"
 import type { SpaceView } from "./api"
+import { loadSpaceOverview } from "@/components/spaces/space-overview-loader"
 import { spaceDocsQueryOptions } from "./docs-queries"
 import { documentsQueryOptions } from "./documents-queries"
 import { fetchJSON } from "./http.ts"
@@ -33,6 +34,9 @@ interface SidebarSpace {
 export async function loadSidebarContents(
   queryClient: QueryClient
 ): Promise<void> {
+  // Space Home's page is its own chunk. Loaded ahead, a first visit renders
+  // it at once instead of suspending, which React holds for 300 ms.
+  void loadSpaceOverview().catch(() => {})
   const { spaces } = await fetchJSON<{ spaces: SidebarSpace[] }>(
     "/api/sidebar"
   )

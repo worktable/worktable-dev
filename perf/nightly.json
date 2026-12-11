@@ -1,24 +1,13 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-10T05:30:04.504Z",
+  "updatedAt": "2026-12-11T03:44:53.486Z",
   "unmeasuredNights": 0,
   "detail": null,
   "lastFinished": {
-    "head": "1e452ce105ce8ebde17159a4455eeda2440b8d99",
-    "at": "2026-12-10T05:30:04.504Z",
+    "head": "1d774ebca2f36bd85f2a15f46728b5396b5b39e5",
+    "at": "2026-12-11T03:44:53.486Z",
     "regressions": [
-      "click:phone:first:open_space",
-      "click:phone:first:open_threads",
-      "click:phone:first:open_a_thread",
-      "click:phone:first:search",
-      "click:phone:first:open_settings_agents",
-      "click:phone:revisit:search",
-      "click:desktop:revisit:search",
-      "click:phone:warm:open_space",
-      "click:phone:warm:open_a_thread",
-      "click:phone:warm:search",
-      "pass:desktop:warm",
-      "click:desktop:first:search"
+      "click:desktop:cold:open_the_app_at_home"
     ]
   }
 }

@@ -130,15 +130,39 @@
   }
 }
 
-/* A message's actions float at its top end, on a pill while they show. */
+/*
+ * A message's actions float at its top end, on a pill while they show. Only
+ * the actions take a pointer, never the pill's own box.
+ */
 .message-floating {
   border: 1px solid transparent;
   border-radius: 9999px;
   padding-inline: 0.25rem;
+  pointer-events: none;
   transition:
     background-color 150ms,
     border-color 150ms,
     box-shadow 150ms;
+}
+
+.message-floating > * {
+  pointer-events: auto;
+}
+
+/* A row clips what reaches past it until it's laid out; a tapped message's
+   actions, above its bubble on a phone, show in full. */
+[data-slot="message-scroller-item"]:has([data-slot="message"][data-active]) {
+  content-visibility: visible;
+}
+
+/* On a touch screen, hidden actions pass a tap through to the message, which
+   shows them. */
+@media (hover: none) {
+  [data-slot="message"]:not([data-active], :focus-within)
+    .message-floating
+    > .message-reveal:not([data-popup-open]) {
+    pointer-events: none;
+  }
 }
 
 [data-slot="message"]:focus-within .message-floating,

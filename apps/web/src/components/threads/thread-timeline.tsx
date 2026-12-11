@@ -890,7 +890,14 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   }
   const showsHeader = !own && !groupedWithPrevious
   const actions = (
-    <MessageActions>
+    <MessageActions
+      // Your own: beside the bubble; a phone has no room there, so above it.
+      className={
+        own
+          ? "max-sm:top-auto max-sm:bottom-full max-sm:mb-1 sm:end-full sm:top-0.5 sm:me-1"
+          : undefined
+      }
+    >
       {own ? (
         <MessageTime iso={message.createdAt} className={cn(REVEAL, "ps-2")} />
       ) : null}
@@ -943,7 +950,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
           own ? "max-w-[85%] sm:max-w-[75%]" : "w-full"
         )}
       >
-        {actions}
+        {own ? null : actions}
         {showsHeader ? (
           // Name and time share a baseline, on a line as tall as the avatar.
           <MessageHeader className="items-baseline gap-2 px-0">
@@ -964,7 +971,8 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
             </MessageHeader>
           )
         ) : null}
-        <div className="flex flex-col group-data-[align=end]/message:items-end">
+        <div className={cn("relative flex flex-col", own && "self-end")}>
+          {own ? actions : null}
           <Bubble
             align={own ? "end" : "start"}
             variant={own ? "secondary" : "ghost"}
@@ -1154,13 +1162,23 @@ function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
 }
 
 /**
- * A message's actions float just above its top end, on a pill while the
- * message is hovered or tapped: they take no room from its name line, and
- * cover none of its text.
+ * A message's actions float at its top end, on a pill while the message is
+ * hovered or tapped, so they take no room from its name line or text.
  */
-function MessageActions({ children }: { children: ReactNode }) {
+function MessageActions({
+  className,
+  children,
+}: {
+  className?: string
+  children: ReactNode
+}) {
   return (
-    <span className="message-floating absolute end-1 bottom-full z-10 -mb-1 flex items-center gap-0.5">
+    <span
+      className={cn(
+        "message-floating absolute end-0 top-0 z-10 flex items-center gap-0.5",
+        className
+      )}
+    >
       {children}
     </span>
   )

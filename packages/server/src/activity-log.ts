@@ -34,6 +34,7 @@ import { ensureAppDir, getAppDir } from "./app-storage.ts"
 import { atomicWriteText } from "./atomic-file.ts"
 import type { DocPathMoves } from "./doc-aliases.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
+import { FingerprintCache, readFileFingerprint } from "./file-fingerprint.ts"
 import type { RequestPrincipal } from "./token-store.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
@@ -593,15 +594,34 @@ onWorkspaceChange((event) => {
 // Reading
 // ------------------------------------------------------------
 
+/**
+ * Each log's events as last parsed, kept while the file's fingerprint holds.
+ * Home and Activity read every Space's history on each request, and parsing
+ * it again each time was most of Home's response on a busy Worktable. A log
+ * written within the racy window is parsed again until it settles. The
+ * events are shared: callers get their own array but must not change them.
+ */
+const parsedLogs = new FingerprintCache<readonly ActivityEvent[]>(1_024)
+
 async function readLog(spaceId: string | null): Promise<ActivityEvent[]> {
+  const path = logPath(spaceId)
+  // Read after the fingerprint, so the content is never older than the key
+  // it is kept under.
+  const fingerprint = await readFileFingerprint(path)
+  if (!fingerprint) {
+    parsedLogs.delete(path)
+    return []
+  }
+  const cached = parsedLogs.get(path, fingerprint.key)
+  if (cached) return [...cached]
   let text: string
   try {
-    text = await readFile(logPath(spaceId), "utf8")
+    text = await readFile(path, "utf8")
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error
   }
-  return text.split("\n").flatMap((line) => {
+  const events = text.split("\n").flatMap((line) => {
     if (!line) return []
     try {
       const parsed = ActivityEventSchema.safeParse(JSON.parse(line))
@@ -610,6 +630,8 @@ async function readLog(spaceId: string | null): Promise<ActivityEvent[]> {
       return []
     }
   })
+  if (!fingerprint.racy) parsedLogs.set(path, fingerprint.key, events)
+  return [...events]
 }
 
 /** Space IDs with recorded history, plus null for Worktable-level threads. */

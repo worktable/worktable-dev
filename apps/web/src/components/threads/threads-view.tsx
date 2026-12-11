@@ -63,17 +63,6 @@ import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
 import { applyThreadChatEvent } from "@/lib/thread-chat-events"
 
-// TEMPORARY: which composer option to show while Karo picks one.
-function composerOption(): "card" | "bar" {
-  try {
-    return localStorage.getItem("worktable-composer-option") === "bar"
-      ? "bar"
-      : "card"
-  } catch {
-    return "card"
-  }
-}
-
 // Thread Info opens rarely: it loads when first opened.
 const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))
 import { useQueryClient } from "@tanstack/react-query"
@@ -1080,9 +1069,6 @@ function ThreadDetail({
         <Composer
           ref={composerRef}
           layout="chat"
-          // TEMPORARY, for choosing between the two composer options: remove
-          // with the option not chosen.
-          chatStyle={composerOption()}
           value={draft}
           onChange={setDraft}
           onSubmit={() => void submit()}

@@ -282,6 +282,10 @@ function ThreadConversation({
 }: ThreadTimelineProps) {
   const { scrollToMessage, scrollToEnd } = useMessageScroller()
   const chat = places !== undefined
+  // Messages newer than these arrived while the thread was open: they grow in.
+  const [newestAtOpen] = useState(() => messages.at(-1)?.sequence ?? 0)
+  // Where each reader's avatar last sat, so it glides to its next message.
+  const [glides] = useState(() => new Map<string, GlideSpot>())
   // The first rendered message, by id so loading earlier pages or receiving
   // new messages keeps it; null renders every message.
   const [renderFrom, setRenderFrom] = useState<string | null>(() => {
@@ -402,7 +406,7 @@ function ThreadConversation({
   const openInfo = useStableCallback(() => onOpenInfo?.())
 
   // When the conversation's viewport shrinks, as when a phone's keyboard
-  // opens, a reader at the newest message stays there.
+  // opens, or its content changes, a reader at the newest message stays there.
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport || !chat) return
@@ -411,12 +415,17 @@ function ThreadConversation({
       atEnd =
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24
     }
+    // Content that grows or shrinks at the end, as rows open and close,
+    // keeps a reader there: this runs after layout and before paint, so the
+    // conversation never shows a frame off its end.
     const observer = new ResizeObserver(() => {
       if (atEnd) viewport.scrollTop = viewport.scrollHeight
       measure()
     })
     viewport.addEventListener("scroll", measure, { passive: true })
     observer.observe(viewport)
+    const content = viewport.querySelector('[data-slot="message-scroller-content"]')
+    if (content) observer.observe(content)
     measure()
     return () => {
       observer.disconnect()
@@ -431,8 +440,18 @@ function ThreadConversation({
   useEffect(() => {
     if (!newest || seenNewest.current === newest.id) return
     seenNewest.current = newest.id
-    if (chat && newestOwn)
-      requestAnimationFrame(() => scrollToEnd({ behavior: "smooth" }))
+    if (!chat || !newestOwn) return
+    // A native smooth scroll: the reader sees the way down, not a cut.
+    requestAnimationFrame(() => {
+      const viewport = viewportRef.current
+      if (!viewport) return scrollToEnd()
+      viewport.scrollTo({
+        top: viewport.scrollHeight,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
+      })
+    })
   }, [chat, newest, newestOwn, scrollToEnd])
   // Rows are memoized and the rendered list is too: the view re-renders on
   // every keystroke in the composer. Give them stable props.
@@ -580,7 +599,12 @@ function ThreadConversation({
           // A chat stays at its newest message; a thread scrolls each new
           // ask to the top.
           scrollAnchor={!chat && message.responseRequest !== undefined}
-          eager={openedWith.has(message.id)}
+          // An arrival lays out at its real size at once: a placeholder size
+          // that corrects itself a frame later is a jump.
+          eager={
+            openedWith.has(message.id) ||
+            (chat && message.sequence > newestAtOpen)
+          }
           className={
             rows.length === 0
               ? undefined
@@ -589,6 +613,7 @@ function ThreadConversation({
                 : GROUP_GAP
           }
         >
+          <Arrival live={chat && message.sequence > newestAtOpen}>
           <ThreadMessageRow
             message={message}
             replyTarget={
@@ -621,6 +646,7 @@ function ThreadConversation({
             onSettleFailed={settleFailed}
             onOpenInfo={canOpenInfo ? openInfo : undefined}
           />
+          </Arrival>
         </MessageScrollerItem>
       )
     }
@@ -628,6 +654,7 @@ function ThreadConversation({
   }, [
     activityByMessage,
     chat,
+    newestAtOpen,
     readersByMessage,
     settleFailed,
     canOpenInfo,
@@ -659,6 +686,7 @@ function ThreadConversation({
 
   return (
     <JumpToMessageContext.Provider value={jumpToMessage}>
+      <GlideContext.Provider value={glides}>
       <MessageScroller>
         <MessageScrollerViewport
           ref={viewportRef}
@@ -682,6 +710,11 @@ function ThreadConversation({
                 members={members}
                 viewerMemberId={viewerMemberId}
                 first={items.length === 0}
+                answeredBy={
+                  newest && newest.sequence > newestAtOpen
+                    ? newest.authorMemberId
+                    : undefined
+                }
               />
             ) : null}
           </MessageScrollerContent>
@@ -703,6 +736,7 @@ function ThreadConversation({
           <TooltipContent>Jump to latest</TooltipContent>
         </Tooltip>
       </MessageScroller>
+      </GlideContext.Provider>
     </JumpToMessageContext.Provider>
   )
 }
@@ -963,10 +997,13 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
           onReact={react}
           className={cn("mt-1", own && "justify-end")}
         />
-        {hasStatus && chat ? (
-          <MessageFooter
-            className={cn("mt-1 h-5 w-fit items-center gap-1 px-0", own && "self-end")}
-          >
+        {chat ? (
+          // The row of read avatars and failures opens and closes in place,
+          // so lines don't shift when an avatar moves on or a ! appears.
+          <div className="thread-presence" data-closed={hasStatus ? undefined : ""}>
+            <div>
+              <div className={cn("flex pt-1", own && "justify-end")}>
+          <MessageFooter className="h-6 w-fit items-center gap-1 px-0 py-0.5">
             {visibleActivities.map((activity) => (
               <FailedAskMark
                 key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
@@ -987,6 +1024,9 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
               <ReadAvatars readers={readers} onOpen={onOpenInfo} />
             ) : null}
           </MessageFooter>
+              </div>
+            </div>
+          </div>
         ) : hasStatus ? (
           <MessageFooter
             className={cn(
@@ -1041,6 +1081,80 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
  */
 const REVEAL = "message-reveal"
 
+/**
+ * A message that arrived while the thread was open grows in, so what is
+ * below it, or the conversation pinned to its end, moves smoothly.
+ */
+function Arrival({ live, children }: { live: boolean; children: ReactNode }) {
+  const [entering, setEntering] = useState(live)
+  return (
+    <div
+      className={entering ? "thread-enter" : undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setEntering(false)
+      }}
+    >
+      <div className={entering ? "min-h-0 overflow-hidden" : undefined}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** Where a reader's avatar sat, against the conversation's content. */
+interface GlideSpot {
+  x: number
+  y: number
+}
+
+const GlideContext = createContext<Map<string, GlideSpot> | null>(null)
+
+const MOTION_MS = 180
+const MOTION_EASING = "cubic-bezier(0.33, 1, 0.68, 1)"
+
+/**
+ * A reader's avatar that glides from the message it sat under to the next
+ * one it reads, as chat apps move a read receipt.
+ */
+function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
+  const glides = useContext(GlideContext)
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const element = ref.current
+    const content = element?.closest('[data-slot="message-scroller-content"]')
+    if (!element || !content || !glides) return
+    const spot = (): GlideSpot => {
+      const box = content.getBoundingClientRect()
+      const rect = element.getBoundingClientRect()
+      return { x: rect.left - box.left, y: rect.top - box.top }
+    }
+    const here = spot()
+    const before = glides.get(id)
+    if (
+      before &&
+      (Math.abs(before.x - here.x) > 1 || Math.abs(before.y - here.y) > 1) &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      element.animate(
+        [
+          { transform: `translate(${before.x - here.x}px, ${before.y - here.y}px)` },
+          { transform: "none" },
+        ],
+        { duration: MOTION_MS, easing: MOTION_EASING }
+      )
+    }
+    // Where it was when it leaves this message is where the next one starts.
+    return () => {
+      if (element.isConnected) glides.set(id, spot())
+    }
+  }, [glides, id])
+  return (
+    <span ref={ref} className="inline-flex">
+      {children}
+    </span>
+  )
+}
+
 /** A phone shows a message's actions floating over the text, on a pill. */
 const FLOATING_ON_TAP = "message-floating z-10"
 
@@ -1090,7 +1204,9 @@ function FailedAskMark({
             type="button"
             size="icon-xs"
             variant="ghost"
-            className="rounded-full text-destructive hover:text-destructive aria-expanded:text-destructive"
+            // As tall as a read avatar, so the row keeps its height; the tap
+            // area reaches past it.
+            className="thread-fade-in relative size-5 rounded-full text-destructive after:absolute after:-inset-2.5 hover:text-destructive aria-expanded:text-destructive [&_svg]:size-4"
             aria-label={`${participantName} didn't finish`}
           />
         }
@@ -1164,11 +1280,12 @@ function ReadAvatars({
         }
       >
         {readers.slice(0, READERS_SHOWN).map((reader) => (
-          <ThreadParticipantAvatar
-            key={reader.id}
-            participant={reader}
-            className="size-5 rounded-full text-[9px] leading-none ring-2 ring-background"
-          />
+          <GlideAvatar key={reader.id} id={reader.id}>
+            <ThreadParticipantAvatar
+              participant={reader}
+              className="size-5 rounded-full text-[9px] leading-none ring-2 ring-background"
+            />
+          </GlideAvatar>
         ))}
         {more > 0 ? (
           <span className="ps-1.5 text-xs text-muted-foreground tabular-nums">
@@ -1190,12 +1307,15 @@ function TypingRows({
   members,
   viewerMemberId,
   first,
+  answeredBy,
 }: {
   turns: ThreadHeldTurn[]
   members: ThreadMember[]
   viewerMemberId: string
   /** Nothing above it in the conversation. */
   first: boolean
+  /** Who wrote the message that arrived last, if one arrived while open. */
+  answeredBy?: string
 }) {
   const [now, setNow] = useState(() => Date.now())
   const nextEnd = turns.reduce<number | undefined>((soonest, turn) => {
@@ -1209,44 +1329,54 @@ function TypingRows({
     const timer = setTimeout(() => setNow(Date.now()), nextEnd - Date.now() + 50)
     return () => clearTimeout(timer)
   }, [nextEnd])
-  const working = [
-    ...new Map(
-      turns
-        .filter(
-          (turn) =>
-            turn.memberId !== viewerMemberId &&
-            (!turn.until || Date.parse(turn.until) > now)
-        )
-        .flatMap((turn) => {
-          const member = members.find((candidate) => candidate.id === turn.memberId)
-          return member ? [[member.id, member] as const] : []
-        })
-    ).values(),
-  ]
-  return working.map((member, index) => (
-    <MessageScrollerItem
-      key={`typing:${member.id}`}
-      eager
-      className={index > 0 ? GROUPED_GAP : first ? undefined : GROUP_GAP}
-    >
-      <Message align="start" className="gap-2.5">
-        <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent">
-          <ThreadParticipantAvatar participant={member} className="size-7" />
-        </MessageAvatar>
-        <MessageContent className="gap-0">
-          <div
-            role="status"
-            aria-label={`${member.name} is working`}
-            className="typing-dots flex h-7 items-center gap-1 text-muted-foreground"
-          >
-            <span className="size-1.5 rounded-full bg-current" />
-            <span className="size-1.5 rounded-full bg-current" />
-            <span className="size-1.5 rounded-full bg-current" />
+  const working = new Set(
+    turns
+      .filter((turn) => !turn.until || Date.parse(turn.until) > now)
+      .map((turn) => turn.memberId)
+  )
+  // Every agent keeps its row, open while it holds a turn: a row that opens
+  // grows in, and one that closes collapses, so nothing below it jumps.
+  const agents = members.filter(
+    (member) => member.kind === "agent" && member.id !== viewerMemberId
+  )
+  return agents.map((member, index) => {
+    const open = working.has(member.id)
+    // Each row is its own sender: the group gap, kept while it closes.
+    const gap = index === 0 && first ? "" : "pt-4"
+    return (
+      <MessageScrollerItem
+        key={`typing:${member.id}`}
+        eager
+        className="thread-presence"
+        data-closed={open ? undefined : ""}
+        // A row whose agent just answered gives way to its message at once;
+        // one that ended quietly waits a moment for a message on its way.
+        data-answered={!open && answeredBy === member.id ? "" : undefined}
+        aria-hidden={open ? undefined : true}
+      >
+        <div>
+          <div className={gap}>
+            <Message align="start" className="gap-2.5">
+              <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent">
+                <ThreadParticipantAvatar participant={member} className="size-7" />
+              </MessageAvatar>
+              <MessageContent className="gap-0">
+                <div
+                  role={open ? "status" : undefined}
+                  aria-label={open ? `${member.name} is working` : undefined}
+                  className="typing-dots flex h-7 items-center gap-1 text-muted-foreground"
+                >
+                  <span className="size-1.5 rounded-full bg-current" />
+                  <span className="size-1.5 rounded-full bg-current" />
+                  <span className="size-1.5 rounded-full bg-current" />
+                </div>
+              </MessageContent>
+            </Message>
           </div>
-        </MessageContent>
-      </Message>
-    </MessageScrollerItem>
-  ))
+        </div>
+      </MessageScrollerItem>
+    )
+  })
 }
 
 function ThreadMessageAssignment({

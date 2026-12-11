@@ -80,19 +80,12 @@ interface ComposerProps {
    * phone. Stacked: the text above a row of tools and send, everywhere.
    */
   layout?: "stacked" | "chat"
-  /** How a chat composer is framed: a soft card, or a box with a tool bar. */
-  chatStyle?: "card" | "bar"
 }
 
 const SIZES = {
-  card: {
+  chat: {
     box: "rounded-[1.375rem] sm:rounded-2xl",
     text: "px-4 py-2.5 text-base leading-6 sm:pt-3 sm:pb-1 md:text-[0.9375rem]",
-    toolbar: "",
-  },
-  bar: {
-    box: "rounded-[1.375rem] sm:rounded-xl",
-    text: "px-4 py-2.5 text-base leading-6 sm:px-3.5 sm:pt-3 sm:pb-2 md:text-[0.9375rem]",
     toolbar: "",
   },
   regular: {
@@ -137,10 +130,9 @@ export function Composer({
   onMentionSelect,
   placement = "docked",
   layout = "stacked",
-  chatStyle = "card",
 }: ComposerProps) {
   const line = layout === "chat"
-  const sizing = SIZES[line ? chatStyle : size]
+  const sizing = SIZES[line ? "chat" : size]
   const errorId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionAnchorRef = useRef<HTMLSpanElement>(null)
@@ -489,7 +481,7 @@ export function Composer({
                   {sendButton}
                 </InputGroupAddon>
               </>
-            ) : chatStyle === "card" ? (
+            ) : (
               <>
                 <div className="flex w-full min-w-0 items-end">
                   {textField}
@@ -511,31 +503,8 @@ export function Composer({
                   <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
                 </div>
               </>
-            ) : (
-              <>
-                {textField}
-                <div
-                  className={cn(
-                    "flex w-full items-center gap-1 border-t border-border/60 px-2 py-1.5",
-                    !toolbarActions && "max-sm:hidden"
-                  )}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-1">
-                    {toolbarActions}
-                  </div>
-                  <div className="max-sm:hidden">
-                    {sendButtonWith("size-8 rounded-lg")}
-                  </div>
-                </div>
-              </>
             )}
           </InputGroup>
-          {line && chatStyle === "bar" ? (
-            // A phone's send sits beside the box.
-            <div className="shrink-0 pb-0.5 sm:hidden">
-              {sendButtonWith("size-10")}
-            </div>
-          ) : null}
         </div>
         {error ? (
           <p

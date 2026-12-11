@@ -3,6 +3,78 @@
  * nothing here weighs on the app's first load.
  */
 
+/*
+ * One motion for every change in a conversation: rows that open and close,
+ * messages that arrive, avatars that move on.
+ */
+:where([data-slot="message-scroller-content"]) {
+  --thread-motion: 180ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+/* A row that opens and closes in place: its height and opacity move together. */
+.thread-presence {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--thread-motion),
+    opacity var(--thread-motion);
+}
+
+.thread-presence[data-closed] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+/*
+ * A typing row that closes waits a moment, in case its agent's message is on
+ * its way; when that message arrives the row gives way at once, so the dots
+ * and the message cross over instead of the thread shrinking then growing.
+ */
+.thread-presence[data-closed][aria-hidden]:not([data-answered]) {
+  transition-delay: 250ms;
+}
+
+.thread-presence > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A message that arrives while the thread is open grows in. */
+@keyframes thread-enter {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.thread-enter {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: thread-enter var(--thread-motion) both;
+}
+
+@keyframes thread-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.thread-fade-in {
+  animation: thread-fade-in var(--thread-motion) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-presence {
+    transition: none;
+  }
+  /* Still ends, so the arrival's clip comes off. */
+  .thread-enter,
+  .thread-fade-in {
+    animation-duration: 1ms;
+  }
+}
+
 /* Typing dots: an agent holds its turn in the thread. */
 @keyframes typing-dot {
   0%,

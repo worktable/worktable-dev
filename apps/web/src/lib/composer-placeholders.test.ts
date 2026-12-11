@@ -21,7 +21,7 @@ describe("threadPlaceholder", () => {
   })
 
   test("in a group, says how to get a reply", () => {
-    expect(threadPlaceholder(3, undefined)).toBe("@ someone to ask them")
+    expect(threadPlaceholder(3, undefined)).toBe("Message or @ an agent")
   })
 
   test("otherwise keeps the plain reply prompt", () => {

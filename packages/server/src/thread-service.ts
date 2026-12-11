@@ -36,15 +36,10 @@ import {
   ThreadTitleSchema,
   type ThreadRenameResult,
   bodyMentions,
-  BODY_MENTIONS_KEY,
   threadBodyMentions,
-  MENTION_ASKS_KEY,
-  ROOM_MESSAGES_KEY,
-  ROOM_PERSON_WORDS_KEY,
-  PERSON_WORDS_KEY,
-  TURN_ANSWERS_KEY,
   messageAssignment,
   threadRoomMessages,
+  threadTurnAnswers,
   mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
@@ -102,6 +97,8 @@ import {
   findThread,
   normalizeThreadLocation,
   readThread,
+  messageForClient,
+  threadForClient,
   threadTitleChosen,
   renameThread,
   scanAllThreadDigests,
@@ -504,27 +501,12 @@ async function readResult(
       identity.status === "active"
   )
   const latestSequence = thread.messages.at(-1)?.sequence ?? 0
-  // Whom people's mentions asked is the server's to keep: a page shows each
-  // message's asks through its activity, never the thread's whole history.
-  const shown: Record<string, unknown> & typeof thread = { ...thread }
-  delete shown[MENTION_ASKS_KEY]
-  delete shown[BODY_MENTIONS_KEY]
-  delete shown[ROOM_MESSAGES_KEY]
-  delete shown[ROOM_PERSON_WORDS_KEY]
-  delete shown[PERSON_WORDS_KEY]
-  delete shown[TURN_ANSWERS_KEY]
-  // An assignment a reply answered as part of its turn reads as answered.
-  const shownMessages = messages.map((message) => {
-    const assignment = messageAssignment(thread, message)
-    return assignment === message.responseRequest
-      ? message
-      : { ...message, responseRequest: assignment }
-  })
+  const shown = threadForClient(thread, messages)
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-    thread: { ...shown, messages: shownMessages },
-    messages: shownMessages,
+    thread: shown,
+    messages: shown.messages,
     cursor:
       messages.at(-1)?.sequence ??
       (options.after === undefined
@@ -1029,15 +1011,19 @@ export async function postThreadMessageWithStored(
       identityId: replyingAs,
     })
   }
-  // The other asks of its turn that it answered too.
-  for (const messageId of alsoAnswers)
+  // The other asks of its turn that it answered too, as the thread saved
+  // them: an ask reassigned meanwhile isn't among them, and a replay finds
+  // them though its lease is gone.
+  for (const answer of threadTurnAnswers(result.thread)) {
+    if (answer.respondedBy !== result.message.id) continue
     await markThreadDeliveryReplied({
-      messageId,
+      messageId: answer.messageId,
       threadId: result.thread.id,
       location: threadLocation(result.thread),
       participantId: actor.id,
-      identityId: result.message.authorIdentityId,
+      identityId: answer.identityId,
     })
+  }
   const resultLocation = threadLocation(result.thread)
   // Replays, including one that lost a race for the thread lock, created
   // nothing new.
@@ -1230,7 +1216,7 @@ export async function postThreadMessageWithStored(
         replies: [],
         timedOut: false,
       },
-      message: result.message,
+      message: messageForClient(result.thread, result.message),
     }
   }
 
@@ -1260,7 +1246,7 @@ export async function postThreadMessageWithStored(
       replies: waited.messages,
       timedOut: waited.timedOut,
     },
-    message: result.message,
+    message: messageForClient(result.thread, result.message),
   }
 }
 
@@ -1869,7 +1855,7 @@ export async function readThreadMessage(
   if (!message) {
     throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
   }
-  return { message }
+  return { message: messageForClient(thread, message) }
 }
 
 /** Whether a thread message still waits on this identity's answer. */
@@ -2024,7 +2010,11 @@ export async function reactToMessage(
       remove: input.remove ?? false,
     }
   )
-  return { threadId: thread.id, revision: thread.revision, message }
+  return {
+    threadId: thread.id,
+    revision: thread.revision,
+    message: messageForClient(thread, message),
+  }
 }
 
 /** The reader lets go of what a thread asked them, without replying. */

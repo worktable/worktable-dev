@@ -2756,6 +2756,101 @@ describe("thread service", () => {
     expect(await claimNextDelivery(atlas, 0, undefined, turns)).toBeNull()
   })
 
+  it("settles the asks a turn's answer saved, on its replay too, and not one taken off it meanwhile", async () => {
+    const turns = { turns: true }
+    const answer = (threadId: string, messageId: string, leaseId: string) =>
+      postThreadMessage(atlas, {
+        threadId,
+        body: `Done: ${messageId}`,
+        idempotencyKey: `settle-answer-${messageId}`,
+        inReplyTo: messageId,
+        responseTo: messageId,
+        deliveryLeaseId: leaseId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+    const ask = (body: string, extra: { threadId?: string; to?: string }) =>
+      postThreadMessage(finn, { ...extra, body, idempotencyKey: `settle-${body}` })
+    const first = await ask("Check the launch link.", { to: "Atlas" })
+    const where = { location: first.location, threadId: first.threadId }
+    const second = await ask("And the press page.", where)
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(turn).toMatchObject({ turn: { asks: [first.messageId, second.messageId] } })
+
+    // The answer is saved, but settling its deliveries fails; its replay
+    // settles both asks, so the turn is over and the next ask comes at once.
+    const settling = spyOn(deliveryStore, "markThreadDeliveryReplied").mockRejectedValueOnce(
+      new Error("Disk full")
+    )
+    try {
+      await expect(answer(first.threadId, first.messageId, turn.leaseId)).rejects.toThrow("Disk full")
+    } finally {
+      settling.mockRestore()
+    }
+    const third = await ask("Then tell Mara.", where)
+    await answer(first.threadId, first.messageId, turn.leaseId)
+    const states = (await readThreadMessages(finn, first.threadId)).activities
+      .filter((activity) => activity.identityId === turn.identityId)
+      .map((activity) => [activity.messageId, activity.state])
+    expect(states).toEqual(
+      expect.arrayContaining([
+        [first.messageId, "replied"],
+        [second.messageId, "replied"],
+      ])
+    )
+    // An open page sees the same: the second ask answered, the server's own
+    // keys left out.
+    const pushed: Array<{ data?: Record<string, unknown> }> = []
+    const manager = new WsManager()
+    manager.subscribe(
+      {
+        data: { spaceId: "__worktable_threads__", canReadThreads: true },
+        send(value) {
+          pushed.push(JSON.parse(value))
+        },
+        close() {},
+      },
+      "__worktable_threads__"
+    )
+    await manager.handleChange({ type: "thread", location: first.location, threadId: first.threadId })
+    const live = pushed[0]!.data as { messages: Array<{ id: string; responseRequest?: { status: string } }> }
+    expect(live).not.toHaveProperty("turnAnswers")
+    expect(live).not.toHaveProperty("roomMessages")
+    expect(live.messages.find((message) => message.id === second.messageId)?.responseRequest).toMatchObject({
+      status: "responded",
+    })
+    const next = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(next).not.toHaveProperty("interrupted")
+    expect(next).toMatchObject({ turn: { asks: [third.messageId] } })
+
+    await answer(first.threadId, third.messageId, next.leaseId)
+
+    // Taken off Atlas while Atlas's answer is being posted, the turn's other
+    // ask isn't settled by it, so assigned back it comes to Atlas again.
+    const fourth = await ask("And the docs.", where)
+    const fifth = await ask("And the blog.", where)
+    const last = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(last).toMatchObject({ turn: { asks: [fourth.messageId, fifth.messageId] } })
+    const reassign = (identityId: string | null) =>
+      assignResponseRequest(finn, { ...where, messageId: fifth.messageId, identityId })
+    const asks = deliveryStore.turnAsks
+    const racing = spyOn(deliveryStore, "turnAsks").mockImplementationOnce(async (input) => {
+      const taken = await asks(input)
+      await reassign(null)
+      return taken
+    })
+    try {
+      await answer(first.threadId, fourth.messageId, last.leaseId)
+    } finally {
+      racing.mockRestore()
+    }
+    await reassign(last.identityId)
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toMatchObject({
+      messageId: fifth.messageId,
+      turn: { asks: [fifth.messageId] },
+    })
+  })
+
   it("asks for a line once it is assigned, though its turn handed it out to read", async () => {
     const turns = { turns: true }
     const ask = await postThreadMessage(finn, {

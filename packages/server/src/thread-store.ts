@@ -33,6 +33,7 @@ import {
   ROOM_MESSAGES_KEPT,
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
+  ROOM_PERSON_WORDS_KEY,
   threadPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,
@@ -336,6 +337,47 @@ async function writeThreadFile(thread: Thread): Promise<void> {
       unsuppressPath(path)
       unsuppressPath(tmp)
     }, 200)
+  }
+}
+
+// What a thread file keeps for the server alone: who people's mentions asked,
+// which messages were the room's or a person's own words, and which asks a
+// reply answered in its turn. A page shows each message's asks through its
+// activity, never the thread's whole history.
+const SERVER_THREAD_KEYS = [
+  MENTION_ASKS_KEY,
+  BODY_MENTIONS_KEY,
+  ROOM_MESSAGES_KEY,
+  ROOM_PERSON_WORDS_KEY,
+  PERSON_WORDS_KEY,
+  TURN_ANSWERS_KEY,
+] as const
+
+/** A message as a reader sees it: an assignment its asker's turn answered reads as answered. */
+export function messageForClient<Message extends ThreadMessage>(
+  thread: Thread,
+  message: Message
+): Message {
+  const assignment = messageAssignment(thread, message)
+  return assignment === message.responseRequest
+    ? message
+    : { ...message, responseRequest: assignment }
+}
+
+/**
+ * A thread as a reader sees it, over the API or the socket: without the
+ * server's own keys, and with each message as {@link messageForClient} shows
+ * it. `messages` narrows it to a page.
+ */
+export function threadForClient(
+  thread: Thread,
+  messages: readonly ThreadMessage[] = thread.messages
+): Thread {
+  const shown: Record<string, unknown> & Thread = { ...thread }
+  for (const key of SERVER_THREAD_KEYS) delete shown[key]
+  return {
+    ...shown,
+    messages: messages.map((message) => messageForClient(thread, message)),
   }
 }
 

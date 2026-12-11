@@ -583,7 +583,7 @@ function ThreadConversation({
             eager
             className={rows.length === 0 ? undefined : GROUP_GAP}
           >
-            <Marker variant="separator" className="text-xs">
+            <Marker variant="separator" className="text-xs font-normal">
               <MarkerContent>
                 {formatThreadDate(message.createdAt)}
               </MarkerContent>
@@ -952,7 +952,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
       >
         {showsHeader ? (
           <MessageHeader className="h-7 gap-2 overflow-visible px-0">
-            <span className="truncate text-[0.9375rem] leading-5 font-semibold text-foreground">
+            <span className="truncate text-[0.9375rem] leading-5 font-medium text-foreground">
               {authorLabel}
             </span>
             <MessageTime iso={message.createdAt} />
@@ -964,7 +964,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
           ) : (
             // Speaking as another of the viewer's identities: say which.
             <MessageHeader className="h-6 justify-end px-0">
-              <span className="truncate text-xs font-semibold text-foreground">
+              <span className="truncate text-xs font-medium text-foreground">
                 {authorLabel}
               </span>
             </MessageHeader>

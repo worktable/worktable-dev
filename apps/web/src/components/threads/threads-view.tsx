@@ -717,7 +717,12 @@ function ThreadDetail({
         if (cleared === latest) return current
         return removeThreadDraft(current, activeDraftKey)
       })
-      requestAnimationFrame(() => composerRef.current?.focus())
+      // Focus comes back only if something took it: refocusing a box that
+      // still has it would bounce a phone's keyboard.
+      requestAnimationFrame(() => {
+        const box = composerRef.current
+        if (box && document.activeElement !== box) box.focus()
+      })
     } catch (error) {
       setSendFailure({
         draftKey: activeDraftKey,
@@ -1073,7 +1078,9 @@ function ThreadDetail({
           onChange={setDraft}
           onSubmit={() => void submit()}
           pending={pending}
-          disabled={Boolean(threadId && participantsQuery.isFetching)}
+          // While participants refresh, sending waits; the box stays
+          // editable and focused rather than disabled.
+          canSubmit={!(threadId && participantsQuery.isFetching)}
           error={activeSendError}
           placeholder={threadPlaceholder(
             threadMembers.length,

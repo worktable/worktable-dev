@@ -195,6 +195,10 @@ export function Composer({
               className={cn("shrink-0 rounded-full", className)}
               aria-label={label}
               disabled={pending || disabled || !canSubmit || !value.trim()}
+              // Sending keeps the text box focused, so a phone's keyboard
+              // stays up through a send instead of dropping and coming back.
+              onPointerDown={(event) => event.preventDefault()}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={onSubmit}
             />
           }
@@ -355,7 +359,7 @@ export function Composer({
         placeholder={placeholder}
         className={cn(
           sizing.text,
-          "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:text-muted-foreground",
+          "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:font-normal placeholder:text-muted-foreground",
           // A chat composer is one line on a phone, two on a wider screen.
           line ? "min-h-11 sm:min-h-[calc(2lh+1rem)]" : "min-h-[calc(2lh+1rem)]"
         )}

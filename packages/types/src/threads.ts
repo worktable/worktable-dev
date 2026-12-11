@@ -629,7 +629,6 @@ export function threadRoomMessages(thread: object): string[] {
   return parsed.success ? parsed.data : []
 }
 
-/** A thread's mention-asks by message, read once for a pass over the thread. */
 /**
  * Assignments a reply answered as part of its turn, beside the one it names:
  * a reply under a turn's lease answers every ask the turn handed its
@@ -704,6 +703,7 @@ export function messageAssignment(
   return request ? askInTurn(thread, message.id, request) : request
 }
 
+/** A thread's mention-asks by message, read once for a pass over the thread. */
 export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
   const byMessage = new Map<string, ThreadAsk[]>()
   for (const { messageId, ...ask } of threadMentionAsks(thread)) {

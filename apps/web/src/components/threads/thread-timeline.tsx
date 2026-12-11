@@ -901,10 +901,11 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   const showsHeader = !own && !groupedWithPrevious
   const actions = (
     <MessageActions
-      // Your own: beside the bubble; a phone has no room there, so above it.
+      // Your own: beside the bubble; a phone has no room there, so above it,
+      // over the bubble's top padding and clear of its text.
       className={
         own
-          ? "max-sm:top-auto max-sm:bottom-full max-sm:mb-1 sm:end-full sm:top-0.5 sm:me-1"
+          ? "max-sm:top-auto max-sm:bottom-full max-sm:-mb-2 sm:end-full sm:top-0.5 sm:me-1"
           : undefined
       }
     >
@@ -1185,7 +1186,7 @@ function MessageActions({
   return (
     <span
       className={cn(
-        "message-floating absolute end-0 top-0 z-10 flex items-center gap-0.5",
+        "message-floating absolute end-0 top-0 z-10 flex w-max items-center gap-0.5 whitespace-nowrap",
         className
       )}
     >

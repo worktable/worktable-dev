@@ -107,6 +107,7 @@ export function endpoints(fixture: FixtureManifest): Endpoint[] {
     ]
   return [
     { name: "spaces", paths: () => ["/api/spaces"] },
+    { name: "home", paths: () => ["/api/home?limit=6&timezoneOffset=0"] },
     {
       name: "documents",
       paths: () => [`/api/spaces/${space}/documents?includeArchived=false`],

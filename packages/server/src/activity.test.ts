@@ -18,7 +18,7 @@ import {
   type SpaceFile,
 } from "@worktable/types"
 import { Hono } from "hono"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -789,6 +789,32 @@ describe("workspace activity", () => {
     const pending = await request<PendingResult>("/api/pending")
     expect(pending.items).toHaveLength(12)
     expect(pending.total).toBe(12)
+  })
+
+  it("shows history another process wrote since Home last read it", async () => {
+    await writeDocAt("plans/a")
+    await drainActivity()
+    // Past the window in which a just-written file can't be trusted, so
+    // this read is kept.
+    setSystemTime(new Date(Date.now() + 5_000))
+    const before = await request<HomeFeed>("/api/home")
+    expect(before.runs.map((run) => run.actor.kind)).toEqual(["agent"])
+
+    // Another server on the same Worktable records the owner's edit.
+    const files = await readdir(appDir, { recursive: true })
+    const log = join(appDir, files.find((file) => file.endsWith("company.jsonl"))!)
+    const [line] = (await readFile(log, "utf8")).split("\n")
+    const edit = {
+      ...JSON.parse(line!),
+      id: "outside-edit",
+      action: "doc.edited",
+      actor: { kind: "person", id: "local:owner" },
+      at: new Date().toISOString(),
+    }
+    await appendFile(log, `${JSON.stringify(edit)}\n`)
+
+    const after = await request<HomeFeed>("/api/home")
+    expect(after.runs.map((run) => run.actor.kind)).toEqual(["person"])
   })
 
   it("gives Home one row per sitting, and each place its two weeks", async () => {

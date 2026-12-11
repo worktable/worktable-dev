@@ -87,8 +87,18 @@ import {
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
-import "./thread-chat.css"
+import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
+
+// The chat look's styles come with this code rather than as a stylesheet of
+// their own, which every page's entry would have to list. The app renders
+// only in the browser, so they're in place before a thread first draws.
+const chatStyleSheet =
+  document.getElementById("thread-chat-styles") ??
+  document.head.appendChild(
+    Object.assign(document.createElement("style"), { id: "thread-chat-styles" })
+  )
+chatStyleSheet.textContent = chatStyles
 
 const NO_ACTIVITIES: ThreadActivity[] = []
 

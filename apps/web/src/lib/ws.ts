@@ -378,9 +378,7 @@ const THREAD_EVENTS = new Set([
   "thread_update",
   "thread_deleted",
   "thread_activity",
-  "thread_places",
 ])
-
 
 /**
  * Apply one thread event to cached threads. A named thread change patches the
@@ -399,13 +397,6 @@ export function applyThreadEvent(
   }))
   const pending = { queryKey: activityQueryKeys.pending }
   const activity = { queryKey: activityQueryKeys.all }
-  // Read places and held turns (preview) are patched by a module loaded
-  // when one arrives, so they stay off the startup bundle.
-  if (message.type === "thread_places" || message.turns)
-    void import("./thread-chat-events").then(({ applyThreadChatEvent }) =>
-      applyThreadChatEvent(queryClient, location, message)
-    )
-  if (message.type === "thread_places") return
   if (message.type === "thread_activity") {
     const update = message.data as ThreadActivity | undefined
     // A comment's delivery reports its comment where a thread's names its

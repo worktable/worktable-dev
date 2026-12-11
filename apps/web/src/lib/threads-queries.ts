@@ -179,7 +179,7 @@ export function preloadThreadParticipants(
 }
 
 /** Whether this tab hears changes to threads at the location as they happen. */
-export function threadChangesLive(location: ThreadLocation): boolean {
+function threadChangesLive(location: ThreadLocation): boolean {
   return (
     isSpaceLive(THREAD_STREAM) ||
     (location.kind === "space" && isSpaceLive(location.spaceId))

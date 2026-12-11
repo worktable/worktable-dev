@@ -58,8 +58,10 @@ import { toast } from "@worktable/ui/components/sonner"
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
+import { applyThreadChatEvent } from "@/lib/thread-chat-events"
+import { useQueryClient } from "@tanstack/react-query"
+import { subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
-  threadChangesLive,
   useThread,
   useThreadMutations,
   useThreadParticipants,
@@ -390,6 +392,18 @@ function ThreadDetail({
     (place) => place.memberId === viewerMemberId
   )?.sequence
   const placeLocationKey = threadLocationKey(selectedLocation)
+  // Places and held turns arrive on the shared thread stream; the open chat
+  // listens for its own, so none of this loads with the app.
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (!chat || !threadId) return
+    return subscribeToWorktableThreadEvents((message) => {
+      if (message.threadId === threadId)
+        applyThreadChatEvent(queryClient, selectedLocation, message)
+    })
+    // The location is named by its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat, threadId, placeLocationKey, queryClient])
   useEffect(() => {
     if (!chat || !threadId || newestSequence === undefined) return
     if (ownPlace !== undefined && ownPlace >= newestSequence) return
@@ -983,19 +997,16 @@ function ThreadDetail({
                   places: threadQuery.data.places,
                   turns: threadQuery.data.turns ?? [],
                   onSettleFailed: (messageId, identityId, action) =>
+                    // The thread's socket events show what changed.
                     threadAction(
-                      async () => {
-                        await settleFailedThreadAsk(
+                      () =>
+                        settleFailedThreadAsk(
                           selectedLocation,
                           threadId,
                           messageId,
                           identityId,
                           action
-                        )
-                        // The socket shows it when it's open; else read again.
-                        if (!threadChangesLive(selectedLocation))
-                          await threadQuery.refetch()
-                      },
+                        ),
                       action === "retry" ? "Could not retry" : "Could not let go"
                     ),
                 }

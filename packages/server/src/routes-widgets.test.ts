@@ -545,4 +545,39 @@ describe("widget REST routes", () => {
     expect(metadata.json.widget.permissions).not.toHaveProperty("workspaceRead");
     expect(metadata.json.widget.permissions).not.toHaveProperty("workspaceWrite");
   });
+
+  it("locks scriptless HTML docs to their injected runtime hash while keeping scripted pages unsafe-inline", async () => {
+    const staticHtml =
+      '<!doctype html><html><head></head><body><!-- <script>ignored</script> --><a href="https://mobbin.com/screens/1">Ref</a></body></html>';
+    const createdStatic = await req(app, "POST", "/api/spaces/meta/widgets", {
+      id: "static-refs",
+      name: "Static Refs",
+      html: staticHtml,
+    });
+    expect(createdStatic.status).toBe(201);
+    const staticRes = await req(app, "GET", "/api/spaces/meta/widgets/static-refs/content");
+    const staticCsp = staticRes.headers.get("content-security-policy") ?? "";
+    expect(staticCsp).toMatch(/script-src 'sha256-[A-Za-z0-9+/=]+'/);
+    expect(staticCsp).not.toContain("script-src 'unsafe-inline'");
+    expect(staticCsp).not.toContain("allow-popups");
+    expect(staticRes.text).toContain('"scripted":false');
+
+    for (const [id, html] of [
+      ["script-tag", "<!doctype html><body><script>window.x=1</script></body>"],
+      ["inline-handler", '<!doctype html><body><button onclick="alert(1)">Go</button></body>'],
+      ["js-url", '<!doctype html><body><a href="&#x6a;avascript:alert(1)">Go</a></body>'],
+    ] as const) {
+      const created = await req(app, "POST", "/api/spaces/meta/widgets", {
+        id,
+        name: id,
+        html,
+      });
+      expect(created.status).toBe(201);
+      const res = await req(app, "GET", `/api/spaces/meta/widgets/${id}/content`);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).toContain("script-src 'unsafe-inline'");
+      expect(csp).not.toContain("allow-popups");
+      expect(res.text).toContain('"scripted":true');
+    }
+  });
 });

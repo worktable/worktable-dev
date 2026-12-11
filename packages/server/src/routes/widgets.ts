@@ -16,7 +16,7 @@ import { readDocumentCatalogSnapshot } from "../document-query.ts";
 import { getWidgetContentPath, getWidgetPath, listWidgets, readWidget, readWidgetDocument, setWidgetArchived, updateWidgetMetadata, withWidgetWriteLock, writeWidget } from "../widget-store.ts";
 import { createRecord, deleteRecord, queryRecords, readRecord, readWidgetState, RecordQueryError, updateRecord, writeWidgetState } from "../record-store.ts";
 import { recordRevision } from "../record-revision.ts";
-import { applyWidgetTheme, getBlockingWidgetIssue, injectWidgetHostStyles, injectWidgetRuntime, normalizeTheme, validateWidgetHtml } from "../widget-authoring.ts";
+import { applyWidgetTheme, getBlockingWidgetIssue, hasAuthoredScripts, injectWidgetHostStyles, injectWidgetRuntime, normalizeTheme, validateWidgetHtml, widgetRuntimeScriptHash } from "../widget-authoring.ts";
 import { htmlSpaceImagesEnabled, inlineHtmlSpaceImages } from "../html-space-images.ts";
 import { builtFrame, builtFrameResponse } from "../html-frame-cache.ts";
 import { workspaceCacheKey } from "../workspace.ts";
@@ -479,16 +479,27 @@ async function handleGetContent(c: Context, spaceId: string, widgetId: string): 
   const revision = await htmlContentRevisionOf(spaceId, widgetId, document, { lockHeld: true });
   const withheld = htmlSpaceImagesEnabled() && widget.spaceImages === true && !images;
   const current = !withheld && c.req.query("rev") === revision;
+  const scripted = hasAuthoredScripts(data);
+  const scriptSrc = scripted
+    ? undefined
+    : widgetRuntimeScriptHash(spaceId, widgetId);
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": buildWidgetCsp(widget.permissions?.network ? true : (widget.permissions?.sites ?? []), new URL(c.req.url).origin),
+    "Content-Security-Policy": buildWidgetCsp(
+      widget.permissions?.network ? true : (widget.permissions?.sites ?? []),
+      new URL(c.req.url).origin,
+      { scriptSrc }
+    ),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": current
       ? "private, max-age=31536000, immutable"
       : "private, no-cache",
     ...(current ? { Vary: "Cookie, Authorization" } : {}),
   };
-  const themedHtml = () => injectWidgetRuntime(applyWidgetTheme(data, theme), spaceId, widgetId);
+  const themedHtml = () =>
+    injectWidgetRuntime(applyWidgetTheme(data, theme), spaceId, widgetId, {
+      scripted,
+    });
   if (!images) return new Response(themedHtml(), { headers });
   // A frame with Space images is kept built and compressed by its revision.
   const key = `${workspaceCacheKey()}\0${spaceId}\0${widgetId}\0${revision}\0${theme}`;

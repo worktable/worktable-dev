@@ -45,7 +45,10 @@ import {
   type PageAnnotationsAction,
   type PageOverflowAction,
 } from "@/hooks/use-page-meta"
-import { resolveWidgetApiTarget } from "@/lib/widget-broker"
+import {
+  parseWidgetExternalLink,
+  resolveWidgetApiTarget,
+} from "@/lib/widget-broker"
 import {
   mutateDocument,
   resolveDocumentNavigation,
@@ -454,8 +457,23 @@ function WidgetDetailPage({
     [revealElement]
   )
 
+  const [pendingLink, setPendingLink] = useState<{
+    href: string
+    host: string
+  } | null>(null)
+  const linkCancelRef = useRef<HTMLButtonElement | null>(null)
+  const closeLinkPrompt = useCallback((returnFocus = false) => {
+    setPendingLink(null)
+    if (returnFocus) iframeRef.current?.focus()
+  }, [])
+  if (elementComments.mode && pendingLink !== null) setPendingLink(null)
+  useEffect(() => {
+    if (pendingLink) linkCancelRef.current?.focus()
+  }, [pendingLink])
+
   useEffect(() => {
     setDiagnostics([])
+    setPendingLink(null)
   }, [spaceId, widgetId, frameSrc])
 
   // Reset the version rail and annotations when navigating to a different widget.
@@ -511,14 +529,17 @@ function WidgetDetailPage({
     // or navigation authority by announcing themselves again.
     let navigationToken: string | null = null
     let navigationGeneration = 0
+    let frameScripted = true
     let acceptingNavigationHandshake = true
     let observedInitialLoad = false
     let disposed = false
     const revokeFrameAuthority = () => {
       navigationToken = null
+      frameScripted = true
       acceptingNavigationHandshake = false
       navigationGeneration += 1
       subscribedCollections.current.clear()
+      setPendingLink(null)
     }
     const handleIframeLoad = () => {
       acceptingNavigationHandshake = false
@@ -567,6 +588,7 @@ function WidgetDetailPage({
           data.navigationToken.length >= 16
         ) {
           navigationToken = data.navigationToken
+          frameScripted = (data as { scripted?: unknown }).scripted !== false
           // Sent even at the top: an address that names a section would
           // otherwise move a reader who had scrolled back up.
           if (frameScroll.current)
@@ -621,6 +643,18 @@ function WidgetDetailPage({
       if (data?.type === "worktable.image.open") {
         if (data.spaceId === spaceId && data.widgetId === widgetId)
           onFrameImages(data)
+        return
+      }
+      if (data?.type === "worktable.link.open") {
+        if (data.spaceId !== spaceId || data.widgetId !== widgetId) return
+        const link = parseWidgetExternalLink((data as { url?: unknown }).url)
+        if (!link) return
+        if (!frameScripted && navigator.userActivation?.isActive !== false) {
+          setPendingLink(null)
+          window.open(link.href, "_blank", "noopener,noreferrer")
+        } else {
+          setPendingLink(link)
+        }
         return
       }
       if (data?.type === "worktable.network.blocked") {
@@ -822,7 +856,8 @@ function WidgetDetailPage({
   useEffect(() => {
     if (!overlayFullscreen) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOverlayFullscreen(false)
+      if (!event.defaultPrevented && event.key === "Escape")
+        setOverlayFullscreen(false)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -1113,6 +1148,47 @@ function WidgetDetailPage({
               <span aria-hidden>·</span>
               <kbd className="font-sans">Esc</kbd>
             </p>
+          )}
+          {pendingLink && !elementComments.mode && (
+            <div
+              role="dialog"
+              aria-label="Open link"
+              aria-describedby="worktable-html-link-prompt"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  closeLinkPrompt(true)
+                }
+              }}
+              className="overlay-floating absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl bg-popover py-2 pr-2 pl-4 text-sm text-popover-foreground print:hidden"
+            >
+              <span
+                id="worktable-html-link-prompt"
+                title={pendingLink.href}
+                className="min-w-0 truncate pr-2"
+              >
+                Open {pendingLink.host}?
+              </span>
+              <Button
+                ref={linkCancelRef}
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => closeLinkPrompt(true)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                onClick={() => {
+                  window.open(pendingLink.href, "_blank", "noopener,noreferrer")
+                  closeLinkPrompt(true)
+                }}
+              >
+                Open link
+              </Button>
+            </div>
           )}
           <div className="overlay-floating absolute top-3 right-3 z-10 flex items-center gap-0.5 rounded-lg bg-popover p-0.5">
             {validated && !readOnly && !previewVersionId && (

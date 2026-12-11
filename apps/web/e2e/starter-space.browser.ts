@@ -995,3 +995,126 @@ test("HTML documents become readable from the runtime ready signal", async ({
     frame.getByRole("heading", { name: "Edited elsewhere" })
   ).toBeVisible({ timeout: 15_000 })
 })
+
+test("HTML documents open external links directly when scriptless and confirm when scripted", async ({
+  context,
+  page,
+}) => {
+  await context.route("https://mobbin.example/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><body><h1>External Reference</h1></body>",
+    })
+  )
+
+  const staticDoc = await page.request.post(
+    `${harness.apiUrl}/api/spaces/welcome/widgets`,
+    {
+      data: {
+        id: "external-links-static",
+        name: "Static Links",
+        html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><a href="#details">Jump</a><figure><a href="https://mobbin.example/screens/1"><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Reference screen" width="80" height="80"></a></figure><section id="details"><h2>Details</h2></section></main></body></html>`,
+      },
+    }
+  )
+  expect(staticDoc.ok(), await staticDoc.text()).toBe(true)
+
+  const cspErrors: string[] = []
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && msg.text().includes("Content Security Policy"))
+      cspErrors.push(msg.text())
+  })
+
+  await page.goto(
+    new URL("/spaces/welcome/documents/external-links-static", harness.webUrl)
+      .href,
+    { waitUntil: "domcontentloaded" }
+  )
+  const frame = page.frameLocator("iframe[data-worktable-widget-frame]")
+  await expect(frame.getByRole("link", { name: "Reference screen" })).toBeVisible({
+    timeout: 30_000,
+  })
+  expect(cspErrors).toEqual([])
+
+  // Static HTML doc opens external links directly in a new tab without navigating the iframe.
+  const staticFrameUrl = page
+    .frames()
+    .find((candidate) => candidate.url().includes("/content"))
+    ?.url()
+  const directPopup = page.waitForEvent("popup")
+  await frame.getByRole("link", { name: "Reference screen" }).click()
+  const openedStatic = await directPopup
+  await expect(openedStatic).toHaveURL("https://mobbin.example/screens/1")
+  await openedStatic.close()
+  await expect(page.getByRole("dialog", { name: "Open link" })).toHaveCount(0)
+  expect(
+    page.frames().find((candidate) => candidate.url().includes("/content"))?.url()
+  ).toBe(staticFrameUrl)
+
+  // Comment mode picks the link element instead of opening the external site.
+  let commentPopupOpened = false
+  page.once("popup", () => {
+    commentPopupOpened = true
+  })
+  await page.getByRole("button", { name: "Comment", exact: true }).click()
+  await frame.getByRole("link", { name: "Reference screen" }).click()
+  await expect(page.getByRole("dialog", { name: "Add Comment" })).toBeVisible()
+  expect(commentPopupOpened).toBe(false)
+
+  // Scripted HTML doc rejects synthetic/forged opens and confirms real link clicks.
+  const scriptedDoc = await page.request.post(
+    `${harness.apiUrl}/api/spaces/welcome/widgets`,
+    {
+      data: {
+        id: "external-links-scripted",
+        name: "Scripted Links",
+        html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><a id="ext" href="https://mobbin.example/screens/2">View screen</a><button id="forge" type="button">Forge</button></main><script>
+          document.getElementById("forge").addEventListener("click", () => {
+            document.getElementById("ext").click();
+            window.parent.postMessage({ type: "worktable.link.open", spaceId: "welcome", widgetId: "external-links-scripted", navigationToken: "forged", url: "https://mobbin.example/forged" }, "*");
+          });
+        </script></body></html>`,
+      },
+    }
+  )
+  expect(scriptedDoc.ok(), await scriptedDoc.text()).toBe(true)
+
+  await page.goto(
+    new URL("/spaces/welcome/documents/external-links-scripted", harness.webUrl)
+      .href,
+    { waitUntil: "domcontentloaded" }
+  )
+  await expect(frame.getByRole("link", { name: "View screen" })).toBeVisible({
+    timeout: 30_000,
+  })
+  const scriptedFrameUrl = page
+    .frames()
+    .find((candidate) => candidate.url().includes("/content"))
+    ?.url()
+
+  await frame.getByRole("button", { name: "Forge" }).click()
+  await expect(page.getByRole("dialog", { name: "Open link" })).toHaveCount(0)
+  expect(
+    page.frames().find((candidate) => candidate.url().includes("/content"))?.url()
+  ).toBe(scriptedFrameUrl)
+
+  await frame.getByRole("link", { name: "View screen" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open link" })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText("Open mobbin.example?")
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+
+  await frame.getByRole("link", { name: "View screen" }).click()
+  await expect(dialog).toBeVisible()
+  const confirmedPopup = page.waitForEvent("popup")
+  await dialog.getByRole("button", { name: "Open link" }).click()
+  const openedScripted = await confirmedPopup
+  await expect(openedScripted).toHaveURL("https://mobbin.example/screens/2")
+  await openedScripted.close()
+  await expect(dialog).toBeHidden()
+  expect(
+    page.frames().find((candidate) => candidate.url().includes("/content"))?.url()
+  ).toBe(scriptedFrameUrl)
+})

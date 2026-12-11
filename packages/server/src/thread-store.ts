@@ -27,9 +27,13 @@ import {
   BODY_MENTIONS_KEY,
   threadBodyMentions,
   MENTION_ASKS_KEY,
+  TURN_ANSWERS_KEY,
+  messageAssignment,
+  threadTurnAnswers,
   ROOM_MESSAGES_KEPT,
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
+  ROOM_PERSON_WORDS_KEY,
   threadPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,
@@ -147,6 +151,11 @@ export interface AppendThreadMessageInput {
    * since, nothing is saved: the post is refused with what they wrote.
    */
   readThrough?: number
+  /**
+   * The rest of the turn this reply answers: other messages whose open ask
+   * of the writer's identity it answers too, beside the one it names.
+   */
+  alsoAnswers?: readonly string[]
   participants?: ParticipantRef[]
   availableParticipants?: ParticipantRef[]
 }
@@ -328,6 +337,47 @@ async function writeThreadFile(thread: Thread): Promise<void> {
       unsuppressPath(path)
       unsuppressPath(tmp)
     }, 200)
+  }
+}
+
+// What a thread file keeps for the server alone: who people's mentions asked,
+// which messages were the room's or a person's own words, and which asks a
+// reply answered in its turn. A page shows each message's asks through its
+// activity, never the thread's whole history.
+const SERVER_THREAD_KEYS = [
+  MENTION_ASKS_KEY,
+  BODY_MENTIONS_KEY,
+  ROOM_MESSAGES_KEY,
+  ROOM_PERSON_WORDS_KEY,
+  PERSON_WORDS_KEY,
+  TURN_ANSWERS_KEY,
+] as const
+
+/** A message as a reader sees it: an assignment its asker's turn answered reads as answered. */
+export function messageForClient<Message extends ThreadMessage>(
+  thread: Thread,
+  message: Message
+): Message {
+  const assignment = messageAssignment(thread, message)
+  return assignment === message.responseRequest
+    ? message
+    : { ...message, responseRequest: assignment }
+}
+
+/**
+ * A thread as a reader sees it, over the API or the socket: without the
+ * server's own keys, and with each message as {@link messageForClient} shows
+ * it. `messages` narrows it to a page.
+ */
+export function threadForClient(
+  thread: Thread,
+  messages: readonly ThreadMessage[] = thread.messages
+): Thread {
+  const shown: Record<string, unknown> & Thread = { ...thread }
+  for (const key of SERVER_THREAD_KEYS) delete shown[key]
+  return {
+    ...shown,
+    messages: messages.map((message) => messageForClient(thread, message)),
   }
 }
 
@@ -1603,8 +1653,19 @@ export async function appendThreadMessage(
     // A mention that asked this identity is answered by replying to it, and
     // a person's reply lets go of every other mention that asked them.
     let answeredMention = false
+    const alsoAnswers = new Set(input.alsoAnswers ?? [])
+    // An ask a reply's turn answered already is answered: nothing answers it again.
+    const answeredInTurn = new Set(
+      threadTurnAnswers(thread).map(
+        (answer) => `${answer.messageId}\0${answer.identityId}`
+      )
+    )
     const mentionAsks = threadMentionAsks(thread).map((ask) => {
-      if (ask.status !== "open") return ask
+      if (
+        ask.status !== "open" ||
+        answeredInTurn.has(`${ask.messageId}\0${ask.identityId}`)
+      )
+        return ask
       if (ask.messageId === answeredId && ask.identityId === intent.authorIdentityId) {
         answeredMention = true
         return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
@@ -1616,12 +1677,32 @@ export async function appendThreadMessage(
     mentionAsks.push(
       ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
     )
+    // Other asks of its turn this reply answers too, assignments and
+    // mentions alike. An ask is answered by the reply that names it, so
+    // these are kept beside the thread and the asks themselves are left as
+    // they are; only the named one carries this reply.
+    const turnAnswers = thread.messages.flatMap((candidate) =>
+      candidate.id === answeredId || !alsoAnswers.has(candidate.id)
+        ? []
+        : messageAsks(thread, candidate)
+            .filter(
+              (ask) =>
+                ask.status === "open" &&
+                ask.identityId === intent.authorIdentityId
+            )
+            .map((ask) => ({
+              messageId: candidate.id,
+              identityId: ask.identityId,
+              respondedBy: message.id,
+              resolvedAt: now,
+            }))
+    )
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
         const assigned =
           request?.identityId === intent.authorIdentityId &&
-          request.status === "open"
+          messageAssignment(thread, candidate)?.status === "open"
         if (!assigned && answeredMention) return candidate
         if (!assigned) {
           throw new ThreadError(
@@ -1665,6 +1746,9 @@ export async function appendThreadMessage(
       revision: stored.revision + 1,
       messages: [...messages, message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+      ...(turnAnswers.length
+        ? { [TURN_ANSWERS_KEY]: [...threadTurnAnswers(named), ...turnAnswers] }
+        : {}),
       ...(input.mentionedIdentityIds?.length
         ? {
             [BODY_MENTIONS_KEY]: {
@@ -2014,7 +2098,8 @@ export async function assignThreadMessage(
       throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
     }
     replacedIdentityId = message.responseRequest?.identityId
-    if (message.responseRequest?.status === "responded") {
+    // Answered as part of a reply's turn counts as answered here too.
+    if (messageAssignment(prepared, message)?.status === "responded") {
       throw new ThreadError(
         "FORBIDDEN",
         "A completed assignment cannot be changed"
@@ -2097,7 +2182,11 @@ export async function withdrawThreadRequests(
     let changed = false
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
-      if (request?.status !== "open" || !identityIds.has(request.identityId)) {
+      if (
+        messageAssignment(thread, candidate)?.status !== "open" ||
+        !request ||
+        !identityIds.has(request.identityId)
+      ) {
         return candidate
       }
       changed = true

@@ -9,7 +9,7 @@ import {
 import { docSnapshotRevision } from "./document-content-revision.ts"
 import { readWidget } from "./widget-store.ts"
 import { readChangedRecord } from "./workspace-record-change.ts"
-import { readThread } from "./thread-store.ts"
+import { readThread, threadForClient } from "./thread-store.ts"
 import { getThreadActivity } from "./thread-delivery-store.ts"
 import { logError } from "./debug-log.ts"
 import { participantKey } from "./participant-store.ts"
@@ -292,7 +292,7 @@ export class WsManager {
               location,
               spaceId,
               threadId: event.threadId,
-              data: thread,
+              data: threadForClient(thread),
             }
           : {
               type: "thread_deleted",

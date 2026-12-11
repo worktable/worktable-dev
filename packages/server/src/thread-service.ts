@@ -36,13 +36,10 @@ import {
   ThreadTitleSchema,
   type ThreadRenameResult,
   bodyMentions,
-  BODY_MENTIONS_KEY,
   threadBodyMentions,
-  MENTION_ASKS_KEY,
-  ROOM_MESSAGES_KEY,
-  ROOM_PERSON_WORDS_KEY,
-  PERSON_WORDS_KEY,
+  messageAssignment,
   threadRoomMessages,
+  threadTurnAnswers,
   mentionAsksByMessage,
   messageAsks,
 } from "@worktable/types"
@@ -63,6 +60,7 @@ import {
   noteRoomMessage,
   retireRoomMessage,
   retireSeenLines,
+  turnAsks,
   noteThreadMessage,
   turnReadAt,
   noteTurnReadThrough,
@@ -99,6 +97,8 @@ import {
   findThread,
   normalizeThreadLocation,
   readThread,
+  messageForClient,
+  threadForClient,
   threadTitleChosen,
   renameThread,
   scanAllThreadDigests,
@@ -501,19 +501,12 @@ async function readResult(
       identity.status === "active"
   )
   const latestSequence = thread.messages.at(-1)?.sequence ?? 0
-  // Whom people's mentions asked is the server's to keep: a page shows each
-  // message's asks through its activity, never the thread's whole history.
-  const shown: Record<string, unknown> & typeof thread = { ...thread }
-  delete shown[MENTION_ASKS_KEY]
-  delete shown[BODY_MENTIONS_KEY]
-  delete shown[ROOM_MESSAGES_KEY]
-  delete shown[ROOM_PERSON_WORDS_KEY]
-  delete shown[PERSON_WORDS_KEY]
+  const shown = threadForClient(thread, messages)
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
-    thread: { ...shown, messages },
-    messages,
+    thread: shown,
+    messages: shown.messages,
     cursor:
       messages.at(-1)?.sequence ??
       (options.after === undefined
@@ -637,6 +630,8 @@ export async function postThreadMessageWithStored(
     (input.spaceId ? { kind: "space", spaceId: input.spaceId } : undefined)
   let recipient: ParticipantRef | undefined
   let result: Awaited<ReturnType<typeof createThread>>
+  // Other asks of a turn this reply answers, beside the one it names.
+  let alsoAnswers: string[] = []
 
   if (input.threadId) {
     let existing = await findThread(input.threadId, location)
@@ -822,6 +817,22 @@ export async function postThreadMessageWithStored(
               .reduce((newest, message) => Math.max(newest, message.sequence), 0)
       }
       const replyLocation = location
+      // The turn is the unit: a reply under its lease answers every ask the
+      // turn handed this identity, not only the one it names.
+      alsoAnswers =
+        // Only a claim on the preview surface hands out a turn of several
+        // asks; any other lease holds one.
+        input.deliveryLeaseId && turnMessage
+          ? (
+              await turnAsks({
+                participantId: actor.id,
+                leaseId: input.deliveryLeaseId,
+                identityId: selectedAuthorIdentityId,
+                threadId: existing.id,
+                location: replyLocation,
+              })
+            ).filter((messageId) => messageId !== turnMessage)
+          : []
       const append = async () => {
         await assertCurrentThreadRecipients(
           replyLocation,
@@ -841,6 +852,7 @@ export async function postThreadMessageWithStored(
           idempotencyKey: input.idempotencyKey,
           inReplyTo: input.inReplyTo,
           responseTo,
+          ...(alsoAnswers.length ? { alsoAnswers } : {}),
           expectsReply: input.expectsReply,
           ...(input.answering ? { answering: input.answering } : {}),
           ...(input.title !== undefined ? { nameIfUnnamed: input.title } : {}),
@@ -997,6 +1009,19 @@ export async function postThreadMessageWithStored(
       location: threadLocation(result.thread),
       participantId: actor.id,
       identityId: replyingAs,
+    })
+  }
+  // The other asks of its turn that it answered too, as the thread saved
+  // them: an ask reassigned meanwhile isn't among them, and a replay finds
+  // them though its lease is gone.
+  for (const answer of threadTurnAnswers(result.thread)) {
+    if (answer.respondedBy !== result.message.id) continue
+    await markThreadDeliveryReplied({
+      messageId: answer.messageId,
+      threadId: result.thread.id,
+      location: threadLocation(result.thread),
+      participantId: actor.id,
+      identityId: answer.identityId,
     })
   }
   const resultLocation = threadLocation(result.thread)
@@ -1191,7 +1216,7 @@ export async function postThreadMessageWithStored(
         replies: [],
         timedOut: false,
       },
-      message: result.message,
+      message: messageForClient(result.thread, result.message),
     }
   }
 
@@ -1221,7 +1246,7 @@ export async function postThreadMessageWithStored(
       replies: waited.messages,
       timedOut: waited.timedOut,
     },
-    message: result.message,
+    message: messageForClient(result.thread, result.message),
   }
 }
 
@@ -1830,7 +1855,7 @@ export async function readThreadMessage(
   if (!message) {
     throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
   }
-  return { message }
+  return { message: messageForClient(thread, message) }
 }
 
 /** Whether a thread message still waits on this identity's answer. */
@@ -1985,7 +2010,11 @@ export async function reactToMessage(
       remove: input.remove ?? false,
     }
   )
-  return { threadId: thread.id, revision: thread.revision, message }
+  return {
+    threadId: thread.id,
+    revision: thread.revision,
+    message: messageForClient(thread, message),
+  }
 }
 
 /** The reader lets go of what a thread asked them, without replying. */
@@ -2091,7 +2120,12 @@ export async function waitForThreadReply(
         await input.onProgress?.({ activity })
       }
       if (
-        expectedActivityTerminal(freshAwaitedMessage?.responseRequest, activity)
+        expectedActivityTerminal(
+          freshAwaitedMessage
+            ? messageAssignment(freshThread, freshAwaitedMessage)
+            : undefined,
+          activity
+        )
       ) {
         return {
           ...current,

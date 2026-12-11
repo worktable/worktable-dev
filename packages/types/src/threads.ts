@@ -629,6 +629,80 @@ export function threadRoomMessages(thread: object): string[] {
   return parsed.success ? parsed.data : []
 }
 
+/**
+ * Assignments a reply answered as part of its turn, beside the one it names:
+ * a reply under a turn's lease answers every ask the turn handed its
+ * identity. Kept at the thread's top level like mention-asks, so the
+ * assignment itself is unchanged and an older Worktable shows it open.
+ */
+export const TURN_ANSWERS_KEY = "turnAnswers"
+
+const ThreadTurnAnswerSchema = z
+  .object({
+    messageId: z.string(),
+    identityId: z.string(),
+    respondedBy: z.string(),
+    resolvedAt: z.string(),
+  })
+  .strict()
+
+export type ThreadTurnAnswer = z.infer<typeof ThreadTurnAnswerSchema>
+
+/** A thread's turn answers; none when it has no readable list. */
+export function threadTurnAnswers(thread: object): ThreadTurnAnswer[] {
+  const parsed = z
+    .array(ThreadTurnAnswerSchema)
+    .safeParse((thread as Record<string, unknown>)[TURN_ANSWERS_KEY])
+  return parsed.success ? parsed.data : []
+}
+
+// Read once per thread as it stands: a change makes a new thread object.
+const turnAnswerIndexes = new WeakMap<object, Map<string, ThreadTurnAnswer>>()
+
+function turnAnswerIndex(thread: object): Map<string, ThreadTurnAnswer> {
+  let index = turnAnswerIndexes.get(thread)
+  if (!index) {
+    index = new Map(
+      threadTurnAnswers(thread).map((answer) => [
+        `${answer.messageId}\0${answer.identityId}`,
+        answer,
+      ])
+    )
+    turnAnswerIndexes.set(thread, index)
+  }
+  return index
+}
+
+/** An open ask as it stands: answered by a reply's turn when the thread's turn answers say so. */
+function askInTurn<Ask extends ThreadAsk>(
+  thread: object,
+  messageId: string,
+  ask: Ask
+): Ask {
+  if (ask.status !== "open") return ask
+  const answer = turnAnswerIndex(thread).get(`${messageId}\0${ask.identityId}`)
+  return answer
+    ? {
+        ...ask,
+        status: "responded",
+        respondedBy: answer.respondedBy,
+        resolvedAt: answer.resolvedAt,
+      }
+    : ask
+}
+
+/**
+ * A message's assignment as it stands: answered by a reply's turn when the
+ * thread's turn answers say so, though the assignment still reads open.
+ */
+export function messageAssignment(
+  thread: object,
+  message: Pick<ThreadMessageV3, "id" | "responseRequest">
+): ThreadResponseRequest | undefined {
+  const request = message.responseRequest
+  return request ? askInTurn(thread, message.id, request) : request
+}
+
 /** A thread's mention-asks by message, read once for a pass over the thread. */
 export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
   const byMessage = new Map<string, ThreadAsk[]>()
@@ -650,10 +724,10 @@ export function messageAsks(
   message: ThreadMessageV3,
   mentions: Map<string, ThreadAsk[]> = mentionAsksByMessage(thread)
 ): ThreadAsk[] {
-  const request = message.responseRequest
-  const asked = (mentions.get(message.id) ?? []).filter(
-    (ask) => ask.identityId !== request?.identityId
-  )
+  const request = messageAssignment(thread, message)
+  const asked = (mentions.get(message.id) ?? [])
+    .filter((ask) => ask.identityId !== request?.identityId)
+    .map((ask) => askInTurn(thread, message.id, ask))
   return request ? [request, ...asked] : asked
 }
 

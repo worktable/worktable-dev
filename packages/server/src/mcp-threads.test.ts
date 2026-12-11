@@ -740,19 +740,45 @@ describe("thread MCP operations", () => {
       notifyIdentityIds: [],
     })
     const third = await post("Then tell Finn.", where)
-    // Answering one ask shows what was said since, and leaves the other
-    // under the turn's lease.
+    // Answering shows what was said since. The one answer, named to the
+    // first ask, answers the turn's other ask too, and ends the turn.
     expect(await answer(turn, first.messageId)).toEqual([
       "Use staging, not production.",
       "Then tell Finn.",
     ])
-    expect(await claim(atlasPreview)).toBeNull()
-    // Read once, it isn't shown again in the same turn.
-    expect(await answer(turn, second.messageId)).toEqual([])
+    const read = (await call(finnClient, "worktable_threads_read", {
+      action: "read",
+      threadId: first.threadId,
+    })) as { thread: { messages: Array<{ id: string; body: string; responseRequest?: { status: string; respondedBy?: string } }> } }
+    const answered = read.thread.messages.find((message) => message.body === `Done: ${first.messageId}`)!
+    expect(read.thread.messages.find((message) => message.id === second.messageId)?.responseRequest).toMatchObject({
+      status: "responded",
+      respondedBy: answered.id,
+    })
+    expect(read.thread).not.toHaveProperty("turnAnswers")
+    // Sent again after a lost response, the same answer is the same message.
+    expect(await answer(turn, first.messageId)).toEqual([])
+    // Answered by the turn, the second ask takes no answer of its own.
+    const direct = await atlasPreview.callTool({
+      name: "worktable_threads_post",
+      arguments: {
+        location: turn.location,
+        threadId: turn.threadId,
+        body: "The press page is fine.",
+        idempotencyKey: "turns-direct-second",
+        inReplyTo: second.messageId,
+        responseTo: second.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      },
+    })
+    expect(direct.isError).toBe(true)
 
-    // The ask comes next; the line Atlas read before posting doesn't come
-    // back as a turn of its own.
+    // Nothing waits on the turn's lease: the ask said since comes at once,
+    // not marked interrupted; the line Atlas read before posting doesn't
+    // come back as a turn of its own.
     const next = (await claim(atlasPreview))!
+    expect(next).not.toHaveProperty("interrupted")
     expect(next.turn.messages.map((message) => message.id)).toEqual([
       third.messageId,
     ])

@@ -1612,13 +1612,18 @@ export async function appendThreadMessage(
     // a person's reply lets go of every other mention that asked them.
     let answeredMention = false
     const alsoAnswers = new Set(input.alsoAnswers ?? [])
-    const mentionAsks = threadMentionAsks(thread).map((ask) => {
-      if (ask.status !== "open") return ask
-      if (
-        alsoAnswers.has(ask.messageId) &&
-        ask.identityId === intent.authorIdentityId
+    // An ask a reply's turn answered already is answered: nothing answers it again.
+    const answeredInTurn = new Set(
+      threadTurnAnswers(thread).map(
+        (answer) => `${answer.messageId}\0${answer.identityId}`
       )
-        return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
+    )
+    const mentionAsks = threadMentionAsks(thread).map((ask) => {
+      if (
+        ask.status !== "open" ||
+        answeredInTurn.has(`${ask.messageId}\0${ask.identityId}`)
+      )
+        return ask
       if (ask.messageId === answeredId && ask.identityId === intent.authorIdentityId) {
         answeredMention = true
         return { ...ask, status: "responded" as const, respondedBy: message.id, resolvedAt: now }
@@ -1630,31 +1635,32 @@ export async function appendThreadMessage(
     mentionAsks.push(
       ...newMentionAsks(thread, message, input.mentionAskIdentityIds ?? [])
     )
-    // Other assignments of its turn this reply answers too. An assignment
-    // is answered only by a reply that names it, so these are kept beside
-    // the thread, and the assignments themselves are left as they are.
-    const turnAnswers = thread.messages.flatMap((candidate) => {
-      const request = messageAssignment(thread, candidate)
-      return candidate.id !== answeredId &&
-        alsoAnswers.has(candidate.id) &&
-        request?.identityId === intent.authorIdentityId &&
-        request.status === "open"
-        ? [
-            {
+    // Other asks of its turn this reply answers too, assignments and
+    // mentions alike. An ask is answered by the reply that names it, so
+    // these are kept beside the thread and the asks themselves are left as
+    // they are; only the named one carries this reply.
+    const turnAnswers = thread.messages.flatMap((candidate) =>
+      candidate.id === answeredId || !alsoAnswers.has(candidate.id)
+        ? []
+        : messageAsks(thread, candidate)
+            .filter(
+              (ask) =>
+                ask.status === "open" &&
+                ask.identityId === intent.authorIdentityId
+            )
+            .map((ask) => ({
               messageId: candidate.id,
-              identityId: request.identityId,
+              identityId: ask.identityId,
               respondedBy: message.id,
               resolvedAt: now,
-            },
-          ]
-        : []
-    })
+            }))
+    )
     const messages = thread.messages.map((candidate) => {
       const request = candidate.responseRequest
       if (candidate.id === answeredId) {
         const assigned =
           request?.identityId === intent.authorIdentityId &&
-          request.status === "open"
+          messageAssignment(thread, candidate)?.status === "open"
         if (!assigned && answeredMention) return candidate
         if (!assigned) {
           throw new ThreadError(

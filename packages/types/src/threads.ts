@@ -674,6 +674,24 @@ function turnAnswerIndex(thread: object): Map<string, ThreadTurnAnswer> {
   return index
 }
 
+/** An open ask as it stands: answered by a reply's turn when the thread's turn answers say so. */
+function askInTurn<Ask extends ThreadAsk>(
+  thread: object,
+  messageId: string,
+  ask: Ask
+): Ask {
+  if (ask.status !== "open") return ask
+  const answer = turnAnswerIndex(thread).get(`${messageId}\0${ask.identityId}`)
+  return answer
+    ? {
+        ...ask,
+        status: "responded",
+        respondedBy: answer.respondedBy,
+        resolvedAt: answer.resolvedAt,
+      }
+    : ask
+}
+
 /**
  * A message's assignment as it stands: answered by a reply's turn when the
  * thread's turn answers say so, though the assignment still reads open.
@@ -683,18 +701,7 @@ export function messageAssignment(
   message: Pick<ThreadMessageV3, "id" | "responseRequest">
 ): ThreadResponseRequest | undefined {
   const request = message.responseRequest
-  if (request?.status !== "open") return request
-  const answer = turnAnswerIndex(thread).get(
-    `${message.id}\0${request.identityId}`
-  )
-  return answer
-    ? {
-        ...request,
-        status: "responded",
-        respondedBy: answer.respondedBy,
-        resolvedAt: answer.resolvedAt,
-      }
-    : request
+  return request ? askInTurn(thread, message.id, request) : request
 }
 
 export function mentionAsksByMessage(thread: object): Map<string, ThreadAsk[]> {
@@ -718,9 +725,9 @@ export function messageAsks(
   mentions: Map<string, ThreadAsk[]> = mentionAsksByMessage(thread)
 ): ThreadAsk[] {
   const request = messageAssignment(thread, message)
-  const asked = (mentions.get(message.id) ?? []).filter(
-    (ask) => ask.identityId !== request?.identityId
-  )
+  const asked = (mentions.get(message.id) ?? [])
+    .filter((ask) => ask.identityId !== request?.identityId)
+    .map((ask) => askInTurn(thread, message.id, ask))
   return request ? [request, ...asked] : asked
 }
 

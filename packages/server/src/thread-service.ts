@@ -2130,7 +2130,12 @@ export async function waitForThreadReply(
         await input.onProgress?.({ activity })
       }
       if (
-        expectedActivityTerminal(freshAwaitedMessage?.responseRequest, activity)
+        expectedActivityTerminal(
+          freshAwaitedMessage
+            ? messageAssignment(freshThread, freshAwaitedMessage)
+            : undefined,
+          activity
+        )
       ) {
         return {
           ...current,

@@ -756,6 +756,23 @@ describe("thread MCP operations", () => {
       respondedBy: answered.id,
     })
     expect(read.thread).not.toHaveProperty("turnAnswers")
+    // Sent again after a lost response, the same answer is the same message.
+    expect(await answer(turn, first.messageId)).toEqual([])
+    // Answered by the turn, the second ask takes no answer of its own.
+    const direct = await atlasPreview.callTool({
+      name: "worktable_threads_post",
+      arguments: {
+        location: turn.location,
+        threadId: turn.threadId,
+        body: "The press page is fine.",
+        idempotencyKey: "turns-direct-second",
+        inReplyTo: second.messageId,
+        responseTo: second.messageId,
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      },
+    })
+    expect(direct.isError).toBe(true)
 
     // Nothing waits on the turn's lease: the ask said since comes at once,
     // not marked interrupted; the line Atlas read before posting doesn't

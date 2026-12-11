@@ -11,7 +11,11 @@ import {
   withoutMessage,
   type ThreadListView,
 } from "@/lib/thread-list-view"
-import { preloadThread, threadsQueryOptions } from "@/lib/threads-queries"
+import {
+  preloadThread,
+  preloadThreadParticipants,
+  threadsQueryOptions,
+} from "@/lib/threads-queries"
 
 export const Route = createFileRoute("/spaces/$spaceId/threads/$")({
   ssr: false,
@@ -24,6 +28,7 @@ export const Route = createFileRoute("/spaces/$spaceId/threads/$")({
     void context.queryClient.prefetchQuery(
       threadsQueryOptions(location, search.view === "archived")
     )
+    preloadThreadParticipants(context.queryClient, location)
     if (preload && params._splat) {
       preloadThread(context.queryClient, location, params._splat)
     }

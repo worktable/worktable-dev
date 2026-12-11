@@ -152,14 +152,30 @@ export function useSpaceParticipants(spaceId: string, enabled: boolean) {
   })
 }
 
-export function useThreadParticipants(
-  location: ThreadLocation = { kind: "worktable" }
-) {
-  return useQuery({
+function threadParticipantsQueryOptions(location: ThreadLocation) {
+  return {
     queryKey: threadQueryKeys.locationParticipants(location),
     queryFn: () => listThreadParticipants(location),
     staleTime: 30_000,
-  })
+  }
+}
+
+export function useThreadParticipants(
+  location: ThreadLocation = { kind: "worktable" }
+) {
+  return useQuery(threadParticipantsQueryOptions(location))
+}
+
+/**
+ * Start reading who takes part at a location with the screen's own reads.
+ * A thread shows once its people are in, so asking only when the view
+ * renders put a round trip after the thread's.
+ */
+export function preloadThreadParticipants(
+  queryClient: QueryClient,
+  location: ThreadLocation
+): void {
+  void queryClient.prefetchQuery(threadParticipantsQueryOptions(location))
 }
 
 /** Whether this tab hears changes to threads at the location as they happen. */

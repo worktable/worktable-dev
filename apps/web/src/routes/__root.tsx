@@ -919,7 +919,8 @@ function PreloadScreensWhenIdle() {
       router.loadRouteChunk(router.routesById[id])
     return preloadWhenIdle(
       [
-        // Every Space's tree, so opening one in the sidebar shows it at once.
+        // Every Space's tree and Space Home's page, so opening one shows
+        // at once.
         // Its loader is only ever needed here, so it loads with it.
         () =>
           import("@/lib/sidebar-contents").then((module) =>

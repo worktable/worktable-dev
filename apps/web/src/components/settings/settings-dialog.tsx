@@ -143,12 +143,21 @@ function SettingsBody({
   })
   useEffect(() => {
     if (!deploymentQuery.data) return
-    for (const section of getSettingsSections(deploymentQuery.data)) {
+    const sections = getSettingsSections(deploymentQuery.data)
+    for (const section of sections) {
       // A speculative failure must not interrupt the open section. The
       // preloadable component can retry when the section is visited.
       void section.preload?.().catch(() => {})
     }
-  }, [deploymentQuery.data])
+    // Agents lists the connections before it shows: read them with the
+    // other shared reads, since a phone's section strip has no hover to
+    // start them early as the desktop rail does.
+    if (sections.some((section) => section.id === "agents"))
+      void queryClient.prefetchQuery({
+        ...connectionsQuery(deploymentQuery.data.mode === "cloud"),
+        staleTime: 30_000,
+      })
+  }, [deploymentQuery.data, queryClient])
   const updateAvailable = useUpdateWaiting()
   const sections = deploymentQuery.data
     ? getSettingsSections(deploymentQuery.data)

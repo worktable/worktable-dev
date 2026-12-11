@@ -1154,12 +1154,13 @@ function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
 }
 
 /**
- * A message's actions float at its top end, on a pill while the message is
- * hovered or tapped, so they take no room from its name line or text.
+ * A message's actions float just above its top end, on a pill while the
+ * message is hovered or tapped: they take no room from its name line, and
+ * cover none of its text.
  */
 function MessageActions({ children }: { children: ReactNode }) {
   return (
-    <span className="message-floating absolute end-1 -top-3.5 z-10 flex items-center gap-0.5">
+    <span className="message-floating absolute end-1 bottom-full z-10 -mb-1 flex items-center gap-0.5">
       {children}
     </span>
   )

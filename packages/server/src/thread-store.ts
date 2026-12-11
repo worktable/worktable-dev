@@ -2169,10 +2169,10 @@ export async function assignThreadMessage(
  * requests stop waiting.
  */
 /**
- * A person lets go of one message's ask of one identity, an assignment or a
- * mention, without an answer. Whether anything was open to let go.
+ * A person withdraws one message's ask of one identity, an assignment or a
+ * mention, without an answer. Whether anything was open to withdraw.
  */
-export async function letGoOfThreadAsk(
+export async function withdrawThreadAsk(
   location: ThreadLocation | string,
   threadId: string,
   messageId: string,
@@ -2181,7 +2181,7 @@ export async function letGoOfThreadAsk(
   let changed = false
   const thread = await persistThreadMutation(location, threadId, (current, now) => {
     const asked = current.messages.find((candidate) => candidate.id === messageId)
-    // Answered, in its turn or otherwise, it is no longer there to let go.
+    // Answered, in its turn or otherwise, it is no longer there to withdraw.
     if (
       !asked ||
       !messageAsks(current, asked).some(

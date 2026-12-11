@@ -1415,7 +1415,7 @@ export function isRetiredThreadDelivery(record: { error?: { code: string } }): b
 }
 
 /**
- * A person lets go of an ask: its delivery ends where it stands, and nothing
+ * A person withdraws an ask: its delivery ends where it stands, and nothing
  * hands it out again.
  */
 export async function retireThreadDelivery(input: {
@@ -1448,7 +1448,7 @@ export async function retireThreadDelivery(input: {
       record.nextAttemptAt = undefined
       record.error = {
         code: "DELIVERY_RETIRED",
-        message: "Let go by a person.",
+        message: "Withdrawn by a person.",
         retryable: false,
       }
       record.revision += 1

@@ -21,7 +21,7 @@ import {
 } from "../team-policy.ts"
 import {
   assignResponseRequest,
-  letGoOfAsk,
+  withdrawAsk,
   listThreadParticipantsForDisplay,
   markThreadPlace,
   listThreadSummaries,
@@ -323,10 +323,10 @@ threadsRouter.put("/:threadId/messages/:messageId/assignment", async (c) => {
   }
 })
 
-// A person retries or lets go of a failed ask: what managing a thread takes.
+// A person retries or withdraws a failed ask: what managing a thread takes.
 for (const [action, run] of [
   ["retry", retryThreadAsk],
-  ["let-go", letGoOfAsk],
+  ["withdraw", withdrawAsk],
 ] as const) {
   threadsRouter.post(`/:threadId/messages/:messageId/${action}`, async (c) => {
     const denied = requireThreadScope(c, "threads:write")

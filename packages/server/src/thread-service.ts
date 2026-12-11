@@ -94,7 +94,7 @@ import {
   roomReadersWaiting,
   repliedIdentity,
   withdrawThreadRequests,
-  letGoOfThreadAsk,
+  withdrawThreadAsk,
   createThread,
   reactToThreadMessage,
   findThreadAppendRetry,
@@ -2124,17 +2124,17 @@ export async function retryThreadAsk(input: {
 }
 
 /**
- * A person lets go of a message's ask of one agent: it no longer waits on an
+ * A person withdraws a message's ask of one agent: it no longer waits on an
  * answer, and its delivery ends where it stands.
  */
-export async function letGoOfAsk(input: {
+export async function withdrawAsk(input: {
   location: ThreadLocation
   threadId: string
   messageId: string
   identityId: string
 }): Promise<void> {
   const delivery = await openAskOf(input)
-  await letGoOfThreadAsk(
+  await withdrawThreadAsk(
     delivery.location,
     delivery.threadId,
     delivery.messageId,

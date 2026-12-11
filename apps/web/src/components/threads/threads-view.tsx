@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -13,6 +15,7 @@ import {
   CircleAlertIcon,
   Clock3Icon,
   InfinityIcon,
+  InfoIcon,
   MessageCircleIcon,
   PlusIcon,
   PencilIcon,
@@ -59,6 +62,20 @@ import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
 import { applyThreadChatEvent } from "@/lib/thread-chat-events"
+
+// TEMPORARY: which composer option to show while Karo picks one.
+function composerOption(): "card" | "bar" {
+  try {
+    return localStorage.getItem("worktable-composer-option") === "bar"
+      ? "bar"
+      : "card"
+  } catch {
+    return "card"
+  }
+}
+
+// Thread Info opens rarely: it loads when first opened.
+const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))
 import { useQueryClient } from "@tanstack/react-query"
 import { subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
@@ -342,6 +359,13 @@ function ThreadDetail({
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const setPageMeta = useSetPageMeta()
   const [renameTitle, setRenameTitle] = useState<string | null>(null)
+  // Thread Info mounts on its first opening and stays, so it can close softly.
+  const [infoOpen, setInfoOpen] = useState(false)
+  const [infoMounted, setInfoMounted] = useState(false)
+  const openInfo = useCallback(() => {
+    setInfoMounted(true)
+    setInfoOpen(true)
+  }, [])
   const navigate = useNavigate()
 
   useEffect(
@@ -775,21 +799,33 @@ function ThreadDetail({
         },
       ]
     }
+    const info: PageOverflowAction[] = chat
+      ? [
+          {
+            id: "thread-info",
+            label: "Thread Info",
+            icon: InfoIcon,
+            onSelect: openInfo,
+          },
+        ]
+      : []
     setPageMeta({
       titleOverride: pageTitle,
       parentTitleOverride: selectedLocationLabel,
       overflowActions:
         canRename && pageTitle
           ? [
+              ...info,
               {
                 id: "rename-thread",
                 label: "Rename",
                 icon: PencilIcon,
                 onSelect: () => setRenameTitle(pageTitle),
+                separatorBefore: info.length > 0,
               },
               ...lifetimeActions(),
             ]
-          : [],
+          : info,
       primaryAction: {
         label: "New thread",
         displayLabel: "Thread",
@@ -800,6 +836,8 @@ function ThreadDetail({
     return () => setPageMeta(null)
   }, [
     canRename,
+    chat,
+    openInfo,
     chooseLifetime,
     navigateNew,
     pageTitle,
@@ -1007,18 +1045,41 @@ function ThreadDetail({
                           identityId,
                           action
                         ),
-                      action === "retry" ? "Could not retry" : "Could not let go"
+                      action === "retry" ? "Could not retry" : "Could not withdraw"
                     ),
+                  onOpenInfo: openInfo,
                 }
               : {})}
           />
         </div>
+
+        {chat && infoMounted ? (
+          <Suspense fallback={null}>
+            <ThreadInfoDialog
+              open={infoOpen}
+              onOpenChange={setInfoOpen}
+              members={threadQuery.data.thread.members}
+              viewerMemberId={threadQuery.data.viewerMemberId}
+              messages={threadQuery.data.thread.messages}
+              latestSequence={
+                threadQuery.data.thread.messages.at(-1)?.sequence ?? 0
+              }
+              places={threadQuery.data.places ?? []}
+              turns={threadQuery.data.turns ?? []}
+              activities={threadQuery.data.activities}
+            />
+          </Suspense>
+        ) : null}
 
         <div className="shrink-0 px-4 sm:px-6">
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
         <Composer
           ref={composerRef}
+          layout="chat"
+          // TEMPORARY, for choosing between the two composer options: remove
+          // with the option not chosen.
+          chatStyle={composerOption()}
           value={draft}
           onChange={setDraft}
           onSubmit={() => void submit()}

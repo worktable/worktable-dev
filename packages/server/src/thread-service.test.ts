@@ -48,7 +48,7 @@ import {
   claimNextThreadDelivery,
   dismissThreadRequests,
   failDelivery,
-  letGoOfAsk,
+  withdrawAsk,
   listThreadParticipants,
   listThreadSummaries,
   postThreadMessage,
@@ -2853,7 +2853,7 @@ describe("thread service", () => {
     })
   })
 
-  it("shows how far each member read and who holds a turn, and lets a person retry or let go of a failed ask (preview)", async () => {
+  it("shows how far each member read and who holds a turn, and lets a person retry or withdraw a failed ask (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -2897,9 +2897,9 @@ describe("thread service", () => {
       const again = (await claimNextDelivery(atlas, 0, 2, turns))!
       expect(again).toMatchObject({ messageId: asked.messageId, attempt: 1 })
 
-      // It fails again; let go, nothing waits on Atlas and nothing comes back.
+      // It fails again; withdrawn, nothing waits on Atlas and nothing comes back.
       await fail(again.leaseId)
-      await letGoOfAsk(ask)
+      await withdrawAsk(ask)
       expect(await threadAskOpen(ask)).toBe(false)
       expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
       await expect(retryThreadAsk(ask)).rejects.toThrow("no longer waits")

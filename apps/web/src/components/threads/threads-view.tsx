@@ -362,8 +362,10 @@ function ThreadDetail({
   // Thread Info mounts on its first opening and stays, so it can close softly.
   const [infoOpen, setInfoOpen] = useState(false)
   const [infoMounted, setInfoMounted] = useState(false)
+  const [infoOpenedAt, setInfoOpenedAt] = useState(0)
   const openInfo = useCallback(() => {
     setInfoMounted(true)
+    setInfoOpenedAt(Date.now())
     setInfoOpen(true)
   }, [])
   const navigate = useNavigate()
@@ -1067,6 +1069,7 @@ function ThreadDetail({
               places={threadQuery.data.places ?? []}
               turns={threadQuery.data.turns ?? []}
               activities={threadQuery.data.activities}
+              openedAt={infoOpenedAt}
             />
           </Suspense>
         ) : null}

@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react"
 import { CircleAlertIcon } from "lucide-react"
 import type {
   ThreadActivity,
@@ -29,6 +28,8 @@ interface ThreadInfoDialogProps {
   places: ThreadPlace[]
   turns: ThreadHeldTurn[]
   activities: ThreadActivity[]
+  /** When it was opened: a held turn past its lease has ended. */
+  openedAt: number
 }
 
 /**
@@ -46,12 +47,8 @@ export default function ThreadInfoDialog({
   places,
   turns,
   activities,
+  openedAt,
 }: ThreadInfoDialogProps) {
-  // Held turns end at their lease; the dialog reads the clock when it opens.
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (open) setNow(Date.now())
-  }, [open])
   const others = members.filter((member) => member.id !== viewerMemberId)
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
@@ -68,7 +65,7 @@ export default function ThreadInfoDialog({
               const working = turns.some(
                 (turn) =>
                   turn.memberId === member.id &&
-                  (!turn.until || Date.parse(turn.until) > now)
+                  (!turn.until || Date.parse(turn.until) > openedAt)
               )
               const failed =
                 !working &&

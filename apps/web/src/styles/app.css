@@ -40,14 +40,3 @@
     opacity: 0.6;
   }
 }
-
-/* A conversation stays above a phone's keyboard: while its composer has the
-   keyboard, the shell takes the visible viewport, so the composer sits on the
-   keyboard and the newest message just above it, with no page scroll. */
-body[data-keyboard-open]
-  [data-worktable-app-shell]:has([data-composer-layout="chat"]:focus-within) {
-  position: fixed;
-  inset-inline: 0;
-  top: var(--app-visual-viewport-offset-top, 0px);
-  height: var(--app-visual-viewport-height, 100dvh);
-}

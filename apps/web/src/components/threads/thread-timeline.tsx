@@ -87,6 +87,7 @@ import {
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
+import "./thread-chat.css"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 
 const NO_ACTIVITIES: ThreadActivity[] = []
@@ -1038,12 +1039,10 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
  * What a pointer finds by hovering a message, and a tap shows on a touch
  * screen: hidden until then, and kept while one of its menus is open.
  */
-const REVEAL =
-  "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 group-data-[active=true]/message:opacity-100 has-[[data-popup-open]]:opacity-100 data-[popup-open]:opacity-100"
+const REVEAL = "message-reveal"
 
 /** A phone shows a message's actions floating over the text, on a pill. */
-const FLOATING_ON_TAP =
-  "z-10 rounded-full max-sm:group-data-[active=true]/message:bg-popover max-sm:group-data-[active=true]/message:px-1 max-sm:group-data-[active=true]/message:shadow-[var(--overlay-floating-shadow)]"
+const FLOATING_ON_TAP = "message-floating z-10"
 
 /** A message's time and actions, on one line. */
 function MessageActions({

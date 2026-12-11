@@ -1,0 +1,82 @@
+/*
+ * The chat look of a thread (preview). It loads with the threads view, so
+ * nothing here weighs on the app's first load.
+ */
+
+/* Typing dots: an agent holds its turn in the thread. */
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.typing-dots > span {
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+.typing-dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots > span {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/*
+ * A message's time and actions: hidden until a pointer hovers the message,
+ * a tap shows them on a touch screen, or one of their menus is open.
+ */
+.message-reveal {
+  opacity: 0;
+  transition: opacity 150ms;
+}
+
+[data-slot="message"]:focus-within .message-reveal,
+[data-slot="message"][data-active] .message-reveal,
+.message-reveal[data-popup-open],
+.message-reveal:has([data-popup-open]) {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  [data-slot="message"]:hover .message-reveal {
+    opacity: 1;
+  }
+}
+
+/* On a phone, a tapped message's actions float over the text on a pill. */
+@media (width < 40rem) {
+  [data-slot="message"][data-active] .message-floating {
+    border-radius: 9999px;
+    background: var(--popover);
+    padding-inline: 0.25rem;
+    box-shadow: var(--overlay-floating-shadow);
+  }
+}
+
+/*
+ * A conversation stays above a phone's keyboard: while its composer has the
+ * keyboard, the shell takes the visible viewport, so the composer sits on the
+ * keyboard and the newest message just above it, with no page scroll.
+ */
+body[data-keyboard-open]
+  [data-worktable-app-shell]:has([data-composer-layout="chat"]:focus-within) {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--app-visual-viewport-offset-top, 0px);
+  height: var(--app-visual-viewport-height, 100dvh);
+}

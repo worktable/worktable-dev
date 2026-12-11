@@ -19,7 +19,7 @@ import {
 import {
   grokBotDeliveries,
   isRetiredThreadDelivery,
-  retryGrokBotDelivery,
+  retryThreadDelivery,
 } from "../thread-delivery-store.ts"
 import {
   commentRequestOpen,
@@ -249,7 +249,7 @@ grokBotRouter.post("/:id/retry", async (c) => {
         409
       )
     }
-    await retryGrokBotDelivery({
+    await retryThreadDelivery({
       ...uncertain,
       participantId: connection.participantId,
     })

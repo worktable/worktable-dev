@@ -2168,6 +2168,61 @@ export async function assignThreadMessage(
  * A member lets go of everything a thread asked them, without replying: the
  * requests stop waiting.
  */
+/**
+ * A person lets go of one message's ask of one identity, an assignment or a
+ * mention, without an answer. Whether anything was open to let go.
+ */
+export async function letGoOfThreadAsk(
+  location: ThreadLocation | string,
+  threadId: string,
+  messageId: string,
+  identityId: string
+): Promise<{ thread: Thread; changed: boolean }> {
+  let changed = false
+  const thread = await persistThreadMutation(location, threadId, (current, now) => {
+    const asked = current.messages.find((candidate) => candidate.id === messageId)
+    // Answered, in its turn or otherwise, it is no longer there to let go.
+    if (
+      !asked ||
+      !messageAsks(current, asked).some(
+        (ask) => ask.identityId === identityId && ask.status === "open"
+      )
+    )
+      return current
+    const messages = current.messages.map((candidate) => {
+      if (
+        candidate.id !== messageId ||
+        candidate.responseRequest?.identityId !== identityId ||
+        messageAssignment(current, candidate)?.status !== "open"
+      ) {
+        return candidate
+      }
+      changed = true
+      return withRequestWithdrawn(candidate, identityId, now)
+    })
+    const mentionAsks = threadMentionAsks(current).map((ask) => {
+      if (
+        ask.messageId !== messageId ||
+        ask.identityId !== identityId ||
+        ask.status !== "open"
+      )
+        return ask
+      changed = true
+      return { ...ask, status: "withdrawn" as const, resolvedAt: now }
+    })
+    return changed
+      ? {
+          ...current,
+          messages,
+          ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+          revision: current.revision + 1,
+          updatedAt: now,
+        }
+      : current
+  })
+  return { thread, changed }
+}
+
 export async function withdrawThreadRequests(
   location: ThreadLocation | string,
   threadId: string,

@@ -21,9 +21,11 @@ import type {
   ConversationIdentity,
   ParticipantRef,
   ThreadActivity,
+  ThreadHeldTurn,
   ThreadLocation,
   ThreadMember,
   ThreadMessage,
+  ThreadPlace,
 } from "@worktable/types"
 import { markdownPlainText } from "@worktable/types"
 import { Bubble, BubbleContent } from "@worktable/ui/components/bubble"
@@ -42,6 +44,11 @@ import {
   MarkerContent,
   MarkerIcon,
 } from "@worktable/ui/components/marker"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@worktable/ui/components/popover"
 import {
   Message,
   MessageAvatar,
@@ -83,6 +90,7 @@ import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 
 const NO_ACTIVITIES: ThreadActivity[] = []
+const NO_READERS: ThreadMember[] = []
 
 type ScrollToMessageOptions = Parameters<
   ReturnType<typeof useMessageScroller>["scrollToMessage"]
@@ -117,7 +125,23 @@ interface ThreadTimelineProps {
   loadingOlder?: boolean
   onLoadOlder?: () => void
   onLoadReplyTarget?: (messageId: string) => Promise<void>
+  /**
+   * Each member's place (preview). When present the thread reads as a chat:
+   * read avatars, typing dots and a red ! on a failed ask, and no assignment
+   * controls.
+   */
+  places?: ThreadPlace[]
+  /** Who holds a turn in the thread now (preview). */
+  turns?: ThreadHeldTurn[]
+  /** Retries or lets go of a failed ask. */
+  onSettleFailed?: (
+    messageId: string,
+    identityId: string,
+    action: "retry" | "let-go"
+  ) => Promise<void>
 }
+
+export type SettleFailedAsk = NonNullable<ThreadTimelineProps["onSettleFailed"]>
 
 export function ThreadTimeline(props: ThreadTimelineProps) {
   // Links in messages resolve against the thread's location and mentions of
@@ -238,8 +262,12 @@ function ThreadConversation({
   onLoadReplyTarget,
   openAt,
   openKey,
+  places,
+  turns,
+  onSettleFailed,
 }: ThreadTimelineProps) {
   const { scrollToMessage } = useMessageScroller()
+  const chat = places !== undefined
   // The first rendered message, by id so loading earlier pages or receiving
   // new messages keeps it; null renders every message.
   const [renderFrom, setRenderFrom] = useState<string | null>(() => {
@@ -330,6 +358,31 @@ function ThreadConversation({
   const messagesById = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
     [messages]
+  )
+  // Each member shows under the newest message they have read, unless they
+  // wrote it; the viewer never sees their own.
+  const readersByMessage = useMemo(() => {
+    const readers = new Map<string, ThreadMember[]>()
+    if (!places) return readers
+    for (const place of places) {
+      if (place.memberId === viewerMemberId) continue
+      const member = members.find((candidate) => candidate.id === place.memberId)
+      if (!member) continue
+      let read: ThreadMessage | undefined
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        if (messages[index]!.sequence <= place.sequence) {
+          read = messages[index]
+          break
+        }
+      }
+      if (!read || read.authorMemberId === member.id) continue
+      readers.set(read.id, [...(readers.get(read.id) ?? []), member])
+    }
+    return readers
+  }, [members, messages, places, viewerMemberId])
+  const settleFailed = useStableCallback(
+    (messageId: string, identityId: string, action: "retry" | "let-go") =>
+      onSettleFailed?.(messageId, identityId, action) ?? Promise.resolve()
   )
   // Rows are memoized and the rendered list is too: the view re-renders on
   // every keystroke in the composer. Give them stable props.
@@ -440,14 +493,20 @@ function ThreadConversation({
       )
       const messageActivities = activityByMessage.get(message.id) ?? []
       const visibleActivities = messageActivities.filter((activity) => {
-        if (!isCurrentAssignmentActivity(message, activity)) {
-          return false
-        }
         const recipient = members.find(
           (member) => member.id === activity.participantId
         )
+        if (recipient?.kind !== "agent") return false
+        // A chat shows only a failure, of any ask the message made; the
+        // typing row shows the rest.
+        if (chat) {
+          return (
+            activity.state === "failed" &&
+            activity.error?.code !== "DELIVERY_RETIRED"
+          )
+        }
         return (
-          recipient?.kind === "agent" &&
+          isCurrentAssignmentActivity(message, activity) &&
           (activity.state === "failed" ||
             visibleNonterminalKeys.has(
               `${activity.messageId}:${activity.identityId ?? activity.participantId}`
@@ -513,6 +572,9 @@ function ThreadConversation({
             onAssign={assign}
             onReact={canReact ? react : undefined}
             onLoadReplyTarget={canLoadReplyTarget ? loadReplyTarget : undefined}
+            chat={chat}
+            readers={readersByMessage.get(message.id) ?? NO_READERS}
+            onSettleFailed={settleFailed}
           />
         </MessageScrollerItem>
       )
@@ -520,6 +582,9 @@ function ThreadConversation({
     return rows
   }, [
     activityByMessage,
+    chat,
+    readersByMessage,
+    settleFailed,
     assign,
     canReact,
     react,
@@ -558,6 +623,13 @@ function ThreadConversation({
         >
           <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-0 px-4 py-5 sm:px-6 sm:py-7">
             {items}
+            {chat && turns ? (
+              <TypingRows
+                turns={turns}
+                members={members}
+                viewerMemberId={viewerMemberId}
+              />
+            ) : null}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <Tooltip>
@@ -599,6 +671,9 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   onAssign,
   onReact,
   onLoadReplyTarget,
+  chat,
+  readers,
+  onSettleFailed,
 }: {
   message: ThreadMessage
   replyTarget: ThreadMessage | undefined
@@ -618,6 +693,11 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   onAssign: (messageId: string, identityId: string | null) => void
   onReact?: (messageId: string, emoji: string, remove: boolean) => void
   onLoadReplyTarget?: (messageId: string) => Promise<void>
+  /** The chat look (preview): no assignment controls or labels. */
+  chat: boolean
+  /** Members whose place is this message. */
+  readers: ThreadMember[]
+  onSettleFailed: SettleFailedAsk
 }) {
   const own = message.authorMemberId === viewerMemberId
   const react = onReact
@@ -678,11 +758,13 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
       )
   )
   const showNamedAssignment =
+    !chat &&
     !directAgentAssignmentIsImplicit &&
     requestedNames.length > 0 &&
     visibleActivities.length === 0
-  const hasStatus =
-    canRespond || showNamedAssignment || visibleActivities.length > 0
+  const hasStatus = chat
+    ? visibleActivities.length > 0 || readers.length > 0
+    : canRespond || showNamedAssignment || visibleActivities.length > 0
   const assignableIdentities = targetIdentities.filter(
     (identity) => identity.id !== message.authorIdentityId
   )
@@ -727,15 +809,17 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
                   onReply={onReply}
                   onRespond={onRespond}
                 />
-                <ThreadMessageAssignment
-                  messageId={message.id}
-                  identities={assignableIdentities}
-                  members={targetMembers}
-                  value={message.responseRequest?.identityId}
-                  disabled={message.responseRequest?.status === "responded"}
-                  revealOnMessageHover={!hasOpenAssignment}
-                  onAssign={onAssign}
-                />
+                {chat ? null : (
+                  <ThreadMessageAssignment
+                    messageId={message.id}
+                    identities={assignableIdentities}
+                    members={targetMembers}
+                    value={message.responseRequest?.identityId}
+                    disabled={message.responseRequest?.status === "responded"}
+                    revealOnMessageHover={!hasOpenAssignment}
+                    onAssign={onAssign}
+                  />
+                )}
               </span>
               {hideOwnDefaultAuthorLabel ? (
                 <span className="sr-only">You</span>
@@ -787,7 +871,32 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
           onReact={react}
           className={cn("mt-1.5", own && "justify-end")}
         />
-        {hasStatus ? (
+        {hasStatus && chat ? (
+          <MessageFooter
+            className={cn(
+              "mt-1.5 w-fit items-center gap-1.5 px-0",
+              own && "self-end"
+            )}
+          >
+            {visibleActivities.map((activity) => (
+              <FailedAskMark
+                key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
+                activity={activity}
+                participantName={
+                  identities.find(
+                    (identity) => identity.id === activity.identityId
+                  )?.name ??
+                  members.find(
+                    (member) => member.id === activity.participantId
+                  )?.name ??
+                  "The agent"
+                }
+                onSettle={onSettleFailed}
+              />
+            ))}
+            {readers.length > 0 ? <ReadAvatars readers={readers} /> : null}
+          </MessageFooter>
+        ) : hasStatus ? (
           <MessageFooter
             className={cn(
               "mt-2.5 w-fit flex-col items-start gap-1 px-0",
@@ -834,6 +943,175 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
     </Message>
   )
 })
+
+/**
+ * A small red ! on a message an agent took and didn't finish. It opens one
+ * line on what happened, with Retry and Let Go.
+ */
+function FailedAskMark({
+  activity,
+  participantName,
+  onSettle,
+}: {
+  activity: ThreadActivity
+  participantName: string
+  onSettle: SettleFailedAsk
+}) {
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState<"retry" | "let-go" | null>(null)
+  const identityId = activity.identityId
+  const settle = (action: "retry" | "let-go") => {
+    if (!identityId) return
+    setPending(action)
+    void onSettle(activity.messageId, identityId, action)
+      .then(() => setOpen(false))
+      .finally(() => setPending(null))
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            className="rounded-full text-destructive hover:text-destructive aria-expanded:text-destructive"
+            aria-label={`${participantName} didn't finish`}
+          />
+        }
+      >
+        <CircleAlertIcon />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64">
+        <p className="leading-5">
+          {deliveryPresentation(activity, participantName).label}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={pending !== null || !identityId}
+            onClick={() => settle("let-go")}
+          >
+            {pending === "let-go" ? <Spinner decorative /> : null}
+            Let Go
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending !== null || !identityId}
+            onClick={() => settle("retry")}
+          >
+            {pending === "retry" ? <Spinner decorative /> : null}
+            Retry
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+const READERS_SHOWN = 4
+
+/** The members who have read up to a message, as small avatars. */
+function ReadAvatars({ readers }: { readers: ThreadMember[] }) {
+  const names = formatNames(readers.map((reader) => reader.name))
+  const more = readers.length - READERS_SHOWN
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={`Read by ${names}`}
+            className="flex items-center -space-x-1"
+          />
+        }
+      >
+        {readers.slice(0, READERS_SHOWN).map((reader) => (
+          <ThreadParticipantAvatar
+            key={reader.id}
+            participant={reader}
+            className="size-5 rounded-full text-[9px] leading-none ring-2 ring-background"
+          />
+        ))}
+        {more > 0 ? (
+          <span className="ps-1.5 text-xs text-muted-foreground tabular-nums">
+            +{more}
+          </span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipContent>Read by {names}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * One row per agent holding its turn in the thread: its avatar and three
+ * dots. A hold that runs out without word disappears when it does.
+ */
+function TypingRows({
+  turns,
+  members,
+  viewerMemberId,
+}: {
+  turns: ThreadHeldTurn[]
+  members: ThreadMember[]
+  viewerMemberId: string
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  const nextEnd = turns.reduce<number | undefined>((soonest, turn) => {
+    const end = turn.until ? Date.parse(turn.until) : undefined
+    return end !== undefined && end > now && (soonest === undefined || end < soonest)
+      ? end
+      : soonest
+  }, undefined)
+  useEffect(() => {
+    if (nextEnd === undefined) return
+    const timer = setTimeout(() => setNow(Date.now()), nextEnd - Date.now() + 50)
+    return () => clearTimeout(timer)
+  }, [nextEnd])
+  const working = [
+    ...new Map(
+      turns
+        .filter(
+          (turn) =>
+            turn.memberId !== viewerMemberId &&
+            (!turn.until || Date.parse(turn.until) > now)
+        )
+        .flatMap((turn) => {
+          const member = members.find((candidate) => candidate.id === turn.memberId)
+          return member ? [[member.id, member] as const] : []
+        })
+    ).values(),
+  ]
+  return working.map((member, index) => (
+    <MessageScrollerItem
+      key={`typing:${member.id}`}
+      eager
+      className={index === 0 ? "mt-6" : "mt-2"}
+    >
+      <Message align="start">
+        <MessageAvatar className="h-8 w-7 min-w-7 self-start overflow-visible bg-transparent">
+          <ThreadParticipantAvatar participant={member} className="size-7" />
+        </MessageAvatar>
+        <MessageContent className="gap-0">
+          <div
+            role="status"
+            aria-label={`${member.name} is working`}
+            className="typing-dots flex h-8 items-center gap-1 text-muted-foreground"
+          >
+            <span className="size-1.5 rounded-full bg-current" />
+            <span className="size-1.5 rounded-full bg-current" />
+            <span className="size-1.5 rounded-full bg-current" />
+          </div>
+        </MessageContent>
+      </Message>
+    </MessageScrollerItem>
+  ))
+}
 
 function ThreadMessageAssignment({
   messageId,

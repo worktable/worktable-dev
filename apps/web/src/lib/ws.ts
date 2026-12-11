@@ -47,7 +47,9 @@ import type {
   RecordFile,
   Thread,
   ThreadActivity,
+  ThreadHeldTurn,
   ThreadLocation,
+  ThreadPlace,
   ThreadReadResult,
   ThreadListItem,
   AgentConnectionInventory,
@@ -99,6 +101,8 @@ export interface WsMessage {
   recordId?: string
   threadId?: string
   data?: unknown
+  /** On thread_activity: who holds a turn in the thread now (preview). */
+  turns?: ThreadHeldTurn[]
   /** An `error` message's reason. */
   error?: string
 }
@@ -375,7 +379,25 @@ const THREAD_EVENTS = new Set([
   "thread_update",
   "thread_deleted",
   "thread_activity",
+  "thread_places",
 ])
+
+/**
+ * Patch an open thread's read places or held turns from the socket. Only a
+ * thread read on the preview surface has them, so others are left alone.
+ */
+function patchThreadChat(
+  queryClient: QueryClient,
+  location: ThreadLocation,
+  threadId: string,
+  patch: { places?: ThreadPlace[]; turns?: ThreadHeldTurn[] }
+): void {
+  queryClient.setQueryData<ThreadReadResult>(
+    threadQueryKeys.detail(location, threadId),
+    (current) =>
+      current?.places === undefined ? current : { ...current, ...patch }
+  )
+}
 
 /**
  * Apply one thread event to cached threads. A named thread change patches the
@@ -394,8 +416,19 @@ export function applyThreadEvent(
   }))
   const pending = { queryKey: activityQueryKeys.pending }
   const activity = { queryKey: activityQueryKeys.all }
+  if (message.type === "thread_places") {
+    if (message.threadId && Array.isArray(message.data))
+      patchThreadChat(queryClient, location, message.threadId, {
+        places: message.data as ThreadPlace[],
+      })
+    return
+  }
   if (message.type === "thread_activity") {
     const update = message.data as ThreadActivity | undefined
+    if (message.threadId && message.turns)
+      patchThreadChat(queryClient, location, message.threadId, {
+        turns: message.turns,
+      })
     // A comment's delivery reports its comment where a thread's names its
     // thread. Loaded when one moves, so it stays off the startup bundle.
     const comment = message.threadId?.startsWith("ann_")

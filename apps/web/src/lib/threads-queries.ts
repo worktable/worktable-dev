@@ -17,6 +17,7 @@ import { abandonableRead } from "./http"
 import { isSpaceLive, THREAD_STREAM } from "./space-observation"
 import {
   assignThreadMessage,
+  settleFailedThreadAsk,
   listCommentRecipients,
   createThread,
   listThreadParticipants,
@@ -281,6 +282,22 @@ export function useThreadMutations(location: ThreadLocation) {
           exact: true,
         })
       },
+      onSuccess: (_result, input) => refresh(location, input.threadId),
+    }),
+    settleFailedAsk: useMutation({
+      mutationFn: (input: {
+        threadId: string
+        messageId: string
+        identityId: string
+        action: "retry" | "let-go"
+      }) =>
+        settleFailedThreadAsk(
+          location,
+          input.threadId,
+          input.messageId,
+          input.identityId,
+          input.action
+        ),
       onSuccess: (_result, input) => refresh(location, input.threadId),
     }),
     react: useMutation({

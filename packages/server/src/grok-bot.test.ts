@@ -31,7 +31,7 @@ import {
   failThreadDelivery,
   nextThreadDeliveryEligibleAt,
   commitThreadDeliveryReply,
-  retryGrokBotDelivery,
+  retryThreadDelivery,
   getThreadActivity,
   grokBotDeliveries,
 } from "./thread-delivery-store.ts"
@@ -829,7 +829,7 @@ describe("Grok Bot", () => {
       Date.parse(claim.leaseExpiresAt) + 1
     )
     const retry = expiry.then(() =>
-      retryGrokBotDelivery({ ...claim, participantId })
+      retryThreadDelivery({ ...claim, participantId })
     )
     release.resolve()
     const result = await completion

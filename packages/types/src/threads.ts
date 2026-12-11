@@ -1060,9 +1060,30 @@ export interface ThreadLifetimeResult {
   archived: boolean
 }
 
+/** How far a member has read in a thread: the newest message they have read. */
+export interface ThreadPlace {
+  memberId: string
+  sequence: number
+}
+
+/** A member whose turn in a thread is held now, by one of its sessions or runtimes. */
+export interface ThreadHeldTurn {
+  memberId: string
+  identityId: string
+  /** When the hold runs out if nothing renews it. */
+  until?: string
+}
+
 export interface ThreadReadResult {
   /** Browser capability: naming is available only with preview agent tools. */
   canRename?: boolean
+  /**
+   * Each member's place in the thread (preview). The app draws the chat
+   * look, with read places, typing and failures, only when this is present.
+   */
+  places?: ThreadPlace[]
+  /** Who holds a turn in the thread now (preview). */
+  turns?: ThreadHeldTurn[]
   location: ThreadLocation
   /** @deprecated Use location instead. */
   spaceId?: string

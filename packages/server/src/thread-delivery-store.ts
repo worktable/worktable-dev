@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto"
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import type { ThreadActivity, ThreadLocation } from "@worktable/types"
+import type {
+  ThreadActivity,
+  ThreadHeldTurn,
+  ThreadLocation,
+} from "@worktable/types"
 import { threadLocationKey } from "@worktable/types"
 import { ensureAppDir } from "./app-storage.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
@@ -1410,8 +1414,53 @@ export function isRetiredThreadDelivery(record: { error?: { code: string } }): b
   return record.error?.code === "DELIVERY_RETIRED" || record.error?.code === "THREAD_NOT_FOUND"
 }
 
+/**
+ * A person lets go of an ask: its delivery ends where it stands, and nothing
+ * hands it out again.
+ */
+export async function retireThreadDelivery(input: {
+  participantId: string
+  messageId: string
+  threadId: string
+  location: ThreadLocation
+  identityId: string
+}): Promise<void> {
+  await serialized(async () => {
+    const file = await loadFile()
+    const changed = file.deliveries.filter(
+      (record) =>
+        !record.comment &&
+        record.participantId === input.participantId &&
+        record.messageId === input.messageId &&
+        record.threadId === input.threadId &&
+        record.identityId === input.identityId &&
+        threadLocationKey(record.location) === threadLocationKey(input.location) &&
+        !isRetiredThreadDelivery(record) &&
+        record.state !== "replied"
+    )
+    if (!changed.length) return
+    const now = new Date().toISOString()
+    for (const record of changed) {
+      record.session = undefined
+      record.state = "failed"
+      record.leaseId = undefined
+      record.leaseExpiresAt = undefined
+      record.nextAttemptAt = undefined
+      record.error = {
+        code: "DELIVERY_RETIRED",
+        message: "Let go by a person.",
+        retryable: false,
+      }
+      record.revision += 1
+      record.updatedAt = now
+    }
+    await saveFile(file)
+    for (const record of changed) notify(record)
+  })
+}
+
 /** An explicit owner action starts a new attempt; old leases can never authorize it. */
-export async function retryGrokBotDelivery(input: {
+export async function retryThreadDelivery(input: {
   participantId: string
   messageId: string
   threadId: string
@@ -2194,6 +2243,63 @@ export async function getThreadActivities(
 ): Promise<ThreadActivity[]> {
   const location = normalizeDeliveryLocation(locationInput)
   return [...(await readDeliveryState()).lookup(location, threadId)]
+}
+
+/**
+ * A thread's activities and who holds a turn there now, from one read of the
+ * delivery state. A turn is held from its claim until it ends, the lines an
+ * agent was carried only to read included.
+ */
+export async function getThreadDeliveryView(
+  locationInput: ThreadLocation | string,
+  threadId: string
+): Promise<{ activities: ThreadActivity[]; turns: ThreadHeldTurn[] }> {
+  const location = normalizeDeliveryLocation(locationInput)
+  const state = await readDeliveryState()
+  return {
+    activities: [...state.lookup(location, threadId)],
+    turns: heldTurns(state.deliveries, location, threadId),
+  }
+}
+
+function heldTurns(
+  deliveries: readonly DeliveryRecord[],
+  location: ThreadLocation,
+  threadId: string
+): ThreadHeldTurn[] {
+  const conversation = threadLocationKey(location)
+  const byIdentity = new Map<string, ThreadHeldTurn>()
+  for (const record of deliveries) {
+    if (
+      record.comment ||
+      record.threadId !== threadId ||
+      !held(record) ||
+      threadLocationKey(record.location) !== conversation
+    )
+      continue
+    const known = byIdentity.get(record.identityId)
+    const until =
+      known?.until && record.leaseExpiresAt
+        ? known.until > record.leaseExpiresAt
+          ? known.until
+          : record.leaseExpiresAt
+        : (record.leaseExpiresAt ?? known?.until)
+    byIdentity.set(record.identityId, {
+      memberId: record.participantId,
+      identityId: record.identityId,
+      ...(until ? { until } : {}),
+    })
+  }
+  return [...byIdentity.values()]
+}
+
+/** Who holds a turn in a thread now. */
+export async function getThreadHeldTurns(
+  locationInput: ThreadLocation | string,
+  threadId: string
+): Promise<ThreadHeldTurn[]> {
+  const location = normalizeDeliveryLocation(locationInput)
+  return heldTurns((await readDeliveryState()).deliveries, location, threadId)
 }
 
 /**

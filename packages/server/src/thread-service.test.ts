@@ -48,6 +48,7 @@ import {
   claimNextThreadDelivery,
   dismissThreadRequests,
   failDelivery,
+  letGoOfAsk,
   listThreadParticipants,
   listThreadSummaries,
   postThreadMessage,
@@ -55,6 +56,7 @@ import {
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
+  retryThreadAsk,
   threadAskOpen,
   waitForThreadReply,
 } from "./thread-service.ts"
@@ -2849,6 +2851,68 @@ describe("thread service", () => {
       messageId: fifth.messageId,
       turn: { asks: [fifth.messageId] },
     })
+  })
+
+  it("shows how far each member read and who holds a turn, and lets a person retry or let go of a failed ask (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const turns = { turns: true }
+      const asked = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Check the launch link.",
+        idempotencyKey: "places-ask",
+      })
+      const where = { location: asked.location, threadId: asked.threadId }
+      const ownerId = (await resolveParticipant(owner)).participant.id
+      const atlasId = (await resolveParticipant(atlas)).participant.id
+      const read = () => readThreadMessages(owner, asked.threadId, { location: asked.location })
+      const sequence = (await read()).messages.at(-1)!.sequence
+      expect((await read()).places).toEqual([{ memberId: ownerId, sequence }])
+      expect((await read()).turns).toEqual([])
+
+      // Handed its turn, Atlas has read it and holds the thread.
+      const turn = (await claimNextDelivery(atlas, 0, 2, turns))!
+      const held = await read()
+      expect(held.places).toEqual(
+        expect.arrayContaining([{ memberId: atlasId, sequence }])
+      )
+      expect(held.turns).toEqual([
+        expect.objectContaining({ memberId: atlasId, identityId: turn.identityId }),
+      ])
+
+      // It fails; a person retries it, and Atlas gets it again afresh.
+      const fail = (leaseId: string) =>
+        failDelivery(atlas, {
+          messageId: asked.messageId,
+          leaseId,
+          retryable: false,
+          code: "AGENT_STOPPED",
+          message: "Atlas stopped.",
+        })
+      await fail(turn.leaseId)
+      expect((await read()).turns).toEqual([])
+      const ask = { ...where, messageId: asked.messageId, identityId: turn.identityId }
+      await retryThreadAsk(ask)
+      const again = (await claimNextDelivery(atlas, 0, 2, turns))!
+      expect(again).toMatchObject({ messageId: asked.messageId, attempt: 1 })
+
+      // It fails again; let go, nothing waits on Atlas and nothing comes back.
+      await fail(again.leaseId)
+      await letGoOfAsk(ask)
+      expect(await threadAskOpen(ask)).toBe(false)
+      expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
+      await expect(retryThreadAsk(ask)).rejects.toThrow("no longer waits")
+
+      // Released: none of it shows.
+      process.env.WORKTABLE_MCP_PREVIEW = "0"
+      const released = await read()
+      expect(released).not.toHaveProperty("places")
+      expect(released).not.toHaveProperty("turns")
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
   })
 
   it("asks for a line once it is assigned, though its turn handed it out to read", async () => {

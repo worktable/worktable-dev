@@ -54,6 +54,9 @@ import {
   commitThreadDeliveryReply,
   failThreadDelivery,
   getThreadActivities,
+  getThreadDeliveryView,
+  retireThreadDelivery,
+  retryThreadDelivery,
   getThreadActivity,
   latestThreadActivity,
   markThreadDeliveryReplied,
@@ -83,6 +86,7 @@ import {
 } from "./thread-delivery-store.ts"
 import { reconcileCommentTurns } from "./session-turns.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
+import { moveThreadPlace, threadPlaces } from "./thread-places.ts"
 import { writtenInAppByPerson } from "./written-in-app.ts"
 import {
   appendThreadMessage,
@@ -90,6 +94,7 @@ import {
   roomReadersWaiting,
   repliedIdentity,
   withdrawThreadRequests,
+  letGoOfThreadAsk,
   createThread,
   reactToThreadMessage,
   findThreadAppendRetry,
@@ -491,9 +496,15 @@ async function readResult(
             .slice(0, THREAD_MESSAGE_PAGE_SIZE)
         : thread.messages.slice(-THREAD_MESSAGE_PAGE_SIZE)
   const messageIds = new Set(messages.map((message) => message.id))
-  const activities = (await getThreadActivities(location, threadId)).filter(
-    (activity) => messageIds.has(activity.messageId)
+  const chat = configuredMcpSurface() === "preview"
+  const view = await getThreadDeliveryView(location, threadId)
+  const activities = view.activities.filter((activity) =>
+    messageIds.has(activity.messageId)
   )
+  // What a reader is shown, it has read: its place moves to the newest of it.
+  const newestShown = messages.at(-1)?.sequence
+  if (chat && newestShown !== undefined)
+    await moveThreadPlace(location, threadId, viewerParticipantId, newestShown)
   const viewerIdentity = thread.identities.find(
     (identity) =>
       identity.memberId === viewerParticipantId &&
@@ -524,6 +535,12 @@ async function readResult(
           latestSequence >= options.before,
     activities,
     activity: activities.at(-1),
+    ...(chat
+      ? {
+          places: await threadPlaces(location, threadId),
+          turns: view.turns,
+        }
+      : {}),
     viewerMemberId: viewerParticipantId,
     ...(viewerIdentity ? { viewerIdentityId: viewerIdentity.id } : {}),
     viewerParticipantId,
@@ -1025,6 +1042,14 @@ export async function postThreadMessageWithStored(
     })
   }
   const resultLocation = threadLocation(result.thread)
+  // Its author's place is at least its own message (preview).
+  if (configuredMcpSurface() === "preview")
+    await moveThreadPlace(
+      resultLocation,
+      result.thread.id,
+      actor.id,
+      result.message.sequence
+    )
   // Replays, including one that lost a race for the thread lock, created
   // nothing new.
   if (result.created) {
@@ -2030,6 +2055,94 @@ export async function dismissThreadRequests(
   await withdrawThreadRequests(input.location, input.threadId, actor.id)
 }
 
+/**
+ * A person has read an open thread up to this message as it arrived
+ * (preview). Their place never moves past the thread's newest message.
+ */
+export async function markThreadPlace(
+  identity: ThreadIdentity,
+  input: { location: ThreadLocation; threadId: string; sequence: number }
+): Promise<void> {
+  if (configuredMcpSurface() !== "preview") return
+  const thread = await readThread(input.location, input.threadId)
+  const newest = thread.messages.at(-1)?.sequence ?? 0
+  const { participant } = await participantForIdentity(identity)
+  await moveThreadPlace(
+    threadLocation(thread),
+    thread.id,
+    participant.id,
+    Math.min(input.sequence, newest)
+  )
+}
+
+/** The agent a message's ask names, when that ask is still open. */
+async function openAskOf(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}) {
+  const thread = await readThread(input.location, input.threadId)
+  const asked = thread.identities.find(
+    (identity) => identity.id === input.identityId
+  )
+  const message = thread.messages.find(
+    (candidate) => candidate.id === input.messageId
+  )
+  if (!asked || !message) {
+    throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+  }
+  if (
+    !messageAsks(thread, message).some(
+      (ask) => ask.status === "open" && ask.identityId === input.identityId
+    )
+  ) {
+    throw new ThreadDeliveryError(
+      "DELIVERY_FAILED",
+      "This message no longer waits on an answer"
+    )
+  }
+  return {
+    participantId: asked.memberId,
+    messageId: message.id,
+    threadId: thread.id,
+    location: threadLocation(thread),
+    identityId: asked.id,
+  }
+}
+
+/** A person starts a failed ask over: its agent gets it again as a new turn. */
+export async function retryThreadAsk(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<void> {
+  const delivery = await openAskOf(input)
+  await retryThreadDelivery(delivery)
+  signalInbox(delivery.participantId)
+}
+
+/**
+ * A person lets go of a message's ask of one agent: it no longer waits on an
+ * answer, and its delivery ends where it stands.
+ */
+export async function letGoOfAsk(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<void> {
+  const delivery = await openAskOf(input)
+  await letGoOfThreadAsk(
+    delivery.location,
+    delivery.threadId,
+    delivery.messageId,
+    delivery.identityId
+  )
+  await retireThreadDelivery(delivery)
+}
+
 export async function waitForThreadReply(
   identity: ThreadIdentity,
   input: {
@@ -2603,6 +2716,18 @@ export async function claimNextDelivery(
       }
       const { turnId, messages: _members, ...handed } = claim
       void _members
+      // What its turn hands the agent, it reads: its place moves to the
+      // newest of it (preview).
+      if (configuredMcpSurface() === "preview")
+        await moveThreadPlace(
+          claim.location,
+          thread.id,
+          participant.id,
+          Math.max(
+            message.sequence,
+            ...current.map((item) => item.message.sequence)
+          )
+        )
       return {
         ...handed,
         // A runtime reports against the lead; the lease is the turn's.

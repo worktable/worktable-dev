@@ -57,6 +57,7 @@ import { toast } from "@worktable/ui/components/sonner"
 
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
+import { markThreadPlace } from "@/lib/threads-api"
 import {
   useThread,
   useThreadMutations,
@@ -378,6 +379,37 @@ function ThreadDetail({
   )
   const thread = threadQuery.data?.thread
   const viewerMemberId = threadQuery.data?.viewerMemberId
+  // The chat look (preview): mentions decide who's asked, and the thread
+  // shows who read, who's working and what failed.
+  const chat = threadQuery.data?.places !== undefined
+  // A person with the thread open reads what arrives in it: their place
+  // follows, once the tab is in view.
+  const newestSequence = thread?.messages.at(-1)?.sequence
+  const ownPlace = threadQuery.data?.places?.find(
+    (place) => place.memberId === viewerMemberId
+  )?.sequence
+  const placeLocationKey = threadLocationKey(selectedLocation)
+  useEffect(() => {
+    if (!chat || !threadId || newestSequence === undefined) return
+    if (ownPlace !== undefined && ownPlace >= newestSequence) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const mark = () => {
+      if (document.visibilityState !== "visible" || timer) return
+      timer = setTimeout(() => {
+        void markThreadPlace(selectedLocation, threadId, newestSequence).catch(
+          () => undefined
+        )
+      }, 1000)
+    }
+    mark()
+    document.addEventListener("visibilitychange", mark)
+    return () => {
+      document.removeEventListener("visibilitychange", mark)
+      if (timer) clearTimeout(timer)
+    }
+    // The location is named by its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat, threadId, newestSequence, ownPlace, placeLocationKey])
   const threadMembers = thread?.members ?? NO_MEMBERS
   const targetMembers = useMemo<ParticipantRef[]>(
     () => [
@@ -399,7 +431,11 @@ function ThreadDetail({
     ? normalizeThreadDraftIdentities(activeDraft, targetIdentityIds)
     : activeDraft
   const notifyIdentityIds = normalizedActiveDraft.notifyIdentityIds ?? []
-  const responseIdentityId = normalizedActiveDraft.responseIdentityId
+  // A chat has no response picker: a choice a draft kept from before counts
+  // for nothing.
+  const responseIdentityId = chat
+    ? undefined
+    : normalizedActiveDraft.responseIdentityId
   const activeIdentityKey = [...targetIdentityIds].sort().join("\0")
   const otherIdentities = targetIdentities.filter(
     (identity) => identity.memberId !== viewerMemberId
@@ -941,6 +977,23 @@ function ThreadDetail({
                 "Could not load the replied-to message"
               )
             }}
+            {...(chat
+              ? {
+                  places: threadQuery.data.places,
+                  turns: threadQuery.data.turns ?? [],
+                  onSettleFailed: (messageId, identityId, action) =>
+                    threadAction(
+                      () =>
+                        replyMutations.settleFailedAsk.mutateAsync({
+                          threadId,
+                          messageId,
+                          identityId,
+                          action,
+                        }),
+                      action === "retry" ? "Could not retry" : "Could not let go"
+                    ),
+                }
+              : {})}
           />
         </div>
 
@@ -977,7 +1030,9 @@ function ThreadDetail({
             const identity = targetIdentities.find(
               (candidate) => candidate.id === identityId
             )
+            // In a chat, the mention is the ask.
             if (
+              !chat &&
               identity &&
               threadMentionRequestsResponse(threadMembers, identity) &&
               (responseIdentityId === undefined || responseIdentityId === null)
@@ -986,7 +1041,7 @@ function ThreadDetail({
             }
           }}
           toolbarActions={
-            <ThreadIntentToolbar
+            chat ? undefined : <ThreadIntentToolbar
               identities={targetIdentities.filter(
                 (identity) => identity.id !== threadQuery.data.viewerIdentityId
               )}

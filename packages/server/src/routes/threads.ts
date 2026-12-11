@@ -21,13 +21,16 @@ import {
 } from "../team-policy.ts"
 import {
   assignResponseRequest,
+  letGoOfAsk,
   listThreadParticipantsForDisplay,
+  markThreadPlace,
   listThreadSummaries,
   postThreadMessageWithStored,
   reactToMessage,
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
+  retryThreadAsk,
   setThreadLifetimeChoice,
   waitForThreadReply,
 } from "../thread-service.ts"
@@ -63,6 +66,14 @@ const ReactSchema = z.object({
 
 const AssignMessageSchema = z.object({
   identityId: ConversationIdentityIdSchema.nullable(),
+})
+
+const AskOfSchema = z.object({
+  identityId: ConversationIdentityIdSchema,
+})
+
+const PlaceSchema = z.object({
+  sequence: z.number().int().positive(),
 })
 
 function errorResponse(
@@ -307,6 +318,64 @@ threadsRouter.put("/:threadId/messages/:messageId/assignment", async (c) => {
         })
       )
     )
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+// A person retries or lets go of a failed ask: what managing a thread takes.
+for (const [action, run] of [
+  ["retry", retryThreadAsk],
+  ["let-go", letGoOfAsk],
+] as const) {
+  threadsRouter.post(`/:threadId/messages/:messageId/${action}`, async (c) => {
+    const denied = requireThreadScope(c, "threads:write")
+    if (denied) return denied
+    if (c.get("identity").principal.type !== "human" || !canManageThreads(c)) {
+      return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
+    }
+    const parsed = AskOfSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.message, code: "VALIDATION_ERROR" },
+        400
+      )
+    }
+    try {
+      await run({
+        location: routeLocation(c),
+        threadId: c.req.param("threadId"),
+        messageId: c.req.param("messageId"),
+        identityId: parsed.data.identityId,
+      })
+      return c.json({ ok: true })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+}
+
+// How far a person has read an open thread, as messages arrive in it.
+threadsRouter.put("/:threadId/place", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  if (c.get("identity").principal.type !== "human") {
+    return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
+  }
+  const parsed = PlaceSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      400
+    )
+  }
+  try {
+    await markThreadPlace(c.get("identity"), {
+      location: routeLocation(c),
+      threadId: c.req.param("threadId"),
+      sequence: parsed.data.sequence,
+    })
+    return c.json({ ok: true })
   } catch (error) {
     return errorResponse(c, error)
   }

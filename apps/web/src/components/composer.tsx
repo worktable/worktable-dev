@@ -333,8 +333,7 @@ export function Composer({
             event.keyCode !== 229
           ) {
             event.preventDefault()
-            if (!pending && !disabled && canSubmit && value.trim())
-              onSubmit()
+            if (!pending && !disabled && canSubmit && value.trim()) onSubmit()
           }
         }}
         rows={line ? 1 : 2}
@@ -342,7 +341,9 @@ export function Composer({
         disabled={disabled}
         aria-invalid={Boolean(error)}
         aria-describedby={
-          error ? [descriptionId, errorId].filter(Boolean).join(" ") : descriptionId
+          error
+            ? [descriptionId, errorId].filter(Boolean).join(" ")
+            : descriptionId
         }
         // A list of people to mention opens only where there are any.
         {...(mentionTargets.length > 0
@@ -381,11 +382,7 @@ export function Composer({
             finalFocus={false}
             className="max-h-48 w-64 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-1"
           >
-            <div
-              id={mentionListId}
-              role="listbox"
-              aria-label="Mention someone"
-            >
+            <div id={mentionListId} role="listbox" aria-label="Mention someone">
               {mentionOptions.map((target) => (
                 <button
                   key={target.id}
@@ -424,93 +421,91 @@ export function Composer({
       )}
     >
       <div className={cn(placement === "docked" && "mx-auto max-w-3xl")}>
-        <div className="flex items-end gap-2">
-          <InputGroup
-            aria-label={boxLabel}
-            className={cn(
-              "well well-interactive overflow-hidden",
-              // An empty box disables only its send button; the box itself
-              // looks disabled only when it is.
-              "has-disabled:bg-(--well-bg) has-disabled:opacity-100 dark:has-disabled:bg-(--well-bg) data-disabled:opacity-50",
-              line && "h-auto flex-1 flex-col items-stretch",
-              sizing.box
-            )}
-            data-disabled={disabled || undefined}
-          >
-            {replyContext ? (
-              <InputGroupAddon
-                align="block-start"
-                className="items-start gap-2.5 px-4 pt-3.5 pb-0 text-sm font-normal"
-              >
-                <CornerUpLeftIcon
-                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0 flex-1 leading-5">
-                  <span className="block truncate font-medium text-foreground/80">
-                    Replying to {replyContext.authorName}
-                  </span>
-                  <span className="block truncate text-muted-foreground">
-                    {replyContext.excerpt}
-                  </span>
+        <InputGroup
+          aria-label={boxLabel}
+          className={cn(
+            "well well-interactive overflow-hidden",
+            // An empty box disables only its send button; the box itself
+            // looks disabled only when it is.
+            "has-disabled:bg-(--well-bg) has-disabled:opacity-100 dark:has-disabled:bg-(--well-bg) data-disabled:opacity-50",
+            line && "h-auto flex-col items-stretch",
+            sizing.box
+          )}
+          data-disabled={disabled || undefined}
+        >
+          {replyContext ? (
+            <InputGroupAddon
+              align="block-start"
+              className="items-start gap-2.5 px-4 pt-3.5 pb-0 text-sm font-normal"
+            >
+              <CornerUpLeftIcon
+                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1 leading-5">
+                <span className="block truncate font-medium text-foreground/80">
+                  Replying to {replyContext.authorName}
                 </span>
-                {onClearReply ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="-my-1 shrink-0 rounded-full"
-                    aria-label="Remove reply"
-                    onClick={onClearReply}
+                <span className="block truncate text-muted-foreground">
+                  {replyContext.excerpt}
+                </span>
+              </span>
+              {onClearReply ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="-my-1 shrink-0 rounded-full"
+                  aria-label="Remove reply"
+                  onClick={onClearReply}
+                >
+                  <XIcon />
+                </Button>
+              ) : null}
+            </InputGroupAddon>
+          ) : null}
+          {!line ? (
+            <>
+              {textField}
+              <InputGroupAddon
+                align="block-end"
+                className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
+              >
+                {toolbarActions && (
+                  <div
+                    ref={toolbarRef}
+                    className="scroll-fade-x no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
                   >
-                    <XIcon />
-                  </Button>
-                ) : null}
-              </InputGroupAddon>
-            ) : null}
-            {!line ? (
-              <>
-                {textField}
-                <InputGroupAddon
-                  align="block-end"
-                  className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
-                >
-                  {toolbarActions && (
-                    <div
-                      ref={toolbarRef}
-                      className="scroll-fade-x no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-                    >
-                      {toolbarActions}
-                    </div>
-                  )}
-                  {sendButton}
-                </InputGroupAddon>
-              </>
-            ) : (
-              <>
-                <div className="flex w-full min-w-0 items-end">
-                  {textField}
-                  {/* A phone keeps send on the text's line. */}
-                  <div className="shrink-0 p-1 sm:hidden">
-                    {sendButtonWith("size-9")}
-                  </div>
-                </div>
-                {/* Tools on the left, a place for what's to come; send on the right. */}
-                <div
-                  className={cn(
-                    "flex w-full items-center gap-1 px-2 pb-2",
-                    !toolbarActions && "max-sm:hidden"
-                  )}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-1">
                     {toolbarActions}
                   </div>
-                  <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
+                )}
+                {sendButton}
+              </InputGroupAddon>
+            </>
+          ) : (
+            <>
+              <div className="flex w-full min-w-0 items-end">
+                {textField}
+                {/* A phone keeps send on the text's line. */}
+                <div className="shrink-0 p-1 sm:hidden">
+                  {sendButtonWith("size-9")}
                 </div>
-              </>
-            )}
-          </InputGroup>
-        </div>
+              </div>
+              {/* Tools on the left, a place for what's to come; send on the right. */}
+              <div
+                className={cn(
+                  "flex w-full items-center gap-1 px-2 pb-2",
+                  !toolbarActions && "max-sm:hidden"
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  {toolbarActions}
+                </div>
+                <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
+              </div>
+            </>
+          )}
+        </InputGroup>
         {error ? (
           <p
             id={errorId}

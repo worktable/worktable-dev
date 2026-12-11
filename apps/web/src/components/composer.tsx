@@ -82,6 +82,10 @@ interface ComposerProps {
   layout?: "stacked" | "chat"
 }
 
+// Pressing send or a mention keeps focus in the text box, so a phone's
+// keyboard stays up instead of dropping and coming back.
+const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
+
 const SIZES = {
   chat: {
     box: "rounded-[1.375rem] sm:rounded-2xl",
@@ -195,10 +199,7 @@ export function Composer({
               className={cn("shrink-0 rounded-full", className)}
               aria-label={label}
               disabled={pending || disabled || !canSubmit || !value.trim()}
-              // Sending keeps the text box focused, so a phone's keyboard
-              // stays up through a send instead of dropping and coming back.
-              onPointerDown={(event) => event.preventDefault()}
-              onMouseDown={(event) => event.preventDefault()}
+              onMouseDown={keepFocus}
               onClick={onSubmit}
             />
           }
@@ -393,7 +394,7 @@ export function Composer({
                   role="option"
                   aria-selected={target.id === activeMentionOption?.id}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent aria-selected:bg-accent"
-                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseDown={keepFocus}
                   onClick={() => selectMention(target)}
                 >
                   <ParticipantRow

@@ -85,11 +85,32 @@ export const AppChoice = z
   })
   .strip()
 export type AppChoice = z.infer<typeof AppChoice>
+/**
+ * One of the person's agents, for a new Worktable's setup, when Cloud lets
+ * agents work in several Worktables: where it works now, and whether here.
+ * A Worktable asks with `/api/app-choices?agents=1` and adds some here by
+ * posting `{add: [key, ...]}`; they join at Edit.
+ */
+export const SetupAgent = z
+  .object({
+    key: z.string().min(1).max(512),
+    name: z.string().max(200),
+    family: z.enum(APP_FAMILIES).nullable(),
+    /** The computer a coding agent runs on. */
+    machine: z.string().max(200).optional(),
+    /** The other Worktables it works in, by name. */
+    worktables: z.array(z.string().max(200)).max(200),
+    here: z.boolean(),
+  })
+  .strip()
+export type SetupAgent = z.infer<typeof SetupAgent>
 export const AppChoices = z
   .object({
     apps: z.array(AppChoice).max(200),
     /** Cloud's Apps page, which lists every app and moves one anywhere. */
     appsUrl: z.string().url().max(2048),
+    /** Asked for with `?agents=1`, from a Cloud with the agent router. */
+    agents: z.array(SetupAgent).max(200).optional(),
   })
   .strip()
 export type AppChoices = z.infer<typeof AppChoices>

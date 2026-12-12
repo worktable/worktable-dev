@@ -10,7 +10,8 @@ Start with one project brief. To use the prompts below,
 
 A new Worktable starts with a short setup: name it, connect your agent, and
 invite your team or skip that for now. On the Solo plan, setup doesn't ask you
-to invite anyone. If your agent connected before you first opened your
+to invite anyone. If your agents already work in another of your Cloud
+Worktables, setup lists them so you can add them here, or move each app here. If your agent connected before you first opened your
 Worktable, as when you start from ChatGPT or another app, there is no setup:
 the link your agent gave you opens what it made.
 

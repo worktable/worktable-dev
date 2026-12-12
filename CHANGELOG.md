@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Setting up another Cloud Worktable:** If your agents already work in another of your Worktables, setup lists them so you can add them here, or move each app here, instead of connecting from scratch.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
 - **Agents (preview):** With preview tools on, an agent can put a QR code on an HTML Doc, such as a slide that asks the room to open the page. A code for the page's own share link shows each visitor the link they opened. Inside Worktable that spot stays empty; use **QR Code** in Share to show a link from there.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.

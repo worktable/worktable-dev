@@ -106,7 +106,9 @@ export function OfficialAppSteps({
     if (!official.worktable) return "grant_no_destination"
     return here ? "grant_routed_here" : "grant_routed_elsewhere"
   }
-  useSetupTracking(grantStep(), app)
+  // Settings keeps the steps mounted between visits. A new visit must
+  // wait for its lookup even when the previous one has already settled.
+  useSetupTracking(grantStep(), app, choices.fetchStatus !== "idle")
   // Its row here, to show auto-reply on once the chat is watching. The
   // agent list's own query, so live participant changes refresh it too.
   const system = useQuery({

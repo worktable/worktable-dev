@@ -26,6 +26,7 @@ import type {
   ThreadLocation,
   ThreadMember,
   ThreadMessage,
+  ThreadOpenAsk,
   ThreadPlace,
 } from "@worktable/types"
 import { markdownPlainText } from "@worktable/types"
@@ -90,6 +91,7 @@ import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
+import { useWorkingMembers } from "./use-working-members"
 
 // The chat look's styles come with this code rather than as a stylesheet of
 // their own, which every page's entry would have to list. The app renders
@@ -153,12 +155,17 @@ interface ThreadTimelineProps {
   places?: ThreadPlace[]
   /** Who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
-  /** Retries or withdraws a failed ask. */
+  /** The asks the thread still waits on: only their failures show (preview). */
+  openAsks?: ThreadOpenAsk[]
+  /**
+   * Retries or withdraws a failed ask, resolving whether it did; absent for
+   * a viewer who can't manage the thread, who sees only what happened.
+   */
   onSettleFailed?: (
     messageId: string,
     identityId: string,
     action: "retry" | "withdraw"
-  ) => Promise<void>
+  ) => Promise<boolean>
   /** Opens Thread Info: who read how far, who is working (preview). */
   onOpenInfo?: () => void
 }
@@ -288,6 +295,7 @@ function ThreadConversation({
   openKey,
   places,
   turns,
+  openAsks,
   onSettleFailed,
   onOpenInfo,
 }: ThreadTimelineProps) {
@@ -295,8 +303,6 @@ function ThreadConversation({
   const chat = places !== undefined
   // Messages newer than these arrived while the thread was open: they grow in.
   const [newestAtOpen] = useState(() => messages.at(-1)?.sequence ?? 0)
-  // Where each reader's avatar last sat, so it glides to its next message.
-  const [glides] = useState(() => new Map<string, GlideSpot>())
   // The first rendered message, by id so loading earlier pages or receiving
   // new messages keeps it; null renders every message.
   const [renderFrom, setRenderFrom] = useState<string | null>(() => {
@@ -411,9 +417,18 @@ function ThreadConversation({
     }
     return readers
   }, [members, messages, places, viewerMemberId])
+  const canSettle = Boolean(onSettleFailed)
   const settleFailed = useStableCallback(
     (messageId: string, identityId: string, action: "retry" | "withdraw") =>
-      onSettleFailed?.(messageId, identityId, action) ?? Promise.resolve()
+      onSettleFailed?.(messageId, identityId, action) ?? Promise.resolve(false)
+  )
+  // A failure counts while its ask still waits; one reassigned, answered or
+  // withdrawn since is over.
+  const waiting = useMemo(
+    () =>
+      openAsks &&
+      new Set(openAsks.map((ask) => `${ask.messageId}:${ask.identityId}`)),
+    [openAsks]
   )
   const canOpenInfo = Boolean(onOpenInfo)
   const openInfo = useStableCallback(() => onOpenInfo?.())
@@ -580,7 +595,9 @@ function ThreadConversation({
         if (chat) {
           return (
             activity.state === "failed" &&
-            activity.error?.code !== "DELIVERY_RETIRED"
+            activity.error?.code !== "DELIVERY_RETIRED" &&
+            (!waiting ||
+              waiting.has(`${activity.messageId}:${activity.identityId}`))
           )
         }
         return (
@@ -660,7 +677,7 @@ function ThreadConversation({
               }
               chat={chat}
               readers={readersByMessage.get(message.id) ?? NO_READERS}
-              onSettleFailed={settleFailed}
+              onSettleFailed={canSettle ? settleFailed : undefined}
               onOpenInfo={canOpenInfo ? openInfo : undefined}
             />
           </Arrival>
@@ -703,57 +720,55 @@ function ThreadConversation({
 
   return (
     <JumpToMessageContext.Provider value={jumpToMessage}>
-      <GlideContext.Provider value={glides}>
-        <MessageScroller>
-          <MessageScrollerViewport
-            ref={viewportRef}
-            aria-label="Thread conversation"
-            data-perf="thread-conversation"
-            fade="bottom"
-            className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
-            onScroll={showEarlierNearTop}
+      <MessageScroller>
+        <MessageScrollerViewport
+          ref={viewportRef}
+          aria-label="Thread conversation"
+          data-perf="thread-conversation"
+          fade="bottom"
+          className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
+          onScroll={showEarlierNearTop}
+        >
+          <MessageScrollerContent
+            className={cn(
+              "mx-auto w-full max-w-3xl gap-0 px-4 py-4 sm:px-6 sm:py-6",
+              // A short chat sits on its composer, as chat apps do.
+              chat && "justify-end"
+            )}
           >
-            <MessageScrollerContent
-              className={cn(
-                "mx-auto w-full max-w-3xl gap-0 px-4 py-4 sm:px-6 sm:py-6",
-                // A short chat sits on its composer, as chat apps do.
-                chat && "justify-end"
-              )}
-            >
-              {items}
-              {chat && turns ? (
-                <TypingRows
-                  turns={turns}
-                  members={members}
-                  viewerMemberId={viewerMemberId}
-                  first={items.length === 0}
-                  answeredBy={
-                    newest && newest.sequence > newestAtOpen
-                      ? newest.authorMemberId
-                      : undefined
-                  }
-                />
-              ) : null}
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <MessageScrollerButton
-                  direction="end"
-                  size="icon-lg"
-                  variant="ghost"
-                  className="size-11 rounded-full bg-popover p-0 shadow-[var(--overlay-floating-shadow)]"
-                  aria-label="Jump to latest"
-                />
-              }
-            >
-              <ArrowDownIcon />
-            </TooltipTrigger>
-            <TooltipContent>Jump to latest</TooltipContent>
-          </Tooltip>
-        </MessageScroller>
-      </GlideContext.Provider>
+            {items}
+            {chat && turns ? (
+              <TypingRows
+                turns={turns}
+                members={members}
+                viewerMemberId={viewerMemberId}
+                first={items.length === 0}
+                answeredBy={
+                  newest && newest.sequence > newestAtOpen
+                    ? newest.authorMemberId
+                    : undefined
+                }
+              />
+            ) : null}
+          </MessageScrollerContent>
+        </MessageScrollerViewport>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <MessageScrollerButton
+                direction="end"
+                size="icon-lg"
+                variant="ghost"
+                className="size-11 rounded-full bg-popover p-0 shadow-[var(--overlay-floating-shadow)]"
+                aria-label="Jump to latest"
+              />
+            }
+          >
+            <ArrowDownIcon />
+          </TooltipTrigger>
+          <TooltipContent>Jump to latest</TooltipContent>
+        </Tooltip>
+      </MessageScroller>
     </JumpToMessageContext.Provider>
   )
 }
@@ -803,7 +818,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   chat: boolean
   /** Members whose place is this message. */
   readers: ThreadMember[]
-  onSettleFailed: SettleFailedAsk
+  onSettleFailed?: SettleFailedAsk
   /** Opens Thread Info from the read avatars. */
   onOpenInfo?: () => void
 }) {
@@ -1136,62 +1151,6 @@ function Arrival({ live, children }: { live: boolean; children: ReactNode }) {
   )
 }
 
-/** Where a reader's avatar sat, against the conversation's content. */
-interface GlideSpot {
-  x: number
-  y: number
-}
-
-const GlideContext = createContext<Map<string, GlideSpot> | null>(null)
-
-const MOTION_MS = 180
-const MOTION_EASING = "cubic-bezier(0.33, 1, 0.68, 1)"
-
-/**
- * A reader's avatar that glides from the message it sat under to the next
- * one it reads, as chat apps move a read receipt.
- */
-function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
-  const glides = useContext(GlideContext)
-  const ref = useRef<HTMLSpanElement>(null)
-  useLayoutEffect(() => {
-    const element = ref.current
-    const content = element?.closest('[data-slot="message-scroller-content"]')
-    if (!element || !content || !glides) return
-    const spot = (): GlideSpot => {
-      const box = content.getBoundingClientRect()
-      const rect = element.getBoundingClientRect()
-      return { x: rect.left - box.left, y: rect.top - box.top }
-    }
-    const here = spot()
-    const before = glides.get(id)
-    if (
-      before &&
-      (Math.abs(before.x - here.x) > 1 || Math.abs(before.y - here.y) > 1) &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      element.animate(
-        [
-          {
-            transform: `translate(${before.x - here.x}px, ${before.y - here.y}px)`,
-          },
-          { transform: "none" },
-        ],
-        { duration: MOTION_MS, easing: MOTION_EASING }
-      )
-    }
-    // Where it was when it leaves this message is where the next one starts.
-    return () => {
-      if (element.isConnected) glides.set(id, spot())
-    }
-  }, [glides, id])
-  return (
-    <span ref={ref} className="inline-flex">
-      {children}
-    </span>
-  )
-}
-
 /**
  * A message's actions float at its top end, on a pill while the message is
  * hovered or tapped, so they take no room from its name line or text.
@@ -1310,16 +1269,21 @@ function FailedAskMark({
 }: {
   activity: ThreadActivity
   participantName: string
-  onSettle: SettleFailedAsk
+  /** Absent for a viewer who can't manage the thread. */
+  onSettle?: SettleFailedAsk
 }) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<"retry" | "withdraw" | null>(null)
   const identityId = activity.identityId
+  // It closes once Retry or Withdraw went through; one that didn't stays
+  // open to try again.
   const settle = (action: "retry" | "withdraw") => {
-    if (!identityId) return
+    if (!identityId || !onSettle) return
     setPending(action)
     void onSettle(activity.messageId, identityId, action)
-      .then(() => setOpen(false))
+      .then((settled) => {
+        if (settled) setOpen(false)
+      })
       .finally(() => setPending(null))
   }
   return (
@@ -1343,28 +1307,30 @@ function FailedAskMark({
         <p className="leading-5">
           {deliveryPresentation(activity, participantName).label}
         </p>
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={pending !== null || !identityId}
-            onClick={() => settle("withdraw")}
-          >
-            {pending === "withdraw" ? <Spinner decorative /> : null}
-            Withdraw
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={pending !== null || !identityId}
-            onClick={() => settle("retry")}
-          >
-            {pending === "retry" ? <Spinner decorative /> : null}
-            Retry
-          </Button>
-        </div>
+        {onSettle ? (
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={pending !== null || !identityId}
+              onClick={() => settle("withdraw")}
+            >
+              {pending === "withdraw" ? <Spinner decorative /> : null}
+              Withdraw
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending !== null || !identityId}
+              onClick={() => settle("retry")}
+            >
+              {pending === "retry" ? <Spinner decorative /> : null}
+              Retry
+            </Button>
+          </div>
+        ) : null}
       </PopoverContent>
     </Popover>
   )
@@ -1406,12 +1372,13 @@ function ReadAvatars({
         }
       >
         {readers.slice(0, READERS_SHOWN).map((reader) => (
-          <GlideAvatar key={reader.id} id={reader.id}>
+          // A reader who moves on fades in under the next message.
+          <span key={reader.id} className="thread-fade-in inline-flex">
             <ThreadParticipantAvatar
               participant={reader}
               className="size-5 rounded-full text-[9px] leading-none ring-2 ring-background"
             />
-          </GlideAvatar>
+          </span>
         ))}
         {more > 0 ? (
           <span className="ps-1.5 text-xs text-muted-foreground tabular-nums">
@@ -1443,28 +1410,7 @@ function TypingRows({
   /** Who wrote the message that arrived last, if one arrived while open. */
   answeredBy?: string
 }) {
-  const [now, setNow] = useState(() => Date.now())
-  const nextEnd = turns.reduce<number | undefined>((soonest, turn) => {
-    const end = turn.until ? Date.parse(turn.until) : undefined
-    return end !== undefined &&
-      end > now &&
-      (soonest === undefined || end < soonest)
-      ? end
-      : soonest
-  }, undefined)
-  useEffect(() => {
-    if (nextEnd === undefined) return
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      nextEnd - Date.now() + 50
-    )
-    return () => clearTimeout(timer)
-  }, [nextEnd])
-  const working = new Set(
-    turns
-      .filter((turn) => !turn.until || Date.parse(turn.until) > now)
-      .map((turn) => turn.memberId)
-  )
+  const working = useWorkingMembers(turns)
   // Every agent keeps its row, open while it holds a turn: a row that opens
   // grows in, and one that closes collapses, so nothing below it jumps.
   const agents = members.filter(

@@ -49,6 +49,7 @@ import type {
   ThreadActivity,
   ThreadHeldTurn,
   ThreadLocation,
+  ThreadOpenAsk,
   ThreadReadResult,
   ThreadListItem,
   AgentConnectionInventory,
@@ -102,6 +103,10 @@ export interface WsMessage {
   data?: unknown
   /** On thread_activity: who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
+  /** When `turns` was read, so a later reading wins (preview). */
+  turnsAt?: number
+  /** On thread_update: the asks the thread still waits on (preview). */
+  openAsks?: ThreadOpenAsk[]
   /** An `error` message's reason. */
   error?: string
 }

@@ -1074,6 +1074,12 @@ export interface ThreadHeldTurn {
   until?: string
 }
 
+/** An ask still waiting on its identity's answer (preview). */
+export interface ThreadOpenAsk {
+  messageId: string
+  identityId: string
+}
+
 export interface ThreadReadResult {
   /** Browser capability: naming is available only with preview agent tools. */
   canRename?: boolean
@@ -1084,6 +1090,10 @@ export interface ThreadReadResult {
   places?: ThreadPlace[]
   /** Who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
+  /** When the server read `turns`, so a later reading of them wins (preview). */
+  turnsAt?: number
+  /** The asks the thread still waits on (preview). */
+  openAsks?: ThreadOpenAsk[]
   location: ThreadLocation
   /** @deprecated Use location instead. */
   spaceId?: string

@@ -16,6 +16,7 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
+import { useWorkingMembers } from "./use-working-members"
 
 interface ThreadInfoDialogProps {
   open: boolean
@@ -28,8 +29,6 @@ interface ThreadInfoDialogProps {
   places: ThreadPlace[]
   turns: ThreadHeldTurn[]
   activities: ThreadActivity[]
-  /** When it was opened: a held turn past its lease has ended. */
-  openedAt: number
 }
 
 /**
@@ -47,9 +46,10 @@ export default function ThreadInfoDialog({
   places,
   turns,
   activities,
-  openedAt,
 }: ThreadInfoDialogProps) {
   const others = members.filter((member) => member.id !== viewerMemberId)
+  // A hold runs out while the dialog is open, as the typing row does.
+  const working = useWorkingMembers(turns)
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
       <ResponsiveDialogContent className="sm:max-w-md">
@@ -62,13 +62,8 @@ export default function ThreadInfoDialog({
               const place = places.find(
                 (candidate) => candidate.memberId === member.id
               )
-              const working = turns.some(
-                (turn) =>
-                  turn.memberId === member.id &&
-                  (!turn.until || Date.parse(turn.until) > openedAt)
-              )
               const failed =
-                !working &&
+                !working.has(member.id) &&
                 activities.some(
                   (activity) =>
                     activity.participantId === member.id &&
@@ -94,7 +89,7 @@ export default function ThreadInfoDialog({
                       </span>
                     ) : null}
                   </span>
-                  {working ? (
+                  {working.has(member.id) ? (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                       <span
                         className="typing-dots flex items-center gap-0.5"
@@ -112,7 +107,10 @@ export default function ThreadInfoDialog({
                         "flex shrink-0 items-center gap-1 text-xs text-destructive"
                       )}
                     >
-                      <CircleAlertIcon className="size-3.5" aria-hidden="true" />
+                      <CircleAlertIcon
+                        className="size-3.5"
+                        aria-hidden="true"
+                      />
                       Didn't finish
                     </span>
                   ) : null}

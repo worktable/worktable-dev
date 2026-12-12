@@ -161,10 +161,19 @@ describe("thread REST routes", () => {
         messages: [{ body: "Can you help?" }],
       })
       app = buildApp({ ...finn, scopes: ["threads:read"] })
-      expect((await request("GET", path)).json.canRename).toBe(false)
+      const readOnly = await request("GET", path)
+      expect(readOnly.json.canRename).toBe(false)
       expect(
         (await request("PATCH", path, { title: "Forbidden" })).status
       ).toBe(403)
+      // Who can't manage the thread can't settle its failed asks either.
+      const { messages } = readOnly.json.thread as { messages: { id: string }[] }
+      const asked = `${path}/messages/${messages[0]!.id}`
+      for (const action of ["retry", "withdraw"])
+        expect(
+          (await request("POST", `${asked}/${action}`, { identityId: "any" }))
+            .status
+        ).toBe(403)
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous

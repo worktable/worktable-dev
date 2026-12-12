@@ -61,7 +61,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
-import { applyThreadChatEvent } from "@/lib/thread-chat-events"
+import { applyThreadChatEvent, withLiveChat } from "@/lib/thread-chat-events"
 
 // Thread Info opens rarely: it loads when first opened.
 const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))
@@ -98,10 +98,10 @@ import {
 } from "@/lib/thread-presentation"
 import {
   clearCompletedThreadDraft,
-  retainThreadSubmission,
   threadDraftKey,
   type ThreadDraftState,
 } from "@/lib/thread-submission"
+import { retainThreadSend } from "@/lib/thread-send-retry"
 import { THREAD_TITLE_MAX_LENGTH } from "@worktable/types/constants"
 import {
   threadLifetime,
@@ -351,10 +351,8 @@ function ThreadDetail({
   // Thread Info mounts on its first opening and stays, so it can close softly.
   const [infoOpen, setInfoOpen] = useState(false)
   const [infoMounted, setInfoMounted] = useState(false)
-  const [infoOpenedAt, setInfoOpenedAt] = useState(0)
   const openInfo = useCallback(() => {
     setInfoMounted(true)
-    setInfoOpenedAt(Date.now())
     setInfoOpen(true)
   }, [])
   const navigate = useNavigate()
@@ -400,13 +398,24 @@ function ThreadDetail({
   // The chat look (preview): mentions decide who's asked, and the thread
   // shows who read, who's working and what failed.
   const chat = threadQuery.data?.places !== undefined
+  const placeLocationKey = threadLocationKey(selectedLocation)
+  // Places, held turns and open asks, never behind what the socket already
+  // showed, whichever read last reached the cache.
+  const liveChat = useMemo(
+    () =>
+      threadQuery.data
+        ? withLiveChat(selectedLocation, threadQuery.data)
+        : undefined,
+    // The location is named by its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [threadQuery.data, placeLocationKey]
+  )
   // A person with the thread open reads what arrives in it: their place
   // follows, once the tab is in view.
   const newestSequence = thread?.messages.at(-1)?.sequence
-  const ownPlace = threadQuery.data?.places?.find(
+  const ownPlace = liveChat?.places?.find(
     (place) => place.memberId === viewerMemberId
   )?.sequence
-  const placeLocationKey = threadLocationKey(selectedLocation)
   // Places and held turns arrive on the shared thread stream; the open chat
   // listens for its own, so none of this loads with the app.
   const queryClient = useQueryClient()
@@ -423,19 +432,40 @@ function ThreadDetail({
     if (!chat || !threadId || newestSequence === undefined) return
     if (ownPlace !== undefined && ownPlace >= newestSequence) return
     let timer: ReturnType<typeof setTimeout> | undefined
+    let sending = false
+    let failures = 0
+    // Only a second in view reads it: hidden, the wait stops; back in view,
+    // it starts again. A write that fails is sent again, a few times.
     const mark = () => {
-      if (document.visibilityState !== "visible" || timer) return
+      if (document.visibilityState !== "visible") {
+        clearTimeout(timer)
+        timer = undefined
+        return
+      }
+      if (timer || sending) return
       timer = setTimeout(() => {
-        void markThreadPlace(selectedLocation, threadId, newestSequence).catch(
-          () => undefined
-        )
+        timer = undefined
+        if (document.visibilityState !== "visible") return
+        sending = true
+        markThreadPlace(selectedLocation, threadId, newestSequence)
+          .then(
+            () => undefined,
+            () => {
+              failures += 1
+              return failures < 3
+            }
+          )
+          .then((again) => {
+            sending = false
+            if (again) mark()
+          })
       }, 1000)
     }
     mark()
     document.addEventListener("visibilitychange", mark)
     return () => {
       document.removeEventListener("visibilitychange", mark)
-      if (timer) clearTimeout(timer)
+      clearTimeout(timer)
     }
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -518,7 +548,9 @@ function ThreadDetail({
   const directAgentResponseIsImplicit = directAgentResponse.implicit
   const effectiveResponseIdentityId = threadId
     ? directAgentResponse.responseIdentityId
-    : targetIdentities.find((identity) => identity.memberId === selectedRecipient)?.id
+    : targetIdentities.find(
+        (identity) => identity.memberId === selectedRecipient
+      )?.id
   const fingerprint = buildSubmissionFingerprint({
     location: draftLocation,
     threadId,
@@ -657,11 +689,17 @@ function ThreadDetail({
           responseTo,
         })
       }
-      const submission = retainThreadSubmission(
+      // Sent before, unchanged, it is the same message: same key, and the
+      // responder it went with.
+      const send = retainThreadSend(
         activeDraft.submission,
         submissionFingerprint,
         () => createClientId(threadId ? "thread-reply" : "thread-post")
       )
+      const submission = send.submission
+      if (send.responseIdentityId !== undefined) {
+        submissionResponseIdentityId = send.responseIdentityId ?? undefined
+      }
       const requestDraft: ThreadDraftState = {
         ...activeDraft,
         key: activeDraftKey,
@@ -685,7 +723,10 @@ function ThreadDetail({
           // even if another arrives while it sends.
           answering: [...(threadQuery.data?.messages ?? [])]
             .reverse()
-            .find((message) => message.authorMemberId !== threadQuery.data?.viewerMemberId)?.id,
+            .find(
+              (message) =>
+                message.authorMemberId !== threadQuery.data?.viewerMemberId
+            )?.id,
         })
       } else {
         const result = await createMutations.create.mutateAsync({
@@ -904,11 +945,13 @@ function ThreadDetail({
   const threadAction = async (
     operation: () => Promise<unknown>,
     fallback: string
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     try {
       await operation()
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : fallback)
+      return false
     }
   }
 
@@ -1026,10 +1069,17 @@ function ThreadDetail({
                 "Could not load the replied-to message"
               )
             }}
-            {...(chat
+            {...(chat && liveChat
               ? {
-                  places: threadQuery.data.places,
-                  turns: threadQuery.data.turns ?? [],
+                  places: liveChat.places,
+                  turns: liveChat.turns ?? [],
+                  openAsks: liveChat.openAsks,
+                  onOpenInfo: openInfo,
+                }
+              : {})}
+            {...(chat && canRename
+              ? {
+                  // Only who can manage the thread settles its failed asks.
                   onSettleFailed: (messageId, identityId, action) =>
                     // The thread's socket events show what changed.
                     threadAction(
@@ -1041,9 +1091,10 @@ function ThreadDetail({
                           identityId,
                           action
                         ),
-                      action === "retry" ? "Could not retry" : "Could not withdraw"
+                      action === "retry"
+                        ? "Could not retry"
+                        : "Could not withdraw"
                     ),
-                  onOpenInfo: openInfo,
                 }
               : {})}
           />
@@ -1060,10 +1111,9 @@ function ThreadDetail({
               latestSequence={
                 threadQuery.data.thread.messages.at(-1)?.sequence ?? 0
               }
-              places={threadQuery.data.places ?? []}
-              turns={threadQuery.data.turns ?? []}
+              places={liveChat?.places ?? []}
+              turns={liveChat?.turns ?? []}
               activities={threadQuery.data.activities}
-              openedAt={infoOpenedAt}
             />
           </Suspense>
         ) : null}
@@ -1115,18 +1165,21 @@ function ThreadDetail({
             }
           }}
           toolbarActions={
-            chat ? undefined : <ThreadIntentToolbar
-              identities={targetIdentities.filter(
-                (identity) => identity.id !== threadQuery.data.viewerIdentityId
-              )}
-              members={targetMembers}
-              responseIdentityId={
-                directAgentResponseIsImplicit
-                  ? undefined
-                  : effectiveResponseIdentityId
-              }
-              onResponseIdentityIdChange={changeResponseIdentityId}
-            />
+            chat ? undefined : (
+              <ThreadIntentToolbar
+                identities={targetIdentities.filter(
+                  (identity) =>
+                    identity.id !== threadQuery.data.viewerIdentityId
+                )}
+                members={targetMembers}
+                responseIdentityId={
+                  directAgentResponseIsImplicit
+                    ? undefined
+                    : effectiveResponseIdentityId
+                }
+                onResponseIdentityIdChange={changeResponseIdentityId}
+              />
+            )
           }
         />
       </>
@@ -1158,7 +1211,11 @@ function ThreadDetail({
         id: identity.id,
         name: identity.name,
         participant: identityParticipant(identity, targetMembers),
-        description: conversationIdentityDescription(identity, targetMembers, targetIdentities),
+        description: conversationIdentityDescription(
+          identity,
+          targetMembers,
+          targetIdentities
+        ),
       }))}
       mentionIdentityIds={draftMentionIdentityIds}
       onMentionIdentityIdsChange={changeMentionIdentityIds}

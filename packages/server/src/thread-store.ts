@@ -19,6 +19,7 @@ import type {
   ThreadLifetimeState,
   ThreadLocation,
   ThreadMessage,
+  ThreadOpenAsk,
   ThreadResponseRequest,
   ThreadSummary,
 } from "@worktable/types"
@@ -362,6 +363,19 @@ export function messageForClient<Message extends ThreadMessage>(
   return assignment === message.responseRequest
     ? message
     : { ...message, responseRequest: assignment }
+}
+
+/** The asks these messages still wait on, by message and identity. */
+export function threadOpenAsks(
+  thread: Thread,
+  messages: readonly ThreadMessage[] = thread.messages
+): ThreadOpenAsk[] {
+  const mentions = mentionAsksByMessage(thread)
+  return messages.flatMap((message) =>
+    messageAsks(thread, message, mentions)
+      .filter((ask) => ask.status === "open")
+      .map((ask) => ({ messageId: message.id, identityId: ask.identityId }))
+  )
 }
 
 /**

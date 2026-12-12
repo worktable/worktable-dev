@@ -149,9 +149,11 @@
   pointer-events: auto;
 }
 
-/* A row clips what reaches past it until it's laid out; a tapped message's
-   actions, above its bubble on a phone, show in full. */
-[data-slot="message-scroller-item"]:has([data-slot="message"][data-active]) {
+/* A row clips what reaches past it until it's laid out; a tapped or focused
+   message's actions, above its bubble on a phone, show in full. */
+[data-slot="message-scroller-item"]:has(
+  [data-slot="message"]:is([data-active], :focus-within)
+) {
   content-visibility: visible;
 }
 

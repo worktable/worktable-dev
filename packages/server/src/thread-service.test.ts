@@ -2955,6 +2955,8 @@ describe("thread service", () => {
       await fail(turn.leaseId)
       expect((await read()).turns).toEqual([])
       const ask = { ...where, messageId: asked.messageId, identityId: turn.identityId }
+      const waiting = { messageId: asked.messageId, identityId: turn.identityId }
+      expect((await read()).openAsks).toContainEqual(waiting)
       await retryThreadAsk(ask)
       const again = (await claimNextDelivery(atlas, 0, 2, turns))!
       expect(again).toMatchObject({ messageId: asked.messageId, attempt: 1 })
@@ -2969,6 +2971,7 @@ describe("thread service", () => {
       expect(await threadAskOpen(ask)).toBe(false)
       // Withdrawn already, a second Withdraw finishes ending its delivery.
       await withdrawAsk(ask)
+      expect((await read()).openAsks).not.toContainEqual(waiting)
       expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
       await expect(retryThreadAsk(ask)).rejects.toThrow("no longer waits")
 

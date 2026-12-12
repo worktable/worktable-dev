@@ -1,4 +1,8 @@
-import type { ThreadHeldTurn, ThreadLocation } from "@worktable/types"
+import type {
+  ThreadHeldTurn,
+  ThreadLocation,
+  ThreadOpenAsk,
+} from "@worktable/types"
 import { configuredMcpSurface } from "./mcp/surface.ts"
 import { threadEventLocation, type ChangeEvent } from "./workspace-events.ts"
 import {
@@ -10,7 +14,7 @@ import {
 import { docSnapshotRevision } from "./document-content-revision.ts"
 import { readWidget } from "./widget-store.ts"
 import { readChangedRecord } from "./workspace-record-change.ts"
-import { readThread, threadForClient } from "./thread-store.ts"
+import { readThread, threadForClient, threadOpenAsks } from "./thread-store.ts"
 import {
   getThreadActivity,
   getThreadHeldTurns,
@@ -87,6 +91,10 @@ interface OutgoingMessage {
   data?: unknown
   /** On thread_activity: who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
+  /** When `turns` was read, so a later reading wins (preview). */
+  turnsAt?: number
+  /** On thread_update: the asks the thread still waits on (preview). */
+  openAsks?: ThreadOpenAsk[]
   error?: string
 }
 
@@ -309,7 +317,10 @@ export class WsManager {
             ),
             // Who holds a turn there now, for the typing row (preview).
             ...(configuredMcpSurface() === "preview"
-              ? { turns: await getThreadHeldTurns(location, event.threadId) }
+              ? {
+                  turnsAt: Date.now(),
+                  turns: await getThreadHeldTurns(location, event.threadId),
+                }
               : {}),
           }
         : thread
@@ -319,6 +330,9 @@ export class WsManager {
               spaceId,
               threadId: event.threadId,
               data: threadForClient(thread),
+              ...(configuredMcpSurface() === "preview"
+                ? { openAsks: threadOpenAsks(thread) }
+                : {}),
             }
           : {
               type: "thread_deleted",

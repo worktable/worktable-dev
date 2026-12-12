@@ -107,6 +107,7 @@ import { useSettingsSectionActive } from "../settings-dialog"
 import { activityQueryKeys } from "@/lib/activity"
 import { onOpenSettings, settingsAgent } from "@/lib/settings-open"
 import { useAppChoices } from "@/lib/app-choices"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 
 // The nav rail / tab strip already names the section, so no repeated heading —
 // group headers carry the hierarchy (mirrors SystemSection).
@@ -915,6 +916,7 @@ function QuickConnectPanel({
 }) {
   const queryClient = useQueryClient()
   const sectionActive = useSettingsSectionActive()
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
 
   const [clientChoice, setClientChoice] = useState<RemoteClientChoice>(
     readStoredRemoteClient
@@ -990,14 +992,18 @@ function QuickConnectPanel({
           }}
           disabled={create.isPending}
         >
-          <SelectTrigger aria-label="Coding agent" className="w-full sm:w-64">
+          <SelectTrigger
+            ref={selectRef}
+            aria-label="Coding agent"
+            className="w-full sm:w-64"
+          >
             <SelectValue>
               {clientChoice === "auto"
                 ? "Detect automatically"
                 : MCP_CLIENTS[clientChoice].label}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent container={selectContainer}>
             <SelectItem value="auto">Detect automatically</SelectItem>
             {REMOTE_CLIENT_OPTIONS.map((client) => (
               <SelectItem key={client.id} value={client.id}>

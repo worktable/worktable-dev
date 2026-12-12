@@ -42,6 +42,7 @@ import {
 } from "@/lib/workspace-transfer-api"
 import { humanBytes } from "@/lib/bytes"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 
 const EXPORT_OPTIONS: Array<{
   value: string
@@ -82,6 +83,7 @@ export function PortabilitySection() {
 }
 
 function ExportControls() {
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   const [option, setOption] = useState("all")
   const queryClient = useQueryClient()
   const policy =
@@ -144,13 +146,17 @@ function ExportControls() {
             }}
             disabled={working}
           >
-            <SelectTrigger id="export-history" className="w-44">
+            <SelectTrigger
+              ref={selectRef}
+              id="export-history"
+              className="w-44"
+            >
               <SelectValue>
                 {EXPORT_OPTIONS.find((candidate) => candidate.value === option)
                   ?.label ?? "All history"}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent container={selectContainer}>
               {EXPORT_OPTIONS.map((candidate) => (
                 <SelectItem key={candidate.value} value={candidate.value}>
                   {candidate.label}

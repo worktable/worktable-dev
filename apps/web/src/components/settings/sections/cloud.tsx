@@ -23,6 +23,7 @@ import {
 import { fetchJSON, HttpError } from "@/lib/http"
 import { queryKeys } from "@/lib/queries"
 import { ExternalButton } from "@/components/agents/setup-parts"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { SettingsGroup } from "../settings-group"
 import { useSettingsSectionActive } from "../settings-dialog"
 
@@ -91,6 +92,7 @@ function LinkDetails() {
 export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   const sectionActive = useSettingsSectionActive()
   const active = enabled ?? sectionActive
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   const client = useQueryClient()
   const [signInUrl, setSignInUrl] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
@@ -322,7 +324,7 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
                 onValueChange={setSubscriptionId}
                 disabled={toggle.isPending}
               >
-                <SelectTrigger id="link-subscription">
+                <SelectTrigger ref={selectRef} id="link-subscription">
                   <SelectValue placeholder="Choose a Worktable">
                     {
                       subscriptions.data?.worktables.find(
@@ -331,7 +333,7 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
                     }
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent container={selectContainer}>
                   {subscriptions.data?.worktables.map((worktable) => (
                     <SelectItem key={worktable.id} value={worktable.id}>
                       {worktable.name}

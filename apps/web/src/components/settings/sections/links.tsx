@@ -89,6 +89,7 @@ import {
   shareLinkLastOpened,
 } from "@/lib/share-links"
 import { getSpaceArchiveInfo } from "@/lib/spaces"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { SettingsGroup } from "../settings-group"
 
 const ShareLinkQr = lazy(() => import("@/components/share-link-qr"))
@@ -246,6 +247,7 @@ function useSharingPolicy(enabled: boolean) {
 }
 
 function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   const { query, update } = useSharingPolicy(enabled)
   const policy = query.data?.policy
 
@@ -305,7 +307,7 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
                   if (whoMayShare) update({ whoMayShare })
                 }}
               >
-                <SelectTrigger className="w-48">
+                <SelectTrigger ref={selectRef} className="w-48">
                   <SelectValue>
                     {
                       WHO_MAY_SHARE.find(
@@ -314,7 +316,7 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
                     }
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent container={selectContainer}>
                   {WHO_MAY_SHARE.map((choice) => (
                     <SelectItem key={choice.value} value={choice.value}>
                       {choice.label}
@@ -330,8 +332,8 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
           </SettingRow>
           <SettingRow label="Records link expiry" description="The default for a new link that reads Records. The longest expiry still applies.">
             <Select value={policy.recordsDefaultExpiryDays === null ? "none" : String(policy.recordsDefaultExpiryDays)} onValueChange={value => {const choice = LONGEST_EXPIRY.find(choice => choice.value === value); if (choice) update({recordsDefaultExpiryDays: choice.days})}}>
-              <SelectTrigger className="w-48" aria-label="Records link expiry"><SelectValue>{expiryLabel(policy.recordsDefaultExpiryDays)}</SelectValue></SelectTrigger>
-              <SelectContent>{LONGEST_EXPIRY.map(choice => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}</SelectContent>
+              <SelectTrigger ref={selectRef} className="w-48" aria-label="Records link expiry"><SelectValue>{expiryLabel(policy.recordsDefaultExpiryDays)}</SelectValue></SelectTrigger>
+              <SelectContent container={selectContainer}>{LONGEST_EXPIRY.map(choice => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}</SelectContent>
             </Select>
           </SettingRow>
           <SettingRow label="Comment links" description="Let sharers make links that can receive visitor comments.">
@@ -369,10 +371,10 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
                 if (choice) update({ maxExpiryDays: choice.days })
               }}
             >
-              <SelectTrigger className="w-48">
+              <SelectTrigger ref={selectRef} className="w-48">
                 <SelectValue>{expiryLabel(policy.maxExpiryDays)}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent container={selectContainer}>
                 {LONGEST_EXPIRY.map((choice) => (
                   <SelectItem key={choice.value} value={choice.value}>
                     {choice.label}
@@ -398,6 +400,7 @@ function SpacesSetting({
   policy: SharingPolicy
   onChange: (change: Partial<SharingPolicy>) => void
 }) {
+  const [spacesRef, spacesContainer] = useDrawerPortal<HTMLButtonElement>()
   const loaded = useSpaces().data
   const spaces = (loaded ?? []).filter((space) => !getSpaceArchiveInfo(space))
   const selected = policy.spaces.mode === "selected" ? policy.spaces : null
@@ -431,12 +434,12 @@ function SpacesSetting({
             }
           }}
         >
-          <SelectTrigger className="w-48">
+          <SelectTrigger ref={spacesRef} className="w-48">
             <SelectValue>
               {selected ? "Selected Spaces" : "All Spaces"}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent container={spacesContainer}>
             <SelectItem value="all">All Spaces</SelectItem>
             {/* Starts from every Space, so it waits until they are known. */}
             <SelectItem value="selected" disabled={!loaded}>
@@ -545,6 +548,7 @@ function noteRevoked(
 }
 
 function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
+  const [filterRef, filterContainer] = useDrawerPortal<HTMLButtonElement>()
   const queryClient = useQueryClient()
   const [spaceId, setSpaceId] = useState("all")
   const [status, setStatus] = useState<StatusChoice>("all")
@@ -593,12 +597,12 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
               if (value) setSpaceId(value)
             }}
           >
-            <SelectTrigger className="w-44" aria-label="Space">
+            <SelectTrigger ref={filterRef} className="w-44" aria-label="Space">
               <SelectValue>
                 {spaceId === "all" ? "All Spaces" : spaceName(spaceId)}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent container={filterContainer}>
               <SelectItem value="all">All Spaces</SelectItem>
               {filterSpaces.map((space) => (
                 <SelectItem key={space.id} value={space.id}>
@@ -613,7 +617,7 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
               if (value) setStatus(value)
             }}
           >
-            <SelectTrigger className="w-32" aria-label="Status">
+            <SelectTrigger ref={filterRef} className="w-32" aria-label="Status">
               <SelectValue>
                 {
                   STATUS_CHOICES.find((choice) => choice.value === status)
@@ -621,7 +625,7 @@ function LinkList({ enabled, titled }: { enabled: boolean; titled: boolean }) {
                 }
               </SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent container={filterContainer}>
               {STATUS_CHOICES.map((choice) => (
                 <SelectItem key={choice.value} value={choice.value}>
                   {choice.label}
@@ -801,8 +805,11 @@ function LinkMenu({
   onQr: () => void
   onRevoke: () => void
 }) {
+  const [menuRef, menuContainer] = useDrawerPortal<HTMLSpanElement>()
   if (!link.canManage || link.status === "revoked") return null
   return (
+    // The wrapper only finds the drawer; the menu keeps its trigger's ref.
+    <span ref={menuRef} className="contents">
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
@@ -816,7 +823,7 @@ function LinkMenu({
       >
         <MoreVertical className="size-4" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-40">
+      <DropdownMenuContent container={menuContainer} align="end" className="min-w-40">
         {link.url ? (
           <DropdownMenuItem
             onClick={() => copyShareLink(link.url!, link.title)}
@@ -837,6 +844,7 @@ function LinkMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </span>
   )
 }
 

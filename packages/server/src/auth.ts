@@ -199,10 +199,16 @@ export function gatewayAgentIdentity(request: Request): TokenIdentity | null {
   const [, client, subject] = match as unknown as [string, string, string]
   if (actor.authorizedBy !== `workos:${subject}`) return null
   if (teamsEnabled()) {
+    // A Team agent disconnected and connected again is fenced to sign-ins
+    // after the disconnect. The gateway says when it saw this one authorized
+    // again, so that is when this authority was given; kept in the
+    // subscription, it meets the same fence when each event is sent.
+    const reauthorizedAt = trustedGatewayReauthorizedAt(request)
     const identity = resolveTeamAgentCredential({
       user: "owner",
       workspace: getWorkspaceRoot(),
       credentialClass: "resource",
+      ...(reauthorizedAt !== null ? { credentialIssuedAt: reauthorizedAt } : {}),
       scopes: [...AS_BEARER_SCOPES],
       agent: client,
       principal: actor,

@@ -91,8 +91,7 @@ import { MessageReactions, ReactButton } from "@/components/reactions"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
-import { useWorkingMembers } from "./use-working-members"
-import { failureCounts, waitingAsks } from "./failed-asks"
+import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
 
 // The chat look's styles come with this code rather than as a stylesheet of
 // their own, which every page's entry would have to list. The app renders

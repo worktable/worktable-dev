@@ -17,8 +17,7 @@ import {
 import { cn } from "@worktable/ui/lib/utils"
 
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
-import { useWorkingMembers } from "./use-working-members"
-import { failureCounts, waitingAsks } from "./failed-asks"
+import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
 
 interface ThreadInfoDialogProps {
   open: boolean

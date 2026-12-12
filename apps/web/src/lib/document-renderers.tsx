@@ -24,8 +24,6 @@ export interface DocumentRendererProps {
 interface BrowserDocumentRendererRegistration {
   disposition: DocumentRenderer["disposition"]
   preload: (formatId: string) => Promise<unknown>
-  /** The component's own code, where loading it first keeps it from suspending. */
-  ready?: () => Promise<unknown>
   component: ComponentType<DocumentRendererProps>
 }
 
@@ -55,13 +53,11 @@ const DOCUMENT_RENDERERS: Readonly<
   doc: {
     disposition: "trusted-component",
     preload: preloadDocRenderer,
-    ready: doc.preload,
     component: doc.Component,
   },
   html: {
     disposition: "opaque-sandbox",
     preload: html.preload,
-    ready: html.preload,
     component: html.Component,
   },
 }

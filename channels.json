@@ -9,10 +9,10 @@
       "held": false
     },
     "beta": {
-      "version": "0.1.58-dev.751+3d32eae",
-      "tag": "v0.1.58-dev.751",
-      "commit": "3d32eae7d8785f4d6e2971df5fe6022abb76e25f",
-      "publishedAt": "2026-12-12T01:12:05.943Z",
+      "version": "0.1.58-dev.752+1624fbd",
+      "tag": "v0.1.58-dev.752",
+      "commit": "1624fbd7a882288d23833a6cf45078027e82205f",
+      "publishedAt": "2026-12-12T02:59:29.932Z",
       "held": false,
       "desktop": {
         "version": "0.1.58-dev.747+4d467d5",

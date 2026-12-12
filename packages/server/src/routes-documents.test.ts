@@ -28,7 +28,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { createHash } from "node:crypto"
-import { tmpdir } from "node:os"
+import { singleDeviceTempDir } from "./test-support/single-device.ts"
 import { FILE_UPLOAD_MAX_BYTES } from "./file-uploads.ts"
 import { removeLeftoverStagedFiles, stagingDirectory } from "./staged-file.ts"
 import { workspaceRecoveryRequired } from "./workspace-safety.ts"
@@ -193,7 +193,7 @@ function app() {
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "worktable-document-route-"))
+  root = await mkdtemp(join(singleDeviceTempDir(), "worktable-document-route-"))
   setWorkspaceRootOverride(root)
   await ensureWorkspaceManifest()
   await writeSpace(space())

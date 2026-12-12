@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
-import { tmpdir } from "node:os"
+import { singleDeviceTempDir } from "./test-support/single-device.ts"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { createAnnotation, listAnnotations } from "./annotation-store.ts"
@@ -96,7 +96,7 @@ import {
 } from "./widget-version-store.ts"
 import { parseCanonicalYaml, stringifyCanonicalYaml } from "./yaml.ts"
 
-const root = join(tmpdir(), `worktable-document-lifecycle-model-${Date.now()}`)
+const root = join(singleDeviceTempDir(), `worktable-document-lifecycle-model-${Date.now()}`)
 const originalHosted = process.env["WORKTABLE_HOSTED"]
 
 // These recovery models own the original bundle and path-history journal.

@@ -19,6 +19,7 @@ import {
 } from "./cloud-task-runtime.ts"
 import { cloudTaskFor, type CloudTask } from "./cloud-task-store.ts"
 import { subscribe, unsubscribe, type EventsTransport } from "./mcp-events.ts"
+import { noteRoutedCalls } from "./cloud-routed-agents.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingList } from "./pending-list.ts"
 import { readPending } from "./pending-read.ts"
@@ -343,8 +344,18 @@ describe("Claude's cloud task", () => {
     await until(async () => Boolean((await task()).verifiedAt))
     expect(calls).toHaveLength(1)
 
-    // Cloud subscribes Claude here for the Auto-reply it keeps.
+    // Claude comes through its router on Cloud: Settings points there to set
+    // it up once for all its Worktables, and shows this task as it is until then.
     const origin = "https://app.worktable.cloud"
+    const page = `${origin}/gateway/agents/agent?key=${encodeURIComponent(claude.principal.id)}`
+    const marked = [{ method: "tools/call", params: { _meta: { "io.worktable/routed": { agentKey: claude.principal.id } } } }]
+    // Only a call Cloud sent counts.
+    await noteRoutedCalls(claude, marked, { request: new Request("http://localhost/mcp") })
+    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on" })
+    await noteRoutedCalls(claude, marked, { request: new Request("http://localhost/mcp"), link: "d".repeat(32) })
+    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page, on: false, local: true } })
+
+    // Cloud subscribes Claude here for the Auto-reply it keeps.
     const relay: EventsTransport = {
       resolve: async () => ["93.184.216.34"],
       fetch: async (_url, init) =>
@@ -360,6 +371,7 @@ describe("Claude's cloud task", () => {
       },
     }
     await subscribe({ identity: claude, origin }, params, relay, { cloud: true })
+    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page, on: true, local: true } })
     await comment("Cloud wakes Claude for this one.")
     await later(11_000)
     expect(calls).toHaveLength(1)

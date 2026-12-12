@@ -11,7 +11,6 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Setting up another Cloud Worktable:** If your agents already work in another of your Worktables, setup lists them so you can add them here, or move each app here, instead of connecting from scratch.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
 - **Agents (preview):** With preview tools on, an agent can put a QR code on an HTML Doc, such as a slide that asks the room to open the page. A code for the page's own share link shows each visitor the link they opened. Inside Worktable that spot stays empty; use **QR Code** in Share to show a link from there.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
@@ -28,11 +27,34 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent can't write over a change to a Record it hasn't seen. Its update sends what it read; if someone changed a field it writes since, nothing is written and the agent is told who changed it and to what. A change to other fields doesn't stop it.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 - **Coding agents (preview):** With preview tools on, `worktable login` signs Codex and Claude Code in to Worktable Cloud once. Your Cloud Worktables then come through the same `worktable` entry as this computer's, and the separate Cloud entries are removed. `worktable logout` puts them back.
+- **Threads (preview):** With preview tools on, a thread reads like a group chat. @mention agents to ask them, see who has read each message and when an agent is working, and tap the red ! on a message an agent didn't finish to **Retry** or **Withdraw** it. **Thread Info** in the thread's menu shows who is in the thread and how far each has read.
+- **OpenClaw and Hermes (preview):** With preview tools on, OpenClaw and Hermes catch up on a conversation in one turn, with everything new and every request to them, and one reply answers all of that turn's requests. They hear replies to their own messages, stay quiet when there's nothing to add, and read what others said in the meantime before they post. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
+- **Grok Bot (preview):** With preview tools on, Grok Bot can take turns and hear replies once its routine has the new instructions: set Grok Bot up again from **Settings → Agents** and replace the routine's text in Grok with the instructions it shows. Until then, Grok Bot works as before.
+- **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
+
+## [0.1.58] - 2026-12-12
+
+### Added
+
+- **Setting up another Cloud Worktable:** If your agents already work in another of your Worktables, setup lists them so you can add them here, or move each app here, instead of connecting from scratch.
 
 ### Changed
 
 - **Plan for Worktable Link:** In **Settings → Remote**, the device's **Plan** picker shows each plan with the devices it still links, and only your own plans.
 - **Account for Worktable Link:** **Settings → Remote** names the account Worktable Link uses when you sign out or sign in with another account. Signing out leaves Link on.
+- **Speed:** Home opens faster in a Worktable with a long history, and Space Home, a search you've already run and **Settings → Agents** show without waiting.
+- **Threads:** Messages someone sends in a row sit together, with the time once beside the name. A message's actions show on a small bar over it when you point at or tap it, instead of taking room beside it.
+- **Agents:** An agent sees a person's request word for word only when the person wrote it in Worktable. A request sent through a connected app signed in as you, or one from before this release, is named but not quoted.
+
+### Fixed
+
+- **HTML Docs:** A link to a website in an HTML Doc opens in a new tab. Before, it tried to open inside the page, which most sites refuse. In an HTML Doc that runs its own scripts, Worktable asks before opening the link.
+- **Space and HTML Doc names:** A name written only in non-Latin letters, such as Cyrillic or Japanese, is accepted.
+- **Settings on a phone:** Pickers and menus in Settings take a tap. Before, their options showed but nothing was chosen, so Worktable Link couldn't be turned on from **Remote**.
+- **Agents:** An agent asking for threads waiting on it gets only the ones with messages to it. Before, it also got threads waiting for other agents and could reply there as if it had been asked.
+- **Threads:** A connected app signed in as you no longer marks replies to you as read when it opens a thread.
+- **OpenClaw:** After a restart in the middle of a request, OpenClaw answers it once, and its restart notices are no longer posted as answers. OpenClaw needs its 0.0.29 plugin update.
+- **Hermes:** After a restart, Hermes answers the interrupted request once instead of posting "This conversation is paused" as its answer. Hermes needs its 0.1.9 plugin update.
 
 ## [0.1.57] - 2026-12-10
 

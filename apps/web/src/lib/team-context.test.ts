@@ -41,11 +41,13 @@ function space(id: string, accessKey: string, edit = true): SpaceView {
 
 let replace: ReturnType<typeof jest.fn>
 let deleted: string[]
+let deletion: ReturnType<typeof Promise.withResolvers<void>>
 let local: ReturnType<typeof storage>
 
 beforeEach(() => {
   replace = jest.fn()
   deleted = []
+  deletion = Promise.withResolvers<void>()
   local = storage({
     "worktable:drawing-draft:ws/member:wt_a:mem_1/plan": "{}",
     "worktable:drawing-draft:ws/member:wt_b:mem_9/plan": "{}",
@@ -69,7 +71,10 @@ beforeEach(() => {
         { name: "worktable-team:wt_b%3Amem_9:research:plan-yjs-v1-e" },
         { name: "worktable-research-plan-yjs-v1-e" },
       ],
-      deleteDatabase: (name: string) => void deleted.push(name),
+      deleteDatabase: (name: string) => {
+        deleted.push(name)
+        deletion.resolve()
+      },
     },
   })
 })
@@ -124,13 +129,18 @@ describe("team context", () => {
     queryClient.setQueryData(ordinaryPage, { kind: "document" })
     queryClient.setQueryData(content, "Plan")
     queryClient.setQueryData(links, { links: [] })
+    const invalidated = new Promise<void>((resolve) => {
+      const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+        if (!stale(sharingPage) || !stale(links)) return
+        unsubscribe()
+        resolve()
+      })
+    })
     // Another member's access changed: the revision moves, this access doesn't.
     acceptTeamContext({ worktableId: "wt_a", memberId: "mem_1", policyRevision: 6, access: "fp-1" })
     // A replayed older response never moves the tab backwards.
     acceptTeamContext({ worktableId: "wt_a", memberId: "mem_1", policyRevision: 4, access: "fp-0" })
-    await import("./sharing-cache")
-    // Allow the asynchronous policy-only module to apply this revision.
-    await Promise.resolve()
+    await invalidated
     expect(stale(sharingPage)).toBe(true)
     expect(stale(links)).toBe(true)
     expect(stale(ordinaryPage)).toBe(false)
@@ -160,7 +170,7 @@ describe("team context", () => {
 
     // This member loses the Space the tab is showing.
     applySpaceAccess([space("design", "k-d")])
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await deletion.promise
     expect(queryClient.getQueryData(["spaces", "research", "documents"])).toBeUndefined()
     expect(queryClient.getQueryData(savedVersion)).toBeUndefined()
     expect(queryClient.getQueryData(savedHistory)).toBeUndefined()

@@ -78,7 +78,13 @@ export interface CatalogTool {
 }
 
 /** A call whose arguments don't describe one thing to do. */
-export class ToolArgumentError extends Error {}
+export class ToolArgumentError extends Error {
+  readonly operation: ResolvedOperation["id"] | "compound" | "unresolved"
+  constructor(message: string, operation: ToolArgumentError["operation"] = "unresolved") {
+    super(message)
+    this.operation = operation
+  }
+}
 
 // ---- Building inputs from the operations' own fields ----
 
@@ -1690,7 +1696,10 @@ export function routeCatalogCall(
       ...(attached !== undefined ? { file: attached } : {}),
     })
     if (!parsed.success) {
-      throw new ToolArgumentError(describeIssues(tool.name, parsed.error))
+      throw new ToolArgumentError(
+        describeIssues(tool.name, parsed.error),
+        steps.length === 1 ? WORKTABLE_TOOL_ROUTES[grouped][action] : "compound"
+      )
     }
     const data = parsed.data as {
       request: Record<string, unknown>

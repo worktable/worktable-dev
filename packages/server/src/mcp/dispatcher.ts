@@ -1,4 +1,5 @@
 import { WORKFLOW_GUIDES, type WorkflowGuideName } from "./workflow-guides.generated.ts"
+import type { AnalyticsFailureReason } from "@worktable/types/analytics"
 import { accessForScopes } from "@worktable/types"
 import { teamsEnabled } from "../team-database.ts"
 import { worktableLabel } from "../worktable-handle.ts"
@@ -50,9 +51,7 @@ import {
   readSpace,
   setSpaceArchived,
   writeSpace,
-  slugify,
-  deduplicateSlug,
-  occupiedSpaceIds,
+  newSpaceId,
   listDocsDetailed,
   readDoc,
   readDocSourceSnapshot,
@@ -971,13 +970,22 @@ function decodeListCursor(value: unknown): number {
   return offset
 }
 
+/** Keep the original client-facing message separate from the fixed analytics category. */
+export class OperationFailure extends Error {
+  readonly reason: AnalyticsFailureReason
+  constructor(reason: AnalyticsFailureReason, message: string) {
+    super(message)
+    this.reason = reason
+  }
+}
+
 /** Reject an archive date that would not take effect before writing anything. */
 function assertLifetimeInput(args: Record<string, unknown>): void {
   const error = lifetimeCreateError(
     args["lifetime"] as DocumentLifetime | undefined,
     args["archiveOn"] as string | undefined
   )
-  if (error) throw new Error(error)
+  if (error) throw new OperationFailure("validation", error)
 }
 
 function lifetimeChange(args: Record<string, unknown>): DocumentLifetimeChange {
@@ -1246,7 +1254,7 @@ export async function dispatchOperation(
     isGettingStartedSpaceId(args["spaceId"]) &&
     (await addsToSpace(operationId, args))
   ) {
-    throw new Error(GETTING_STARTED_ADD_REFUSAL)
+    throw new OperationFailure("getting_started", GETTING_STARTED_ADD_REFUSAL)
   }
   // A file moved from another Space adds to the one it enters.
   if (
@@ -1256,7 +1264,7 @@ export async function dispatchOperation(
     args["toSpaceId"] !== args["spaceId"] &&
     isGettingStartedSpaceId(args["toSpaceId"])
   ) {
-    throw new Error(GETTING_STARTED_ADD_REFUSAL)
+    throw new OperationFailure("getting_started", GETTING_STARTED_ADD_REFUSAL)
   }
   if (principal.type === "agent") {
     noteAgentCallForSetup(caller)
@@ -1542,6 +1550,7 @@ async function _dispatchOperationInner(
     }
     case "spaces.create": {
       const rawName = args["name"] as string
+      if (!rawName.trim()) throw new OperationFailure("validation", "A Space needs a name.")
       const description = args["description"] as string | undefined
       const rawIcon = args["icon"] as string | undefined
       const rawGroup = args["group"] as string | undefined
@@ -1557,7 +1566,7 @@ async function _dispatchOperationInner(
 
       const group = rawGroup || undefined
 
-      const spaceId = await deduplicateSlug(slugify(name), await occupiedSpaceIds())
+      const spaceId = await newSpaceId(name)
       const now = new Date().toISOString()
       const space: SpaceFile = {
         type: "worktable.space",
@@ -2840,7 +2849,7 @@ async function _dispatchOperationInner(
       assertLifetimeInput(args)
       const spaceId = args["spaceId"] as string
       const { data: space, error: sErr } = await readSpace(spaceId)
-      if (sErr || !space) throw new Error(sErr ?? "Space not found")
+      if (sErr || !space) throw new OperationFailure("space_unavailable", sErr ?? "Space not found")
       const name = args["name"] as string
       const description = args["description"] as string | undefined
       const html = args["html"] as string
@@ -2862,7 +2871,8 @@ async function _dispatchOperationInner(
           ? !isHtmlDocumentPath(explicitId)
           : !WidgetIdSchema.safeParse(explicitId).success)
       ) {
-        throw new Error(
+        throw new OperationFailure(
+          "validation",
           storageV2
             ? `Invalid HTML document path "${explicitId}".`
             : `Invalid widget id "${explicitId}". Ids are slash-separated segments of lowercase letters, digits, and hyphens (nesting it in sidebar folders); nested ids may not use reserved segment names (records, state, content, archive, restore, versions, review).`
@@ -2877,11 +2887,11 @@ async function _dispatchOperationInner(
           ...(context.identity ? { agentIdentity: context.identity } : {}),
         })
       }
-      if (typeof html !== "string") throw new Error("A new HTML Doc needs html.")
+      if (typeof html !== "string") throw new OperationFailure("validation", "A new HTML Doc needs html.")
       const warnings = validateWidgetHtml(html, permissions, granted.requests)
       const blockingIssue = getBlockingWidgetIssue(warnings)
       if (blockingIssue)
-        throw new Error(`${blockingIssue.code}: ${blockingIssue.message}`)
+        throw new OperationFailure("html_validation", `${blockingIssue.code}: ${blockingIssue.message}`)
       warnings.push(...pageAccessWarnings(granted))
       let previewSnapshot: HtmlPreviewSnapshot | undefined
       let previewError: unknown
@@ -2921,7 +2931,7 @@ async function _dispatchOperationInner(
         versionSource: "mcp",
         versionUpdatedBy: actorId,
       })
-      if (!created.data) throw new Error(created.error ?? "Widget write failed")
+      if (!created.data) throw new OperationFailure("write_failed", created.error ?? "Widget write failed")
       const widgetId = created.data.id
       const lifetime = await applyLifetimeOnCreate({
         spaceId,

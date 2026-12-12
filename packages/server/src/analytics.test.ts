@@ -23,6 +23,7 @@ import {
   shutdownAnalytics,
   withAnalyticsContext,
 } from "./analytics"
+import { drainActivity } from "./activity-log"
 import { createRecord, updateRecord } from "./record-store"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace"
 import { setAppDirOverride } from "./app-storage"
@@ -141,6 +142,7 @@ afterEach(async () => {
     runtime = undefined
   }
   await shutdownAnalytics()
+  await drainActivity()
   server.stop(true)
   names.forEach((name, index) => {
     if (previous[index] === undefined) delete process.env[name]
@@ -688,6 +690,8 @@ describe("consented committed-work analytics", () => {
     expect(
       calls().filter((event) => event.properties.$mcp_error_type === "permission")
     ).toHaveLength(2)
+    expect(calls().filter((event) => event.properties.failure_reason === "permission")).toHaveLength(2)
+    expect(calls().find((event) => event.properties.outcome === "success")!.properties).not.toHaveProperty("failure_reason")
     expect(events.every((event) => event.distinct_id === agentGrant.distinctId)).toBe(true)
     for (const secret of [
       "Private tool argument",
@@ -732,13 +736,62 @@ describe("consented committed-work analytics", () => {
       saved: ["record"],
       protocolVersion: "2025-06-18",
     })
-    identity.scopes = []
-    await call({ query: "Private reported search" }, "search", viaGateway)
+    const blank = await call({ name: "   " }, "worktable_spaces_write", viaGateway)
+    expect(blank.result.isError).toBe(true)
     expect(JSON.parse(report!)).toMatchObject({
-      calls: [{ tool: "search", outcome: "denied" }],
+      calls: [{ operation: "spaces.create", outcome: "error", failureReason: "validation" }],
+      saved: [],
+    })
+    const page = {
+      name: "Private page",
+      lifetime: "durable",
+      html: "<!doctype html><title>Private page</title><p>Private text</p>",
+    }
+    for (const [args, failureReason] of [
+      [{ spaceId: "test", html: page.html }, "validation"],
+      [{ ...page, spaceId: "private-missing" }, "space_unavailable"],
+    ] as const) {
+      const failed = await call(args, "worktable_html_write", viaGateway)
+      expect(failed.result.isError).toBe(true)
+      expect(JSON.parse(report!)).toMatchObject({
+        calls: [{ operation: "html.create", outcome: "error", failureReason }],
+        saved: [],
+      })
+      expect(report!.toLowerCase()).not.toContain("private")
+    }
+    // A staging tenant gets no collector credential. It may report a save
+    // only to the gateway for an explicitly marked verification account.
+    delete process.env["POSTHOG_PROJECT_TOKEN"]
+    process.env["WORKTABLE_ANALYTICS_ENABLED"] = "verification"
+    await call({ query: "Private test" }, "search", viaGateway)
+    expect(report).toBeNull()
+    const verification = { ...viaGateway, trafficType: "verification" as const }
+    const retry = await call({ ...page, spaceId: "test" }, "worktable_html_write", verification)
+    expect(retry.result.isError).not.toBe(true)
+    expect(JSON.parse(report!)).toMatchObject({
+      calls: [{ operation: "html.create", outcome: "success" }],
+      saved: ["html"],
+    })
+    expect(JSON.parse(report!).calls[0]).not.toHaveProperty("failureReason")
+    identity.scopes = []
+    await call({ query: "Private reported search" }, "search", verification)
+    expect(JSON.parse(report!)).toMatchObject({
+      calls: [{ tool: "search", outcome: "denied", failureReason: "permission" }],
       saved: [],
     })
     expect(report).not.toContain("Private")
+    identity.team!.joinPending = true
+    for (const [tool, input] of [
+      ["search", { query: "Private search" }],
+      ["fetch", { id: "Private document" }],
+    ] as const) {
+      expect((await call(input, tool, verification)).result.isError).toBe(true)
+      expect(JSON.parse(report!)).toMatchObject({
+        calls: [{ tool, outcome: "denied", failureReason: "approval_pending" }],
+        saved: [],
+      })
+      expect(report).not.toContain("Private")
+    }
     await flushAnalytics()
     expect(events).toHaveLength(sent)
   })

@@ -65,9 +65,7 @@ function blocks(root: Element): { element: Element; text: string }[] {
   // Diagram labels are drawn, and only where the diagram has rendered.
   // Nor is what only the saved preview says, as it opens, an anchor.
   return Array.from(root.querySelectorAll(BLOCKS))
-    .filter(
-      (element) => !element.closest("svg, [data-preview-only]")
-    )
+    .filter((element) => !element.closest("svg, [data-preview-only]"))
     .map((element) => ({ element, text: ownText(element) }))
     .filter((block) => block.text !== "")
 }

@@ -1,4 +1,4 @@
-import { SetupOrigin } from "@/hooks/use-setup-tracking"
+import { SetupOrigin } from "@/hooks/setup-origin"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useRouter } from "@tanstack/react-router"

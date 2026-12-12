@@ -1,9 +1,8 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react"
-import { WELCOME_SCREENS, type SetupSource, type SetupStep, type WelcomePath } from "@worktable/types/analytics"
+import { useContext, useEffect, useEffectEvent, useRef } from "react"
+import { WELCOME_SCREENS, type SetupStep, type WelcomePath } from "@worktable/types/analytics"
 import { noteSetupStep, noteWelcomeStep } from "@/lib/screen-views"
 import { useDeploymentInfo } from "./use-deployment-info"
-
-export const SetupOrigin = createContext<SetupSource | null>("checklist")
+import { SetupOrigin } from "./setup-origin"
 
 /** Record a panel once each time it opens. Actions use the same Cloud gate. */
 export function useSetupTracking(panel?: SetupStep, app?: string) {

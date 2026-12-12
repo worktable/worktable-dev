@@ -25,11 +25,11 @@ let shown: AppScreen | null = null
 let listening = false
 const SEND_AT = 20
 
-export function noteScreen(screen: AppScreen | null): void {
+export function noteScreen(screen: AppScreen | null, at = Date.now()): void {
   if (screen === shown) return
   shown = screen
   if (!screen) return
-  enqueue({ screen, at: Date.now() })
+  enqueue({ screen, at })
 }
 
 // A return means this tab hid soon after a link click and came back.

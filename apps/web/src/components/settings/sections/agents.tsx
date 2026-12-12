@@ -1,4 +1,4 @@
-import { SetupOrigin } from "@/hooks/use-setup-tracking"
+import { SetupOrigin } from "@/hooks/setup-origin"
 import { fetchJSON, HttpError } from "@/lib/http"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"

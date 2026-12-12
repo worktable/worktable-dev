@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { SetupOrigin } from "@/hooks/use-setup-tracking"
+import { SetupOrigin } from "@/hooks/setup-origin"
 import { useHelpEnabled } from "@/hooks/use-deployment-info"
 import { onOpenWelcome } from "@/lib/help/welcome-open"
 import { welcomeRole, welcomesOnItsOwn } from "@/lib/help/welcome"

@@ -19,6 +19,7 @@ import type {
   ThreadLifetimeState,
   ThreadLocation,
   ThreadMessage,
+  ThreadOpenAsk,
   ThreadResponseRequest,
   ThreadSummary,
 } from "@worktable/types"
@@ -362,6 +363,19 @@ export function messageForClient<Message extends ThreadMessage>(
   return assignment === message.responseRequest
     ? message
     : { ...message, responseRequest: assignment }
+}
+
+/** The asks these messages still wait on, by message and identity. */
+export function threadOpenAsks(
+  thread: Thread,
+  messages: readonly ThreadMessage[] = thread.messages
+): ThreadOpenAsk[] {
+  const mentions = mentionAsksByMessage(thread)
+  return messages.flatMap((message) =>
+    messageAsks(thread, message, mentions)
+      .filter((ask) => ask.status === "open")
+      .map((ask) => ({ messageId: message.id, identityId: ask.identityId }))
+  )
 }
 
 /**
@@ -2168,6 +2182,61 @@ export async function assignThreadMessage(
  * A member lets go of everything a thread asked them, without replying: the
  * requests stop waiting.
  */
+/**
+ * A person withdraws one message's ask of one identity, an assignment or a
+ * mention, without an answer. Whether anything was open to withdraw.
+ */
+export async function withdrawThreadAsk(
+  location: ThreadLocation | string,
+  threadId: string,
+  messageId: string,
+  identityId: string
+): Promise<{ thread: Thread; changed: boolean }> {
+  let changed = false
+  const thread = await persistThreadMutation(location, threadId, (current, now) => {
+    const asked = current.messages.find((candidate) => candidate.id === messageId)
+    // Answered, in its turn or otherwise, it is no longer there to withdraw.
+    if (
+      !asked ||
+      !messageAsks(current, asked).some(
+        (ask) => ask.identityId === identityId && ask.status === "open"
+      )
+    )
+      return current
+    const messages = current.messages.map((candidate) => {
+      if (
+        candidate.id !== messageId ||
+        candidate.responseRequest?.identityId !== identityId ||
+        messageAssignment(current, candidate)?.status !== "open"
+      ) {
+        return candidate
+      }
+      changed = true
+      return withRequestWithdrawn(candidate, identityId, now)
+    })
+    const mentionAsks = threadMentionAsks(current).map((ask) => {
+      if (
+        ask.messageId !== messageId ||
+        ask.identityId !== identityId ||
+        ask.status !== "open"
+      )
+        return ask
+      changed = true
+      return { ...ask, status: "withdrawn" as const, resolvedAt: now }
+    })
+    return changed
+      ? {
+          ...current,
+          messages,
+          ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),
+          revision: current.revision + 1,
+          updatedAt: now,
+        }
+      : current
+  })
+  return { thread, changed }
+}
+
 export async function withdrawThreadRequests(
   location: ThreadLocation | string,
   threadId: string,

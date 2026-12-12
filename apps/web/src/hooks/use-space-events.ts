@@ -19,6 +19,7 @@ export interface SpaceWsMessage {
     | "thread_update"
     | "thread_deleted"
     | "thread_activity"
+    | "thread_places"
     | "spaces_changed"
     | "subscribed"
     | "error"

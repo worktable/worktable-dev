@@ -19,6 +19,12 @@ import { CLOUD_PLANS } from "@worktable/hosted-contract/plans"
 import { PlanFullNotice } from "@/components/billing/plan-full-notice"
 import { roomFor, useCloudPlan } from "@/lib/cloud-plan"
 import { ConnectAgentStep } from "./connect-agent"
+import { ReturningAgentsStep } from "./returning-agents"
+import {
+  returningFrom,
+  SETUP_CHOICES,
+  useSetupChoices,
+} from "@/lib/app-choices"
 import { EmailChips, InviteResult } from "./invite-people"
 import {
   EMAIL,
@@ -426,6 +432,12 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
       (step !== "invite" || (person?.signOut != null && !solo))
   )
   const step = steps.includes(draft.step) ? draft.step : steps[0]!
+  // Someone who already has agents in another of their Cloud Worktables
+  // brings them here rather than connecting from scratch.
+  const setupChoices = useSetupChoices(cloud && step === "connect")
+  const returning = returningFrom(setupChoices.data)
+  const asking = cloud && step === "connect" && setupChoices.isPending
+  const [connectAnother, setConnectAnother] = useState(false)
 
   const finish = useMutation({
     mutationFn: async (options: { skippedInvite?: boolean } = {}) => {
@@ -476,6 +488,8 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
   const welcoming =
     step === "connect" &&
     !welcomed &&
+    !asking &&
+    !returning &&
     welcomesOnItsOwn({
       enabled: helpEnabled,
       welcomed: setup.welcomed,
@@ -516,6 +530,19 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
               setDraft(next)
             }}
           />
+        ) : step === "connect" && asking ? null : step === "connect" &&
+          returning &&
+          !connectAnother ? (
+          <ReturningAgentsStep
+            returning={returning}
+            onConnectAnother={() => setConnectAnother(true)}
+            onContinue={() => {
+              const next = after("connect")
+              if (next) go(next)
+              else finish.mutate({})
+            }}
+            onBack={back("connect")}
+          />
         ) : step === "connect" ? (
           <ConnectAgentStep
             setups={draft.setups}
@@ -530,7 +557,18 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
               if (next) go(next)
               else finish.mutate({})
             }}
-            onBack={back("connect")}
+            onBack={
+              returning
+                ? () => {
+                    setConnectAnother(false)
+                    // An agent connected meanwhile belongs in the list.
+                    void queryClient.invalidateQueries({
+                      queryKey: SETUP_CHOICES,
+                      exact: true,
+                    })
+                  }
+                : back("connect")
+            }
           />
         ) : (
           <InviteStep

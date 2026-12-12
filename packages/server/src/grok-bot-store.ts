@@ -7,7 +7,7 @@ import { ensureAppDir } from "./app-storage.ts"
 import { GROK_BOT_ROUTINE, validateWebhookDestination } from "./agent-wake.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { readFileFingerprint } from "./file-fingerprint.ts"
-import { onWorkspaceChange } from "./workspace-events.ts"
+import { notifyWorkspaceChange, onWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import {
@@ -287,6 +287,18 @@ export async function updateGrokBot(
     Object.assign(current, changes)
     return true
   })
+}
+/**
+ * A person has sent a connection's work again: its last error and wake clear,
+ * and the runtime wakes it for what is queued.
+ */
+export async function resumeGrokBot(
+  connection: Pick<StoredGrokBot, "connectionId" | "generation">,
+  changes: Partial<Pick<StoredGrokBot, "probe">> = {}
+): Promise<void> {
+  await updateGrokBot(connection, { error: undefined, wake: undefined, ...changes })
+  signalGrokBotChange()
+  notifyWorkspaceChange({ type: "participants" })
 }
 /** Cross-process reservation coalesces simultaneous signals before any network I/O. */
 export async function reserveGrokBotWake(

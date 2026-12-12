@@ -1,6 +1,6 @@
 import { isWorkspaceDraining } from "./workspace-request-lifecycle.ts"
 import { participantPhotoHash } from "./participant-photos.ts"
-import { grokBotPolicy, observeGrokBotCandidate, readGrokBots } from "./grok-bot-store.ts"
+import { grokBotPolicy, observeGrokBotCandidate, readGrokBots, resumeGrokBot } from "./grok-bot-store.ts"
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
@@ -16,6 +16,7 @@ import type {
   Thread,
   ThreadActivity,
   ThreadArchiveFilter,
+  ThreadAsk,
   ThreadDeliveryState,
   ThreadLifetimeResult,
   ThreadLifetimeState,
@@ -54,6 +55,9 @@ import {
   commitThreadDeliveryReply,
   failThreadDelivery,
   getThreadActivities,
+  getThreadDeliveryView,
+  retireThreadDelivery,
+  retryThreadDelivery,
   getThreadActivity,
   latestThreadActivity,
   markThreadDeliveryReplied,
@@ -83,6 +87,7 @@ import {
 } from "./thread-delivery-store.ts"
 import { reconcileCommentTurns } from "./session-turns.ts"
 import { configuredMcpSurface } from "./mcp/surface.ts"
+import { moveThreadPlace, threadPlaces } from "./thread-places.ts"
 import { writtenInAppByPerson } from "./written-in-app.ts"
 import {
   appendThreadMessage,
@@ -90,6 +95,7 @@ import {
   roomReadersWaiting,
   repliedIdentity,
   withdrawThreadRequests,
+  withdrawThreadAsk,
   createThread,
   reactToThreadMessage,
   findThreadAppendRetry,
@@ -99,6 +105,7 @@ import {
   readThread,
   messageForClient,
   threadForClient,
+  threadOpenAsks,
   threadTitleChosen,
   renameThread,
   scanAllThreadDigests,
@@ -477,6 +484,8 @@ async function readResult(
   threadId: string,
   options: { after?: number; before?: number },
   viewerParticipantId: string,
+  /** An agent's read is its place; a person's moves only from the open view. */
+  readerIsAgent: boolean,
   knownThread?: ThreadReadResult["thread"]
 ): Promise<ThreadReadResult> {
   const thread = knownThread ?? (await readThread(location, threadId))
@@ -491,9 +500,17 @@ async function readResult(
             .slice(0, THREAD_MESSAGE_PAGE_SIZE)
         : thread.messages.slice(-THREAD_MESSAGE_PAGE_SIZE)
   const messageIds = new Set(messages.map((message) => message.id))
-  const activities = (await getThreadActivities(location, threadId)).filter(
-    (activity) => messageIds.has(activity.messageId)
+  const chat = configuredMcpSurface() === "preview"
+  const view = await getThreadDeliveryView(location, threadId)
+  const activities = view.activities.filter((activity) =>
+    messageIds.has(activity.messageId)
   )
+  // What an agent is shown, it has read: its place moves to the newest of it.
+  // A person's read can be a preload on hover, so their place moves only
+  // from the open thread, through markThreadPlace.
+  const newestShown = messages.at(-1)?.sequence
+  if (chat && readerIsAgent && newestShown !== undefined)
+    await moveThreadPlace(location, threadId, viewerParticipantId, newestShown)
   const viewerIdentity = thread.identities.find(
     (identity) =>
       identity.memberId === viewerParticipantId &&
@@ -524,6 +541,15 @@ async function readResult(
           latestSequence >= options.before,
     activities,
     activity: activities.at(-1),
+    ...(chat
+      ? {
+          places: await threadPlaces(location, threadId),
+          turns: view.turns,
+          turnsVersion: view.version,
+          openAsks: threadOpenAsks(thread),
+          openAsksRevision: thread.revision,
+        }
+      : {}),
     viewerMemberId: viewerParticipantId,
     ...(viewerIdentity ? { viewerIdentityId: viewerIdentity.id } : {}),
     viewerParticipantId,
@@ -1025,6 +1051,14 @@ export async function postThreadMessageWithStored(
     })
   }
   const resultLocation = threadLocation(result.thread)
+  // Its author's place is at least its own message (preview).
+  if (configuredMcpSurface() === "preview")
+    await moveThreadPlace(
+      resultLocation,
+      result.thread.id,
+      actor.id,
+      result.message.sequence
+    )
   // Replays, including one that lost a race for the thread lock, created
   // nothing new.
   if (result.created) {
@@ -1836,6 +1870,7 @@ export async function readThreadMessages(
     thread.id,
     { after: options.after, before: options.before },
     actor.id,
+    actor.kind === "agent",
     thread
   )
 }
@@ -2030,6 +2065,107 @@ export async function dismissThreadRequests(
   await withdrawThreadRequests(input.location, input.threadId, actor.id)
 }
 
+/**
+ * A person has read an open thread up to this message as it arrived
+ * (preview). Their place never moves past the thread's newest message.
+ */
+export async function markThreadPlace(
+  identity: ThreadIdentity,
+  input: { location: ThreadLocation; threadId: string; sequence: number }
+): Promise<void> {
+  if (configuredMcpSurface() !== "preview") return
+  const thread = await readThread(input.location, input.threadId)
+  const newest = thread.messages.at(-1)?.sequence ?? 0
+  const { participant } = await participantForIdentity(identity)
+  await moveThreadPlace(
+    threadLocation(thread),
+    thread.id,
+    participant.id,
+    Math.min(input.sequence, newest)
+  )
+}
+
+/**
+ * The agent a message's ask names, when that ask is still open, or in one of
+ * the other states the caller can finish from.
+ */
+async function openAskOf(
+  input: {
+    location: ThreadLocation
+    threadId: string
+    messageId: string
+    identityId: string
+  },
+  states: readonly ThreadAsk["status"][] = ["open"]
+) {
+  const thread = await readThread(input.location, input.threadId)
+  const asked = thread.identities.find(
+    (identity) => identity.id === input.identityId
+  )
+  const message = thread.messages.find(
+    (candidate) => candidate.id === input.messageId
+  )
+  if (!asked || !message) {
+    throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
+  }
+  if (
+    !messageAsks(thread, message).some(
+      (ask) =>
+        states.includes(ask.status) && ask.identityId === input.identityId
+    )
+  ) {
+    throw new ThreadDeliveryError(
+      "DELIVERY_FAILED",
+      "This message no longer waits on an answer"
+    )
+  }
+  return {
+    participantId: asked.memberId,
+    messageId: message.id,
+    threadId: thread.id,
+    location: threadLocation(thread),
+    identityId: asked.id,
+  }
+}
+
+/** A person starts a failed ask over: its agent gets it again as a new turn. */
+export async function retryThreadAsk(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<void> {
+  const delivery = await openAskOf(input)
+  await retryThreadDelivery(delivery)
+  signalInbox(delivery.participantId)
+  // A Grok connection that stopped on a failed wake wakes again for it.
+  const grok = (await readGrokBots()).find(
+    (connection) => connection.participantId === delivery.participantId
+  )
+  if (grok?.enabled) await resumeGrokBot(grok)
+}
+
+/**
+ * A person withdraws a message's ask of one agent: it no longer waits on an
+ * answer, and its delivery ends where it stands.
+ */
+export async function withdrawAsk(input: {
+  location: ThreadLocation
+  threadId: string
+  messageId: string
+  identityId: string
+}): Promise<void> {
+  // Withdrawn already, its delivery may not have ended: a retry finishes it.
+  const delivery = await openAskOf(input, ["open", "withdrawn"])
+  await withdrawThreadAsk(
+    delivery.location,
+    delivery.threadId,
+    delivery.messageId,
+    delivery.identityId
+  )
+  await retireThreadDelivery(delivery)
+}
+
 export async function waitForThreadReply(
   identity: ThreadIdentity,
   input: {
@@ -2050,7 +2186,24 @@ export async function waitForThreadReply(
       : undefined)
   const thread = await findThread(input.threadId, preferredLocation)
   const location = threadLocation(thread)
-  const actorId = (await participantForIdentity(identity)).participant.id
+  const actor = (await participantForIdentity(identity)).participant
+  const actorId = actor.id
+  // What the wait hands back an agent, it has read: its place moves as far
+  // as the result's cursor, past what it returns and what it wrote, and no
+  // further than messages a targeted wait leaves for later (preview).
+  // The newest message of the reading the result comes from: a cursor
+  // asked past the end can't make a place nothing later corrects.
+  let snapshotNewest = 0
+  const finish = async (result: ThreadWaitResult): Promise<ThreadWaitResult> => {
+    if (actor.kind === "agent" && configuredMcpSurface() === "preview")
+      await moveThreadPlace(
+        location,
+        thread.id,
+        actorId,
+        Math.min(result.cursor, snapshotNewest)
+      )
+    return result
+  }
   const awaitedMessage = input.messageId
     ? thread.messages.find((message) => message.id === input.messageId)
     : undefined
@@ -2073,6 +2226,7 @@ export async function waitForThreadReply(
   while (true) {
     const signalRevision = threadSignalRevision(location, thread.id)
     const freshThread = await readThread(location, thread.id)
+    snapshotNewest = freshThread.messages.at(-1)?.sequence ?? 0
     const freshAwaitedMessage = input.messageId
       ? freshThread.messages.find((message) => message.id === input.messageId)
       : undefined
@@ -2086,6 +2240,7 @@ export async function waitForThreadReply(
         thread.id,
         { after: input.after },
         actorId,
+        false,
         freshThread
       ),
       actorId,
@@ -2112,7 +2267,7 @@ export async function waitForThreadReply(
       ? latestActivity(requestedActivities)
       : await latestThreadActivity(location, thread.id)
     if (replies.length > 0 && !expectedReplyIdentityId) {
-      return { ...current, messages: replies, activity, timedOut: false }
+      return finish({ ...current, messages: replies, activity, timedOut: false })
     }
     if (input.messageId && expectedReplyIdentityId) {
       if (activity && activity.revision > activityRevision) {
@@ -2127,28 +2282,28 @@ export async function waitForThreadReply(
           activity
         )
       ) {
-        return {
+        return finish({
           ...current,
           messages: replies,
           activity,
           timedOut: false,
-        }
+        })
       }
     } else if (activity && activity.revision > activityRevision) {
       activityRevision = activity.revision
       await input.onProgress?.({ activity })
       if (activity.state === "failed" || activity.state === "replied") {
-        return {
+        return finish({
           ...current,
           messages: replies,
           activity,
           timedOut: false,
-        }
+        })
       }
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) {
-      return { ...current, messages: replies, activity, timedOut: true }
+      return finish({ ...current, messages: replies, activity, timedOut: true })
     }
     const changed = await waitForThreadSignal(
       location,
@@ -2158,12 +2313,14 @@ export async function waitForThreadReply(
     )
     if (!changed) {
       const finalThread = await readThread(location, thread.id)
+      snapshotNewest = finalThread.messages.at(-1)?.sequence ?? 0
       const final = awaitedResult(
         await readResult(
           location,
           thread.id,
           { after: input.after },
           actorId,
+          false,
           finalThread
         ),
         actorId,
@@ -2183,13 +2340,13 @@ export async function waitForThreadReply(
                 activity.identityId === finalExpectedReplyIdentityId)
           )
         : []
-      return {
+      return finish({
         ...final,
         activity: input.messageId
           ? latestActivity(finalActivities)
           : await latestThreadActivity(location, thread.id),
         timedOut: true,
-      }
+      })
     }
   }
 }
@@ -2603,6 +2760,15 @@ export async function claimNextDelivery(
       }
       const { turnId, messages: _members, ...handed } = claim
       void _members
+      // What its turn hands the agent, it reads: its place moves to the
+      // newest message of the thread it returns (preview).
+      if (configuredMcpSurface() === "preview")
+        await moveThreadPlace(
+          claim.location,
+          thread.id,
+          participant.id,
+          Math.max(message.sequence, thread.messages.at(-1)?.sequence ?? 0)
+        )
       return {
         ...handed,
         // A runtime reports against the lead; the lease is the turn's.

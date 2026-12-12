@@ -1,4 +1,9 @@
-import type { ThreadLocation } from "@worktable/types"
+import type {
+  ThreadHeldTurn,
+  ThreadLocation,
+  ThreadOpenAsk,
+} from "@worktable/types"
+import { configuredMcpSurface } from "./mcp/surface.ts"
 import { threadEventLocation, type ChangeEvent } from "./workspace-events.ts"
 import {
   readSpace,
@@ -9,8 +14,12 @@ import {
 import { docSnapshotRevision } from "./document-content-revision.ts"
 import { readWidget } from "./widget-store.ts"
 import { readChangedRecord } from "./workspace-record-change.ts"
-import { readThread, threadForClient } from "./thread-store.ts"
-import { getThreadActivity } from "./thread-delivery-store.ts"
+import { readThread, threadForClient, threadOpenAsks } from "./thread-store.ts"
+import {
+  getThreadActivity,
+  getThreadHeldTurns,
+} from "./thread-delivery-store.ts"
+import { threadPlaces } from "./thread-places.ts"
 import { logError } from "./debug-log.ts"
 import { participantKey } from "./participant-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
@@ -60,6 +69,7 @@ interface OutgoingMessage {
     | "thread_update"
     | "thread_deleted"
     | "thread_activity"
+    | "thread_places"
     | "participants_update"
     | "spaces_changed"
     | "share_policy_changed"
@@ -79,6 +89,12 @@ interface OutgoingMessage {
   recordId?: string
   threadId?: string
   data?: unknown
+  /** On thread_activity: who holds a turn in the thread now (preview). */
+  turns?: ThreadHeldTurn[]
+  /** Which reading of the delivery state `turns` is from (preview). */
+  turnsVersion?: number
+  /** On thread_update: the asks the thread still waits on (preview). */
+  openAsks?: ThreadOpenAsk[]
   error?: string
 }
 
@@ -121,6 +137,20 @@ export class WsManager {
       event.type === "threadActivity"
     ) {
       await this.handleThreadChange(event)
+      return
+    }
+    if (event.type === "threadPlaces") {
+      const location = event.location
+      const spaceId = location.kind === "space" ? location.spaceId : undefined
+      const message: OutgoingMessage = {
+        type: "thread_places",
+        location,
+        spaceId,
+        threadId: event.threadId,
+        data: await threadPlaces(location, event.threadId),
+      }
+      for (const key of [THREADS_SCOPE, ...(spaceId ? [spaceId] : [])])
+        this.broadcastThread(key, message)
       return
     }
     if (event.type === "participants") {
@@ -285,6 +315,10 @@ export class WsManager {
               event.messageId,
               event.identityId
             ),
+            // Who holds a turn there now, for the typing row (preview).
+            ...(configuredMcpSurface() === "preview"
+              ? await heldTurnsMessage(location, event.threadId)
+              : {}),
           }
         : thread
           ? {
@@ -293,6 +327,9 @@ export class WsManager {
               spaceId,
               threadId: event.threadId,
               data: threadForClient(thread),
+              ...(configuredMcpSurface() === "preview"
+                ? { openAsks: threadOpenAsks(thread) }
+                : {}),
             }
           : {
               type: "thread_deleted",
@@ -494,6 +531,7 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
     case "thread_update":
     case "thread_deleted":
     case "thread_activity":
+    case "thread_places":
     case "participants_update":
       return ws.data.canReadThreads === true
     case "space_update":
@@ -514,3 +552,9 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
 
 export const wsManager = new WsManager()
 export const THREADS_SCOPE = "__worktable_threads__"
+
+/** Who holds a turn in a thread, and which reading of the state says so. */
+async function heldTurnsMessage(location: ThreadLocation, threadId: string) {
+  const { turns, version } = await getThreadHeldTurns(location, threadId)
+  return { turns, turnsVersion: version }
+}

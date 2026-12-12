@@ -101,6 +101,13 @@ export interface ThreadActivityChangeEvent {
   identityId?: string
 }
 
+/** Members' places in a thread moved: who has read how far (preview). */
+export interface ThreadPlacesChangeEvent {
+  type: "threadPlaces"
+  location: ThreadLocation
+  threadId: string
+}
+
 export interface ParticipantsChangeEvent {
   type: "participants"
   /** Present when notifying one existing per-Space subscription. */
@@ -123,6 +130,7 @@ export type ChangeEvent =
   | ThreadChangeEvent
   | ThreadCollectionReconcileEvent
   | ThreadActivityChangeEvent
+  | ThreadPlacesChangeEvent
   | ParticipantsChangeEvent
   | WorkspaceResetChangeEvent
 

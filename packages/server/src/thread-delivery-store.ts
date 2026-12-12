@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type {
   ThreadActivity,
@@ -125,6 +125,12 @@ interface DeliveryFile {
    * gets one ask at a time, as before. An older release ignores the field.
    */
   turnParticipants?: string[]
+  /**
+   * When records from before turns were converted (convertOnce). A file
+   * without it is converted before its first change; an older release drops
+   * it, so upgrading again converts what that release wrote.
+   */
+  convertedAt?: string
 }
 
 /** A comment request delivered to an agent, and the page it is on. */
@@ -222,6 +228,7 @@ const renewedSinceStart = new Set<string>()
 export function declareServerStart(at: number | null = Date.now()): void {
   startedAt = at ?? undefined
   renewedSinceStart.clear()
+  checkedForConversion.clear()
 }
 
 /**
@@ -250,12 +257,200 @@ async function renewHoldsAfterStart(): Promise<void> {
   renewedSinceStart.add(path)
 }
 
+// ============================================================
+// Records from before turns, converted once
+// ============================================================
+//
+// Before turns, a waiting session held its requests and comments in the
+// pending list, and a runtime's lease on a thread had no turn of its own.
+// Everything else on file then reads as it is. Converted once per file,
+// before a process first changes it: a session's hold on an ask still
+// waiting becomes that session's turn, so neither a runtime nor another
+// session takes the ask while the session answers it; a lease in flight
+// gets a turn of its own, so a hand-back goes out as itself. Nothing is
+// removed. The file as it was is kept beside it until a later start reads
+// the converted one whole.
+
+/** Delivery files this process has checked for conversion. */
+const checkedForConversion = new Set<string>()
+
+/**
+ * Beside the file, named so nothing that lists the folder's `.json` files
+ * reads it as live deliveries. A Cloud backup carries it as the file's
+ * sidecar, and the start after a restore drops it.
+ */
+function conversionBackupPath(path: string): string {
+  return `${path}.before-turns`
+}
+
+async function convertOnce(): Promise<void> {
+  const path = deliveryPath()
+  if (checkedForConversion.has(path)) return
+  let original: string
+  try {
+    original = await readFile(path, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    checkedForConversion.add(path)
+    return
+  }
+  const file = await loadFile()
+  const backup = conversionBackupPath(path)
+  if (file.convertedAt) {
+    // Converted by an earlier process and read whole since: the file as it
+    // was has done its job.
+    await rm(backup, { force: true })
+    checkedForConversion.add(path)
+    return
+  }
+  // The file as it was, written whole before the conversion is: a crash
+  // between the two converts again from the same file.
+  const tmp = `${backup}.tmp-${process.pid}-${tmpCounter++}`
+  try {
+    await writeFile(tmp, original, { encoding: "utf8", mode: 0o600 })
+    await rename(tmp, backup)
+  } catch (error) {
+    await rm(tmp, { force: true })
+    throw error
+  }
+  const nowMs = Date.now()
+  // Asks only ever move from waiting to held: none closes.
+  const changed = convertRecords(file, await sessionHoldsOnFile(), nowMs)
+  file.convertedAt = new Date(nowMs).toISOString()
+  await saveFile(file)
+  checkedForConversion.add(path)
+  for (const record of changed) notify(record)
+}
+
+interface SessionHold {
+  participantId: string
+  holdId: string
+  nonce?: string
+  expiresAt: string
+}
+
+/**
+ * The holds waiting sessions have in the pending list, by item, read from
+ * its file: the pending list itself reads this store, so it can't be asked.
+ */
+async function sessionHoldsOnFile(): Promise<Map<string, SessionHold>> {
+  const holds = new Map<string, SessionHold>()
+  let items: Record<string, Partial<{
+    participantId: string
+    heldBy: string
+    heldByNonce: string
+    holdExpiresAt: string
+  }>>
+  let text: string
+  try {
+    text = await readFile(
+      join(ensureAppDir(), "pending", `${workspaceCacheKey()}.json`),
+      "utf8"
+    )
+  } catch (error) {
+    // No list: no holds. Any other failure is thrown, so the file isn't
+    // marked converted without them and the next change tries again.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return holds
+    throw error
+  }
+  try {
+    const marks = JSON.parse(text) as { type?: unknown; items?: typeof items }
+    if (marks?.type !== "worktable.pending" || !marks.items) return holds
+    items = marks.items
+  } catch {
+    // Not a pending list, which the pending list starts again itself: no holds.
+    return holds
+  }
+  for (const [itemId, marks] of Object.entries(items))
+    if (marks.participantId && marks.heldBy && marks.holdExpiresAt)
+      holds.set(itemId, {
+        participantId: marks.participantId,
+        holdId: marks.heldBy,
+        ...(marks.heldByNonce ? { nonce: marks.heldByNonce } : {}),
+        expiresAt: marks.holdExpiresAt,
+      })
+  return holds
+}
+
+/** Converts records from before turns in place; returns those it changed. */
+function convertRecords(
+  file: DeliveryFile,
+  holds: ReadonlyMap<string, SessionHold>,
+  nowMs: number
+): DeliveryRecord[] {
+  const now = new Date(nowMs).toISOString()
+  const newTurnId = () => `trn_${randomBytes(12).toString("base64url")}`
+  const changed: DeliveryRecord[] = []
+  // A lease in flight: one turn of its own, shared by what it covers.
+  const leaseTurns = new Map<string, string>()
+  for (const record of file.deliveries) {
+    if (record.state === "queued" || record.state === "replied") continue
+    if (record.state === "failed" || !record.leaseId || record.batchId) continue
+    let turn = leaseTurns.get(record.leaseId)
+    if (!turn) leaseTurns.set(record.leaseId, (turn = newTurnId()))
+    record.batchId = turn
+    changed.push(record)
+  }
+  // A session's hold on an ask still waiting: that session's turn, until
+  // the hold would have run out. One holder per conversation, the earliest.
+  const held = file.deliveries
+    .flatMap((record) => {
+      const hold = holds.get(sessionItemId(record))
+      return record.state === "queued" &&
+        !record.managedBy &&
+        !record.context &&
+        !record.rides &&
+        hold &&
+        hold.participantId === record.participantId &&
+        Date.parse(hold.expiresAt) > nowMs
+        ? [{ record, hold }]
+        : []
+    })
+    .sort((a, b) => a.hold.expiresAt.localeCompare(b.hold.expiresAt))
+  const holders = new Map<string, ReturnType<typeof conversationHolders>>()
+  for (const { record, hold } of held) {
+    let turns = holders.get(record.participantId)
+    if (!turns)
+      holders.set(
+        record.participantId,
+        (turns = conversationHolders(file.deliveries, record.participantId, nowMs))
+      )
+    const key = conversationKey(record)
+    const current = turns.get(key)
+    // Another holder has the conversation: this waits behind its turn.
+    if (current && current.holdId !== hold.holdId) continue
+    const turn = current ?? {
+      leaseId: newWorktableId("lease", randomBytes(18).toString("base64url")),
+      leaseExpiresAt: hold.expiresAt,
+      batchId: record.batchId ?? newTurnId(),
+      holdId: hold.holdId,
+    }
+    turns.set(key, turn)
+    record.state = "accepted"
+    record.session = {
+      holdId: hold.holdId,
+      ...(hold.nonce ? { nonce: hold.nonce } : {}),
+    }
+    record.leaseId = turn.leaseId
+    record.leaseExpiresAt = turn.leaseExpiresAt
+    record.batchId = turn.batchId
+    record.attempts += 1
+    record.nextAttemptAt = undefined
+    record.error = undefined
+    record.revision += 1
+    record.updatedAt = now
+    changed.push(record)
+  }
+  return changed
+}
+
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const locked = () =>
     withCrossProcessLock(
       `${deliveryPath()}.lock`,
       { label: "Thread delivery state" },
       async () => {
+        await convertOnce()
         await renewHoldsAfterStart()
         return fn()
       }
@@ -279,6 +474,8 @@ function emptyFile(): DeliveryFile {
     version: 4,
     deliveries: [],
     canonicalRevisions: {},
+    // A new file holds nothing from before turns.
+    convertedAt: new Date().toISOString(),
   }
 }
 
@@ -328,6 +525,7 @@ async function parseFile(): Promise<DeliveryFile> {
       canonicalRevisions?: Record<string, number>
       commentParticipants?: string[]
       turnParticipants?: string[]
+      convertedAt?: string
       deliveries: Array<
         | DeliveryRecord
         | (Omit<DeliveryRecord, "location"> & {
@@ -341,6 +539,7 @@ async function parseFile(): Promise<DeliveryFile> {
       canonicalRevisions: stored.canonicalRevisions ?? {},
       commentParticipants: stored.commentParticipants ?? [],
       turnParticipants: stored.turnParticipants ?? [],
+      ...(stored.convertedAt ? { convertedAt: stored.convertedAt } : {}),
       deliveries: stored.deliveries.map((delivery) =>
         "location" in delivery
           ? {

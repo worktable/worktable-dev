@@ -452,6 +452,26 @@ test.describe("archive date editing", () => {
       ).archiveOn
     }
 
+    await page.addInitScript(() => {
+      const log: string[] = ((window as unknown as { __focusLog: string[] }).__focusLog = [])
+      const describe = (node: EventTarget | null) => {
+        const el = node as HTMLElement | null
+        if (!el || !el.tagName) return String(node)
+        const label = el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30) ?? ""
+        const where = el.closest("[data-document-preview]") ? "stand-in" : el.closest(".bn-editor") ? "editor" : el.closest("[data-worktable-sidebar-root]") ? "sidebar" : el.closest("[role=dialog]") ? "dialog" : "other"
+        return `${el.tagName}[${label}] in ${where}`
+      }
+      const at = () => Math.round(performance.now())
+      document.addEventListener("focusin", (e) => log.push(`${at()} in ${describe(e.target)}`), true)
+      document.addEventListener("focusout", (e) => log.push(`${at()} out ${describe(e.target)} -> ${describe((e as FocusEvent).relatedTarget)}`), true)
+      new MutationObserver(() => {
+        const preview = !!document.querySelector("[data-document-preview]")
+        const editable = !!document.querySelector('[contenteditable="true"]')
+        const state = `preview=${preview} editable=${editable} dialog=${!!document.querySelector("[role=dialog]")}`
+        if (log.at(-1)?.endsWith(state)) return
+        log.push(`${at()} dom ${state}`)
+      }).observe(document, { subtree: true, childList: true })
+    })
     await page.goto(
       `${harness.webUrl}/spaces/archive-dates/documents/schedule`,
       {
@@ -472,7 +492,13 @@ test.describe("archive date editing", () => {
     const selected = page
       .getByRole("gridcell", { selected: true })
       .getByRole("button")
-    await expect(selected).toBeFocused()
+    try {
+      await expect(selected).toBeFocused()
+    } catch (error) {
+      const log = await page.evaluate(() => (window as unknown as { __focusLog: string[] }).__focusLog)
+      console.log(`FOCUSLOG\n${log.join("\n")}\nACTIVE ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`)
+      throw error
+    }
     await selected.press("ArrowRight")
     await page.keyboard.press("Enter")
     await expect(save).toBeEnabled()

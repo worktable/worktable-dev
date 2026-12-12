@@ -78,7 +78,6 @@ async function rendererReady(page: DocumentPageResult): Promise<void> {
   if (typeof window === "undefined") return
   if (page.kind === "conflict" || !page.renderer) return
   const formatId = page.document.format.id
-  if (formatId === "worktable.rich-text") return
   await browserDocumentRenderer(page.renderer)
     ?.preload(formatId)
     .catch(() => {})

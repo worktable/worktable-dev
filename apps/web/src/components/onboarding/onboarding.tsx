@@ -1,3 +1,4 @@
+import { SetupOrigin } from "@/hooks/use-setup-tracking"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useRouter } from "@tanstack/react-router"
@@ -497,7 +498,7 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
       where: "setup",
     })
 
-  return (
+  const page = (
     <div className="min-h-dvh overflow-y-auto bg-background text-foreground">
       <div
         className="fixed inset-x-0 top-0 z-10 h-0.5 bg-border"
@@ -595,6 +596,7 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
       {welcoming ? (
         <Suspense fallback={null}>
           <WelcomeDialog
+            firstRun
             role={welcomeRole(person?.role)}
             team={workspace.name}
             finishLabel="Connect Your Agent"
@@ -608,4 +610,6 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
       ) : null}
     </div>
   )
+  // The picker is mounted behind the welcome dialog until it closes.
+  return <SetupOrigin value={welcoming ? null : "onboarding"}>{page}</SetupOrigin>
 }

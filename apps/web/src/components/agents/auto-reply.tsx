@@ -1,3 +1,4 @@
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { AgentConnection, AutoReply } from "@worktable/types"
 import { AGENT_PLATFORMS, agentConnectionPlatform } from "@worktable/types"
@@ -137,16 +138,18 @@ function About({ connection }: { connection: AgentConnection }) {
 
 /** A line to paste into an agent, with its Copy button. */
 export function CopyLine({
+  onCopied,
   text,
   mono,
   scroll,
 }: {
   text: string
+  onCopied?: () => void
   mono?: boolean
   /** A long text scrolls inside the box instead of growing it. */
   scroll?: boolean
 }) {
-  const copy = useCopy()
+  const copy = useCopy(onCopied)
   return (
     <div className="flex items-start gap-3 rounded-xl border border-border bg-surface-inset py-2.5 pr-2 pl-3">
       <p
@@ -177,8 +180,11 @@ function pasteLine(connection: AgentConnection): string {
   return `Paste it into ${AGENT_PLATFORMS[platform].name}`
 }
 
-function CopyPrompt() {
-  const copy = useCopy(() => toast.success("Copied"))
+function CopyPrompt({ onCopied }: { onCopied: () => void }) {
+  const copy = useCopy(() => {
+    onCopied()
+    toast.success("Copied")
+  })
   return (
     <Button
       variant="outline"
@@ -257,6 +263,7 @@ export function AutoReplySetting({
   onSetUp,
   elsewhere = false,
   plain = false,
+  active = true,
 }: {
   connection: AgentConnection
   /** Opens a cloud task's setup steps. */
@@ -268,17 +275,20 @@ export function AutoReplySetting({
    * the prompt in full, or its state.
    */
   plain?: boolean
+  active?: boolean
 }) {
   const autoReply = connection.autoReply
-  if (!autoReply) return null
   const canTurnOn = pastesPrompt(connection, elsewhere)
+  const track = useSetupTracking(active && canTurnOn ? "auto_reply_shown" : undefined)
+  const onCopied = () => track("auto_reply_copied")
+  if (!autoReply) return null
   const actions =
     autoReply.kind === "task" ? (
       <TaskActions connection={connection} onSetUp={onSetUp} />
     ) : null
   if (plain)
     return canTurnOn ? (
-      <CopyLine text={AUTO_REPLY_PROMPT} scroll />
+      <CopyLine text={AUTO_REPLY_PROMPT} scroll onCopied={onCopied} />
     ) : (
       <div className="flex items-center gap-3">
         <p
@@ -312,7 +322,7 @@ export function AutoReplySetting({
           {canTurnOn ? pasteLine(connection) : stateLine(autoReply)}
         </p>
       </div>
-      {canTurnOn && <CopyPrompt />}
+      {canTurnOn && <CopyPrompt onCopied={onCopied} />}
       {actions}
     </div>
   )

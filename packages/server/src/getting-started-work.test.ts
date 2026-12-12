@@ -121,7 +121,9 @@ it("sends an agent's first work to a Space of its own, never into Getting Starte
   expect(task.ok).toBe(true)
 
   // Following the advice works, and the hint goes back to orientation.
-  const created = await tool("worktable_spaces_write", { name: "Lisbon Trip" })
+  // Display names can have no ASCII letters or digits to form an ID.
+  const created = await tool("worktable_spaces_write", { name: "旅行" })
+  expect(created.ok).toBe(true)
   const spaceId = created.data["spaceId"] as string
   const saved = await tool("worktable_docs_write", {
     spaceId,
@@ -138,6 +140,18 @@ it("sends an agent's first work to a Space of its own, never into Getting Starte
   // Started is asked for.
   const recent = await listRecentDocuments({})
   expect(recent.items.map((item) => item.spaceId)).toEqual([spaceId])
+  // Different titles that yield an empty slug must never replace each other.
+  for (const name of ["旅費", "日程"]) {
+    const page = await tool("worktable_html_write", {
+      spaceId,
+      name,
+      lifetime: "durable",
+      html: `<!doctype html><title>${name}</title><p>Lisbon</p>`,
+    })
+    expect(page.ok).toBe(true)
+  }
+  const after = await listRecentDocuments({ spaceId })
+  expect(new Set(after.items.map((item) => item.document.path)).size).toBe(3)
   const guides = await listRecentDocuments({ spaceId: "welcome" })
   expect(guides.items.map((item) => item.document.path)).toContain("prompts-to-try")
 })

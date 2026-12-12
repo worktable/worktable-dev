@@ -1,3 +1,4 @@
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import type { AgentPlatformId } from "@worktable/types"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@worktable/ui/components/button"
@@ -31,6 +32,7 @@ const INSTRUCTION_PLACES: { agent: string; file?: string; place?: string }[] = [
 
 export function AgentInstructions({ platforms, actionVariant = "default" }: { platforms?: AgentPlatformId[]; actionVariant?: "default" | "outline" }) {
   const queryClient = useQueryClient()
+  const track = useSetupTracking("instructions_shown")
   const { setup } = usePersonalSetup()
   const added = Boolean(setup.items["agent-instructions"] && !setup.items["agent-instructions"].skipped)
   const save = useMutation({
@@ -38,6 +40,7 @@ export function AgentInstructions({ platforms, actionVariant = "default" }: { pl
       await saveHelp(queryClient, { evidence: "rules-added" })
       await saveSetup(queryClient, { done: "agent-instructions" })
     },
+    onSuccess: () => track("instructions_confirmed"),
     onError: () => toast.error("Couldn’t save. Try again."),
   })
   const names = platforms?.map((platform) => PLACE_FOR_PLATFORM[platform] ?? "Other agents")
@@ -46,7 +49,7 @@ export function AgentInstructions({ platforms, actionVariant = "default" }: { pl
   return (
     <>
       <ul>
-        <Prompt text={AGENT_INSTRUCTIONS} />
+        <Prompt text={AGENT_INSTRUCTIONS} onCopied={() => track("instructions_copied")} />
       </ul>
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
         {places.map(({ agent, file, place }) => (

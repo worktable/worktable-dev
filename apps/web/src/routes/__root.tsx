@@ -749,6 +749,7 @@ function RootLayout() {
   return (
     <PageMetaProvider>
       <SidebarContext.Provider value={sidebarCtx}>
+        <WelcomeHost>
         <WorkspaceOperationObserver />
         <BrowserAnalyticsChoice />
         <ScreenViews settingsOpen={settingsOpen} />
@@ -888,7 +889,7 @@ function RootLayout() {
           </Suspense>
         ) : null}
         <Toaster theme={theme} />
-        <WelcomeHost />
+        </WelcomeHost>
         <MoveHost />
         {/* After the login guard above, so an unauthenticated page never polls. */}
         <UpdateNudge />

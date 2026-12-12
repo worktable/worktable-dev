@@ -1,3 +1,4 @@
+import { SetupOrigin } from "@/hooks/use-setup-tracking"
 import { fetchJSON, HttpError } from "@/lib/http"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
@@ -290,7 +291,7 @@ export function AgentsSection() {
       phone={isMobile}
     />
   )
-  const pane =
+  const contents =
     !connectionQuery.data ? (
       <div className="flex flex-col gap-4">
         {back ? <BackToAgents onBack={back} /> : null}
@@ -345,6 +346,11 @@ export function AgentsSection() {
       />
     ) : null
 
+  const pane = contents && (
+    <SetupOrigin value={sectionActive ? "settings" : null}>
+      {contents}
+    </SetupOrigin>
+  )
   const warning = unavailable ? (
     <Callout variant="warning">
       Some details are unavailable. Registered agents can still be removed.

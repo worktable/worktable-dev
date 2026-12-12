@@ -1,3 +1,4 @@
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import { AgentInstructions } from "@/components/agent-instructions"
 import {
   APP_GROUPS,
@@ -737,6 +738,7 @@ function useCloudArrival({
   baseline,
   cloudConnections,
 }: PanelProps) {
+  const track = useSetupTracking(undefined, app.id)
   const arrived = cloudConnections?.find(
     (item) => !baseline.has(item.id) && signedInHere(app, way, item)
   )
@@ -751,6 +753,7 @@ function useCloudArrival({
         })
       return selected
     },
+    onError: () => track("connection_failed"),
     onSuccess: (selected) =>
       onConnected(
         setupFor(app, selected.id, selected.displayName, selected.id)
@@ -1240,6 +1243,7 @@ function ConnectedPanel({
       {connection?.autoReply ? (
         <AutoReplySetting
           connection={connection}
+          active={active}
           elsewhere={worksElsewhere(app)}
         />
       ) : null}
@@ -1557,13 +1561,20 @@ export function AgentConnectOptions({
   // Choosing an app needs only the connection settings. Its sign-in steps
   // still wait for the inventory so an existing agent is never counted as new.
   const needsInventory = cloud && (!controlled || selected !== null)
-  if (
-    connection.isPending ||
-    (needsInventory && !baseline && !connections.isError)
-  ) {
+  const loading = connection.isPending || (needsInventory && !baseline && !connections.isError)
+  const failed = connection.isError || (needsInventory && connections.isError)
+  const track = useSetupTracking(
+    !active || loading ? undefined : failed ? "picker_failed" : !selected ? "picker_shown" : undefined
+  )
+  function pickApp(id: AppId) {
+    track("app_selected", id)
+    setSelected(id)
+    setPick((count) => count + 1)
+  }
+  if (loading) {
     return <StepSkeleton label="Loading" />
   }
-  if (connection.isError || (needsInventory && connections.isError)) {
+  if (failed) {
     return (
       <Callout variant="danger">
         Couldn’t read the connection details.{" "}
@@ -1602,6 +1613,7 @@ export function AgentConnectOptions({
     connection: info,
     connected: setupOf(card!),
     onConnected: (setup) => {
+      track("connection_seen", card!.id)
       // Each saves on its own, so one failing doesn't stop the other. If
       // both fail, I Added It after connecting still finishes the step.
       if (cloud && rulesTicked.current.has(card!.id)) {
@@ -1667,10 +1679,7 @@ export function AgentConnectOptions({
       />
     ) : (
       <AppPicker
-        onPick={(id) => {
-          setSelected(id)
-          setPick((count) => count + 1)
-        }}
+        onPick={pickApp}
         connected={(item) => setupOf(item) !== undefined}
         otherWays={otherWays}
       />
@@ -1694,10 +1703,7 @@ export function AgentConnectOptions({
                 app={item}
                 connected={setupOf(item) !== undefined}
                 compact={compact}
-                onSelect={() => {
-                  setSelected(item.id)
-                  setPick((count) => count + 1)
-                }}
+                onSelect={() => pickApp(item.id)}
               />
             ))}
           </div>
@@ -1785,6 +1791,7 @@ export function ConnectAgentStep({
   onContinue: () => void
   onBack?: () => void
 }) {
+  const track = useSetupTracking()
   return (
     <>
       <StepHeading
@@ -1825,7 +1832,13 @@ export function ConnectAgentStep({
         )}
         <div className="flex items-center gap-2">
           {setups.length ? null : (
-            <Button variant="ghost" onClick={onContinue}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                track("connection_skipped")
+                onContinue()
+              }}
+            >
               Skip for now
             </Button>
           )}

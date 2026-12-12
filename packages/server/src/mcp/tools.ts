@@ -3,7 +3,11 @@ import { takeResultMedia } from "./media.ts"
 import { ambientNotices } from "../pending-ambient.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillChangeNotice } from "../skill-notices.ts"
-import { currentRequestIdentity } from "../team-policy.ts"
+import type { AnalyticsFailureReason } from "@worktable/types/analytics"
+import { HtmlPermissionError } from "../html-permission-authority.ts"
+import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts"
+import { StorageLimitError } from "../storage-limit.ts"
+import { TeamAccessError, currentRequestIdentity } from "../team-policy.ts"
 import { passageTargetForReader, readsDocs } from "../annotation-store.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { McpSurface } from "./surface.ts"
@@ -24,7 +28,7 @@ import {
   type ResolvedOperation,
   type WorktableToolName,
 } from "./operations.ts"
-import { dispatchOperation } from "./dispatcher.ts"
+import { dispatchOperation, OperationFailure } from "./dispatcher.ts"
 import { registerCompanyKnowledgeTools } from "./company-knowledge.ts"
 import {
   assertPublicOperationOutput,
@@ -402,7 +406,7 @@ export function registerTools(
     const analyticsOperation = operations.length === 1 ? operations[0]!.id : "compound"
     // A waiting agent learns only that it waits, and where.
     if (options?.joinPending) {
-      captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted)
+      captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted, "approval_pending")
       const listing =
         surface === "preview" &&
         operations.length === 1 &&
@@ -510,7 +514,7 @@ export function registerTools(
         ],
       }
     } catch (error) {
-      captureMcpCall(toolName, analyticsOperation, "error", performance.now() - analyticsStarted)
+      captureMcpCall(toolName, analyticsOperation, "error", performance.now() - analyticsStarted, failureReason(error))
       return errorResult(error)
     }
   }
@@ -564,10 +568,18 @@ export function registerTools(
         outputSchema: CATALOG_OUTPUT_SCHEMAS[surface].get(tool.name),
       },
       async (args: Record<string, unknown>, extra: CallExtra) => {
+        const started = performance.now()
         let routed
         try {
           routed = routeCatalogCall(tool, surface === "preview" ? withOwnSpaceIds(args) : args)
         } catch (error) {
+          captureMcpCall(
+            tool.name,
+            error instanceof ToolArgumentError ? error.operation : "unresolved",
+            "error",
+            performance.now() - started,
+            failureReason(error)
+          )
           if (error instanceof ToolArgumentError) return mkErr(error.message)
           if (error instanceof WrongWorktableError) return errorResult(error)
           throw error
@@ -629,6 +641,17 @@ function waitingState() {
   return here
     ? { ...response, content: [...response.content, { type: "text" as const, text: worktableLine(here) }] }
     : response
+}
+
+function failureReason(error: unknown): AnalyticsFailureReason {
+  if (error instanceof OperationFailure) return error.reason
+  if (error instanceof ToolArgumentError || error instanceof MermaidDocumentValidationError) return "validation"
+  if (error instanceof TeamAccessError || error instanceof HtmlPermissionError) return "permission"
+  if (error instanceof WrongWorktableError) return "wrong_worktable"
+  if (error instanceof ManagedDocumentAdmissionError) return "document_admission"
+  if (error instanceof StorageLimitError) return "storage_limit"
+  if (error instanceof PublicOperationOutputError) return "invalid_output"
+  return "unknown"
 }
 
 function errorResult(error: unknown) {

@@ -929,3 +929,93 @@ test("a Solo Cloud owner who opens a link during setup isn't asked to invite and
     page.getByRole("heading", { name: "Invite your team" })
   ).toHaveCount(0)
 })
+
+test("first-run welcome counts visible screens, revisits and finish separately from connection or replay", async ({ page }) => {
+  const steps: Array<{
+    setupStep: string
+    welcomeRole?: string
+    welcomeVersion?: number
+    welcomeRevisit?: boolean
+    at: number
+  }> = []
+  let role = "owner"
+  await page.route("**/api/system/deployment", (route) =>
+    route.fulfill({ json: { mode: "cloud", capabilities: { analyticsChoice: true, help: true } } })
+  )
+  await page.route("**/gateway/session", (route) =>
+    route.fulfill({ json: { csrfToken: "test" } })
+  )
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch()
+    const workspace = await response.json()
+    await route.fulfill({
+      response,
+      json: {
+        ...workspace, name: "Private team", onboarding: { status: "pending" },
+        person: { ...workspace.person, role, signOut: "cloud" },
+        setup: { items: {}, welcomed: false },
+      },
+    })
+  })
+  await page.route("**/api/profile/setup", (route) =>
+    route.fulfill({ json: { setup: { items: {}, welcomed: true } } })
+  )
+  await page.route("**/api/app-choices?agents=1", (route) =>
+    route.fulfill({ json: { apps: [] } })
+  )
+  await page.route("**/api/analytics/screens", (route) => {
+    const { screens } = route.request().postDataJSON()
+    for (const event of screens) if (event.setupStep) steps.push(event)
+    return route.fulfill({ status: 204 })
+  })
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+  })
+  const reveal = () => page.evaluate(() => {
+    const at = Date.now()
+    Object.defineProperty(document, "visibilityState", { value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    document.dispatchEvent(new Event("visibilitychange"))
+    return at
+  })
+  const flush = () => page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
+  await expect(button("Next")).toBeVisible({ timeout: 30_000 })
+  const visibleAt = await reveal()
+  await button("Next").click()
+  await button("Back").click()
+  await button("Next").click()
+  await button("Next").click()
+  await button("Connect Your Agent").click()
+  await button("Skip for now").click()
+  await flush()
+  await expect.poll(() => steps.map((step) => step.setupStep)).toEqual([
+    "welcome_1_shown", "welcome_2_shown", "welcome_1_shown", "welcome_2_shown",
+    "welcome_3_shown", "welcome_finished", "picker_shown", "connection_skipped",
+  ])
+  expect(steps[0]!.at).toBeGreaterThanOrEqual(visibleAt)
+  expect(steps.slice(0, 5).map((step) => step.welcomeRevisit)).toEqual([false, false, true, true, false])
+  expect(steps.slice(0, 6).every((step) => step.welcomeRole === "owner" && step.welcomeVersion === 1)).toBe(true)
+
+  role = "member"
+  await page.goto(appUrl("/spaces/welcome"), { waitUntil: "domcontentloaded" })
+  await expect(button("Next")).toBeVisible({ timeout: 30_000 })
+  await reveal()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowRight")
+  await expect(button("Connect Your Agent")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await button("Settings").click()
+  await button("Help").click()
+  await button("Show Again").click()
+  await button("Next").click()
+  await button("Next").click()
+  await button("Done").click()
+  await flush()
+  await expect.poll(() => steps.filter((step) => step.welcomeRole === "joiner").map((step) => step.setupStep)).toEqual([
+    "welcome_1_shown", "welcome_2_shown", "welcome_3_shown", "welcome_finished",
+  ])
+  expect(steps.slice(8, 12).every((step) => step.welcomeRole === "joiner")).toBe(true)
+  expect(JSON.stringify(steps)).not.toContain("Private team")
+})

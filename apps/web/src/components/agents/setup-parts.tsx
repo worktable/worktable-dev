@@ -54,11 +54,13 @@ export function CommandBlock({
 /** Opens another site or app in a new tab: every such action looks like this. */
 export function ExternalButton({
   href,
+  onClick,
   children,
   size = "sm",
   className,
 }: {
   href: string
+  onClick?: () => void
   children: ReactNode
   /** Default beside a dialog's own buttons. */
   size?: "sm" | "default"
@@ -67,6 +69,7 @@ export function ExternalButton({
   return (
     <a
       href={href}
+      onClick={onClick}
       target="_blank"
       rel="noreferrer"
       className={cn(buttonVariants({ variant: "outline", size }), className)}

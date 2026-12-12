@@ -1,3 +1,4 @@
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import { useState } from "react"
 import { Link } from "@tanstack/react-router"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -107,6 +108,7 @@ function DoneWhen({ children }: { children: React.ReactNode }) {
 }
 
 function TaskBody({ joinedSpaceName }: { joinedSpaceName?: string }) {
+  const track = useSetupTracking("task_shown")
   return (
     <>
       <p className="mb-3 text-sm text-foreground/80">
@@ -115,7 +117,7 @@ function TaskBody({ joinedSpaceName }: { joinedSpaceName?: string }) {
       </p>
       <ul className="space-y-2">
         {taskPrompts(joinedSpaceName).map((text) => (
-          <Prompt key={text} text={text} />
+          <Prompt key={text} text={text} onCopied={() => track("task_copied")} />
         ))}
       </ul>
       <div className="mt-3">
@@ -396,6 +398,7 @@ function StepRow({
 export function GettingStartedHome() {
   const queryClient = useQueryClient()
   const { workspace, person, setup } = usePersonalSetup()
+  useSetupTracking("checklist_opened")
   const { data: spaces } = useSpaces()
   const role = person?.role ?? "owner"
   const joined = setup.items["join-space"]?.spaceId

@@ -15,6 +15,7 @@ import {
   type AppFamily,
   type Returning,
 } from "@/lib/app-choices"
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import { StepHeading } from "./onboarding-shared"
 
 /** The logo for an app Cloud knows only by its family, such as Grok. */
@@ -88,17 +89,27 @@ function Groups({
   )
 }
 
+interface ReturningAgentsProps {
+  returning: Returning
+  onConnectAnother: () => void
+  onContinue: () => void
+  onBack?: () => void
+}
+
 export function ReturningAgentsStep({
   returning,
   onConnectAnother,
   onContinue,
   onBack,
-}: {
-  returning: Returning
-  onConnectAnother: () => void
-  onContinue: () => void
-  onBack?: () => void
-}) {
+}: ReturningAgentsProps) {
+  const items = returning.kind === "agents" ? returning.agents : returning.apps
+  const allHere = items.every((item) =>
+    "key" in item ? item.here : item.worktable?.here
+  )
+  const track = useSetupTracking(
+    allHere ? "existing_here_shown"
+      : returning.kind === "agents" ? "existing_agents_shown" : "existing_apps_shown"
+  )
   const queryClient = useQueryClient()
   const keep = (choices: AppChoices) =>
     queryClient.setQueryData(SETUP_CHOICES, choices)
@@ -106,19 +117,24 @@ export function ReturningAgentsStep({
   const [unchosen, setUnchosen] = useState<Set<string>>(() => new Set())
   const add = useMutation({
     mutationFn: addAgentsHere,
+    onError: () => track("agents_add_failed"),
     onSuccess: (choices) => {
       keep(choices)
+      track("agents_added")
       onContinue()
     },
   })
-  const move = useMutation({ mutationFn: moveAppHere, onSuccess: keep })
+  const move = useMutation({
+    mutationFn: moveAppHere,
+    onSuccess: (choices) => {
+      keep(choices)
+      track("app_moved")
+    },
+    onError: () => track("app_move_failed"),
+  })
   // Leaving mid-save would let the save move setup on from elsewhere.
   const saving = add.isPending || move.isPending
 
-  const items = returning.kind === "agents" ? returning.agents : returning.apps
-  const allHere = items.every((item) =>
-    "key" in item ? item.here : item.worktable?.here
-  )
   const chosen =
     returning.kind === "agents"
       ? returning.agents
@@ -282,7 +298,10 @@ export function ReturningAgentsStep({
               <Button
                 variant="ghost"
                 disabled={add.isPending}
-                onClick={onContinue}
+                onClick={() => {
+                  track("connection_skipped")
+                  onContinue()
+                }}
               >
                 Skip for now
               </Button>

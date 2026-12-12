@@ -12,6 +12,7 @@ import {
   ANALYTICS_REPORT_MAX,
   ANALYTICS_SCHEMA_VERSION,
   isAnalyticsClient,
+  type AnalyticsFailureReason,
   type AnalyticsGrant,
   type AnalyticsReport,
   type ProductAnalyticsEvent,
@@ -97,7 +98,11 @@ export function requestAnalyticsContext(
   request: Request,
   identity: TokenIdentity
 ): SaveAnalyticsContext | null {
-  if (!configuration() || !gatewayAdmits(request)) return null
+  const verification = process.env["WORKTABLE_ANALYTICS_ENABLED"] === "verification"
+  const worktableId = verification && isHosted()
+    ? process.env["WORKTABLE_CLOUD_WORKSPACE_ID"]
+    : configuration()?.worktableId
+  if (!worktableId || !gatewayAdmits(request)) return null
   const principal = trustedGatewayPrincipal(request)
   // Team authorization resolves external credentials to local actors. Bind the
   // grant to the credential proof retained by that resolution, not provenance.
@@ -123,8 +128,9 @@ export function requestAnalyticsContext(
     const expectedId =
       principal.type === "human"
         ? principal.id
-        : `${principal.id}:worktable:${configuration()!.worktableId}`
+        : `${principal.id}:worktable:${worktableId}`
     if (
+      (verification && (grant.sender !== "gateway" || grant.trafficType !== "verification")) ||
       grant.distinctId !== expectedId ||
       !subject?.startsWith("workos:") ||
       grant.consentSubject !== subject.slice(7) ||
@@ -322,15 +328,22 @@ export function captureMcpCall(
   tool: string,
   operation: string,
   outcome: "success" | "error" | "denied",
-  durationMs: number
+  durationMs: number,
+  reason?: AnalyticsFailureReason
 ): void {
   const value = currentAnalyticsContext()
   const grants = value?.contributors
   if (!grants || grants.length !== 1 || !grants[0]) return
   const duration = Math.max(0, Math.round(durationMs))
+  const failureReason = outcome === "success"
+    ? undefined
+    : reason ?? (outcome === "denied" ? "permission" : "unknown")
   if (value?.report) {
     if (value.report.calls.length < ANALYTICS_REPORT_MAX)
-      value.report.calls.push({ tool, operation, outcome, durationMs: duration })
+      value.report.calls.push({
+        tool, operation, outcome, durationMs: duration,
+        ...(failureReason ? { failureReason } : {}),
+      })
     return
   }
   enqueue(
@@ -343,6 +356,7 @@ export function captureMcpCall(
       operation,
       outcome,
       duration_ms: duration,
+      ...(failureReason ? { failure_reason: failureReason } : {}),
     },
     grants[0].distinctId
   )

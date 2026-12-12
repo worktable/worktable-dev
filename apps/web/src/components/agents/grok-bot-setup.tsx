@@ -31,6 +31,7 @@ import { fetchJSON } from "@/lib/http"
 import { GROK_BOT_STATUS_LABELS } from "@/lib/grok-bot-status"
 import type { ConnectionInfo } from "@/lib/system-api"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { StepSkeleton } from "./setup-parts"
 import { SetupStep } from "./setup-step"
 
@@ -59,6 +60,7 @@ export function GrokBotSetupPanel({
   connectionId?: string
   onRemoved?: () => void
 }) {
+  const [signInRef, signInContainer] = useDrawerPortal<HTMLButtonElement>()
   const client = useQueryClient()
   const cloud = connection.mcpAuthMode === "oauth"
   const queryKey = ["agent-connections", cloud] as const
@@ -147,10 +149,10 @@ export function GrokBotSetupPanel({
           setStep(null)
         }}
       >
-        <SelectTrigger aria-label="Grok Bot sign-in">
+        <SelectTrigger ref={signInRef} aria-label="Grok Bot sign-in">
           <SelectValue>{candidate?.displayName}</SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent container={signInContainer}>
           {candidates.map((item) => (
             <SelectItem key={item.id} value={item.id}>
               {item.displayName}
@@ -308,6 +310,7 @@ function GrokBotRoutine({
   onRemoved?: () => void
   editing?: boolean
 }) {
+  const [methodRef, methodContainer] = useDrawerPortal<HTMLButtonElement>()
   const id = useId()
   const navigate = useNavigate()
   const mobile = useIsMobile()
@@ -432,10 +435,10 @@ function GrokBotRoutine({
         }}
         disabled={action.isPending}
       >
-        <SelectTrigger aria-labelledby={`${id}-method-label`}>
+        <SelectTrigger ref={methodRef} aria-labelledby={`${id}-method-label`}>
           <SelectValue>{method === "email" ? "Email" : "Webhook"}</SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent container={methodContainer}>
           <SelectItem value="email">
             Email{mobile ? " · Recommended" : ""}
           </SelectItem>

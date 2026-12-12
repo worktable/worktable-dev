@@ -42,6 +42,7 @@ import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { getSpaces } from "@/lib/api"
 import { SpaceAccessEditor } from "@/components/spaces/space-access-editor"
 import { PersonAvatar } from "@/components/person-avatar"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import {
   Select,
   SelectContent,
@@ -709,6 +710,7 @@ function WorktableThreadsSelect({
   disabled: boolean
   onChange: (value: TeamAgent["worktableThreads"]) => void
 }) {
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   return (
     <div className="ml-auto w-40">
       <Select
@@ -718,10 +720,13 @@ function WorktableThreadsSelect({
           if (value) onChange(value as TeamAgent["worktableThreads"])
         }}
       >
-        <SelectTrigger aria-label={`Worktable threads for ${agent.name}`}>
+        <SelectTrigger
+          ref={selectRef}
+          aria-label={`Worktable threads for ${agent.name}`}
+        >
           <SelectValue>{WORKTABLE_THREAD_LABELS[agent.worktableThreads]}</SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent container={selectContainer}>
           {(["none", "read", "edit"] as const).map((value) => (
             <SelectItem key={value} value={value}>
               {WORKTABLE_THREAD_LABELS[value]}

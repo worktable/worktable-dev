@@ -38,6 +38,7 @@ import { LinkToSend } from "@/components/settings/link-to-send"
 import { copyText } from "@/lib/clipboard"
 import { roomFor, useCloudPlan } from "@/lib/cloud-plan"
 import { queryKeys } from "@/lib/queries"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 
 export function SpaceAccessEditor({
   spaceId,
@@ -46,6 +47,7 @@ export function SpaceAccessEditor({
   spaceId: string
   onClose: () => void
 }) {
+  const [accessRef, accessContainer] = useDrawerPortal<HTMLButtonElement>()
   const policy = useQuery({
     queryKey: ["team", "spaces", spaceId],
     queryFn: () => getSpaceAccess(spaceId),
@@ -166,14 +168,14 @@ export function SpaceAccessEditor({
                     if (visibility) setDraft({ ...draft, visibility })
                   }}
                 >
-                  <SelectTrigger aria-label="Default Space access">
+                  <SelectTrigger ref={accessRef} aria-label="Default Space access">
                     <SelectValue>
                       {draft.visibility === "shared"
                         ? "Everyone can read and edit"
                         : "Only selected people and agents"}
                     </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent container={accessContainer}>
                     <SelectItem value="shared">
                       Everyone can read and edit
                     </SelectItem>
@@ -319,10 +321,11 @@ function PermissionSelect({
   disabled: boolean
   onChange: (value: SpaceAccessLevel | "none" | null) => void
 }) {
+  const [permissionRef, permissionContainer] = useDrawerPortal<HTMLButtonElement>()
   return (
     <div className="w-36">
       <Select value={value} disabled={disabled} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
+        <SelectTrigger ref={permissionRef} aria-label={label}>
           <SelectValue>
             {value === "none"
               ? shared
@@ -335,7 +338,7 @@ function PermissionSelect({
                   : "Manage access"}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent container={permissionContainer}>
           <SelectItem value="none">
             {shared ? "Read and edit" : "No access"}
           </SelectItem>

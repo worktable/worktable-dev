@@ -8,8 +8,10 @@ import { useCallback, useState } from "react"
  */
 export function useDrawerPortal<T extends HTMLElement>() {
   const [container, setContainer] = useState<HTMLElement | undefined>()
+  // Several triggers may share one container; one leaving keeps it.
   const ref = useCallback((node: T | null) => {
-    setContainer(node?.closest<HTMLElement>("[data-vaul-drawer]") ?? undefined)
+    if (node)
+      setContainer(node.closest<HTMLElement>("[data-vaul-drawer]") ?? undefined)
   }, [])
   return [ref, container] as const
 }

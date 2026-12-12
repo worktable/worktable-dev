@@ -12,6 +12,7 @@ import {
 } from "@worktable/ui/components/select"
 import type { RetentionNotice, RetentionPolicy } from "@/lib/system-api"
 import { useServerSettings } from "@/hooks/use-server-settings"
+import { useDrawerPortal } from "@/hooks/use-drawer-portal"
 import { useSettingsPatch } from "../use-settings-patch"
 
 // The fixed set of policies the picker offers, longest first. History is
@@ -102,6 +103,7 @@ function needsConfirm(
 // policy deletes older versions immediately (the server sweeps on the PUT), so
 // a destructive change is gated behind a confirm; relaxing applies directly.
 export function HistorySection() {
+  const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   const settingsQuery = useServerSettings()
   const patch = useSettingsPatch()
   const settings = settingsQuery.data
@@ -157,10 +159,14 @@ export function HistorySection() {
             description="Lower limits permanently delete older versions."
           >
             <Select value={currentValue} onValueChange={handleChange}>
-              <SelectTrigger className="w-52" disabled={pending_}>
+              <SelectTrigger
+                ref={selectRef}
+                className="w-52"
+                disabled={pending_}
+              >
                 <SelectValue>{policyLabel(currentPolicy)}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent container={selectContainer}>
                 {OPTIONS.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {o.label}

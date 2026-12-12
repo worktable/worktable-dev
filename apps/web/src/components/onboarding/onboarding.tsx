@@ -20,7 +20,11 @@ import { PlanFullNotice } from "@/components/billing/plan-full-notice"
 import { roomFor, useCloudPlan } from "@/lib/cloud-plan"
 import { ConnectAgentStep } from "./connect-agent"
 import { ReturningAgentsStep } from "./returning-agents"
-import { returningFrom, useSetupChoices } from "@/lib/app-choices"
+import {
+  returningFrom,
+  SETUP_CHOICES,
+  useSetupChoices,
+} from "@/lib/app-choices"
 import { EmailChips, InviteResult } from "./invite-people"
 import {
   EMAIL,
@@ -554,7 +558,16 @@ export function Onboarding({ workspace }: { workspace: WorkspaceInfo }) {
               else finish.mutate({})
             }}
             onBack={
-              returning ? () => setConnectAnother(false) : back("connect")
+              returning
+                ? () => {
+                    setConnectAnother(false)
+                    // An agent connected meanwhile belongs in the list.
+                    void queryClient.invalidateQueries({
+                      queryKey: SETUP_CHOICES,
+                      exact: true,
+                    })
+                  }
+                : back("connect")
             }
           />
         ) : (

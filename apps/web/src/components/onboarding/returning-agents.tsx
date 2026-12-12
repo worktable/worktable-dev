@@ -83,6 +83,8 @@ export function ReturningAgentsStep({
     },
   })
   const move = useMutation({ mutationFn: moveAppHere, onSuccess: keep })
+  // Leaving mid-save would let the save move setup on from elsewhere.
+  const saving = add.isPending || move.isPending
 
   const items = returning.kind === "agents" ? returning.agents : returning.apps
   const allHere = items.every((item) =>
@@ -179,6 +181,7 @@ export function ReturningAgentsStep({
       <Button
         variant="link"
         className="mt-3 h-auto px-0"
+        disabled={saving}
         onClick={onConnectAnother}
       >
         Connect Another Agent
@@ -192,7 +195,7 @@ export function ReturningAgentsStep({
       ) : null}
       <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
         {onBack ? (
-          <Button variant="ghost" onClick={onBack}>
+          <Button variant="ghost" disabled={saving} onClick={onBack}>
             Back
           </Button>
         ) : (

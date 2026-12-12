@@ -163,7 +163,10 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   const selectedSubscription =
     subscriptionId ??
     storedSubscription ??
-    (worktables?.length === 1 ? worktables[0]!.id : undefined)
+    // The only plan, unless it has no device left for this one.
+    (worktables?.length === 1 && worktables[0]!.devicesLeft !== 0
+      ? worktables[0]!.id
+      : undefined)
   const selectedChoice = worktables?.find(
     (worktable) => worktable.id === selectedSubscription
   )
@@ -300,9 +303,12 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   const linked = !["unlinked", "awaiting_approval", "revoked"].includes(
     data.state
   )
+  // A linked device keeps its plan, so only a new one needs choosing.
+  const needsPlan =
+    !data.enabled && !data.mcpUrl && !selectedSubscription && !noWorktables
   const linkDisabled =
     !data.account.user ||
-    (!data.enabled && !selectedSubscription && !noWorktables) ||
+    needsPlan ||
     toggle.isPending ||
     disconnect.isPending ||
     data.state === "unlinking"
@@ -315,7 +321,7 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
     ? data.enabled
       ? "Sign in to Worktable Cloud to change this connection."
       : "Sign in to Worktable Cloud to enable this connection."
-    : !data.enabled && !selectedSubscription && !noWorktables
+    : needsPlan
       ? "Choose a plan for this device."
       : disconnect.isPending || data.state === "unlinking"
         ? "Unlinking this device…"

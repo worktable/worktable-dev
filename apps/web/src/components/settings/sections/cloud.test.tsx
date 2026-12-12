@@ -66,6 +66,24 @@ test("the Plan picker offers only the signed-in account's plans, with their free
   ])
   expect(same).toContain("Business · Acme · No devices left")
   expect(same).not.toContain("Choose a Plan")
+  // A plan with no device left isn't chosen for a new device.
+  expect(
+    render({ ...unlinked, account: { user: bo } }, [
+      { id: "northwind_solo", name: "Bo", plan: "solo", devicesLeft: 0 },
+    ])
+  ).toContain("Choose a Plan")
+  // A linked device keeps its plan, so it resumes without the list.
+  const paused = render({
+    state: "paused",
+    enabled: false,
+    mcpUrl: "https://cloud.example/api/mcp/w/one",
+    billingWorkspaceId: "acme_worktable",
+    account: { user: ana },
+  })
+  expect(paused).toMatch(/role="switch"/)
+  expect(paused).not.toMatch(
+    /aria-disabled="true"[^>]*role="switch"|role="switch"[^>]*aria-disabled="true"/
+  )
   // An older Cloud that doesn't count devices shows the name alone.
   expect(
     render({ ...unlinked, account: { user: ana } }, [

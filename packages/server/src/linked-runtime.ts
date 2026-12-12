@@ -456,6 +456,7 @@ async function enableLink(billingWorkspaceId?: string): Promise<LinkedStatus> {
     link.billingWorkspaceId = approvedWorkspaceId
     await saveLink(path(), link)
     // The account Cloud approved this under; an older Cloud doesn't say.
+    // Only a label for Settings: Link is on even if it can't be saved.
     const owner =
       typeof data["ownerSubject"] === "string" ? data["ownerSubject"] : null
     const user = (account ?? (await cloudAccountStatus())).user
@@ -468,7 +469,12 @@ async function enableLink(billingWorkspaceId?: string): Promise<LinkedStatus> {
             ...(user.name ? { name: user.name } : {}),
           }
         : null
-    )
+    ).catch((error: unknown) => {
+      console.warn(
+        "[linked] could not save which account Link uses:",
+        logError(error)
+      )
+    })
     status = {
       state: "connecting",
       enabled: true,

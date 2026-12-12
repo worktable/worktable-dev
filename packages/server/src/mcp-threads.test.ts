@@ -1042,6 +1042,17 @@ describe("thread MCP operations", () => {
       const thanks = await postThreadMessage(owner, { ...where, inReplyTo: answerId, body: "Thanks. Please also tell the press team.", idempotencyKey: "reply-thanks" })
       const second = (await claim())!
       expect(second.turn).toMatchObject({ asks: [], personReplies: [thanks.messageId] })
+      const press = await atlasPreview.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "I can't reach the press team from here.", idempotencyKey: "reply-press", inReplyTo: thanks.messageId, responseTo: thanks.messageId, deliveryLeaseId: second.leaseId },
+      })
+      expect(press.isError ?? false, JSON.stringify(press.content).slice(0, 400)).toBe(false)
+      // A reply the app records as answering Atlas's message, without
+      // inReplyTo, is a person's reply too.
+      const pressId = (press.structuredContent as { messageId: string }).messageId
+      const fine = await postThreadMessage(owner, { ...where, answering: pressId, body: "Fine, I'll tell them.", idempotencyKey: "reply-answering" })
+      const third = (await claim())!
+      expect(third.turn).toMatchObject({ asks: [], personReplies: [fine.messageId] })
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous

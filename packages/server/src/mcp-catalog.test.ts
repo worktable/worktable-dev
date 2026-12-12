@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -10,6 +10,7 @@ import {
   ToolArgumentError,
   routeCatalogCall,
 } from "./mcp/catalog.ts"
+import * as annotationStore from "./annotation-store.ts"
 import { updateRecord } from "./record-store.ts"
 import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
@@ -277,6 +278,31 @@ describe("listed tools through MCP", () => {
     await call("worktable_delete", { spaceId, path: "notes.txt" })
     await call("worktable_spaces_write", { spaceId, archived: true })
     await call("worktable_spaces_write", { spaceId, archived: false })
+  })
+
+  it("returns a saved reply when resolving its comment fails, so a retry doesn't post it twice", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
+    await call("worktable_docs_write", { spaceId, docPath: "brief", content: "# Brief", lifetime: "durable" })
+    const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "brief" } })
+    const annotationId = (created.annotation as { id: string }).id
+    const failing = spyOn(annotationStore, "resolveAnnotation").mockImplementation(async () => {
+      throw new Error("The comment is busy.")
+    })
+    try {
+      const result = await client!.callTool({
+        name: "worktable_annotations_write",
+        arguments: { spaceId, replyTo: annotationId, body: "Done", resolved: true },
+      })
+      expect(result.isError ?? false).toBe(false)
+      expect((result.structuredContent as { notices?: string }).notices).toContain("resolving the comment failed")
+    } finally {
+      failing.mockRestore()
+    }
+    const read = (await call("worktable_annotations_read", { spaceId, annotationId })) as {
+      annotation: { status: string; thread: Array<{ body: string }> }
+    }
+    expect(read.annotation.thread.filter((message) => message.body === "Done")).toHaveLength(1)
+    expect(read.annotation.status).not.toBe("resolved")
   })
 
   it("takes the arguments agents commonly send", async () => {

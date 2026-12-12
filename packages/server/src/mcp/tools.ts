@@ -423,6 +423,10 @@ export function registerTools(
       let data: Record<string, unknown> = {}
       const media: Array<ReturnType<typeof takeResultMedia>["content"][number]> = []
       let last: { operation: ResolvedOperation; result: Record<string, unknown> } | null = null
+      // A reply that also resolves its comment: once the reply is saved, a
+      // resolve that fails returns the reply with a note, so a retry doesn't
+      // post the reply again.
+      let unresolved: string | null = null
       for (const resolved of operations) {
         // A file attached in ChatGPT goes with upload, the one operation that takes one.
         const operation =
@@ -458,7 +462,13 @@ export function registerTools(
               },
             })
           },
+        }).catch((error: unknown) => {
+          if (resolved.id !== "annotations.resolve" || last?.operation.id !== "annotations.reply")
+            throw error
+          unresolved = error instanceof Error ? error.message : String(error)
+          return null
         })
+        if (result === null) break
         const { data: resultData, content } = takeResultMedia(result)
         const linked = addUrlToSendInChat(
           definition.resultLink,
@@ -478,7 +488,10 @@ export function registerTools(
       // What waits on the agent rides beside the result, and on the preview
       // surface, a line when its skills changed.
       const reader = identity ? { ...identity, ...sameCaller(identity), scopes } : null
-      const notices =
+      const resolveNote = unresolved
+        ? `The reply was posted, but resolving the comment failed: ${unresolved} Resolve it on its own with annotationId and resolved: true; don't send the reply again.`
+        : null
+      const ambient =
         reader && last
           ? [
               await ambientNotices(
@@ -494,6 +507,7 @@ export function registerTools(
               .filter(Boolean)
               .join("\n\n") || null
           : null
+      const notices = [resolveNote, ambient].filter(Boolean).join("\n\n") || null
       captureMcpCall(toolName, analyticsOperation, "success", performance.now() - analyticsStarted)
       // Some clients show the model only the structured content, others
       // only the text, so the notices go in both.

@@ -232,11 +232,13 @@ function turnText(delivery: ClaimedWorktableDelivery): string {
     lines.push(`${author.listed?.name ?? "Someone"}${mark}:`, message.body, "")
   }
   lines.push(
-    asks.size
-      ? "Answer what asks you."
-      : replies.size
-        ? REPLY_NOTE
-        : QUIET_NOTE
+    asks.size && replies.size
+      ? "Answer what asks you, and the person who replied to you."
+      : asks.size
+        ? "Answer what asks you."
+        : replies.size
+          ? REPLY_NOTE
+          : QUIET_NOTE
   )
   return lines.join("\n")
 }

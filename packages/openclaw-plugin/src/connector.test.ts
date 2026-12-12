@@ -809,6 +809,14 @@ describe("OpenClaw Worktable connector", () => {
     expect(dispatcher.calls.at(-1)!.agentBody).toContain("A person replied to you. Answer them")
     expect(client.replies.at(-1)).toMatchObject({ responseTo: "msg_reply" })
     expect(client.failed).toHaveLength(1)
+
+    // A turn with an ask and a person's reply asks for an answer to both.
+    const both = delivery("msg_both", "thr_both", "And check the link.")
+    const replied = { ...both.message, id: "msg_replied", sequence: 2, body: "Thanks for that." }
+    both.turn = { id: "trn_both", messages: [both.message, replied], asks: ["msg_both"], personReplies: ["msg_replied"], connectedBy: {} }
+    client.deliveries.push(both)
+    expect(await connector.processOne()).toBe(true)
+    expect(dispatcher.calls.at(-1)!.agentBody).toContain("Answer what asks you, and the person who replied to you.")
   })
 
   it("never lets words of an author it refuses reach the agent when others wrote before its answer", async () => {

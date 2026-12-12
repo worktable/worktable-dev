@@ -465,6 +465,16 @@ async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_be
     assert tools.replies[-1]["body"] == "I can't reach the press team from here."
     assert len(tools.failures) == 1
 
+    # A turn with an ask and a person's reply asks for an answer to both.
+    both = claimed("msg_both", body="And check the link.")
+    replied = {"id": "msg_replied", "body": "Thanks for that.", "authorMemberId": OWNER, "authorIdentityId": f"idt_{OWNER}"}
+    both["turn"] = {"id": "trn_both", "messages": [both["message"], replied], "asks": ["msg_both"], "personReplies": ["msg_replied"], "connectedBy": {}}
+    dispatcher.replies.append("Checked, and thanks.")
+
+    await subject.handle(both)
+
+    assert "Answer what asks you, and the person who replied to you." in dispatcher.turns[-1].body
+
 
 async def test_runs_the_message_again_when_hermes_does_not_resume_it():
     tools = FakeTools()

@@ -2471,9 +2471,12 @@ function personRepliesIn(
     thread.members.flatMap((member) => (member.kind === "human" ? [member.id] : []))
   )
   const replies = turn.flatMap(({ message, ask }) => {
-    if (ask || !message.inReplyTo || !people.has(message.authorMemberId)) return []
-    const target = thread.messages.find((candidate) => candidate.id === message.inReplyTo)
-    return target?.authorMemberId === agentId ? [message.id] : []
+    if (ask || !people.has(message.authorMemberId)) return []
+    // The stored relation, however the reply was made: inReplyTo, or the
+    // app's reply to the message it answers.
+    const replied = repliedIdentity(thread, message)
+    const identity = thread.identities.find((candidate) => candidate.id === replied)
+    return identity?.memberId === agentId ? [message.id] : []
   })
   return replies.length ? { personReplies: replies } : {}
 }

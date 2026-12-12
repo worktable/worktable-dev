@@ -101,7 +101,10 @@ def turn_text(delivery: dict) -> str:
         author = author_of(delivery, message)
         mark = " (asks you)" if message.get("id") in asks else " (replies to you)" if message.get("id") in replies else ""
         lines += [f"{author['name']}{mark}:", message.get("body") or "", ""]
-    lines.append("Answer what asks you." if asks else REPLY_NOTE if replies else QUIET_NOTE)
+    if asks and replies:
+        lines.append("Answer what asks you, and the person who replied to you.")
+    else:
+        lines.append("Answer what asks you." if asks else REPLY_NOTE if replies else QUIET_NOTE)
     return "\n".join(lines)
 
 

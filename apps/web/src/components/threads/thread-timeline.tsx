@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react"
 import {
   ArrowDownIcon,
@@ -881,6 +882,24 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   // a pointer gets by hovering; a tap anywhere else hides them again.
   const [active, setActive] = useState(false)
   const rowRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLSpanElement>(null)
+  // A tap shows your own message's actions where they cover no other text.
+  useLayoutEffect(() => {
+    const pill = actionsRef.current
+    if (!own || !active || !pill) return
+    placeOwnActions(pill)
+    return () => {
+      for (const side of [
+        "top",
+        "right",
+        "left",
+        "bottom",
+        "margin",
+        "transform",
+      ])
+        pill.style.removeProperty(side)
+    }
+  }, [own, active])
   useEffect(() => {
     if (!active) return
     const hide = (event: PointerEvent) => {
@@ -901,6 +920,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   const showsHeader = !own && !groupedWithPrevious
   const actions = (
     <MessageActions
+      ref={actionsRef}
       // Your own: beside the bubble; a phone has no room there, so above it,
       // over the bubble's top padding and clear of its text.
       className={
@@ -1177,14 +1197,17 @@ function GlideAvatar({ id, children }: { id: string; children: ReactNode }) {
  * hovered or tapped, so they take no room from its name line or text.
  */
 function MessageActions({
+  ref,
   className,
   children,
 }: {
+  ref?: Ref<HTMLSpanElement>
   className?: string
   children: ReactNode
 }) {
   return (
     <span
+      ref={ref}
       className={cn(
         "message-floating absolute end-0 top-0 z-10 flex w-max items-center gap-0.5 whitespace-nowrap",
         className
@@ -1193,6 +1216,87 @@ function MessageActions({
       {children}
     </span>
   )
+}
+
+/**
+ * Places a tapped message's actions, on a phone, against its bubble: beside
+ * it when they fit, as on a wide screen; otherwise above it, or below it,
+ * 8px clear of the text around it, at its right or left edge; failing all
+ * of those, over the bubble's top corner, low enough to stay clear of the
+ * row above.
+ */
+function placeOwnActions(pill: HTMLElement) {
+  const bubble = pill.parentElement
+  const item = pill.closest('[data-slot="message-scroller-item"]')
+  const content = pill.closest('[data-slot="message-scroller-content"]')
+  if (!bubble || !item || !content) return
+  const gap = 8
+  const box = bubble.getBoundingClientRect()
+  const { width, height } = pill.getBoundingClientRect()
+  const start =
+    content.getBoundingClientRect().left +
+    parseFloat(getComputedStyle(content).paddingLeft)
+  const place = (top: number, right: number | null) =>
+    Object.assign(pill.style, {
+      top: `${top}px`,
+      right: right === null ? "auto" : `${right}px`,
+      left: right === null ? "0" : "auto",
+      bottom: "auto",
+      margin: "0",
+      transform: "none",
+    })
+  if (box.left - width - gap >= start) {
+    // Centred on the first line, as on a wide screen.
+    place((Math.min(box.height, 40) - height) / 2, box.width + 4)
+    return
+  }
+  // The text the pill could cover: the rows above and below, and what sits
+  // around the bubble in its own row.
+  const text: DOMRect[] = []
+  for (const root of [
+    item.previousElementSibling,
+    item,
+    item.nextElementSibling,
+  ]) {
+    if (!root) continue
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (
+        bubble.contains(node) ||
+        // Actions, times that show only on hover or tap, and labels only a
+        // screen reader reads.
+        node.parentElement?.closest(
+          ".message-reveal, .message-floating, .sr-only"
+        ) ||
+        !node.textContent?.trim()
+      )
+        continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      text.push(...range.getClientRects())
+    }
+  }
+  const clear = (left: number) => {
+    let above = -Infinity
+    let below = Infinity
+    for (const rect of text) {
+      if (rect.right <= left || rect.left >= left + width) continue
+      if (rect.bottom <= box.top) above = Math.max(above, rect.bottom)
+      else if (rect.top >= box.bottom) below = Math.min(below, rect.top)
+    }
+    return { above, below }
+  }
+  const atRight = clear(box.right - width)
+  const atLeft = clear(box.left)
+  const fitsAbove = (edge: { above: number }) =>
+    box.top + gap - height >= edge.above + gap
+  const fitsBelow = (edge: { below: number }) =>
+    box.bottom - gap + height <= edge.below - gap
+  if (fitsAbove(atRight)) place(gap - height, 0)
+  else if (fitsAbove(atLeft)) place(gap - height, null)
+  else if (fitsBelow(atRight)) place(box.height - gap, 0)
+  else if (fitsBelow(atLeft)) place(box.height - gap, null)
+  else place(atRight.above + gap - box.top, 0)
 }
 
 /**

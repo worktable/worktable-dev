@@ -366,6 +366,11 @@ export interface AutoReply {
   testing?: boolean
   /** What needs attention, in a line for the owner. */
   error?: string
+  /**
+   * Kept once on Cloud for every Worktable the agent is in (agent-router
+   * preview): set up on the agent's Cloud page, at `url`.
+   */
+  cloud?: { url: string }
 }
 
 export interface AgentConnection {

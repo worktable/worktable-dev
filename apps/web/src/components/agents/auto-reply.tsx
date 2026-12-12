@@ -16,6 +16,7 @@ import { HelpIcon } from "@/components/help/help"
 import { removeCloudTask } from "@/lib/agent-connections-api"
 import { agentReplyLine } from "@/lib/help/agent-reply-line"
 import { pastesPrompt } from "./auto-reply-paste"
+import { ExternalButton } from "./setup-parts"
 
 /** What a person pastes into their agent to turn auto-reply on. */
 export const AUTO_REPLY_PROMPT =
@@ -191,8 +192,27 @@ function CopyPrompt() {
   )
 }
 
+/** What Cloud keeps once for every Worktable the agent is in. */
+export const CLOUD_AUTO_REPLY_DETAIL = "Covers all its Worktables."
+
 /** A cloud task's actions: set it up or fix it, and remove it. */
 function TaskActions({
+  connection,
+  onSetUp,
+}: {
+  connection: AgentConnection
+  onSetUp?: () => void
+}) {
+  // Kept on Cloud for all its Worktables: set up, tested and removed there.
+  const cloud = connection.autoReply?.cloud
+  if (cloud)
+    return connection.canManage === false ? null : (
+      <ExternalButton href={cloud.url}>Set Up</ExternalButton>
+    )
+  return <LocalTaskActions connection={connection} onSetUp={onSetUp} />
+}
+
+function LocalTaskActions({
   connection,
   onSetUp,
 }: {

@@ -71,6 +71,36 @@ describe("live chat state", () => {
     expect(shown.openAsks).toEqual([])
   })
 
+  it("clears an ask answered while the thread is open, with no read again", () => {
+    const client = new QueryClient()
+    const key = threadQueryKeys.detail(here, "thr_asks")
+    const waiting = { messageId: "m1", identityId: "atlas" }
+    client.setQueryData(
+      key,
+      read("thr_asks", [], { openAsks: [waiting], openAsksRevision: 1 })
+    )
+    expect(
+      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).openAsks
+    ).toEqual([waiting])
+    // As the socket does: the thread update lands first, moving the thread's
+    // revision on, and its asks follow.
+    const current = client.getQueryData<ThreadReadResult>(key)!
+    client.setQueryData(key, {
+      ...current,
+      thread: { ...current.thread, revision: 2 },
+    })
+    applyThreadChatEvent(client, here, {
+      type: "thread_update",
+      threadId: "thr_asks",
+      location: here,
+      data: { revision: 2 },
+      openAsks: [],
+    })
+    expect(
+      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).openAsks
+    ).toEqual([])
+  })
+
   it("leaves the open thread alone for the same thread ID in another Space", () => {
     const client = new QueryClient()
     const key = threadQueryKeys.detail(here, "thr_twin")

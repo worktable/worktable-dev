@@ -1094,6 +1094,8 @@ export interface ThreadReadResult {
   turnsAt?: number
   /** The asks the thread still waits on (preview). */
   openAsks?: ThreadOpenAsk[]
+  /** The thread revision `openAsks` is from (preview). */
+  openAsksRevision?: number
   location: ThreadLocation
   /** @deprecated Use location instead. */
   spaceId?: string

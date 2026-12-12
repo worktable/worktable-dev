@@ -548,6 +548,7 @@ async function readResult(
           turns: view.turns,
           turnsAt,
           openAsks: threadOpenAsks(thread),
+          openAsksRevision: thread.revision,
         }
       : {}),
     viewerMemberId: viewerParticipantId,

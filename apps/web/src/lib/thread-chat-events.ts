@@ -27,7 +27,10 @@ interface ChatUpdate {
   turns?: ThreadHeldTurn[]
   turnsAt?: number
   openAsks?: ThreadOpenAsk[]
+  /** The thread revision `openAsks` is from. */
   revision?: number
+  /** From the socket: at an equal revision, its asks win over a read's. */
+  live?: boolean
 }
 
 const live = new Map<string, LiveChat>()
@@ -47,7 +50,12 @@ function note(
   if (update.turns && turnsAt >= (chat.turns?.at ?? 0))
     chat.turns = { at: turnsAt, value: update.turns }
   const revision = update.revision ?? 0
-  if (update.openAsks && revision >= (chat.openAsks?.revision ?? 0))
+  if (
+    update.openAsks &&
+    (!chat.openAsks ||
+      revision > chat.openAsks.revision ||
+      (update.live && revision === chat.openAsks.revision))
+  )
     chat.openAsks = { revision, value: update.openAsks }
   return chat
 }
@@ -63,7 +71,9 @@ export function withLiveChat(
     turns: data.turns,
     turnsAt: data.turnsAt,
     openAsks: data.openAsks,
-    revision: data.thread.revision,
+    // Not the thread's revision: the socket moves that on in the cache
+    // before the asks that come with it are applied here.
+    revision: data.openAsksRevision,
   })
   const behind =
     chat.places.size !== data.places.length ||
@@ -85,6 +95,7 @@ export function withLiveChat(
     turns: chat.turns?.value ?? data.turns,
     turnsAt: chat.turns?.at ?? data.turnsAt,
     openAsks: chat.openAsks?.value ?? data.openAsks,
+    openAsksRevision: chat.openAsks?.revision ?? data.openAsksRevision,
   }
 }
 
@@ -126,6 +137,7 @@ export function applyThreadChatEvent(
               openAsks: message.openAsks,
               revision: (message.data as { revision?: number } | undefined)
                 ?.revision,
+              live: true,
             }
           : undefined
   if (!update) return

@@ -61,6 +61,7 @@ import { toast } from "@worktable/ui/components/sonner"
 import { useSetPageMeta, type PageOverflowAction } from "@/hooks/use-page-meta"
 import type { ThreadListScope, ThreadParticipant } from "@/lib/threads-api"
 import { markThreadPlace, settleFailedThreadAsk } from "@/lib/thread-chat-api"
+import { watchPlaceMark } from "@/lib/thread-place-mark"
 import { applyThreadChatEvent, withLiveChat } from "@/lib/thread-chat-events"
 
 // Thread Info opens rarely: it loads when first opened.
@@ -411,8 +412,9 @@ function ThreadDetail({
     [threadQuery.data, placeLocationKey]
   )
   // A person with the thread open reads what arrives in it: their place
-  // follows, once the tab is in view.
+  // follows, once its newest message is in view and the tab is.
   const newestSequence = thread?.messages.at(-1)?.sequence
+  const newestId = thread?.messages.at(-1)?.id
   const ownPlace = liveChat?.places?.find(
     (place) => place.memberId === viewerMemberId
   )?.sequence
@@ -431,45 +433,30 @@ function ThreadDetail({
   useEffect(() => {
     if (!chat || !threadId || newestSequence === undefined) return
     if (ownPlace !== undefined && ownPlace >= newestSequence) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let sending = false
-    let failures = 0
-    // Only a second in view reads it: hidden, the wait stops; back in view,
-    // it starts again. A write that fails is sent again, a few times.
-    const mark = () => {
-      if (document.visibilityState !== "visible") {
-        clearTimeout(timer)
-        timer = undefined
-        return
-      }
-      if (timer || sending) return
-      timer = setTimeout(() => {
-        timer = undefined
-        if (document.visibilityState !== "visible") return
-        sending = true
-        markThreadPlace(selectedLocation, threadId, newestSequence)
-          .then(
-            () => undefined,
-            () => {
-              failures += 1
-              return failures < 3
-            }
+    // The newest message's row, as the timeline draws it.
+    const row = document.getElementById(`thread-message-${newestId}`)
+    if (!row) return
+    return watchPlaceMark(
+      {
+        visible: () => document.visibilityState === "visible",
+        onVisibilityChange: (listener) => {
+          document.addEventListener("visibilitychange", listener)
+          return () =>
+            document.removeEventListener("visibilitychange", listener)
+        },
+        observeNewest: (listener) => {
+          const observer = new IntersectionObserver(([entry]) =>
+            listener(entry?.isIntersecting === true)
           )
-          .then((again) => {
-            sending = false
-            if (again) mark()
-          })
-      }, 1000)
-    }
-    mark()
-    document.addEventListener("visibilitychange", mark)
-    return () => {
-      document.removeEventListener("visibilitychange", mark)
-      clearTimeout(timer)
-    }
+          observer.observe(row)
+          return () => observer.disconnect()
+        },
+      },
+      () => markThreadPlace(selectedLocation, threadId, newestSequence)
+    )
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat, threadId, newestSequence, ownPlace, placeLocationKey])
+  }, [chat, threadId, newestId, newestSequence, ownPlace, placeLocationKey])
   const threadMembers = thread?.members ?? NO_MEMBERS
   const targetMembers = useMemo<ParticipantRef[]>(
     () => [

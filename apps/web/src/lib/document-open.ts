@@ -67,18 +67,20 @@ function startDocumentReadsForPage(
 }
 
 /**
- * The page's renderer code, a rich-text Doc's editor included, so the page
- * mounts ready. A renderer that suspends shows the skeleton, and its reveal
- * can then fall into React's 300 ms hold on suspended content: about one
- * cold Doc open in three showed at 580 ms instead of 290. Without the
- * editor's code a rich-text Doc would open read-only and swap to the editor
- * under the reader's first click.
+ * The page's renderer code, so the page mounts it ready. A renderer that
+ * suspends shows the skeleton, and its reveal can then fall into React's
+ * 300 ms hold on suspended content: about one cold Markdown open in three
+ * showed at 580 ms instead of 290. A rich-text Doc is left to open as it
+ * did: shown sooner, it would stand in read-only for longer while its editor
+ * loads, and what a reader does in the stand-in doesn't all carry over yet.
  */
 async function rendererReady(page: DocumentPageResult): Promise<void> {
   if (typeof window === "undefined") return
   if (page.kind === "conflict" || !page.renderer) return
+  const formatId = page.document.format.id
+  if (formatId === "worktable.rich-text") return
   await browserDocumentRenderer(page.renderer)
-    ?.preload(page.document.format.id)
+    ?.preload(formatId)
     .catch(() => {})
 }
 

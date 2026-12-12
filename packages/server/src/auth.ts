@@ -178,8 +178,21 @@ function withTrustedGatewayPrincipal(
 
 export { getAuthServerUrl } from "./oauth-jwt.ts"
 
-/** An agent's principal as Cloud names it: `oauth:<client>:<person>`. */
-const CLOUD_AGENT_PRINCIPAL = /^oauth:([A-Za-z0-9_.-]{1,200}):([A-Za-z0-9_.-]{1,200})$/
+/** A person's id as the gateway names who authorized an agent. */
+const CLOUD_SUBJECT = /^workos:([A-Za-z0-9_.-]{1,200})$/
+
+/**
+ * The client of an agent Cloud names `oauth:<client>:<person>`, for that
+ * person. A client id may itself be a URL with colons, as claude.ai's is
+ * (`https://claude.ai/oauth/…`), so it is read as what sits between the
+ * prefix and the person, never split on colons.
+ */
+function cloudAgentClient(id: string, subject: string): string | null {
+  const suffix = `:${subject}`
+  if (!id.startsWith("oauth:") || !id.endsWith(suffix)) return null
+  const client = id.slice("oauth:".length, -suffix.length)
+  return client && client.length <= 512 && !/[\s\0]/.test(client) ? client : null
+}
 
 /**
  * The agent the gateway names, with no credential of the agent's: for the
@@ -194,10 +207,10 @@ const CLOUD_AGENT_PRINCIPAL = /^oauth:([A-Za-z0-9_.-]{1,200}):([A-Za-z0-9_.-]{1,
 export function gatewayAgentIdentity(request: Request): TokenIdentity | null {
   if (!cloudRouted() || !cameThroughGateway(request)) return null
   const actor = trustedGatewayPrincipal(request)
-  const match = actor?.type === "agent" ? CLOUD_AGENT_PRINCIPAL.exec(actor.id) : null
-  if (!actor || !match) return null
-  const [, client, subject] = match as unknown as [string, string, string]
-  if (actor.authorizedBy !== `workos:${subject}`) return null
+  if (actor?.type !== "agent") return null
+  const subject = CLOUD_SUBJECT.exec(actor.authorizedBy ?? "")?.[1]
+  const client = subject ? cloudAgentClient(actor.id, subject) : null
+  if (!subject || !client) return null
   if (teamsEnabled()) {
     // A Team agent disconnected and connected again is fenced to sign-ins
     // after the disconnect. The gateway says when it saw this one authorized

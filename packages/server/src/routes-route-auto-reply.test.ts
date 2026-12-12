@@ -25,7 +25,8 @@ import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.t
 const ORIGIN = "https://app.example.test"
 const SECRET = "gateway-secret-for-tests-0123456789abcdef"
 const OWNER = "user_owner"
-const AGENT = `oauth:client_claude:${OWNER}`
+// claude.ai's client id is a URL, colons and all.
+const AGENT = `oauth:https://claude.ai/oauth/mcp-oauth-client-metadata:${OWNER}`
 const RELAY = `${ORIGIN}/api/mcp/events/relay/${"a".repeat(64)}/relay_0123456789abcdefghijkl`
 const RELAY_SECRET = `whsec_${Buffer.alloc(32, 9).toString("base64")}`
 const ENV: Record<string, string> = {
@@ -129,7 +130,7 @@ describe("Cloud keeping an agent's Auto-reply subscribed", () => {
     const subscribe = { action: "subscribe", url: RELAY, secret: RELAY_SECRET }
     expect((await ask(subscribe, { secret: "not-the-gateway-secret-0123456789abc" })).status).toBe(404)
     // Someone else's agent, or one that claims another person authorized it.
-    expect((await ask(subscribe, { agent: "oauth:client_claude:user_other", authorizedBy: "workos:user_other" })).status).toBe(403)
+    expect((await ask(subscribe, { agent: "oauth:https://claude.ai/oauth/mcp-oauth-client-metadata:user_other", authorizedBy: "workos:user_other" })).status).toBe(403)
     expect((await ask(subscribe, { authorizedBy: "workos:user_other" })).status).toBe(403)
     // Only Cloud's relay addresses get the longer life.
     const elsewhere = await ask({ ...subscribe, url: "https://receiver.example.test/hook" })

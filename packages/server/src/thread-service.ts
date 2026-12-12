@@ -1,6 +1,6 @@
 import { isWorkspaceDraining } from "./workspace-request-lifecycle.ts"
 import { participantPhotoHash } from "./participant-photos.ts"
-import { grokBotPolicy, observeGrokBotCandidate, readGrokBots } from "./grok-bot-store.ts"
+import { grokBotPolicy, observeGrokBotCandidate, readGrokBots, resumeGrokBot } from "./grok-bot-store.ts"
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
 import { findTeamMemberById, listTeamMembers } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
@@ -16,6 +16,7 @@ import type {
   Thread,
   ThreadActivity,
   ThreadArchiveFilter,
+  ThreadAsk,
   ThreadDeliveryState,
   ThreadLifetimeResult,
   ThreadLifetimeState,
@@ -2080,13 +2081,19 @@ export async function markThreadPlace(
   )
 }
 
-/** The agent a message's ask names, when that ask is still open. */
-async function openAskOf(input: {
-  location: ThreadLocation
-  threadId: string
-  messageId: string
-  identityId: string
-}) {
+/**
+ * The agent a message's ask names, when that ask is still open, or in one of
+ * the other states the caller can finish from.
+ */
+async function openAskOf(
+  input: {
+    location: ThreadLocation
+    threadId: string
+    messageId: string
+    identityId: string
+  },
+  states: readonly ThreadAsk["status"][] = ["open"]
+) {
   const thread = await readThread(input.location, input.threadId)
   const asked = thread.identities.find(
     (identity) => identity.id === input.identityId
@@ -2099,7 +2106,8 @@ async function openAskOf(input: {
   }
   if (
     !messageAsks(thread, message).some(
-      (ask) => ask.status === "open" && ask.identityId === input.identityId
+      (ask) =>
+        states.includes(ask.status) && ask.identityId === input.identityId
     )
   ) {
     throw new ThreadDeliveryError(
@@ -2126,6 +2134,11 @@ export async function retryThreadAsk(input: {
   const delivery = await openAskOf(input)
   await retryThreadDelivery(delivery)
   signalInbox(delivery.participantId)
+  // A Grok connection that stopped on a failed wake wakes again for it.
+  const grok = (await readGrokBots()).find(
+    (connection) => connection.participantId === delivery.participantId
+  )
+  if (grok?.enabled) await resumeGrokBot(grok)
 }
 
 /**
@@ -2138,7 +2151,8 @@ export async function withdrawAsk(input: {
   messageId: string
   identityId: string
 }): Promise<void> {
-  const delivery = await openAskOf(input)
+  // Withdrawn already, its delivery may not have ended: a retry finishes it.
+  const delivery = await openAskOf(input, ["open", "withdrawn"])
   await withdrawThreadAsk(
     delivery.location,
     delivery.threadId,
@@ -2170,6 +2184,14 @@ export async function waitForThreadReply(
   const location = threadLocation(thread)
   const actor = (await participantForIdentity(identity)).participant
   const actorId = actor.id
+  // What the wait hands back an agent, it has read: its place moves as far
+  // as the result's cursor, past what it returns and what it wrote, and no
+  // further than messages a targeted wait leaves for later (preview).
+  const finish = async (result: ThreadWaitResult): Promise<ThreadWaitResult> => {
+    if (actor.kind === "agent" && configuredMcpSurface() === "preview")
+      await moveThreadPlace(location, thread.id, actorId, result.cursor)
+    return result
+  }
   const awaitedMessage = input.messageId
     ? thread.messages.find((message) => message.id === input.messageId)
     : undefined
@@ -2205,7 +2227,7 @@ export async function waitForThreadReply(
         thread.id,
         { after: input.after },
         actorId,
-        actor.kind === "agent",
+        false,
         freshThread
       ),
       actorId,
@@ -2232,7 +2254,7 @@ export async function waitForThreadReply(
       ? latestActivity(requestedActivities)
       : await latestThreadActivity(location, thread.id)
     if (replies.length > 0 && !expectedReplyIdentityId) {
-      return { ...current, messages: replies, activity, timedOut: false }
+      return finish({ ...current, messages: replies, activity, timedOut: false })
     }
     if (input.messageId && expectedReplyIdentityId) {
       if (activity && activity.revision > activityRevision) {
@@ -2247,28 +2269,28 @@ export async function waitForThreadReply(
           activity
         )
       ) {
-        return {
+        return finish({
           ...current,
           messages: replies,
           activity,
           timedOut: false,
-        }
+        })
       }
     } else if (activity && activity.revision > activityRevision) {
       activityRevision = activity.revision
       await input.onProgress?.({ activity })
       if (activity.state === "failed" || activity.state === "replied") {
-        return {
+        return finish({
           ...current,
           messages: replies,
           activity,
           timedOut: false,
-        }
+        })
       }
     }
     const remaining = deadline - Date.now()
     if (remaining <= 0) {
-      return { ...current, messages: replies, activity, timedOut: true }
+      return finish({ ...current, messages: replies, activity, timedOut: true })
     }
     const changed = await waitForThreadSignal(
       location,
@@ -2284,7 +2306,7 @@ export async function waitForThreadReply(
           thread.id,
           { after: input.after },
           actorId,
-          actor.kind === "agent",
+          false,
           finalThread
         ),
         actorId,
@@ -2304,13 +2326,13 @@ export async function waitForThreadReply(
                 activity.identityId === finalExpectedReplyIdentityId)
           )
         : []
-      return {
+      return finish({
         ...final,
         activity: input.messageId
           ? latestActivity(finalActivities)
           : await latestThreadActivity(location, thread.id),
         timedOut: true,
-      }
+      })
     }
   }
 }
@@ -2725,16 +2747,13 @@ export async function claimNextDelivery(
       const { turnId, messages: _members, ...handed } = claim
       void _members
       // What its turn hands the agent, it reads: its place moves to the
-      // newest of it (preview).
+      // newest message of the thread it returns (preview).
       if (configuredMcpSurface() === "preview")
         await moveThreadPlace(
           claim.location,
           thread.id,
           participant.id,
-          Math.max(
-            message.sequence,
-            ...current.map((item) => item.message.sequence)
-          )
+          Math.max(message.sequence, thread.messages.at(-1)?.sequence ?? 0)
         )
       return {
         ...handed,

@@ -2753,6 +2753,8 @@ export function startServer(
     await yjsManager.flushAllPersists();
     await drainWorkspaceChanges();
     await drainServerTasks();
+    // Read places save in the background; an export carries the latest.
+    await saveThreadPlaces();
   });
   setWorkspaceExportSnapshot(async (capture) => {
     await stopWorkspaceMutationsAndDrain();

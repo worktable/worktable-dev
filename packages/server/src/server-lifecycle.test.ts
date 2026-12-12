@@ -28,6 +28,7 @@ import { listWidgetVersions } from "./widget-version-store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
+  workspaceCacheKey,
 } from "./workspace.ts"
 import {
   notifyWorkspaceChange,
@@ -39,6 +40,7 @@ import { beginLink } from "./linked-runtime.ts"
 import { withVersionKeyLock } from "./version-store.ts"
 import { withWorkspaceExportSnapshot } from "./workspace-export-coordinator.ts"
 import { yjsManager } from "./yjs-manager.ts"
+import { moveThreadPlace } from "./thread-places.ts"
 
 const paragraph = (text: string) => ({
   type: "paragraph",
@@ -347,6 +349,16 @@ describe("server lifecycle", () => {
 
     expect(versionsAtCapture).toHaveLength(1)
     expect(versionsAtCapture[0]?.operation).toBe("create")
+  })
+
+  it("saves read places before capturing an export", async () => {
+    server = startServer(0, "127.0.0.1")
+    await moveThreadPlace({ kind: "worktable" }, "thr_export", "member-a", 3)
+    const path = join(appDir, "thread-places", `${workspaceCacheKey()}.json`)
+    const captured = await withWorkspaceExportSnapshot(async () =>
+      existsSync(path) ? readFileSync(path, "utf8") : ""
+    )
+    expect(captured).toContain('"member-a":3')
   })
 
   it("reconciles a queued external Rich Doc edit before export persistence", async () => {

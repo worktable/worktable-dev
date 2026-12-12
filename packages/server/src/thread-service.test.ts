@@ -2854,7 +2854,7 @@ describe("thread service", () => {
     })
   })
 
-  it("moves a person's place only from the open thread, and an agent's as it reads (preview)", async () => {
+  it("moves a person's place only from the open thread, and an agent's to what a claim, read or wait hands it (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -2870,25 +2870,45 @@ describe("thread service", () => {
         readThreadMessages(identity, started.threadId, { location: started.location })
       const placeOf = async (memberId: string) =>
         (await read(owner)).places?.find((place) => place.memberId === memberId)?.sequence
+      const say = async (identity: typeof owner, body: string) => {
+        await postThreadMessage(identity, {
+          ...where,
+          body,
+          idempotencyKey: body,
+          notifyIdentityIds: [],
+          responseIdentityId: null,
+        })
+        return (await read(owner)).messages.at(-1)!.sequence
+      }
 
-      // What an agent reads is its place.
-      const first = (await read(atlas)).messages.at(-1)!.sequence
-      expect(await placeOf(atlasId)).toBe(first)
+      // A claim hands Atlas the whole thread: its place is the newest of it,
+      // past the ask it leads with.
+      const note = await say(owner, "Note: the venue moved.")
+      await claimNextThreadDelivery(atlas, 0, 2)
+      expect(await placeOf(atlasId)).toBe(note)
 
       // A reply arrives. Reading the thread, as a preload on hover does,
       // leaves a person's place where it was; the open thread moves it.
-      await postThreadMessage(atlas, {
+      const reply = await say(atlas, "Drafting them now.")
+      expect(await placeOf(ownerId)).toBe(note)
+      await markThreadPlace(owner, { ...where, sequence: reply })
+      expect(await placeOf(ownerId)).toBe(reply)
+
+      // What an agent reads is its place.
+      const update = await say(owner, "Also, the budget.")
+      await read(atlas)
+      expect(await placeOf(atlasId)).toBe(update)
+
+      // A wait for answers to one message leaves others for later, unread.
+      const asked = await say(atlas, "Which budget?")
+      await say(owner, "Unrelated: lunch is at noon.")
+      await waitForThreadReply(atlas, {
         ...where,
-        body: "Drafting them now.",
-        idempotencyKey: "place-reply",
-        notifyIdentityIds: [],
-        responseIdentityId: null,
+        after: asked,
+        messageId: (await read(owner)).messages.find((m) => m.sequence === asked)!.id,
+        waitSeconds: 0,
       })
-      const newest = (await read(owner)).messages.at(-1)!.sequence
-      expect(newest).toBeGreaterThan(first)
-      expect(await placeOf(ownerId)).toBe(first)
-      await markThreadPlace(owner, { ...where, sequence: newest })
-      expect(await placeOf(ownerId)).toBe(newest)
+      expect(await placeOf(atlasId)).toBe(asked)
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous
@@ -2941,8 +2961,14 @@ describe("thread service", () => {
 
       // It fails again; withdrawn, nothing waits on Atlas and nothing comes back.
       await fail(again.leaseId)
-      await withdrawAsk(ask)
+      const retiring = spyOn(deliveryStore, "retireThreadDelivery").mockRejectedValueOnce(
+        new Error("Disk full")
+      )
+      await expect(withdrawAsk(ask)).rejects.toThrow("Disk full")
+      retiring.mockRestore()
       expect(await threadAskOpen(ask)).toBe(false)
+      // Withdrawn already, a second Withdraw finishes ending its delivery.
+      await withdrawAsk(ask)
       expect(await claimNextDelivery(atlas, 0, 2, turns)).toBeNull()
       await expect(retryThreadAsk(ask)).rejects.toThrow("no longer waits")
 

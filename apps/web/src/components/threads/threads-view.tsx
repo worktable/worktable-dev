@@ -69,6 +69,7 @@ const ThreadInfoDialog = lazy(() => import("./thread-info-dialog"))
 import { useQueryClient } from "@tanstack/react-query"
 import { subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
+  threadQueryKeys,
   useThread,
   useThreadMutations,
   useThreadParticipants,
@@ -430,8 +431,13 @@ function ThreadDetail({
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat, threadId, placeLocationKey, queryClient])
+  // The timeline is drawn: its rows are the ones a watcher must follow, and
+  // drawn again after an error screen, they are new.
+  const timelineShown =
+    Boolean(threadQuery.data) && !threadQuery.isLoading && !threadQuery.isError
   useEffect(() => {
-    if (!chat || !threadId || newestSequence === undefined) return
+    if (!chat || !threadId || newestSequence === undefined || !timelineShown)
+      return
     if (ownPlace !== undefined && ownPlace >= newestSequence) return
     // The newest message's row, as the timeline draws it.
     const row = document.getElementById(`thread-message-${newestId}`)
@@ -451,12 +457,24 @@ function ThreadDetail({
           observer.observe(row)
           return () => observer.disconnect()
         },
+        onOnline: (listener) => {
+          window.addEventListener("online", listener)
+          return () => window.removeEventListener("online", listener)
+        },
       },
       () => markThreadPlace(selectedLocation, threadId, newestSequence)
     )
     // The location is named by its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat, threadId, newestId, newestSequence, ownPlace, placeLocationKey])
+  }, [
+    chat,
+    threadId,
+    newestId,
+    newestSequence,
+    ownPlace,
+    placeLocationKey,
+    timelineShown,
+  ])
   const threadMembers = thread?.members ?? NO_MEMBERS
   const targetMembers = useMemo<ParticipantRef[]>(
     () => [
@@ -1067,9 +1085,8 @@ function ThreadDetail({
             {...(chat && canRename
               ? {
                   // Only who can manage the thread settles its failed asks.
-                  onSettleFailed: (messageId, identityId, action) =>
-                    // The thread's socket events show what changed.
-                    threadAction(
+                  onSettleFailed: async (messageId, identityId, action) => {
+                    const settled = await threadAction(
                       () =>
                         settleFailedThreadAsk(
                           selectedLocation,
@@ -1081,7 +1098,19 @@ function ThreadDetail({
                       action === "retry"
                         ? "Could not retry"
                         : "Could not withdraw"
-                    ),
+                    )
+                    // Read the thread again, so it is right even when its
+                    // socket is down and no event brings the change.
+                    if (settled)
+                      void queryClient.invalidateQueries({
+                        queryKey: threadQueryKeys.detail(
+                          selectedLocation,
+                          threadId
+                        ),
+                        exact: true,
+                      })
+                    return settled
+                  },
                 }
               : {})}
           />
@@ -1101,6 +1130,7 @@ function ThreadDetail({
               places={liveChat?.places ?? []}
               turns={liveChat?.turns ?? []}
               activities={threadQuery.data.activities}
+              openAsks={liveChat?.openAsks}
             />
           </Suspense>
         ) : null}

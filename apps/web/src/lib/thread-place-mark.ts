@@ -5,13 +5,16 @@ export interface PlaceMarkWatch {
   onVisibilityChange: (listener: () => void) => () => void
   /** Calls back as the newest message enters and leaves the conversation's view. */
   observeNewest: (listener: (inView: boolean) => void) => () => void
+  /** Calls back when the browser is back online. */
+  onOnline?: (listener: () => void) => () => void
 }
 
 /**
  * Marks a person's place once the newest message has been read: the tab in
  * view and the message in the conversation's view for a moment. Scrolled
  * away or hidden, the wait stops; back, it starts again. A write that fails
- * is sent again, a few times. Returns a function that stops watching.
+ * is sent again, a few times, and again once the browser is back online.
+ * Returns a function that stops watching.
  */
 export function watchPlaceMark(
   watch: PlaceMarkWatch,
@@ -52,10 +55,16 @@ export function watchPlaceMark(
     update()
   })
   const stopListening = watch.onVisibilityChange(update)
+  const stopOnline =
+    watch.onOnline?.(() => {
+      failures = 0
+      update()
+    }) ?? (() => {})
   return () => {
     done = true
     clearTimeout(timer)
     stopObserving()
     stopListening()
+    stopOnline()
   }
 }

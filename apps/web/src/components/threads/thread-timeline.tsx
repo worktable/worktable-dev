@@ -92,6 +92,7 @@ import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 import { useWorkingMembers } from "./use-working-members"
+import { failureCounts, waitingAsks } from "./failed-asks"
 
 // The chat look's styles come with this code rather than as a stylesheet of
 // their own, which every page's entry would have to list. The app renders
@@ -424,12 +425,7 @@ function ThreadConversation({
   )
   // A failure counts while its ask still waits; one reassigned, answered or
   // withdrawn since is over.
-  const waiting = useMemo(
-    () =>
-      openAsks &&
-      new Set(openAsks.map((ask) => `${ask.messageId}:${ask.identityId}`)),
-    [openAsks]
-  )
+  const waiting = useMemo(() => waitingAsks(openAsks), [openAsks])
   const canOpenInfo = Boolean(onOpenInfo)
   const openInfo = useStableCallback(() => onOpenInfo?.())
 
@@ -593,12 +589,7 @@ function ThreadConversation({
         // A chat shows only a failure, of any ask the message made; the
         // typing row shows the rest.
         if (chat) {
-          return (
-            activity.state === "failed" &&
-            activity.error?.code !== "DELIVERY_RETIRED" &&
-            (!waiting ||
-              waiting.has(`${activity.messageId}:${activity.identityId}`))
-          )
+          return failureCounts(activity, waiting)
         }
         return (
           isCurrentAssignmentActivity(message, activity) &&

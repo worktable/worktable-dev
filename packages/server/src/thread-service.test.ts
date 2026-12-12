@@ -2909,6 +2909,11 @@ describe("thread service", () => {
         waitSeconds: 0,
       })
       expect(await placeOf(atlasId)).toBe(asked)
+
+      // A wait asked from past the end leaves the place at the newest message.
+      const newest = (await read(owner)).messages.at(-1)!.sequence
+      await waitForThreadReply(atlas, { ...where, after: newest + 1000, waitSeconds: 0 })
+      expect(await placeOf(atlasId)).toBe(newest)
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous

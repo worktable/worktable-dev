@@ -4,6 +4,7 @@ import type {
   ThreadHeldTurn,
   ThreadMember,
   ThreadMessage,
+  ThreadOpenAsk,
   ThreadPlace,
 } from "@worktable/types"
 import {
@@ -17,6 +18,7 @@ import { cn } from "@worktable/ui/lib/utils"
 
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 import { useWorkingMembers } from "./use-working-members"
+import { failureCounts, waitingAsks } from "./failed-asks"
 
 interface ThreadInfoDialogProps {
   open: boolean
@@ -29,6 +31,8 @@ interface ThreadInfoDialogProps {
   places: ThreadPlace[]
   turns: ThreadHeldTurn[]
   activities: ThreadActivity[]
+  /** The asks the thread still waits on: only their failures show. */
+  openAsks?: ThreadOpenAsk[]
 }
 
 /**
@@ -46,7 +50,9 @@ export default function ThreadInfoDialog({
   places,
   turns,
   activities,
+  openAsks,
 }: ThreadInfoDialogProps) {
+  const waiting = waitingAsks(openAsks)
   const others = members.filter((member) => member.id !== viewerMemberId)
   // A hold runs out while the dialog is open, as the typing row does.
   const working = useWorkingMembers(turns)
@@ -67,8 +73,7 @@ export default function ThreadInfoDialog({
                 activities.some(
                   (activity) =>
                     activity.participantId === member.id &&
-                    activity.state === "failed" &&
-                    activity.error?.code !== "DELIVERY_RETIRED"
+                    failureCounts(activity, waiting)
                 )
               return (
                 <li

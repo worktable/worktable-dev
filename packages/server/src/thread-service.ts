@@ -2191,9 +2191,17 @@ export async function waitForThreadReply(
   // What the wait hands back an agent, it has read: its place moves as far
   // as the result's cursor, past what it returns and what it wrote, and no
   // further than messages a targeted wait leaves for later (preview).
+  // The newest message of the reading the result comes from: a cursor
+  // asked past the end can't make a place nothing later corrects.
+  let snapshotNewest = 0
   const finish = async (result: ThreadWaitResult): Promise<ThreadWaitResult> => {
     if (actor.kind === "agent" && configuredMcpSurface() === "preview")
-      await moveThreadPlace(location, thread.id, actorId, result.cursor)
+      await moveThreadPlace(
+        location,
+        thread.id,
+        actorId,
+        Math.min(result.cursor, snapshotNewest)
+      )
     return result
   }
   const awaitedMessage = input.messageId
@@ -2218,6 +2226,7 @@ export async function waitForThreadReply(
   while (true) {
     const signalRevision = threadSignalRevision(location, thread.id)
     const freshThread = await readThread(location, thread.id)
+    snapshotNewest = freshThread.messages.at(-1)?.sequence ?? 0
     const freshAwaitedMessage = input.messageId
       ? freshThread.messages.find((message) => message.id === input.messageId)
       : undefined
@@ -2304,6 +2313,7 @@ export async function waitForThreadReply(
     )
     if (!changed) {
       const finalThread = await readThread(location, thread.id)
+      snapshotNewest = finalThread.messages.at(-1)?.sequence ?? 0
       const final = awaitedResult(
         await readResult(
           location,

@@ -485,6 +485,17 @@ describe("thread MCP operations", () => {
       threadId: posted.threadId,
     })
     expect((read.thread as { id: string }).id).toBe(posted.threadId as string)
+
+    // The message waits for Atlas, not Mara: Mara's list never shows Atlas's
+    // delivery as hers, so she can't take its request for her own.
+    const queued = { action: "list", spaceId: "connected-agents", deliveryState: "queued" }
+    expect((listed.threads as Array<{ activity?: unknown }>)[0]!.activity).toBeUndefined()
+    expect((await call(maraClient, "worktable_threads_read", queued)).threads).toEqual([])
+    const atlasClient = await connect("openclaw@personal", atlas, ["threads:read"])
+    // Atlas's answer also carries its notices; the list is what matters here.
+    const atlasAnswer = await atlasClient.callTool({ name: "worktable_threads_read", arguments: { request: queued } })
+    const atlasQueued = (atlasAnswer.structuredContent as { threads: Array<{ id: string; activity?: { state: string } }> }).threads
+    expect(atlasQueued.map((thread) => [thread.id, thread.activity?.state])).toEqual([[posted.threadId as string, "queued"]])
   })
 
   it("does not report a missing Space as an empty MCP thread list", async () => {

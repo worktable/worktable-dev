@@ -1681,7 +1681,13 @@ export async function listThreadSummaries(
   participantId?: string,
   deliveryState?: ThreadDeliveryState,
   /** Leave archived threads out, or return only them. Everything by default. */
-  archived?: ThreadArchiveFilter
+  archived?: ThreadArchiveFilter,
+  /**
+   * Whose deliveries `activity` and `deliveryState` describe: everyone's, as
+   * a person's view of the Worktable shows them, or only the caller's, as an
+   * agent's list must, so it never takes another agent's request for its own.
+   */
+  deliveries: "all" | "own" = "all"
 ): Promise<ThreadSummary[]> {
   const location = locationInput
     ? normalizeThreadLocation(locationInput)
@@ -1727,7 +1733,11 @@ export async function listThreadSummaries(
     ...summary,
     activity: latestThreadSummaryActivity(
       requests,
-      activities(summary.location, summary.id),
+      deliveries === "own"
+        ? activities(summary.location, summary.id).filter(
+            (activity) => activity.participantId === actor.id
+          )
+        : activities(summary.location, summary.id),
       // An archived thread's open requests to agents no longer wait.
       isSummaryArchived(summary, nowMs)
         ? new Set(

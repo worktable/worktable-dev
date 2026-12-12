@@ -96,6 +96,9 @@ describe("the listed tools", () => {
       ["worktable_annotations_write", { ...space, replyTo: "a1", body: "Hi" }, ["annotations.reply"]],
       ["worktable_annotations_write", { ...space, annotationId: "a1", patch: { body: "Edited" } }, ["annotations.update"]],
       ["worktable_annotations_write", { ...space, annotationId: "a1", resolved: true }, ["annotations.resolve"]],
+      // A reply can resolve the comment it answers, naming it once or twice.
+      ["worktable_annotations_write", { ...space, replyTo: "a1", body: "Done.", resolved: true }, ["annotations.reply", "annotations.resolve"]],
+      ["worktable_annotations_write", { ...space, annotationId: "a1", replyTo: "a1", body: "Done.", resolved: true }, ["annotations.reply", "annotations.resolve"]],
       ["worktable_threads_read", { participants: true }, ["threads.participants"]],
       ["worktable_threads_read", {}, ["threads.list"]],
       ["worktable_threads_read", { threadId: "t1" }, ["threads.read"]],
@@ -147,7 +150,8 @@ describe("the listed tools", () => {
     expect(rejects("worktable_files_update", file)).toContain("one change per call")
     expect(rejects("worktable_files_update", { spaceId: "s", path: "plans", folder: true, checkpoint: true, expectedRevision: "rev_1" })).toContain("not a folder")
     expect(rejects("worktable_files_read", { spaceId: "s", source: true })).toContain("need path")
-    expect(rejects("worktable_annotations_write", { spaceId: "s", annotationId: "a1", replyTo: "a2", body: "x" })).toContain("not both")
+    expect(rejects("worktable_annotations_write", { spaceId: "s", annotationId: "a1", replyTo: "a2", body: "x" })).toContain("different comments")
+    expect(rejects("worktable_threads_read", { participants: true, threadId: "t1" })).toContain("pass threadId without participants")
     expect(rejects("worktable_threads_update", { location: { kind: "space", spaceId: "s" }, threadId: "t", title: "T", assignResponse: { messageId: "msg_0123456789ab", identityId: null } })).toContain("separate calls")
     expect(rejects("worktable_delete", { spaceId: "s" })).toContain("Pass path")
     expect(rejects("worktable_html_write", { spaceId: "s", htmlId: "app", html: "<p>", edits: [] })).toContain("one of html, edits or upload")
@@ -259,6 +263,13 @@ describe("listed tools through MCP", () => {
     expect(await call("worktable_annotations_read", { spaceId, annotationId, includeTargetContext: true })).toBeDefined()
     await call("worktable_annotations_write", { spaceId, annotationId, resolved: true })
     expect(await call("worktable_annotations_read", { spaceId, includeResolved: true })).toBeDefined()
+    // A reply resolves the comment it answers in the same call.
+    const second = await call("worktable_annotations_write", { spaceId, body: "And this", target: { type: "doc", docPath: "plans/brief" } })
+    const secondId = (second.annotation as { id: string }).id
+    await call("worktable_annotations_write", { spaceId, annotationId: secondId, replyTo: secondId, body: "Done", resolved: true })
+    const answered = (await call("worktable_annotations_read", { spaceId, annotationId: secondId })) as { annotation: { status: string; thread: Array<{ body: string }> } }
+    expect(answered.annotation.status).toBe("resolved")
+    expect(answered.annotation.thread.at(-1)?.body).toBe("Done")
 
     expect(await call("worktable_guidance", { topic: "html" })).toHaveProperty("guide")
     expect(await call("worktable_mermaid", { source: "flowchart TD\nA-->B", preview: true })).toMatchObject({ ok: true })

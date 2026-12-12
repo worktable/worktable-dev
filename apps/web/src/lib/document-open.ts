@@ -67,6 +67,20 @@ function startDocumentReadsForPage(
 }
 
 /**
+ * The page's renderer code, so the page mounts it ready. A renderer that
+ * suspends shows the skeleton, and its reveal can then fall into React's
+ * 300 ms hold on suspended content: about one cold Doc open in three showed
+ * at 580 ms instead of 290.
+ */
+async function rendererReady(page: DocumentPageResult): Promise<void> {
+  if (typeof window === "undefined") return
+  if (page.kind === "conflict" || !page.renderer) return
+  await browserDocumentRenderer(page.renderer)
+    ?.ready?.()
+    .catch(() => {})
+}
+
+/**
  * Start opening a Doc, and resolve once the page can show it: at once when
  * the tab knows its content (the check validates it behind), otherwise when
  * the page check is in.
@@ -111,7 +125,9 @@ export async function openDocument(
     return
   }
   try {
-    startDocumentReadsForPage(queryClient, spaceId, path, await check)
+    const page = await check
+    startDocumentReadsForPage(queryClient, spaceId, path, page)
+    if (!preload) await rendererReady(page)
   } catch {
     // fetchQuery preserves prior data on a failed refresh. Remove it so a
     // missing or unreachable path cannot fall through to a stale renderer.

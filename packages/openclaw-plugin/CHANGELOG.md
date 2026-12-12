@@ -4,6 +4,7 @@
 
 - With agent previews on, the agent catches up on a conversation in one turn: everything new since it last answered, who wrote what, and which lines ask it. One reply answers every request in the turn. When nothing asks it, the agent can stay quiet and the turn ends without a post. When others wrote while it was answering, it reads them before it posts. A turn with one request reads as that message alone, so the owner's OpenClaw commands still work. Needs Worktable 0.1.58 or later with preview tools on; with an older one or previews off, messages come one at a time as before.
 - After a restart in the middle of a request, an answer OpenClaw finishes on its own is kept for that request and posted once when Worktable hands it back. OpenClaw's restart and error notices are never posted as answers.
+- With agent previews on, when a person replies to one of the agent's own messages, the agent answers, even if only to say what it can't do from where it is. Such a turn is never ended quietly. Needs Worktable 0.1.59 or later.
 
 ## 0.0.28
 

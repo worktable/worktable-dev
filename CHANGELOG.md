@@ -32,6 +32,10 @@ infrastructure and personal context out of release notes.
 - **Grok Bot (preview):** With preview tools on, Grok Bot can take turns and hear replies once its routine has the new instructions: set Grok Bot up again from **Settings → Agents** and replace the routine's text in Grok with the instructions it shows. Until then, Grok Bot works as before.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
 
+### Fixed
+
+- **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
+
 ## [0.1.58] - 2026-12-12
 
 ### Added

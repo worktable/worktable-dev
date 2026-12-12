@@ -39,7 +39,6 @@ import { AgentSpaces } from "./agent-spaces"
 import {
   AutoReplyHelp,
   AutoReplySetting,
-  CLOUD_AUTO_REPLY_DETAIL,
 } from "./auto-reply"
 import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
@@ -785,6 +784,11 @@ function SpacesSummary({
   )
 }
 
+/** What Cloud keeps once for every Worktable the agent is in, or will once set up there. */
+function cloudAutoReplyDetail(on: boolean): string {
+  return on ? "Covers all its Worktables." : "Set up once for all its Worktables."
+}
+
 function AutoReplySection({
   connection,
 }: {
@@ -806,7 +810,7 @@ function AutoReplySection({
       // it once for all its Worktables.
       detail={
         autoReply.cloud
-          ? CLOUD_AUTO_REPLY_DETAIL
+          ? cloudAutoReplyDetail(autoReply.cloud.on)
           : !settingUp && pastesPrompt(connection, elsewhere)
             ? pasteInto(connection)
             : null

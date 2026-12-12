@@ -372,6 +372,8 @@ export interface AutoReply {
    */
   cloud?: {
     url: string
+    /** Cloud keeps it now, for every Worktable the agent is in. */
+    on: boolean
     /** A task set up in this Worktable before still exists, and can be removed here. */
     local?: boolean
   }

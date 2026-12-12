@@ -6,6 +6,7 @@ import { linkedCloudOrigin } from "./cloud-account.ts"
 import { cameThroughGateway, cloudRouted, isHosted } from "./hosted.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
+import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 
 // ============================================================
@@ -46,12 +47,21 @@ function path(): string {
 }
 
 async function load(): Promise<RoutedFile> {
+  let text: string
   try {
-    const parsed = JSON.parse(await readFile(path(), "utf8")) as Partial<RoutedFile>
+    text = await readFile(path(), "utf8")
+  } catch (error) {
+    // Nothing kept yet. Any other failure isn't empty: never write over it.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty()
+    throw error
+  }
+  try {
+    const parsed = JSON.parse(text) as Partial<RoutedFile>
     return parsed.type === "worktable.cloud-routed-agents" && parsed.participants && typeof parsed.participants === "object"
       ? { ...empty(), participants: parsed.participants }
       : empty()
   } catch {
+    // Malformed: start over, as the record is only a hint.
     return empty()
   }
 }
@@ -87,7 +97,7 @@ export async function noteRoutedCalls(
       const file = await load()
       const known = file.participants[participant.id]
       const now = Date.now()
-      if (known?.agentKey === agentKey && now - known.seenAt < STAMP_MS) return
+      if (known?.agentKey === agentKey && now - known.seenAt < STAMP_MS) return false
       file.participants[participant.id] = { agentKey, seenAt: now }
       const target = path()
       await mkdir(dirname(target), { recursive: true, mode: 0o700 })
@@ -95,9 +105,11 @@ export async function noteRoutedCalls(
       await writeFile(temporary, JSON.stringify(file), { encoding: "utf8", mode: 0o600 })
       await chmod(temporary, 0o600)
       await rename(temporary, target)
+      return known?.agentKey !== agentKey
     })
     queue = run.catch(() => undefined)
-    await run
+    // Newly routed: open Settings point to Cloud now, not on the next load.
+    if (await run) notifyWorkspaceChange({ type: "participants" })
   } catch {
     // A hint for Settings: never worth failing anything over. Tried again next time.
     stamped.delete(key)

@@ -192,8 +192,6 @@ function CopyPrompt() {
   )
 }
 
-/** What Cloud keeps once for every Worktable the agent is in. */
-export const CLOUD_AUTO_REPLY_DETAIL = "Covers all its Worktables."
 
 /** A cloud task's actions: set it up or fix it, and remove it. */
 function TaskActions({

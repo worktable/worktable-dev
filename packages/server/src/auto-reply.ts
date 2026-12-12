@@ -120,9 +120,11 @@ function autoReplyFor(
   // Kept on Cloud for all its Worktables: set up there, not here. Until it
   // is, a task set up here before still answers, and shows as it is.
   const cloud = platform === "claude" && id ? known.cloud?.get(id) : undefined
-  if (cloud) {
+  // Its own task here can't be read: say nothing rather than Off, unless
+  // Cloud keeps it.
+  if (cloud && (cloud.on || known.tasks)) {
     const local = known.tasks?.get(id!)
-    const kept = { url: cloud.url, ...(local ? { local: true } : {}) }
+    const kept = { url: cloud.url, on: cloud.on, ...(local ? { local: true } : {}) }
     return cloud.on
       ? { kind: "task", state: "on", cloud: kept }
       : { ...taskAutoReply(local), cloud: kept }

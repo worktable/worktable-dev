@@ -441,7 +441,7 @@ threadsRouter.get("/:threadId", async (c) => {
     })
     // What a person opens in the app, they have seen: replies to them on
     // this page wait no more. Agents' reads count through their tools.
-    if (c.get("identity").principal.type === "human") {
+    if (writtenInAppByPerson(c.get("identity"))) {
       await settleRepliesSeen(c.get("identity"), {
         kind: "thread",
         threadId: read.thread.id,

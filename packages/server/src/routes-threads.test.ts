@@ -6,8 +6,10 @@ import fc from "fast-check"
 import { Hono } from "hono"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
+import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { threadsRouter } from "./routes/threads.ts"
+import { postThreadMessage } from "./thread-service.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
@@ -180,7 +182,7 @@ describe("thread REST routes", () => {
     }
   })
 
-  it("lets only a person in the app mark a place or settle a failed ask, not a connected app's token", async () => {
+  it("lets only a person in the app mark a place, settle a failed ask or see replies by opening a thread, not a connected app's token", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
     try {
@@ -211,6 +213,24 @@ describe("thread REST routes", () => {
       const place = { sequence: 1 }
       expect((await request("PUT", `${path}/place`, place)).status).toBeLessThan(300)
 
+      // Atlas answers: a reply waits for the person.
+      await postThreadMessage(atlas, {
+        location: created.json.location as { kind: "worktable" },
+        threadId: created.json.threadId as string,
+        body: "Friday is set.",
+        idempotencyKey: "person-only-answer",
+        inReplyTo: created.json.messageId as string,
+        responseTo: created.json.messageId as string,
+        responseIdentityId: null,
+      })
+      const waiting = async () => {
+        const { participant } = await resolveParticipant(person)
+        return (await pendingFor(participant.id)).filter(
+          (entry) => entry.kind === "threadReply"
+        ).length
+      }
+      expect(await waiting()).toBe(1)
+
       app = buildApp(connectedApp)
       expect((await request("PUT", `${path}/place`, place)).status).toBe(403)
       const asked = `${path}/messages/${created.json.messageId}`
@@ -219,6 +239,13 @@ describe("thread REST routes", () => {
           (await request("POST", `${asked}/${action}`, { identityId: "any" }))
             .status
         ).toBe(403)
+      // Its reading the thread isn't the person seeing the reply.
+      expect((await request("GET", path)).status).toBe(200)
+      expect(await waiting()).toBe(1)
+
+      app = buildApp(person)
+      await request("GET", path)
+      expect(await waiting()).toBe(0)
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous

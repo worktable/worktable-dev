@@ -257,6 +257,6 @@ export function threadPlaceholder(
   directAgentName: string | undefined
 ): string {
   if (directAgentName) return `Message ${directAgentName}…`
-  if (memberCount > 2) return "@mention an agent to get a reply"
+  if (memberCount > 2) return "Message or @ an agent"
   return "Reply in this thread…"
 }

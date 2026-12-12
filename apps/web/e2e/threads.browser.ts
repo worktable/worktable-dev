@@ -324,18 +324,22 @@ test("recovers committed creation and direct replies after participant refresh f
     }
     await route.continue()
   })
+  const send = composerGroup.getByRole("button", { name: "Send message" })
+  await composer.fill("A direct follow-up")
+  await expect(send).toBeEnabled()
   await pairOpenClaw("Scout", "oci_browser_threads_scout")
-  await expect(composer).toBeDisabled()
+  // While participants refresh, the box stays editable and sending waits.
+  await expect(send).toBeDisabled()
+  await expect(composer).toBeEnabled()
   participantRouteMode = "fail"
   releaseParticipants?.()
   await expect.poll(() => participantRequestCount).toBeGreaterThanOrEqual(2)
-  await expect(composer).toBeEnabled()
+  await expect(send).toBeEnabled()
   await expect(
     composerGroup.getByRole("button", { name: /^Change / })
   ).toHaveCount(0)
 
-  await composer.fill("A direct follow-up")
-  await page.getByRole("button", { name: "Send message" }).click()
+  await send.click()
   await expect(page.getByRole("alert")).toBeVisible()
   await expect(composer).toHaveValue("A direct follow-up")
   const failedRefreshRequestCount = participantRequestCount

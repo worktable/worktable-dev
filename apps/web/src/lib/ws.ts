@@ -47,7 +47,9 @@ import type {
   RecordFile,
   Thread,
   ThreadActivity,
+  ThreadHeldTurn,
   ThreadLocation,
+  ThreadOpenAsk,
   ThreadReadResult,
   ThreadListItem,
   AgentConnectionInventory,
@@ -99,6 +101,12 @@ export interface WsMessage {
   recordId?: string
   threadId?: string
   data?: unknown
+  /** On thread_activity: who holds a turn in the thread now (preview). */
+  turns?: ThreadHeldTurn[]
+  /** Which reading of the delivery state `turns` is from (preview). */
+  turnsVersion?: number
+  /** On thread_update: the asks the thread still waits on (preview). */
+  openAsks?: ThreadOpenAsk[]
   /** An `error` message's reason. */
   error?: string
 }

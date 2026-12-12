@@ -63,6 +63,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.14.0",
+    "jsdom": "^26.1.0",
     "pdfjs-dist": "6.5.438",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0",

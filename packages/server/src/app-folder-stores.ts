@@ -64,6 +64,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "mcp-events", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what agents asked to be told about" },
   { name: "thread-deliveries", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which agents take comments and threads, and what they claimed" },
   { name: "pending", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what each person has read and been handed" },
+  { name: "thread-places", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "how far each member has read in each thread" },
   { name: "skills", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which skill versions each participant has seen" },
   { name: "storage-pruned", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what was pruned to stay within the limit, and the limit in force" },
 

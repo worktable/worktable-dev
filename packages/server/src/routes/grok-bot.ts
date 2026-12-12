@@ -12,6 +12,7 @@ import {
   readGrokBots,
   removeGrokBot,
   saveGrokBot,
+  resumeGrokBot,
   signalGrokBotChange,
   updateGrokBot,
   validateGrokWebhook,
@@ -19,7 +20,7 @@ import {
 import {
   grokBotDeliveries,
   isRetiredThreadDelivery,
-  retryGrokBotDelivery,
+  retryThreadDelivery,
 } from "../thread-delivery-store.ts"
 import {
   commentRequestOpen,
@@ -249,7 +250,7 @@ grokBotRouter.post("/:id/retry", async (c) => {
         409
       )
     }
-    await retryGrokBotDelivery({
+    await retryThreadDelivery({
       ...uncertain,
       participantId: connection.participantId,
     })
@@ -258,12 +259,6 @@ grokBotRouter.post("/:id/retry", async (c) => {
     (d) =>
       d.messageId === connection.probe?.messageId && isRetiredThreadDelivery(d)
   )
-  await updateGrokBot(connection, {
-    error: undefined,
-    wake: undefined,
-    ...(missingProbe ? { probe: undefined } : {}),
-  })
-  signalGrokBotChange()
-  notifyWorkspaceChange({ type: "participants" })
+  await resumeGrokBot(connection, missingProbe ? { probe: undefined } : {})
   return c.json({ ok: true })
 })

@@ -15,6 +15,7 @@ import {
   listThreadParticipants,
   listThreadParticipantsForDisplay,
   postThreadMessage,
+  retryThreadAsk,
 } from "./thread-service.ts"
 import { grokBotRouter } from "./routes/grok-bot.ts"
 import { grokBotInventory } from "./grok-bot-connections.ts"
@@ -31,7 +32,7 @@ import {
   failThreadDelivery,
   nextThreadDeliveryEligibleAt,
   commitThreadDeliveryReply,
-  retryGrokBotDelivery,
+  retryThreadDelivery,
   getThreadActivity,
   grokBotDeliveries,
 } from "./thread-delivery-store.ts"
@@ -829,7 +830,7 @@ describe("Grok Bot", () => {
       Date.parse(claim.leaseExpiresAt) + 1
     )
     const retry = expiry.then(() =>
-      retryGrokBotDelivery({ ...claim, participantId })
+      retryThreadDelivery({ ...claim, participantId })
     )
     release.resolve()
     const result = await completion
@@ -935,6 +936,33 @@ describe("Grok Bot", () => {
     await stop()
     stop = undefined
     expect(wakes).toBe(0)
+  })
+
+  it("wakes again when a person retries a failed ask from its thread", async () => {
+    const connection = await verified()
+    const asked = await assign("Retried from the thread")
+    const claim = (await claimNextThreadDelivery(grok, 0, 2))!
+    await failThreadDelivery({
+      participantId,
+      messageId: claim.messageId,
+      leaseId: claim.leaseId,
+      retryable: false,
+      code: "AGENT_STOPPED",
+      message: "Grok Bot stopped.",
+    })
+    await updateGrokBot(connection, {
+      error: "Grok Bot rejected the wake (HTTP 401). Check the routine URL and key.",
+    })
+    await retryThreadAsk({
+      location: asked.location,
+      threadId: asked.threadId,
+      messageId: asked.messageId,
+      identityId: claim.identityId,
+    })
+    const [resumed] = await readGrokBots()
+    expect(resumed?.error).toBeUndefined()
+    expect(resumed?.wake).toBeUndefined()
+    expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(asked.messageId)
   })
 
   it("rejects unobserved identities and unsafe destinations, and clears private bindings on replacement", async () => {

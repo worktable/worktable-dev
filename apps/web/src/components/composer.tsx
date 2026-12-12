@@ -74,9 +74,24 @@ interface ComposerProps {
   onMentionIdentityIdsChange?: (identityIds: string[]) => void
   onMentionSelect?: (identityId: string) => void
   placement?: "docked" | "inline"
+  /**
+   * Chat: a conversation's composer. Several lines with a row of tools and
+   * send under them on a wide screen; one line that grows with the text on a
+   * phone. Stacked: the text above a row of tools and send, everywhere.
+   */
+  layout?: "stacked" | "chat"
 }
 
+// Pressing send or a mention keeps focus in the text box, so a phone's
+// keyboard stays up instead of dropping and coming back.
+const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
+
 const SIZES = {
+  chat: {
+    box: "rounded-[1.375rem] sm:rounded-2xl",
+    text: "px-4 py-2.5 text-base leading-6 sm:pt-3 sm:pb-1 md:text-[0.9375rem]",
+    toolbar: "",
+  },
   regular: {
     box: "rounded-[1.5rem]",
     text: "px-4 pt-3 pb-1 text-base leading-6 md:text-[0.9375rem]",
@@ -118,8 +133,10 @@ export function Composer({
   onMentionIdentityIdsChange,
   onMentionSelect,
   placement = "docked",
+  layout = "stacked",
 }: ComposerProps) {
-  const sizing = SIZES[size]
+  const line = layout === "chat"
+  const sizing = SIZES[line ? "chat" : size]
   const errorId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionAnchorRef = useRef<HTMLSpanElement>(null)
@@ -171,7 +188,7 @@ export function Composer({
     .filter((target) => mentionIdentityIds.includes(target.id))
     .map((target) => target.name)
 
-  const sendButton = (
+  const sendButtonWith = (className?: string) => (
     <TooltipProvider delay={500}>
       <Tooltip>
         <TooltipTrigger
@@ -179,9 +196,10 @@ export function Composer({
             <Button
               type="button"
               size="icon-sm"
-              className="shrink-0 rounded-full max-sm:size-11"
+              className={cn("shrink-0 rounded-full", className)}
               aria-label={label}
               disabled={pending || disabled || !canSubmit || !value.trim()}
+              onMouseDown={keepFocus}
               onClick={onSubmit}
             />
           }
@@ -198,6 +216,7 @@ export function Composer({
       </Tooltip>
     </TooltipProvider>
   )
+  const sendButton = sendButtonWith("max-sm:size-11")
 
   const updateMentionQuery = (nextValue: string, cursor: number) => {
     const nextMention = threadMentionQuery(nextValue, cursor)
@@ -220,10 +239,185 @@ export function Composer({
     })
   }
 
+  const textField = (
+    <div className="relative w-full min-w-0 flex-1">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        <div
+          ref={mentionMirrorRef}
+          className={cn(
+            sizing.text,
+            // Spans would otherwise take the global span letter
+            // spacing, wider than the textarea's.
+            "box-content break-words whitespace-pre-wrap text-foreground [&_span]:tracking-[inherit]"
+          )}
+        >
+          <MentionOverlayText
+            value={value.slice(0, mention?.end ?? value.length)}
+            names={mentionedNames}
+          />
+          {mention ? (
+            <span
+              ref={mentionAnchorRef}
+              className="inline-block h-5 w-0 align-text-bottom"
+            />
+          ) : null}
+          {mention ? (
+            <MentionOverlayText
+              value={value.slice(mention.end)}
+              names={mentionedNames}
+            />
+          ) : null}
+          {"\u200b"}
+        </div>
+      </div>
+      <InputGroupTextarea
+        ref={composerTextareaRef}
+        id={textareaId}
+        value={value}
+        onChange={(event) => {
+          const nextValue = event.target.value
+          onChange(nextValue)
+          onMentionIdentityIdsChange?.(
+            retainedThreadMentionIds(
+              nextValue,
+              mentionIdentityIds,
+              mentionTargets
+            )
+          )
+          updateMentionQuery(
+            nextValue,
+            event.target.selectionStart ?? nextValue.length
+          )
+        }}
+        onClick={(event) =>
+          updateMentionQuery(
+            event.currentTarget.value,
+            event.currentTarget.selectionStart ?? value.length
+          )
+        }
+        onScroll={(event) => {
+          if (!mentionMirrorRef.current) return
+          mentionMirrorRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`
+        }}
+        onKeyDown={(event) => {
+          if (mention && mentionOptions.length > 0) {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault()
+              setActiveMentionIndex((current) =>
+                event.key === "ArrowDown"
+                  ? (current + 1) % mentionOptions.length
+                  : (current - 1 + mentionOptions.length) %
+                    mentionOptions.length
+              )
+              return
+            }
+            if (event.key === "Enter" && activeMentionOption) {
+              event.preventDefault()
+              selectMention(activeMentionOption)
+              return
+            }
+          }
+          if (event.key === "Escape" && mention) {
+            event.preventDefault()
+            setMention(undefined)
+            return
+          }
+          if (
+            submitOnEnter &&
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
+            event.preventDefault()
+            if (!pending && !disabled && canSubmit && value.trim()) onSubmit()
+          }
+        }}
+        rows={line ? 1 : 2}
+        maxLength={maxLength}
+        disabled={disabled}
+        aria-invalid={Boolean(error)}
+        aria-describedby={
+          error
+            ? [descriptionId, errorId].filter(Boolean).join(" ")
+            : descriptionId
+        }
+        // A list of people to mention opens only where there are any.
+        {...(mentionTargets.length > 0
+          ? {
+              role: "combobox",
+              "aria-autocomplete": "list" as const,
+              "aria-expanded": mentionOptions.length > 0,
+              "aria-controls":
+                mentionOptions.length > 0 ? mentionListId : undefined,
+              "aria-activedescendant": activeMentionOption
+                ? `${mentionListId}-${activeMentionOption.id}`
+                : undefined,
+            }
+          : {})}
+        placeholder={placeholder}
+        className={cn(
+          sizing.text,
+          "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:font-normal placeholder:text-muted-foreground",
+          // A chat composer is one line on a phone, two on a wider screen.
+          line ? "min-h-11 sm:min-h-[calc(2lh+1rem)]" : "min-h-[calc(2lh+1rem)]"
+        )}
+      />
+      <Popover
+        open={mentionOptions.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setMention(undefined)
+        }}
+      >
+        {mentionOptions.length > 0 ? (
+          <PopoverContent
+            anchor={mentionAnchorRef}
+            align="start"
+            side={line ? "top" : "bottom"}
+            sideOffset={4}
+            initialFocus={false}
+            finalFocus={false}
+            className="max-h-48 w-64 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-1"
+          >
+            <div id={mentionListId} role="listbox" aria-label="Mention someone">
+              {mentionOptions.map((target) => (
+                <button
+                  key={target.id}
+                  id={`${mentionListId}-${target.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={target.id === activeMentionOption?.id}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent aria-selected:bg-accent"
+                  onMouseDown={keepFocus}
+                  onClick={() => selectMention(target)}
+                >
+                  <ParticipantRow
+                    participant={target.participant}
+                    name={target.name}
+                    hint={target.description}
+                  />
+                </button>
+              ))}
+            </div>
+          </PopoverContent>
+        ) : null}
+      </Popover>
+    </div>
+  )
+
   return (
     <div
+      data-composer-layout={layout}
       className={cn(
-        placement === "docked" ? "shrink-0 px-4 pb-4 sm:px-6 sm:pb-6" : "w-full"
+        placement !== "docked"
+          ? "w-full"
+          : line
+            ? // Clear of the home indicator, which the keyboard covers.
+              "shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] in-[[data-keyboard-open]]:pb-2 sm:px-6 sm:pb-4"
+            : "shrink-0 px-4 pb-4 sm:px-6 sm:pb-6"
       )}
     >
       <div className={cn(placement === "docked" && "mx-auto max-w-3xl")}>
@@ -234,6 +428,7 @@ export function Composer({
             // An empty box disables only its send button; the box itself
             // looks disabled only when it is.
             "has-disabled:bg-(--well-bg) has-disabled:opacity-100 dark:has-disabled:bg-(--well-bg) data-disabled:opacity-50",
+            line && "h-auto flex-col items-stretch",
             sizing.box
           )}
           data-disabled={disabled || undefined}
@@ -269,187 +464,47 @@ export function Composer({
               ) : null}
             </InputGroupAddon>
           ) : null}
-          <div className="relative w-full min-w-0 flex-1">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden"
-            >
+          {!line ? (
+            <>
+              {textField}
+              <InputGroupAddon
+                align="block-end"
+                className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
+              >
+                {toolbarActions && (
+                  <div
+                    ref={toolbarRef}
+                    className="scroll-fade-x no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+                  >
+                    {toolbarActions}
+                  </div>
+                )}
+                {sendButton}
+              </InputGroupAddon>
+            </>
+          ) : (
+            <>
+              <div className="flex w-full min-w-0 items-end">
+                {textField}
+                {/* A phone keeps send on the text's line. */}
+                <div className="shrink-0 p-1 sm:hidden">
+                  {sendButtonWith("size-9")}
+                </div>
+              </div>
+              {/* Tools on the left, a place for what's to come; send on the right. */}
               <div
-                ref={mentionMirrorRef}
                 className={cn(
-                  sizing.text,
-                  // Spans would otherwise take the global span letter
-                  // spacing, wider than the textarea's.
-                  "box-content break-words whitespace-pre-wrap text-foreground [&_span]:tracking-[inherit]"
+                  "flex w-full items-center gap-1 px-2 pb-2",
+                  !toolbarActions && "max-sm:hidden"
                 )}
               >
-                <MentionOverlayText
-                  value={value.slice(0, mention?.end ?? value.length)}
-                  names={mentionedNames}
-                />
-                {mention ? (
-                  <span
-                    ref={mentionAnchorRef}
-                    className="inline-block h-5 w-0 align-text-bottom"
-                  />
-                ) : null}
-                {mention ? (
-                  <MentionOverlayText
-                    value={value.slice(mention.end)}
-                    names={mentionedNames}
-                  />
-                ) : null}
-                {"\u200b"}
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  {toolbarActions}
+                </div>
+                <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
               </div>
-            </div>
-            <InputGroupTextarea
-              ref={composerTextareaRef}
-              id={textareaId}
-              value={value}
-              onChange={(event) => {
-                const nextValue = event.target.value
-                onChange(nextValue)
-                onMentionIdentityIdsChange?.(
-                  retainedThreadMentionIds(
-                    nextValue,
-                    mentionIdentityIds,
-                    mentionTargets
-                  )
-                )
-                updateMentionQuery(
-                  nextValue,
-                  event.target.selectionStart ?? nextValue.length
-                )
-              }}
-              onClick={(event) =>
-                updateMentionQuery(
-                  event.currentTarget.value,
-                  event.currentTarget.selectionStart ?? value.length
-                )
-              }
-              onScroll={(event) => {
-                if (!mentionMirrorRef.current) return
-                mentionMirrorRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`
-              }}
-              onKeyDown={(event) => {
-                if (mention && mentionOptions.length > 0) {
-                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                    event.preventDefault()
-                    setActiveMentionIndex((current) =>
-                      event.key === "ArrowDown"
-                        ? (current + 1) % mentionOptions.length
-                        : (current - 1 + mentionOptions.length) %
-                          mentionOptions.length
-                    )
-                    return
-                  }
-                  if (event.key === "Enter" && activeMentionOption) {
-                    event.preventDefault()
-                    selectMention(activeMentionOption)
-                    return
-                  }
-                }
-                if (event.key === "Escape" && mention) {
-                  event.preventDefault()
-                  setMention(undefined)
-                  return
-                }
-                if (
-                  submitOnEnter &&
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing &&
-                  event.keyCode !== 229
-                ) {
-                  event.preventDefault()
-                  if (!pending && !disabled && canSubmit && value.trim())
-                    onSubmit()
-                }
-              }}
-              rows={2}
-              maxLength={maxLength}
-              disabled={disabled}
-              aria-invalid={Boolean(error)}
-              aria-describedby={
-                error ? [descriptionId, errorId].filter(Boolean).join(" ") : descriptionId
-              }
-              // A list of people to mention opens only where there are any.
-              {...(mentionTargets.length > 0
-                ? {
-                    role: "combobox",
-                    "aria-autocomplete": "list" as const,
-                    "aria-expanded": mentionOptions.length > 0,
-                    "aria-controls":
-                      mentionOptions.length > 0 ? mentionListId : undefined,
-                    "aria-activedescendant": activeMentionOption
-                      ? `${mentionListId}-${activeMentionOption.id}`
-                      : undefined,
-                  }
-                : {})}
-              placeholder={placeholder}
-              className={cn(
-                sizing.text,
-                "scroll-fade relative z-1 max-h-40 min-h-[calc(2lh+1rem)] w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:text-muted-foreground"
-              )}
-            />
-            <Popover
-              open={mentionOptions.length > 0}
-              onOpenChange={(open) => {
-                if (!open) setMention(undefined)
-              }}
-            >
-              {mentionOptions.length > 0 ? (
-                <PopoverContent
-                  anchor={mentionAnchorRef}
-                  align="start"
-                  side="bottom"
-                  sideOffset={4}
-                  initialFocus={false}
-                  finalFocus={false}
-                  className="max-h-48 w-64 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-1"
-                >
-                  <div
-                    id={mentionListId}
-                    role="listbox"
-                    aria-label="Mention someone"
-                  >
-                    {mentionOptions.map((target) => (
-                      <button
-                        key={target.id}
-                        id={`${mentionListId}-${target.id}`}
-                        type="button"
-                        role="option"
-                        aria-selected={target.id === activeMentionOption?.id}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent aria-selected:bg-accent"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => selectMention(target)}
-                      >
-                        <ParticipantRow
-                          participant={target.participant}
-                          name={target.name}
-                          hint={target.description}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                </PopoverContent>
-              ) : null}
-            </Popover>
-          </div>
-          <InputGroupAddon
-            align="block-end"
-            className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
-          >
-            {toolbarActions && (
-              <div
-                ref={toolbarRef}
-                className="scroll-fade-x no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-              >
-                {toolbarActions}
-              </div>
-            )}
-            {sendButton}
-          </InputGroupAddon>
+            </>
+          )}
         </InputGroup>
         {error ? (
           <p

@@ -21,13 +21,16 @@ import {
 } from "../team-policy.ts"
 import {
   assignResponseRequest,
+  withdrawAsk,
   listThreadParticipantsForDisplay,
+  markThreadPlace,
   listThreadSummaries,
   postThreadMessageWithStored,
   reactToMessage,
   readThreadMessage,
   readThreadMessages,
   renameThreadTitle,
+  retryThreadAsk,
   setThreadLifetimeChoice,
   waitForThreadReply,
 } from "../thread-service.ts"
@@ -35,6 +38,7 @@ import { ThreadError } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
 import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
+import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
   title: ThreadTitleSchema.optional(),
@@ -63,6 +67,14 @@ const ReactSchema = z.object({
 
 const AssignMessageSchema = z.object({
   identityId: ConversationIdentityIdSchema.nullable(),
+})
+
+const AskOfSchema = z.object({
+  identityId: ConversationIdentityIdSchema,
+})
+
+const PlaceSchema = z.object({
+  sequence: z.number().int().positive(),
 })
 
 function errorResponse(
@@ -312,6 +324,65 @@ threadsRouter.put("/:threadId/messages/:messageId/assignment", async (c) => {
   }
 })
 
+// A person retries or withdraws a failed ask: what managing a thread takes.
+for (const [action, run] of [
+  ["retry", retryThreadAsk],
+  ["withdraw", withdrawAsk],
+] as const) {
+  threadsRouter.post(`/:threadId/messages/:messageId/${action}`, async (c) => {
+    const denied = requireThreadScope(c, "threads:write")
+    if (denied) return denied
+    // A person in the app: not an agent, and not a connected app's token.
+    if (!writtenInAppByPerson(c.get("identity")) || !canManageThreads(c)) {
+      return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
+    }
+    const parsed = AskOfSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.message, code: "VALIDATION_ERROR" },
+        400
+      )
+    }
+    try {
+      await run({
+        location: routeLocation(c),
+        threadId: c.req.param("threadId"),
+        messageId: c.req.param("messageId"),
+        identityId: parsed.data.identityId,
+      })
+      return c.json({ ok: true })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+}
+
+// How far a person has read an open thread, as messages arrive in it.
+threadsRouter.put("/:threadId/place", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  if (!writtenInAppByPerson(c.get("identity"))) {
+    return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
+  }
+  const parsed = PlaceSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      400
+    )
+  }
+  try {
+    await markThreadPlace(c.get("identity"), {
+      location: routeLocation(c),
+      threadId: c.req.param("threadId"),
+      sequence: parsed.data.sequence,
+    })
+    return c.json({ ok: true })
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
 // Reacting takes what replying takes.
 threadsRouter.post("/:threadId/messages/:messageId/reactions", async (c) => {
   const denied = requireThreadScope(c, "threads:write")
@@ -370,7 +441,7 @@ threadsRouter.get("/:threadId", async (c) => {
     })
     // What a person opens in the app, they have seen: replies to them on
     // this page wait no more. Agents' reads count through their tools.
-    if (c.get("identity").principal.type === "human") {
+    if (writtenInAppByPerson(c.get("identity"))) {
       await settleRepliesSeen(c.get("identity"), {
         kind: "thread",
         threadId: read.thread.id,

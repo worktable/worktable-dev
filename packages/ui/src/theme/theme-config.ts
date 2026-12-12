@@ -97,6 +97,9 @@ const conversationDark = {
   accent: "oklch(0.19 0.006 250)",
   "surface-tint": "oklch(0.19 0.006 250)",
   "surface-selected": "oklch(0.2 0.006 250)",
+  // What floats over the conversation, such as a message's actions, a clear
+  // step above the bubbles: the overlay surface sits right on their fill.
+  popover: neutralSurfaces.dark.selected,
   "well-bg": "oklch(1 0 0 / 5%)",
   "well-hover-bg": "oklch(1 0 0 / 7%)",
 } as const

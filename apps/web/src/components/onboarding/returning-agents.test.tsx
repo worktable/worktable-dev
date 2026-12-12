@@ -55,7 +55,10 @@ test("agents from other Worktables start chosen, and ones already here show as h
   expect(html).toContain("Add your agents")
   expect(html).toContain("Add 2 Agents")
   expect(html.match(/role="checkbox"[^>]*aria-checked="true"/g)).toHaveLength(2)
-  expect(html).toContain("Here")
+  // Two groups, headed as Settings heads them.
+  expect(html).toContain("Other Worktables")
+  expect(html).toContain(">Here</h2>")
+  expect(html).toContain("Connect Another Agent")
 
   const allHere = render({
     apps: [],
@@ -65,6 +68,8 @@ test("agents from other Worktables start chosen, and ones already here show as h
   expect(allHere).toContain("Your agents are here")
   expect(allHere).toContain("Continue")
   expect(allHere).not.toContain('role="checkbox"')
+  // One group needs no heading.
+  expect(allHere).not.toContain("</h2>")
 })
 
 test("without the agent router, an app working elsewhere moves here", () => {
@@ -80,6 +85,6 @@ test("without the agent router, an app working elsewhere moves here", () => {
     appsUrl,
   })!
   expect(html).toContain("Bring your agents")
-  expect(html).toContain("Works in Acme")
+  expect(html).toContain("Acme")
   expect(html).toContain("Move Here")
 })

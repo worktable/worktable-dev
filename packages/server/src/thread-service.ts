@@ -660,7 +660,7 @@ export async function postThreadMessageWithStored(
   let alsoAnswers: string[] = []
 
   if (input.threadId) {
-    let existing = await findThread(input.threadId, location)
+    const existing = await findThread(input.threadId, location)
     location = threadLocation(existing)
     // A retry is checked against what its saved message was, whatever has
     // changed since.
@@ -841,6 +841,26 @@ export async function postThreadMessageWithStored(
             existing.messages
               .filter((message) => message.createdAt <= read.handedAt)
               .reduce((newest, message) => Math.max(newest, message.sequence), 0)
+      }
+      // An agent posting with no lease, a session, has read as far as its
+      // place in the thread, which its reads move, and at least the message
+      // it answers. With neither, nothing says what it read, and the post
+      // isn't checked.
+      if (
+        readThrough === undefined &&
+        input.checkTurnRead &&
+        !input.deliveryLeaseId &&
+        actor.kind === "agent"
+      ) {
+        const place = (await threadPlaces(threadLocation(existing), existing.id)).find(
+          (candidate) => candidate.memberId === actor.id
+        )?.sequence
+        const answered = responseTo ?? input.inReplyTo
+        const target = answered
+          ? existing.messages.find((message) => message.id === answered)?.sequence
+          : undefined
+        const read = Math.max(place ?? 0, target ?? 0)
+        if (read > 0) readThrough = read
       }
       const replyLocation = location
       // The turn is the unit: a reply under its lease answers every ask the
@@ -2438,6 +2458,29 @@ export interface ClaimedComment {
 /** What every claim hands a runtime: the lead it reports against, and the turn's lease. */
 type HandedDelivery = Omit<ClaimedDelivery, "comments" | "turnId" | "messages">
 
+/**
+ * The turn's messages a person wrote in reply to one of this agent's own:
+ * they don't ask, but they get a response rather than a quiet end.
+ */
+function personRepliesIn(
+  thread: Thread,
+  agentId: string,
+  turn: ReadonlyArray<{ message: ThreadMessage; ask: boolean }>
+): { personReplies?: string[] } {
+  const people = new Set(
+    thread.members.flatMap((member) => (member.kind === "human" ? [member.id] : []))
+  )
+  const replies = turn.flatMap(({ message, ask }) => {
+    if (ask || !people.has(message.authorMemberId)) return []
+    // The stored relation, however the reply was made: inReplyTo, or the
+    // app's reply to the message it answers.
+    const replied = repliedIdentity(thread, message)
+    const identity = thread.identities.find((candidate) => candidate.id === replied)
+    return identity?.memberId === agentId ? [message.id] : []
+  })
+  return replies.length ? { personReplies: replies } : {}
+}
+
 /** A thread turn, as a runtime that reads turns whole is handed it. */
 export interface ClaimedTurn {
   /** The same on every retry of this turn. */
@@ -2445,6 +2488,11 @@ export interface ClaimedTurn {
   messages: ThreadMessage[]
   /** The messages that ask you to answer; answer each with responseTo. */
   asks: string[]
+  /**
+   * A person's replies to your own messages: each gets a response, even one
+   * saying what you can't do from here. Absent when there are none.
+   */
+  personReplies?: string[]
   /** Who connected each agent that wrote in the turn, by member id. */
   connectedBy: Record<string, string | null>
 }
@@ -2796,6 +2844,7 @@ export async function claimNextDelivery(
                 asks: current.flatMap((item) =>
                   item.ask ? [item.message.id] : []
                 ),
+                ...personRepliesIn(thread, participant.id, current),
                 connectedBy: agentOwners,
               },
             }

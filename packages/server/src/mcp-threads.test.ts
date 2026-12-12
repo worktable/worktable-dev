@@ -979,6 +979,9 @@ describe("thread MCP operations", () => {
         action: "claim", waitSeconds: 0, threadLocationVersion: 2, turns: true,
       })
       expect(single.delivery).toMatchObject({ messageId: time.messageId })
+      // Finn's session reads what was said since its last post, so its own
+      // post passes the check.
+      await call(finnClient, "worktable_threads_read", { action: "read", ...where })
       const heard = await finnClient.callTool({
         name: "worktable_threads_post",
         arguments: { ...where, body: "Ten, I heard.", idempotencyKey: "room-ten" },
@@ -996,6 +999,106 @@ describe("thread MCP operations", () => {
       })
       expect(released.isError ?? false, JSON.stringify(released.content).slice(0, 400)).toBe(false)
       expect((await saved()).at(-1)).toBe("Ten.")
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
+  it("marks a person's reply to a runtime's own message in its turn, on the preview surface", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const scopes = ["threads:read", "threads:write", "threads:participate"]
+      const atlasPreview = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+      await atlasPreview.listTools()
+      const owner = ownerIdentity()
+      const location = { kind: "space" as const, spaceId: "connected-agents" }
+      type Turn = { leaseId: string; turn: { asks: string[]; personReplies?: string[] } }
+      const claim = async () => {
+        const response = await atlasPreview.callTool({
+          name: "worktable_delivery_claim",
+          arguments: { waitSeconds: 0, threadLocationVersion: 2, turns: true },
+        })
+        expect(response.isError ?? false, JSON.stringify(response.content).slice(0, 400)).toBe(false)
+        return (response.structuredContent as { delivery: Turn | null }).delivery
+      }
+      const ask = await postThreadMessage(owner, { location, to: "Atlas", body: "What's the pilot date?", idempotencyKey: "reply-ask" })
+      const where = { location, threadId: ask.threadId }
+      const first = (await claim())!
+      expect(first.turn.personReplies).toBeUndefined()
+      const answer = await atlasPreview.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "14 January.", idempotencyKey: "reply-answer", responseTo: ask.messageId, deliveryLeaseId: first.leaseId },
+      })
+      expect(answer.isError ?? false, JSON.stringify(answer.content).slice(0, 400)).toBe(false)
+      const answerId = (answer.structuredContent as { messageId: string }).messageId
+      // Finn joins, so the thread is a room: a person's reply there asks nobody.
+      const finnClient = await connect("claude-code@work", finn, ["threads:read", "threads:write"], "claude-code@work", "preview")
+      const joined = await finnClient.callTool({ name: "worktable_threads_post", arguments: { ...where, body: "Joining.", idempotencyKey: "reply-joining" } })
+      expect(joined.isError ?? false, JSON.stringify(joined.content).slice(0, 400)).toBe(false)
+      // The owner replies to Atlas's answer: it asks nothing, and it is marked
+      // as a person's reply, which gets a response.
+      const thanks = await postThreadMessage(owner, { ...where, inReplyTo: answerId, body: "Thanks. Please also tell the press team.", idempotencyKey: "reply-thanks" })
+      const second = (await claim())!
+      expect(second.turn).toMatchObject({ asks: [], personReplies: [thanks.messageId] })
+      const press = await atlasPreview.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "I can't reach the press team from here.", idempotencyKey: "reply-press", inReplyTo: thanks.messageId, responseTo: thanks.messageId, deliveryLeaseId: second.leaseId },
+      })
+      expect(press.isError ?? false, JSON.stringify(press.content).slice(0, 400)).toBe(false)
+      // A reply the app records as answering Atlas's message, without
+      // inReplyTo, is a person's reply too.
+      const pressId = (press.structuredContent as { messageId: string }).messageId
+      const fine = await postThreadMessage(owner, { ...where, answering: pressId, body: "Fine, I'll tell them.", idempotencyKey: "reply-answering" })
+      const third = (await claim())!
+      expect(third.turn).toMatchObject({ asks: [], personReplies: [fine.messageId] })
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
+  it("checks a session's post from what it read, on the preview surface", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const scopes = ["threads:read", "threads:write"]
+      const finnClient = await connect("claude-code@work", finn, scopes, "claude-code@work", "preview")
+      const atlasClient = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
+      const owner = ownerIdentity()
+      const location = { kind: "space" as const, spaceId: "connected-agents" }
+      const kickoff = await postThreadMessage(owner, { location, to: "Atlas", body: "Kick-off.", idempotencyKey: "session-kickoff" })
+      const where = { location, threadId: kickoff.threadId }
+      await postThreadMessage(owner, { ...where, to: "Finn", body: "Hello Finn.", idempotencyKey: "session-hello" })
+      const room = await postThreadMessage(owner, { ...where, body: "Which room is the demo in?", idempotencyKey: "session-room" })
+      // Finn's session reads the question; then another agent answers it.
+      await call(finnClient, "worktable_threads_read", { action: "read", ...where })
+      const cedar = await atlasClient.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...where, body: "Cedar.", idempotencyKey: "session-cedar", inReplyTo: room.messageId },
+      })
+      expect(cedar.isError ?? false, JSON.stringify(cedar.content).slice(0, 400)).toBe(false)
+      // Finn answers from what it read: nothing is saved, and Atlas's answer
+      // comes back.
+      const answer = { ...where, body: "It's in Cedar.", idempotencyKey: "session-finn", responseTo: room.messageId }
+      const refused = await finnClient.callTool({ name: "worktable_threads_post", arguments: answer })
+      expect(refused.isError).toBe(true)
+      const moved = JSON.parse((refused.content as Array<{ text: string }>)[0]!.text) as {
+        code: string
+        messages: Array<{ body: string }>
+        readThrough: number
+      }
+      expect(moved).toMatchObject({ code: "CONVERSATION_MOVED", messages: [{ body: "Cedar." }] })
+      const saved = async () => (await readThreadMessages(owner, kickoff.threadId)).messages.map((message) => message.body)
+      expect(await saved()).not.toContain("It's in Cedar.")
+      // Having read it, Finn may still post.
+      const again = await finnClient.callTool({
+        name: "worktable_threads_post",
+        arguments: { ...answer, readThrough: moved.readThrough },
+      })
+      expect(again.isError ?? false, JSON.stringify(again.content).slice(0, 400)).toBe(false)
+      expect((await saved()).at(-1)).toBe("It's in Cedar.")
     } finally {
       if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
       else process.env.WORKTABLE_MCP_PREVIEW = previous

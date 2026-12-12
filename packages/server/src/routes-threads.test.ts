@@ -180,6 +180,51 @@ describe("thread REST routes", () => {
     }
   })
 
+  it("lets only a person in the app mark a place or settle a failed ask, not a connected app's token", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const person: TokenIdentity = {
+        user: "owner",
+        workspace: "test",
+        scopes: ["*"],
+        agent: null,
+        principal: {
+          id: "local:owner",
+          type: "human",
+          displayName: "Owner",
+          authorizedBy: "local:owner",
+        },
+      }
+      const connectedApp: TokenIdentity = {
+        ...person,
+        credentialClass: "resource",
+        scopes: ["threads:*"],
+      }
+      app = buildApp(person)
+      const created = await request("POST", "/api/threads", {
+        to: "Atlas",
+        body: "Plans for Friday?",
+        idempotencyKey: "person-only",
+      })
+      const path = `/api/threads/${created.json.threadId}`
+      const place = { sequence: 1 }
+      expect((await request("PUT", `${path}/place`, place)).status).toBeLessThan(300)
+
+      app = buildApp(connectedApp)
+      expect((await request("PUT", `${path}/place`, place)).status).toBe(403)
+      const asked = `${path}/messages/${created.json.messageId}`
+      for (const action of ["retry", "withdraw"])
+        expect(
+          (await request("POST", `${asked}/${action}`, { identityId: "any" }))
+            .status
+        ).toBe(403)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
+  })
+
   it("creates and filters Worktable and Space threads through the global surface", async () => {
     const worktableCreated = await request("POST", "/api/threads", {
       to: "Atlas",

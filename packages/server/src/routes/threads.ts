@@ -38,6 +38,7 @@ import { ThreadError } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
 import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
+import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
   title: ThreadTitleSchema.optional(),
@@ -331,7 +332,8 @@ for (const [action, run] of [
   threadsRouter.post(`/:threadId/messages/:messageId/${action}`, async (c) => {
     const denied = requireThreadScope(c, "threads:write")
     if (denied) return denied
-    if (c.get("identity").principal.type !== "human" || !canManageThreads(c)) {
+    // A person in the app: not an agent, and not a connected app's token.
+    if (!writtenInAppByPerson(c.get("identity")) || !canManageThreads(c)) {
       return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
     }
     const parsed = AskOfSchema.safeParse(await c.req.json().catch(() => null))
@@ -359,7 +361,7 @@ for (const [action, run] of [
 threadsRouter.put("/:threadId/place", async (c) => {
   const denied = requireThreadScope(c, "threads:read")
   if (denied) return denied
-  if (c.get("identity").principal.type !== "human") {
+  if (!writtenInAppByPerson(c.get("identity"))) {
     return c.json({ error: "Forbidden", code: "FORBIDDEN" }, 403)
   }
   const parsed = PlaceSchema.safeParse(await c.req.json().catch(() => null))

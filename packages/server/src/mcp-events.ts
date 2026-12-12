@@ -423,10 +423,16 @@ export async function watchingParticipants(): Promise<Watching> {
 
 /** The agents whose Auto-reply Cloud keeps, with a subscription that hasn't lapsed. */
 export async function cloudAutoReplies(now = Date.now()): Promise<Set<string>> {
-  return new Set(
+  return new Set((await cloudAutoReplyAgents(now)).keys())
+}
+
+/** The same, with the agent each subscription is for, by participant id. */
+export async function cloudAutoReplyAgents(now = Date.now()): Promise<Map<string, string>> {
+  return new Map(
     (await load(path())).subscriptions
       .filter((s) => s.cloud && s.refreshBefore > now && s.lapsedAt === undefined)
-      .map((s) => s.participantId)
+      // Linked Worktables know the agent as `<agent>:w:<worktable>`.
+      .map((s) => [s.participantId, s.principalId.replace(/:w:[^:]+$/, "")])
   )
 }
 

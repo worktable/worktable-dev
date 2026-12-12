@@ -36,7 +36,10 @@ import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
 import { AgentSpaces } from "./agent-spaces"
-import { AutoReplyHelp, AutoReplySetting } from "./auto-reply"
+import {
+  AutoReplyHelp,
+  AutoReplySetting,
+} from "./auto-reply"
 import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
@@ -781,6 +784,11 @@ function SpacesSummary({
   )
 }
 
+/** What Cloud keeps once for every Worktable the agent is in, or will once set up there. */
+function cloudAutoReplyDetail(on: boolean): string {
+  return on ? "Covers all its Worktables." : "Set up once for all its Worktables."
+}
+
 function AutoReplySection({
   connection,
 }: {
@@ -798,11 +806,14 @@ function AutoReplySection({
     <DetailSection
       title="Auto-reply"
       help={<AutoReplyHelp connection={connection} />}
-      // Where to paste its prompt, for whoever runs it.
+      // Where to paste its prompt, for whoever runs it; or that Cloud keeps
+      // it once for all its Worktables.
       detail={
-        !settingUp && pastesPrompt(connection, elsewhere)
-          ? pasteInto(connection)
-          : null
+        autoReply.cloud
+          ? cloudAutoReplyDetail(autoReply.cloud.on)
+          : !settingUp && pastesPrompt(connection, elsewhere)
+            ? pasteInto(connection)
+            : null
       }
     >
       {settingUp ? (

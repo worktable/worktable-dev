@@ -16,9 +16,14 @@ import {
   type AgentConnection,
   type AutoReply,
 } from "@worktable/types"
+import { cloudAgentPage, routedAgents } from "./cloud-routed-agents.ts"
 import { readCloudTasks, type CloudTask } from "./cloud-task-store.ts"
 import { mcpModernEraEnabled } from "./mcp/surface.ts"
-import { onWatchingChange, watchingParticipants } from "./mcp-events.ts"
+import {
+  cloudAutoReplyAgents,
+  onWatchingChange,
+  watchingParticipants,
+} from "./mcp-events.ts"
 import { isWaiting, onWaitingChange } from "./pending-wait.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 
@@ -37,21 +42,42 @@ export async function withAutoReply(
         return null
       })
     : new Map()
-  const tasks =
-    connections.some(
-      (connection) => agentConnectionPlatform(connection) === "claude"
-    )
-      ? await readCloudTasks()
-          .then((all) => new Map(all.map((t) => [t.participantId, t])))
-          .catch(() => {
-            console.error("[Worktable] Cloud tasks could not be read")
-            return null
-          })
-      : null
+  const claude = connections.some(
+    (connection) => agentConnectionPlatform(connection) === "claude"
+  )
+  const tasks = claude
+    ? await readCloudTasks()
+        .then((all) => new Map(all.map((t) => [t.participantId, t])))
+        .catch(() => {
+          console.error("[Worktable] Cloud tasks could not be read")
+          return null
+        })
+    : null
+  const cloud = claude ? await cloudKept() : null
   return connections.map((connection) => {
-    const autoReply = autoReplyFor(connection, { modern, watching, tasks })
+    const autoReply = autoReplyFor(connection, { modern, watching, tasks, cloud })
     return autoReply ? { ...connection, autoReply } : connection
   })
+}
+
+/**
+ * Claude agents whose Auto-reply Cloud keeps for all their Worktables: those
+ * Cloud subscribed here for it (on), and those lately routed, with the Cloud
+ * page to set it up on.
+ */
+async function cloudKept(): Promise<Map<string, { on: boolean; url: string }> | null> {
+  try {
+    const [on, routed] = await Promise.all([cloudAutoReplyAgents(), routedAgents()])
+    const kept = new Map<string, { on: boolean; url: string }>()
+    for (const [participantId, agentKey] of [...routed, ...on]) {
+      const url = cloudAgentPage(agentKey)
+      if (url) kept.set(participantId, { on: on.has(participantId), url })
+    }
+    return kept
+  } catch {
+    console.error("[Worktable] Cloud Auto-reply could not be read")
+    return null
+  }
 }
 
 /** A cloud task is on once a test reached the agent, until it needs attention. */
@@ -69,6 +95,7 @@ function autoReplyFor(
     modern: boolean
     watching: Awaited<ReturnType<typeof watchingParticipants>> | null
     tasks: Map<string, CloudTask> | null
+    cloud: Map<string, { on: boolean; url: string }> | null
   }
 ): AutoReply | undefined {
   // Left from WorkOS Agent Registration (retired): it can't connect, so it
@@ -90,6 +117,18 @@ function autoReplyFor(
     }
   if (known.modern && id && isWaiting(id))
     return { kind: "session", state: "on" }
+  // Kept on Cloud for all its Worktables: set up there, not here. Until it
+  // is, a task set up here before still answers, and shows as it is.
+  const cloud = platform === "claude" && id ? known.cloud?.get(id) : undefined
+  // Its own task here can't be read: say nothing rather than Off, unless
+  // Cloud keeps it.
+  if (cloud && (cloud.on || known.tasks)) {
+    const local = known.tasks?.get(id!)
+    const kept = { url: cloud.url, on: cloud.on, ...(local ? { local: true } : {}) }
+    return cloud.on
+      ? { kind: "task", state: "on", cloud: kept }
+      : { ...taskAutoReply(local), cloud: kept }
+  }
   if (platform === "claude" && known.tasks)
     return taskAutoReply(id ? known.tasks.get(id) : undefined)
   if (!known.modern) return undefined

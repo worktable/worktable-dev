@@ -32,6 +32,7 @@ import { declaresSkills } from "../mcp/skills-extension.ts"
 import { CLIENT_CAPABILITIES_META_KEY } from "@modelcontextprotocol/server"
 import { DEFAULT_AGENT_PRINCIPAL } from "../mcp/helpers.ts"
 import { noteMcpClients } from "../mcp-client-sightings.ts"
+import { noteRoutedCalls } from "../cloud-routed-agents.ts"
 
 // ============================================================
 // Server factory — creates a fresh server per request (stateless)
@@ -244,6 +245,7 @@ export async function handleRemoteMcpRequest(
     const messages = (Array.isArray(modern.body) ? modern.body : [modern.body]) as JsonRpcMessage[]
     // Not awaited: it never delays or fails the request.
     void noteMcpClients(identity, messages)
+    void noteRoutedCalls(identity, messages, { request, ...(options.link ? { link: options.link } : {}) })
     const brief = await connectionSkills(identity, messages)
     const response = await withAnalyticsContext(analytics, () =>
       runWithTeamIdentity(identity, () =>
@@ -309,7 +311,10 @@ export async function handleRemoteMcpRequest(
     maxRequestBodySize: 128 * 1024 * 1024,
   })
   // Not awaited: it never delays or fails the request.
-  if (request.method === "POST") void noteMcpClients(identity, await messagesOf())
+  if (request.method === "POST") {
+    void noteMcpClients(identity, await messagesOf())
+    void noteRoutedCalls(identity, await messagesOf(), { request, ...(options.link ? { link: options.link } : {}) })
+  }
   const server = createWorktableMcpServer({
     ...remoteMcpServerOptions(request, identity, options.inProcess ? undefined : origin),
     skillsBrief: request.method === "POST" ? await connectionSkills(identity, await messagesOf()) : null,

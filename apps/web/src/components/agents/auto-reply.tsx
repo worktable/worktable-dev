@@ -16,6 +16,7 @@ import { HelpIcon } from "@/components/help/help"
 import { removeCloudTask } from "@/lib/agent-connections-api"
 import { agentReplyLine } from "@/lib/help/agent-reply-line"
 import { pastesPrompt } from "./auto-reply-paste"
+import { ExternalButton } from "./setup-parts"
 
 /** What a person pastes into their agent to turn auto-reply on. */
 export const AUTO_REPLY_PROMPT =
@@ -191,8 +192,53 @@ function CopyPrompt() {
   )
 }
 
+
 /** A cloud task's actions: set it up or fix it, and remove it. */
 function TaskActions({
+  connection,
+  onSetUp,
+}: {
+  connection: AgentConnection
+  onSetUp?: () => void
+}) {
+  // Kept on Cloud for all its Worktables: set up, tested and removed there.
+  const cloud = connection.autoReply?.cloud
+  if (cloud)
+    return connection.canManage === false ? null : (
+      <>
+        {/* A task set up here before still answers until removed. */}
+        {cloud.local && <RemoveLocalTask connection={connection} />}
+        <ExternalButton href={cloud.url}>Set Up</ExternalButton>
+      </>
+    )
+  return <LocalTaskActions connection={connection} onSetUp={onSetUp} />
+}
+
+/** Remove this Worktable's own task. */
+function RemoveLocalTask({ connection }: { connection: AgentConnection }) {
+  const queryClient = useQueryClient()
+  const remove = useMutation({
+    mutationFn: () => removeCloudTask(connection),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] }),
+    onError: (error) =>
+      toast.error(
+        error instanceof Error ? error.message : "Couldn’t remove the task."
+      ),
+  })
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={remove.isPending}
+      onClick={() => remove.mutate()}
+    >
+      Remove
+    </Button>
+  )
+}
+
+function LocalTaskActions({
   connection,
   onSetUp,
 }: {

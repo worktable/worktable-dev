@@ -23,8 +23,9 @@ for availability. A remote self-hosted installation needs an HTTPS address.
 1. Choose **Sign in** in **Settings → Remote** and complete browser sign-in.
 2. Turn on **Worktable Link**. Every plan includes Link, the free Solo plan
    too, which covers this device when your account has no Cloud Worktable.
-   With several, choose the one whose plan covers this device. Signing in
-   alone does not enable access.
+   With several, choose the **Plan** that covers this device. Signing in
+   alone does not enable access. Signing out leaves Link on; **Settings →
+   Remote** then names the account it uses.
 3. For ChatGPT or Claude, choose the app in **Settings → Agents → Connect
    App**, choose **Set Up**, then add the official Worktable app. For another
    AI app, open **Connect another app**, copy the device's

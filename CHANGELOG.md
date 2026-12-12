@@ -28,6 +28,11 @@ infrastructure and personal context out of release notes.
 - **Agents (preview):** With preview tools on, an agent coming back to a collection can ask what changed since a time: it gets only the Records changed since, each with who changed which fields and from what to what.
 - **Coding agents (preview):** With preview tools on, `worktable login` signs Codex and Claude Code in to Worktable Cloud once. Your Cloud Worktables then come through the same `worktable` entry as this computer's, and the separate Cloud entries are removed. `worktable logout` puts them back.
 
+### Changed
+
+- **Plan for Worktable Link:** In **Settings → Remote**, the device's **Plan** picker shows each plan with the devices it still links, and only your own plans.
+- **Account for Worktable Link:** **Settings → Remote** names the account Worktable Link uses when you sign out or sign in with another account. Signing out leaves Link on.
+
 ## [0.1.57] - 2026-12-10
 
 ### Changed

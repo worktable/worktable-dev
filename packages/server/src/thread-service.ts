@@ -482,6 +482,8 @@ async function readResult(
   threadId: string,
   options: { after?: number; before?: number },
   viewerParticipantId: string,
+  /** An agent's read is its place; a person's moves only from the open view. */
+  readerIsAgent: boolean,
   knownThread?: ThreadReadResult["thread"]
 ): Promise<ThreadReadResult> {
   const thread = knownThread ?? (await readThread(location, threadId))
@@ -501,9 +503,11 @@ async function readResult(
   const activities = view.activities.filter((activity) =>
     messageIds.has(activity.messageId)
   )
-  // What a reader is shown, it has read: its place moves to the newest of it.
+  // What an agent is shown, it has read: its place moves to the newest of it.
+  // A person's read can be a preload on hover, so their place moves only
+  // from the open thread, through markThreadPlace.
   const newestShown = messages.at(-1)?.sequence
-  if (chat && newestShown !== undefined)
+  if (chat && readerIsAgent && newestShown !== undefined)
     await moveThreadPlace(location, threadId, viewerParticipantId, newestShown)
   const viewerIdentity = thread.identities.find(
     (identity) =>
@@ -1861,6 +1865,7 @@ export async function readThreadMessages(
     thread.id,
     { after: options.after, before: options.before },
     actor.id,
+    actor.kind === "agent",
     thread
   )
 }
@@ -2163,7 +2168,8 @@ export async function waitForThreadReply(
       : undefined)
   const thread = await findThread(input.threadId, preferredLocation)
   const location = threadLocation(thread)
-  const actorId = (await participantForIdentity(identity)).participant.id
+  const actor = (await participantForIdentity(identity)).participant
+  const actorId = actor.id
   const awaitedMessage = input.messageId
     ? thread.messages.find((message) => message.id === input.messageId)
     : undefined
@@ -2199,6 +2205,7 @@ export async function waitForThreadReply(
         thread.id,
         { after: input.after },
         actorId,
+        actor.kind === "agent",
         freshThread
       ),
       actorId,
@@ -2277,6 +2284,7 @@ export async function waitForThreadReply(
           thread.id,
           { after: input.after },
           actorId,
+          actor.kind === "agent",
           finalThread
         ),
         actorId,

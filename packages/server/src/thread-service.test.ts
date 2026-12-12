@@ -51,6 +51,7 @@ import {
   withdrawAsk,
   listThreadParticipants,
   listThreadSummaries,
+  markThreadPlace,
   postThreadMessage,
   progressDelivery,
   readThreadMessage,
@@ -2851,6 +2852,47 @@ describe("thread service", () => {
       messageId: fifth.messageId,
       turn: { asks: [fifth.messageId] },
     })
+  })
+
+  it("moves a person's place only from the open thread, and an agent's as it reads (preview)", async () => {
+    const previous = process.env.WORKTABLE_MCP_PREVIEW
+    process.env.WORKTABLE_MCP_PREVIEW = "1"
+    try {
+      const started = await postThreadMessage(owner, {
+        to: "Atlas",
+        body: "Plans for Friday?",
+        idempotencyKey: "place-start",
+      })
+      const where = { location: started.location, threadId: started.threadId }
+      const ownerId = (await resolveParticipant(owner)).participant.id
+      const atlasId = (await resolveParticipant(atlas)).participant.id
+      const read = (identity: typeof owner) =>
+        readThreadMessages(identity, started.threadId, { location: started.location })
+      const placeOf = async (memberId: string) =>
+        (await read(owner)).places?.find((place) => place.memberId === memberId)?.sequence
+
+      // What an agent reads is its place.
+      const first = (await read(atlas)).messages.at(-1)!.sequence
+      expect(await placeOf(atlasId)).toBe(first)
+
+      // A reply arrives. Reading the thread, as a preload on hover does,
+      // leaves a person's place where it was; the open thread moves it.
+      await postThreadMessage(atlas, {
+        ...where,
+        body: "Drafting them now.",
+        idempotencyKey: "place-reply",
+        notifyIdentityIds: [],
+        responseIdentityId: null,
+      })
+      const newest = (await read(owner)).messages.at(-1)!.sequence
+      expect(newest).toBeGreaterThan(first)
+      expect(await placeOf(ownerId)).toBe(first)
+      await markThreadPlace(owner, { ...where, sequence: newest })
+      expect(await placeOf(ownerId)).toBe(newest)
+    } finally {
+      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
+      else process.env.WORKTABLE_MCP_PREVIEW = previous
+    }
   })
 
   it("shows how far each member read and who holds a turn, and lets a person retry or withdraw a failed ask (preview)", async () => {

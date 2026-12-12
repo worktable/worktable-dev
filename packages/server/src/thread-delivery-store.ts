@@ -274,8 +274,13 @@ async function renewHoldsAfterStart(): Promise<void> {
 /** Delivery files this process has checked for conversion. */
 const checkedForConversion = new Set<string>()
 
+/**
+ * Beside the file, named so nothing that lists the folder's `.json` files
+ * reads it as live deliveries. A Cloud backup carries it as the file's
+ * sidecar, and the start after a restore drops it.
+ */
 function conversionBackupPath(path: string): string {
-  return path.replace(/\.json$/, ".before-turns.json")
+  return `${path}.before-turns`
 }
 
 async function convertOnce(): Promise<void> {

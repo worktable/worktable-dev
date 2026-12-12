@@ -504,7 +504,7 @@ describe("delivery records from before turns", () => {
     const original = `${JSON.stringify(fixture, null, 2)}\n`
     await writeFile(deliveryFile, original, "utf8")
     // An earlier start crashed after keeping the old file, before converting.
-    const backup = deliveryFile.replace(/\.json$/, ".before-turns.json")
+    const backup = `${deliveryFile}.before-turns`
     await writeFile(backup, original, "utf8")
     // The session was answering the waiting ask: the pending list held it.
     const holdExpiresAt = new Date(Date.now() + 10 * 60_000).toISOString()

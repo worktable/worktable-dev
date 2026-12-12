@@ -20,7 +20,7 @@ import {
 } from "@worktable/hosted-contract"
 import { gatewayAdmits, isHosted, trustedGatewayPrincipal } from "./hosted.ts"
 import type { TokenIdentity } from "./token-store.ts"
-import { isAccessRefusal } from "./mcp/helpers.ts"
+import { accessRefusalReason } from "./mcp/helpers.ts"
 import { servesMcpProtocolVersion } from "./mcp/surface.ts"
 
 /**
@@ -370,16 +370,10 @@ export async function measureMcpCall<T>(
   const start = performance.now()
   try {
     const result = await action()
-    const outcome =
-      result &&
-      typeof result === "object" &&
-      "isError" in result &&
-      result.isError
-        ? isAccessRefusal(result)
-          ? "denied"
-          : "error"
-        : "success"
-    captureMcpCall(tool, operation, outcome, performance.now() - start)
+    const reason = accessRefusalReason(result)
+    const failed = result && typeof result === "object" && "isError" in result && result.isError
+    const outcome = reason ? "denied" : failed ? "error" : "success"
+    captureMcpCall(tool, operation, outcome, performance.now() - start, reason)
     return result
   } catch (error) {
     captureMcpCall(tool, operation, "error", performance.now() - start)

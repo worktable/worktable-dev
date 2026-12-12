@@ -1369,7 +1369,9 @@ async function _dispatchOperationInner(
         parsed.deliveryState,
         // Only a call that names the choice leaves archived threads out;
         // earlier callers keep the whole list.
-        parsed.includeArchived === false ? "exclude" : undefined
+        parsed.includeArchived === false ? "exclude" : undefined,
+        // An agent's list speaks of its own deliveries only; a person's of everyone's.
+        identity.principal.type === "agent" ? "own" : "all"
       )
       return {
         threads: parsed.includeArchived

@@ -174,6 +174,21 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ["system", "deployment"] })
   }, [client, query.data?.state])
+  // Linking takes a plan's slot and unlinking frees it, once Cloud has heard,
+  // so the plans' free devices are asked again at each.
+  const devicePlan =
+    query.data?.state === "unlinked"
+      ? "unlinked"
+      : (query.data?.billingWorkspaceId ?? null)
+  const shownDevicePlan = useRef(devicePlan)
+  useEffect(() => {
+    if (shownDevicePlan.current === devicePlan) return
+    shownDevicePlan.current = devicePlan
+    void client.invalidateQueries({
+      queryKey: ["linked-subscriptions", userId],
+      exact: true,
+    })
+  }, [client, devicePlan, userId])
   // The Worktable menu lists this account's Worktables and this one's Link,
   // so it asks again once either changes.
   const menuUserId = query.data?.account.user?.id ?? ""

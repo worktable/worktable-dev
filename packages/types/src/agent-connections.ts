@@ -370,7 +370,11 @@ export interface AutoReply {
    * Kept once on Cloud for every Worktable the agent is in (agent-router
    * preview): set up on the agent's Cloud page, at `url`.
    */
-  cloud?: { url: string }
+  cloud?: {
+    url: string
+    /** A task set up in this Worktable before still exists, and can be removed here. */
+    local?: boolean
+  }
 }
 
 export interface AgentConnection {

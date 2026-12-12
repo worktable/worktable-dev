@@ -207,9 +207,37 @@ function TaskActions({
   const cloud = connection.autoReply?.cloud
   if (cloud)
     return connection.canManage === false ? null : (
-      <ExternalButton href={cloud.url}>Set Up</ExternalButton>
+      <>
+        {/* A task set up here before still answers until removed. */}
+        {cloud.local && <RemoveLocalTask connection={connection} />}
+        <ExternalButton href={cloud.url}>Set Up</ExternalButton>
+      </>
     )
   return <LocalTaskActions connection={connection} onSetUp={onSetUp} />
+}
+
+/** Remove this Worktable's own task. */
+function RemoveLocalTask({ connection }: { connection: AgentConnection }) {
+  const queryClient = useQueryClient()
+  const remove = useMutation({
+    mutationFn: () => removeCloudTask(connection),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] }),
+    onError: (error) =>
+      toast.error(
+        error instanceof Error ? error.message : "Couldn’t remove the task."
+      ),
+  })
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={remove.isPending}
+      onClick={() => remove.mutate()}
+    >
+      Remove
+    </Button>
+  )
 }
 
 function LocalTaskActions({

@@ -353,7 +353,7 @@ describe("Claude's cloud task", () => {
     await noteRoutedCalls(claude, marked, { request: new Request("http://localhost/mcp") })
     expect((await listed()).autoReply).toEqual({ kind: "task", state: "on" })
     await noteRoutedCalls(claude, marked, { request: new Request("http://localhost/mcp"), link: "d".repeat(32) })
-    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page } })
+    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page, local: true } })
 
     // Cloud subscribes Claude here for the Auto-reply it keeps.
     const relay: EventsTransport = {
@@ -371,7 +371,7 @@ describe("Claude's cloud task", () => {
       },
     }
     await subscribe({ identity: claude, origin }, params, relay, { cloud: true })
-    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page } })
+    expect((await listed()).autoReply).toEqual({ kind: "task", state: "on", cloud: { url: page, local: true } })
     await comment("Cloud wakes Claude for this one.")
     await later(11_000)
     expect(calls).toHaveLength(1)

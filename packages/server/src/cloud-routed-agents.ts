@@ -35,6 +35,9 @@ interface RoutedFile {
   participants: Record<string, { agentKey: string; seenAt: number }>
 }
 
+/** When each workspace, caller and agent was last stamped, so a call already seen today reads nothing. */
+const stamped = new Map<string, number>()
+
 const empty = (): RoutedFile => ({ type: "worktable.cloud-routed-agents", version: 1, participants: {} })
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -73,6 +76,11 @@ export async function noteRoutedCalls(
   if (!via.link && !(cloudRouted() && cameThroughGateway(via.request))) return
   const agentKey = messages.map((message) => markedAgent(identity, message)).find(Boolean)
   if (!agentKey) return
+  // Seen today already: one map lookup, no file read, on the request path.
+  const key = `${workspaceCacheKey()}\u0000${identity.principal.id}\u0000${agentKey}`
+  const last = stamped.get(key)
+  if (last !== undefined && Date.now() - last < STAMP_MS) return
+  stamped.set(key, Date.now())
   try {
     const { participant } = await resolveParticipant(identity)
     const run = queue.then(async () => {
@@ -91,7 +99,8 @@ export async function noteRoutedCalls(
     queue = run.catch(() => undefined)
     await run
   } catch {
-    // A hint for Settings: never worth failing anything over.
+    // A hint for Settings: never worth failing anything over. Tried again next time.
+    stamped.delete(key)
   }
 }
 

@@ -32,13 +32,12 @@ async function openAgents(page: Page): Promise<void> {
 
 /** Cloud as the app sees it: its deployment says so, and agents sign in. */
 async function asCloud(page: Page): Promise<void> {
-  await page.route("**/api/system/deployment", async (route) => {
-    const response = await route.fetch()
-    await route.fulfill({
-      response,
-      json: { ...(await response.json()), mode: "cloud" },
-    })
-  })
+  const response = await fetch(`${harness.apiUrl}/api/system/deployment`)
+  expect(response.ok).toBe(true)
+  const deployment = { ...(await response.json()), mode: "cloud" }
+  await page.route("**/api/system/deployment", (route) =>
+    route.fulfill({ json: deployment })
+  )
   await page.route("**/api/system/connection", (route) =>
     route.fulfill({ json: { ...connection, mcpAuthMode: "oauth" } })
   )

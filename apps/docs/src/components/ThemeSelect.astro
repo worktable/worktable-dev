@@ -1,39 +1,14 @@
 ---
-/**
- * ThemeSelect override: a single icon button that flips dark/light with a
- * rotating sun/moon swap, replacing the stock three-option <select>.
- * Writes the same `starlight-theme` localStorage key the ThemeProvider
- * seeds, so the pre-paint script keeps working. The "auto" option is
- * intentionally dropped: first visits are seeded dark (worktable.dev
- * handoff) and the toggle stores an explicit choice.
- */
 import { Icon } from "@astrojs/starlight/components"
 ---
 
-<starlight-theme-toggle>
-  <button type="button" class="wt-theme-toggle" aria-live="polite">
-    <span class="wt-theme-toggle-icons" aria-hidden="true">
-      <Icon name="sun" class="sun" size="1.125rem" />
-      <Icon name="moon" class="moon" size="1.125rem" />
-    </span>
-    <span class="sr-only">Toggle light and dark theme</span>
-  </button>
-</starlight-theme-toggle>
-
-<script>
-  const storageKey = "starlight-theme"
-
-  class StarlightThemeToggle extends HTMLElement {
-    connectedCallback() {
-      this.onclick = () => {
-        const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
-        document.documentElement.dataset.theme = next
-        if (typeof localStorage !== "undefined") localStorage.setItem(storageKey, next)
-      }
-    }
-  }
-  customElements.define("starlight-theme-toggle", StarlightThemeToggle)
-</script>
+<button type="button" class="wt-theme-toggle" aria-live="polite">
+  <span class="wt-theme-toggle-icons" aria-hidden="true">
+    <Icon name="sun" class="sun" size="1.125rem" />
+    <Icon name="moon" class="moon" size="1.125rem" />
+  </span>
+  <span class="sr-only">Toggle light and dark theme</span>
+</button>
 
 <style>
   .wt-theme-toggle {

@@ -501,7 +501,6 @@ async function readResult(
         : thread.messages.slice(-THREAD_MESSAGE_PAGE_SIZE)
   const messageIds = new Set(messages.map((message) => message.id))
   const chat = configuredMcpSurface() === "preview"
-  const turnsAt = Date.now()
   const view = await getThreadDeliveryView(location, threadId)
   const activities = view.activities.filter((activity) =>
     messageIds.has(activity.messageId)
@@ -546,7 +545,7 @@ async function readResult(
       ? {
           places: await threadPlaces(location, threadId),
           turns: view.turns,
-          turnsAt,
+          turnsVersion: view.version,
           openAsks: threadOpenAsks(thread),
           openAsksRevision: thread.revision,
         }

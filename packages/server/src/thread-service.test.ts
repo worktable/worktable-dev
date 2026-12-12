@@ -2932,10 +2932,13 @@ describe("thread service", () => {
       const sequence = (await read()).messages.at(-1)!.sequence
       expect((await read()).places).toEqual([{ memberId: ownerId, sequence }])
       expect((await read()).turns).toEqual([])
+      // A later reading of the delivery state, after a change, is a later version.
+      const before = (await read()).turnsVersion!
 
       // Handed its turn, Atlas has read it and holds the thread.
       const turn = (await claimNextDelivery(atlas, 0, 2, turns))!
       const held = await read()
+      expect(held.turnsVersion).toBeGreaterThan(before)
       expect(held.places).toEqual(
         expect.arrayContaining([{ memberId: atlasId, sequence }])
       )

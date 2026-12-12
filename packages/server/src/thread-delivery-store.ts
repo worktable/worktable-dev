@@ -374,9 +374,21 @@ interface DeliveryReadState {
   commentParticipants: ReadonlySet<string>
   turnParticipants: ReadonlySet<string>
   lookup: ThreadActivityLookup
+  /** Names this reading of the state; a later reading has a higher one. */
+  version: number
 }
 
 let readState: DeliveryReadState | undefined
+let lastStateVersion = 0
+
+/**
+ * A number that only goes up, across restarts too, for each reading of the
+ * delivery state: the app keeps what a later reading shows.
+ */
+function nextStateVersion(): number {
+  lastStateVersion = Math.max(lastStateVersion + 1, Date.now() * 1000)
+  return lastStateVersion
+}
 /**
  * The agents whose runtimes asked for comments, as this process last read
  * or wrote them. Only this process writes the file, so asking it costs no
@@ -409,6 +421,9 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
   ) {
     return readState
   }
+  // Taken before the file is read, so readings that overlap are ordered by
+  // when each read it, not by when each finished.
+  const version = nextStateVersion()
   const { deliveries, commentParticipants, turnParticipants } = await parseFile()
   // The server keeps one timer for session leases; after a restart it comes
   // back from the leases on file, before anything is written.
@@ -423,6 +438,7 @@ async function readDeliveryState(): Promise<DeliveryReadState> {
     commentParticipants: new Set(commentParticipants),
     turnParticipants: new Set(turnParticipants),
     lookup: activityLookup(deliveries),
+    version,
   }
   return readState
 }
@@ -2253,12 +2269,18 @@ export async function getThreadActivities(
 export async function getThreadDeliveryView(
   locationInput: ThreadLocation | string,
   threadId: string
-): Promise<{ activities: ThreadActivity[]; turns: ThreadHeldTurn[] }> {
+): Promise<{
+  activities: ThreadActivity[]
+  turns: ThreadHeldTurn[]
+  /** Which reading of the delivery state these come from. */
+  version: number
+}> {
   const location = normalizeDeliveryLocation(locationInput)
   const state = await readDeliveryState()
   return {
     activities: [...state.lookup(location, threadId)],
     turns: heldTurns(state.deliveries, location, threadId),
+    version: state.version,
   }
 }
 
@@ -2297,9 +2319,13 @@ function heldTurns(
 export async function getThreadHeldTurns(
   locationInput: ThreadLocation | string,
   threadId: string
-): Promise<ThreadHeldTurn[]> {
+): Promise<{ turns: ThreadHeldTurn[]; version: number }> {
   const location = normalizeDeliveryLocation(locationInput)
-  return heldTurns((await readDeliveryState()).deliveries, location, threadId)
+  const state = await readDeliveryState()
+  return {
+    turns: heldTurns(state.deliveries, location, threadId),
+    version: state.version,
+  }
 }
 
 /**

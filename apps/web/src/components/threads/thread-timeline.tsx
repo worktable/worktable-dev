@@ -691,6 +691,8 @@ function ThreadConversation({
     newestAtOpen,
     readersByMessage,
     settleFailed,
+    canSettle,
+    waiting,
     canOpenInfo,
     openInfo,
     assign,

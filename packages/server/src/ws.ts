@@ -91,8 +91,8 @@ interface OutgoingMessage {
   data?: unknown
   /** On thread_activity: who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
-  /** When `turns` was read, so a later reading wins (preview). */
-  turnsAt?: number
+  /** Which reading of the delivery state `turns` is from (preview). */
+  turnsVersion?: number
   /** On thread_update: the asks the thread still waits on (preview). */
   openAsks?: ThreadOpenAsk[]
   error?: string
@@ -317,10 +317,7 @@ export class WsManager {
             ),
             // Who holds a turn there now, for the typing row (preview).
             ...(configuredMcpSurface() === "preview"
-              ? {
-                  turnsAt: Date.now(),
-                  turns: await getThreadHeldTurns(location, event.threadId),
-                }
+              ? await heldTurnsMessage(location, event.threadId)
               : {}),
           }
         : thread
@@ -555,3 +552,9 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
 
 export const wsManager = new WsManager()
 export const THREADS_SCOPE = "__worktable_threads__"
+
+/** Who holds a turn in a thread, and which reading of the state says so. */
+async function heldTurnsMessage(location: ThreadLocation, threadId: string) {
+  const { turns, version } = await getThreadHeldTurns(location, threadId)
+  return { turns, turnsVersion: version }
+}

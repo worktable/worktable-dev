@@ -1090,8 +1090,11 @@ export interface ThreadReadResult {
   places?: ThreadPlace[]
   /** Who holds a turn in the thread now (preview). */
   turns?: ThreadHeldTurn[]
-  /** When the server read `turns`, so a later reading of them wins (preview). */
-  turnsAt?: number
+  /**
+   * Which reading of the delivery state `turns` is from: the app keeps the
+   * later one, and the socket's at a tie (preview).
+   */
+  turnsVersion?: number
   /** The asks the thread still waits on (preview). */
   openAsks?: ThreadOpenAsk[]
   /** The thread revision `openAsks` is from (preview). */

@@ -16,7 +16,7 @@ function read(
     thread: { id: threadId, revision: 1, messages: [] },
     places,
     turns: [],
-    turnsAt: 1,
+    turnsVersion: 1,
     openAsks: [],
     ...extra,
   } as unknown as ThreadReadResult
@@ -43,7 +43,7 @@ describe("live chat state", () => {
       threadId: "thr_live",
       location: here,
       turns: [{ memberId: "atlas", identityId: "atlas" }],
-      turnsAt: 5,
+      turnsVersion: 5,
     })
     applyThreadChatEvent(client, here, {
       type: "thread_update",
@@ -57,7 +57,7 @@ describe("live chat state", () => {
       key,
       read("thr_live", [{ memberId: "ana", sequence: 1 }], {
         turns: [],
-        turnsAt: 4,
+        turnsVersion: 4,
         openAsks: [{ messageId: "m1", identityId: "atlas" }],
       })
     )
@@ -69,6 +69,32 @@ describe("live chat state", () => {
     expect(shown.places).toEqual([{ memberId: "ana", sequence: 2 }])
     expect(shown.turns).toEqual([{ memberId: "atlas", identityId: "atlas" }])
     expect(shown.openAsks).toEqual([])
+  })
+
+  it("keeps the socket's held turns over a read of the same delivery state", () => {
+    const client = new QueryClient()
+    const key = threadQueryKeys.detail(here, "thr_tie")
+    client.setQueryData(
+      key,
+      read("thr_tie", [], { turns: [], turnsVersion: 7 })
+    )
+    withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!)
+    const holding = [{ memberId: "atlas", identityId: "atlas" }]
+    applyThreadChatEvent(client, here, {
+      type: "thread_activity",
+      threadId: "thr_tie",
+      location: here,
+      turns: holding,
+      turnsVersion: 7,
+    })
+    // A read from that same reading lands again afterwards.
+    client.setQueryData(
+      key,
+      read("thr_tie", [], { turns: [], turnsVersion: 7 })
+    )
+    expect(
+      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).turns
+    ).toEqual(holding)
   })
 
   it("clears an ask answered while the thread is open, with no read again", () => {

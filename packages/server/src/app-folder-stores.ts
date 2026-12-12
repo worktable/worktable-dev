@@ -60,6 +60,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "visitor-comments", label: "worktable", filed: "worktable", backedUp: "all of it", why: "comments from visitors on shared pages" },
   { name: "activity", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "the Activity history, which nothing can rebuild" },
   { name: "cloud-tasks", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "how to wake the cloud agents connected to it" },
+  { name: "cloud-routed-agents", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which agents reach it through Cloud, so Settings points them there" },
   { name: "grok-bots", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "Grok connections" },
   { name: "mcp-events", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "what agents asked to be told about" },
   { name: "thread-deliveries", label: "worktable", filed: "worktable", backedUp: "all of it, back on a rebuild", why: "which agents take comments and threads, and what they claimed" },

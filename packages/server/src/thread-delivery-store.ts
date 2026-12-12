@@ -306,8 +306,13 @@ async function convertOnce(): Promise<void> {
   // The file as it was, written whole before the conversion is: a crash
   // between the two converts again from the same file.
   const tmp = `${backup}.tmp-${process.pid}-${tmpCounter++}`
-  await writeFile(tmp, original, { encoding: "utf8", mode: 0o600 })
-  await rename(tmp, backup)
+  try {
+    await writeFile(tmp, original, { encoding: "utf8", mode: 0o600 })
+    await rename(tmp, backup)
+  } catch (error) {
+    await rm(tmp, { force: true })
+    throw error
+  }
   const nowMs = Date.now()
   // Asks only ever move from waiting to held: none closes.
   const changed = convertRecords(file, await sessionHoldsOnFile(), nowMs)
@@ -336,17 +341,24 @@ async function sessionHoldsOnFile(): Promise<Map<string, SessionHold>> {
     heldByNonce: string
     holdExpiresAt: string
   }>>
+  let text: string
   try {
-    const marks = JSON.parse(
-      await readFile(
-        join(ensureAppDir(), "pending", `${workspaceCacheKey()}.json`),
-        "utf8"
-      )
-    ) as { type?: unknown; items?: typeof items }
+    text = await readFile(
+      join(ensureAppDir(), "pending", `${workspaceCacheKey()}.json`),
+      "utf8"
+    )
+  } catch (error) {
+    // No list: no holds. Any other failure is thrown, so the file isn't
+    // marked converted without them and the next change tries again.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return holds
+    throw error
+  }
+  try {
+    const marks = JSON.parse(text) as { type?: unknown; items?: typeof items }
     if (marks?.type !== "worktable.pending" || !marks.items) return holds
     items = marks.items
   } catch {
-    // No list, or one the pending list will start again itself: no holds.
+    // Not a pending list, which the pending list starts again itself: no holds.
     return holds
   }
   for (const [itemId, marks] of Object.entries(items))

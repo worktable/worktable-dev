@@ -583,4 +583,27 @@ describe("delivery records from before turns", () => {
       declareServerStart(null)
     }
   })
+
+  it("stay unconverted when the session holds can't be read, and convert on the next try", async () => {
+    await writeFile(
+      deliveryFile,
+      await readFile(join(import.meta.dir, "fixtures/deliveries-before-turns.json"), "utf8"),
+      "utf8"
+    )
+    // The pending list can't be read: here, a folder where its file belongs.
+    const pending = join(appDir, "pending", `${workspaceCacheKey()}.json`)
+    await mkdir(pending, { recursive: true })
+    const converted = async () =>
+      (JSON.parse(await readFile(deliveryFile, "utf8")) as { convertedAt?: string }).convertedAt
+    declareServerStart()
+    try {
+      await expect(claimThreadDelivery("ptc_reader", { allowWorktable: true })).rejects.toThrow()
+      expect(await converted()).toBeUndefined()
+      await rm(pending, { recursive: true })
+      await claimThreadDelivery("ptc_reader", { allowWorktable: true })
+      expect(await converted()).toBeString()
+    } finally {
+      declareServerStart(null)
+    }
+  })
 })

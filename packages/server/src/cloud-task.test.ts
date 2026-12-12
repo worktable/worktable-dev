@@ -18,6 +18,7 @@ import {
   startCloudTaskRuntime,
 } from "./cloud-task-runtime.ts"
 import { cloudTaskFor, type CloudTask } from "./cloud-task-store.ts"
+import { subscribe, unsubscribe, type EventsTransport } from "./mcp-events.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingList } from "./pending-list.ts"
 import { readPending } from "./pending-read.ts"
@@ -333,6 +334,42 @@ describe("Claude's cloud task", () => {
     await comment("Still there?")
     await later(11_000)
     expect(calls).toHaveLength(4)
+  })
+
+  it("stays quiet while Cloud keeps Claude's Auto-reply for all its Worktables, and fires again once that's off", async () => {
+    await api("PUT", `/${connectionId}/cloud-task`, { url: URL_OK, token: TOKEN })
+    await until(async () => Boolean((await task()).sessionUrl))
+    await readPending(claude, { mode: "notices" })
+    await until(async () => Boolean((await task()).verifiedAt))
+    expect(calls).toHaveLength(1)
+
+    // Cloud subscribes Claude here for the Auto-reply it keeps.
+    const origin = "https://app.worktable.cloud"
+    const relay: EventsTransport = {
+      resolve: async () => ["93.184.216.34"],
+      fetch: async (_url, init) =>
+        Response.json({ challenge: (JSON.parse(String(init.body)) as { challenge?: string }).challenge }),
+    }
+    const params = {
+      name: "item.sent_to_you",
+      arguments: {},
+      delivery: {
+        mode: "webhook",
+        url: `${origin}/api/mcp/events/relay/${"c".repeat(64)}/relay_0123456789abcdefghijkl`,
+        secret: `whsec_${Buffer.alloc(32, 3).toString("base64")}`,
+      },
+    }
+    await subscribe({ identity: claude, origin }, params, relay, { cloud: true })
+    await comment("Cloud wakes Claude for this one.")
+    await later(11_000)
+    expect(calls).toHaveLength(1)
+
+    // Turned off on Cloud: this Worktable's own task answers again.
+    await unsubscribe({ identity: claude, origin }, params)
+    await comment("And this one is ours again.")
+    await until(async () => (await task()).nextAt !== undefined)
+    await later(11_000)
+    expect(calls).toHaveLength(2)
   })
 
   it("waits while its owner keeps it out of a Space, and is rung once given it back", async () => {

@@ -6,6 +6,7 @@ import { base64url, SignJWT } from "jose"
 import {
   BILLING_HEADER,
   encodeTenantBilling,
+  ACTOR_HEADERS,
   GATEWAY_HEADER,
   INVITATION_HEADER,
   LINKED_ASSERTION_HEADER,
@@ -15,7 +16,7 @@ import {
 import { createHash } from "node:crypto"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { Hono } from "hono"
-import { trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { gatewayAgentIdentity, trustedLocalIdentity, verifyBearer } from "./auth.ts"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { teamRouter } from "./routes/team.ts"
 import { teamAuthRouter } from "./routes/team-auth.ts"
@@ -1850,6 +1851,40 @@ test("a member's Cloud sign-in that they disconnected reconnects only after the 
     const back = await resolveCloudTeamAgentCredential(signIn(later), issuer, later)
     expect(back?.team?.agentId).toBe(agentId)
     expect(disconnectedSignIns(agentId)).toEqual([])
+    // Cloud keeping its Auto-reply subscribed, with no token of the agent's,
+    // meets the same fence: it passes with the time the gateway saw it
+    // approved again, and not without.
+    const viaGateway = (reauthorizedAt?: number) => {
+      const saved = ["WORKTABLE_HOSTED", "WORKTABLE_CLOUD_ROUTED", "WORKTABLE_GATEWAY_SECRET"].map(
+        (name) => [name, process.env[name]] as const
+      )
+      Object.assign(process.env, {
+        WORKTABLE_HOSTED: "1",
+        WORKTABLE_CLOUD_ROUTED: "1",
+        WORKTABLE_GATEWAY_SECRET: "gateway-secret-for-tests-0123456789abcdef",
+      })
+      try {
+        return gatewayAgentIdentity(
+          new Request(`${origin}/api/route/auto-reply`, {
+            method: "POST",
+            headers: {
+              [GATEWAY_HEADER]: "gateway-secret-for-tests-0123456789abcdef",
+              [ACTOR_HEADERS.ID]: "oauth:claude-code:user_bob",
+              [ACTOR_HEADERS.TYPE]: "agent",
+              [ACTOR_HEADERS.NAME]: "Claude Code",
+              [ACTOR_HEADERS.AUTHORIZED_BY]: "workos:user_bob",
+              ...(reauthorizedAt ? { [ACTOR_HEADERS.REAUTHORIZED_AT]: String(reauthorizedAt) } : {}),
+            },
+          })
+        )
+      } finally {
+        for (const [name, value] of saved)
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+      }
+    }
+    expect(viaGateway()).toBeNull()
+    expect(viaGateway(later)?.team?.agentId).toBe(agentId)
     // Its tokens from before the disconnect stay out.
     expect(resolveTeamAgentCredential(signIn(second(-60)))).toBeNull()
   } finally {

@@ -158,10 +158,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
           "AI agent workspace | Dashboards, docs, and data your agents can control",
       },
       {
-        name: "theme-color",
-        content: THEME_SHELL_COLORS.dark,
-      },
-      {
         name: "apple-mobile-web-app-capable",
         content: "yes",
       },
@@ -241,8 +237,11 @@ function RootShell({ children }: { children: ReactNode }) {
         <style
           dangerouslySetInnerHTML={{
             __html: `
-              html { background-color: ${THEME_SHELL_COLORS.dark}; color-scheme: dark; }
-              html.light { background-color: ${THEME_SHELL_COLORS.light}; color-scheme: light; }
+              html { background-color: ${THEME_SHELL_COLORS.light}; color-scheme: light; }
+              html.dark { background-color: ${THEME_SHELL_COLORS.dark}; color-scheme: dark; }
+              @media (prefers-color-scheme: dark) {
+                html:not(.light) { background-color: ${THEME_SHELL_COLORS.dark}; color-scheme: dark; }
+              }
               body { margin: 0; overflow: hidden; }
               body.loaded { overflow: auto; }
               #worktable-opening-preview:not(:empty) { position: fixed; inset: calc(3rem + env(safe-area-inset-top, 0px)) 0 0; z-index: 10000; background: var(--background); }

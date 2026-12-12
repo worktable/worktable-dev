@@ -30,6 +30,7 @@ infrastructure and personal context out of release notes.
 
 ### Changed
 
+- **System appearance:** Worktable and its docs follow your system theme until you choose light or dark.
 - **Plan for Worktable Link:** In **Settings → Remote**, the device's **Plan** picker shows each plan with the devices it still links, and only your own plans.
 - **Account for Worktable Link:** **Settings → Remote** names the account Worktable Link uses when you sign out or sign in with another account. Signing out leaves Link on.
 

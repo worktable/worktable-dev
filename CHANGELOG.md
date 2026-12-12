@@ -49,6 +49,7 @@ infrastructure and personal context out of release notes.
 ### Fixed
 
 - **HTML Docs:** A link to a website in an HTML Doc opens in a new tab. Before, it tried to open inside the page, which most sites refuse. In an HTML Doc that runs its own scripts, Worktable asks before opening the link.
+- **Space and HTML Doc names:** A name written only in non-Latin letters, such as Cyrillic or Japanese, is accepted.
 - **Settings on a phone:** Pickers and menus in Settings take a tap. Before, their options showed but nothing was chosen, so Worktable Link couldn't be turned on from **Remote**.
 - **Agents:** An agent asking for threads waiting on it gets only the ones with messages to it. Before, it also got threads waiting for other agents and could reply there as if it had been asked.
 - **Threads:** A connected app signed in as you no longer marks replies to you as read when it opens a thread.
@@ -64,7 +65,6 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
-- **Space and HTML Doc names** can now consist entirely of non-Latin characters.
 - **Hermes:** With preview tools on, Hermes takes the requests and comments sent to it again. Before, it couldn't read Worktable's answer and kept reconnecting without taking any. Hermes needs its 0.1.8 plugin update.
 - **Comments:** A comment or reply an agent writes now shows the agent's name, the same one its thread messages show. Before, comments from OpenClaw, Hermes and other paired agents showed a label like `openclaw@oci_…`. Comments written before keep the label they were saved with.
 - **Agents:** A message or comment sent to an OpenClaw or Hermes agent soon after its Gateway stopped now waits for the Gateway to come back and reaches it once. Before, it could sit for a minute and then go out a second time, and a page's comments could be split across two turns.

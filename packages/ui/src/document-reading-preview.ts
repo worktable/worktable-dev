@@ -622,7 +622,11 @@ export function DocumentReadingPreview({
       budget.truncated &&
         h(
           "p",
-          { className: "text-sm text-muted-foreground" },
+          {
+            className: "text-sm text-muted-foreground",
+            // Only the preview says this; a reading place never anchors on it.
+            "data-preview-only": true,
+          },
           "More content is opening…"
         )
     ),

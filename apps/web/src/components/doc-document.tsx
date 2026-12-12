@@ -787,6 +787,7 @@ function ReadOnlyRichDoc({
   files,
   editorAllowed,
   largeDocument,
+  held,
 }: {
   content: unknown[]
   titlePlaceholder: string
@@ -795,28 +796,48 @@ function ReadOnlyRichDoc({
   /** The editor learns once what it can do with files, so it waits to know. */
   editorAllowed: boolean
   largeDocument: boolean
+  /** A press on the preview is under way; the editor waits for it to end. */
+  held: boolean
 }) {
   const frameRef = useRef<HTMLDivElement>(null)
   // Mounted only once its code is in, so loading it never suspends the page.
   const [loaded, setLoaded] = useState(false)
+  const [ready, setReady] = useState(false)
   const [shown, setShown] = useState(false)
   useEffect(() => {
+    // A failed download is tried again, sooner when the connection is back;
+    // the preview reads meanwhile.
     let current = true
-    editor.preload().then(
-      () => {
-        if (current) setLoaded(true)
-      },
-      () => {}
-    )
+    let timer = 0
+    let attempt = 0
+    const load = () => {
+      window.clearTimeout(timer)
+      editor.preload().then(
+        () => {
+          if (current) setLoaded(true)
+        },
+        () => {
+          if (!current) return
+          attempt += 1
+          timer = window.setTimeout(load, Math.min(30_000, 1000 * 2 ** attempt))
+        }
+      )
+    }
+    load()
+    window.addEventListener("online", load)
     return () => {
       current = false
+      window.clearTimeout(timer)
+      window.removeEventListener("online", load)
     }
   }, [])
   const title = useMemo(
     () => ({ placeholder: titlePlaceholder, focus: false }),
     [titlePlaceholder]
   )
-  const handleReady = useCallback(() => {
+  const handleReady = useCallback(() => setReady(true), [])
+  useEffect(() => {
+    if (!ready || held || shown) return
     const preview = frameRef.current?.querySelector<HTMLElement>(
       "[data-document-preview]"
     )
@@ -827,11 +848,12 @@ function ReadOnlyRichDoc({
     const at = preview && preview.scrollTop > 1 ? readingPlace(preview) : null
     if (!at || !editorRoot) return setShown(true)
     restoreReadingPlace(editorRoot, at)
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       restoreReadingPlace(editorRoot, at)
       setShown(true)
     })
-  }, [])
+    return () => cancelAnimationFrame(frame)
+  }, [ready, held, shown])
   return (
     <div ref={frameRef} className="relative h-full">
       {!shown && (
@@ -2033,6 +2055,7 @@ function BlockNoteDocPage({
                   files={editingFiles}
                   editorAllowed={deploymentKnown}
                   largeDocument={previewContent.length > 200}
+                  held={standInPressed}
                 />
               ) : previewContent ? (
                 <DocumentPreview

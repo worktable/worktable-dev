@@ -210,7 +210,7 @@ describe("listed tools through MCP", () => {
     }
   })
 
-  it("covers a Space, Docs, files, Records and comments end to end", async () => {
+  it("keeps Docs and comments accessible through file changes", async () => {
     const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
     expect(spaceId).toBeTruthy()
 
@@ -243,16 +243,6 @@ describe("listed tools through MCP", () => {
     expect(await call("worktable_state", {})).toBeDefined()
     expect(await call("worktable_state", { spaceId, index: true })).toHaveProperty("index")
 
-    await call("worktable_records_upsert_collection", { spaceId, collectionId: "tasks", name: "Tasks", fields: { title: { type: "string" }, done: { type: "boolean" } } })
-    await call("worktable_records_create", { spaceId, collectionId: "tasks", recordId: "t1", data: { title: "First" } })
-    await call("worktable_records_create", { spaceId, collectionId: "tasks", records: [{ recordId: "t2", data: { title: "Second" } }] })
-    expect(JSON.stringify(await call("worktable_records_query", { spaceId }))).toContain("tasks")
-    expect((await call("worktable_records_query", { spaceId, collectionId: "tasks" })).total).toBe(2)
-    expect(await call("worktable_records_query", { spaceId, collectionId: "tasks", recordId: "t1" })).toBeDefined()
-    await call("worktable_records_update", { spaceId, collectionId: "tasks", recordId: "t1", data: { done: true } })
-    await call("worktable_delete", { spaceId, collectionId: "tasks", recordId: "t2" })
-    expect((await call("worktable_records_query", { spaceId, collectionId: "tasks" })).total).toBe(1)
-
     const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "plans/brief" } })
     const annotationId = (created.annotation as { id: string }).id
     await call("worktable_annotations_write", { spaceId, replyTo: annotationId, body: "Done" })
@@ -266,6 +256,19 @@ describe("listed tools through MCP", () => {
     await call("worktable_delete", { spaceId, path: "notes.txt" })
     await call("worktable_spaces_write", { spaceId, archived: true })
     await call("worktable_spaces_write", { spaceId, archived: false })
+  })
+
+  it("creates, updates and deletes Records through the listed tools", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
+    await call("worktable_records_upsert_collection", { spaceId, collectionId: "tasks", name: "Tasks", fields: { title: { type: "string" }, done: { type: "boolean" } } })
+    await call("worktable_records_create", { spaceId, collectionId: "tasks", recordId: "t1", data: { title: "First" } })
+    await call("worktable_records_create", { spaceId, collectionId: "tasks", records: [{ recordId: "t2", data: { title: "Second" } }] })
+    expect(JSON.stringify(await call("worktable_records_query", { spaceId }))).toContain("tasks")
+    expect((await call("worktable_records_query", { spaceId, collectionId: "tasks" })).total).toBe(2)
+    expect(await call("worktable_records_query", { spaceId, collectionId: "tasks", recordId: "t1" })).toBeDefined()
+    await call("worktable_records_update", { spaceId, collectionId: "tasks", recordId: "t1", data: { done: true } })
+    await call("worktable_delete", { spaceId, collectionId: "tasks", recordId: "t2" })
+    expect((await call("worktable_records_query", { spaceId, collectionId: "tasks" })).total).toBe(1)
   })
 
   it("takes the arguments agents commonly send", async () => {

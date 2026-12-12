@@ -77,9 +77,13 @@
   opacity: 1;
 }
 
-/* Without hover (touch, or a pen), keep the tools in view. */
+/* Without hover (touch, or a pen) the tools stay in view, so they take a
+   row of their own above the drawing rather than cover part of it. */
 @media (hover: none) {
   .worktable-diagram-controls {
+    position: static;
+    width: fit-content;
+    margin: 0.3125rem 0.3125rem 0 auto;
     opacity: 1;
   }
 }

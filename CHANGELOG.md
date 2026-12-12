@@ -34,6 +34,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Agents:** An agent can reply to a comment and resolve it in one step. Before, that was refused and the agent had to try again.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 
 ## [0.1.58] - 2026-12-12

@@ -236,39 +236,7 @@ function RootShell({ children }: { children: ReactNode }) {
         />
         <style
           dangerouslySetInnerHTML={{
-            __html: `
-              html { background-color: ${THEME_SHELL_COLORS.light}; color-scheme: light; }
-              html.dark { background-color: ${THEME_SHELL_COLORS.dark}; color-scheme: dark; }
-              @media (prefers-color-scheme: dark) {
-                html:not(.light) { background-color: ${THEME_SHELL_COLORS.dark}; color-scheme: dark; }
-              }
-              body { margin: 0; overflow: hidden; }
-              body.loaded { overflow: auto; }
-              #worktable-opening-preview:not(:empty) { position: fixed; inset: calc(3rem + env(safe-area-inset-top, 0px)) 0 0; z-index: 10000; background: var(--background); }
-              @media (min-width: 768px) { #worktable-opening-preview:not(:empty) { left: var(--worktable-opening-sidebar, 320px); } }
-              .initial-loader {
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                height: 100dvh;
-                flex-direction: column;
-                gap: 16px;
-              }
-              .initial-loader-icon {
-                width: 40px;
-                height: 40px;
-                animation: worktable-startup 1.5s ease-in-out infinite;
-              }
-              @keyframes worktable-startup {
-                0%, 100% { opacity: 0.6; }
-                50% { opacity: 1; }
-              }
-              @media (prefers-reduced-motion: reduce) { .initial-loader-icon { animation: none; } }
-              @keyframes loading-bar {
-                0% { transform: translateX(-100%); }
-                100% { transform: translateX(200%); }
-              }
-            `,
+            __html: `html{background-color:${THEME_SHELL_COLORS.light};color-scheme:light}html.dark{background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}@media(prefers-color-scheme:dark){html:not(.light){background-color:${THEME_SHELL_COLORS.dark};color-scheme:dark}}body{margin:0;overflow:hidden}body.loaded{overflow:auto}#worktable-opening-preview:not(:empty){position:fixed;inset:calc(3rem + env(safe-area-inset-top,0px)) 0 0;z-index:10000;background:var(--background)}@media(min-width:768px){#worktable-opening-preview:not(:empty){left:var(--worktable-opening-sidebar, 320px)}}.initial-loader{display:flex;align-items:center;justify-content:center;height:100dvh;flex-direction:column;gap:16px}.initial-loader-icon{width:40px;height:40px;animation:worktable-startup 1.5s ease-in-out infinite}@keyframes worktable-startup{0%,100%{opacity:0.6}50%{opacity:1}}@media(prefers-reduced-motion:reduce){.initial-loader-icon{animation:none}}@keyframes loading-bar{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}`,
           }}
         />
       </head>

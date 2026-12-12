@@ -15,7 +15,7 @@ import { verifyOwnerSessionCookie } from "./session-store.ts"
 import { getServerSettings, settingsFailClosed } from "./settings-store.ts"
 import { asHttpOrigin } from "./public-origin.ts"
 import { resolveConfiguredWorkspaceOrigin } from "./workspace-origin.ts"
-import { hostedWorktableCredential, isHosted } from "./hosted.ts"
+import { cameThroughGateway, cloudRouted, hostedWorktableCredential, isHosted } from "./hosted.ts"
 import {
   trustedGatewayPrincipal,
   trustedGatewayReauthorizedAt,
@@ -23,6 +23,7 @@ import {
 } from "./hosted.ts"
 import { HOSTED_AGENT_SCOPES } from "@worktable/hosted-contract"
 import {
+  AS_BEARER_SCOPES,
   getAuthServerUrl,
   getExpectedAudience,
   getOwnerSubject,
@@ -176,6 +177,48 @@ function withTrustedGatewayPrincipal(
 }
 
 export { getAuthServerUrl } from "./oauth-jwt.ts"
+
+/** An agent's principal as Cloud names it: `oauth:<client>:<person>`. */
+const CLOUD_AGENT_PRINCIPAL = /^oauth:([A-Za-z0-9_.-]{1,200}):([A-Za-z0-9_.-]{1,200})$/
+
+/**
+ * The agent the gateway names, with no credential of the agent's: for the
+ * one thing Cloud does on an agent's behalf while it isn't connected, keeping
+ * its Auto-reply subscribed (routes/route-auto-reply.ts). Only on a routed
+ * Cloud Worktable, only with this Worktable's gateway secret, and only for an
+ * agent this Worktable would accept a sign-in from: the owner's own agent, or
+ * on a Team one already connected for a member. The identity is what the
+ * agent's own sign-in would give, within the ceiling the gateway sends, and
+ * it carries no expiry: Cloud renews what it makes every hour.
+ */
+export function gatewayAgentIdentity(request: Request): TokenIdentity | null {
+  if (!cloudRouted() || !cameThroughGateway(request)) return null
+  const actor = trustedGatewayPrincipal(request)
+  const match = actor?.type === "agent" ? CLOUD_AGENT_PRINCIPAL.exec(actor.id) : null
+  if (!actor || !match) return null
+  const [, client, subject] = match as unknown as [string, string, string]
+  if (actor.authorizedBy !== `workos:${subject}`) return null
+  if (teamsEnabled()) {
+    const identity = resolveTeamAgentCredential({
+      user: "owner",
+      workspace: getWorkspaceRoot(),
+      credentialClass: "resource",
+      scopes: [...AS_BEARER_SCOPES],
+      agent: client,
+      principal: actor,
+    })
+    return identity ? withTrustedGatewayPrincipal(request, identity) : null
+  }
+  if (subject !== getOwnerSubject()) return null
+  return withTrustedGatewayPrincipal(request, {
+    user: "owner",
+    workspace: getWorkspaceRoot(),
+    credentialClass: "resource",
+    scopes: [...AS_BEARER_SCOPES],
+    agent: null,
+    principal: { id: `workos:${subject}`, type: "human", displayName: "Worktable user" },
+  })
+}
 
 /**
  * 401 with the RFC 9728 discovery hint when an authorization server is

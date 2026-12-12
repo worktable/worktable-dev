@@ -34,6 +34,7 @@ import { isIP } from "node:net"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { WAKE_RETRIES } from "./agent-wake.ts"
+import { linkedCloudOrigin } from "./cloud-account.ts"
 import { ensureAppDir } from "./app-storage.ts"
 import { withCrossProcessLock } from "./cross-process-lock.ts"
 import { docUrlToSendInChat } from "./mcp/chat-links.ts"
@@ -244,6 +245,11 @@ const SubscriptionSchema = z.object({
   link: z.string().optional(),
   /** When it lapsed: its refreshBefore, once that passed unrenewed. */
   lapsedAt: z.number().optional(),
+  /**
+   * Made by Cloud for an agent's Auto-reply, which Cloud keeps once for all
+   * the agent's Worktables (cloud-auto-reply.ts). Cloud renews it.
+   */
+  cloud: z.literal(true).optional(),
 })
 type Subscription = z.infer<typeof SubscriptionSchema>
 
@@ -363,7 +369,7 @@ function watchingOf(file: EventsFile, now = Date.now()): Watching {
   const watching: Watching = new Map()
   const stuck = failing(file)
   for (const s of file.subscriptions) {
-    if (s.refreshBefore <= now || s.lapsedAt !== undefined) continue
+    if (s.refreshBefore <= now || s.lapsedAt !== undefined || s.cloud) continue
     const entry = watching.get(s.participantId) ?? {
       all: false,
       spaceIds: [],
@@ -402,7 +408,7 @@ function watchingKey(file: EventsFile): string {
         .filter((s) => s.lapsedAt === undefined)
         .map(
           (s) =>
-            `${s.participantId}\t${s.arguments.spaceId ?? ""}\t${stuck.has(s.id) || !sendable(s)}`
+            `${s.participantId}\t${s.arguments.spaceId ?? ""}\t${stuck.has(s.id) || !sendable(s)}\t${s.cloud === true}`
         )
     ),
   ]
@@ -413,6 +419,15 @@ function watchingKey(file: EventsFile): string {
 /** The agents with a live subscription, so they answer on their own. */
 export async function watchingParticipants(): Promise<Watching> {
   return watchingOf(await load(path()))
+}
+
+/** The agents whose Auto-reply Cloud keeps, with a subscription that hasn't lapsed. */
+export async function cloudAutoReplies(now = Date.now()): Promise<Set<string>> {
+  return new Set(
+    (await load(path())).subscriptions
+      .filter((s) => s.cloud && s.refreshBefore > now && s.lapsedAt === undefined)
+      .map((s) => s.participantId)
+  )
 }
 
 /** Called when an agent starts or stops being subscribed. */
@@ -840,15 +855,51 @@ function parseIdentity(
   return { args: parsed.data, url: new URL(url).href }
 }
 
+/** Where Cloud's relay addresses start (worktable-core gateway/src/agent-events.ts). */
+const CLOUD_RELAY_PATH = "/api/mcp/events/relay/"
+/** What marks Cloud's own subscription when it comes over Link. */
+export const CLOUD_AUTO_REPLY_META = "io.worktable/cloudAutoReply"
+
+/**
+ * Whether this is Cloud subscribing an agent for the Auto-reply it keeps: on
+ * Cloud, through the gateway's own route (routes/route-auto-reply.ts); on a
+ * linked Worktable, over Link with the mark. Either way the callback must be
+ * one of Cloud's relay addresses, so nothing else can claim the longer life.
+ */
+function cloudSubscription(
+  caller: EventsCaller,
+  rawParams: unknown,
+  url: string,
+  options: { cloud?: boolean }
+): boolean {
+  const meta = (rawParams as { _meta?: Record<string, unknown> } | null)?._meta
+  const cloud =
+    options.cloud === true ||
+    (caller.link !== undefined && meta?.[CLOUD_AUTO_REPLY_META] === true)
+  if (!cloud) return false
+  const origin = caller.link !== undefined ? linkedCloudOrigin() : caller.origin
+  let relay: URL
+  try {
+    relay = new URL(url)
+  } catch {
+    throw new EventsError(INVALID_PARAMS, "delivery.url must be a Cloud relay address")
+  }
+  if (relay.origin !== origin || !relay.pathname.startsWith(CLOUD_RELAY_PATH))
+    throw new EventsError(INVALID_PARAMS, "delivery.url must be a Cloud relay address")
+  return true
+}
+
 export async function subscribe(
   caller: EventsCaller,
   rawParams: unknown,
-  transport: EventsTransport = defaultTransport
+  transport: EventsTransport = defaultTransport,
+  options: { cloud?: boolean } = {}
 ) {
   const params = SubscribeParams.safeParse(rawParams)
   if (!params.success)
     throw new EventsError(INVALID_PARAMS, "Invalid subscription")
   const { name, delivery, ttlMs } = params.data
+  const cloud = cloudSubscription(caller, rawParams, delivery.url, options)
   // What can be asked for is bounded before anything is sent: a subscriber
   // must read comments or threads, filter to what exists, and stay within
   // its share of subscriptions.
@@ -880,7 +931,9 @@ export async function subscribe(
   if (!existing || existing.secret !== secret)
     await verifyCallback(url, secret, id, transport)
   const { participant } = await resolveParticipant(caller.identity)
-  const maxTtl = checkedAtSend({
+  // Cloud's own lasts an hour, and Cloud renews it with the gateway's trust,
+  // not a credential of the agent's: each event is still checked for access.
+  const maxTtl = !cloud && checkedAtSend({
     principal: caller.identity.principal,
     team: caller.identity.team,
   })
@@ -888,7 +941,7 @@ export async function subscribe(
     : UNCHECKED_TTL_MS
   // Never past the credential's own expiry: renewing brings a fresh one.
   const expiresIn =
-    caller.identity.credentialExpiresAt !== undefined
+    !cloud && caller.identity.credentialExpiresAt !== undefined
       ? Math.max(caller.identity.credentialExpiresAt - Date.now(), 60_000)
       : Infinity
   const granted = Math.min(maxTtl, expiresIn)
@@ -933,6 +986,7 @@ export async function subscribe(
           : {}),
       refreshBefore,
       ...(caller.link ? { link: caller.link } : {}),
+      ...(cloud ? { cloud: true as const } : {}),
     }
     file.subscriptions.push(subscription)
     if (since === undefined) return

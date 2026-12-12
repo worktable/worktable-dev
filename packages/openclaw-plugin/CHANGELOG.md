@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.29
+
+- With agent previews on, the agent catches up on a conversation in one turn: everything new since it last answered, who wrote what, and which lines ask it. One reply answers every request in the turn. When nothing asks it, the agent can stay quiet and the turn ends without a post. When others wrote while it was answering, it reads them before it posts. A turn with one request reads as that message alone, so the owner's OpenClaw commands still work. Needs Worktable 0.1.58 or later with preview tools on; with an older one or previews off, messages come one at a time as before.
+- After a restart in the middle of a request, an answer OpenClaw finishes on its own is kept for that request and posted once when Worktable hands it back. OpenClaw's restart and error notices are never posted as answers.
+
 ## 0.0.28
 
 - With agent previews on, a write that names a Space by its plain id, without a Worktable, always means the Default. If the Default doesn't have that Space, nothing is written and the agent is told which Worktable has it, so it names that one on purpose. While the Default can't be reached, such a write waits for it and never goes to another Worktable. To say where a Space is meanwhile, the router keeps each Worktable's last known Spaces in the plugin's state folder. Reads still follow a plain Space id to wherever it is.

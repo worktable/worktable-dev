@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- With preview tools on in Worktable, Hermes catches up on a conversation in one turn: everything new since it last answered, who wrote what, and which lines ask it. One reply answers every request in the turn. When nothing asks it, Hermes is told no reply is needed and can stay quiet; its silence notice is never posted. When others wrote while it was answering, it reads them before it posts. Needs Worktable 0.1.58 or later; with an older one or previews off, messages come one at a time as before.
+- After a restart, a request Worktable hands back runs again instead of waiting for Hermes to resume it. Hermes' "This conversation is paused" and "message is saved" notices are never posted as answers.
+
 ## 0.1.8
 
 - With preview tools on in Worktable, Hermes takes requests and comments again. Before, the notices Worktable adds after a result made Hermes reject every claim and reconnect.

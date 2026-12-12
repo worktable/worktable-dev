@@ -8,6 +8,7 @@ import {
   linkedAppChoices,
   linkedDeviceLabel,
   linkedStatus,
+  linkOwner,
   noteAppSetup,
   setLinkEnabled,
 } from "../linked-runtime.ts"
@@ -47,9 +48,14 @@ linkedRouter.use("*", async (c, next) => {
   c.header("Cache-Control", "no-store")
   return next()
 })
-linkedRouter.get("/", async (c) =>
-  c.json({ ...linkedStatus(), account: await cloudAccountStatus() })
-)
+linkedRouter.get("/", async (c) => {
+  const owner = await linkOwner()
+  return c.json({
+    ...linkedStatus(),
+    ...(owner ? { owner } : {}),
+    account: await cloudAccountStatus(),
+  })
+})
 linkedRouter.get("/subscriptions", async (c) => {
   try {
     return c.json(
@@ -110,7 +116,7 @@ linkedRouter.patch("/", async (c) => {
         !body.workspaceId ||
         body.workspaceId.length > 256)
     )
-      return c.json({ error: "Choose a Worktable" }, 400)
+      return c.json({ error: "Choose a plan" }, 400)
     return c.json(
       await setLinkEnabled(body.enabled, body.workspaceId as string | undefined)
     )

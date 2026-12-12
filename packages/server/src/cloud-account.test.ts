@@ -6,6 +6,7 @@ import {
   startLinkedRuntime,
   linkedStatus,
   linkedOpenUrl,
+  linkOwner,
 } from "./linked-runtime.ts"
 import { LinkedHeartbeat } from "@worktable/hosted-contract"
 import { updateServerSettings } from "./settings-store.ts"
@@ -137,7 +138,7 @@ beforeEach(async () => {
     if (url.endsWith("/link")) {
       linkActions++
       linkRequests.push(body)
-      if (body.action === "enable")
+      if (body.action === "enable" && body.workspaceId !== undefined)
         expect(body.workspaceId).toBe("subscription_one")
       if (body.action === "pause") paused = body.paused
       if (body.action === "apps" || body.action === "choose") {
@@ -374,6 +375,11 @@ test("the Settings toggle preserves the MCP URL and share capability, while Unli
   )
   expect(first.mcpUrl).toBe(`${cloud}/api/mcp/w/wl_${"b".repeat(32)}`)
   expect(first.billingWorkspaceId).toBe("subscription_one")
+  // Link stays on after signing out, and still names its account.
+  await signOutCloudAccount()
+  expect(await linkOwner()).toEqual({ id: "owner", email: "owner@example.com" })
+  await startCloudSignIn(origin)
+  await completeCloudSignIn(callback())
   const share = await createDocumentShare({
     kind: "doc",
     spaceId: "notes",
@@ -407,6 +413,8 @@ test("the Settings toggle preserves the MCP URL and share capability, while Unli
   }
   const on = await setLinkEnabled(true)
   expect(on.enabled).toBe(true)
+  // Only a plan the person chose is sent; Cloud keeps the device on its own.
+  expect(linkRequests.at(-1)).not.toHaveProperty("workspaceId")
   expect(on.mcpUrl).toBe(first.mcpUrl)
   // Re-enabling still needs a confirmed relay heartbeat before setup offers it.
   expect((await grokBotInventory([])).grokBotMcpUrl).toBeNull()
@@ -487,4 +495,3 @@ test("Settings learns where the owner's apps work through Link, and moves one to
     code: "LINKED_UNAVAILABLE",
   })
 })
-

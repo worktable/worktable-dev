@@ -123,6 +123,40 @@ async function saveLink(file: string, link: StoredLink) {
     await rm(temporary, { force: true })
   }
 }
+/**
+ * The Cloud account that turned Link on, so Settings can name it once that
+ * account signs out or another signs in. It sits beside the link file, which
+ * older versions read strictly.
+ */
+const LinkOwner = z.object({
+  id: z.string().min(1),
+  email: z.string().optional(),
+  name: z.string().optional(),
+})
+export type LinkOwner = z.infer<typeof LinkOwner>
+const ownerPath = (file: string) => file.replace(/\.json$/, ".owner.json")
+export async function linkOwner(): Promise<LinkOwner | null> {
+  try {
+    return LinkOwner.parse(
+      JSON.parse(await readFile(ownerPath(path()), "utf8"))
+    )
+  } catch {
+    return null
+  }
+}
+async function saveLinkOwner(file: string, owner: LinkOwner | null) {
+  if (!owner) return rm(ownerPath(file), { force: true })
+  const temporary = `${ownerPath(file)}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, JSON.stringify(owner), {
+      mode: 0o600,
+      flag: "wx",
+    })
+    await rename(temporary, ownerPath(file))
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
 const cloudOrigin = linkedCloudOrigin
 /**
  * Where the owner opens this Worktable, for Cloud to link to: the Workspace
@@ -360,7 +394,9 @@ async function enableLink(billingWorkspaceId?: string): Promise<LinkedStatus> {
   const member = worktable ? requireTeamHuman(currentRequestIdentity()!) : null
   return change(async () => {
     const link = await prepareLink()
-    const selected = billingWorkspaceId ?? link.billingWorkspaceId
+    // Only the person's own choice: without one, Cloud keeps a linked
+    // device on its plan. A plan remembered here may be another account's.
+    const selected = billingWorkspaceId
     const account = worktable ? await cloudAccountStatus() : null
     if (worktable && member && account?.user) {
       const binding = requireTeamDatabase()
@@ -419,6 +455,20 @@ async function enableLink(billingWorkspaceId?: string): Promise<LinkedStatus> {
     delete link.teamAuthorizationRequired
     link.billingWorkspaceId = approvedWorkspaceId
     await saveLink(path(), link)
+    // The account Cloud approved this under; an older Cloud doesn't say.
+    const owner =
+      typeof data["ownerSubject"] === "string" ? data["ownerSubject"] : null
+    const user = (account ?? (await cloudAccountStatus())).user
+    await saveLinkOwner(
+      path(),
+      user && user.id === owner
+        ? {
+            id: user.id,
+            ...(user.email ? { email: user.email } : {}),
+            ...(user.name ? { name: user.name } : {}),
+          }
+        : null
+    )
     status = {
       state: "connecting",
       enabled: true,
@@ -492,11 +542,11 @@ export async function disconnectLink(): Promise<void> {
     await revokeAllLinks("link-disconnected")
     if (link) {
       await saveLink(file, { ...link, disabled: true })
+      // An unlinked device has no plan, whoever signs in next.
       status = {
         state: "unlinking",
         enabled: false,
         cloudOrigin: link.cloudOrigin,
-        billingWorkspaceId: link.billingWorkspaceId,
       }
     } else
       status = { state: "unlinked", enabled: false, cloudOrigin: cloudOrigin() }
@@ -643,7 +693,6 @@ function launch(): void {
                 state: "unlinking",
                 enabled: false,
                 cloudOrigin: link.cloudOrigin,
-                billingWorkspaceId: link.billingWorkspaceId,
               }
               const response = await fetch(
                 `${link.cloudOrigin}/linked/disconnect`,
@@ -651,11 +700,11 @@ function launch(): void {
               )
               if (!response.ok) throw new Error("DISCONNECT_FAILED")
               await rm(file, { force: true })
+              await saveLinkOwner(file, null)
               status = {
                 state: "unlinked",
                 enabled: false,
                 cloudOrigin: link.cloudOrigin,
-                billingWorkspaceId: link.billingWorkspaceId,
               }
               return
             }

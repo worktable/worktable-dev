@@ -8,6 +8,7 @@ import { Disclosure } from "@worktable/ui/components/disclosure"
 import { InfoTip } from "@worktable/ui/components/info-tip"
 import { Switch } from "@worktable/ui/components/switch"
 import { cn } from "@worktable/ui/lib/utils"
+import { CLOUD_PLANS, type CloudPlanId } from "@worktable/hosted-contract"
 import {
   Select,
   SelectContent,
@@ -34,6 +35,8 @@ type Status = {
   mcpUrl?: string
   billingWorkspaceId?: string
   teamAuthorizationRequired?: boolean
+  /** The account that turned Link on, when this device knows it. */
+  owner?: { id: string; email?: string; name?: string }
   account: {
     user: { id: string; email?: string; name?: string } | null
     signingIn: boolean
@@ -77,6 +80,36 @@ function LinkStatus({ state }: { state: string }) {
   )
 }
 
+type PlanChoice = {
+  id: string
+  name: string
+  access: string
+  /** From a Cloud that counts slots: the plan, and devices it still links. */
+  plan?: CloudPlanId
+  devicesLeft?: number
+}
+
+/**
+ * "Team · Northwind · 3 devices left". A free plan shows its Worktable's
+ * name only when the person has two of that plan.
+ */
+function planLabel(choice: PlanChoice, choices: PlanChoice[]) {
+  const plan = choice.plan ? CLOUD_PLANS[choice.plan] : undefined
+  if (!plan || choice.devicesLeft === undefined) return choice.name
+  const twin = choices.some(
+    (other) => other !== choice && other.plan === choice.plan
+  )
+  const left =
+    choice.devicesLeft === 0
+      ? "No devices left"
+      : `${choice.devicesLeft} ${choice.devicesLeft === 1 ? "device" : "devices"} left`
+  return [
+    plan.name,
+    plan.amount === 0 && !twin ? "Free" : choice.name,
+    left,
+  ].join(" · ")
+}
+
 function LinkDetails() {
   return (
     <InfoTip label="About Worktable Link">
@@ -109,9 +142,7 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   const subscriptions = useQuery({
     queryKey: ["linked-subscriptions", query.data?.account.user?.id],
     queryFn: () =>
-      fetchJSON<{
-        worktables: Array<{ id: string; name: string; access: string }>
-      }>("/api/linked/subscriptions"),
+      fetchJSON<{ worktables: PlanChoice[] }>("/api/linked/subscriptions"),
     enabled: active && Boolean(query.data?.account.user),
   })
   const userId = query.data?.account.user?.id
@@ -119,15 +150,23 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
   const setSubscriptionId = (id: string | null) =>
     setChosen(id ? { userId, id } : null)
   // A choice made here wins over the stored one, so a paused or locked link
-  // can move to another subscription.
+  // can move to another subscription. The stored one counts only while it is
+  // this account's: after unlinking, another account may have signed in.
   // With none, Cloud starts the account's free plan for this device.
-  const noWorktables = subscriptions.data?.worktables.length === 0
+  const worktables = subscriptions.data?.worktables
+  const noWorktables = worktables?.length === 0
+  const storedSubscription = worktables?.some(
+    (worktable) => worktable.id === query.data?.billingWorkspaceId
+  )
+    ? query.data?.billingWorkspaceId
+    : undefined
   const selectedSubscription =
     subscriptionId ??
-    query.data?.billingWorkspaceId ??
-    (subscriptions.data?.worktables.length === 1
-      ? subscriptions.data.worktables[0]!.id
-      : undefined)
+    storedSubscription ??
+    (worktables?.length === 1 ? worktables[0]!.id : undefined)
+  const selectedChoice = worktables?.find(
+    (worktable) => worktable.id === selectedSubscription
+  )
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ["linked"] })
     void client.invalidateQueries({ queryKey: ["system", "deployment"] })
@@ -252,10 +291,17 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
     toggle.isPending ||
     disconnect.isPending ||
     data.state === "unlinking"
+  // Signing out leaves Link on, so the page names the account it uses.
+  const linkOwner =
+    linked && data.owner && data.owner.id !== data.account.user?.id
+      ? data.owner.email || data.owner.name || "another account"
+      : null
   const linkTooltip = !data.account.user
-    ? "Sign in to Worktable Cloud to enable this connection."
+    ? data.enabled
+      ? "Sign in to Worktable Cloud to change this connection."
+      : "Sign in to Worktable Cloud to enable this connection."
     : !data.enabled && !selectedSubscription && !noWorktables
-      ? "Choose a Worktable for this device."
+      ? "Choose a plan for this device."
       : disconnect.isPending || data.state === "unlinking"
         ? "Unlinking this device…"
         : toggle.isPending
@@ -317,7 +363,7 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
                 htmlFor="link-subscription"
                 className="text-sm font-medium"
               >
-                Worktable
+                Plan
               </label>
               <Select
                 value={selectedSubscription ?? ""}
@@ -325,18 +371,22 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
                 disabled={toggle.isPending}
               >
                 <SelectTrigger ref={selectRef} id="link-subscription">
-                  <SelectValue placeholder="Choose a Worktable">
-                    {
-                      subscriptions.data?.worktables.find(
-                        (worktable) => worktable.id === selectedSubscription
-                      )?.name
-                    }
+                  <SelectValue placeholder="Choose a Plan">
+                    {selectedChoice && planLabel(selectedChoice, worktables!)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent container={selectContainer}>
-                  {subscriptions.data?.worktables.map((worktable) => (
-                    <SelectItem key={worktable.id} value={worktable.id}>
-                      {worktable.name}
+                  {worktables?.map((worktable) => (
+                    <SelectItem
+                      key={worktable.id}
+                      value={worktable.id}
+                      // A full plan still covers a device already on it.
+                      disabled={
+                        worktable.devicesLeft === 0 &&
+                        worktable.id !== storedSubscription
+                      }
+                    >
+                      {planLabel(worktable, worktables)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -393,6 +443,11 @@ export function CloudSection({ active: enabled }: { active?: boolean } = {}) {
               )}
             </div>
           </div>
+          {linkOwner && (
+            <p className="-mt-3 text-sm [overflow-wrap:anywhere] text-muted-foreground">
+              Linked to {linkOwner}
+            </p>
+          )}
           {data.mcpUrl && (
             <Disclosure title="Connect another app">
               <div className="flex flex-col gap-3">

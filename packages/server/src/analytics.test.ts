@@ -23,6 +23,7 @@ import {
   shutdownAnalytics,
   withAnalyticsContext,
 } from "./analytics"
+import { drainActivity } from "./activity-log"
 import { createRecord, updateRecord } from "./record-store"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace"
 import { setAppDirOverride } from "./app-storage"
@@ -141,6 +142,7 @@ afterEach(async () => {
     runtime = undefined
   }
   await shutdownAnalytics()
+  await drainActivity()
   server.stop(true)
   names.forEach((name, index) => {
     if (previous[index] === undefined) delete process.env[name]
@@ -774,10 +776,22 @@ describe("consented committed-work analytics", () => {
     identity.scopes = []
     await call({ query: "Private reported search" }, "search", verification)
     expect(JSON.parse(report!)).toMatchObject({
-      calls: [{ tool: "search", outcome: "denied" }],
+      calls: [{ tool: "search", outcome: "denied", failureReason: "permission" }],
       saved: [],
     })
     expect(report).not.toContain("Private")
+    identity.team!.joinPending = true
+    for (const [tool, input] of [
+      ["search", { query: "Private search" }],
+      ["fetch", { id: "Private document" }],
+    ] as const) {
+      expect((await call(input, tool, verification)).result.isError).toBe(true)
+      expect(JSON.parse(report!)).toMatchObject({
+        calls: [{ tool, outcome: "denied", failureReason: "approval_pending" }],
+        saved: [],
+      })
+      expect(report).not.toContain("Private")
+    }
     await flushAnalytics()
     expect(events).toHaveLength(sent)
   })

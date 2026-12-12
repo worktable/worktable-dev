@@ -367,6 +367,46 @@ test("expanding a rich text table keeps block controls beside the table", async 
     .toBeCloseTo(collapsedWidth, 0)
 })
 
+test("a diagram's tools sit above it on a touch screen, not over the drawing", async ({
+  browser,
+}) => {
+  const created = await fetch(`${harness.apiUrl}/api/spaces/layout/docs/diagram`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      content: [
+        item("heading", "Diagram", { props: { level: 1 } }),
+        {
+          type: "mermaid",
+          props: {
+            data: "graph LR\n  Idea --> Draft --> Review --> Shipped",
+            title: "Work flow",
+          },
+        },
+      ],
+    }),
+  })
+  expect(created.ok).toBe(true)
+  // A phone has no hover, so the tools stay in view.
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  })
+  const page = await context.newPage()
+  await page.goto(appUrl("/spaces/layout/documents/diagram"))
+  const diagram = page.locator(".bn-editor .worktable-diagram").first()
+  const drawing = diagram.locator(".mermaid-diagram-area svg")
+  await expect(drawing).toBeVisible({ timeout: 30_000 })
+  const tools = diagram.locator(".worktable-diagram-controls")
+  await expect(tools).toBeVisible()
+  await expect(tools.getByRole("button", { name: "Full screen" })).toBeVisible()
+  const toolsBox = (await tools.boundingBox())!
+  const drawingBox = (await drawing.boundingBox())!
+  expect(toolsBox.y + toolsBox.height).toBeLessThanOrEqual(drawingBox.y)
+  await context.close()
+})
+
 test("wide Markdown tables and long links stay inside the page on a phone", async ({
   page,
 }) => {

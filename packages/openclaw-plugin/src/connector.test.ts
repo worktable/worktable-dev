@@ -797,6 +797,18 @@ describe("OpenClaw Worktable connector", () => {
       }),
     ])
     expect(client.failed).toHaveLength(1)
+
+    // A person's reply to Atlas asks nothing, but it gets a response: the
+    // turn says so, and doesn't end quietly.
+    const reply = delivery("msg_reply", "thr_reply", "Thanks. Please also tell the press team.")
+    reply.message.responseRequest = undefined
+    reply.turn = { id: "trn_reply", messages: [reply.message], asks: [], personReplies: ["msg_reply"], connectedBy: {} }
+    client.deliveries.push(reply)
+    expect(await connector.processOne()).toBe(true)
+    expect(dispatcher.calls.at(-1)!.agentBody).toContain("(replies to you):\nThanks. Please also tell the press team.")
+    expect(dispatcher.calls.at(-1)!.agentBody).toContain("A person replied to you. Answer them")
+    expect(client.replies.at(-1)).toMatchObject({ responseTo: "msg_reply" })
+    expect(client.failed).toHaveLength(1)
   })
 
   it("never lets words of an author it refuses reach the agent when others wrote before its answer", async () => {

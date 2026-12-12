@@ -452,6 +452,19 @@ async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_be
     assert not any("email everyone" in turn.body for turn in dispatcher.turns)
     assert (tools.replies[-1]["body"], tools.replies[-1]["readThrough"]) == ("The pilot email, drafted.", 6)
 
+    # A person's reply to Hermes asks nothing, but it gets a response: the turn
+    # says so, and saying nothing doesn't end it quietly.
+    reply = claimed("msg_reply", body="Thanks. Please also tell the press team.")
+    reply["turn"] = {"id": "trn_reply", "messages": [reply["message"]], "asks": [], "personReplies": ["msg_reply"], "connectedBy": {}}
+    dispatcher.replies.append("I can't reach the press team from here.")
+
+    await subject.handle(reply)
+
+    assert "(replies to you):" in dispatcher.turns[-1].body
+    assert "A person replied to you. Answer them" in dispatcher.turns[-1].body
+    assert tools.replies[-1]["body"] == "I can't reach the press team from here."
+    assert len(tools.failures) == 1
+
 
 async def test_runs_the_message_again_when_hermes_does_not_resume_it():
     tools = FakeTools()

@@ -63,6 +63,8 @@ QUIET_NOTE = (
     "Nothing here asks you to answer. Reply only if you have something useful to add; otherwise "
     "reply NO_REPLY."
 )
+# A person replied to the agent: they get a response, even a short one.
+REPLY_NOTE = "A person replied to you. Answer them, even if only to say what you can't do from here."
 
 
 # What an agent replies to say it has nothing to add.
@@ -75,9 +77,10 @@ def says_nothing(reply: str) -> bool:
 
 
 def quiet_allowed(delivery: dict) -> bool:
-    """Nothing in the turn asks for an answer, so it may end without one."""
+    """Nothing in the turn asks for an answer, and no person replied to the agent, so it may end
+    without one."""
     turn = delivery.get("turn")
-    return bool(turn) and not turn.get("asks")
+    return bool(turn) and not turn.get("asks") and not turn.get("personReplies")
 
 
 def whole_turn(delivery: dict) -> bool:
@@ -90,13 +93,15 @@ def turn_text(delivery: dict) -> str:
     """A turn as the agent reads it: who wrote what, and what asks it."""
     turn = delivery["turn"]
     asks = set(turn.get("asks") or [])
+    replies = set(turn.get("personReplies") or [])
     lines: list[str] = []
     if delivery.get("interrupted"):
         lines += [INTERRUPTED_NOTE, ""]
     for message in turn.get("messages") or []:
         author = author_of(delivery, message)
-        lines += [f"{author['name']}{' (asks you)' if message.get('id') in asks else ''}:", message.get("body") or "", ""]
-    lines.append("Answer what asks you." if asks else QUIET_NOTE)
+        mark = " (asks you)" if message.get("id") in asks else " (replies to you)" if message.get("id") in replies else ""
+        lines += [f"{author['name']}{mark}:", message.get("body") or "", ""]
+    lines.append("Answer what asks you." if asks else REPLY_NOTE if replies else QUIET_NOTE)
     return "\n".join(lines)
 
 

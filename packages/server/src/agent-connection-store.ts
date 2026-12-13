@@ -48,6 +48,7 @@ import {
   revokeToken,
   rotateAgentToken,
   setTokenScopes,
+  verifyToken,
   type TokenIdentity,
   type TokenMetadata,
 } from "./token-store.ts"
@@ -882,6 +883,24 @@ function memberConnection(
 }
 
 /** The agent an app connected with a credential made here is, if any. */
+/** The agent connected straight here that signs in with this key. */
+export async function directAgentForKey(
+  key: string
+): Promise<AgentConnection | null> {
+  const id = /^wt_([0-9a-f]{12})_/.exec(key)?.[1]
+  if (!id || teamsEnabled() || !(await verifyToken(key))) return null
+  const [file, tokens] = await Promise.all([loadFile(), listTokens()])
+  const stored = allConnections(file, tokens, getWorkspaceRoot()).find(
+    (connection) => connection.credentialId === id
+  )
+  if (!stored) return null
+  return (
+    (await listAgentConnections()).find(
+      (connection) => connection.id === stored.id && !connection.link
+    ) ?? null
+  )
+}
+
 export async function findAppAgent(
   label: DirectAgentLabel
 ): Promise<AgentConnection | null> {

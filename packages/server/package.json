@@ -11,6 +11,7 @@
     "./mcp-in-process": "./src/mcp/in-process.ts",
     "./runtime": "./src/runtime.ts",
     "./app-storage": "./src/app-storage.ts",
+    "./agent-move": "./src/agent-move.ts",
     "./mcp-surface": "./src/mcp/surface.ts",
     "./release-info": "./src/release-info.ts",
     "./contents-protocol": "./src/contents-protocol.ts",

@@ -260,12 +260,15 @@ export async function completeCloudSignIn(
 }
 
 /** Caller holds the account lock; rotated refresh tokens are saved even on a verification outage. */
-async function refresh(file: string): Promise<Account> {
+async function refresh(
+  file: string,
+  origin = linkedCloudOrigin()
+): Promise<Account> {
   const refreshingAttempt = attempt
   const account = await read(file)
   if (
     !account ||
-    account.cloudOrigin !== linkedCloudOrigin() ||
+    account.cloudOrigin !== origin ||
     account.workspaceEpoch !== (await getWorkspaceCollaborationEpoch())
   )
     throw new Error("Sign in to Worktable Cloud.")
@@ -386,8 +389,8 @@ async function cloudLocalIntent(
     `${file}.lock`,
     { label: "Cloud account" },
     async () => {
-      const account = await refresh(file)
-      if (account.cloudOrigin !== origin) return false
+      // The link's own Cloud, which `worktable login` names too.
+      const account = await refresh(file, origin)
       const response = await request(
         origin,
         path.slice("/gateway/local/".length),

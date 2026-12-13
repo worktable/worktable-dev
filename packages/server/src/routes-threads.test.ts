@@ -116,6 +116,20 @@ afterEach(async () => {
 })
 
 describe("thread REST routes", () => {
+  it("previews a restored draft only for its uploader until removal", async () => {
+    const path = "/api/threads/uploads"
+    const upload = await app.request(path + "?name=notes.txt", {
+      method: "PUT",
+      body: "Private draft",
+    })
+    expect(upload.status).toBe(201)
+    const url = path + "/" + (await upload.json()).id
+    expect((await buildApp(atlas).request(url)).status).toBe(404)
+    expect(await (await app.request(url)).text()).toBe("Private draft")
+    expect((await app.request(url, { method: "DELETE" })).status).toBe(204)
+    expect((await app.request(url)).status).toBe(404)
+  })
+
   it("allows naming on released tools and rejects stale edits without changing the conversation", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     try {

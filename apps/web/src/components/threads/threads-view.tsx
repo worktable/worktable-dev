@@ -1,4 +1,4 @@
-import { useThreadComposerTools } from "./thread-composer-tools"
+import { useThreadComposerTools } from "./use-thread-composer-tools"
 import { threadDraftBody } from "@/lib/thread-content"
 import {
   lazy,
@@ -1350,7 +1350,7 @@ function ThreadResponseIdentityMenu({
                       type="button"
                       size="xs"
                       variant="ghost"
-                      className="max-w-48 min-w-0 rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11"
+                      className="max-w-48 min-w-0 max-sm:max-w-[28vw] rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11"
                       aria-label={`Change ${selected.name}`}
                     />
                   }

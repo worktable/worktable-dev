@@ -1,9 +1,12 @@
 import {
   ThreadAddMenu,
   DocOption,
-  type ThreadDocOption,
-  type useThreadComposerTools,
+  DraftTray,
 } from "./threads/thread-composer-tools"
+import type {
+  ThreadDocOption,
+  useThreadComposerTools,
+} from "./threads/use-thread-composer-tools"
 import {
   useCallback,
   useId,
@@ -81,11 +84,7 @@ interface ComposerProps {
   onMentionIdentityIdsChange?: (identityIds: string[]) => void
   onMentionSelect?: (identityId: string) => void
   placement?: "docked" | "inline"
-  /**
-   * Chat: a conversation's composer. Several lines with a row of tools and
-   * send under them on a wide screen; one line that grows with the text on a
-   * phone. Stacked: the text above a row of tools and send, everywhere.
-   */
+  /** Chat keeps the controls inline until the message wraps. */
   layout?: "stacked" | "chat"
 }
 
@@ -95,8 +94,8 @@ const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
 const SIZES = {
   chat: {
-    box: "rounded-[1.375rem] sm:rounded-2xl",
-    text: "px-4 py-2.5 text-base leading-6 sm:pt-3 sm:pb-1 md:text-[0.9375rem]",
+    box: "rounded-[1.5rem]",
+    text: "px-1 py-2.5 text-base leading-6 md:text-[0.9375rem]",
     toolbar: "",
   },
   regular: {
@@ -145,6 +144,24 @@ export function Composer({
 }: ComposerProps) {
   const line = layout === "chat"
   const sizing = SIZES[line ? "chat" : size]
+  const compactMeasure = useRef<HTMLDivElement>(null)
+  const [wrapped, setWrapped] = useState(false)
+  const expanded = line && value.length > 0 && (wrapped || value.includes("\n"))
+  const textStyle = cn(sizing.text, expanded && "px-2.5 pb-1")
+  // Measure at the compact width even when the field spans the whole row.
+  // Otherwise moving the buttons down can make the text fit and flip it back.
+  useLayoutEffect(() => {
+    const measure = compactMeasure.current
+    if (!measure) return
+    const observer = new ResizeObserver(([entry]) => {
+      setWrapped(
+        entry.contentRect.height >
+          parseFloat(getComputedStyle(measure).lineHeight) + 1
+      )
+    })
+    observer.observe(measure)
+    return () => observer.disconnect()
+  }, [line])
   const errorId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionAnchorRef = useRef<HTMLSpanElement>(null)
@@ -222,7 +239,7 @@ export function Composer({
     .filter((target) => mentionIdentityIds.includes(target.id))
     .map((target) => target.name)
 
-  const sendButtonWith = (className?: string) => (
+  const sendButton = (
     <TooltipProvider delay={500}>
       <Tooltip>
         <TooltipTrigger
@@ -230,7 +247,7 @@ export function Composer({
             <Button
               type="button"
               size="icon-sm"
-              className={cn("shrink-0 rounded-full", className)}
+              className="shrink-0 rounded-full max-sm:size-11"
               aria-label={label}
               disabled={!ready}
               onMouseDown={keepFocus}
@@ -250,7 +267,6 @@ export function Composer({
       </Tooltip>
     </TooltipProvider>
   )
-  const sendButton = sendButtonWith("max-sm:size-11")
 
   const updateMentionQuery = (nextValue: string, cursor: number) => {
     const nextMention = threadMentionQuery(nextValue, cursor)
@@ -309,7 +325,13 @@ export function Composer({
   }
 
   const textField = (
-    <div className="relative w-full min-w-0 flex-1">
+    <div
+      className={cn(
+        "relative w-full min-w-0 flex-1",
+        line &&
+          (expanded ? "col-span-full row-start-1" : "col-start-2 row-start-2")
+      )}
+    >
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -317,7 +339,7 @@ export function Composer({
         <div
           ref={mentionMirrorRef}
           className={cn(
-            sizing.text,
+            textStyle,
             // Spans would otherwise take the global span letter
             // spacing, wider than the textarea's.
             "box-content break-words whitespace-pre-wrap text-foreground [&_span]:tracking-[inherit]"
@@ -435,10 +457,9 @@ export function Composer({
           : {})}
         placeholder={placeholder}
         className={cn(
-          sizing.text,
+          textStyle,
           "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:font-normal placeholder:text-muted-foreground",
-          // A chat composer is one line on a phone, two on a wider screen.
-          line ? "min-h-11 sm:min-h-[calc(2lh+1rem)]" : "min-h-[calc(2lh+1rem)]"
+          line ? "min-h-11" : "min-h-[calc(2lh+1rem)]"
         )}
       />
       <Popover
@@ -451,7 +472,7 @@ export function Composer({
           <PopoverContent
             anchor={mentionAnchorRef}
             align="start"
-            side={line ? "top" : "bottom"}
+            side={line && placement === "docked" ? "top" : "bottom"}
             sideOffset={4}
             initialFocus={false}
             finalFocus={false}
@@ -552,7 +573,7 @@ export function Composer({
           )}
           data-disabled={disabled || undefined}
         >
-          {tools?.tray}
+          {tools?.tray && <DraftTray {...tools.tray} />}
           {replyContext ? (
             <InputGroupAddon
               align="block-start"
@@ -591,7 +612,6 @@ export function Composer({
                 align="block-end"
                 className={cn("justify-end gap-2 pt-0", sizing.toolbar)}
               >
-                {addMenu}
                 {toolbarActions && (
                   <div
                     ref={toolbarRef}
@@ -604,28 +624,28 @@ export function Composer({
               </InputGroupAddon>
             </>
           ) : (
-            <>
-              <div className="flex w-full min-w-0 items-end">
-                {textField}
-                {/* A phone keeps send on the text's line. */}
-                <div className="shrink-0 p-1 sm:hidden">
-                  {sendButtonWith("size-9")}
-                </div>
+            <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center px-1.5 py-1">
+              {textField}
+              <div className="col-start-1 row-start-2 flex items-center gap-1">
+                {addMenu}
+                {toolbarActions}
               </div>
-              {/* Tools on the left, a place for what's to come; send on the right. */}
               <div
-                className={cn(
-                  "flex w-full items-center gap-1 px-2 pb-2",
-                  !tools && !toolbarActions && "max-sm:hidden"
-                )}
+                aria-hidden="true"
+                className="pointer-events-none invisible col-start-2 row-start-2 h-0 overflow-hidden"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-1">
-                  {addMenu}
-                  {toolbarActions}
+                <div
+                  ref={compactMeasure}
+                  className={cn(sizing.text, "break-words whitespace-pre-wrap")}
+                >
+                  {value}
+                  {"\u200b"}
                 </div>
-                <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
               </div>
-            </>
+              <div className="col-start-3 row-start-2 flex items-center">
+                {sendButton}
+              </div>
+            </div>
           )}
         </InputGroup>
         {error ? (

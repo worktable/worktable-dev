@@ -25,11 +25,8 @@ import { AlertTriangle } from "lucide-react"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { mergeRefs, usePaneWidth } from "@/hooks/use-pane-width"
 import { containsHtml } from "@/lib/markdown-html-detect"
-import {
-  InLink,
-  MarkdownPre,
-  ViewableImage,
-} from "@/components/document/markdown-blocks"
+import { InLink } from "@/components/document/markdown-link-context"
+import { MarkdownPre, ViewableImage } from "@/components/document/markdown-blocks"
 import { DocTable } from "@/components/document/doc-table"
 import { DocDetails, DocSummary } from "@/components/document/doc-details"
 import { DataTooltips } from "@/components/document/data-tooltip"

@@ -27,7 +27,7 @@ export function threadFileHref(file: ThreadFile) {
 export function threadLinkLabel(name: string) {
   return name
     .replace(/[\r\n]/g, " ")
-    .replace(/[&@\[\]\\*_`<>~]/g, (c) => `&#${c.charCodeAt(0)};`)
+    .replace(/[&@[\]\\*_`<>~]/g, (c) => `&#${c.charCodeAt(0)};`)
 }
 export function threadFileMarkdown(file: ThreadFile) {
   return `[${threadLinkLabel(file.name)}](${threadFileHref(file)})`

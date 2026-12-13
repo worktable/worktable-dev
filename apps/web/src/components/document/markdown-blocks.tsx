@@ -1,6 +1,5 @@
 import {
   Suspense,
-  createContext,
   isValidElement,
   lazy,
   useContext,
@@ -13,11 +12,11 @@ import { AlertTriangle } from "lucide-react"
 import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { useTheme } from "@/components/theme-provider"
 import { viewableImage } from "@/lib/viewable-images"
+import { InLink } from "./markdown-link-context"
 import { CodeBlock } from "./code-block"
 import { DocDetails, DocSummary } from "./doc-details"
 import "@/styles/document-controls.css"
-/** Inside a link, an image keeps the link's click and focus. */
-export const InLink = createContext(false)
+
 /**
  * A Doc's image, which opens in the viewer. Once it has loaded as one the
  * viewer shows, it takes focus too, so the keyboard can open it.

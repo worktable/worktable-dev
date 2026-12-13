@@ -351,6 +351,7 @@
 }
 
 :root[data-code-wrap="true"] .worktable-markdown pre code,
+:root[data-code-wrap="true"] .typeset-thread .worktable-code pre code,
 .worktable-markdown .worktable-code[data-wrap] pre code {
   width: auto;
   white-space: pre-wrap;

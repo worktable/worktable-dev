@@ -893,13 +893,16 @@ test("links a Doc without asking an agent and opens an attached picture and diag
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL9WQAAAABJRU5ErkJggg==",
     "base64"
   )
-  await page
-    .locator("[data-composer-layout] input[type=file]")
-    .setInputFiles({
-      name: "Screenshot @Atlas.png",
-      mimeType: "image/png",
-      buffer: png,
-    })
+  await page.locator("[data-composer-layout] input[type=file]").setInputFiles({
+    name: "Screenshot @Atlas.png",
+    mimeType: "image/png",
+    buffer: png,
+  })
+  const dialog = page.getByRole("dialog")
+  await page.getByRole("img", { name: "Screenshot @Atlas.png" }).click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
   await page.getByRole("button", { name: "Send message" }).click()
   await expect(page).toHaveURL(/\/threads\/worktable\/thr_/)
   const threadId = new URL(page.url()).pathname.split("/").at(-1)!
@@ -924,7 +927,18 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   await expect(page.getByText("Saved Screenshot @Atlas.png")).toBeVisible()
   await page.setViewportSize({ width: 390, height: 844 })
   const reply = page.locator("[data-composer-layout] textarea")
-  await page.getByRole("button", { name: "Add to message" }).click()
+  const add = page.getByRole("button", { name: "Add to message" })
+  const controlsBelow = async () => {
+    const box = (await reply.boundingBox())!
+    return (await add.boundingBox())!.y >= box.y + box.height - 1
+  }
+  await reply.fill("short")
+  await expect.poll(controlsBelow).toBe(false)
+  await reply.fill("This message should wrap onto several lines. ".repeat(3))
+  await expect.poll(controlsBelow).toBe(true)
+  await reply.fill("")
+  await expect.poll(controlsBelow).toBe(false)
+  await add.click()
   await page.getByRole("menuitem", { name: "Link a Doc or file" }).click()
   await expect(page.getByRole("option", { name: /Atlas plan/i })).toBeVisible()
   await expect(
@@ -937,6 +951,11 @@ test("links a Doc without asking an agent and opens an attached picture and diag
     clipboardData.items.add(
       new File(["File-only reply"], "notes.txt", { type: "text/plain" })
     )
+    clipboardData.items.add(
+      new File(["Day,Seats\nSaturday,99\nSunday,102"], "sailings.csv", {
+        type: "text/csv",
+      })
+    )
     box.dispatchEvent(
       new ClipboardEvent("paste", {
         clipboardData,
@@ -945,7 +964,17 @@ test("links a Doc without asking an agent and opens an attached picture and diag
       })
     )
   })
+  await page.getByRole("button", { name: "notes.txt", exact: true }).click()
+  await expect(dialog.getByText("File-only reply")).toBeVisible()
+  await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Send message" }).click()
+  const conversation = page.getByRole("region", { name: "Thread conversation" })
+  await conversation
+    .getByRole("button", { name: "sailings.csv", exact: true })
+    .click()
+  await dialog.getByRole("textbox", { name: "Search rows" }).fill("Sunday")
+  await expect(dialog.getByText("1 of 2 rows")).toBeVisible()
+  await page.keyboard.press("Escape")
   const download = page.getByRole("button", { name: "Download notes.txt" })
   await expect(download).toBeVisible()
   const result = await page.request.get(
@@ -964,6 +993,10 @@ test("links a Doc without asking an agent and opens an attached picture and diag
       "| --- | --- | --- | --- | --- | --- |",
       "| Throughput | 10000 | 15000 | 20000 | 25000 | 30000 |",
       "",
+      "```text",
+      "word ".repeat(50),
+      "```",
+      "",
       "```mmd",
       "invalid chart",
       "```",
@@ -980,4 +1013,13 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   await expect(page.getByRole("button", { name: "Expand table" })).toBeVisible()
   await page.getByRole("button", { name: "Expand table" }).click()
   await expect(page.getByRole("dialog").getByText("Throughput")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+
+  const code = page.locator(".worktable-code pre").filter({ hasText: "word" })
+  const overflows = () =>
+    code.evaluate((e) => e.scrollWidth > e.clientWidth + 1)
+  expect(await overflows()).toBe(true)
+  await page.getByRole("button", { name: "Wrap lines" }).first().click()
+  await expect.poll(overflows).toBe(false)
 })

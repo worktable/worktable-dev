@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import {
+  THREAD_FILE_LIMIT,
+  ThreadFileSchema,
+  type ThreadLocation,
+} from "@worktable/types"
+import { toast } from "@worktable/ui/components/sonner"
+import { createClientId } from "@/lib/client-id"
+import { authenticatedFetch, BASE_URL, fetchJSON } from "@/lib/http"
+import { recentQueryOptions } from "@/lib/lifetime"
+import { searchQueryOptions, useSpaces } from "@/lib/queries"
+import { threadBase } from "@/lib/threads-api"
+import type { ThreadDraftState } from "@/lib/thread-submission"
+import { docToken, type DraftUpload } from "@/lib/thread-content"
+import type { ThreadMentionQuery } from "@/lib/thread-mentions"
+
+export interface ThreadDocOption {
+  id: string
+  name: string
+  doc: { spaceId: string; path: string; spaceName?: string; formatId?: string }
+}
+
+function useDocOptions(query: string | undefined, location: ThreadLocation) {
+  const { data: spaces } = useSpaces()
+  const recent = useQuery({
+    ...recentQueryOptions({
+      sort: "updated",
+      includeTemporary: false,
+      limit: 30,
+    }),
+    enabled: query === "",
+  })
+  // Filter people locally on every keystroke, and search the workspace
+  // only once the person pauses. Never offer results for a previous query.
+  const [settled, setSettled] = useState<string>()
+  useEffect(() => {
+    if (!query) return
+    const timer = setTimeout(() => setSettled(query), 160)
+    return () => clearTimeout(timer)
+  }, [query])
+  const result = useQuery({
+    ...searchQueryOptions(
+      {
+        query: settled ?? "",
+        kind: "doc",
+        maxResults: 30,
+      },
+      { refreshWhileIndexing: false }
+    ),
+    enabled: Boolean(query) && settled === query,
+  })
+  if (query === undefined) return { options: [], searching: false }
+  if (query && query !== settled) return { options: [], searching: true }
+  const docs = query
+    ? (result.data ?? []).flatMap((item) =>
+        item.type === "doc" && item.path && item.documentKind !== "conflict"
+          ? [
+              {
+                spaceId: item.spaceId,
+                path: item.path,
+                title: item.title,
+                format: item.format,
+              },
+            ]
+          : []
+      )
+    : (recent.data?.items ?? []).map(({ spaceId, document }) => ({
+        spaceId,
+        ...document,
+      }))
+  if (location.kind === "space")
+    docs.sort(
+      (a, b) =>
+        Number(b.spaceId === location.spaceId) -
+        Number(a.spaceId === location.spaceId)
+    )
+  const options: ThreadDocOption[] = docs
+    .slice(0, 6)
+    .map(({ spaceId, path, title, format }) => ({
+      id: "doc-" + encodeURIComponent(spaceId + "/" + path),
+      name: title,
+      doc: {
+        spaceId,
+        path,
+        formatId: format?.id,
+        spaceName: spaces?.find((s) => s.id === spaceId)?.name,
+      },
+    }))
+  return { options, searching: (query ? result : recent).isLoading }
+}
+
+type UpdateDraft = (
+  update: (current: ThreadDraftState) => ThreadDraftState
+) => void
+
+export function useThreadComposerTools(
+  draft: ThreadDraftState,
+  location: ThreadLocation,
+  update: UpdateDraft
+) {
+  const [search, setSearch] = useState<{ key: string; query: string }>()
+  const { options, searching } = useDocOptions(
+    search?.key === draft.key ? search.query : undefined,
+    location
+  )
+  const uploads = draft.uploads ?? []
+  const base = BASE_URL + threadBase(location) + "/uploads"
+  const change = (fn: (items: DraftUpload[]) => DraftUpload[]) =>
+    update((d) => ({ ...d, uploads: fn(d.uploads ?? []) }))
+  const removed = useRef(new Set<string>())
+  function discard(id: string) {
+    void authenticatedFetch(base + "/" + id, { method: "DELETE" }).catch(
+      () => {}
+    )
+  }
+  const upload = async (item: DraftUpload) => {
+    if (!item.source) return
+    const patch = (fields: Partial<DraftUpload>) =>
+      change((items) =>
+        items.map((i) => (i.key === item.key ? { ...i, ...fields } : i))
+      )
+    try {
+      const response = await authenticatedFetch(
+        base + "?name=" + encodeURIComponent(item.name),
+        { method: "PUT", body: item.source }
+      )
+      const data = await response.json()
+      if (!response.ok) {
+        patch({ error: data.error || "Upload failed." })
+        return
+      }
+      const file = ThreadFileSchema.parse(data)
+      if (removed.current.has(item.key)) discard(file.id)
+      else patch({ file })
+    } catch {
+      patch({ error: "Upload failed." })
+    } finally {
+      removed.current.delete(item.key)
+    }
+  }
+  function add(files: File[]) {
+    if (files.length + uploads.length > THREAD_FILE_LIMIT) {
+      toast.error(`Attach up to ${THREAD_FILE_LIMIT} files at a time.`)
+      return
+    }
+    const selected = files.map((source) => ({
+      key: createClientId("upload"),
+      name: source.name || "file",
+      source,
+    }))
+    change((items) => [...items, ...selected])
+    for (const file of selected) void upload(file)
+  }
+  function remove(item: DraftUpload) {
+    change((items) => items.filter((i) => i.key !== item.key))
+    if (item.file) discard(item.file.id)
+    else if (item.source && !item.error) removed.current.add(item.key)
+  }
+  async function link(option: ThreadDocOption, mention: ThreadMentionQuery) {
+    const { spaceId, path } = option.doc
+    const token = docToken(option.name, draft.value)
+    const value =
+      draft.value.slice(0, mention.start) +
+      token +
+      " " +
+      draft.value.slice(mention.end)
+    const doc = { token, title: option.name, spaceId, path, documentId: "" }
+    update((d) => ({ ...d, value, docs: [...(d.docs ?? []), doc] }))
+    try {
+      const { documentId } = await fetchJSON<{ documentId: string }>(
+        `/api/spaces/${encodeURIComponent(spaceId)}/documents/reference?path=${encodeURIComponent(path)}`,
+        { method: "POST" }
+      )
+      update((d) => ({
+        ...d,
+        docs: d.docs?.map((item) =>
+          item === doc ? { ...item, documentId } : item
+        ),
+      }))
+    } catch {
+      update((d) => ({
+        ...d,
+        docs: d.docs?.filter((item) => item !== doc),
+        value: d.value.replace(token, option.name.replaceAll("@", "＠")),
+      }))
+      toast.error("Couldn’t link this Doc. Its name was kept as text.")
+    }
+  }
+  return {
+    options,
+    searching,
+    add,
+    link,
+    docTokens: draft.docs?.map((doc) => doc.token),
+    query: (query?: string) =>
+      setSearch(query === undefined ? undefined : { query, key: draft.key }),
+    hasFiles: uploads.length > 0,
+    busy:
+      uploads.some((i) => !i.file) || draft.docs?.some((d) => !d.documentId),
+    tray: uploads.length
+      ? {
+          uploads,
+          base,
+          remove,
+          retry(item: DraftUpload) {
+            change((items) =>
+              items.map((i) => (i === item ? { ...i, error: undefined } : i))
+            )
+            void upload(item)
+          },
+        }
+      : null,
+  }
+}

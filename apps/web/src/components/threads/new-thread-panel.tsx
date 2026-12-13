@@ -99,39 +99,36 @@ export function NewThreadPanel({
                 mentionIdentityIds={mentionIdentityIds}
                 onMentionIdentityIdsChange={onMentionIdentityIdsChange}
                 placement="inline"
-                toolbarActions={
-                  <>
-                    {locationControl ?? (
-                      <span className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground max-sm:h-11">
-                        <span className="max-w-32 truncate">
-                          {locationLabel}
-                        </span>
-                      </span>
-                    )}
-                    <ComposerSeparator />
-                    <ParticipantSelect
-                      label="Reply from"
-                      prefix="Reply from"
-                      choices={[
-                        { id: "unaddressed", name: "No one" },
-                        ...(recipient && !selectedParticipant
-                          ? [{ id: recipient, name: "Unavailable participant" }]
-                          : []),
-                        ...participants.map((participant) => ({
-                          id: participant.id,
-                          name: participant.name,
-                          participant,
-                        })),
-                      ]}
-                      value={recipient || "unaddressed"}
-                      onChange={(value) =>
-                        onRecipientChange(value === "unaddressed" ? "" : value)
-                      }
-                      className="max-w-44 gap-1 px-2 whitespace-nowrap"
-                    />
-                  </>
-                }
+                layout="chat"
               />
+              <div className="mt-2 flex min-w-0 items-center justify-center gap-1">
+                {locationControl ?? (
+                  <span className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground max-sm:h-11">
+                    <span className="max-w-32 truncate">{locationLabel}</span>
+                  </span>
+                )}
+                <ComposerSeparator />
+                <ParticipantSelect
+                  label="Reply from"
+                  prefix="Reply from"
+                  choices={[
+                    { id: "unaddressed", name: "No one" },
+                    ...(recipient && !selectedParticipant
+                      ? [{ id: recipient, name: "Unavailable participant" }]
+                      : []),
+                    ...participants.map((participant) => ({
+                      id: participant.id,
+                      name: participant.name,
+                      participant,
+                    })),
+                  ]}
+                  value={recipient || "unaddressed"}
+                  onChange={(value) =>
+                    onRecipientChange(value === "unaddressed" ? "" : value)
+                  }
+                  className="max-w-44 gap-1 px-2 whitespace-nowrap"
+                />
+              </div>
               {participantsError ? (
                 <p className="mt-2 text-sm text-muted-foreground">
                   Could not load participants.{" "}

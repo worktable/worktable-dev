@@ -216,7 +216,3 @@ body[data-keyboard-open]
   background: transparent;
   overflow-x: auto;
 }
-.typeset-thread .worktable-code[data-wrap] pre code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}

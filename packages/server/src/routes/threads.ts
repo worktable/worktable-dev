@@ -49,6 +49,7 @@ import {
 import {
   keepThreadUpload,
   openThreadFile,
+  openThreadUpload,
   removeThreadUpload,
 } from "../thread-files.ts"
 import { serveFile } from "../file-response.ts"
@@ -292,7 +293,9 @@ threadsRouter.get("/", async (c) => {
   }
 })
 
-threadsRouter.put("/uploads", async (c) => {
+function requireUploadAccess(
+  c: Parameters<Parameters<Hono["onError"]>[0]>[1]
+) {
   const denied = requireThreadScope(c, "threads:write")
   if (denied) return denied
   const identity = c.get("identity")
@@ -300,10 +303,16 @@ threadsRouter.put("/uploads", async (c) => {
   if (location.kind === "space")
     assertSpaceAccess(location.spaceId, "edit", identity)
   else assertWorktableThreadAccess("edit", identity)
+  return null
+}
+
+threadsRouter.put("/uploads", async (c) => {
+  const denied = requireUploadAccess(c)
+  if (denied) return denied
   const name = ThreadFileName.safeParse(c.req.query("name"))
   if (!name.success)
     return c.json({ error: "Choose a file with a valid name." }, 400)
-  const { participant } = await resolveParticipant(identity)
+  const { participant } = await resolveParticipant(c.get("identity"))
   const staged = await stageUploadBody(c.req.raw)
   if (!staged) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
   try {
@@ -320,6 +329,15 @@ threadsRouter.put("/uploads", async (c) => {
       413
     )
   }
+})
+
+threadsRouter.get("/uploads/:id", async (c) => {
+  const denied = requireUploadAccess(c)
+  if (denied) return denied
+  const { participant } = await resolveParticipant(c.get("identity"))
+  const found = await openThreadUpload(participant.id, c.req.param("id"))
+  if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+  return serveFile(c, found, { cacheForGood: false })
 })
 
 threadsRouter.delete("/uploads/:id", async (c) => {

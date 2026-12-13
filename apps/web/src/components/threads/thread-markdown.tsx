@@ -18,11 +18,8 @@ import remarkGfm from "remark-gfm"
 import type { ThreadLocation } from "@worktable/types"
 
 import { DocTable } from "@/components/document/doc-table"
-import {
-  InLink,
-  MarkdownPre,
-  ViewableImage,
-} from "@/components/document/markdown-blocks"
+import { InLink } from "@/components/document/markdown-link-context"
+import { MarkdownPre, ViewableImage } from "@/components/document/markdown-blocks"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
 import { BASE_URL } from "@/lib/http"
 import { renderThreadLinkHref } from "@/lib/thread-links"

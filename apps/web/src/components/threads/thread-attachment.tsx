@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react"
+import { useState } from "react"
 import { Download, FolderPlus } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { filePolicy, type ThreadFile } from "@worktable/types"
@@ -16,8 +16,7 @@ import { BASE_URL, fetchJSON } from "@/lib/http"
 import { ViewableImage } from "@/components/document/markdown-blocks"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
-
-const PdfViewer = lazy(() => import("@/components/viewer/pdf-viewer-dialog"))
+import { ThreadFileName } from "./thread-file-preview"
 
 export function ThreadAttachment({
   file,
@@ -26,7 +25,6 @@ export function ThreadAttachment({
   file: ThreadFile
   path: string
 }) {
-  const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const client = useQueryClient()
@@ -34,7 +32,6 @@ export function ThreadAttachment({
   const capabilities = useDeploymentInfo().data?.capabilities
   const url = BASE_URL + path
   const policy = filePolicy(file.name, "page")
-  const pdf = policy === "pdf" && capabilities?.pdfViewer
   const save = async (spaceId: string) => {
     setSaving(true)
     try {
@@ -73,17 +70,7 @@ export function ThreadAttachment({
           className="size-4 shrink-0 text-muted-foreground"
         />
         <span className="min-w-0 flex-1">
-          {pdf ? (
-            <button
-              type="button"
-              className="block max-w-full truncate text-start hover:underline"
-              onClick={() => setOpen(true)}
-            >
-              {file.name}
-            </button>
-          ) : (
-            <span className="block truncate">{file.name}</span>
-          )}
+          <ThreadFileName name={file.name} size={file.size} url={url} />
           <span className="block text-xs text-muted-foreground">
             {failed
               ? "Preview unavailable"
@@ -133,15 +120,6 @@ export function ThreadAttachment({
           <Download />
         </Button>
       </span>
-      {open && (
-        <Suspense fallback={null}>
-          <PdfViewer
-            pdf={{ path: file.name, url }}
-            open
-            onOpenChange={setOpen}
-          />
-        </Suspense>
-      )}
     </span>
   )
 }

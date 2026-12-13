@@ -17,7 +17,7 @@ import {
   discardStagedFile,
   type StagedFile,
 } from "./staged-file.ts"
-import { currentFileRevision } from "./file-revision.ts"
+import { contentHashFromHex, currentFileRevision } from "./file-revision.ts"
 import { storageFits } from "./storage-limit.ts"
 
 type Upload = {
@@ -42,7 +42,7 @@ onWorkspaceChange((event) => {
   }
 })
 
-export function removeThreadUpload(owner: string, id: string) {
+function ownedUpload(owner: string, id: string) {
   const entry = uploads.get(id)
   if (
     entry &&
@@ -50,7 +50,31 @@ export function removeThreadUpload(owner: string, id: string) {
     entry.owner === owner &&
     entry.root === getWorkspaceRoot()
   )
-    return discard(entry)
+    return entry
+}
+
+export function removeThreadUpload(owner: string, id: string) {
+  const entry = ownedUpload(owner, id)
+  if (entry) return discard(entry)
+}
+
+/** A restored draft can preview its bytes until it is posted or discarded. */
+export async function openThreadUpload(owner: string, id: string) {
+  const entry = ownedUpload(owner, id)
+  if (!entry) return null
+  const { path } = entry.staged
+  const revision = await currentFileRevision(path).catch(() => null)
+  if (
+    !revision ||
+    revision.size !== entry.file.size ||
+    ownedUpload(owner, id) !== entry
+  )
+    return null
+  return {
+    fileName: entry.file.name,
+    pinned: { path, ...revision },
+    contentHash: contentHashFromHex(entry.staged.sha256),
+  }
 }
 
 /** The caller gives us the staged bytes. Expire abandoned drafts, even

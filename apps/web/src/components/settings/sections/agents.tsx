@@ -186,7 +186,7 @@ export function AgentsSection() {
       : null
   const shown = useRef<string | null>(null)
   useEffect(() => {
-    shown.current = current?.key ?? null
+    shown.current = showing
   })
 
   const disconnect = useMutation({
@@ -223,22 +223,33 @@ export function AgentsSection() {
   const removeUnused = useMutation({
     mutationFn: async (connections: ListedAgentConnection[]) => {
       let failed = 0
+      let routines = 0
       // One at a time, as removing one does: each may retire a routine.
       for (const connection of connections)
-        await removeAgent(connection, agents.data).catch(() => {
-          failed += 1
-        })
-      return failed
+        await removeAgent(connection, agents.data).then(
+          (cleaned) => {
+            if (!cleaned) routines += 1
+          },
+          () => {
+            failed += 1
+          }
+        )
+      return { failed, routines }
     },
-    onSuccess: (failed, connections) => {
+    onSuccess: ({ failed, routines }, connections) => {
       if (failed)
         toast.error(
           failed === connections.length
             ? "Couldn’t remove the agents."
             : `Couldn’t remove ${failed} of the agents.`
         )
-      setSelected(null)
-      setOpened(false)
+      else if (routines)
+        toast.warning("Agents removed. Couldn’t remove a Grok routine.")
+      // Back to the list, unless another agent is open by now.
+      if (shown.current === UNUSED) {
+        setSelected(null)
+        setOpened(false)
+      }
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })

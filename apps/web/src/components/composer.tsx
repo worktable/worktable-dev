@@ -94,7 +94,9 @@ const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
 const SIZES = {
   chat: {
-    box: "rounded-[1.5rem]",
+    // Half the 44px controls row, plus its padding and the border. This
+    // makes a pill on one line and keeps the corners concentric as it grows.
+    box: "rounded-[calc(1.625rem+1px)]",
     text: "px-1 py-2.5 text-base leading-6 md:text-[0.9375rem]",
     toolbar: "",
   },
@@ -624,9 +626,9 @@ export function Composer({
               </InputGroupAddon>
             </>
           ) : (
-            <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center px-1.5 py-1">
+            <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center p-1 sm:px-2">
               {textField}
-              <div className="col-start-1 row-start-2 flex items-center gap-1">
+              <div className="col-start-1 row-start-2 flex min-h-11 items-center gap-1">
                 {addMenu}
                 {toolbarActions}
               </div>

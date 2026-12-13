@@ -24,6 +24,11 @@ export interface DocumentRendererProps {
 interface BrowserDocumentRendererRegistration {
   disposition: DocumentRenderer["disposition"]
   preload: (formatId: string) => Promise<unknown>
+  /**
+   * The component's own code, without what it loads behind its first view
+   * (a rich-text Doc's editor), so a Doc opens mounted ready but no later.
+   */
+  ready?: () => Promise<unknown>
   component: ComponentType<DocumentRendererProps>
 }
 
@@ -33,7 +38,9 @@ const doc = preloadableComponent<DocumentRendererProps>(() =>
   loadDocRenderer().then((module) => ({ default: module.DocDocumentRenderer }))
 )
 const html = preloadableComponent<DocumentRendererProps>(() =>
-  loadHtmlRenderer().then((module) => ({ default: module.HtmlDocumentRenderer }))
+  loadHtmlRenderer().then((module) => ({
+    default: module.HtmlDocumentRenderer,
+  }))
 )
 
 const preloadDocRenderer = (formatId: string) =>
@@ -53,11 +60,13 @@ const DOCUMENT_RENDERERS: Readonly<
   doc: {
     disposition: "trusted-component",
     preload: preloadDocRenderer,
+    ready: doc.preload,
     component: doc.Component,
   },
   html: {
     disposition: "opaque-sandbox",
     preload: html.preload,
+    ready: html.preload,
     component: html.Component,
   },
 }

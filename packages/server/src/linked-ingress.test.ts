@@ -1,4 +1,8 @@
-import { LinkGrantSchema, defaultSharingPolicy } from "@worktable/types"
+import {
+  LinkGrantSchema,
+  defaultSharingPolicy,
+  permissionGroupsForLevel,
+} from "@worktable/types"
 import { afterEach, beforeEach, expect, it } from "bun:test"
 import { mkdtemp, open, readdir, rm, stat, truncate } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -42,7 +46,10 @@ import { withStagedUpload, writeUploadedFile } from "./file-uploads.ts"
 import { stagingDirectory } from "./staged-file.ts"
 import { FILE_VERSION_MAX_BYTES } from "./file-limits.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
-import { listAgentConnections } from "./agent-connection-store.ts"
+import {
+  createAgentCredential,
+  listAgentConnections,
+} from "./agent-connection-store.ts"
 import { disconnectLink } from "./linked-runtime.ts"
 import {
   readGrokBotCandidates,
@@ -1344,3 +1351,48 @@ it("carries a file link in pieces: an upload saved after its last piece, and a d
   expect((await stat(onDisk)).size).toBe(size)
   expect(await readdir(stagingDirectory())).toEqual([])
 }, 30_000)
+
+it("Cloud changes or removes an agent connected straight to the device, and nothing else", async () => {
+  const codex = await createAgentCredential({
+    label: "codex",
+    groups: permissionGroupsForLevel("edit"),
+  })
+  const send = async (
+    method: string,
+    change: Partial<Extract<LinkedRequestGrant, { kind: "direct-agent" }>>,
+    path = "/linked/direct-agents"
+  ) =>
+    fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "direct-agent", id: codex.connection.id, ...change },
+        method,
+        path,
+        ...(method === "POST" ? { body: new Uint8Array() } : {}),
+      })
+    )
+  // A change needs an access level, a removal none, and only this path.
+  expect((await send("POST", {})).status).toBe(403)
+  expect((await send("DELETE", { access: "read-only" })).status).toBe(403)
+  expect((await send("POST", { access: "read-only" }, "/api/mcp")).status).toBe(
+    403
+  )
+  // An agent the device doesn't have changes nothing.
+  expect((await send("POST", { id: "acn_other", access: "read-only" })).status).toBe(404)
+
+  const changed = await send("POST", { access: "read-only" })
+  expect(changed.status).toBe(200)
+  expect(await changed.json()).toEqual({ ok: true, access: "read-only" })
+  expect(
+    (await listAgentConnections()).find((c) => c.id === codex.connection.id)
+      ?.access
+  ).toBe("read-only")
+
+  expect((await send("DELETE", {})).status).toBe(200)
+  expect(
+    (await listAgentConnections()).some((c) => c.id === codex.connection.id)
+  ).toBe(false)
+  expect((await send("DELETE", {})).status).toBe(404)
+})

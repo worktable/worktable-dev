@@ -795,6 +795,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.SHARE_SHORT,
                     LINKED_CAPABILITIES.FILE_LINKS,
                     LINKED_CAPABILITIES.ANALYTICS_REPORT,
+                    LINKED_CAPABILITIES.DIRECT_AGENTS,
                     ...(mcpModernEraOverLink()
                       ? [LINKED_CAPABILITIES.MCP_HEADERS]
                       : []),

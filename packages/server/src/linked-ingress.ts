@@ -38,6 +38,7 @@ import { resolveCloudTeamAgentCredential } from "./team-cloud.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { linkedGrokBotParticipantKey } from "./grok-bot-store.ts"
 import { noteLinkedApp } from "./agent-connection-store.ts"
+import { applyDirectAgentGrant } from "./linked-direct-agents.ts"
 import {
   clearPendingUploads,
   receiveUploadPiece,
@@ -279,7 +280,13 @@ export async function createLinkedIngress(options: {
                 !["GET", "POST", "DELETE"].includes(claims.method)
               : claims.grant.kind === "file-link"
                 ? !validFileLinkRequest(claims)
-                : !validShareRequest(claims)
+                : claims.grant.kind === "direct-agent"
+                  ? claims.path !== "/linked/direct-agents" ||
+                    (claims.method === "POST"
+                      ? !claims.grant.access
+                      : claims.method !== "DELETE" ||
+                        claims.grant.access !== undefined)
+                  : !validShareRequest(claims)
         )
           return denied()
         body = await readBody(
@@ -321,6 +328,8 @@ export async function createLinkedIngress(options: {
           { ready: true },
           { headers: { "Cache-Control": "no-store" } }
         )
+      if (claims.grant.kind === "direct-agent")
+        return await applyDirectAgentGrant(claims.method, claims.grant)
       if (claims.grant.kind === "file-link") {
         const grant = claims.grant
         return claims.path === "/linked/file-links/upload"

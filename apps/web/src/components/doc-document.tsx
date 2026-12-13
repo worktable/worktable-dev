@@ -2046,7 +2046,9 @@ function BlockNoteDocPage({
               editorReadable ? undefined : () => holdStandIn(KEY_PRESS_ENDS)
             }
           >
-            {!validated || !readOnly ? (
+            {/* Not for Markdown being turned into a rich Doc: its viewer
+                has its own. */}
+            {!opening && (!validated || !readOnly) ? (
               <StandInControls
                 frameRef={standInRef}
                 resolve={editingFiles?.resolve}

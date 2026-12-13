@@ -58,7 +58,17 @@ function inline(value: unknown, depth = 0): ReactNode {
       h("span", { key: index }, inline(item, depth + 1))
     )
   const node = record(value)
-  if (node.type === "link") return h("a", null, inline(node.content, depth + 1))
+  if (node.type === "link") {
+    // As the editor opens a link: in a new tab, and never as script.
+    const href = text(node.href)
+    return h(
+      "a",
+      href && !/^\s*(?:javascript|data|vbscript):/i.test(href)
+        ? { href, target: "_blank", rel: "noopener noreferrer nofollow" }
+        : null,
+      inline(node.content, depth + 1)
+    )
+  }
   let content: ReactNode =
     typeof node.text === "string" ? node.text : inline(node.content, depth + 1)
   const styles = record(node.styles)
@@ -97,12 +107,24 @@ function scrollableTable(children: ReactNode): ReactNode {
 }
 
 /** The language and the editor's Wrap and Copy icons, inert until it opens. */
+// One object each, so a render never sets the icons again: a new icon under
+// a press would lose the click.
+const WRAP_HTML = { __html: WRAP_ICON }
+const COPY_HTML = { __html: COPY_ICON }
+
 function codeHeader(language: string | undefined): ReactNode {
-  const control = (icon: string, className: string) =>
-    h("span", {
+  // The same buttons as the editor's; the app gives them their actions.
+  const control = (
+    label: string,
+    icon: { __html: string },
+    className: string
+  ) =>
+    h("button", {
+      type: "button",
       className: `worktable-code-button ${className}`,
-      "aria-hidden": true,
-      dangerouslySetInnerHTML: { __html: icon },
+      "aria-label": label,
+      "data-tooltip": label,
+      dangerouslySetInnerHTML: icon,
     })
   return h(
     "div",
@@ -112,8 +134,8 @@ function codeHeader(language: string | undefined): ReactNode {
       { className: "worktable-code-language" },
       codeLanguageName(language)
     ),
-    control(WRAP_ICON, "worktable-code-wrap"),
-    control(COPY_ICON, "worktable-code-copy")
+    control("Wrap lines", WRAP_HTML, "worktable-code-wrap"),
+    control("Copy", COPY_HTML, "worktable-code-copy")
   )
 }
 
@@ -224,11 +246,15 @@ function media(block: Props, props: Props, budget: Budget): ReactNode {
     body =
       src === null
         ? h("div", { className: "worktable-preview-media-empty" })
-        : h("img", { src, alt: caption ?? text(props.name) ?? "" })
+        : h("img", {
+            src,
+            alt: caption ?? text(props.name) ?? "",
+            "data-viewable": true,
+          })
   } else if (block.type === "file")
     return h(
       "div",
-      { className: "worktable-preview-file" },
+      { className: "worktable-preview-file", "data-file-url": url },
       text(props.name) ?? url
     )
   else
@@ -580,7 +606,12 @@ export function DocumentReadingPreview({
             const source =
               typeof src === "string" ? imageSource(src, budget) : null
             if (source !== null)
-              return h("img", { ...props, src: source, alt: alt ?? "" })
+              return h("img", {
+                ...props,
+                src: source,
+                alt: alt ?? "",
+                "data-viewable": true,
+              })
             return h(
               "span",
               alt

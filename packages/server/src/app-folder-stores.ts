@@ -95,6 +95,7 @@ export const APP_FOLDER_STORES: readonly AppFolderStore[] = [
   { name: "local-runtime.lock", label: "machine", filed: "single", why: "a lock" },
   { name: "connectors", label: "machine", filed: "single", why: "the downloaded Link connector" },
   { name: "linked", label: "machine", filed: "worktable", why: "this computer's Link to Cloud and its Cloud sign-in; a moved copy links again" },
+  { name: "cloud-agent-list", label: "machine", filed: "worktable", why: "Cloud's agent list, as its Link last sent it; a moved copy links again and gets it anew" },
   { name: "document-lifecycle", label: "machine", filed: "worktable", why: "crash recovery for moves and deletes under way here" },
   { name: "document-create-recovery-v2", label: "machine", filed: "worktable", why: "crash recovery for creates under way here" },
   { name: "document-data-lifecycle-v2", label: "machine", filed: "worktable", why: "crash recovery for data changes under way here" },

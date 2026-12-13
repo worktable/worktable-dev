@@ -98,7 +98,7 @@ export function ImageViewControl({
         const bounds = frame.getBoundingClientRect()
         setTarget({
           image,
-          top: box.top - bounds.top,
+          top: box.top - bounds.top + frame.scrollTop,
           right: bounds.right - box.right,
         })
       })

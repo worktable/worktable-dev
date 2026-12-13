@@ -1,3 +1,4 @@
+import type { DraftDoc, DraftUpload } from "./thread-content"
 import { threadLocationKey, type ThreadLocation } from "@worktable/types"
 
 export interface ThreadSubmissionIdentity {
@@ -8,6 +9,8 @@ export interface ThreadSubmissionIdentity {
 export interface ThreadDraftState {
   key: string
   value: string
+  docs?: DraftDoc[]
+  uploads?: DraftUpload[]
   recipientId?: string
   notifyIdentityIds?: string[]
   responseIdentityId?: string | null

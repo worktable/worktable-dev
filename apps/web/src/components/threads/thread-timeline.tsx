@@ -88,6 +88,8 @@ import {
   type ConversationIdentityOption,
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
+import { ImageViewControl } from "@/components/viewer/image-view-control"
+import { DataTooltips } from "@/components/document/data-tooltip"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
@@ -124,6 +126,7 @@ const JumpToMessageContext = createContext<
 >(() => {})
 
 interface ThreadTimelineProps {
+  threadId?: string
   location: ThreadLocation
   /** A message to open at instead of the newest, loading earlier ones if needed. */
   openAt?: string
@@ -192,6 +195,7 @@ export function ThreadTimeline(props: ThreadTimelineProps) {
   return (
     <TooltipProvider delay={600}>
       <ThreadMarkdownProvider
+        threadId={props.threadId}
         location={markdownLocation}
         mentionNames={mentionNames}
       >
@@ -721,6 +725,8 @@ function ThreadConversation({
           className="focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:outline-none focus-visible:ring-inset"
           onScroll={showEarlierNearTop}
         >
+          <DataTooltips rootRef={viewportRef} />
+          <ImageViewControl frameRef={viewportRef} openOnClick />
           <MessageScrollerContent
             className={cn(
               "mx-auto w-full max-w-3xl gap-0 px-4 py-4 sm:px-6 sm:py-6",
@@ -1009,7 +1015,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
             </MessageHeader>
           )
         ) : null}
-        <div className={cn("relative flex flex-col", own && "self-end")}>
+        <div className={cn("relative flex min-w-0 max-w-full flex-col", own && "self-end")}>
           {own ? actions : null}
           <Bubble
             align={own ? "end" : "start"}

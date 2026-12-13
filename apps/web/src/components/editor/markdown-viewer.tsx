@@ -7,10 +7,7 @@
 
 import {
   Component,
-  Suspense,
   createContext,
-  isValidElement,
-  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -26,20 +23,21 @@ import Markdown, { type Options as MarkdownOptions } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { AlertTriangle } from "lucide-react"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { mergeRefs, usePaneWidth } from "@/hooks/use-pane-width"
 import { containsHtml } from "@/lib/markdown-html-detect"
-import { CodeBlock } from "@/components/document/code-block"
+import {
+  InLink,
+  MarkdownPre,
+  ViewableImage,
+} from "@/components/document/markdown-blocks"
 import { DocTable } from "@/components/document/doc-table"
 import { DocDetails, DocSummary } from "@/components/document/doc-details"
 import { DataTooltips } from "@/components/document/data-tooltip"
 import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { PdfViewControl } from "@/components/viewer/pdf-view-control"
 import { PdfCard } from "@/components/document/pdf-card"
-import { viewableImage } from "@/lib/viewable-images"
 import { NumberedList } from "@worktable/ui/lib/numbered-list"
 import { markdownTitleLine } from "@worktable/ui/document-reading-preview"
-import "@/styles/document-controls.css"
 import { renderDocLinkHref } from "@/lib/doc-links"
 import {
   embedSourceUrl,
@@ -49,42 +47,12 @@ import {
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
 import { BASE_URL } from "@/lib/http"
-import { useTheme } from "@/components/theme-provider"
 import { filePolicy, resolveDocLink } from "@worktable/types"
-
-/** Inside a link, an image keeps the link's click and focus. */
-const InLink = createContext(false)
 
 /** A Space's PDF the Doc embeds; inside a link, the link keeps the press. */
 function EmbeddedPdf(props: { target: string; href: string }) {
   return <PdfCard {...props} inLink={useContext(InLink)} />
 }
-
-/**
- * A Doc's image, which opens in the viewer. Once it has loaded as one the
- * viewer shows, it takes focus too, so the keyboard can open it.
- */
-function ViewableImage({ onLoad, ...props }: ComponentProps<"img">) {
-  const inLink = useContext(InLink)
-  const [openable, setOpenable] = useState(false)
-  return (
-    <img
-      {...props}
-      data-viewable=""
-      tabIndex={openable && !inLink ? 0 : undefined}
-      onLoad={(event) => {
-        onLoad?.(event)
-        setOpenable(viewableImage(event.currentTarget) !== null)
-      }}
-    />
-  )
-}
-
-const MermaidRenderer = lazy(() =>
-  import("./worktable-mermaid-renderer").then((module) => ({
-    default: module.WorktableMermaidRenderer,
-  }))
-)
 
 // ── Error Boundary ───────────────────────────────────────
 
@@ -95,18 +63,6 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   error: Error | null
-}
-
-function ScrollableMermaidSource({ source }: { source: string }) {
-  const fade = useScrollFadeX<HTMLPreElement>()
-  return (
-    <pre
-      ref={fade}
-      className="scroll-fade-x mt-2 overflow-auto rounded-md bg-muted p-3 text-foreground"
-    >
-      <code>{source}</code>
-    </pre>
-  )
 }
 
 type HtmlPlugins = NonNullable<MarkdownOptions["rehypePlugins"]>
@@ -243,7 +199,6 @@ export function MarkdownViewer({
     () => ({ line: titleLine, node: afterTitle }),
     [titleLine, afterTitle]
   )
-  const { theme } = useTheme()
   // With files on, an image's relative path names a file in this Space.
   const filesOn = useDeploymentInfo().data?.capabilities.files ?? false
   const worktableOrigins = useMemo(
@@ -253,13 +208,6 @@ export function MarkdownViewer({
         : worktableLinkOrigins(window.location.origin, BASE_URL),
     []
   )
-  const resolvedTheme =
-    theme === "system"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light"
-      : theme
-
   return (
     <div className="flex h-full flex-col">
       {/* Scrollable content area with scroll fade (matches BlockNote editor) */}
@@ -414,61 +362,7 @@ export function MarkdownViewer({
                   },
                   // Mapped directly, so DocDetails can find it among its children.
                   summary: DocSummary,
-                  pre: ({ node, children, ...props }) => {
-                    void node
-                    const child = Array.isArray(children)
-                      ? children[0]
-                      : children
-                    const childProps = isValidElement<{
-                      className?: string
-                      children?: ReactNode
-                    }>(child)
-                      ? child.props
-                      : undefined
-                    const language = childProps?.className?.match(
-                      /(?:^|\s)language-(mermaid|mmd)(?:\s|$)/i
-                    )
-                    if (language) {
-                      const source = String(childProps?.children ?? "").replace(
-                        /\n$/,
-                        ""
-                      )
-                      return (
-                        <Suspense
-                          fallback={
-                            <div className="min-h-24 animate-pulse rounded-lg bg-muted" />
-                          }
-                        >
-                          <MermaidRenderer
-                            name={`${docPath}-markdown`}
-                            chart={source}
-                            themeMode={resolvedTheme}
-                            errorFallback={
-                              <div className="rounded-lg bg-destructive/10 p-4 text-sm text-destructive">
-                                <div className="flex items-center gap-2 font-medium">
-                                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                                  Diagram could not be rendered
-                                </div>
-                                <div className="mt-3 text-xs">
-                                  <DocDetails>
-                                    <DocSummary>View diagram source</DocSummary>
-                                    <ScrollableMermaidSource source={source} />
-                                  </DocDetails>
-                                </div>
-                              </div>
-                            }
-                          />
-                        </Suspense>
-                      )
-                    }
-                    void props
-                    const code = childProps?.className?.match(
-                      /(?:^|\s)language-([\w+#.-]+)/
-                    )
-                    return (
-                      <CodeBlock language={code?.[1]}>{children}</CodeBlock>
-                    )
-                  },
+                  pre: MarkdownPre,
                 }}
               >
                 {content}

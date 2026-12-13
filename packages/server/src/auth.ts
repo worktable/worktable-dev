@@ -805,6 +805,20 @@ export function requireHumanWorkspaceOwner() {
   }
 }
 
+export function documentWriteAttribution(principal: {
+  id: string
+  type: "human" | "agent" | "system"
+}): { actor: string; source: string } {
+  if (principal.type === "human") {
+    // On a team, each person is their own author, as restWriteActor records.
+    return { actor: teamsEnabled() ? principal.id : "user", source: "rest-api" }
+  }
+  if (principal.type === "agent") {
+    return { actor: `agent:${principal.id}`, source: "rest-api" }
+  }
+  return { actor: "system", source: "system" }
+}
+
 /** A credentialed agent cannot choose a human attribution through a REST body. */
 export function restWriteActor(c: Context, requested?: string): string {
   const principal = c.get("identity")?.principal

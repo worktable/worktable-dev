@@ -12,6 +12,7 @@ import {
   threadDraftsStorageKey,
   type ThreadDraftCollection,
 } from "./thread-drafts"
+import { threadDraftBody } from "./thread-content"
 import { retainThreadSubmission } from "./thread-submission"
 
 describe("thread draft persistence", () => {
@@ -19,7 +20,22 @@ describe("thread draft persistence", () => {
     const drafts: ThreadDraftCollection = {
       "worktable:thr_same": {
         key: "worktable:thr_same",
-        value: "At Worktable",
+        value: "Review 〔Launch〕",
+        docs: [
+          {
+            token: "〔Launch〕",
+            path: "launch",
+            spaceId: "product",
+            documentId: "doc_launch",
+          },
+        ],
+        uploads: [
+          {
+            key: "upload-1",
+            name: "@Finn.png",
+            file: { id: "att_" + "a".repeat(32), name: "@Finn.png", size: 200 },
+          },
+        ],
         recipientId: "ptc_atlas",
         notifyIdentityIds: ["idn_finn"],
         responseIdentityId: "idn_maya",
@@ -40,6 +56,12 @@ describe("thread draft persistence", () => {
 
     const restored = parseThreadDrafts(serializeThreadDrafts(drafts))
     expect(restored).toEqual(drafts)
+    const body = threadDraftBody(restored["worktable:thr_same"]!)
+    expect(body).toContain(
+      "[Launch](/spaces/product/documents/launch?wtRef=doc_launch)"
+    )
+    expect(body).toContain("/threads/files/att_")
+    expect(body).not.toContain("@Finn")
     expect(
       retainThreadSubmission(
         restored["worktable:thr_same"]?.submission,

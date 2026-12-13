@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
+import { fileLinksRouter } from "./routes/file-links.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import * as threadWaiters from "./thread-waiters.ts"
@@ -81,7 +82,8 @@ async function connect(
   scopes: string[],
   clientName = agent,
   surface: "released" | "preview" = "released",
-  requestSignal?: AbortSignal
+  requestSignal?: AbortSignal,
+  urlOrigin?: string
 ): Promise<Client> {
   const server = createWorktableMcpServer({
     version: "test",
@@ -90,6 +92,7 @@ async function connect(
     identity: { agent, principal },
     principal,
     requestSignal,
+    urlOrigin,
   })
   const client = new Client({ name: clientName, version: "1" })
   clients.push(client)
@@ -1259,5 +1262,111 @@ describe("thread MCP operations", () => {
       )
     ).toBe(false)
     expect(participantChanges).toEqual([undefined, "connected-agents"])
+  })
+})
+
+it("an agent can send an attachment once and another can open it only in that thread", async () => {
+  const sender = await connect(
+    "claude-code@work",
+    finn,
+    ["threads:*"],
+    "claude-code@work",
+    "released",
+    undefined,
+    "http://127.0.0.1:7480"
+  )
+  const reader = await connect("openclaw@personal", atlas, ["threads:*"])
+  const bytes =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL9WQAAAABJRU5ErkJggg=="
+  const upload = await sender.callTool({
+    name: "worktable_thread_file_upload",
+    arguments: { name: "review @Atlas (1).png", source: bytes },
+  })
+  expect(upload.isError).toBeFalsy()
+  const { markdown, attachmentId } = upload.structuredContent as {
+    markdown: string
+    attachmentId: string
+  }
+  const args = {
+    body: markdown,
+    location: { kind: "worktable" },
+    idempotencyKey: "send-image",
+  }
+  expect(
+    (await reader.callTool({ name: "worktable_threads_post", arguments: args }))
+      .isError
+  ).toBe(true)
+  const sent = await sender.callTool({
+    name: "worktable_threads_post",
+    arguments: args,
+  })
+  expect(sent.isError).toBeFalsy()
+  const { threadId, messageId } = sent.structuredContent as {
+    threadId: string
+    messageId: string
+  }
+  const retry = await sender.callTool({
+    name: "worktable_threads_post",
+    arguments: args,
+  })
+  expect(retry.structuredContent).toMatchObject({ threadId, messageId })
+  const opened = await reader.callTool({
+    name: "worktable_thread_file_read",
+    arguments: { threadId, attachmentId },
+  })
+  expect(opened.content).toContainEqual({
+    type: "image",
+    data: bytes,
+    mimeType: "image/png",
+  })
+  const other = await sender.callTool({
+    name: "worktable_threads_post",
+    arguments: { ...args, body: "Hello", idempotencyKey: "second-thread" },
+  })
+  expect(
+    (
+      await reader.callTool({
+        name: "worktable_thread_file_read",
+        arguments: {
+          threadId: (other.structuredContent as { threadId: string }).threadId,
+          attachmentId,
+        },
+      })
+    ).isError
+  ).toBe(true)
+
+  const ticket = await sender.callTool({
+    name: "worktable_thread_file_upload",
+    arguments: { name: "notes.txt" },
+  })
+  const { uploadUrl } = ticket.structuredContent as { uploadUrl: string }
+  const put = () =>
+    fileLinksRouter.request(
+      new URL(uploadUrl).pathname.replace("/api/file-links", ""),
+      { method: "PUT", body: "Review notes" }
+    )
+  const uploaded = await put()
+  expect(uploaded.status).toBe(201)
+  expect((await put()).status).toBe(410)
+  const notes = (await uploaded.json()) as {
+    markdown: string
+    attachmentId: string
+  }
+  const reply = await sender.callTool({
+    name: "worktable_threads_post",
+    arguments: {
+      threadId,
+      body: notes.markdown + "\n\n" + markdown,
+      idempotencyKey: "send-notes",
+    },
+  })
+  expect(reply.isError).toBeFalsy()
+  const read = await reader.callTool({
+    name: "worktable_thread_file_read",
+    arguments: { threadId, attachmentId: notes.attachmentId },
+  })
+  expect(read.structuredContent).toMatchObject({
+    encoding: "utf8",
+    source: "Review notes",
   })
 })

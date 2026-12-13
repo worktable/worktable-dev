@@ -21,12 +21,15 @@ export default function PdfViewerDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  pdf: ViewerPdf
+  pdf: ViewerPdf | { path: string; url: string }
 }) {
   const name = pdf.path.slice(pdf.path.lastIndexOf("/") + 1)
   // A file replaced while it is read opens again at its current version.
-  const [opened, setOpened] = useState({ version: pdf.version, times: 0 })
-  const at = pdf.at ? { at: pdf.at } : {}
+  const [opened, setOpened] = useState({
+    version: "url" in pdf ? null : pdf.version,
+    times: 0,
+  })
+  const at = "at" in pdf && pdf.at ? { at: pdf.at } : {}
   return (
     <ViewerDialog open={open} onOpenChange={onOpenChange}>
       <div className="flex h-full min-h-0 flex-col">
@@ -35,43 +38,47 @@ export default function PdfViewerDialog({
             variant="ghost"
             size="icon-sm"
             onClick={() => {
-              window.location.href = fileSourceUrl(
-                pdf.spaceId,
-                pdf.path,
-                opened.version,
-                {
-                  download: true,
-                  ...at,
-                }
-              )
+              window.location.href =
+                "url" in pdf
+                  ? pdf.url + "?download=1"
+                  : fileSourceUrl(pdf.spaceId, pdf.path, opened.version, {
+                      download: true,
+                      ...at,
+                    })
             }}
             title="Download"
             aria-label="Download"
           >
             <Download />
           </Button>
-          <Button
-            nativeButton={false}
-            variant="ghost"
-            size="sm"
-            render={
-              <Link
-                {...documentRoute(pdf.spaceId, pdf.path)}
-                onClick={() => onOpenChange(false)}
-              />
-            }
-            aria-label="Open file page"
-          >
-            Open
-          </Button>
+          {!("url" in pdf) && (
+            <Button
+              nativeButton={false}
+              variant="ghost"
+              size="sm"
+              render={
+                <Link
+                  {...documentRoute(pdf.spaceId, pdf.path)}
+                  onClick={() => onOpenChange(false)}
+                />
+              }
+              aria-label="Open file page"
+            >
+              Open
+            </Button>
+          )}
         </ViewerHeader>
         <div className="min-h-0 flex-1">
           <PdfFileView
             key={opened.times}
-            spaceId={pdf.spaceId}
+            spaceId={"url" in pdf ? "" : pdf.spaceId}
             path={pdf.path}
             name={name}
-            fileUrl={fileSourceUrl(pdf.spaceId, pdf.path, opened.version, at)}
+            fileUrl={
+              "url" in pdf
+                ? pdf.url
+                : fileSourceUrl(pdf.spaceId, pdf.path, opened.version, at)
+            }
             onFileChanged={() =>
               setOpened(({ times }) => ({ version: null, times: times + 1 }))
             }

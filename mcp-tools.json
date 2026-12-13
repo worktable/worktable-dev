@@ -11970,6 +11970,236 @@
     }
   },
   {
+    "name": "worktable_thread_file_read",
+    "title": "Read a thread attachment",
+    "description": "Open a file linked as /threads/files/att_… in a message. Pass its att_ ID and threadId. Returns an image, text, or base64 bytes. Continue large files with nextOffset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "worktable"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "space"
+                },
+                "spaceId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "spaceId"
+              ]
+            }
+          ]
+        },
+        "attachmentId": {
+          "type": "string",
+          "pattern": "^att_[a-f0-9]{32}$"
+        },
+        "offset": {
+          "description": "Byte offset for a binary file returned in parts.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "threadId",
+        "attachmentId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "byteLength": {
+          "type": "number"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "image",
+            "utf8",
+            "base64"
+          ]
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "number"
+        },
+        "notices": {
+          "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "byteLength",
+        "encoding"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
+    },
+    "annotations": {
+      "title": "Read a thread attachment",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "worktable_thread_file_upload",
+    "title": "Prepare a thread attachment",
+    "description": "Upload a photo or file for a thread. Supply source or a ChatGPT file. With a shell omit both and PUT the file to the one-time uploadUrl. Include the Markdown returned by the upload unchanged in the next message or automatic reply within one hour. Anyone who can read the thread can open it. Upload alone sends nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "File name with extension."
+        },
+        "file": {
+          "description": "A file attached in ChatGPT.",
+          "type": "object",
+          "properties": {
+            "download_url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "file_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "mime_type": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "file_name": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "download_url",
+            "file_id"
+          ]
+        },
+        "source": {
+          "description": "The file's bytes in base64, or its text with encoding utf8.",
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "base64",
+            "utf8"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string"
+        },
+        "attachmentId": {
+          "type": "string"
+        },
+        "uploadUrl": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "notices": {
+          "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": {}
+    },
+    "annotations": {
+      "title": "Prepare a thread attachment",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "openai/fileParams": [
+        "file"
+      ]
+    }
+  },
+  {
     "name": "worktable_threads_read",
     "title": "Read Worktable threads",
     "description": "Read a thread's messages by threadId, paging with after and before, or one message by messageId. Set wait to wait up to waitSeconds for messages after after. Omit threadId to list threads, filtered by Space, participant or delivery state. Set participants to list the people and agents you can message.",
@@ -12440,6 +12670,29 @@
         },
         "timedOut": {
           "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "byteLength": {
+          "type": "number"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "image",
+            "utf8",
+            "base64"
+          ]
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "nextOffset": {
+          "type": "number"
         },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",

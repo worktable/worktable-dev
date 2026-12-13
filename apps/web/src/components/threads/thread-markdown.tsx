@@ -1,3 +1,7 @@
+import { threadFileFromHref } from "@worktable/types"
+import { FileText } from "lucide-react"
+import { threadBase } from "@/lib/threads-api"
+import { ThreadAttachment } from "./thread-attachment"
 import {
   Children,
   cloneElement,
@@ -13,13 +17,19 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import type { ThreadLocation } from "@worktable/types"
 
-import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
+import { DocTable } from "@/components/document/doc-table"
+import {
+  InLink,
+  MarkdownPre,
+  ViewableImage,
+} from "@/components/document/markdown-blocks"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
 import { BASE_URL } from "@/lib/http"
 import { renderThreadLinkHref } from "@/lib/thread-links"
 import { threadMentionSegments } from "@/lib/thread-mentions"
 
 interface ThreadMarkdownSettings {
+  threadId?: string
   location: ThreadLocation
   mentionNames: string[]
   worktableOrigins: string[]
@@ -38,10 +48,12 @@ const ThreadMarkdownContext = createContext<ThreadMarkdownSettings>({
  * links and paragraphs without parsing again.
  */
 export function ThreadMarkdownProvider({
+  threadId,
   location,
   mentionNames,
   children,
 }: {
+  threadId?: string
   location: ThreadLocation
   mentionNames: string[]
   children: ReactNode
@@ -51,8 +63,8 @@ export function ThreadMarkdownProvider({
     return worktableLinkOrigins(window.location.origin, BASE_URL)
   }, [])
   const settings = useMemo(
-    () => ({ location, mentionNames, worktableOrigins }),
-    [location, mentionNames, worktableOrigins]
+    () => ({ threadId, location, mentionNames, worktableOrigins }),
+    [threadId, location, mentionNames, worktableOrigins]
   )
   return (
     <ThreadMarkdownContext.Provider value={settings}>
@@ -82,7 +94,42 @@ const components: Components = {
   },
   a: function ThreadLink({ node, href = "", children, ...props }) {
     void node
-    const { location, worktableOrigins } = useContext(ThreadMarkdownContext)
+    const { threadId, location, worktableOrigins } = useContext(
+      ThreadMarkdownContext
+    )
+    const file = threadFileFromHref(href)
+    if (file && threadId)
+      return (
+        <ThreadAttachment
+          file={file}
+          path={
+            threadBase(location) +
+            "/" +
+            encodeURIComponent(threadId) +
+            "/files/" +
+            file.id
+          }
+        />
+      )
+    const doc = href.match(
+      /^\/spaces\/([a-zA-Z0-9_-]+)\/documents\/[^?]+\?wtRef=([a-zA-Z0-9_-]+)$/
+    )
+    if (doc)
+      return (
+        <a
+          className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface-inset px-1 align-middle"
+          href={
+            BASE_URL +
+            "/api/spaces/" +
+            doc[1] +
+            "/documents/reference?id=" +
+            doc[2]
+          }
+        >
+          <FileText className="size-3.5 shrink-0" />
+          <span className="truncate">{children}</span>
+        </a>
+      )
     const renderedHref = renderThreadLinkHref(location, href, worktableOrigins)
     return renderedHref ? (
       <a
@@ -90,7 +137,7 @@ const components: Components = {
         href={renderedHref}
         {...externalLinkProps(renderedHref, worktableOrigins)}
       >
-        {children}
+        <InLink value>{children}</InLink>
       </a>
     ) : (
       <span title="This Space-relative link has no Worktable location">
@@ -98,8 +145,11 @@ const components: Components = {
       </span>
     )
   },
-  pre: ({ children }) => <ThreadCodeBlock>{children}</ThreadCodeBlock>,
-  table: ({ children }) => <ThreadTable>{children}</ThreadTable>,
+  pre: MarkdownPre,
+  img: ({ src, alt, title }) => (
+    <ViewableImage loading="lazy" src={src} alt={alt} title={title} />
+  ),
+  table: ({ children }) => <DocTable fullscreen>{children}</DocTable>,
 }
 
 /** Parsed messages, most recently used last. */
@@ -175,6 +225,7 @@ function highlightThreadMentionChildren(
     ) {
       return child
     }
+    if (child.type === components.a) return child
     if (child.props.children === undefined) return child
     return cloneElement(
       child,
@@ -182,22 +233,4 @@ function highlightThreadMentionChildren(
       highlightThreadMentionChildren(child.props.children, names)
     )
   })
-}
-
-function ThreadCodeBlock({ children }: { children: ReactNode }) {
-  const fadeRef = useScrollFadeX<HTMLPreElement>()
-  return (
-    <pre ref={fadeRef} className="scroll-fade-x overflow-x-auto">
-      {children}
-    </pre>
-  )
-}
-
-function ThreadTable({ children }: { children: ReactNode }) {
-  const fadeRef = useScrollFadeX<HTMLDivElement>()
-  return (
-    <div ref={fadeRef} className="typeset-scroll scroll-fade-x overflow-x-auto">
-      <table>{children}</table>
-    </div>
-  )
 }

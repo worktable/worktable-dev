@@ -295,6 +295,15 @@ class Connector:
                 name_thread=deliveries.names_thread(claimed),
                 reply_expected=not deliveries.quiet_allowed(claimed) if claimed.get("turn") else None,
             )
+            if "/threads/files/att_" in turn.body:
+                turn = replace(
+                    turn,
+                    body=(
+                        f"{turn.body}\n\nOpen attachments with worktable_thread_file_read using "
+                        f"threadId {turn.thread_id} and the att_ ID in each link. To send a file, "
+                        "include the Markdown from worktable_thread_file_upload in your reply."
+                    ),
+                )
         if deliveries.is_comments(claimed) and claimed.get("interrupted"):
             turn = replace(turn, body=f"{deliveries.INTERRUPTED_NOTE}\n\n{turn.body}")
         shape = self._reply_shape(claimed)

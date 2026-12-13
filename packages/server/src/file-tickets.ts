@@ -49,6 +49,11 @@ export interface HtmlUploadCall {
 }
 
 export type FileTicket =
+  | (Omit<TicketBase, "spaceId" | "path"> & {
+      kind: "thread-upload"
+      memberId: string
+      name: string
+    })
   | (TicketBase & { kind: "upload"; mode: FileUploadMode })
   | (TicketBase & { kind: "html-upload"; call: HtmlUploadCall })
   | (TicketBase & {
@@ -60,10 +65,14 @@ export type FileTicket =
     })
 
 /** A link that takes bytes, once. */
-export type UploadTicket = Extract<FileTicket, { kind: "upload" | "html-upload" }>
+export type UploadTicket = Extract<
+  FileTicket,
+  { kind: "upload" | "html-upload" | "thread-upload" }
+>
 
 /** A file link's ticket, before its token. */
 export type FileTicketInput =
+  | Omit<Extract<FileTicket, { kind: "thread-upload" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "upload" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "html-upload" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "download" }>, "expiresAt">
@@ -109,7 +118,11 @@ export function redeemFileTicket(
   const hash = tokenHash(token)
   const ticket = tickets.get(hash)
   // Every upload link takes bytes the same way, for a file or an HTML Doc.
-  if (!ticket || (kind === "upload" ? ticket.kind === "download" : ticket.kind !== kind)) return null
+  if (
+    !ticket ||
+    (kind === "upload" ? ticket.kind === "download" : ticket.kind !== kind)
+  )
+    return null
   if (ticket.expiresAt <= now) {
     tickets.delete(hash)
     return null

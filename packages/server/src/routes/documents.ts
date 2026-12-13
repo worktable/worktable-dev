@@ -1,3 +1,4 @@
+import { readDocumentIdentities, useResolvedDocumentHandle } from "../document-query.ts"
 import { skillsOfDoc } from "../skill-libraries.ts"
 import { teamsEnabled } from "../team-database.ts";
 import { commentReplier } from "../comment-recipients.ts"
@@ -20,6 +21,7 @@ import {
 } from "@worktable/types"
 import { documentContentRevisions } from "../document-content-revision.ts"
 import {
+  documentWriteAttribution,
   canManageUserSettings,
   isHumanWorkspaceOwner,
   requireScope,
@@ -230,20 +232,6 @@ function decodeSource(source: string, encoding: "utf8" | "base64"): Uint8Array {
   return bytes
 }
 
-function documentWriteAttribution(principal: {
-  id: string
-  type: "human" | "agent" | "system"
-}): { actor: string; source: string } {
-  if (principal.type === "human") {
-    // On a team, each person is their own author, as restWriteActor records.
-    return { actor: teamsEnabled() ? principal.id : "user", source: "rest-api" }
-  }
-  if (principal.type === "agent") {
-    return { actor: `agent:${principal.id}`, source: "rest-api" }
-  }
-  return { actor: "system", source: "system" }
-}
-
 function documentWriteStatus(error: DocumentWriteError): 400 | 403 | 404 | 409 {
   if (error.reason === "not-found") return 404
   if (error.reason === "forbidden") return 403
@@ -276,6 +264,30 @@ function exactDocumentPath(value: unknown): string | null {
   }
   return parsed.data.path
 }
+
+// Selecting a Doc to link gives even a file discovered on disk a lasting
+// identity. Resolve that identity only when the reader follows the link.
+documentsRouter.post("/reference", requireScope("documents:read"), async (c) => {
+  const spaceId = c.req.param("spaceId") ?? ""
+  assertSpaceAccess(spaceId, "read", c.get("identity"))
+  const path = exactDocumentPath(c.req.query("path"))
+  if (!path) return c.json({ error: "Invalid path." }, 400)
+  const result = await useResolvedDocumentHandle(
+    { spaceId, path, materializeIdentity: true, identityAccess: "read" },
+    ({documentId}) => ({documentId})
+  )
+  return "documentId" in result ? c.json(result) : c.json({ error: "Doc unavailable." }, 404)
+})
+
+documentsRouter.get("/reference", requireScope("documents:read"), async (c) => {
+  const spaceId = c.req.param("spaceId") ?? ""
+  assertSpaceAccess(spaceId, "read", c.get("identity"))
+  const { identities } = await readDocumentIdentities(spaceId)
+  const doc = identities.current.get(c.req.query("id") ?? "")
+  if (!doc || identities.spaceArchived) return c.json({ error: "Doc unavailable." }, 404)
+  const path = doc.path.split("/").map(encodeURIComponent).join("/")
+  return c.redirect(`../../../../spaces/${encodeURIComponent(spaceId)}/documents/${path}`)
+})
 
 documentsRouter.get("/resolve", requireScope("documents:read"), async (c) => {
   const parsed = ResolveDocumentSchema.safeParse(c.req.query())

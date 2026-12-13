@@ -6,7 +6,13 @@ import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { Composer, ComposerSeparator } from "@/components/composer"
 import { ParticipantSelect } from "@/components/participant-select"
 
-interface NewThreadPanelProps extends Pick<ComponentProps<typeof Composer>, "mentionTargets" | "mentionIdentityIds" | "onMentionIdentityIdsChange"> {
+interface NewThreadPanelProps extends Pick<
+  ComponentProps<typeof Composer>,
+  | "tools"
+  | "mentionTargets"
+  | "mentionIdentityIds"
+  | "onMentionIdentityIdsChange"
+> {
   participants: ParticipantRef[]
   participantsError: boolean
   recipient: string
@@ -38,6 +44,7 @@ export function NewThreadPanel({
   locationLabel,
   onRetryParticipants,
   onBack,
+  tools,
   mentionTargets,
   mentionIdentityIds,
   onMentionIdentityIdsChange,
@@ -76,6 +83,7 @@ export function NewThreadPanel({
 
             <div className="mt-7">
               <Composer
+                tools={tools}
                 ref={composerRef}
                 value={draft}
                 onChange={onDraftChange}

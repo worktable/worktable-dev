@@ -1,3 +1,5 @@
+import { useThreadComposerTools } from "./thread-composer-tools"
+import { threadDraftBody } from "@/lib/thread-content"
 import {
   lazy,
   Suspense,
@@ -388,6 +390,18 @@ function ThreadDetail({
   )
   const activeDraft = drafts[activeDraftKey] ?? emptyActiveDraft
   const draft = activeDraft.value
+  const outgoing = threadDraftBody(activeDraft)
+  const tools = useThreadComposerTools(activeDraft, draftLocation, (update) => {
+    commitDrafts((current) => {
+      const latest = current[activeDraftKey] ?? emptyActiveDraft
+      const next = update(latest)
+      return setThreadDraft(current, {
+        ...next,
+        submission: undefined,
+        updatedAt: Date.now(),
+      })
+    })
+  })
   const replyTo = activeDraft.replyTo
   const responseTo = activeDraft.responseTo
   const participants = participantsQuery.data?.participants ?? NO_PARTICIPANTS
@@ -559,7 +573,7 @@ function ThreadDetail({
   const fingerprint = buildSubmissionFingerprint({
     location: draftLocation,
     threadId,
-    body: draft.trim(),
+    body: outgoing,
     recipientId: threadId ? undefined : selectedRecipient,
     notifyIdentityIds,
     // New threads already fingerprint the selected responder as recipientId.
@@ -608,6 +622,7 @@ function ThreadDetail({
       return setThreadDraft(current, {
         ...currentDraft,
         value,
+        docs: currentDraft.docs?.filter((doc) => value.includes(doc.token)),
         recipientId:
           currentDraft.recipientId ??
           (!threadId && value.trim() ? selectedRecipient : undefined),
@@ -653,8 +668,8 @@ function ThreadDetail({
   )
 
   const submit = async () => {
-    const body = draft.trim()
-    if (!body) return
+    const body = outgoing
+    if (!body || tools.busy) return
 
     setSendFailure(undefined)
     let submissionResponseIdentityId = effectiveResponseIdentityId
@@ -713,7 +728,11 @@ function ThreadDetail({
         submission,
       }
 
-      commitDrafts((current) => setThreadDraft(current, requestDraft))
+      commitDrafts((current) =>
+        current[activeDraftKey] === activeDraft
+          ? setThreadDraft(current, requestDraft)
+          : current
+      )
 
       if (threadId) {
         await replyMutations.reply.mutateAsync({
@@ -757,10 +776,20 @@ function ThreadDetail({
         if (!latest) return current
         const cleared = clearCompletedThreadDraft(latest, {
           key: activeDraftKey,
-          body,
+          body: draft.trim(),
           submission,
         })
-        if (cleared === latest) return current
+        if (cleared === latest) {
+          // Edits made while sending are the next draft. Only remove the
+          // files consumed by this successful send.
+          const sent = new Set(activeDraft.uploads?.map((item) => item.key))
+          if (!latest.uploads?.some((item) => sent.has(item.key)))
+            return current
+          return setThreadDraft(current, {
+            ...latest,
+            uploads: latest.uploads.filter((item) => !sent.has(item.key)),
+          })
+        }
         return removeThreadDraft(current, activeDraftKey)
       })
       // Focus comes back only if something took it: refocusing a box that
@@ -997,6 +1026,7 @@ function ThreadDetail({
 
         <div className="min-h-0 flex-1">
           <ThreadTimeline
+            threadId={threadId}
             key={`${threadLocationKey(selectedLocation)}:${threadId}`}
             location={selectedLocation}
             {...(openAt ? { openAt } : {})}
@@ -1139,6 +1169,7 @@ function ThreadDetail({
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
         <Composer
+          tools={tools}
           ref={composerRef}
           layout="chat"
           value={draft}
@@ -1224,6 +1255,7 @@ function ThreadDetail({
     )
   ) : (
     <NewThreadPanel
+      tools={tools}
       mentionTargets={otherIdentities.map((identity) => ({
         id: identity.id,
         name: identity.name,

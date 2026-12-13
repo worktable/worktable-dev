@@ -195,3 +195,4 @@ export * from "./drawing-record-comparison.ts";
 export * from "./grok-bot.ts";
 export * from "./document-preview.ts";
 export * from "./passage-edit";
+export * from "./thread-files";

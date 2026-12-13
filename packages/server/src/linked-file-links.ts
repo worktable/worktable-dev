@@ -12,7 +12,7 @@ import { FileRevisionError } from "./file-revision.ts"
 import { redeemFileTicket, type UploadTicket } from "./file-tickets.ts"
 import { filesEnabled } from "./files-enabled.ts"
 import { fileLinksRouter, saveFileLinkUpload } from "./routes/file-links.ts"
-import { discardStagedFile, StagingFile } from "./staged-file.ts"
+import { StagingFile } from "./staged-file.ts"
 
 /**
  * Each upload in progress is staged on disk, a piece at a time, until it is
@@ -158,12 +158,8 @@ export async function receiveUploadPiece(
   uploadsSaving++
   try {
     const staged = await pending.file.finish()
-    try {
-      const saved = await saveFileLinkUpload(pending.ticket, staged)
-      return answer(saved.body, saved.status)
-    } finally {
-      await discardStagedFile(staged)
-    }
+    const saved = await saveFileLinkUpload(pending.ticket, staged)
+    return answer(saved.body, saved.status)
   } catch (error) {
     await pending.file.discard()
     throw error

@@ -1,3 +1,4 @@
+import { ThreadFileSchema } from "@worktable/types"
 import { browserTeamCacheKey } from "./team-context"
 import {
   workspaceWritesFrozen,
@@ -15,6 +16,8 @@ export interface PersistedThreadDraftsV1 {
     string,
     {
       value: string
+      docs?: ThreadDraftState["docs"]
+      uploads?: ThreadDraftState["uploads"]
       recipientId?: string
       notifyIdentityIds?: string[]
       responseIdentityId?: string | null
@@ -82,6 +85,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function meaningfulDraft(draft: ThreadDraftState): boolean {
   return Boolean(
     draft.value.trim() ||
+    draft.uploads?.length ||
     draft.recipientId ||
     draft.notifyIdentityIds?.length ||
     draft.responseIdentityId ||
@@ -173,7 +177,42 @@ export function parseThreadDrafts(
         continue
       }
 
+      const docs: ThreadDraftState["docs"] = Array.isArray(candidate.docs)
+        ? candidate.docs.filter(
+            (doc) =>
+              isRecord(doc) &&
+              typeof doc.token === "string" &&
+              (doc.title === undefined || typeof doc.title === "string") &&
+              typeof doc.path === "string" &&
+              typeof doc.spaceId === "string" &&
+              typeof doc.documentId === "string" &&
+              doc.documentId.length > 0
+          )
+        : []
+      const uploads: ThreadDraftState["uploads"] = Array.isArray(
+        candidate.uploads
+      )
+        ? candidate.uploads.flatMap((item) => {
+            if (
+              !isRecord(item) ||
+              typeof item.key !== "string" ||
+              typeof item.name !== "string"
+            )
+              return []
+            const file = ThreadFileSchema.safeParse(item.file).data
+            return [
+              {
+                key: item.key,
+                name: item.name,
+                file,
+                error: file ? undefined : "Attach this file again.",
+              },
+            ]
+          })
+        : []
       drafts[key] = {
+        ...(docs.length ? { docs } : {}),
+        ...(uploads.length ? { uploads } : {}),
         key,
         value: candidate.value,
         ...(candidate.recipientId
@@ -200,6 +239,12 @@ export function serializeThreadDrafts(drafts: ThreadDraftCollection): string {
   for (const [key, draft] of Object.entries(pruneThreadDrafts(drafts))) {
     persisted.drafts[key] = {
       value: draft.value,
+      docs: draft.docs,
+      uploads: draft.uploads?.map(({ key, name, file }) => ({
+        key,
+        name,
+        file,
+      })),
       recipientId: draft.recipientId,
       notifyIdentityIds: draft.notifyIdentityIds,
       responseIdentityId: draft.responseIdentityId,

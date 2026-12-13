@@ -714,10 +714,10 @@ function memberConnection(
   participants: Map<string, ParticipantRef>
 ): AgentConnection {
   const reach = { worktables: member.worktables, cloudUrl: member.url }
+  // Cloud ends the key with `:w:<Worktable>` or `:d:<destination>` here.
   const app = apps.find(
     (candidate) =>
-      candidate.principalId === member.key ||
-      candidate.principalId.startsWith(`${member.key}:w:`)
+      candidate.principalId.replace(/:[wd]:[^:]+$/, "") === member.key
   )
   const platform = isAgentPlatformId(member.platform)
     ? member.platform

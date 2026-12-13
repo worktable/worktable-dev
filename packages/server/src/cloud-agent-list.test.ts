@@ -13,6 +13,7 @@ import {
 } from "./agent-connection-store.ts"
 import { cloudAgentListHeartbeat } from "./cloud-agent-list.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import { onWorkspaceChange } from "./workspace-events.ts"
 
 let appDir: string
 let workspaceDir: string
@@ -59,7 +60,7 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
   // since removed it.
   const claude = "oauth:claude:owner"
   for (const [id, name] of [
-    [`${claude}:w:wl_one`, "Claude"],
+    [`${claude}:d:${"a".repeat(32)}`, "Claude"],
     ["oauth:cursor:owner:w:wl_one", "Cursor"],
   ])
     await noteLinkedApp({
@@ -95,6 +96,11 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
       access: "edit",
     }),
   ])
+  // An open Agents list hears of the new members.
+  let told = 0
+  const stop = onWorkspaceChange((event) => {
+    if (event.type === "participants") told += 1
+  })
   await agentList.replied(
     reply({
       directAgents: true,
@@ -122,6 +128,8 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
       ],
     })
   )
+  stop()
+  expect(told).toBe(1)
   // Unchanged since Cloud saved them: only the revision goes.
   expect(await agentList.fields()).toEqual({ membersRevision: "r1" })
 
@@ -130,7 +138,8 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
   expect([...byName.keys()].sort()).toEqual(["ChatGPT", "Claude", "Codex CLI"])
   expect(byName.get("Codex CLI")?.reach?.worktables).toHaveLength(1)
   expect(byName.get("Codex CLI")?.reach?.cloudUrl).toBeUndefined()
-  // Claude is still the app seen here, so it keeps its Spaces.
+  // Claude is still the app seen here (at its destination address), so it
+  // keeps its Spaces.
   expect(byName.get("Claude")).toMatchObject({
     reach: { worktables: ["Here", "Acme", "Northwind"], cloudUrl: `${CLOUD}claude` },
     link: { manageUrl: `${CLOUD}claude` },

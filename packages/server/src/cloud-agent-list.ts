@@ -12,6 +12,7 @@ import { listAgentConnections } from "./agent-connection-store.ts"
 import { ensureAppDir } from "./app-storage.ts"
 import { teamsEnabled } from "./team-database.ts"
 import { workspaceCacheKey } from "./workspace.ts"
+import { notifyWorkspaceChange } from "./workspace-events.ts"
 
 // ============================================================
 // The one agent list, kept by Cloud (agent-router preview)
@@ -159,6 +160,8 @@ async function saveMembers(revision: string, members: LinkedMember[]): Promise<v
   await chmod(temporary, 0o600)
   await rename(temporary, target)
   cache.set(workspaceCacheKey(), file)
+  // An open Agents list refreshes on it.
+  notifyWorkspaceChange({ type: "participants" })
 }
 
 /** Cloud keeps no list for this Worktable now, or it was unlinked: Settings lists what it saw. */
@@ -166,4 +169,5 @@ export async function forgetCloudMembers(): Promise<void> {
   if ((await load()) === null) return
   await rm(path(), { force: true })
   cache.set(workspaceCacheKey(), null)
+  notifyWorkspaceChange({ type: "participants" })
 }

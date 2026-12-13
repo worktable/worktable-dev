@@ -890,8 +890,12 @@ export async function directAgentForKey(
   const id = /^wt_([0-9a-f]{12})_/.exec(key)?.[1]
   if (!id || teamsEnabled() || !(await verifyToken(key))) return null
   const [file, tokens] = await Promise.all([loadFile(), listTokens()])
-  const stored = allConnections(file, tokens, getWorkspaceRoot()).find(
-    (connection) => connection.credentialId === id
+  const workspace = getWorkspaceRoot()
+  // A labeled agent may hold an older key that still works.
+  const stored = allConnections(file, tokens, workspace).find((connection) =>
+    credentialsOf(connection, tokens, workspace).some(
+      (credential) => credential.id === id
+    )
   )
   if (!stored) return null
   return (

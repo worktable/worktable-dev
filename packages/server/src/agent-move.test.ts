@@ -37,6 +37,9 @@ test("worktable login moves the agent that signs in with the program's own key",
   // This computer's Codex holds its key; another agent connected since.
   const mine = await createAgentCredential({ label: "codex", groups: permissionGroupsForLevel("edit") })
   const other = await createAgentCredential({ label: "claude-code", groups: permissionGroupsForLevel("edit") })
+  // Codex was connected again since; the key this computer holds still works.
+  const again = await createAgentCredential({ label: "codex", groups: permissionGroupsForLevel("edit") })
+  expect(again.connection.id).toBe(mine.connection.id)
   // Linked and signed in to Cloud.
   const epoch = await getWorkspaceCollaborationEpoch()
   const linked = join(appDir, "linked", workspaceCacheKey())

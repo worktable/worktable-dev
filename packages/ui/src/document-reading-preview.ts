@@ -254,7 +254,14 @@ function media(block: Props, props: Props, budget: Budget): ReactNode {
   } else if (block.type === "file")
     return h(
       "div",
-      { className: "worktable-preview-file", "data-file-url": url },
+      {
+        className: "worktable-preview-file",
+        "data-file-url": url,
+        // A PDF opens in the viewer, by keyboard as by pointer.
+        ...(/\.pdf$/i.test(url.split(/[?#]/)[0] ?? "")
+          ? { role: "button", tabIndex: 0 }
+          : {}),
+      },
       text(props.name) ?? url
     )
   else

@@ -78,7 +78,11 @@ export function PdfViewControl({
     }
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Enter" && event.key !== " ") return
-      if ((event.target as Element | null)?.matches?.("[data-pdf-card]"))
+      if (
+        (event.target as Element | null)?.matches?.(
+          "[data-pdf-card], [data-file-url]"
+        )
+      )
         show(event)
     }
     frame.addEventListener("pointerover", point)

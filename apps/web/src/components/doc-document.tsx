@@ -801,6 +801,7 @@ function ReadOnlyRichDoc({
   held: boolean
 }) {
   const frameRef = useRef<HTMLDivElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
   // Mounted only once its code is in, so loading it never suspends the page.
   const [loaded, setLoaded] = useState(false)
   const [ready, setReady] = useState(false)
@@ -857,8 +858,14 @@ function ReadOnlyRichDoc({
   }, [ready, held, shown])
   return (
     <div ref={frameRef} className="relative h-full">
-      {!shown && (
-        <div className="absolute inset-0 z-10">
+      {/* Kept, hidden, once the editor shows, so a viewer opened from the
+          preview stays open. */}
+      <div
+        ref={previewRef}
+        className={shown ? "hidden" : "absolute inset-0 z-10"}
+      >
+        <StandInControls frameRef={previewRef} resolve={files?.resolve} />
+        {shown ? null : (
           <DocumentPreview
             showStatus={false}
             content={content}
@@ -866,8 +873,8 @@ function ReadOnlyRichDoc({
             afterTitle={afterTitle}
             resolveUrl={files?.resolve}
           />
-        </div>
-      )}
+        )}
+      </div>
       {loaded && editorAllowed && (
         <div
           className={`h-full ${largeDocument ? "worktable-large-document" : ""} ${shown ? "" : "invisible"}`}
@@ -2122,7 +2129,9 @@ function BlockNoteDocPage({
                     activeAnnotationId={activeAnnotationId}
                     onSelectAnnotation={selectAnnotation}
                     commentingPaused={composerOpen}
-                    passages={editorPassages}
+                    // The preview marks comments until the editor shows;
+                    // only one of them may own the marks at a time.
+                    passages={editorReadable ? editorPassages : undefined}
                     onCreateAnnotation={(draft) => {
                       setComposerDraft(draft)
                       setComposerOpen(true)

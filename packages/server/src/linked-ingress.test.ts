@@ -27,6 +27,9 @@ import {
 import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
 import { setAppDirOverride } from "./app-storage.ts"
+import { verifyToken } from "./token-store.ts"
+import { resolveParticipant } from "./participant-store.ts"
+import { cloudTaskFor, saveCloudTask } from "./cloud-task-store.ts"
 import { rotateWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import { hashSharePassword } from "./share-link-credentials.ts"
 import {
@@ -1390,9 +1393,18 @@ it("Cloud changes or removes an agent connected straight to the device, and noth
       ?.access
   ).toBe("read-only")
 
+  // Its Auto-reply goes with it, as when the owner removes it here.
+  const { participant } = await resolveParticipant((await verifyToken(codex.token))!)
+  await saveCloudTask({
+    participantId: participant.id,
+    url: "https://claude.example/task",
+    token: "task-token",
+    generation: "1",
+  })
   expect((await send("DELETE", {})).status).toBe(200)
   expect(
     (await listAgentConnections()).some((c) => c.id === codex.connection.id)
   ).toBe(false)
+  expect(await cloudTaskFor(participant.id)).toBeUndefined()
   expect((await send("DELETE", {})).status).toBe(404)
 })

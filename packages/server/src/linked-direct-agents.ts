@@ -2,10 +2,10 @@ import type { LinkedRequestGrant } from "@worktable/hosted-contract"
 import { permissionGroupsForLevel } from "@worktable/types"
 import {
   AgentConnectionUpdateError,
-  disconnectAgentConnection,
   listAgentConnections,
   updateAgentConnection,
 } from "./agent-connection-store.ts"
+import { removeAgentConnection } from "./agent-removal.ts"
 import { currentTeamWorktable } from "./team-database.ts"
 
 type DirectAgentGrant = Extract<LinkedRequestGrant, { kind: "direct-agent" }>
@@ -30,7 +30,7 @@ export async function applyDirectAgentGrant(
   )
   if (!connection) return answer(404, { error: "NOT_FOUND" })
   if (method === "DELETE") {
-    await disconnectAgentConnection(connection.id)
+    await removeAgentConnection(connection.id)
     return answer(200, { ok: true })
   }
   try {

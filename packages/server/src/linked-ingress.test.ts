@@ -28,7 +28,12 @@ import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
 import { setAppDirOverride } from "./app-storage.ts"
 import { verifyToken } from "./token-store.ts"
-import { resolveParticipant } from "./participant-store.ts"
+import {
+  findParticipant,
+  participantKey,
+  resolveParticipant,
+} from "./participant-store.ts"
+import { localSpaceLimitForKey } from "./local-agent-spaces.ts"
 import { cloudTaskFor, saveCloudTask } from "./cloud-task-store.ts"
 import { rotateWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import { hashSharePassword } from "./share-link-credentials.ts"
@@ -1415,7 +1420,10 @@ it("an agent added to the owner's Worktables carries over the one connected stra
     label: "codex",
     groups: permissionGroupsForLevel("edit"),
   })
-  await updateAgentConnection(codex.connection.id, { spaceIds: ["space"] })
+  await updateAgentConnection(codex.connection.id, {
+    spaceIds: ["space"],
+    icon: "rocket",
+  })
   // It has worked here, so it is a participant in threads.
   const verified = (await verifyToken(codex.token))!
   const { participant } = await resolveParticipant(verified)
@@ -1448,6 +1456,11 @@ it("an agent added to the owner's Worktables carries over the one connected stra
   const moved = listed.find((c) => c.link)
   expect(moved?.participant?.id).toBe(participant.id)
   expect(moved?.spaceIds).toEqual(["space"])
+  expect(moved?.icon).toBe("rocket")
+  // It can still be messaged, and its Spaces are the app's alone now.
+  expect((await findParticipant(participant.id))?.id).toBe(participant.id)
+  await updateAgentConnection(moved!.id, { spaceIds: null })
+  expect(localSpaceLimitForKey(participantKey(verified))).toBeNull()
   // Later requests name nothing to take over, and stay that participant.
   expect((await call()).status).toBe(200)
   const again = (await listAgentConnections()).filter((c) => c.link)

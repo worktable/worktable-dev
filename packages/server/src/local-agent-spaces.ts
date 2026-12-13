@@ -31,19 +31,32 @@ interface LimitIndex {
   byKey: Map<string, SpaceLimit>
   /** By principal ID: Link apps and sign-ins, whose key may be bound later. */
   byPrincipal: Map<string, SpaceLimit>
+  /**
+   * Participant keys of agents connected straight here that moved to Cloud
+   * (Add to Your Worktables): they answer through Link now, as the same
+   * participant, though their own keys are retired.
+   */
+  moved: Set<string>
   /** The file holds limits that can't be read: every agent works in no Space. */
   closed?: true
 }
 
-const EMPTY: LimitIndex = { byKey: new Map(), byPrincipal: new Map() }
+const EMPTY: LimitIndex = {
+  byKey: new Map(),
+  byPrincipal: new Map(),
+  moved: new Set(),
+}
 const UNREADABLE: LimitIndex = {
   byKey: new Map(),
   byPrincipal: new Map(),
+  moved: new Set(),
   closed: true,
 }
 const NO_SPACES: SpaceLimit = new Set()
 
 interface StoredLimit {
+  id?: unknown
+  movedFrom?: unknown
   workspace?: unknown
   spaceIds?: unknown
   participantKey?: unknown
@@ -106,10 +119,24 @@ function load(
       linkedApps?: StoredLimit[]
       signIns?: StoredLimit[]
     }
-    const index: LimitIndex = { byKey: new Map(), byPrincipal: new Map() }
+    const index: LimitIndex = {
+      byKey: new Map(),
+      byPrincipal: new Map(),
+      moved: new Set(),
+    }
+    // A connection that moved to Cloud is retired: the app that took it over
+    // holds its limits from then on.
+    const retired = new Set<unknown>()
+    for (const record of file.linkedApps ?? [])
+      if (record.workspace === workspace && record.movedFrom) {
+        retired.add(record.movedFrom)
+        if (typeof record.participantKey === "string")
+          index.moved.add(record.participantKey)
+      }
     for (const record of file.connections ?? []) {
       const ids = spaceIdsOf(record)
-      if (!ids || record.workspace !== workspace) continue
+      if (!ids || record.workspace !== workspace || retired.has(record.id))
+        continue
       if (typeof record.participantKey === "string")
         add(index.byKey, record.participantKey, ids)
     }
@@ -169,6 +196,11 @@ export function anyLocalSpaceLimits(): boolean {
   return (
     Boolean(index.closed) || index.byKey.size > 0 || index.byPrincipal.size > 0
   )
+}
+
+/** Whether this participant key is an agent that moved to Cloud from here. */
+export function movedAgentKey(key: string): boolean {
+  return currentIndex().moved.has(key)
 }
 
 /** Changes whenever the limits read from the file change; fences shared reads. */

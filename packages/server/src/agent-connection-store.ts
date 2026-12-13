@@ -127,6 +127,8 @@ interface StoredLinkedApp {
   spaceIds?: string[]
   /** The direct connection it took over with Add to Your Worktables. */
   movedFrom?: string
+  /** The picture its owner chose for that connection. */
+  icon?: string
 }
 
 interface AgentConnectionFile {
@@ -663,6 +665,7 @@ export async function carryOverDirectAgent(
       platform: stored.platform ?? platformForTarget(stored.target),
       connectedAt: at >= 0 ? apps[at]!.connectedAt : new Date().toISOString(),
       ...(stored.spaceIds ? { spaceIds: stored.spaceIds } : {}),
+      ...(stored.icon ? { icon: stored.icon } : {}),
       movedFrom: connectionId,
     }
     if (at >= 0) apps[at] = app
@@ -717,7 +720,7 @@ function linkedAppConnection(
       target,
       displayName,
     }),
-    icon: null,
+    icon: app.icon ?? null,
     access: null,
     target,
     mode: "on-demand",

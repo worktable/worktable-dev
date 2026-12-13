@@ -85,6 +85,7 @@ import {
   useSkillLibrariesEnabled,
 } from "@/hooks/use-deployment-info"
 import { EditorSkeleton } from "@/components/editor/editor-skeleton"
+import { StandInControls } from "@/components/editor/stand-in-controls"
 import { MarkdownViewer } from "@/components/editor/markdown-viewer"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import {
@@ -800,6 +801,7 @@ function ReadOnlyRichDoc({
   held: boolean
 }) {
   const frameRef = useRef<HTMLDivElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
   // Mounted only once its code is in, so loading it never suspends the page.
   const [loaded, setLoaded] = useState(false)
   const [ready, setReady] = useState(false)
@@ -856,8 +858,14 @@ function ReadOnlyRichDoc({
   }, [ready, held, shown])
   return (
     <div ref={frameRef} className="relative h-full">
-      {!shown && (
-        <div className="absolute inset-0 z-10">
+      {/* Kept, hidden, once the editor shows, so a viewer opened from the
+          preview stays open. */}
+      <div
+        ref={previewRef}
+        className={shown ? "hidden" : "absolute inset-0 z-10"}
+      >
+        <StandInControls frameRef={previewRef} resolve={files?.resolve} />
+        {shown ? null : (
           <DocumentPreview
             showStatus={false}
             content={content}
@@ -865,8 +873,8 @@ function ReadOnlyRichDoc({
             afterTitle={afterTitle}
             resolveUrl={files?.resolve}
           />
-        </div>
-      )}
+        )}
+      </div>
       {loaded && editorAllowed && (
         <div
           className={`h-full ${largeDocument ? "worktable-large-document" : ""} ${shown ? "" : "invisible"}`}
@@ -1906,10 +1914,11 @@ function BlockNoteDocPage({
   // Without edit access the saved Doc stays on screen, and a viewer comments
   // on text selected there, as in a Markdown Doc.
   const canComment = validated && canCommentOn(page, readOnly)
+  // The preview that stands in while the editor opens marks them too.
   const passages = usePassageComments({
     rootRef: standInRef,
-    ready: readOnly && Boolean(previewContent),
-    annotations: readOnly ? annotations : [],
+    ready: (readOnly || !editorReadable) && Boolean(previewContent),
+    annotations: readOnly || !editorReadable ? annotations : [],
     activeAnnotationId,
     onSelectAnnotation: selectAnnotation,
     onDeselect: clearActiveAnnotation,
@@ -2032,44 +2041,56 @@ function BlockNoteDocPage({
         <div
           className={`relative min-w-0 overflow-hidden ${previewVersionId ? "hidden xl:block xl:flex-[1_1_50%] xl:border-r xl:border-border print:block print:flex-1 print:border-r-0" : "flex-1"}`}
         >
-          {!editorReadable && (
-            <div
-              ref={standInRef}
-              className="absolute inset-0 z-10"
-              onPointerDown={() => holdStandIn(POINTER_PRESS_ENDS)}
-              onKeyDown={() => holdStandIn(KEY_PRESS_ENDS)}
-            >
-              {opening ? (
-                <MarkdownViewer
-                  content={opening.markdown}
-                  spaceId={spaceId}
-                  docPath={docPath}
-                  fileVersions={fileVersions}
-                  afterTitle={byline}
-                />
-              ) : previewContent && validated && readOnly ? (
-                <ReadOnlyRichDoc
-                  content={previewContent}
-                  titlePlaceholder={docName}
-                  afterTitle={byline}
-                  files={editingFiles}
-                  editorAllowed={deploymentKnown}
-                  largeDocument={previewContent.length > 200}
-                  held={standInPressed}
-                />
-              ) : previewContent ? (
-                <DocumentPreview
-                  showStatus={false}
-                  content={previewContent}
-                  titlePlaceholder={docName}
-                  afterTitle={byline}
-                  resolveUrl={editingFiles?.resolve}
-                />
-              ) : (
-                <EditorSkeleton />
-              )}
-            </div>
-          )}
+          {/* Kept after the editor takes over, hidden, so a viewer opened
+              from the preview stays open. */}
+          <div
+            ref={standInRef}
+            className={editorReadable ? "hidden" : "absolute inset-0 z-10"}
+            onPointerDown={
+              editorReadable ? undefined : () => holdStandIn(POINTER_PRESS_ENDS)
+            }
+            onKeyDown={
+              editorReadable ? undefined : () => holdStandIn(KEY_PRESS_ENDS)
+            }
+          >
+            {/* Not for Markdown being turned into a rich Doc: its viewer
+                has its own. */}
+            {!opening && (!validated || !readOnly) ? (
+              <StandInControls
+                frameRef={standInRef}
+                resolve={editingFiles?.resolve}
+              />
+            ) : null}
+            {editorReadable ? null : opening ? (
+              <MarkdownViewer
+                content={opening.markdown}
+                spaceId={spaceId}
+                docPath={docPath}
+                fileVersions={fileVersions}
+                afterTitle={byline}
+              />
+            ) : previewContent && validated && readOnly ? (
+              <ReadOnlyRichDoc
+                content={previewContent}
+                titlePlaceholder={docName}
+                afterTitle={byline}
+                files={editingFiles}
+                editorAllowed={deploymentKnown}
+                largeDocument={previewContent.length > 200}
+                held={standInPressed}
+              />
+            ) : previewContent ? (
+              <DocumentPreview
+                showStatus={false}
+                content={previewContent}
+                titlePlaceholder={docName}
+                afterTitle={byline}
+                resolveUrl={editingFiles?.resolve}
+              />
+            ) : (
+              <EditorSkeleton />
+            )}
+          </div>
           <div
             ref={editorPaneRef}
             className={`h-full ${(previewContent?.length ?? 0) > 200 ? "worktable-large-document" : ""} ${editorReadable ? "" : "invisible"}`}
@@ -2108,7 +2129,9 @@ function BlockNoteDocPage({
                     activeAnnotationId={activeAnnotationId}
                     onSelectAnnotation={selectAnnotation}
                     commentingPaused={composerOpen}
-                    passages={editorPassages}
+                    // The preview marks comments until the editor shows;
+                    // only one of them may own the marks at a time.
+                    passages={editorReadable ? editorPassages : undefined}
                     onCreateAnnotation={(draft) => {
                       setComposerDraft(draft)
                       setComposerOpen(true)

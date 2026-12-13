@@ -142,13 +142,16 @@
   text-underline-offset: 0.2em;
 }
 
-/* A rich-text file block's name opens a PDF full screen (PdfViewControl). */
-[data-content-type="file"][data-url$=".pdf" i] .bn-file-name-with-icon {
+/* A rich-text file block's name opens a PDF full screen (PdfViewControl),
+   in the editor and in the saved preview that shows while it opens. */
+[data-content-type="file"][data-url$=".pdf" i] .bn-file-name-with-icon,
+.worktable-preview-file[data-file-url$=".pdf" i] {
   cursor: pointer;
 }
 [data-content-type="file"][data-url$=".pdf" i]
   .bn-file-name-with-icon:hover
-  .bn-file-name {
+  .bn-file-name,
+.worktable-preview-file[data-file-url$=".pdf" i]:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

@@ -468,6 +468,93 @@ for (const mobile of [true, false]) {
   })
 }
 
+test("while a rich Doc's editor opens, its preview opens links, pictures and comments, and code copies", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000)
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const docPath = "while-opening"
+  const picture = await fetch(`${harness.webUrl}/apple-touch-icon-180x180.png`)
+  const saved = await fetch(
+    `${harness.apiUrl}/api/spaces/annotations/documents/file?path=${docPath}/mark.png`,
+    { method: "PUT", body: new Uint8Array(await picture.arrayBuffer()) }
+  )
+  expect(saved.ok).toBe(true)
+  const text = (value: string) => [{ type: "text", text: value, styles: {} }]
+  const created = await page.request.post(
+    `${harness.apiUrl}/api/spaces/annotations/docs`,
+    {
+      data: {
+        path: docPath,
+        title: "While opening",
+        content: [
+          { type: "heading", props: { level: 1 }, content: text("While opening") },
+          {
+            type: "paragraph",
+            content: [
+              ...text("Read "),
+              { type: "link", href: "https://example.com/guide", content: text("the guide") },
+              ...text(". The launch date moves to May."),
+            ],
+          },
+          { type: "image", props: { url: `${docPath}/mark.png`, name: "mark.png" } },
+          { type: "codeBlock", props: { language: "bash" }, content: text("bun install") },
+        ],
+      },
+    }
+  )
+  expect(created.ok()).toBe(true)
+  const { path } = (await created.json()) as { path: string }
+  const comment = await page.request.post(
+    `${harness.apiUrl}/api/spaces/annotations/annotations`,
+    {
+      data: {
+        target: { type: "doc", docPath: path, quote: "launch date" },
+        category: "comment",
+        body: "Confirm with finance.",
+      },
+    }
+  )
+  expect(comment.ok()).toBe(true)
+
+  // Hold the editor back: its room refuses to connect until let through.
+  let held = true
+  await page.routeWebSocket(/yjs/, (socket) => {
+    if (held) socket.close()
+    else socket.connectToServer()
+  })
+  await page.goto(`${harness.webUrl}/spaces/annotations/documents/${path}`, {
+    waitUntil: "domcontentloaded",
+  })
+  const preview = page.locator("[data-document-preview]")
+  await expect(preview).toContainText("moves to May.", { timeout: 60_000 })
+  await expect(page.locator('[contenteditable="true"]')).not.toBeVisible()
+
+  await expect(preview.getByRole("link", { name: "the guide" })).toHaveAttribute(
+    "href",
+    "https://example.com/guide"
+  )
+  // The comment's passage is marked, and pressing it opens the comment.
+  await expect
+    .poll(() => highlighted(page, "worktable-comment"))
+    .toEqual(["launch date"])
+  const copy = preview.getByRole("button", { name: "Copy", exact: true })
+  await copy.click()
+  await expect(preview.getByRole("button", { name: "Copied", exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("bun install")
+
+  // A picture opened from the preview stays open as the editor takes over.
+  await preview.locator('img[src*="mark.png"]').click()
+  const viewer = page.getByRole("dialog")
+  await expect(viewer).toBeVisible()
+  held = false
+  await expect(page.locator('.bn-editor[contenteditable="true"]')).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(viewer).toBeVisible()
+})
+
 test("a rich Doc's comment follows its sentence through a rewrite, and once the sentence is gone waits under Text Changed rather than move to a copy of it", async ({
   page,
 }) => {

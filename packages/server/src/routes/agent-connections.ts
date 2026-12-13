@@ -21,6 +21,7 @@ import {
   updateSignInAgent,
 } from "../agent-connection-store.ts"
 import { isHosted } from "../hosted.ts"
+import { noteAgentMove } from "../linked-runtime.ts"
 import { hasScope } from "../token-store.ts"
 import {
   createCloudInstall,
@@ -231,6 +232,29 @@ agentConnectionsRouter.patch("/:id", async (c) => {
     }
     throw error
   }
+})
+
+// Add to Your Worktables: Cloud takes the same app's next sign-in as this
+// agent connected straight here, which then carries over (linked-ingress.ts).
+agentConnectionsRouter.post("/:id/add-to-worktables", async (c) => {
+  const connection = (await listAgentConnections()).find(
+    (entry) => entry.id === c.req.param("id")
+  )
+  // Only an agent Cloud's list says works here alone can move.
+  if (!connection || connection.link || !connection.reach)
+    return c.json({ error: "Agent connection not found", code: "NOT_FOUND" }, 404)
+  const sent = await noteAgentMove({
+    connectionId: connection.id,
+    platform: connection.platform,
+    clientId:
+      connection.target.kind === "mcp-client" ? connection.target.clientId : null,
+  }).catch(() => false)
+  if (!sent)
+    return c.json(
+      { error: "Couldn’t reach Worktable Cloud. Try again.", code: "CLOUD_UNAVAILABLE" },
+      503
+    )
+  return c.json({ ok: true as const })
 })
 
 // On a Team, an owner or admin approves a member's agent that asked to join,

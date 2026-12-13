@@ -52,6 +52,7 @@ import {
   type TokenMetadata,
 } from "./token-store.ts"
 import { linkedManagementUrl } from "./linked-runtime.ts"
+import { linkedCloudOrigin } from "./cloud-account.ts"
 import { listSpaces } from "./store.ts"
 import { ensureWorkspaceManifest, getWorkspaceRoot } from "./workspace.ts"
 import { cloudMembers, forgetCloudMembers } from "./cloud-agent-list.ts"
@@ -124,6 +125,8 @@ interface StoredLinkedApp {
   connectedAt: string
   /** The only Spaces its owner lets it work in here; absent means every Space. */
   spaceIds?: string[]
+  /** The direct connection it took over with Add to Your Worktables. */
+  movedFrom?: string
 }
 
 interface AgentConnectionFile {
@@ -589,10 +592,97 @@ export async function noteLinkedApp(identity: TokenIdentity): Promise<void> {
   }
 }
 
+/** Per workspace, the participant each app that took over a direct agent keeps. */
+const movedKeys = new Map<string, Map<string, string>>()
+
+async function movedKeysHere(): Promise<Map<string, string>> {
+  const workspace = getWorkspaceRoot()
+  let keys = movedKeys.get(workspace)
+  if (!keys) {
+    keys = new Map(
+      ((await loadFile()).linkedApps ?? [])
+        .filter((app) => app.workspace === workspace && app.movedFrom)
+        .map((app) => [app.principalId, app.participantKey])
+    )
+    movedKeys.set(workspace, keys)
+  }
+  return keys
+}
+
+/**
+ * The participant an app through Link answers as, when it took over an agent
+ * connected straight here: that agent's, so its threads carry on.
+ */
+export async function movedParticipantKey(
+  principalId: string
+): Promise<string | undefined> {
+  return (await movedKeysHere()).get(principalId)
+}
+
+/**
+ * Add to Your Worktables: an agent's first request through Cloud names the
+ * direct connection it takes over. The app keeps that agent's participant,
+ * so its name, picture and threads carry on, and the Spaces it was limited
+ * to; then the direct credential is retired. Returns the participant key, or
+ * undefined when there is nothing here to take over.
+ */
+export async function carryOverDirectAgent(
+  principalId: string,
+  connectionId: string
+): Promise<string | undefined> {
+  if (teamsEnabled()) return undefined
+  const workspace = getWorkspaceRoot()
+  const key = await serialized(async () => {
+    const [file, tokens] = await Promise.all([loadFile(), listTokens()])
+    const stored = allConnections(file, tokens, workspace).find(
+      (candidate) => candidate.id === connectionId
+    )
+    const token = stored
+      ? tokens.find(
+          (candidate) =>
+            candidate.id === stored.credentialId &&
+            candidate.revokedAt === null &&
+            candidate.workspace === workspace
+        )
+      : undefined
+    if (!stored || !token) return undefined
+    const participant = participantKey({
+      agent: token.agent,
+      principal: token.principal,
+    })
+    const apps = (file.linkedApps ??= [])
+    const at = apps.findIndex(
+      (app) => app.workspace === workspace && app.principalId === principalId
+    )
+    const app: StoredLinkedApp = {
+      workspace,
+      principalId,
+      displayName:
+        stored.participant?.name ?? stored.displayName ?? token.agent ?? "",
+      participantKey: participant,
+      platform: stored.platform ?? platformForTarget(stored.target),
+      connectedAt: at >= 0 ? apps[at]!.connectedAt : new Date().toISOString(),
+      ...(stored.spaceIds ? { spaceIds: stored.spaceIds } : {}),
+      movedFrom: connectionId,
+    }
+    if (at >= 0) apps[at] = app
+    else apps.push(app)
+    await saveFile(file)
+    return participant
+  })
+  if (!key) return undefined
+  ;(await movedKeysHere()).set(principalId, key)
+  linkedAppsSeen.set(`${workspace}\0${principalId}`, new Date().toISOString())
+  await disconnectAgentConnection(connectionId)
+  await notifyThreadParticipantsChanged()
+  return key
+}
+
 /** Unlinking ends every app's way in, so none of them is listed after. */
 export async function forgetLinkedApps(): Promise<void> {
   await forgetCloudMembers()
   const workspace = getWorkspaceRoot()
+  movedKeys.delete(workspace)
   for (const key of linkedAppsSeen.keys())
     if (key.startsWith(`${workspace}\0`)) linkedAppsSeen.delete(key)
   await serialized(async () => {
@@ -697,10 +787,23 @@ async function listLocalAgentConnections(): Promise<AgentConnection[]> {
       const token = activeById.get(connection.credentialId)
       if (!token) return []
       const listed = publicConnection(connection, token, participants)
-      return [here ? { ...listed, reach: { worktables: here } } : listed]
+      return [
+        here
+          ? { ...listed, reach: { worktables: here, cloudMcpUrl: cloudMcp() } }
+          : listed,
+      ]
     }),
     ...linked,
   ].sort((a, b) => (b.connectedAt ?? "").localeCompare(a.connectedAt ?? ""))
+}
+
+/** Cloud's MCP address, where an agent connected straight here can move. */
+function cloudMcp(): string | undefined {
+  try {
+    return `${linkedCloudOrigin()}/api/mcp`
+  } catch {
+    return undefined
+  }
 }
 
 /**

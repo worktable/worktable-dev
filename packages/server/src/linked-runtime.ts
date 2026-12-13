@@ -1,5 +1,6 @@
 import {
   cloudAccountStatus,
+  cloudAgentMove,
   cloudAppIntent,
   cloudLinkRequest,
   linkedCloudOrigin,
@@ -211,6 +212,32 @@ export async function noteAppSetup(app: AppFamily): Promise<void> {
   } catch {
     // Signed out or offline: Cloud's Apps page still changes it.
   }
+}
+
+/**
+ * The owner chose Add to Your Worktables for an agent connected straight
+ * here: Cloud takes the same app's next sign-in, within a day, as that agent.
+ * True once Cloud has it, false when it couldn't now, null when Link is off
+ * or Cloud hasn't this yet.
+ */
+export async function noteAgentMove(move: {
+  connectionId: string
+  platform: string
+  clientId: string | null
+}): Promise<boolean | null> {
+  if (
+    isHosted() ||
+    currentTeamWorktable() ||
+    status.enabled !== true ||
+    ["locked", "error"].includes(status.state)
+  )
+    return null
+  const link = await readLink(path())
+  if (!link || link.disabled) return null
+  return cloudAgentMove(link.cloudOrigin, {
+    ...move,
+    enrollment: enrollment(link),
+  })
 }
 
 /**
@@ -804,6 +831,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.FILE_LINKS,
                     LINKED_CAPABILITIES.ANALYTICS_REPORT,
                     LINKED_CAPABILITIES.DIRECT_AGENTS,
+                    LINKED_CAPABILITIES.AGENT_MOVES,
                     ...(mcpModernEraOverLink()
                       ? [LINKED_CAPABILITIES.MCP_HEADERS]
                       : []),

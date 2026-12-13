@@ -9,7 +9,9 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import {
+  LOCAL_AGENT_MOVE_PATH,
   LOCAL_APP_INTENT_PATH,
+  type LocalAgentMove,
   type LocalAppIntent,
 } from "@worktable/hosted-contract"
 import { ensureAppDir } from "./app-storage.ts"
@@ -362,6 +364,23 @@ export async function cloudAppIntent(
   origin: string,
   body: LocalAppIntent
 ): Promise<boolean | null> {
+  return cloudLocalIntent(origin, LOCAL_APP_INTENT_PATH, body)
+}
+
+/** Add to Your Worktables: Cloud takes the agent's next sign-in as it. */
+export async function cloudAgentMove(
+  origin: string,
+  body: LocalAgentMove
+): Promise<boolean | null> {
+  return cloudLocalIntent(origin, LOCAL_AGENT_MOVE_PATH, body)
+}
+
+/** One best-effort request with the owner's session; null when Cloud hasn't it. */
+async function cloudLocalIntent(
+  origin: string,
+  path: string,
+  body: unknown
+): Promise<boolean | null> {
   const file = accountPath()
   return withCrossProcessLock(
     `${file}.lock`,
@@ -371,7 +390,7 @@ export async function cloudAppIntent(
       if (account.cloudOrigin !== origin) return false
       const response = await request(
         origin,
-        LOCAL_APP_INTENT_PATH.slice("/gateway/local/".length),
+        path.slice("/gateway/local/".length),
         body,
         account.accessToken
       )

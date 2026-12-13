@@ -43,8 +43,9 @@ import {
 import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
-import { ExternalButton } from "./setup-parts"
 import { managesAccess, removable } from "./agent-removal"
+import { CommandBlock, ExternalButton, StatusLine } from "./setup-parts"
+import { SetupStep } from "./setup-step"
 
 /** One row of the agent list: a connection, a Grok Bot routine, or both. */
 export interface AgentEntry {
@@ -338,7 +339,9 @@ function AgentSettings({
         </DetailRow>
       ) : null}
 
-      {connection?.reach ? <WorktablesRow reach={connection.reach} /> : null}
+      {connection?.reach ? (
+        <WorktablesRow connection={connection} name={entry.name} />
+      ) : null}
 
       {connection && spaceScoped ? (
         <DetailSection title="Spaces" detail="Where it can work.">
@@ -929,21 +932,111 @@ function listed(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 }
 
-/** The Worktables the agent works in; one Cloud keeps is managed there. */
+/** How an agent connected straight here moves to Cloud, by its app; null when it can't. */
+function moveKind(
+  platform: AgentPlatformId
+): "login" | "connector" | "address" | null {
+  if (["codex", "claude-code", "chatgpt-desktop"].includes(platform))
+    return "login"
+  if (["chatgpt", "claude", "claude-desktop"].includes(platform))
+    return "connector"
+  // Paired agents stay with each Worktable they're paired with.
+  if (["openclaw", "hermes", "grok-bot", "other"].includes(platform))
+    return null
+  return "address"
+}
+
+/**
+ * The Worktables the agent works in. One Cloud keeps is managed there; one
+ * connected here alone can be added to the rest, and keeps its name, picture,
+ * access and history.
+ */
 function WorktablesRow({
-  reach,
+  connection,
+  name,
 }: {
-  reach: NonNullable<ListedAgentConnection["reach"]>
+  connection: ListedAgentConnection
+  name: string
 }) {
+  const reach = connection.reach!
   const names = reach.worktables
+  const kind =
+    !reach.cloudUrl && names.length === 1 && reach.cloudMcpUrl
+      ? moveKind(connection.platform)
+      : null
+  const [adding, setAdding] = useState(false)
+  const start = useMutation({
+    mutationFn: () =>
+      fetchJSON(
+        `/api/agent-connections/${encodeURIComponent(connection.id)}/add-to-worktables`,
+        { method: "POST" }
+      ),
+    onSuccess: () => setAdding(true),
+    onError: (error) =>
+      toast.error(
+        error instanceof Error ? error.message : "Couldn’t reach Worktable Cloud."
+      ),
+  })
+  if (adding && kind)
+    return (
+      <DetailSection
+        title="Add to Your Worktables"
+        detail="It keeps its name, picture, access and history."
+      >
+        <ol className="space-y-1">
+          {kind === "login" ? (
+            <>
+              <SetupStep
+                number={1}
+                title={`Run this on ${connection.machine ?? "its computer"}`}
+              >
+                <CommandBlock value="worktable login" />
+              </SetupStep>
+              <SetupStep number={2} title={`Start a new ${name} session`} />
+            </>
+          ) : kind === "connector" ? (
+            <>
+              <SetupStep number={1} title={`Add Worktable in ${name} again`}>
+                <CommandBlock value={reach.cloudMcpUrl!} />
+              </SetupStep>
+              <SetupStep number={2} title="Remove the one you added before" />
+            </>
+          ) : (
+            <>
+              <SetupStep number={1} title={`Change its address in ${name}`}>
+                <CommandBlock value={reach.cloudMcpUrl!} />
+              </SetupStep>
+              <SetupStep number={2} title={`Sign in when ${name} asks`} />
+            </>
+          )}
+        </ol>
+        <StatusLine waiting className="mt-1">
+          Waiting for {name}…
+        </StatusLine>
+        <div className="mt-3">
+          <Button variant="outline" size="sm" onClick={() => setAdding(false)}>
+            Cancel
+          </Button>
+        </div>
+      </DetailSection>
+    )
   return (
     <DetailRow
       label="Worktables"
       description={names.length === 1 ? `Only ${names[0]}` : listed(names)}
-      action={Boolean(reach.cloudUrl)}
+      action={Boolean(reach.cloudUrl || kind)}
     >
       {reach.cloudUrl ? (
         <ExternalButton href={reach.cloudUrl}>Manage in Cloud</ExternalButton>
+      ) : kind ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={start.isPending}
+          onClick={() => start.mutate()}
+        >
+          Add to Your Worktables
+        </Button>
       ) : null}
     </DetailRow>
   )

@@ -28,6 +28,7 @@ import {
   clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   defaultAgentNameForLabel,
+  isAgentPlatformId,
   platformForAdapter,
   DEFAULT_ACCESS_LEVEL,
   permissionGroupsForLevel,
@@ -52,7 +53,9 @@ import {
 } from "./token-store.ts"
 import { linkedManagementUrl } from "./linked-runtime.ts"
 import { listSpaces } from "./store.ts"
-import { getWorkspaceRoot } from "./workspace.ts"
+import { ensureWorkspaceManifest, getWorkspaceRoot } from "./workspace.ts"
+import { cloudMembers, forgetCloudMembers } from "./cloud-agent-list.ts"
+import type { LinkedMember } from "@worktable/hosted-contract"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
 import { readGrokBots } from "./grok-bot-store.ts"
@@ -588,6 +591,7 @@ export async function noteLinkedApp(identity: TokenIdentity): Promise<void> {
 
 /** Unlinking ends every app's way in, so none of them is listed after. */
 export async function forgetLinkedApps(): Promise<void> {
+  await forgetCloudMembers()
   const workspace = getWorkspaceRoot()
   for (const key of linkedAppsSeen.keys())
     if (key.startsWith(`${workspace}\0`)) linkedAppsSeen.delete(key)
@@ -662,10 +666,11 @@ export async function listAgentConnections(): Promise<AgentConnection[]> {
 }
 
 async function listLocalAgentConnections(): Promise<AgentConnection[]> {
-  const [file, tokens, participants] = await Promise.all([
+  const [file, tokens, participants, members] = await Promise.all([
     loadFile(),
     listTokens(),
     participantsByKey(),
+    cloudMembers(),
   ])
   const workspace = getWorkspaceRoot()
   const activeById = new Map(
@@ -675,18 +680,93 @@ async function listLocalAgentConnections(): Promise<AgentConnection[]> {
       )
       .map((token) => [token.id, token])
   )
-  // Apps that reach it through Link; unlinking forgets them.
+  const apps = (file.linkedApps ?? []).filter(
+    (app) => app.workspace === workspace
+  )
+  // Apps that reach it through Link; unlinking forgets them. Once Cloud
+  // keeps the agent list, its members stand in for them.
   const manageUrl = linkedManagementUrl()
-  const linked = (file.linkedApps ?? [])
-    .filter((app) => app.workspace === workspace)
-    .map((app) => linkedAppConnection(app, participants, manageUrl))
+  const linked = members
+    ? members.map((member) => memberConnection(member, apps, participants))
+    : apps.map((app) => linkedAppConnection(app, participants, manageUrl))
+  const here = members
+    ? [ensureWorkspaceManifest().name.trim() || "This Worktable"]
+    : null
   return [
     ...allConnections(file, tokens, workspace).flatMap((connection) => {
       const token = activeById.get(connection.credentialId)
-      return token ? [publicConnection(connection, token, participants)] : []
+      if (!token) return []
+      const listed = publicConnection(connection, token, participants)
+      return [here ? { ...listed, reach: { worktables: here } } : listed]
     }),
     ...linked,
   ].sort((a, b) => (b.connectedAt ?? "").localeCompare(a.connectedAt ?? ""))
+}
+
+/**
+ * An agent that reaches this Worktable through Cloud, as Cloud lists it.
+ * Once it has called here, it is the app recorded then, so it keeps its
+ * thread name and the Spaces its owner limited it to.
+ */
+function memberConnection(
+  member: LinkedMember,
+  apps: StoredLinkedApp[],
+  participants: Map<string, ParticipantRef>
+): AgentConnection {
+  const reach = { worktables: member.worktables, cloudUrl: member.url }
+  const app = apps.find(
+    (candidate) =>
+      candidate.principalId === member.key ||
+      candidate.principalId.startsWith(`${member.key}:w:`)
+  )
+  const platform = isAgentPlatformId(member.platform)
+    ? member.platform
+    : undefined
+  if (app) {
+    const seen = linkedAppConnection(app, participants, member.url)
+    return {
+      ...seen,
+      ...(platform && !seen.participant ? { platform } : {}),
+      machine: member.machine,
+      lastSeenAt:
+        [seen.lastSeenAt, member.lastUsedAt]
+          .filter((at): at is string => Boolean(at))
+          .sort()
+          .at(-1) ?? null,
+      reach,
+    }
+  }
+  const target = {
+    kind: "mcp-client" as const,
+    clientId: clientIdForSignInPrincipal(member.key),
+  }
+  return {
+    id: `acn_cloud_${createHash("sha256")
+      .update(`${getWorkspaceRoot()}\0${member.key}`)
+      .digest("base64url")
+      .slice(0, 20)}`,
+    authKind: "oauth",
+    displayName: member.name,
+    platform:
+      platform ??
+      agentConnectionPlatform({
+        platform: "other",
+        target,
+        displayName: member.name,
+      }),
+    icon: null,
+    access: null,
+    target,
+    mode: "on-demand",
+    participant: null,
+    machine: member.machine,
+    scopes: [],
+    connectedAt: null,
+    lastSeenAt: member.lastUsedAt,
+    permissionGroups: null,
+    link: { manageUrl: member.url },
+    reach,
+  }
 }
 
 /** The agent an app connected with a credential made here is, if any. */

@@ -461,9 +461,14 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     const signIn = cloudSignIn()
     return `${CLOUD_CONNECTION} ${signIn?.origin ?? ""} ${signIn?.install ?? ""}`
   }
+  /**
+   * The Worktables reached directly, as the directory last listed them: the
+   * program has a key for each. One whose key went, as when its agent moved
+   * to Cloud at `worktable login`, is reached through Cloud.
+   */
+  let direct = new Set<string>()
   function isCloud(handle: string): boolean {
-    return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) &&
-      !routerState()?.worktables.some((worktable) => worktable.handle === handle)
+    return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) && !direct.has(handle)
   }
   async function cloudWorktables(): Promise<CloudWorktable[]> {
     if (!cloudSignIn()) return []
@@ -724,6 +729,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         clearTimeout(timer)
       }
       const local = new Set(listed.map((worktable) => worktable.handle))
+      direct = local
       const cloud = (await cloudWorktables()).filter((worktable) => !local.has(worktable.handle))
       // Signed in, but Cloud hasn't said yet which Worktable is the Default:
       // it stands in, unreachable, so a write that names no Worktable waits

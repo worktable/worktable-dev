@@ -56,6 +56,7 @@ const DOCUMENT_RENDERERS: Readonly<
     disposition: "trusted-component",
     component: lazy(() => import("@/components/drawing-document")),
     preload: () => import("@/components/drawing-document"),
+    ready: () => import("@/components/drawing-document"),
   },
   doc: {
     disposition: "trusted-component",

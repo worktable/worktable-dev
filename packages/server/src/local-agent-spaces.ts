@@ -56,7 +56,9 @@ const NO_SPACES: SpaceLimit = new Set()
 
 interface StoredLimit {
   id?: unknown
+  credentialId?: unknown
   movedFrom?: unknown
+  movedCredential?: unknown
   workspace?: unknown
   spaceIds?: unknown
   participantKey?: unknown
@@ -125,17 +127,22 @@ function load(
       moved: new Set(),
     }
     // A connection that moved to Cloud is retired: the app that took it over
-    // holds its limits from then on.
-    const retired = new Set<unknown>()
+    // holds its limits from then on, until it is connected again with a new
+    // credential.
+    const retired = new Set<string>()
     for (const record of file.linkedApps ?? [])
       if (record.workspace === workspace && record.movedFrom) {
-        retired.add(record.movedFrom)
+        retired.add(`${record.movedFrom}\0${record.movedCredential}`)
         if (typeof record.participantKey === "string")
           index.moved.add(record.participantKey)
       }
     for (const record of file.connections ?? []) {
       const ids = spaceIdsOf(record)
-      if (!ids || record.workspace !== workspace || retired.has(record.id))
+      if (
+        !ids ||
+        record.workspace !== workspace ||
+        retired.has(`${record.id}\0${record.credentialId}`)
+      )
         continue
       if (typeof record.participantKey === "string")
         add(index.byKey, record.participantKey, ids)

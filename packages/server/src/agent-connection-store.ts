@@ -127,6 +127,11 @@ interface StoredLinkedApp {
   spaceIds?: string[]
   /** The direct connection it took over with Add to Your Worktables. */
   movedFrom?: string
+  /**
+   * That connection's credential, retired then. Connected again, the
+   * connection has a new one, and its own Spaces again.
+   */
+  movedCredential?: string
   /** The picture its owner chose for that connection. */
   icon?: string
 }
@@ -667,6 +672,7 @@ export async function carryOverDirectAgent(
       ...(stored.spaceIds ? { spaceIds: stored.spaceIds } : {}),
       ...(stored.icon ? { icon: stored.icon } : {}),
       movedFrom: connectionId,
+      movedCredential: token.id,
     }
     if (at >= 0) apps[at] = app
     else apps.push(app)

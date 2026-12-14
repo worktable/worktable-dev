@@ -1468,4 +1468,14 @@ it("an agent added to the owner's Worktables carries over the one connected stra
   expect(again[0]?.participant?.id).toBe(participant.id)
   // A connection that's gone carries nothing over.
   expect((await call(codex.connection.id)).status).toBe(200)
+  // Connected straight here again, it keeps to the Spaces set for it now.
+  const back = await createAgentCredential({
+    label: "codex",
+    groups: permissionGroupsForLevel("edit"),
+  })
+  expect(back.connection.id).toBe(codex.connection.id)
+  await updateAgentConnection(back.connection.id, { spaceIds: ["space"] })
+  expect(
+    localSpaceLimitForKey(participantKey((await verifyToken(back.token))!))
+  ).toEqual(new Set(["space"]))
 })

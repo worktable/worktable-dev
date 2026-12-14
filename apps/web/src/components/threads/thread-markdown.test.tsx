@@ -48,6 +48,8 @@ test("a thread read with a table resolves once the table draws whole", async () 
   expect(before).toContain("<table>")
   expect(before).not.toContain("worktable-table-frame")
 
-  await withThreadBlocks({ messages: [{ body: plain }, { body: table }] })
-  expect(render(location, [], table)).toContain("worktable-table-frame")
+  // A table inside a quote counts too.
+  const quoted = "> " + table.replaceAll("\n", "\n> ")
+  await withThreadBlocks({ messages: [{ body: plain }, { body: quoted }] })
+  expect(render(location, [], quoted)).toContain("worktable-table-frame")
 })

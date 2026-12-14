@@ -49,12 +49,42 @@ export function useThreadBlocks(): ThreadBlocks | undefined {
   return loaded
 }
 
-// A code fence, or a table's delimiter row.
-const BLOCK_SYNTAX = /^ {0,3}(?:```|~~~)|^ {0,3}\|? *:?-+:? *\|/m
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*\|/
+const LIST_MARKER = /^(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)/
 
-/** Whether Markdown has code or a table, which draw differently once in. */
+/** A line without the quote markers and list markers it opens with. */
+function lineContent(line: string): string {
+  let rest = line
+  for (;;) {
+    const trimmed = rest.trimStart()
+    if (trimmed.startsWith(">")) rest = trimmed.slice(1)
+    else {
+      const marker = LIST_MARKER.exec(trimmed)
+      if (!marker) return trimmed
+      rest = trimmed.slice(marker[0].length)
+    }
+  }
+}
+
+/**
+ * Whether Markdown has code or a table, which draw differently once the
+ * blocks are in: a fence or a table's delimiter row, also inside quotes and
+ * lists, or code indented after a blank line. Matching more only loads them.
+ */
 export function hasThreadBlocks(body: string): boolean {
-  return BLOCK_SYNTAX.test(body)
+  let blank = true
+  for (const line of body.split("\n")) {
+    if (blank && /^(?: {4}|\t)[ \t]*\S/.test(line)) return true
+    const content = lineContent(line)
+    if (
+      content.startsWith("```") ||
+      content.startsWith("~~~") ||
+      TABLE_DELIMITER.test(content)
+    )
+      return true
+    blank = line.trim() === ""
+  }
+  return false
 }
 
 /**

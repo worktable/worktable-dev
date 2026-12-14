@@ -124,6 +124,10 @@ export function ImageViewControl({
       event.preventDefault()
       show(image)
     }
+    // A control that mounts under a resting pointer, as a thread's does once
+    // its image brings it in, starts from the image already pointed at.
+    const rested = frame.querySelectorAll(":hover")
+    if (rested.length) select(rested[rested.length - 1]!)
     frame.addEventListener("pointermove", point)
     frame.addEventListener("pointerdown", point)
     frame.addEventListener("pointerleave", leave)

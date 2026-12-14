@@ -4,7 +4,6 @@ import { Download } from "lucide-react"
 import { filePolicy } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { Spinner } from "@worktable/ui/components/spinner"
-import { CodeBlock } from "@/components/document/code-block"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import {
   filePreviewTextKey,
@@ -15,6 +14,12 @@ import {
 const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
 const TableFileView = lazy(() => import("@/components/viewer/table-file-view"))
 const PdfViewer = lazy(() => import("@/components/viewer/pdf-viewer-dialog"))
+// Through the message blocks, so the code block stays in the chunk Docs load.
+const CodeBlock = lazy(() =>
+  import("./thread-message-blocks").then((module) => ({
+    default: module.CodeBlock,
+  }))
+)
 
 /** The same preview opens from a draft and a posted message. */
 export function ThreadFileName({

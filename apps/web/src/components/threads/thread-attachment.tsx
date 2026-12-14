@@ -13,10 +13,10 @@ import { toast } from "@worktable/ui/components/sonner"
 import { useSpaces } from "@/lib/queries"
 import { documentQueryKeys } from "@/lib/documents-queries"
 import { BASE_URL, fetchJSON, HttpError } from "@/lib/http"
-import { ViewableImage } from "@/components/document/markdown-blocks"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { ThreadFileName } from "./thread-file-preview"
+import { ThreadImage } from "./thread-image"
 
 export function ThreadAttachment({
   file,
@@ -62,7 +62,7 @@ export function ThreadAttachment({
   return (
     <span className="inline-flex max-w-full flex-col gap-1.5 align-middle">
       {policy === "image" && !failed && (
-        <ViewableImage
+        <ThreadImage
           src={url}
           alt={file.name}
           loading="lazy"

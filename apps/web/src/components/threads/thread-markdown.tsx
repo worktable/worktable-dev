@@ -1,4 +1,3 @@
-import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { threadFileFromHref } from "@worktable/types"
 import { FileText } from "lucide-react"
 import { threadBase } from "@/lib/threads-api"
@@ -8,11 +7,7 @@ import {
   cloneElement,
   createContext,
   isValidElement,
-  lazy,
   memo,
-  Suspense,
-  useState,
-  useRef,
   useContext,
   useMemo,
   type ReactElement,
@@ -22,12 +17,9 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import type { ThreadLocation } from "@worktable/types"
 
-import { DocTable } from "@/components/document/doc-table"
 import { InLink } from "@/components/document/markdown-link-context"
-import {
-  MarkdownPre,
-  ViewableImage,
-} from "@/components/document/markdown-blocks"
+import { useThreadBlocks } from "@/lib/thread-blocks"
+import { ThreadImage } from "./thread-image"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
 import { BASE_URL, fetchJSON } from "@/lib/http"
 import { useNavigate } from "@tanstack/react-router"
@@ -125,32 +117,6 @@ function ThreadDocLink({
   )
 }
 
-const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
-
-// A thread has no wider reading pane. Expand its tables over the thread.
-function ThreadTable({ children }: { children?: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const frameRef = useRef<HTMLDivElement>(null)
-  return (
-    <>
-      <DocTable onExpand={() => setOpen(true)}>{children}</DocTable>
-      {open && (
-        <Suspense fallback={null}>
-          <ContentViewer fallbackTitle="Table" onOpenChange={setOpen}>
-            <div
-              ref={frameRef}
-              className="worktable-markdown typeset-thread min-h-0 overflow-auto p-4"
-            >
-              <ImageViewControl frameRef={frameRef} openOnClick />
-              <table>{children}</table>
-            </div>
-          </ContentViewer>
-        </Suspense>
-      )}
-    </>
-  )
-}
-
 const remarkPlugins = [remarkGfm]
 
 const components: Components = {
@@ -215,11 +181,30 @@ const components: Components = {
       </span>
     )
   },
-  pre: MarkdownPre,
+  // Code and tables draw plain until their blocks are in. A thread read
+  // waits for them when it has any (withThreadBlocks), so this shows only
+  // for a message that arrives later.
+  pre: function ThreadCode({ node, children, ...props }) {
+    const blocks = useThreadBlocks()
+    void node
+    return blocks ? (
+      <blocks.MarkdownPre>{children}</blocks.MarkdownPre>
+    ) : (
+      <pre {...props}>{children}</pre>
+    )
+  },
   img: ({ src, alt, title }) => (
-    <ViewableImage loading="lazy" src={src} alt={alt} title={title} />
+    <ThreadImage loading="lazy" src={src} alt={alt} title={title} />
   ),
-  table: ThreadTable,
+  table: function ThreadTableBlock({ node, children, ...props }) {
+    void node
+    const blocks = useThreadBlocks()
+    return blocks ? (
+      <blocks.ThreadTable>{children}</blocks.ThreadTable>
+    ) : (
+      <table {...props}>{children}</table>
+    )
+  },
 }
 
 /** Parsed messages, most recently used last. */

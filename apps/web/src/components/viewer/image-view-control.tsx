@@ -2,7 +2,7 @@ import { lazy, useCallback, useEffect, useState, type RefObject } from "react"
 import { Maximize2 } from "lucide-react"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import { DocIconButton } from "@/components/document/doc-icon-button"
-import { fileSourceUrl, sourceFileOf } from "@/lib/file-embeds"
+import { fileSourceUrl, sourceFileOf } from "@/lib/file-source-url"
 import { VIEWABLE_IMAGES, viewableImage } from "@/lib/viewable-images"
 import type { ViewerImage } from "./image-viewer"
 
@@ -124,6 +124,10 @@ export function ImageViewControl({
       event.preventDefault()
       show(image)
     }
+    // A control that mounts under a resting pointer, as a thread's does once
+    // its image brings it in, starts from the image already pointed at.
+    const rested = frame.querySelectorAll(":hover")
+    if (rested.length) select(rested[rested.length - 1]!)
     frame.addEventListener("pointermove", point)
     frame.addEventListener("pointerdown", point)
     frame.addEventListener("pointerleave", leave)

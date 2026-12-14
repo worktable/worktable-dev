@@ -4,7 +4,7 @@
 
 import type { z } from "zod"
 import { FILE_UPLOAD_TOO_LARGE, stageUploadBody } from "../file-uploads.ts"
-import type { StagedFile } from "../staged-file.ts"
+import { StagingLimitError, type StagedFile, type StagingAdmission } from "../staged-file.ts"
 import type { ChatGptFileInput } from "./schemas.ts"
 
 export type ChatGptFile = z.infer<typeof ChatGptFileInput>
@@ -40,7 +40,8 @@ export function isChatGptFileUrl(value: string): boolean {
  */
 export async function fetchChatGptFile(
   file: ChatGptFile,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  admit?: StagingAdmission
 ): Promise<StagedFile> {
   if (!isChatGptFileUrl(file.download_url)) {
     throw new Error(
@@ -60,7 +61,8 @@ export async function fetchChatGptFile(
       "ChatGPT's link to the file has expired or was refused. Attach the file again."
     )
   }
-  const staged = await stageUploadBody(response).catch(() => {
+  const staged = await stageUploadBody(response, undefined, admit).catch((error) => {
+    if (error instanceof StagingLimitError) throw error
     throw new Error("ChatGPT's link to the file stopped partway. Try again.")
   })
   if (!staged) throw new Error(FILE_UPLOAD_TOO_LARGE)

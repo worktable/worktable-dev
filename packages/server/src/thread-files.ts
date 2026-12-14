@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, open, rm } from "node:fs/promises"
+import { mkdir, open, rm, statfs } from "node:fs/promises"
 import { join } from "node:path"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { gfmFromMarkdown } from "mdast-util-gfm"
@@ -18,10 +18,71 @@ import { getWorkspaceRoot } from "./workspace.ts"
 import {
   copyStagedFileInto,
   discardStagedFile,
+  StagingLimitError,
+  type StagingAdmission,
   type StagedFile,
 } from "./staged-file.ts"
 import { contentHashFromHex, currentFileRevision } from "./file-revision.ts"
-import { storageFits } from "./storage-limit.ts"
+import { storageFits, storageLimitBytes } from "./storage-limit.ts"
+
+// Allow one full message of maximum-size files per participant and two
+// across the server. Transfers are excluded from saved workspace usage.
+const MAX_DRAFT_BYTES = THREAD_FILE_LIMIT * DOCUMENT_GENERATION_MAX_ENTRY_BYTES
+const held = { count: 0, bytes: 0 }
+const byOwner = new Map<string, typeof held>()
+
+/** Reserve declared lengths before reading. Streams without a length grow
+ * their reservation before each write. No await separates a check and debit. */
+export function threadUploadAdmission(
+  owner: string,
+  declared = 0
+): StagingAdmission {
+  return async (directory) => {
+    const disk = await statfs(directory)
+    const free = disk.bavail * disk.bsize
+    const user = byOwner.get(owner) ?? { count: 0, bytes: 0 }
+    const full = () =>
+      new StagingLimitError(
+        "There isn’t room for another upload. Remove a file and try again."
+      )
+    if (user.count >= THREAD_FILE_LIMIT * 2 || held.count >= 500) throw full()
+    let reserved = 0
+    function resize(bytes: number, complete: boolean) {
+      if (!complete && bytes <= reserved) return
+      const delta = bytes - reserved
+      const total = held.bytes + delta
+      // Leave room on the staging volume to publish a copy. Check the
+      // configured limit even before the first storage count is available.
+      if (
+        !Number.isSafeInteger(bytes) ||
+        bytes < 0 ||
+        bytes > DOCUMENT_GENERATION_MAX_ENTRY_BYTES ||
+        user.bytes + delta > MAX_DRAFT_BYTES ||
+        total > 2 * MAX_DRAFT_BYTES ||
+        total * 2 > free ||
+        total > storageLimitBytes() ||
+        !storageFits(total)
+      )
+        throw full()
+      held.bytes = total
+      user.bytes += delta
+      reserved = bytes
+    }
+    resize(declared, true)
+    held.count++
+    user.count++
+    byOwner.set(owner, user)
+    return {
+      resize,
+      release() {
+        held.bytes -= reserved
+        held.count--
+        user.bytes -= reserved
+        if (--user.count === 0) byOwner.delete(owner)
+      },
+    }
+  }
+}
 
 type Upload = {
   owner: string
@@ -94,16 +155,6 @@ export async function keepThreadUpload(
       name: ThreadFileName.parse(name),
       size: staged.byteLength,
     }
-    if (
-      file.size > DOCUMENT_GENERATION_MAX_ENTRY_BYTES ||
-      !storageFits(file.size)
-    )
-      throw new Error("There isn’t room for this file.")
-    let count = 0
-    for (const entry of uploads.values())
-      if (entry.root === root && entry.owner === owner) count++
-    if (count >= THREAD_FILE_LIMIT * 2 || uploads.size >= 500)
-      throw new Error("Remove an unfinished upload before adding another file.")
     const timer = setTimeout(
       function expire() {
         const entry = uploads.get(file.id)

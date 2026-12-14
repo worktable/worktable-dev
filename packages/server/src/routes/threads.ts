@@ -38,16 +38,19 @@ import {
   waitForThreadReply,
 } from "../thread-service.ts"
 import { filesEnabled } from "../files-enabled.ts"
+import { StagingLimitError } from "../staged-file.ts"
 import { documentWriteAttribution } from "../auth.ts"
 import {
   stageUploadBody,
   withStagedUpload,
   namesAFile,
   writeUploadedFile,
+  FILE_UPLOAD_MAX_BYTES,
   FILE_UPLOAD_TOO_LARGE,
 } from "../file-uploads.ts"
 import {
   keepThreadUpload,
+  threadUploadAdmission,
   openThreadFile,
   openThreadUpload,
   removeThreadUpload,
@@ -317,21 +320,24 @@ threadsRouter.put("/uploads", async (c) => {
   if (!name.success)
     return c.json({ error: "Choose a file with a valid name." }, 400)
   const { participant } = await resolveParticipant(c.get("identity"))
-  const staged = await stageUploadBody(c.req.raw)
-  if (!staged) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
+  const size = Number(c.req.header("content-length") ?? 0)
+  if (size > FILE_UPLOAD_MAX_BYTES)
+    return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
   try {
+    const staged = await stageUploadBody(
+      c.req.raw,
+      FILE_UPLOAD_MAX_BYTES,
+      threadUploadAdmission(participant.id, size)
+    )
+    if (!staged) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
     return c.json(
       await keepThreadUpload(participant.id, name.data, staged),
       201
     )
-  } catch {
-    return c.json(
-      {
-        error:
-          "There isn’t room for another upload. Remove a file and try again.",
-      },
-      413
-    )
+  } catch (error) {
+    if (error instanceof StagingLimitError)
+      return c.json({ error: error.message, code: "STORAGE_LIMIT" }, 413)
+    throw error
   }
 })
 

@@ -12,7 +12,8 @@ import { FileRevisionError } from "./file-revision.ts"
 import { redeemFileTicket, type UploadTicket } from "./file-tickets.ts"
 import { filesEnabled } from "./files-enabled.ts"
 import { fileLinksRouter, saveFileLinkUpload } from "./routes/file-links.ts"
-import { StagingFile } from "./staged-file.ts"
+import { StagingFile, StagingLimitError } from "./staged-file.ts"
+import { threadUploadAdmission } from "./thread-files.ts"
 
 /**
  * Each upload in progress is staged on disk, a piece at a time, until it is
@@ -36,6 +37,7 @@ interface PendingUpload {
   /** The pieces taken so far, written in order. */
   written: Promise<void>
   touchedAt: number
+  idle: NodeJS.Timeout
 }
 
 const uploads = new Map<string, PendingUpload>()
@@ -45,6 +47,7 @@ async function dropUpload(token: string): Promise<void> {
   const upload = uploads.get(token)
   if (!upload) return
   uploads.delete(token)
+  clearTimeout(upload.idle)
   await upload.written.catch(() => undefined)
   await upload.file.discard()
 }
@@ -100,7 +103,15 @@ export async function receiveUploadPiece(
     uploadsSaving++
     let file: StagingFile
     try {
-      file = await StagingFile.create()
+      file = await StagingFile.create(
+        ticket.kind === "thread-upload"
+          ? threadUploadAdmission(ticket.memberId, total)
+          : undefined
+      )
+    } catch (error) {
+      if (error instanceof StagingLimitError)
+        return answer({ error: error.message, code: "STORAGE_LIMIT" }, 413)
+      throw error
     } finally {
       uploadsSaving--
     }
@@ -111,6 +122,7 @@ export async function receiveUploadPiece(
       received: 0,
       written: Promise.resolve(),
       touchedAt: now,
+      idle: setTimeout(() => void dropUpload(token), UPLOAD_IDLE_MS).unref(),
     }
     uploads.set(token, upload)
   }
@@ -133,6 +145,7 @@ export async function receiveUploadPiece(
   const pending = upload
   pending.received += piece.byteLength
   pending.touchedAt = now
+  pending.idle.refresh()
   // Whether this piece completes the file is fixed when it is taken: later
   // pieces may be counted before this one is written.
   const received = pending.received
@@ -155,6 +168,7 @@ export async function receiveUploadPiece(
   }
   if (uploads.get(token) !== pending) return answer(GONE, 410)
   uploads.delete(token)
+  clearTimeout(pending.idle)
   uploadsSaving++
   try {
     const staged = await pending.file.finish()
@@ -162,6 +176,8 @@ export async function receiveUploadPiece(
     return answer(saved.body, saved.status)
   } catch (error) {
     await pending.file.discard()
+    if (error instanceof StagingLimitError)
+      return answer({ error: error.message, code: "STORAGE_LIMIT" }, 413)
     throw error
   } finally {
     uploadsSaving--

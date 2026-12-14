@@ -24,6 +24,7 @@ import { contentHashFromHex, FileRevisionError } from "./file-revision.ts"
 import {
   discardStagedFile,
   StagingFile,
+  type StagingAdmission,
   type StagedFile,
 } from "./staged-file.ts"
 import { DocumentSourceReadError } from "./document-source-errors.ts"
@@ -45,13 +46,19 @@ const fileRegistry = createBuiltinDocumentFormatRegistry()
  * discards the staged file once it is saved.
  */
 export async function stageUploadBody(
-  message: Request | Response,
-  max: number = FILE_UPLOAD_MAX_BYTES
+  message: Request | Response | (() => Response),
+  max: number = FILE_UPLOAD_MAX_BYTES,
+  admit?: StagingAdmission
 ): Promise<StagedFile | null> {
-  const file = await StagingFile.create()
+  const file = await StagingFile.create(admit).catch((error) => {
+    if (typeof message !== "function") void message.body?.cancel().catch(() => {})
+    throw error
+  })
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    if (message.body) {
-      const reader = message.body.getReader()
+    const { body } = typeof message === "function" ? message() : message
+    if (body) {
+      reader = body.getReader()
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
@@ -65,6 +72,7 @@ export async function stageUploadBody(
     }
     return await file.finish()
   } catch (error) {
+    void reader?.cancel().catch(() => {})
     await file.discard()
     throw error
   }

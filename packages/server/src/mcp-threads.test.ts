@@ -23,6 +23,7 @@ import {
   resolveParticipant,
 } from "./participant-store.ts"
 import { writeSpace } from "./store.ts"
+import { setStorageLimitForTests } from "./storage-limit.ts"
 import { postThreadMessage, readThreadMessages } from "./thread-service.ts"
 import {
   createToken,
@@ -1286,6 +1287,17 @@ it("an agent can send an attachment once and another can open it only in that th
   const { markdown, attachmentId } = upload.structuredContent as {
     markdown: string
     attachmentId: string
+  }
+  // A second file fits on its own, but the first is still in the draft.
+  setStorageLimitForTests(Buffer.byteLength(bytes, "base64"))
+  try {
+    const extra = await sender.callTool({
+      name: "worktable_thread_file_upload",
+      arguments: { name: "notes.txt", source: "a", encoding: "utf8" },
+    })
+    expect(extra.isError).toBe(true)
+  } finally {
+    setStorageLimitForTests(null)
   }
   const args = {
     body: markdown,

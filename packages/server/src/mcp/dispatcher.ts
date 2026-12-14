@@ -215,7 +215,7 @@ import {
 import { avifAsPng } from "../agent-image-conversion.ts"
 import { threadFileMarkdown } from "@worktable/types"
 import { findThread, threadsDir } from "../thread-store.ts"
-import { openThreadFile, keepThreadUpload } from "../thread-files.ts"
+import { openThreadFile, keepThreadUpload, threadUploadAdmission } from "../thread-files.ts"
 import { pinnedFileStream } from "../file-revision.ts"
 import { stageUploadBody } from "../file-uploads.ts"
 import { ReadThreadFileInput, UploadThreadFileInput } from "./schemas.ts"
@@ -1421,10 +1421,8 @@ async function _dispatchOperationInner(
         throw new Error("Supply source or file.")
       // The encoded source limit allows for base64 overhead. Check actual
       // byte length before allocating the decoded file, including UTF-8 text.
-      if (
-        source !== undefined &&
-        Buffer.byteLength(source, encoding) > FILE_UPLOAD_MAX_BYTES
-      )
+      const size = source === undefined ? 0 : Buffer.byteLength(source, encoding)
+      if (size > FILE_UPLOAD_MAX_BYTES)
         throw new Error("The file is too large.")
       const { participant } = await resolveParticipant(identity)
       if (source === undefined && !file) {
@@ -1439,10 +1437,13 @@ async function _dispatchOperationInner(
           name
         )
       }
+      const admit = threadUploadAdmission(participant.id, size)
       const staged = file
-        ? await fetchChatGptFile(file, context.signal)
+        ? await fetchChatGptFile(file, context.signal, admit)
         : await stageUploadBody(
-            new Response(decodeGenericDocumentSource(source!, encoding))
+            () => new Response(decodeGenericDocumentSource(source!, encoding)),
+            FILE_UPLOAD_MAX_BYTES,
+            admit
           )
       if (!staged) throw new Error("The file is too large.")
       const saved = await keepThreadUpload(participant.id, name, staged)

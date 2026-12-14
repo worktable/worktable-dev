@@ -4,7 +4,7 @@
 // link, with their access checked again now.
 
 import { threadFileMarkdown } from "@worktable/types"
-import { keepThreadUpload } from "../thread-files.ts"
+import { keepThreadUpload, threadUploadAdmission } from "../thread-files.ts"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Hono, type Context } from "hono"
@@ -38,7 +38,7 @@ import {
   stageUploadBody,
   writeUploadedFile,
 } from "../file-uploads.ts"
-import { discardStagedFile, type StagedFile } from "../staged-file.ts"
+import { discardStagedFile, StagingLimitError, type StagedFile } from "../staged-file.ts"
 import { filesEnabled } from "../files-enabled.ts"
 import {
   assertSpaceAccess,
@@ -90,7 +90,20 @@ fileLinksRouter.put("/:token", async (c) => {
   }
   const ticket = redeemFileTicket(c.req.param("token"), "upload")
   if (!ticket || ticket.kind === "download") return c.json(GONE, 410)
-  const file = await stageUploadBody(c.req.raw)
+  let file
+  try {
+    file = await stageUploadBody(
+      c.req.raw,
+      FILE_UPLOAD_MAX_BYTES,
+      ticket.kind === "thread-upload"
+        ? threadUploadAdmission(ticket.memberId, declared)
+        : undefined
+    )
+  } catch (error) {
+    if (error instanceof StagingLimitError)
+      return c.json({ error: error.message, code: "STORAGE_LIMIT" }, 413)
+    throw error
+  }
   if (!file) {
     return c.json(
       { error: FILE_UPLOAD_TOO_LARGE, code: "PAYLOAD_TOO_LARGE" },

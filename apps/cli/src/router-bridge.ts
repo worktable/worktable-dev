@@ -467,18 +467,19 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
    * to Cloud at `worktable login`, is reached through Cloud.
    */
   let direct = new Set<string>()
-  /** Worktables that just turned down the key, so a call there is tried once more. */
-  const rejected = new Set<string>()
+  /** The key each Worktable just turned down. */
+  const rejected = new Map<string, string>()
   /**
    * A key the Worktable turned down is read again: `worktable login` moved
    * its agent to Cloud and deleted it, or setup gave the program a new one.
+   * Only the key store says which: the Worktable's answer alone never sends
+   * a call elsewhere.
    */
   function keyRejected(handle: string, key: string): void {
     // Already read again since.
     if (keys.has(handle) && keys.get(handle) !== key) return
     keys.delete(handle)
-    direct.delete(handle)
-    rejected.add(handle)
+    rejected.set(handle, key)
     const connection = connections.get(handle)
     if (connection) retire(handle, connection)
   }
@@ -688,8 +689,17 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         if (error instanceof McpError && error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed)
           return textResult(error.message)
         drop(handle, connection)
-        // Its key was turned down: once more, with the key it has now, or through Cloud.
-        if (attempt === 0 && rejected.delete(handle) && !signal.aborted) continue
+        // Its key was turned down: once more if the program's key changed
+        // since, with the new one, or through Cloud once it's gone.
+        const turnedDown = attempt === 0 ? rejected.get(handle) : undefined
+        rejected.delete(handle)
+        if (turnedDown && !signal.aborted) {
+          const now = await keyFor(handle).catch(() => turnedDown)
+          if (now !== turnedDown) {
+            if (!now) direct.delete(handle)
+            continue
+          }
+        }
         // This computer's app may have just quit: serve it here instead.
         if (attempt === 0 && !signal.aborted && !isCloud(handle) && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
           continue

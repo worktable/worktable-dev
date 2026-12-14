@@ -444,8 +444,8 @@ import font441 from "@fontsource/noto-color-emoji/files/noto-color-emoji-8-400-n
 import font442 from "@fontsource/noto-color-emoji/files/noto-color-emoji-9-400-normal.woff" with { type: "file" }
 import font443 from "@fontsource/noto-color-emoji/files/noto-color-emoji-10-400-normal.woff" with { type: "file" }
 import type { DrawingFontAsset } from "./drawing-fonts"
-export const DRAWING_FONT_VERSION = "eb6117180c057a1172feb380d158465e9932f9ee62fe9f1c41b412c11ac5a56b"
-export const DRAWING_FONT_BYTES = 16651180
+export const DRAWING_FONT_VERSION = "4a574d36e6024a54b7c33f2f9c822a1cad8122549dbc5ed758d9a36d2063e771"
+export const DRAWING_FONT_BYTES = 16656548
 export const DRAWING_FONT_ASSETS: readonly DrawingFontAsset[] = [
   {id:"caveat/caveat-cyrillic-ext-500-normal.woff2",family:"Caveat",weight:"500",unicodeRange:"U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F",url:font0},
   {id:"caveat/caveat-cyrillic-500-normal.woff2",family:"Caveat",weight:"500",unicodeRange:"U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116",url:font1},

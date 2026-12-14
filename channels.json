@@ -15,10 +15,10 @@
       "publishedAt": "2026-12-14T07:03:35.465Z",
       "held": false,
       "desktop": {
-        "version": "0.1.59-dev.774+a6323d1",
-        "tag": "v0.1.59-dev.774",
-        "commit": "a6323d10562afa6f3836cc02426d94e853b22b51",
-        "publishedAt": "2026-12-13T07:19:11.346Z",
+        "version": "0.1.59-dev.780+fc4670a",
+        "tag": "v0.1.59-dev.780",
+        "commit": "fc4670a2864f25ad1e221fd7226b8ce27f509383",
+        "publishedAt": "2026-12-14T07:31:53.450Z",
         "cli": true
       }
     }

@@ -419,7 +419,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     }
     return (store ??= openAgentKeyStore())
   }
-  /** The program's key for a Worktable, read once per bridge start. */
+  /** The program's key for a Worktable, read once until the Worktable turns it down. */
   async function keyFor(handle: string): Promise<string | null> {
     const current = currentStore()
     if (keys.has(handle)) return keys.get(handle)!
@@ -461,9 +461,30 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
     const signIn = cloudSignIn()
     return `${CLOUD_CONNECTION} ${signIn?.origin ?? ""} ${signIn?.install ?? ""}`
   }
+  /**
+   * The Worktables reached directly, as the directory last listed them: the
+   * program has a key for each. One whose key went, as when its agent moved
+   * to Cloud at `worktable login`, is reached through Cloud.
+   */
+  let direct = new Set<string>()
+  /** The key each Worktable just turned down. */
+  const rejected = new Map<string, string>()
+  /**
+   * A key the Worktable turned down is read again: `worktable login` moved
+   * its agent to Cloud and deleted it, or setup gave the program a new one.
+   * Only the key store says which: the Worktable's answer alone never sends
+   * a call elsewhere.
+   */
+  function keyRejected(handle: string, key: string): void {
+    // Already read again since.
+    if (keys.has(handle) && keys.get(handle) !== key) return
+    keys.delete(handle)
+    rejected.set(handle, key)
+    const connection = connections.get(handle)
+    if (connection) retire(handle, connection)
+  }
   function isCloud(handle: string): boolean {
-    return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) &&
-      !routerState()?.worktables.some((worktable) => worktable.handle === handle)
+    return Boolean(cloudList?.worktables.some((worktable) => worktable.handle === handle)) && !direct.has(handle)
   }
   async function cloudWorktables(): Promise<CloudWorktable[]> {
     if (!cloudSignIn()) return []
@@ -556,7 +577,12 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       if (!worktable.address) throw new Error(`${worktable.name} has no address.`)
       endpoint = new URL(worktable.address)
     }
-    const safeFetch = sameOriginMcpFetch(endpoint.origin, base)
+    const sameOrigin = sameOriginMcpFetch(endpoint.origin, base)
+    const safeFetch: FetchLike = async (url, init) => {
+      const response = await sameOrigin(url, init)
+      if (response.status === 401) keyRejected(worktable.handle, key)
+      return response
+    }
     const client = new Client(clientInfo ?? { name: `worktable-${program}`, version: options.version }, {
       capabilities: {},
     })
@@ -607,7 +633,9 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
    * only once they're done.
    */
   function drop(handle: string, connection: Promise<Upstream>): void {
-    const key = isCloud(handle) ? cloudConnectionKey() : handle
+    retire(isCloud(handle) ? cloudConnectionKey() : handle, connection)
+  }
+  function retire(key: string, connection: Promise<Upstream>): void {
     if (connections.get(key) !== connection) return
     connections.delete(key)
     const close = () => void connection.then((upstream) => upstream.client.close()).catch(() => undefined)
@@ -640,6 +668,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
   }
 
   async function call(handle: string, name: string, args: Record<string, unknown>, signal: AbortSignal) {
+    rejected.delete(handle)
     for (let attempt = 0; ; attempt++) {
       const connection = upstreamFor(handle)
       let result: ToolResult
@@ -660,6 +689,17 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         if (error instanceof McpError && error.code !== ErrorCode.RequestTimeout && error.code !== ErrorCode.ConnectionClosed)
           return textResult(error.message)
         drop(handle, connection)
+        // Its key was turned down: once more if the program's key changed
+        // since, with the new one, or through Cloud once it's gone.
+        const turnedDown = attempt === 0 ? rejected.get(handle) : undefined
+        rejected.delete(handle)
+        if (turnedDown && !signal.aborted) {
+          const now = await keyFor(handle).catch(() => turnedDown)
+          if (now !== turnedDown) {
+            if (!now) direct.delete(handle)
+            continue
+          }
+        }
         // This computer's app may have just quit: serve it here instead.
         if (attempt === 0 && !signal.aborted && !isCloud(handle) && worktableFor(handle).kind === "this-computer" && connectionRefused(error))
           continue
@@ -724,6 +764,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         clearTimeout(timer)
       }
       const local = new Set(listed.map((worktable) => worktable.handle))
+      direct = local
       const cloud = (await cloudWorktables()).filter((worktable) => !local.has(worktable.handle))
       // Signed in, but Cloud hasn't said yet which Worktable is the Default:
       // it stands in, unreachable, so a write that names no Worktable waits

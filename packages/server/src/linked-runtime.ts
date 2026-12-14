@@ -224,18 +224,24 @@ export async function noteAgentMove(move: {
   connectionId: string
   platform: string
   clientId: string | null
+  /** Only a link to this Cloud. */
+  cloudOrigin?: string
 }): Promise<boolean | null> {
+  // Outside the server (`worktable login`) Link's state is unknown here, so
+  // the link on disk decides.
   if (
     isHosted() ||
     currentTeamWorktable() ||
-    status.enabled !== true ||
+    status.enabled === false ||
     ["locked", "error"].includes(status.state)
   )
     return null
   const link = await readLink(path())
   if (!link || link.disabled) return null
+  const { cloudOrigin, ...body } = move
+  if (cloudOrigin && cloudOrigin !== link.cloudOrigin) return null
   return cloudAgentMove(link.cloudOrigin, {
-    ...move,
+    ...body,
     enrollment: enrollment(link),
   })
 }
@@ -1048,6 +1054,11 @@ function launch(): void {
     fence()
     await work
   }
+}
+
+/** A fresh process's Link state, as `worktable login` starts with. */
+export function resetLinkedStatusForTests(): void {
+  status = { state: "connecting", enabled: null, cloudOrigin: cloudOrigin() }
 }
 
 /** The server owns this lifecycle, including when Desktop owns the server process. */

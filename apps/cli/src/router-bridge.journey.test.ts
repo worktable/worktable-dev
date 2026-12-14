@@ -339,6 +339,27 @@ it("routes Codex's calls across its Worktables", async () => {
   const readBack = (await codex.callTool({ name: "worktable_docs_read", arguments: { spaceId: surveySpace, docPath: "lighthouse" } })) as Result
   expect(readBack.isError).toBeFalsy()
   expect(JSON.stringify(readBack.structuredContent)).toContain("lighthouse survey")
+
+  // Northwind stops taking Codex's key and setup gives Codex another, as
+  // when `worktable login` moves its agent: the running bridge reads it again.
+  expect((await fetch(`${northwind.origin}/api/tokens/${northwind.key.split("_")[1]}`, { method: "DELETE" })).status).toBe(200)
+  const renewed = (await (
+    await fetch(`${northwind.origin}/api/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scopes: ["*"], agent: "codex" }),
+    })
+  ).json()) as { token: string }
+  const keysPath = join(computer.app, "agent-keys.json")
+  const stored = JSON.parse(readFileSync(keysPath, "utf8"))
+  stored.keys[`codex@${northwind.handle}`] = renewed.token
+  writeFileSync(keysPath, JSON.stringify(stored), { mode: 0o600 })
+  const renewedRead = (await codex.callTool({
+    name: "worktable_docs_read",
+    arguments: { worktable: "Northwind", spaceId: surveySpace, docPath: "lighthouse" },
+  })) as Result
+  expect(JSON.stringify(renewedRead.structuredContent)).toContain("lighthouse survey")
+
   await stop("Acme")
   const refused = (await codex.callTool({ name: "worktable_spaces_write", arguments: { name: "Budget" } })) as Result
   expect(refused.isError).toBe(true)

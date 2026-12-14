@@ -1,6 +1,6 @@
 import { hostname } from "node:os"
 import { openAgentKeyStore, type AgentKeyStore } from "./agent-keys.ts"
-import { readConfig } from "./config.ts"
+import { applyRuntimeConfig, readConfig } from "./config.ts"
 import {
   handleElsewhere,
   readRouterState,
@@ -548,8 +548,20 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
   const store = openAgentKeyStore()
   const signedIn: RoutedProgram[] = []
   const listed = new Map<RoutedProgram, CloudWorktable[]>()
+  // This computer's Worktable, as its server sees it, for the move below.
+  applyRuntimeConfig(readConfig())
+  const { addProgramToWorktables } = await import("@worktable/server/agent-move")
   for (const program of programs) {
     const entries = cloudEntriesOf(program, origin)
+    // The agent it connected to this computer's Worktable with signs in, so
+    // it keeps its name, picture, access and threads instead of a second one.
+    const here = readRouterState()?.worktables.find((worktable) => worktable.kind === "this-computer")
+    const key = here ? await store.get(program, here.handle).catch(() => null) : null
+    const moving = key ? await addProgramToWorktables(key, origin).catch(() => false) : null
+    if (moving === false)
+      console.error(
+        `${PROGRAM_LABELS[program]} signs in as a new agent: Worktable Cloud couldn't be told which one it replaces.`
+      )
     // The program's install carries over, so it stays the same member.
     const install =
       readRouterState()?.cloud?.installs[program] ?? entries.find((entry) => entry.install)?.install ?? newInstallId()
@@ -576,6 +588,9 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
       continue
     }
     signedIn.push(program)
+    // Its key for this computer's Worktable stops working once the agent
+    // moves, so that Worktable is reached through Cloud from now on.
+    if (moving === true && here) await store.delete(program, here.handle).catch(() => false)
     // Cloud answered, so the program's own Cloud entries are no longer needed.
     if (entries.length > 0) {
       // Recorded first, so logout can put back whatever was removed.

@@ -243,6 +243,15 @@ agentConnectionsRouter.post("/:id/add-to-worktables", async (c) => {
   // Only an agent Cloud's list says works here alone can move.
   if (!connection || connection.link || !connection.reach)
     return c.json({ error: "Agent connection not found", code: "NOT_FOUND" }, 404)
+  // It keeps its access, and Cloud can give it only a level.
+  if (connection.access === "custom")
+    return c.json(
+      {
+        error: "Choose Edit, Read and Reply or Read Only for it first.",
+        code: "ACCESS_CUSTOM",
+      },
+      409
+    )
   const sent = await noteAgentMove({
     connectionId: connection.id,
     platform: connection.platform,

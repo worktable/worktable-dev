@@ -6,6 +6,7 @@ import {
   noWorktables,
   spaceElsewhere,
   unknownWorktable,
+  worktableRefused,
   worktableUnreachable,
   type RouterError,
 } from "./errors.ts"
@@ -295,11 +296,7 @@ export function routeCall(
       const known = target.available || target.spaces.length > 0
       if (missing.length === 0 || elsewhere.length === 0 || !known) {
         if (target.available) return to(target.handle, true)
-        return error(
-          target.isDefault
-            ? defaultUnreachable(target.name, holding(plain).filter((worktable) => worktable !== target && worktable.available))
-            : worktableUnreachable(target)
-        )
+        return error(down(target, holding(plain).filter((worktable) => worktable !== target && worktable.available)))
       }
       return error(spaceElsewhere(missing, target, elsewhere))
     }
@@ -332,7 +329,7 @@ export function routeCall(
   if (options.readOnly) {
     // Reads continue wherever is up, the Default first.
     const up = order.map((handle) => byHandle(directory, handle)!).filter((worktable) => worktable.available)
-    if (up.length === 0) return error(worktableUnreachable(home ?? byHandle(directory, order[0]!)!))
+    if (up.length === 0) return error(down(home ?? byHandle(directory, order[0]!)!, [], false))
     // A Space none lists may be new: the others are asked if the first has none.
     if (plain.length > 0 && up.length > 1)
       return { kind: "one", handle: up[0]!.handle, args, unnamed: true, then: up.slice(1).map((worktable) => worktable.handle) }
@@ -340,16 +337,18 @@ export function routeCall(
   }
   const pick = home ?? (all.length === 1 ? all[0] : undefined)
   if (!pick) return error(ambiguousWorktable("This could go in any of your Worktables", all))
-  if (!pick.available)
-    return error(
-      pick.isDefault
-        ? defaultUnreachable(
-            pick.name,
-            all.filter((worktable) => worktable !== pick && worktable.available)
-          )
-        : worktableUnreachable(pick)
-    )
+  if (!pick.available) return error(down(pick, all.filter((worktable) => worktable !== pick && worktable.available)))
   return to(pick.handle, true)
+}
+
+/**
+ * Why a Worktable the call needs is unavailable: it turned the agent away,
+ * or it can't be reached. A write for the Default waits for it (D4) unless
+ * `waits` is false.
+ */
+function down(target: WorktableEntry, others: WorktableEntry[], waits = true): RouterError {
+  if (target.refused) return worktableRefused(target)
+  return waits && target.isDefault ? defaultUnreachable(target.name, others) : worktableUnreachable(target)
 }
 
 /**

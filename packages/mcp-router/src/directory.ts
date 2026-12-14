@@ -12,6 +12,8 @@ export interface WorktableEntry {
   isDefault: boolean
   /** False when the last call to it failed or timed out. */
   available: boolean
+  /** Set by the router while the Worktable is unavailable because it turned the agent away. */
+  refused?: boolean
 }
 
 export interface Directory {

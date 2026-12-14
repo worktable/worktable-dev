@@ -1,14 +1,15 @@
 import type { PendingCursor } from "./cursor.ts"
 import type { Directory, WorktableEntry } from "./directory.ts"
-import { defaultUnreachable, outcomeUnknown, worktableUnreachable, type RouterError } from "./errors.ts"
+import { defaultUnreachable, outcomeUnknown, worktableRefused, worktableUnreachable, type RouterError } from "./errors.ts"
 import { mergePending, mergeSearch, mergeState, type PerWorktable } from "./merge.ts"
 import { routeCall, withWorktableArgument, type Route } from "./route.ts"
-import { isNoAnswerInTime, type Tool, type ToolResult } from "./tool.ts"
+import { isNoAnswerInTime, isWorktableRefused, type Tool, type ToolResult } from "./tool.ts"
 
 /**
  * What a host does for the router: where its Worktables are, and the calls.
  * `call` and `locate` throw, or return null for `locate`, when a Worktable
- * can't be reached; a Worktable's own error comes back as a result.
+ * can't be reached; a Worktable's own error comes back as a result. `call`
+ * throws a WorktableRefused when the Worktable turned the agent away.
  */
 export interface RouterHost {
   directory(signal: AbortSignal): Promise<Directory>
@@ -55,7 +56,8 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   /** Tools whose results may carry fields their output schema doesn't list. */
   const openOutput = new Set<string>()
   const located = new Map<string, string[]>()
-  const lastCall = new Map<string, { ok: boolean; at: number }>()
+  /** Each Worktable's last call: whether it answered, and if not, whether it turned the agent away. */
+  const lastCall = new Map<string, { ok: boolean; at: number; refused?: boolean }>()
   const cursors = new Map<number, PendingCursor>()
   /** Late pending answers no wait has taken yet, oldest first, by the Worktables and scope they were for. */
   const late: Array<{ key: string; settled: PerWorktable<ToolResult> }> = []
@@ -87,10 +89,13 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   async function directory(signal: AbortSignal): Promise<Directory> {
     const listed = await host.directory(signal)
     return {
-      worktables: listed.worktables.map((worktable) => ({
-        ...worktable,
-        available: reachable(worktable.handle) ?? worktable.available,
-      })),
+      worktables: listed.worktables.map((worktable) => {
+        const available = reachable(worktable.handle) ?? worktable.available
+        // Down because it turned the agent away, which the agent is told.
+        return !available && lastCall.get(worktable.handle)?.refused
+          ? { ...worktable, available, refused: true }
+          : { ...worktable, available }
+      }),
     }
   }
 
@@ -118,7 +123,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       return result
     } catch (error) {
       if (signal.aborted) throw error
-      lastCall.set(handle, { ok: false, at: Date.now() })
+      lastCall.set(handle, { ok: false, at: Date.now(), ...(isWorktableRefused(error) ? { refused: true } : {}) })
       return isNoAnswerInTime(error) ? "no-answer" : undefined
     }
   }
@@ -173,6 +178,13 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     return dir.worktables.find((worktable) => worktable.handle === handle)!
   }
 
+  /** Why the router's last call to a Worktable got no result: it turned the agent away, or wasn't reached. */
+  function notReached(worktable: WorktableEntry): ToolResult {
+    return errorResult(
+      lastCall.get(worktable.handle)?.refused ? worktableRefused(worktable) : worktableUnreachable(worktable)
+    )
+  }
+
   async function one(
     route: Extract<Route, { kind: "one" }>,
     name: string,
@@ -195,14 +207,15 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     if (result) return named(result, target, name)
     // Nothing named this Worktable: a read goes on elsewhere, a write stops (D4).
     if (route.unnamed && readOnly.get(name)) return retry()
-    if (route.unnamed && target.isDefault)
+    // Turned away, it is up: naming another Worktable is no way round that.
+    if (route.unnamed && target.isDefault && !lastCall.get(target.handle)?.refused)
       return errorResult(
         defaultUnreachable(
           target.name,
           dir.worktables.filter((worktable) => worktable !== target && worktable.available)
         )
       )
-    return errorResult(worktableUnreachable(target))
+    return notReached(target)
   }
 
   /** Each Worktable in turn until one answers; its state carries the whole list. */
@@ -211,7 +224,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
       const result = await reach(handle, "worktable_state", args, signal)
       if (result) return mergeState(result, await directory(signal))
     }
-    return errorResult(worktableUnreachable(entry(dir, handles[0]!)))
+    return notReached(entry(dir, handles[0]!))
   }
 
   async function search(
@@ -248,7 +261,9 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     controller.abort()
     if (signal.aborted) throw signal.reason
     // Late isn't down: a slow search leaves a Worktable marked as it was.
-    const late = handles.filter((handle) => settled.get(handle) === undefined)
+    // One that turned the agent away answered, and says so.
+    const refused = handles.filter((handle) => settled.has(handle) && !settled.get(handle) && lastCall.get(handle)?.refused)
+    const late = handles.filter((handle) => settled.get(handle) === undefined && !refused.includes(handle))
     const results: PerWorktable<ToolResult> = handles.flatMap((handle) => {
       const result = settled.get(handle)
       return result ? [{ worktable: entry(dir, handle), result }] : []
@@ -267,8 +282,9 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     return (
       mergeSearch(name, results, late.map((handle) => entry(dir, handle)), {
         maxResults: typeof args["maxResults"] === "number" ? args["maxResults"] : undefined,
+        refused: refused.map((handle) => entry(dir, handle)),
       }) ??
-      errorResult(worktableUnreachable(entry(dir, handles[0]!)))
+      notReached(entry(dir, handles[0]!))
     )
   }
 
@@ -480,7 +496,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
     const revision = lastRevision + 1
     const merged = mergePending(settled, answered.cursor, revision)
     if (!merged)
-      return settled.find(({ result }) => result.isError)?.result ?? errorResult(worktableUnreachable(entry(dir, handles[0]!)))
+      return settled.find(({ result }) => result.isError)?.result ?? notReached(entry(dir, handles[0]!))
     lastRevision = revision
     cursors.set(revision, merged.cursor)
     if (cursors.size > CURSORS_KEPT) cursors.delete(cursors.keys().next().value!)
@@ -523,7 +539,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
         if (result) return named(result, entry(dir, first), "worktable_delivery_claim")
       }
     }
-    return last ?? errorResult(worktableUnreachable(entry(dir, handles[0]!)))
+    return last ?? notReached(entry(dir, handles[0]!))
   }
 
   async function callTool(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {

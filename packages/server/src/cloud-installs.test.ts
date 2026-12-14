@@ -302,6 +302,15 @@ test("at the shared install address, a sign-in is the agent the gateway names, w
   expect(await verifyBearer(await token(WORKTABLE_CLI, sharedInstall), named(codexHere))).toBeNull()
 
   process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+  // A Team without its own install addresses still takes `worktable login`.
+  delete process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"]
+  const claudeCodeElsewhere = `oauth:${CLAUDE_CODE}:user_bob:i:abcdefghijklmnopqrstuvwx`
+  const routedWithoutFlag = await verifyBearer(
+    await token(WORKTABLE_CLI, `${SHARED}/i/abcdefghijklmnopqrstuvwx`),
+    named(claudeCodeElsewhere)
+  )
+  expect(routedWithoutFlag?.team?.credentialKey).toBe(claudeCodeElsewhere)
+  process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"] = "1"
   // The `worktable` command's sign-in is Codex's own member here.
   const routed = await verifyBearer(await token(WORKTABLE_CLI, sharedInstall), named(codexHere))
   expect(routed?.team?.agentId).toBe(own?.team?.agentId)

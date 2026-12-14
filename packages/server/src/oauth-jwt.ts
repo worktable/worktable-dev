@@ -342,10 +342,12 @@ export async function verifyAuthServerJwt(
     // `worktable login` signs a coding agent in once for every Worktable it
     // is in, at the shared install address (cloud-routed.ts). A Team's
     // agents are one member per install; a personal Worktable's act as its
-    // owner, as at the shared address.
+    // owner, as at the shared address. A Worktable becomes a Team when its
+    // owner first opens it, so this can't wait for the install-members
+    // preview, which only gives agents their own address here.
     const shared = process.env["WORKTABLE_LEGACY_RESOURCE_URL"]?.trim()
     const sharedInstall =
-      !install && cloudRouted() && shared && (!team || cloudInstallMembersEnabled())
+      !install && cloudRouted() && shared
         ? claimedInstall(raw, shared)
         : null
     const { payload } = await jwtVerify(raw, jwks, {

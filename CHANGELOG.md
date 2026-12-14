@@ -11,7 +11,6 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Agents:** **Settings → Agents** puts agents nobody has used in 90 days under **Not Used in 90 Days** at the end of the list, each with when it was last used. **Remove All** removes them in one go.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
@@ -34,15 +33,31 @@ infrastructure and personal context out of release notes.
 - **OpenClaw and Hermes (preview):** With preview tools on, OpenClaw and Hermes catch up on a conversation in one turn, with everything new and every request to them, and one reply answers all of that turn's requests. They hear replies to their own messages, stay quiet when there's nothing to add, and read what others said in the meantime before they post. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Grok Bot (preview):** With preview tools on, Grok Bot can take turns and hear replies once its routine has the new instructions: set Grok Bot up again from **Settings → Agents** and replace the routine's text in Grok with the instructions it shows. Until then, Grok Bot works as before.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
+- **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, Cloud's Agents page can change the access of an agent connected straight to a linked Worktable, or remove it.
+
+### Fixed
+
+- **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
+
+## [0.1.59] - 2026-12-14
+
+### Added
+
+- **Threads:** Send photos and files in a thread with **+**, or paste or drop them into a message. Use **@** to link a Doc or file; it opens wherever it has moved since. **Save to Space** keeps a copy. Tables and diagrams in a message show as they do in a Doc. OpenClaw needs its 0.0.30 plugin update and Hermes its 0.1.10 to open and send files.
+- **Agents:** **Settings → Agents** puts agents nobody has used in 90 days under **Not Used in 90 Days** at the end of the list, each with when it was last used. **Remove All** removes them in one go.
 
 ### Changed
 
 - **System appearance:** Worktable and its docs follow your system theme until you choose light or dark.
+- **Speed:** Docs open without the occasional extra pause of about a third of a second.
 
 ### Fixed
 
+- **Read-only Docs:** Someone who can only read a Doc sees all of it. Before, it stopped after 80 blocks, diagrams were empty, and links, pictures and code buttons did nothing.
+- **Opening a Doc:** While a Doc opens, its links, pictures, files and code buttons already work, and comments are marked.
+- **Diagrams on a touch screen:** A diagram's tools sit above it instead of covering part of the drawing.
+- **Calendar:** Choosing a date with the keyboard keeps focus on the day.
 - **Agents:** An agent can reply to a comment and resolve it in one step. Before, that was refused and the agent had to try again.
-- **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 
 ## [0.1.58] - 2026-12-12
 

@@ -1056,6 +1056,11 @@ function launch(): void {
   }
 }
 
+/** A fresh process's Link state, as `worktable login` starts with. */
+export function resetLinkedStatusForTests(): void {
+  status = { state: "connecting", enabled: null, cloudOrigin: cloudOrigin() }
+}
+
 /** The server owns this lifecycle, including when Desktop owns the server process. */
 export function startLinkedRuntime(): () => Promise<void> {
   status = { state: "connecting", enabled: null, cloudOrigin: cloudOrigin() }

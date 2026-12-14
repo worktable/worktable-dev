@@ -9,6 +9,7 @@ import { createAgentCredential } from "./agent-connection-store.ts"
 import { addProgramToWorktables } from "./agent-move.ts"
 import { cloudAgentListHeartbeat } from "./cloud-agent-list.ts"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
+import { resetLinkedStatusForTests } from "./linked-runtime.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
 
 const CLOUD = "https://cloud.example"
@@ -21,6 +22,7 @@ beforeEach(async () => {
   workspaceDir = await mkdtemp(join(tmpdir(), "worktable-agent-move-ws-"))
   setAppDirOverride(appDir)
   setWorkspaceRootOverride(workspaceDir)
+  resetLinkedStatusForTests()
 })
 
 afterEach(async () => {

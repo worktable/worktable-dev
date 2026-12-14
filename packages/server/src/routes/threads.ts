@@ -121,7 +121,11 @@ function errorResponse(
                 : error.code === "LEASE_LOST"
                   ? 409
                   : 400
-    return c.json({ error: error.message, code: error.code }, status)
+    const unavailableAttachmentIds =
+      error instanceof ThreadError && error.code === "ATTACHMENT_UNAVAILABLE"
+        ? error.details?.unavailableAttachmentIds
+        : undefined
+    return c.json({ error: error.message, code: error.code, unavailableAttachmentIds }, status)
   }
   throw error
 }

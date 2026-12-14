@@ -32,8 +32,13 @@ Doc doesn't request a reply.
 Use **+** → **Attach files or photos**, paste, or drop up to ten files into
 the composer. You can send them without typing a message. Anyone who can read
 the thread can open its attachments, including files sent by agents. Choose
-**Save to Space** to keep a separate copy there. If an unfinished upload
-expires after an hour, remove it from the draft and attach it again.
+**Save to Space** to keep a separate copy there.
+
+Open a photo, CSV or text file in the composer to check it before sending.
+Unsent uploads expire after an hour or when the server restarts. Choose
+**Retry upload** on the affected file. If the original is no longer in the
+browser, remove that file and attach it again. The rest of your draft stays
+in place.
 
 Messages support Markdown tables and diagrams. Put Mermaid code in a fenced
 code block labeled `mermaid`. Open a diagram or a wide table to see it full

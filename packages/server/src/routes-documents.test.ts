@@ -3422,6 +3422,9 @@ describe("moving a Doc to another Space", () => {
       movedTo: { spaceId: otherId, path: "plans/launch" },
     })
 
+    const linked = await read(spaceId, `reference?id=${created.documentId}&format=json`)
+    expect(await linked.json()).toEqual({ spaceId: otherId, path: "plans/launch" })
+
     // An HTML Doc takes its saved state along.
     const board = await createHtmlDocument({
       spaceId,

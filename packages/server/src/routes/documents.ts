@@ -1,9 +1,8 @@
-import { readDocumentIdentities, useResolvedDocumentHandle } from "../document-query.ts"
 import { skillsOfDoc } from "../skill-libraries.ts"
 import { teamsEnabled } from "../team-database.ts";
 import { commentReplier } from "../comment-recipients.ts"
 import { passageAuthor } from "../passage-author.ts"
-import { assertSpaceAccess } from "../team-policy.ts"
+import { assertSpaceAccess, canAccessSpace } from "../team-policy.ts"
 import { itemPicture, ItemPictureError } from "../item-pictures.ts"
 import { reservedAnnotationInput } from "../annotation-origin.ts"
 import { visitorCommentPageSummary, visitorCommentReader } from "../visitor-comment-access.ts"
@@ -13,6 +12,7 @@ import { z } from "zod"
 import {
   DOCUMENT_ARCHIVE_REASON_MAX_LENGTH,
   DocumentAnnotationSelectorSchema,
+  DocumentIdSchema,
   DocumentContentRevisionSchema,
   DocumentFormatClaimSchema,
   DocumentLifetimeSchema,
@@ -45,7 +45,7 @@ import {
   pathRefusal,
 } from "../document-path.ts"
 import { BUILTIN_DOCUMENT_FORMATS, pathIsHidden } from "../document-format-registry.ts"
-import { listDocuments, resolveDocumentNavigation } from "../document-query.ts"
+import { listDocuments, readDocumentIdentities, resolveDocumentNavigation, useResolvedDocumentHandle } from "../document-query.ts"
 import { onEmbeddedFilesChanged, peekEmbeddedFiles } from "../link-graph.ts"
 import {
   applyLifetimeOnCreate,
@@ -72,7 +72,7 @@ import {
   setRegisteredDocumentArchived,
 } from "../document-write-service.ts"
 import { moveRegisteredDocumentToSpace } from "../document-space-move.ts"
-import { readableForwardAfterMiss } from "../doc-departures.ts"
+import { locateDepartedDocument, readableForwardAfterMiss } from "../doc-departures.ts"
 import {
   createDocumentAnnotationForPath,
   DocumentAnnotationError,
@@ -274,17 +274,31 @@ documentsRouter.post("/reference", requireScope("documents:read"), async (c) => 
   if (!path) return c.json({ error: "Invalid path." }, 400)
   const result = await useResolvedDocumentHandle(
     { spaceId, path, materializeIdentity: true, identityAccess: "read" },
-    ({documentId}) => ({documentId})
+    ({ documentId }) => ({ documentId })
   )
   return "documentId" in result ? c.json(result) : c.json({ error: "Doc unavailable." }, 404)
 })
 
 documentsRouter.get("/reference", requireScope("documents:read"), async (c) => {
-  const spaceId = c.req.param("spaceId") ?? ""
-  assertSpaceAccess(spaceId, "read", c.get("identity"))
-  const { identities } = await readDocumentIdentities(spaceId)
-  const doc = identities.current.get(c.req.query("id") ?? "")
-  if (!doc || identities.spaceArchived) return c.json({ error: "Doc unavailable." }, 404)
+  let spaceId = c.req.param("spaceId") ?? ""
+  const reader = c.get("identity")
+  assertSpaceAccess(spaceId, "read", reader)
+  const id = DocumentIdSchema.safeParse(c.req.query("id"))
+  const unavailable = () => c.json({ error: "Doc unavailable." }, 404)
+  if (!id.success) return unavailable()
+  let { identities } = await readDocumentIdentities(spaceId)
+  if (identities.spaceArchived) return unavailable()
+  // Follow a recorded move by identity only. A replacement at the old path
+  // must never become the target, and a private destination stays private.
+  if (!identities.current.has(id.data) && !identities.archived.has(id.data)) {
+    const moved = await locateDepartedDocument(spaceId, id.data)
+    if (!moved || !canAccessSpace(moved.spaceId, "read", reader)) return unavailable()
+    spaceId = moved.spaceId
+    identities = (await readDocumentIdentities(spaceId)).identities
+  }
+  const doc = identities.current.get(id.data)
+  if (!doc || identities.spaceArchived) return unavailable()
+  if (c.req.query("format") === "json") return c.json({ spaceId, path: doc.path })
   const path = doc.path.split("/").map(encodeURIComponent).join("/")
   return c.redirect(`../../../../spaces/${encodeURIComponent(spaceId)}/documents/${path}`)
 })

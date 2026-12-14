@@ -799,6 +799,7 @@ function ThreadDetail({
         if (box && document.activeElement !== box) box.focus()
       })
     } catch (error) {
+      if (tools.recoverUploads(error)) return
       setSendFailure({
         draftKey: activeDraftKey,
         fingerprint: submissionFingerprint,

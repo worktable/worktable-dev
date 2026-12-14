@@ -156,19 +156,15 @@ export async function publishThreadFiles(
   save: () => Promise<void>
 ) {
   if (!files.length) return save()
-  const entries = files.map((file) => {
-    const entry = uploads.get(file.id)
-    return entry &&
-      entry.owner === owner &&
-      entry.root === getWorkspaceRoot() &&
-      !entry.busy &&
-      threadFileHref(entry.file) === threadFileHref(file)
-      ? entry
-      : null
-  })
-  if (files.length > THREAD_FILE_LIMIT || entries.some((entry) => !entry))
-    return false
-  const ready = entries.filter((entry) => entry !== null)
+  const ready: Upload[] = []
+  const unavailable: string[] = []
+  for (const file of files) {
+    const entry = ownedUpload(owner, file.id)
+    if (entry && threadFileHref(entry.file) === threadFileHref(file))
+      ready.push(entry)
+    else unavailable.push(file.id)
+  }
+  if (unavailable.length) return unavailable
   for (const entry of ready) entry.busy = true
   const created: string[] = []
   try {

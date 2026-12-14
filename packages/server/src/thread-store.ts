@@ -17,6 +17,7 @@ import { nanoid } from "nanoid"
 import type {
   ParticipantRef,
   Thread,
+  ThreadFile,
   ThreadLifetimeState,
   ThreadLocation,
   ThreadMessage,
@@ -36,6 +37,7 @@ import {
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
   ROOM_PERSON_WORDS_KEY,
+  THREAD_FILE_LIMIT,
   threadFileHref,
   threadFilesIn,
   threadPersonWords,
@@ -295,6 +297,27 @@ function withChosenTitle(thread: Thread, title: string): Thread {
       ? { [TITLE_STATE_KEY]: { ...state, version: 1, source: "named" } }
       : {}),
   }
+}
+
+async function writeThreadWithFiles(thread: Thread, owner: string, files: ThreadFile[]) {
+  if (files.length > THREAD_FILE_LIMIT)
+    throw new ThreadError(
+      "ATTACHMENT_UNAVAILABLE",
+      `Attach up to ${THREAD_FILE_LIMIT} files at a time.`
+    )
+  const unavailable = await publishThreadFiles(
+    threadsDir(threadLocation(thread)),
+    thread.id,
+    owner,
+    files,
+    () => writeThreadFile(thread)
+  )
+  if (unavailable)
+    throw new ThreadError(
+      "ATTACHMENT_UNAVAILABLE",
+      "An upload expired or is unavailable. Remove it and attach the file again.",
+      { unavailableAttachmentIds: unavailable }
+    )
 }
 
 async function writeThreadFile(thread: Thread): Promise<void> {
@@ -1504,19 +1527,7 @@ export async function createThread(
       createdAt: now,
       updatedAt: now,
     }
-    const published = await publishThreadFiles(
-      threadsDir(location),
-      threadId,
-      input.author.id,
-      files,
-      () => writeThreadFile(thread)
-    )
-    if (published === false) {
-      throw new ThreadError(
-        "ATTACHMENT_UNAVAILABLE",
-        "An upload expired or is unavailable. Remove it and attach the file again."
-      )
-    }
+    await writeThreadWithFiles(thread, input.author.id, files)
     notifyWorkspaceChange({
       type: "thread",
       location,
@@ -1819,19 +1830,7 @@ export async function appendThreadMessage(
         : {}),
       updatedAt: now,
     }
-    const published = await publishThreadFiles(
-      threadsDir(location),
-      threadId,
-      input.author.id,
-      files,
-      () => writeThreadFile(next)
-    )
-    if (published === false) {
-      throw new ThreadError(
-        "ATTACHMENT_UNAVAILABLE",
-        "An upload expired or is unavailable. Remove it and attach the file again."
-      )
-    }
+    await writeThreadWithFiles(next, input.author.id, files)
     notifyWorkspaceChange({
       type: "thread",
       location,

@@ -19,9 +19,15 @@ import type { ThreadLocation } from "@worktable/types"
 
 import { DocTable } from "@/components/document/doc-table"
 import { InLink } from "@/components/document/markdown-link-context"
-import { MarkdownPre, ViewableImage } from "@/components/document/markdown-blocks"
+import {
+  MarkdownPre,
+  ViewableImage,
+} from "@/components/document/markdown-blocks"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
-import { BASE_URL } from "@/lib/http"
+import { BASE_URL, fetchJSON } from "@/lib/http"
+import { useNavigate } from "@tanstack/react-router"
+import { toast } from "@worktable/ui/components/sonner"
+import { documentRoute } from "@/lib/document-views"
 import { renderThreadLinkHref } from "@/lib/thread-links"
 import { threadMentionSegments } from "@/lib/thread-mentions"
 
@@ -70,6 +76,50 @@ export function ThreadMarkdownProvider({
   )
 }
 
+function ThreadDocLink({
+  path,
+  children,
+}: {
+  path: string
+  children: ReactNode
+}) {
+  const navigate = useNavigate()
+  return (
+    <a
+      className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface-inset px-1 align-middle"
+      href={BASE_URL + path}
+      onClick={async (event) => {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return
+        event.preventDefault()
+        const link = event.currentTarget
+        try {
+          const doc = await fetchJSON<{ spaceId: string; path: string }>(
+            path + "&format=json"
+          )
+          if (link.isConnected)
+            await navigate(documentRoute(doc.spaceId, doc.path))
+        } catch {
+          if (link.isConnected)
+            toast.error(
+              "Couldn’t open this Doc. It may have been removed or you may no longer have access."
+            )
+        }
+      }}
+    >
+      <FileText className="size-3.5 shrink-0" />
+      <span className="truncate">{children}</span>
+    </a>
+  )
+}
+
 const remarkPlugins = [remarkGfm]
 
 const components: Components = {
@@ -113,19 +163,11 @@ const components: Components = {
     )
     if (doc)
       return (
-        <a
-          className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface-inset px-1 align-middle"
-          href={
-            BASE_URL +
-            "/api/spaces/" +
-            doc[1] +
-            "/documents/reference?id=" +
-            doc[2]
-          }
+        <ThreadDocLink
+          path={`/api/spaces/${doc[1]}/documents/reference?id=${doc[2]}`}
         >
-          <FileText className="size-3.5 shrink-0" />
-          <span className="truncate">{children}</span>
-        </a>
+          {children}
+        </ThreadDocLink>
       )
     const renderedHref = renderThreadLinkHref(location, href, worktableOrigins)
     return renderedHref ? (

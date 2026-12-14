@@ -946,6 +946,11 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   ).toHaveCount(0)
   await reply.press("Escape")
   await expect(reply).toHaveValue("")
+  const notesUpload = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith("/uploads?name=notes.txt")
+  )
   await reply.evaluate((box) => {
     const clipboardData = new DataTransfer()
     clipboardData.items.add(
@@ -967,6 +972,14 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   await page.getByRole("button", { name: "notes.txt", exact: true }).click()
   await expect(dialog.getByText("File-only reply")).toBeVisible()
   await page.keyboard.press("Escape")
+  // Expire just the text file. Retrying it must preserve the staged CSV.
+  const { id } = await (await notesUpload).json()
+  const removed = await fetch(harness.apiUrl + "/api/threads/uploads/" + id, {
+    method: "DELETE",
+  })
+  expect(removed.ok).toBe(true)
+  await page.getByRole("button", { name: "Send message" }).click()
+  await page.getByRole("button", { name: "Retry upload" }).click()
   await page.getByRole("button", { name: "Send message" }).click()
   const conversation = page.getByRole("region", { name: "Thread conversation" })
   await conversation
@@ -1022,4 +1035,20 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   expect(await overflows()).toBe(true)
   await page.getByRole("button", { name: "Wrap lines" }).first().click()
   await expect.poll(overflows).toBe(false)
+
+  // Opening a missing Doc keeps the reader and the draft in this thread.
+  const archive = (action: "archive" | "restore") =>
+    fetch(harness.apiUrl + "/api/spaces/review/documents/" + action, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: "atlas-plan" }),
+    })
+  await reply.fill("Still writing")
+  expect((await archive("archive")).ok).toBe(true)
+  await link.click()
+  await expect(page.getByText(/Couldn’t open this Doc/)).toBeVisible()
+  await expect(reply).toHaveValue("Still writing")
+  expect((await archive("restore")).ok).toBe(true)
+  await link.click()
+  await expect(page).toHaveURL(/\/spaces\/review\/documents\/atlas-plan/)
 })

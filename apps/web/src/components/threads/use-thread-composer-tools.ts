@@ -7,7 +7,7 @@ import {
 } from "@worktable/types"
 import { toast } from "@worktable/ui/components/sonner"
 import { createClientId } from "@/lib/client-id"
-import { authenticatedFetch, BASE_URL, fetchJSON } from "@/lib/http"
+import { authenticatedFetch, BASE_URL, fetchJSON, HttpError } from "@/lib/http"
 import { recentQueryOptions } from "@/lib/lifetime"
 import { searchQueryOptions, useSpaces } from "@/lib/queries"
 import { threadBase } from "@/lib/threads-api"
@@ -195,6 +195,32 @@ export function useThreadComposerTools(
     docTokens: draft.docs?.map((doc) => doc.token),
     query: (query?: string) =>
       setSearch(query === undefined ? undefined : { query, key: draft.key }),
+    // The failed post tells us which uploads are gone. Keep the other
+    // files and any edits made while the request was in flight.
+    recoverUploads(error: unknown) {
+      if (!(error instanceof HttpError)) return false
+      const body = error.body as { unavailableAttachmentIds?: unknown } | null
+      const ids = body?.unavailableAttachmentIds
+      if (
+        !Array.isArray(ids) ||
+        !uploads.some((item) => item.file && ids.includes(item.file.id))
+      )
+        return false
+      change((items) =>
+        items.map((item) =>
+          item.file && ids.includes(item.file.id)
+            ? {
+                ...item,
+                file: undefined,
+                error: item.source
+                  ? "Upload expired. Try again."
+                  : "Remove this file and attach it again.",
+              }
+            : item
+        )
+      )
+      return true
+    },
     hasFiles: uploads.length > 0,
     busy:
       uploads.some((i) => !i.file) || draft.docs?.some((d) => !d.documentId),

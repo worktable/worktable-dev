@@ -101,4 +101,8 @@ test("worktable login moves the agent that signs in with the program's own key",
   // The other agent's key moves that agent.
   expect(await addProgramToWorktables(other.token, CLOUD)).toBe(true)
   expect(sent[1]?.body.connectionId).toBe(other.connection.id)
+  // Access set by hand stays here: Cloud can give it only a level.
+  const custom = await createAgentCredential({ label: "cursor", groups: ["workspace-read", "export"] })
+  expect(await addProgramToWorktables(custom.token, CLOUD)).toBeNull()
+  expect(sent).toHaveLength(2)
 })

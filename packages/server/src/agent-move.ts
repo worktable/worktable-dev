@@ -14,7 +14,9 @@ export async function addProgramToWorktables(
   cloudOrigin: string
 ): Promise<boolean | null> {
   const connection = await directAgentForKey(key)
-  if (connection?.reach?.worktables.length !== 1) return null
+  // Cloud can give it only a level, so access set by hand stays here.
+  if (connection?.reach?.worktables.length !== 1 || connection.access === "custom")
+    return null
   return noteAgentMove({
     connectionId: connection.id,
     platform: connection.platform,

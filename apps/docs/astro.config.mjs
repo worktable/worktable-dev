@@ -27,7 +27,7 @@ export default defineConfig({
       favicon: "/favicon.svg",
       customCss: ["./src/styles/custom.css"],
       components: {
-        // Dark default for first-time visitors (worktable.dev handoff)
+        // Resolve system appearance before first paint, preserving saved choices
         PageTitle: "./src/components/PageTitle.astro",
         ThemeProvider: "./src/components/ThemeProvider.astro",
         // Brand lockup (app icon + wordmark)

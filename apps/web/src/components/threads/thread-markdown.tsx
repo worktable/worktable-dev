@@ -7,7 +7,10 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  lazy,
   memo,
+  Suspense,
+  useState,
   useContext,
   useMemo,
   type ReactElement,
@@ -120,6 +123,27 @@ function ThreadDocLink({
   )
 }
 
+const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
+
+// A thread has no wider reading pane. Expand its tables over the thread.
+function ThreadTable({ children }: { children?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <DocTable onExpand={() => setOpen(true)}>{children}</DocTable>
+      {open && (
+        <Suspense fallback={null}>
+          <ContentViewer fallbackTitle="Table" onOpenChange={setOpen}>
+            <div className="worktable-markdown typeset-thread min-h-0 overflow-auto p-4">
+              <table>{children}</table>
+            </div>
+          </ContentViewer>
+        </Suspense>
+      )}
+    </>
+  )
+}
+
 const remarkPlugins = [remarkGfm]
 
 const components: Components = {
@@ -188,7 +212,7 @@ const components: Components = {
   img: ({ src, alt, title }) => (
     <ViewableImage loading="lazy" src={src} alt={alt} title={title} />
   ),
-  table: ({ children }) => <DocTable fullscreen>{children}</DocTable>,
+  table: ThreadTable,
 }
 
 /** Parsed messages, most recently used last. */

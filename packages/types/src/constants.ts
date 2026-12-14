@@ -3,6 +3,9 @@ import type { ThreadLocation } from "./threads"
 // Dependency-free values for code on the web app's startup path. Importing
 // them must not pull in Zod or any schema module; the lint config enforces it.
 
+/** The largest file a document generation or thread upload can hold. */
+export const DOCUMENT_GENERATION_MAX_ENTRY_BYTES = 64 * 1024 * 1024
+
 /** The longest chosen thread topic. */
 export const THREAD_TITLE_MAX_LENGTH = 160
 

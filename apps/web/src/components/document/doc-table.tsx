@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react"
 import { Maximize2, Minimize2 } from "lucide-react"
 import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { mergeRefs } from "@/hooks/use-pane-width"
-import { ViewerDialog, ViewerHeader } from "@/components/viewer/viewer-dialog"
 import { DocIconButton } from "./doc-icon-button"
 
 /**
@@ -11,10 +10,10 @@ import { DocIconButton } from "./doc-icon-button"
  */
 export function DocTable({
   children,
-  fullscreen,
+  onExpand,
 }: {
   children: ReactNode
-  fullscreen?: boolean
+  onExpand?: () => void
 }) {
   const fade = useScrollFadeX<HTMLDivElement>()
   const [expanded, setExpanded] = useState(false)
@@ -34,32 +33,22 @@ export function DocTable({
   return (
     <div
       className="worktable-table-frame"
-      data-expanded={(!fullscreen && expanded) || undefined}
+      data-expanded={expanded || undefined}
     >
       {(overflows || expanded) && (
         <div className="worktable-table-controls">
           <DocIconButton
             label={expanded ? "Collapse table" : "Expand table"}
-            onClick={() => setExpanded((current) => !current)}
+            onClick={onExpand ?? (() => setExpanded((current) => !current))}
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </DocIconButton>
         </div>
       )}
-      {fullscreen && expanded && (
-        <ViewerDialog open onOpenChange={setExpanded}>
-          <div className="flex h-full min-h-0 flex-col">
-            <ViewerHeader title={undefined} fallbackTitle="Table" />
-            <div className="worktable-markdown typeset-thread min-h-0 overflow-auto p-4">
-              <table>{children}</table>
-            </div>
-          </div>
-        </ViewerDialog>
-      )}
       <div
         ref={scrollRef}
         className={
-          fullscreen
+          onExpand
             ? "worktable-table-scroll scroll-fade-x typeset-scroll"
             : "worktable-table-scroll scroll-fade-x"
         }

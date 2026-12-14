@@ -1,3 +1,4 @@
+import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "./constants"
 import { z } from "zod"
 import {
   DocumentFormatClaimSchema,
@@ -16,7 +17,6 @@ export const DocumentCompanionKeySchema = z
   .regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
 
 export const DOCUMENT_GENERATION_MAX_ENTRIES = 10_000
-export const DOCUMENT_GENERATION_MAX_ENTRY_BYTES = 64 * 1024 * 1024
 export const DOCUMENT_GENERATION_MAX_TOTAL_BYTES = 512 * 1024 * 1024
 export const DOCUMENT_GENERATION_MAX_PATH_BYTES = 1024
 

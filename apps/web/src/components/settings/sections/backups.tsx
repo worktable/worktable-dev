@@ -23,7 +23,7 @@ import {
 } from "lucide-react"
 import { getCloudBackups, requestCloudBackup } from "@/lib/backups-api"
 import { getWorkspace } from "@/lib/api"
-import { clearPersistedThreadDrafts } from "@/lib/thread-drafts"
+import { clearPersistedThreadDrafts } from "@/lib/thread-draft-storage"
 import { clearPersistedDrawingDrafts } from "@/lib/drawing-drafts"
 import { useSettingsSectionActive } from "../settings-dialog"
 

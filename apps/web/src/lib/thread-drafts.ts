@@ -1,14 +1,18 @@
 import { ThreadFileSchema } from "@worktable/types"
-import { browserTeamCacheKey } from "./team-context"
+import { workspaceWritesFrozen } from "./workspace-content-state"
 import {
-  workspaceWritesFrozen,
-  currentWorkspaceContentEpoch,
-} from "./workspace-content-state"
+  threadDraftsStorageKey,
+  type SessionStorageLike,
+} from "./thread-draft-storage"
 import type { ThreadDraftState } from "./thread-submission"
 
-export const THREAD_DRAFTS_STORAGE_KEY = "worktable:thread-drafts:v1"
+export {
+  clearPersistedThreadDrafts,
+  onThreadDraftsCleared,
+  threadDraftsStorageKey,
+  THREAD_DRAFTS_STORAGE_KEY,
+} from "./thread-draft-storage"
 export const MAX_THREAD_DRAFTS = 20
-const THREAD_DRAFTS_CLEARED_EVENT = "worktable:thread-drafts-cleared"
 
 export interface PersistedThreadDraftsV1 {
   version: 1
@@ -65,17 +69,6 @@ export function normalizeThreadDraftIdentities(
     notifyIdentityIds: normalizedNotifyIdentityIds,
     submission: undefined,
   }
-}
-
-interface SessionStorageLike {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-  removeItem(key: string): void
-}
-
-export function threadDraftsStorageKey(workspaceId: string): string {
-  const epoch = currentWorkspaceContentEpoch()
-  return `${THREAD_DRAFTS_STORAGE_KEY}:${encodeURIComponent(workspaceId)}${browserTeamCacheKey() ? `:member:${browserTeamCacheKey()}` : ""}${epoch ? `:${epoch}` : ""}`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -293,46 +286,6 @@ export function persistThreadDrafts(
     // Memory remains authoritative for this tab when storage is unavailable
     // or the browser quota has been exhausted.
   }
-}
-
-export function clearPersistedThreadDrafts(
-  workspaceId: string,
-  storage?: SessionStorageLike
-): void {
-  try {
-    const target =
-      storage ??
-      (typeof window === "undefined" ? undefined : window.sessionStorage)
-    target?.removeItem(threadDraftsStorageKey(workspaceId))
-    const legacy = `${THREAD_DRAFTS_STORAGE_KEY}:${encodeURIComponent(workspaceId)}`
-    target?.removeItem(legacy)
-    if (!storage && typeof window !== "undefined") {
-      for (const key of Object.keys(window.sessionStorage))
-        if (key.startsWith(`${legacy}:`)) window.sessionStorage.removeItem(key)
-    }
-  } catch {
-    // Replacement still proceeds when storage is blocked or unavailable.
-  }
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent(THREAD_DRAFTS_CLEARED_EVENT, {
-        detail: { workspaceId },
-      })
-    )
-  }
-}
-
-export function onThreadDraftsCleared(
-  workspaceId: string,
-  listener: () => void
-): () => void {
-  if (typeof window === "undefined") return () => undefined
-  const handle = (event: Event) => {
-    const detail = (event as CustomEvent<{ workspaceId?: string }>).detail
-    if (detail?.workspaceId === workspaceId) listener()
-  }
-  window.addEventListener(THREAD_DRAFTS_CLEARED_EVENT, handle)
-  return () => window.removeEventListener(THREAD_DRAFTS_CLEARED_EVENT, handle)
 }
 
 export function setThreadDraft(

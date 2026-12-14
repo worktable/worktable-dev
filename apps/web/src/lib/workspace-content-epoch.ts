@@ -3,7 +3,7 @@ import {
   setWorkspaceWritesFrozen,
   setCurrentWorkspaceContentEpoch,
 } from "./workspace-content-state"
-import { clearPersistedThreadDrafts } from "./thread-drafts"
+import { clearPersistedThreadDrafts } from "./thread-draft-storage"
 import { clearPersistedDrawingDrafts } from "./drawing-drafts"
 
 let identity: { id: string; epoch: string } | null = null

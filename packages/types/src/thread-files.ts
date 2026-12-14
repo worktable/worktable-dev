@@ -1,7 +1,7 @@
 // Attachments travel as Markdown so portable threads, text-only adapters,
 // message excerpts and retries all carry the same reference.
 import { z } from "zod"
-import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "./document-storage-v2"
+import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "./constants"
 
 export const THREAD_FILE_LIMIT = 10
 export const ThreadFileName = z

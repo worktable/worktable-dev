@@ -5,7 +5,6 @@ import { filePolicy } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { Spinner } from "@worktable/ui/components/spinner"
 import { CodeBlock } from "@/components/document/code-block"
-import { ViewerDialog, ViewerHeader } from "@/components/viewer/viewer-dialog"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import {
   filePreviewTextKey,
@@ -13,6 +12,7 @@ import {
   readPreviewText,
 } from "@/lib/file-preview-text"
 
+const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
 const TableFileView = lazy(() => import("@/components/viewer/table-file-view"))
 const PdfViewer = lazy(() => import("@/components/viewer/pdf-viewer-dialog"))
 
@@ -48,9 +48,12 @@ export function ThreadFileName({
             <PdfViewer pdf={{ path: name, url }} open onOpenChange={setOpen} />
           </Suspense>
         ) : (
-          <ViewerDialog open onOpenChange={setOpen}>
-            <div className="flex h-full min-h-0 min-w-0 flex-col">
-              <ViewerHeader title={name} fallbackTitle="File">
+          <Suspense fallback={null}>
+            <ContentViewer
+              title={name}
+              fallbackTitle="File"
+              onOpenChange={setOpen}
+              actions={
                 <Button
                   nativeButton={false}
                   render={<a href={url + "?download=1"} download={name} />}
@@ -61,7 +64,8 @@ export function ThreadFileName({
                 >
                   <Download />
                 </Button>
-              </ViewerHeader>
+              }
+            >
               <Suspense fallback={<Spinner className="m-auto" />}>
                 <TextPreview
                   name={name}
@@ -70,8 +74,8 @@ export function ThreadFileName({
                   table={policy === "table"}
                 />
               </Suspense>
-            </div>
-          </ViewerDialog>
+            </ContentViewer>
+          </Suspense>
         ))}
     </>
   )

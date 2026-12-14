@@ -11,6 +11,7 @@ import {
   listAgentConnections,
   noteLinkedApp,
 } from "./agent-connection-store.ts"
+import { withAutoReply } from "./auto-reply.ts"
 import { cloudAgentListHeartbeat } from "./cloud-agent-list.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
@@ -125,6 +126,15 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
           lastUsedAt: null,
           url: `${CLOUD}chatgpt`,
         },
+        {
+          key: "oauth:claude:work",
+          name: "Claude (Work)",
+          platform: "claude",
+          machine: null,
+          worktables: ["Here"],
+          lastUsedAt: null,
+          url: `${CLOUD}claude-work`,
+        },
       ],
     })
   )
@@ -135,7 +145,7 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
 
   const after = await listAgentConnections()
   const byName = new Map(after.map((c) => [c.displayName, c]))
-  expect([...byName.keys()].sort()).toEqual(["ChatGPT", "Claude", "Codex CLI"])
+  expect([...byName.keys()].sort()).toEqual(["ChatGPT", "Claude", "Claude (Work)", "Codex CLI"])
   expect(byName.get("Codex CLI")?.reach?.worktables).toHaveLength(1)
   expect(byName.get("Codex CLI")?.reach?.cloudUrl).toBeUndefined()
   // Claude is still the app seen here (at its destination address), so it
@@ -151,6 +161,13 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
     reach: { worktables: ["Here", "Acme"] },
   })
   expect(byName.get("ChatGPT")?.spaceIds).toBeUndefined()
+  // A Claude that hasn't called here yet gets its Auto-reply on Cloud.
+  const replies = new Map((await withAutoReply(after)).map((c) => [c.displayName, c.autoReply]))
+  expect(replies.get("Claude (Work)")).toEqual({
+    kind: "task",
+    state: "off",
+    cloud: { url: `${CLOUD}claude-work`, on: false },
+  })
 
   // A Cloud that stops keeping the list leaves Settings as it was.
   await agentList.replied(reply({}))

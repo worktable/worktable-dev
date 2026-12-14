@@ -169,10 +169,23 @@ export function AgentsSection() {
   const unused = entries.filter(
     (entry) => stale.has(entry.key) && removable(entry.connection)
   )
+  // A Cloud agent takes this Worktable's id when it first calls here: the
+  // one open stays open, found by its Cloud page.
+  const [openCloudPage, setOpenCloudPage] = useState<string | null>(null)
+  const byKey = entries.find((entry) => entry.key === selected)
+  const moved =
+    !byKey && openCloudPage && selected?.startsWith("acn_cloud_")
+      ? entries.find(
+          (entry) => entry.connection?.reach?.cloudUrl === openCloudPage
+        )
+      : undefined
+  if (moved) setSelected(moved.key)
+  const page = byKey?.connection?.reach?.cloudUrl ?? null
+  if (byKey && page !== openCloudPage) setOpenCloudPage(page)
   // Beside the list, the first agent stands in until one is picked, and Add
   // Agent while the list loads or when it is empty. On a phone only what
   // was opened shows.
-  const chosen = entries.find((entry) => entry.key === selected) ?? null
+  const chosen = byKey ?? moved ?? null
   const fallback =
     selected === ADD ||
     selected === ADVANCED ||
@@ -182,7 +195,9 @@ export function AgentsSection() {
   const showing = isMobile ? (opened ? selected : null) : fallback
   const current =
     showing && showing !== ADD && showing !== ADVANCED && showing !== UNUSED
-      ? (entries.find((entry) => entry.key === showing) ?? null)
+      ? showing === selected
+        ? chosen
+        : (entries.find((entry) => entry.key === showing) ?? null)
       : null
   const shown = useRef<string | null>(null)
   useEffect(() => {

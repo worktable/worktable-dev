@@ -44,6 +44,7 @@ import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
 import { ExternalButton } from "./setup-parts"
+import { managesAccess, removable } from "./agent-removal"
 
 /** One row of the agent list: a connection, a Grok Bot routine, or both. */
 export interface AgentEntry {
@@ -52,16 +53,6 @@ export interface AgentEntry {
   grok?: GrokBotConnection
   name: string
   platform: AgentPlatformId
-}
-
-/** Who may change an agent's access or remove it; off Teams, whoever manages it. */
-function managesAccess(connection: ListedAgentConnection): boolean {
-  return connection.canManageAccess ?? connection.canManage !== false
-}
-
-/** Whether Remove applies: a Link app's sign-in is Cloud's. */
-function removable(connection: ListedAgentConnection | undefined) {
-  return Boolean(connection && !connection.link && managesAccess(connection))
 }
 
 /** On a Team, whose agent this is. */

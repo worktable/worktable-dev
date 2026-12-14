@@ -101,6 +101,7 @@ import { accessLabel } from "@/components/agents/access-levels"
 import { AddAgentPane } from "@/components/agents/add-agent-pane"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentDetail, type AgentEntry } from "@/components/agents/agent-detail"
+import { removable } from "@/components/agents/agent-removal"
 import { AutoReplyDot } from "@/components/agents/auto-reply"
 import { DesktopAgentSkillsGroup } from "./desktop-agent-skills"
 import { GROK_BOT_STATUS_LABELS, grokAutoReply } from "@/lib/grok-bot-status"
@@ -159,60 +160,40 @@ export function AgentsSection() {
   // Pending agents exist only while Add Agent is open; leaving it clears them.
   const hidden = new Set(pending.map((item) => item.connectionId))
   const entries = agentEntries(agents.data, viewer, hidden)
+  // Agents not used in 90 days, judged as of when Settings opened here.
+  const [now] = useState(() => Date.now())
+  const stale = new Set(
+    entries.filter((entry) => isUnused(entry, now)).map((entry) => entry.key)
+  )
+  // The ones the viewer may remove.
+  const unused = entries.filter(
+    (entry) => stale.has(entry.key) && removable(entry.connection)
+  )
   // Beside the list, the first agent stands in until one is picked, and Add
   // Agent while the list loads or when it is empty. On a phone only what
   // was opened shows.
   const chosen = entries.find((entry) => entry.key === selected) ?? null
   const fallback =
-    selected === ADD || selected === ADVANCED
+    selected === ADD ||
+    selected === ADVANCED ||
+    (selected === UNUSED && unused.length > 0)
       ? selected
       : (chosen?.key ?? entries[0]?.key ?? (agents.isError ? null : ADD))
   const showing = isMobile ? (opened ? selected : null) : fallback
   const current =
-    showing && showing !== ADD && showing !== ADVANCED
+    showing && showing !== ADD && showing !== ADVANCED && showing !== UNUSED
       ? (entries.find((entry) => entry.key === showing) ?? null)
       : null
   const shown = useRef<string | null>(null)
   useEffect(() => {
-    shown.current = current?.key ?? null
+    shown.current = showing
   })
 
   const disconnect = useMutation({
     mutationFn: async (connection: ListedAgentConnection) => {
-      const inventory = agents.data
-      const others = inventory?.connections ?? []
-      const grok = routineOf(
-        connection,
-        others,
-        inventory?.grokBots ?? [],
-        (bot) => bot.connectionId
-      )
-      const candidate = routineOf(
-        connection,
-        others,
-        inventory?.grokBotCandidates ?? [],
-        (item) => item.id
-      )
-      const grokId = grok?.connectionId ?? candidate?.id
-      const result = await disconnectAgentConnection(connection)
-      // Workspace/Team disconnects own this cleanup. A gateway sign-in is
-      // disconnected on Cloud, so its local routine must be retired here.
-      const cleaned =
-        grokId &&
-        connection.authKind === "oauth" &&
-        connection.ownership === undefined &&
-        connection.requestScope !== "workspace"
-          ? await fetchJSON(
-              `/api/grok-bot/${encodeURIComponent(grokId)}/configuration?scope=workspace&disconnect=1`,
-              { method: "DELETE" }
-            ).then(
-              () => true,
-              () => false
-            )
-          : true
+      const cleaned = await removeAgent(connection, agents.data)
       if (!cleaned)
         toast.warning("Agent removed. Couldn’t remove its Grok routine.")
-      return result
     },
     onSuccess: (_result, connection) => {
       // The next agent down takes its place, unless another is open by now.
@@ -237,6 +218,43 @@ export function AgentsSection() {
           ? `Couldn’t remove the agent. ${error.message}`
           : "Couldn’t remove the agent."
       ),
+  })
+
+  const removeUnused = useMutation({
+    mutationFn: async (connections: ListedAgentConnection[]) => {
+      let failed = 0
+      let routines = 0
+      // One at a time, as removing one does: each may retire a routine.
+      for (const connection of connections)
+        await removeAgent(connection, agents.data).then(
+          (cleaned) => {
+            if (!cleaned) routines += 1
+          },
+          () => {
+            failed += 1
+          }
+        )
+      return { failed, routines }
+    },
+    onSuccess: ({ failed, routines }, connections) => {
+      if (failed)
+        toast.error(
+          failed === connections.length
+            ? "Couldn’t remove the agents."
+            : `Couldn’t remove ${failed} of the agents.`
+        )
+      else if (routines)
+        toast.warning("Agents removed. Couldn’t remove a Grok routine.")
+      // Back to the list, unless another agent is open by now.
+      if (shown.current === UNUSED) {
+        setSelected(null)
+        setOpened(false)
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["agent-connections"] })
+      void queryClient.invalidateQueries({ queryKey: ["tokens"] })
+    },
   })
 
   if (connectionQuery.isError && !connectionQuery.data) {
@@ -284,6 +302,8 @@ export function AgentsSection() {
       }
       selected={isMobile ? null : showing}
       onSelect={select}
+      stale={stale}
+      removeAll={unused.length > 0}
       advanced={!cloud}
       agentsUrl={cloud ? agentsUrl : undefined}
       team={entries.some((entry) => entry.connection?.ownership)}
@@ -320,6 +340,21 @@ export function AgentsSection() {
         }}
         otherWays={<DesktopAgentSkillsGroup enabled={sectionActive} />}
       />
+    ) : showing === UNUSED ? (
+      unused.length > 0 ? (
+        <UnusedAgents
+          entries={unused}
+          removing={removeUnused.isPending}
+          onRemove={() =>
+            removeUnused.mutate(
+              unused.flatMap((entry) =>
+                entry.connection ? [entry.connection] : []
+              )
+            )
+          }
+          onBack={back}
+        />
+      ) : null
     ) : showing === ADVANCED ? (
       <div className="flex flex-col gap-4">
         {back ? <BackToAgents onBack={back} /> : null}
@@ -386,6 +421,177 @@ export function AgentsSection() {
 /** What the pane beside the list shows besides an agent. */
 const ADD = "~add"
 const ADVANCED = "~advanced"
+const UNUSED = "~unused"
+const UNUSED_HEADING = "Not Used in 90 Days"
+const UNUSED_AFTER_MS = 90 * 24 * 60 * 60_000
+
+/**
+ * Not used in 90 days: last seen before then, or never seen and added
+ * before then. A request to join is never stale; it waits for an answer.
+ */
+function isUnused(entry: AgentEntry, now: number): boolean {
+  const connection = entry.connection
+  if (!connection || connection.joinRequestedAt) return false
+  const at = connection.lastSeenAt ?? connection.connectedAt
+  if (!at) return false
+  const time = Date.parse(at)
+  return Number.isFinite(time) && now - time > UNUSED_AFTER_MS
+}
+
+/** "Last used Sep 14", or "Never used". */
+function lastUsed(connection: AgentConnection | undefined): string {
+  if (!connection?.lastSeenAt) return "Never used"
+  const date = new Date(connection.lastSeenAt)
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return `Last used ${date.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  })}`
+}
+
+/**
+ * Removes an agent here and, for a gateway sign-in, its Grok Bot routine.
+ * False when the agent went but its routine couldn't be removed.
+ */
+async function removeAgent(
+  connection: ListedAgentConnection,
+  inventory: ListedAgentInventory | undefined
+): Promise<boolean> {
+  const others = inventory?.connections ?? []
+  const grok = routineOf(
+    connection,
+    others,
+    inventory?.grokBots ?? [],
+    (bot) => bot.connectionId
+  )
+  const candidate = routineOf(
+    connection,
+    others,
+    inventory?.grokBotCandidates ?? [],
+    (item) => item.id
+  )
+  const grokId = grok?.connectionId ?? candidate?.id
+  await disconnectAgentConnection(connection)
+  // Workspace/Team disconnects own this cleanup. A gateway sign-in is
+  // disconnected on Cloud, so its local routine must be retired here.
+  return grokId &&
+    connection.authKind === "oauth" &&
+    connection.ownership === undefined &&
+    connection.requestScope !== "workspace"
+    ? fetchJSON(
+        `/api/grok-bot/${encodeURIComponent(grokId)}/configuration?scope=workspace&disconnect=1`,
+        { method: "DELETE" }
+      ).then(
+        () => true,
+        () => false
+      )
+    : true
+}
+
+/** The agents not used in 90 days that can be removed, and Remove All. */
+function UnusedAgents({
+  entries,
+  removing,
+  onRemove,
+  onBack,
+}: {
+  entries: AgentEntry[]
+  removing: boolean
+  onRemove: () => void
+  onBack?: () => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const count = entries.length
+  const agents = count === 1 ? "1 agent" : `${count} agents`
+  return (
+    <section aria-label={UNUSED_HEADING} className="flex flex-col">
+      {onBack ? (
+        <div className="mb-3">
+          <BackToAgents onBack={onBack} />
+        </div>
+      ) : null}
+      <header className="pb-4">
+        <h3 className="text-base font-medium text-foreground">
+          {UNUSED_HEADING}
+        </h3>
+        <p className="text-sm text-muted-foreground">{agents}</p>
+      </header>
+      <ul className="flex flex-col border-t border-border/60 py-2">
+        {entries.map((entry) => (
+          <li
+            key={entry.key}
+            className="flex min-h-12 items-center gap-3 py-1.5"
+          >
+            <AgentAvatar
+              name={entry.name}
+              platform={entry.platform}
+              icon={entry.connection?.icon}
+              className="size-8"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-foreground">
+                {entry.name}
+              </span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {[entry.connection?.machine, lastUsed(entry.connection)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <section
+        aria-label="Remove All"
+        className="border-t border-border/60 py-3"
+      >
+        <SettingRow
+          label="Remove All"
+          description={
+            confirming
+              ? `Remove ${agents}? They lose access right away.`
+              : "They lose access right away."
+          }
+        >
+          {confirming ? (
+            <div
+              role="group"
+              aria-label={`Remove ${agents}?`}
+              className="flex items-center gap-2"
+            >
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={removing}
+                onClick={onRemove}
+              >
+                {removing ? "Removing…" : "Remove"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={removing}
+                onClick={() => setConfirming(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive"
+              onClick={() => setConfirming(true)}
+            >
+              {count === 1 ? "Remove Agent" : `Remove ${count} Agents`}
+            </Button>
+          )}
+        </SettingRow>
+      </section>
+    </section>
+  )
+}
 
 function BackToAgents({ onBack }: { onBack: () => void }) {
   return (
@@ -553,6 +759,8 @@ function AgentList({
   failed,
   selected,
   onSelect,
+  stale,
+  removeAll,
   advanced,
   agentsUrl,
   team,
@@ -565,6 +773,10 @@ function AgentList({
   failed: string | null
   selected: string | null
   onSelect: (key: string) => void
+  /** The keys of agents not used in 90 days. */
+  stale: Set<string>
+  /** Some agents not used in 90 days can be removed. */
+  removeAll: boolean
   /** Access tokens and preview tools, which a computer's Worktable has. */
   advanced: boolean
   /** Cloud's page for every agent across the person's Worktables. */
@@ -579,16 +791,24 @@ function AgentList({
     entry.connection?.memberId === viewer &&
     !isJoinRequest(entry)
   const request = (entry: AgentEntry) => isJoinRequest(entry)
-  const groups: Array<{ heading: string | null; items: AgentEntry[] }> = team
-    ? [
-        { heading: "Requests", items: entries.filter(request) },
-        { heading: "Yours", items: entries.filter(mine) },
-        {
-          heading: "Team",
-          items: entries.filter((entry) => !mine(entry) && !request(entry)),
-        },
-      ].filter((group) => group.items.length > 0)
-    : [{ heading: null, items: entries }]
+  // Agents not used in 90 days wait in their own group at the end.
+  const used = entries.filter((entry) => !stale.has(entry.key))
+  const groups: Array<{ heading: string | null; items: AgentEntry[] }> = [
+    ...(team
+      ? [
+          { heading: "Requests", items: used.filter(request) },
+          { heading: "Yours", items: used.filter(mine) },
+          {
+            heading: "Team",
+            items: used.filter((entry) => !mine(entry) && !request(entry)),
+          },
+        ]
+      : [{ heading: null, items: used }]),
+    {
+      heading: UNUSED_HEADING,
+      items: entries.filter((entry) => stale.has(entry.key)),
+    },
+  ].filter((group) => group.items.length > 0)
 
   return (
     <div
@@ -627,7 +847,29 @@ function AgentList({
         ) : (
           groups.map((group) => (
             <div key={group.heading ?? "all"} className="flex flex-col gap-0.5">
-              {group.heading ? (
+              {group.heading === UNUSED_HEADING ? (
+                <div
+                  className={cn(
+                    "flex items-center gap-2 px-2 pb-0.5",
+                    groups.length > 1 &&
+                      "mt-2 border-t border-border/60 pt-2.5"
+                  )}
+                >
+                  <h4 className="flex-1 text-xs font-medium text-muted-foreground">
+                    {group.heading}
+                  </h4>
+                  {removeAll ? (
+                    <button
+                      type="button"
+                      aria-current={selected === UNUSED ? "true" : undefined}
+                      onClick={() => onSelect(UNUSED)}
+                      className="rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-surface-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=true]:text-primary-text"
+                    >
+                      Remove All
+                    </button>
+                  ) : null}
+                </div>
+              ) : group.heading ? (
                 <h4 className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">
                   {group.heading}
                 </h4>
@@ -636,6 +878,7 @@ function AgentList({
                 <AgentRow
                   key={entry.key}
                   entry={entry}
+                  unused={stale.has(entry.key)}
                   current={entry.key === selected}
                   viewer={viewer}
                   phone={phone}
@@ -773,12 +1016,15 @@ const ROW =
 
 function AgentRow({
   entry,
+  unused,
   current,
   viewer,
   phone,
   onSelect,
 }: {
   entry: AgentEntry
+  /** Not used in 90 days: the row says when it last was. */
+  unused: boolean
   current: boolean
   viewer: string | null
   phone: boolean
@@ -794,7 +1040,11 @@ function AgentRow({
   const detail = [
     connection?.machine,
     owner,
-    connection?.link ? "Worktable Link" : null,
+    unused
+      ? lastUsed(connection)
+      : connection?.link
+        ? "Worktable Link"
+        : null,
   ]
     .filter(Boolean)
     .join(" · ")

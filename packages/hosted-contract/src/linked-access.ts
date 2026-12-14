@@ -162,6 +162,12 @@ export const LINKED_CAPABILITIES = {
    * and saves on its answer, and Cloud sends them.
    */
   ANALYTICS_REPORT: "analytics-report",
+  /**
+   * `POST` and `DELETE /linked/direct-agents` with `direct-agent` grants:
+   * the owner changes or removes an agent connected straight to the device
+   * from Cloud's agent list.
+   */
+  DIRECT_AGENTS: "direct-agents",
 } as const
 
 /**
@@ -453,6 +459,15 @@ export const LinkedRequestGrant = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
+      kind: z.literal("direct-agent"),
+      /** Its connection id on the device, as the heartbeat reported it. */
+      id: z.string().min(1).max(128),
+      /** On a `POST`, the access the owner chose; a `DELETE` removes it. */
+      access: z.enum(["edit", "read-reply", "read-only"]).optional(),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("file-link"),
       capability: FileLinkToken,
       offset: FileLinkOffset,
@@ -480,6 +495,7 @@ export const LinkedRequestClaims = z
       "/linked/health",
       "/linked/file-links/upload",
       "/linked/file-links/download",
+      "/linked/direct-agents",
     ]),
     bodyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })

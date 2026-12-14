@@ -11,6 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Agents:** **Settings → Agents** puts agents nobody has used in 90 days under **Not Used in 90 Days** at the end of the list, each with when it was last used. **Remove All** removes them in one go.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
 - **Agents (preview):** With preview tools on, an agent can put a QR code on an HTML Doc, such as a slide that asks the room to open the page. A code for the page's own share link shows each visitor the link they opened. Inside Worktable that spot stays empty; use **QR Code** in Share to show a link from there.
 - **Coding agents (preview):** With preview tools on, Codex and Claude Code get one `worktable` entry that reaches this computer's Worktable and each Worktable added with `worktable add`. After an update, the entries setup made before for this computer's and self-hosted Worktables become that one entry, and each agent stays the same member of every Worktable. Cloud entries stay as they are. Its keys are kept in the keychain instead of the agent's config. Turn preview tools off and run `worktable mcp setup` to get one entry per Worktable again.
@@ -34,6 +35,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Agents:** An agent can reply to a comment and resolve it in one step. Before, that was refused and the agent had to try again.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 
 ## [0.1.58] - 2026-12-12

@@ -85,6 +85,7 @@ import {
   useSkillLibrariesEnabled,
 } from "@/hooks/use-deployment-info"
 import { EditorSkeleton } from "@/components/editor/editor-skeleton"
+import { StandInControls } from "@/components/editor/stand-in-controls"
 import { MarkdownViewer } from "@/components/editor/markdown-viewer"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import {
@@ -126,6 +127,7 @@ type LoadedEditorProps = ComponentProps<
 >
 type EditorHandle = import("@/components/editor/editor").EditorHandle
 type EditorPassages = import("@/components/editor/editor").EditorPassages
+type EditorFiles = import("@/components/editor/editor").EditorFiles
 
 /** The skills a Doc is now; its page also lists removed ones, for the Library. */
 const inLibrary = (
@@ -769,6 +771,127 @@ function DocEditorPage({
 function standInRoot(standIn: HTMLElement | null) {
   return standIn?.querySelector(
     "[data-document-preview], [data-document-scroll-root]"
+  )
+}
+
+/**
+ * A rich Doc for a reader without edit access. The saved preview shows at
+ * once; the read-only editor is built from the same content behind it and
+ * takes over once it has drawn, so the whole Doc reads as everyone else sees
+ * it: links open, files and pictures open in their viewers, diagrams draw and
+ * code copies. A newer saved version updates the editor in place.
+ */
+function ReadOnlyRichDoc({
+  content,
+  titlePlaceholder,
+  afterTitle,
+  files,
+  editorAllowed,
+  largeDocument,
+  held,
+}: {
+  content: unknown[]
+  titlePlaceholder: string
+  afterTitle: ReactNode
+  files: EditorFiles | undefined
+  /** The editor learns once what it can do with files, so it waits to know. */
+  editorAllowed: boolean
+  largeDocument: boolean
+  /** A press on the preview is under way; the editor waits for it to end. */
+  held: boolean
+}) {
+  const frameRef = useRef<HTMLDivElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  // Mounted only once its code is in, so loading it never suspends the page.
+  const [loaded, setLoaded] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    // A failed download is tried again, sooner when the connection is back;
+    // the preview reads meanwhile.
+    let current = true
+    let timer = 0
+    let attempt = 0
+    const load = () => {
+      window.clearTimeout(timer)
+      editor.preload().then(
+        () => {
+          if (current) setLoaded(true)
+        },
+        () => {
+          if (!current) return
+          attempt += 1
+          timer = window.setTimeout(load, Math.min(30_000, 1000 * 2 ** attempt))
+        }
+      )
+    }
+    load()
+    window.addEventListener("online", load)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+      window.removeEventListener("online", load)
+    }
+  }, [])
+  const title = useMemo(
+    () => ({ placeholder: titlePlaceholder, focus: false }),
+    [titlePlaceholder]
+  )
+  const handleReady = useCallback(() => setReady(true), [])
+  useEffect(() => {
+    if (!ready || held || shown) return
+    const preview = frameRef.current?.querySelector<HTMLElement>(
+      "[data-document-preview]"
+    )
+    const editorRoot = frameRef.current?.querySelector(
+      ".worktable-editor-scroll-root"
+    )
+    // The reader keeps their place if they scrolled the preview.
+    const at = preview && preview.scrollTop > 1 ? readingPlace(preview) : null
+    if (!at || !editorRoot) return setShown(true)
+    restoreReadingPlace(editorRoot, at)
+    const frame = requestAnimationFrame(() => {
+      restoreReadingPlace(editorRoot, at)
+      setShown(true)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ready, held, shown])
+  return (
+    <div ref={frameRef} className="relative h-full">
+      {/* Kept, hidden, once the editor shows, so a viewer opened from the
+          preview stays open. */}
+      <div
+        ref={previewRef}
+        className={shown ? "hidden" : "absolute inset-0 z-10"}
+      >
+        <StandInControls frameRef={previewRef} resolve={files?.resolve} />
+        {shown ? null : (
+          <DocumentPreview
+            showStatus={false}
+            content={content}
+            titlePlaceholder={titlePlaceholder}
+            afterTitle={afterTitle}
+            resolveUrl={files?.resolve}
+          />
+        )}
+      </div>
+      {loaded && editorAllowed && (
+        <div
+          className={`h-full ${largeDocument ? "worktable-large-document" : ""} ${shown ? "" : "invisible"}`}
+          inert={!shown}
+          aria-hidden={!shown}
+        >
+          <Editor
+            initialContent={content as never[]}
+            editable={false}
+            title={title}
+            afterTitle={afterTitle}
+            files={files}
+            onReady={handleReady}
+          />
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -1791,10 +1914,11 @@ function BlockNoteDocPage({
   // Without edit access the saved Doc stays on screen, and a viewer comments
   // on text selected there, as in a Markdown Doc.
   const canComment = validated && canCommentOn(page, readOnly)
+  // The preview that stands in while the editor opens marks them too.
   const passages = usePassageComments({
     rootRef: standInRef,
-    ready: readOnly && Boolean(previewContent),
-    annotations: readOnly ? annotations : [],
+    ready: (readOnly || !editorReadable) && Boolean(previewContent),
+    annotations: readOnly || !editorReadable ? annotations : [],
     activeAnnotationId,
     onSelectAnnotation: selectAnnotation,
     onDeselect: clearActiveAnnotation,
@@ -1917,34 +2041,56 @@ function BlockNoteDocPage({
         <div
           className={`relative min-w-0 overflow-hidden ${previewVersionId ? "hidden xl:block xl:flex-[1_1_50%] xl:border-r xl:border-border print:block print:flex-1 print:border-r-0" : "flex-1"}`}
         >
-          {!editorReadable && (
-            <div
-              ref={standInRef}
-              className="absolute inset-0 z-10"
-              onPointerDown={() => holdStandIn(POINTER_PRESS_ENDS)}
-              onKeyDown={() => holdStandIn(KEY_PRESS_ENDS)}
-            >
-              {opening ? (
-                <MarkdownViewer
-                  content={opening.markdown}
-                  spaceId={spaceId}
-                  docPath={docPath}
-                  fileVersions={fileVersions}
-                  afterTitle={byline}
-                />
-              ) : previewContent ? (
-                <DocumentPreview
-                  showStatus={false}
-                  content={previewContent}
-                  titlePlaceholder={docName}
-                  afterTitle={byline}
-                  resolveUrl={editingFiles?.resolve}
-                />
-              ) : (
-                <EditorSkeleton />
-              )}
-            </div>
-          )}
+          {/* Kept after the editor takes over, hidden, so a viewer opened
+              from the preview stays open. */}
+          <div
+            ref={standInRef}
+            className={editorReadable ? "hidden" : "absolute inset-0 z-10"}
+            onPointerDown={
+              editorReadable ? undefined : () => holdStandIn(POINTER_PRESS_ENDS)
+            }
+            onKeyDown={
+              editorReadable ? undefined : () => holdStandIn(KEY_PRESS_ENDS)
+            }
+          >
+            {/* Not for Markdown being turned into a rich Doc: its viewer
+                has its own. */}
+            {!opening && (!validated || !readOnly) ? (
+              <StandInControls
+                frameRef={standInRef}
+                resolve={editingFiles?.resolve}
+              />
+            ) : null}
+            {editorReadable ? null : opening ? (
+              <MarkdownViewer
+                content={opening.markdown}
+                spaceId={spaceId}
+                docPath={docPath}
+                fileVersions={fileVersions}
+                afterTitle={byline}
+              />
+            ) : previewContent && validated && readOnly ? (
+              <ReadOnlyRichDoc
+                content={previewContent}
+                titlePlaceholder={docName}
+                afterTitle={byline}
+                files={editingFiles}
+                editorAllowed={deploymentKnown}
+                largeDocument={previewContent.length > 200}
+                held={standInPressed}
+              />
+            ) : previewContent ? (
+              <DocumentPreview
+                showStatus={false}
+                content={previewContent}
+                titlePlaceholder={docName}
+                afterTitle={byline}
+                resolveUrl={editingFiles?.resolve}
+              />
+            ) : (
+              <EditorSkeleton />
+            )}
+          </div>
           <div
             ref={editorPaneRef}
             className={`h-full ${(previewContent?.length ?? 0) > 200 ? "worktable-large-document" : ""} ${editorReadable ? "" : "invisible"}`}
@@ -1983,7 +2129,9 @@ function BlockNoteDocPage({
                     activeAnnotationId={activeAnnotationId}
                     onSelectAnnotation={selectAnnotation}
                     commentingPaused={composerOpen}
-                    passages={editorPassages}
+                    // The preview marks comments until the editor shows;
+                    // only one of them may own the marks at a time.
+                    passages={editorReadable ? editorPassages : undefined}
                     onCreateAnnotation={(draft) => {
                       setComposerDraft(draft)
                       setComposerOpen(true)

@@ -15,7 +15,6 @@ import {
   approveAgentConnection,
   createAgentCredential,
   findAppAgent,
-  disconnectAgentConnection,
   AgentConnectionUpdateError,
   listAgentConnections,
   updateAgentConnection,
@@ -32,11 +31,7 @@ import { disconnectedSignIns } from "../team-agent-connections.ts"
 import { getOwnerSubject } from "../oauth-jwt.ts"
 import { withAutoReply } from "../auto-reply.ts"
 import { grokBotInventory } from "../grok-bot-connections.ts"
-import {
-  readGrokBotCandidates,
-  readGrokBots,
-  removeGrokBot,
-} from "../grok-bot-store.ts"
+import { removeAgentConnection } from "../agent-removal.ts"
 import { CLAUDE_CODE_TASK, validateWebhookDestination } from "../agent-wake.ts"
 import {
   cloudTaskFor,
@@ -60,25 +55,7 @@ agentConnectionsRouter.get("/", async (c) => {
 })
 
 agentConnectionsRouter.delete("/:id", async (c) => {
-  const connection = (await listAgentConnections()).find(
-    (entry) => entry.id === c.req.param("id")
-  )
-  const disconnected = await disconnectAgentConnection(c.req.param("id"))
-  if (disconnected && connection?.participant) {
-    const ids = new Set([
-      ...(await readGrokBots())
-        .filter((grok) => grok.participantId === connection.participant!.id)
-        .map((grok) => grok.connectionId),
-      ...(await readGrokBotCandidates())
-        .filter(
-          (candidate) => candidate.participantId === connection.participant!.id
-        )
-        .map((candidate) => candidate.id),
-    ])
-    for (const id of ids) await removeGrokBot(id, { forgetIdentity: true })
-    await removeCloudTask(connection.participant.id)
-    signalCloudTaskChange()
-  }
+  const disconnected = await removeAgentConnection(c.req.param("id"))
   // On Cloud the gateway revokes these sign-ins, so only a new approval
   // brings the agent back.
   const signIns =

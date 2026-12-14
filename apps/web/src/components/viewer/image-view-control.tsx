@@ -2,7 +2,7 @@ import { lazy, useCallback, useEffect, useState, type RefObject } from "react"
 import { Maximize2 } from "lucide-react"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import { DocIconButton } from "@/components/document/doc-icon-button"
-import { fileSourceUrl, sourceFileOf } from "@/lib/file-embeds"
+import { fileSourceUrl, sourceFileOf } from "@/lib/file-source-url"
 import { VIEWABLE_IMAGES, viewableImage } from "@/lib/viewable-images"
 import type { ViewerImage } from "./image-viewer"
 

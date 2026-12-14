@@ -97,7 +97,8 @@ function controlsChunk(id: string) {
     id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts") ||
     id.endsWith("/apps/web/src/components/document/viewable-image.tsx") ||
     id.endsWith("/apps/web/src/lib/viewable-images.ts") ||
-    id.endsWith("/apps/web/src/components/document/markdown-link-context.ts")
+    id.endsWith("/apps/web/src/components/document/markdown-link-context.ts") ||
+    id.endsWith("/apps/web/src/lib/file-source-url.ts")
   )
     return "reading-controls"
 }

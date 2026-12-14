@@ -825,6 +825,36 @@ const TOOLS: CatalogTool[] = [
     },
   },
   {
+    name: "worktable_thread_file_read",
+    title: "Read a thread attachment",
+    description:
+      "Open a file linked as /threads/files/att_… in a message. Pass its att_ ID and threadId. Returns an image, text, or base64 bytes. Continue large files with nextOffset.",
+    annotations: READ,
+    inputSchema: flatInput(
+      ["threadId", "attachmentId"],
+      [fieldsOf("worktable_threads_read", "attachment")]
+    ),
+    runs: [["worktable_threads_read", "attachment"]],
+    route: (args) => step("worktable_threads_read", "attachment", args),
+  },
+  {
+    name: "worktable_thread_file_upload",
+    title: "Prepare a thread attachment",
+    description:
+      "Upload a photo or file for a thread. Supply source or a ChatGPT file. With a shell omit both and PUT the file to the one-time uploadUrl. Include the Markdown returned by the upload unchanged in the next message or automatic reply within one hour. Anyone who can read the thread can open it. Upload alone sends nothing.",
+    annotations: writes(),
+    inputSchema: flatInput(
+      ["name"],
+      [fieldsOf("worktable_threads_write", "upload")],
+      {
+        file: ChatGptFileInput.describe("A file attached in ChatGPT."),
+      }
+    ),
+    fileParams: ["file"],
+    runs: [["worktable_threads_write", "upload"]],
+    route: (args) => step("worktable_threads_write", "upload", args),
+  },
+  {
     name: "worktable_threads_read",
     title: "Read Worktable threads",
     description:
@@ -1690,10 +1720,13 @@ export function routeCatalogCall(
   const steps = [tool.route(args)].flat()
   let file: Record<string, unknown> | undefined
   const operations = steps.map(({ tool: grouped, action, args: stepArgs }) => {
+    // Only the document upload takes its ChatGPT file on the envelope.
+    // Thread uploads validate and dispatch the file inside the request.
     const { file: attached, ...fields } = stepArgs
+    const envelope = grouped === "worktable_documents_write" && attached !== undefined
     const parsed = LEGACY_INPUT_SCHEMAS[grouped].safeParse({
-      request: { ...fields, action },
-      ...(attached !== undefined ? { file: attached } : {}),
+      request: { ...(envelope ? fields : stepArgs), action },
+      ...(envelope ? { file: attached } : {}),
     })
     if (!parsed.success) {
       throw new ToolArgumentError(

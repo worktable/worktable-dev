@@ -213,11 +213,18 @@ import {
   readableFileSource,
 } from "./file-results.ts"
 import { avifAsPng } from "../agent-image-conversion.ts"
+import { threadFileMarkdown } from "@worktable/types"
+import { findThread, threadsDir } from "../thread-store.ts"
+import { openThreadFile, keepThreadUpload, threadUploadAdmission } from "../thread-files.ts"
+import { pinnedFileStream } from "../file-revision.ts"
+import { stageUploadBody } from "../file-uploads.ts"
+import { ReadThreadFileInput, UploadThreadFileInput } from "./schemas.ts"
 import { withResultMedia } from "./media.ts"
 import { filesEnabled } from "../files-enabled.ts"
 import {
   fileDownloadLink,
   fileUploadLink,
+  threadUploadLink,
   htmlDownloadLink,
   htmlUploadLink,
 } from "./file-links.ts"
@@ -385,7 +392,7 @@ import {
 function decodeGenericDocumentSource(
   source: string,
   encoding: "utf8" | "base64"
-): Uint8Array {
+) {
   if (encoding === "utf8") return new TextEncoder().encode(source)
   const normalized = source.replace(/=+$/u, "")
   const bytes = Buffer.from(source, "base64")
@@ -1281,7 +1288,7 @@ export async function dispatchOperation(
   const operation = OPERATION_DEFINITIONS[operationId]
   if (operation?.mutation === "records") {
     noteRecordMutated()
-  } else if (operation?.mutation === "workspace") {
+  } else if (operation?.mutation === "workspace" && operationId !== "threads.upload") {
     // Operations act within the Space they name; the rest re-check every Space.
     const spaceId = args["spaceId"]
     invalidateSearchIndex(typeof spaceId === "string" ? { spaceId } : undefined)
@@ -1406,6 +1413,90 @@ async function _dispatchOperationInner(
         messageIds: result.messages.map((message) => message.id),
       })
       return result
+    }
+    case "threads.upload": {
+      const { name, source, encoding = "base64", file } =
+        UploadThreadFileInput.parse(args)
+      if (source !== undefined && file)
+        throw new Error("Supply source or file.")
+      // The encoded source limit allows for base64 overhead. Check actual
+      // byte length before allocating the decoded file, including UTF-8 text.
+      const size = source === undefined ? 0 : Buffer.byteLength(source, encoding)
+      if (size > FILE_UPLOAD_MAX_BYTES)
+        throw new Error("The file is too large.")
+      const { participant } = await resolveParticipant(identity)
+      if (source === undefined && !file) {
+        if (!context.fileLinkOrigin || !filesEnabled())
+          throw new Error(
+            "Supply source or an attached file on this connection."
+          )
+        return threadUploadLink(
+          context.fileLinkOrigin,
+          principal,
+          participant.id,
+          name
+        )
+      }
+      const admit = threadUploadAdmission(participant.id, size)
+      const staged = file
+        ? await fetchChatGptFile(file, context.signal, admit)
+        : await stageUploadBody(
+            () => new Response(decodeGenericDocumentSource(source!, encoding)),
+            FILE_UPLOAD_MAX_BYTES,
+            admit
+          )
+      if (!staged) throw new Error("The file is too large.")
+      const saved = await keepThreadUpload(participant.id, name, staged)
+      return { markdown: threadFileMarkdown(saved), attachmentId: saved.id }
+    }
+    case "threads.attachment": {
+      const {
+        threadId,
+        location,
+        attachmentId,
+        offset = 0,
+      } = ReadThreadFileInput.parse(args)
+      const thread = await findThread(threadId, location)
+      const found = await openThreadFile(
+        threadsDir(thread.location),
+        thread,
+        attachmentId
+      )
+      if (!found || offset > found.file.size)
+        throw new Error("Attachment unavailable.")
+      const { file, pinned } = found
+      const fields = { name: file.name, byteLength: file.size }
+      const native = offset === 0 && fileReadsAs(file.name, file.size)
+      const end = native
+        ? file.size
+        : Math.min(file.size, offset + FILE_INLINE_BINARY_MAX_BYTES)
+      const bytes = Buffer.from(
+        await new Response(pinnedFileStream(pinned, offset, end)).arrayBuffer()
+      )
+      const readable = native ? readableFileSource(file.name, bytes) : null
+      if (readable?.kind === "image")
+        return withResultMedia(
+          {
+            ...fields,
+            encoding: "image" as const,
+            mediaType: readable.mediaType,
+          },
+          [
+            {
+              type: "image",
+              data: bytes.toString("base64"),
+              mimeType: readable.mediaType,
+            },
+          ]
+        )
+      if (readable?.kind === "text")
+        return { ...fields, encoding: "utf8", source: readable.text }
+      return {
+        ...fields,
+        encoding: "base64",
+        source: bytes.toString("base64"),
+        ...(end < file.size ? { nextOffset: end } : {}),
+      }
     }
     case "threads.message": {
       const parsed = ReadThreadMessageInput.parse(args)

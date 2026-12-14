@@ -17,7 +17,7 @@
   --doc-quote-rule: color-mix(in oklch, var(--primary), transparent 60%);
 }
 
-:where(.worktable-document-content, .shared-document) {
+:where(.worktable-document-content, .shared-document, .typeset-thread) {
   /* Line heights land on whole pixels (30px body, 21px code), so every
      renderer puts each wrapped line on the same pixel row. */
   --doc-line-height: 1.875;
@@ -351,6 +351,7 @@
 }
 
 :root[data-code-wrap="true"] .worktable-markdown pre code,
+:root[data-code-wrap="true"] .typeset-thread .worktable-code pre code,
 .worktable-markdown .worktable-code[data-wrap] pre code {
   width: auto;
   white-space: pre-wrap;

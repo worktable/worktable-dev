@@ -1292,6 +1292,20 @@ export const PUBLIC_OPERATION_OUTPUT_VARIANTS = {
   "threads.read": [ThreadReadOutputSchema],
   "threads.message": [z.looseObject({ message: PortableThreadMessageSchema })],
   "threads.wait": [ThreadWaitOutputSchema],
+  "threads.attachment": [
+    z.looseObject({
+      name: z.string(),
+      byteLength: z.number(),
+      encoding: z.enum(["image", "utf8", "base64"]),
+      mediaType: z.string().optional(),
+      source: z.string().optional(),
+      nextOffset: z.number().optional(),
+    }),
+  ],
+  "threads.upload": [
+    z.looseObject({ markdown: z.string(), attachmentId: z.string() }),
+    z.looseObject({ uploadUrl: z.string(), expiresAt: z.string() }),
+  ],
   "threads.post": [ThreadPostOutputSchema],
   "threads.rename": [
     ThreadMutationReceiptSchema.extend({

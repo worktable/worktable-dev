@@ -1,6 +1,9 @@
 import { Hono } from "hono"
 import { z } from "zod"
 import {
+  ThreadFileName,
+  ThreadFileId,
+  THREAD_FILE_LIMIT,
   ThreadDeliveryStateSchema,
   ConversationIdentityIdSchema,
   markdownPlainText,
@@ -15,6 +18,7 @@ import {
 } from "@worktable/types"
 import { hasScope } from "../token-store.ts"
 import {
+  assertWorktableThreadAccess,
   assertSpaceAccess,
   canAccessSpace,
   canAccessWorktableThreads,
@@ -34,13 +38,36 @@ import {
   setThreadLifetimeChoice,
   waitForThreadReply,
 } from "../thread-service.ts"
-import { ThreadError } from "../thread-store.ts"
+import { filesEnabled } from "../files-enabled.ts"
+import { StagingLimitError } from "../staged-file.ts"
+import { documentWriteAttribution } from "../auth.ts"
+import {
+  stageUploadBody,
+  withStagedUpload,
+  namesAFile,
+  writeUploadedFile,
+  fileWriteFailure,
+  FILE_UPLOAD_MAX_BYTES,
+  FILE_UPLOAD_TOO_LARGE,
+} from "../file-uploads.ts"
+import {
+  keepThreadUpload,
+  threadFilesIn,
+  threadUploadAdmission,
+  openThreadFile,
+  openThreadUpload,
+  removeThreadUpload,
+} from "../thread-files.ts"
+import { serveFile } from "../file-response.ts"
+import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
+import { ThreadError, readThread, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
 import { resolveParticipant, ThreadParticipantError } from "../participant-store.ts"
 import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
+  attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).optional(),
   title: ThreadTitleSchema.optional(),
   to: z.string().trim().min(1).optional(),
   body: z.string().min(1).max(100_000),
@@ -58,7 +85,11 @@ const PostThreadSchema = z.object({
   /** The newest message from someone else the person saw when they sent. */
   answering: ThreadMessageIdSchema.optional(),
   waitSeconds: z.number().min(0).max(25).optional(),
-})
+}).refine(({ body, attachmentIds }) => {
+  if (!attachmentIds?.length) return true
+  const linked = new Set(threadFilesIn(body).map((file) => file.id))
+  return attachmentIds.every((id) => linked.has(id))
+}, "Close any open code block before sending attachments.")
 
 const ReactSchema = z.object({
   emoji: ReactionEmojiSchema,
@@ -101,7 +132,11 @@ function errorResponse(
                 : error.code === "LEASE_LOST"
                   ? 409
                   : 400
-    return c.json({ error: error.message, code: error.code }, status)
+    const unavailableAttachmentIds =
+      error instanceof ThreadError && error.code === "ATTACHMENT_UNAVAILABLE"
+        ? error.details?.unavailableAttachmentIds
+        : undefined
+    return c.json({ error: error.message, code: error.code, unavailableAttachmentIds }, status)
   }
   throw error
 }
@@ -273,6 +308,137 @@ threadsRouter.get("/", async (c) => {
   }
 })
 
+function requireUploadAccess(
+  c: Parameters<Parameters<Hono["onError"]>[0]>[1]
+) {
+  const denied = requireThreadScope(c, "threads:write")
+  if (denied) return denied
+  const identity = c.get("identity")
+  const location = routeLocation(c)
+  if (location.kind === "space")
+    assertSpaceAccess(location.spaceId, "edit", identity)
+  else assertWorktableThreadAccess("edit", identity)
+  return null
+}
+
+threadsRouter.put("/uploads", async (c) => {
+  const denied = requireUploadAccess(c)
+  if (denied) return denied
+  const name = ThreadFileName.safeParse(c.req.query("name"))
+  if (!name.success)
+    return c.json({ error: "Choose a file with a valid name." }, 400)
+  const { participant } = await resolveParticipant(c.get("identity"))
+  const size = Number(c.req.header("content-length") ?? 0)
+  if (size > FILE_UPLOAD_MAX_BYTES)
+    return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
+  try {
+    const staged = await stageUploadBody(
+      c.req.raw,
+      FILE_UPLOAD_MAX_BYTES,
+      threadUploadAdmission(participant.id, size)
+    )
+    if (!staged) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
+    return c.json(
+      await keepThreadUpload(participant.id, name.data, staged),
+      201
+    )
+  } catch (error) {
+    if (error instanceof StagingLimitError)
+      return c.json({ error: error.message, code: "STORAGE_LIMIT" }, 413)
+    throw error
+  }
+})
+
+threadsRouter.get("/uploads/:id", async (c) => {
+  const denied = requireUploadAccess(c)
+  if (denied) return denied
+  const { participant } = await resolveParticipant(c.get("identity"))
+  const found = await openThreadUpload(participant.id, c.req.param("id"))
+  if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+  return serveFile(c, found, { cacheForGood: false })
+})
+
+threadsRouter.delete("/uploads/:id", async (c) => {
+  const denied = requireThreadScope(c, "threads:write")
+  if (denied) return denied
+  const { participant } = await resolveParticipant(c.get("identity"))
+  await removeThreadUpload(participant.id, c.req.param("id"))
+  return c.body(null, 204)
+})
+
+threadsRouter.get("/:threadId/files/:id", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  const location = routeLocation(c)
+  try {
+    const thread = await readThread(location, c.req.param("threadId"))
+    const id = ThreadFileId.safeParse(c.req.param("id"))
+    const found =
+      id.success &&
+      (await openThreadFile(threadsDir(location), thread, id.data))
+    if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+    // Posting consumes a unique upload ID. Its URL always names those
+    // bytes, even if another message attaches a file with the same name.
+    const response = await serveFile(
+      c,
+      {
+        fileName: found.file.name,
+        pinned: found.pinned,
+        contentHash: await contentHashOf(found.pinned),
+      },
+      { cacheForGood: true }
+    )
+    response.headers.set("Vary", "Cookie, Authorization, X-Worktable-Member")
+    return response
+  } catch (error) {
+    return errorResponse(c, error)
+  }
+})
+
+threadsRouter.post("/:threadId/files/:id/save", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  const identity = c.get("identity")
+  if (!filesEnabled() || !hasScope(identity.scopes, "documents:write"))
+    return c.json({ error: "Forbidden" }, 403)
+  const input = z
+    .object({ spaceId: z.string().min(1) })
+    .safeParse(await c.req.json().catch(() => null))
+  if (!input.success) return c.json({ error: "Choose a Space." }, 400)
+  const { spaceId } = input.data
+  assertSpaceAccess(spaceId, "edit", identity)
+  const location = routeLocation(c)
+  try {
+    const thread = await readThread(location, c.req.param("threadId"))
+    const found = await openThreadFile(
+      threadsDir(location),
+      thread,
+      c.req.param("id")
+    )
+    if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+    const name = found.file.name.replace(/^\.+/, "")
+    const path = namesAFile(name) ? name : name + ".txt"
+    const response = new Response(
+      pinnedFileStream(found.pinned, 0, found.file.size)
+    )
+    const written = await withStagedUpload(response, (file) =>
+      writeUploadedFile({
+        spaceId,
+        path,
+        file,
+        mode: { kind: "create", keepBoth: true },
+        ...documentWriteAttribution(identity.principal),
+      })
+    )
+    if (!written) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
+    return c.json(written.result, 201)
+  } catch (error) {
+    const failure = fileWriteFailure(error)
+    if (failure) return c.json(failure.body, failure.status)
+    return errorResponse(c, error)
+  }
+})
+
 threadsRouter.post("/", async (c) => {
   const denied = requireThreadScope(c, "threads:write")
   if (denied) return denied
@@ -281,7 +447,7 @@ threadsRouter.post("/", async (c) => {
   )
   if (!parsed.success) {
     return c.json(
-      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      { error: parsed.error.issues[0]?.message, code: "VALIDATION_ERROR" },
       400
     )
   }
@@ -534,7 +700,7 @@ threadsRouter.post("/:threadId/messages", async (c) => {
   )
   if (!parsed.success) {
     return c.json(
-      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      { error: parsed.error.issues[0]?.message, code: "VALIDATION_ERROR" },
       400
     )
   }

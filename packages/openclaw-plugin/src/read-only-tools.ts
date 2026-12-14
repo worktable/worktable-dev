@@ -19,4 +19,5 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "worktable_skills_read",
   "worktable_state",
   "worktable_threads_read",
+  "worktable_thread_file_read",
 ])

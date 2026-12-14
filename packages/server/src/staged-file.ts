@@ -34,13 +34,22 @@ export interface StagedFile {
   readonly sha256: string
 }
 
-/** Staged files this process is writing or still holds, and their sizes. */
-const live = new Map<string, number>()
+export class StagingLimitError extends Error {}
+
+/** Optional admission for transfers held beyond the request that sent them.
+ * The reservation follows the bytes until discard, including after finish. */
+interface StagingReservation {
+  resize(bytes: number, complete: boolean): void
+  release(): void
+}
+export type StagingAdmission = (directory: string) => Promise<StagingReservation>
+
+const live = new Map<string, { bytes: number; reservation?: StagingReservation }>()
 
 /** What staged files this process holds take on disk, for storage usage. */
 export function stagedFilesInProgress(): { bytes: number; files: number } {
   let bytes = 0
-  for (const size of live.values()) bytes += size
+  for (const file of live.values()) bytes += file.bytes
   return { bytes, files: live.size }
 }
 
@@ -62,16 +71,22 @@ export class StagingFile {
     this.#handle = handle
   }
 
-  static async create(): Promise<StagingFile> {
+  static async create(admit?: StagingAdmission): Promise<StagingFile> {
     const directory = stagingDirectory()
     await mkdir(directory, { recursive: true, mode: 0o700 })
     const path = join(
       directory,
       `${process.pid}-${randomBytes(16).toString("hex")}.staged`
     )
-    const handle = await open(path, CREATE_FLAGS, 0o600)
-    live.set(path, 0)
-    return new StagingFile(path, handle)
+    const reservation = await admit?.(directory)
+    try {
+      const handle = await open(path, CREATE_FLAGS, 0o600)
+      live.set(path, { bytes: 0, reservation })
+      return new StagingFile(path, handle)
+    } catch (error) {
+      reservation?.release()
+      throw error
+    }
   }
 
   get byteLength(): number {
@@ -79,6 +94,8 @@ export class StagingFile {
   }
 
   async append(chunk: Uint8Array): Promise<void> {
+    const file = live.get(this.path)
+    file?.reservation?.resize(this.#byteLength + chunk.byteLength, false)
     for (let written = 0; written < chunk.byteLength; ) {
       const { bytesWritten } = await this.#handle.write(
         chunk,
@@ -89,11 +106,12 @@ export class StagingFile {
     }
     this.#hash.update(chunk)
     this.#byteLength += chunk.byteLength
-    if (live.has(this.path)) live.set(this.path, this.#byteLength)
+    if (file) file.bytes = this.#byteLength
   }
 
   /** Close it: its bytes are complete. */
   async finish(): Promise<StagedFile> {
+    live.get(this.path)?.reservation?.resize(this.#byteLength, true)
     this.#closed = true
     await this.#handle.close()
     return {
@@ -114,6 +132,7 @@ export class StagingFile {
 
 export async function discardStagedFile(file: { path: string }): Promise<void> {
   await rm(file.path, { force: true }).catch(() => undefined)
+  live.get(file.path)?.reservation?.release()
   live.delete(file.path)
 }
 

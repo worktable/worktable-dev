@@ -1,9 +1,12 @@
+import { useThreadComposerTools } from "./use-thread-composer-tools"
+import { threadDraftBody } from "@/lib/thread-content"
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -207,6 +210,41 @@ function ThreadsLayout({
   mobileNewOpen: boolean
   setMobileNewOpen: (open: boolean) => void
 }) {
+  // Completions from a previous detail must edit the latest workspace drafts.
+  const [drafts, setDrafts] = useState<ThreadDraftCollection>(() =>
+    loadThreadDrafts(workspaceId)
+  )
+  const draftsRef = useRef(drafts)
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  useEffect(
+    () =>
+      onThreadDraftsCleared(workspaceId, () => {
+        draftsRef.current = {}
+        setDrafts({})
+      }),
+    [workspaceId]
+  )
+
+  const commitDrafts = useCallback(
+    (
+      update: (current: ThreadDraftCollection) => ThreadDraftCollection
+    ): void => {
+      if (!mounted.current) return
+      const next = update(draftsRef.current)
+      if (next === draftsRef.current) return
+      draftsRef.current = next
+      setDrafts(next)
+      persistThreadDrafts(workspaceId, next)
+    },
+    [workspaceId]
+  )
+
   const threadsQuery = useThreads(listScope, view === "archived")
   const threads = useMemo(
     () =>
@@ -299,7 +337,8 @@ function ThreadsLayout({
           locationControl={locationControl}
           locationLabel={locationLabel}
           threadLink={threadLink}
-          workspaceId={workspaceId}
+          drafts={drafts}
+          commitDrafts={commitDrafts}
           navigateNew={navigateNew}
         />
       </section>
@@ -316,7 +355,8 @@ function ThreadDetail({
   locationControl,
   locationLabel,
   threadLink,
-  workspaceId,
+  drafts,
+  commitDrafts,
   navigateNew,
 }: Pick<
   ThreadsViewProps,
@@ -329,7 +369,10 @@ function ThreadDetail({
   | "locationLabel"
   | "threadLink"
 > & {
-  workspaceId: string
+  drafts: ThreadDraftCollection
+  commitDrafts: (
+    update: (current: ThreadDraftCollection) => ThreadDraftCollection
+  ) => void
   navigateNew: (showComposer: boolean) => void
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
@@ -342,10 +385,6 @@ function ThreadDetail({
   const lifetimeMutation = useThreadLifetime(selectedLocation)
   const draftLocation = threadId ? selectedLocation : createLocation
   const activeDraftKey = threadDraftKey(draftLocation, threadId)
-  const [drafts, setDrafts] = useState<ThreadDraftCollection>(() =>
-    loadThreadDrafts(workspaceId)
-  )
-  const draftsRef = useRef(drafts)
   const [sendFailure, setSendFailure] = useState<SendFailure>()
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const setPageMeta = useSetPageMeta()
@@ -359,35 +398,25 @@ function ThreadDetail({
   }, [])
   const navigate = useNavigate()
 
-  useEffect(
-    () =>
-      onThreadDraftsCleared(workspaceId, () => {
-        draftsRef.current = {}
-        setDrafts({})
-        setSendFailure(undefined)
-      }),
-    [workspaceId]
-  )
-
-  const commitDrafts = useCallback(
-    (
-      update: (current: ThreadDraftCollection) => ThreadDraftCollection
-    ): void => {
-      const next = update(draftsRef.current)
-      if (next === draftsRef.current) return
-      draftsRef.current = next
-      setDrafts(next)
-      persistThreadDrafts(workspaceId, next)
-    },
-    [workspaceId]
-  )
-
   const emptyActiveDraft = useMemo<ThreadDraftState>(
     () => ({ key: activeDraftKey, value: "", updatedAt: 0 }),
     [activeDraftKey]
   )
   const activeDraft = drafts[activeDraftKey] ?? emptyActiveDraft
   const draft = activeDraft.value
+  const outgoing = threadDraftBody(activeDraft)
+  const tools = useThreadComposerTools(activeDraft, draftLocation, (update) => {
+    commitDrafts((current) => {
+      const latest = current[activeDraftKey] ?? emptyActiveDraft
+      const next = update(latest)
+      if (next === latest) return current
+      return setThreadDraft(current, {
+        ...next,
+        submission: undefined,
+        updatedAt: Date.now(),
+      })
+    })
+  })
   const replyTo = activeDraft.replyTo
   const responseTo = activeDraft.responseTo
   const participants = participantsQuery.data?.participants ?? NO_PARTICIPANTS
@@ -559,7 +588,7 @@ function ThreadDetail({
   const fingerprint = buildSubmissionFingerprint({
     location: draftLocation,
     threadId,
-    body: draft.trim(),
+    body: outgoing,
     recipientId: threadId ? undefined : selectedRecipient,
     notifyIdentityIds,
     // New threads already fingerprint the selected responder as recipientId.
@@ -608,6 +637,7 @@ function ThreadDetail({
       return setThreadDraft(current, {
         ...currentDraft,
         value,
+        docs: currentDraft.docs?.filter((doc) => value.includes(doc.token)),
         recipientId:
           currentDraft.recipientId ??
           (!threadId && value.trim() ? selectedRecipient : undefined),
@@ -653,8 +683,11 @@ function ThreadDetail({
   )
 
   const submit = async () => {
-    const body = draft.trim()
-    if (!body) return
+    const body = outgoing
+    if (!body || tools.busy) return
+    const attachmentIds = activeDraft.uploads?.flatMap((item) =>
+      item.file ? [item.file.id] : []
+    )
 
     setSendFailure(undefined)
     let submissionResponseIdentityId = effectiveResponseIdentityId
@@ -713,12 +746,17 @@ function ThreadDetail({
         submission,
       }
 
-      commitDrafts((current) => setThreadDraft(current, requestDraft))
+      commitDrafts((current) =>
+        current[activeDraftKey] === activeDraft
+          ? setThreadDraft(current, requestDraft)
+          : current
+      )
 
       if (threadId) {
         await replyMutations.reply.mutateAsync({
           threadId,
           body,
+          attachmentIds,
           idempotencyKey: submission.idempotencyKey,
           notifyIdentityIds,
           responseIdentityId: submissionResponseIdentityId ?? null,
@@ -739,6 +777,7 @@ function ThreadDetail({
           notifyIdentityIds,
           responseIdentityId: submissionResponseIdentityId ?? null,
           body,
+          attachmentIds,
           idempotencyKey: submission.idempotencyKey,
         })
         const target = threadLink(result.location, result.threadId)
@@ -757,10 +796,20 @@ function ThreadDetail({
         if (!latest) return current
         const cleared = clearCompletedThreadDraft(latest, {
           key: activeDraftKey,
-          body,
+          body: draft.trim(),
           submission,
         })
-        if (cleared === latest) return current
+        if (cleared === latest) {
+          // Edits made while sending are the next draft. Only remove the
+          // files consumed by this successful send.
+          const sent = new Set(activeDraft.uploads?.map((item) => item.key))
+          if (!latest.uploads?.some((item) => sent.has(item.key)))
+            return current
+          return setThreadDraft(current, {
+            ...latest,
+            uploads: latest.uploads.filter((item) => !sent.has(item.key)),
+          })
+        }
         return removeThreadDraft(current, activeDraftKey)
       })
       // Focus comes back only if something took it: refocusing a box that
@@ -770,6 +819,7 @@ function ThreadDetail({
         if (box && document.activeElement !== box) box.focus()
       })
     } catch (error) {
+      if (tools.recoverUploads(error)) return
       setSendFailure({
         draftKey: activeDraftKey,
         fingerprint: submissionFingerprint,
@@ -997,6 +1047,7 @@ function ThreadDetail({
 
         <div className="min-h-0 flex-1">
           <ThreadTimeline
+            threadId={threadId}
             key={`${threadLocationKey(selectedLocation)}:${threadId}`}
             location={selectedLocation}
             {...(openAt ? { openAt } : {})}
@@ -1139,6 +1190,7 @@ function ThreadDetail({
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
         <Composer
+          tools={tools}
           ref={composerRef}
           layout="chat"
           value={draft}
@@ -1224,6 +1276,7 @@ function ThreadDetail({
     )
   ) : (
     <NewThreadPanel
+      tools={tools}
       mentionTargets={otherIdentities.map((identity) => ({
         id: identity.id,
         name: identity.name,
@@ -1318,7 +1371,7 @@ function ThreadResponseIdentityMenu({
                       type="button"
                       size="xs"
                       variant="ghost"
-                      className="max-w-48 min-w-0 rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11"
+                      className="max-w-48 min-w-0 rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11 max-sm:max-w-[28vw]"
                       aria-label={`Change ${selected.name}`}
                     />
                   }

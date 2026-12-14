@@ -1,4 +1,13 @@
 import {
+  ThreadAddMenu,
+  DocOption,
+  DraftTray,
+} from "./threads/thread-composer-tools"
+import type {
+  ThreadDocOption,
+  useThreadComposerTools,
+} from "./threads/use-thread-composer-tools"
+import {
   useCallback,
   useId,
   useLayoutEffect,
@@ -43,6 +52,7 @@ import {
 } from "@/lib/thread-mentions"
 
 interface ComposerProps {
+  tools?: ReturnType<typeof useThreadComposerTools>
   ref: Ref<HTMLTextAreaElement>
   value: string
   onChange: (value: string) => void
@@ -74,11 +84,7 @@ interface ComposerProps {
   onMentionIdentityIdsChange?: (identityIds: string[]) => void
   onMentionSelect?: (identityId: string) => void
   placement?: "docked" | "inline"
-  /**
-   * Chat: a conversation's composer. Several lines with a row of tools and
-   * send under them on a wide screen; one line that grows with the text on a
-   * phone. Stacked: the text above a row of tools and send, everywhere.
-   */
+  /** Chat keeps the controls inline until the message wraps. */
   layout?: "stacked" | "chat"
 }
 
@@ -88,8 +94,10 @@ const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
 const SIZES = {
   chat: {
-    box: "rounded-[1.375rem] sm:rounded-2xl",
-    text: "px-4 py-2.5 text-base leading-6 sm:pt-3 sm:pb-1 md:text-[0.9375rem]",
+    // Half the 44px controls row, plus its padding and the border. This
+    // makes a pill on one line and keeps the corners concentric as it grows.
+    box: "rounded-[calc(1.625rem+1px)]",
+    text: "px-1 py-2.5 text-base leading-6 md:text-[0.9375rem]",
     toolbar: "",
   },
   regular: {
@@ -109,6 +117,7 @@ const SIZES = {
  * and replies to them. By default, Enter sends and Shift+Enter adds a line.
  */
 export function Composer({
+  tools,
   ref,
   value,
   onChange,
@@ -137,12 +146,50 @@ export function Composer({
 }: ComposerProps) {
   const line = layout === "chat"
   const sizing = SIZES[line ? "chat" : size]
+  const compactMeasure = useRef<HTMLDivElement>(null)
+  const [wrapped, setWrapped] = useState(false)
+  const expanded = line && value.length > 0 && (wrapped || value.includes("\n"))
+  const textStyle = cn(sizing.text, expanded && "px-2.5 pb-1")
+  // Measure at the compact width even when the field spans the whole row.
+  // Otherwise moving the buttons down can make the text fit and flip it back.
+  useLayoutEffect(() => {
+    const measure = compactMeasure.current
+    if (!measure) return
+    const observer = new ResizeObserver(([entry]) => {
+      setWrapped(
+        entry.contentRect.height >
+          parseFloat(getComputedStyle(measure).lineHeight) + 1
+      )
+    })
+    observer.observe(measure)
+    return () => observer.disconnect()
+  }, [line])
   const errorId = useId()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionAnchorRef = useRef<HTMLSpanElement>(null)
   const mentionMirrorRef = useRef<HTMLDivElement>(null)
   const [mention, setMention] = useState<ThreadMentionQuery>()
-  const [activeMentionIndex, setActiveMentionIndex] = useState(0)
+  const [activeId, setActiveId] = useState<string>()
+  const [docsOnly, setDocsOnly] = useState(false)
+  const docTrigger = useRef<{ original: string; inserted: string } | undefined>(
+    undefined
+  )
+  const ready =
+    !pending &&
+    !disabled &&
+    canSubmit &&
+    !tools?.busy &&
+    Boolean(value.trim() || tools?.hasFiles)
+  const closePicker = (cancel = false) => {
+    if (cancel && docsOnly && docTrigger.current?.inserted === value) {
+      onChange(docTrigger.current.original)
+    }
+    docTrigger.current = undefined
+    setMention(undefined)
+    tools?.query(undefined)
+    setDocsOnly(false)
+    setActiveId(undefined)
+  }
   const textareaFadeRef = useScrollFade<HTMLTextAreaElement>()
   const toolbarRef = useScrollFadeX<HTMLDivElement>()
 
@@ -170,25 +217,33 @@ export function Composer({
     [ref, textareaFadeRef]
   )
   const label = pending ? "Sending" : error ? "Try sending again" : sendLabel
-  const mentionOptions = mention
-    ? mentionTargets
-        .filter((target) =>
-          target.name
-            .toLocaleLowerCase()
-            .includes(mention.query.toLocaleLowerCase())
-        )
-        .slice(0, 6)
+  const people =
+    mention && !docsOnly
+      ? mentionTargets
+          .filter((target) =>
+            target.name
+              .toLocaleLowerCase()
+              .includes(mention.query.toLocaleLowerCase())
+          )
+          .slice(0, 6)
+      : []
+  const mentionOptions: (ThreadMentionTarget | ThreadDocOption)[] = mention
+    ? [...people, ...(tools?.options ?? [])]
     : []
-  const activeMentionOption =
-    mentionOptions[
-      Math.min(activeMentionIndex, Math.max(mentionOptions.length - 1, 0))
-    ]
+  const showPicker =
+    mentionOptions.length > 0 ||
+    Boolean(mention && (docsOnly || tools?.retrySearch))
+  const activeMentionIndex = Math.max(
+    0,
+    mentionOptions.findIndex((item) => item.id === activeId)
+  )
+  const activeMentionOption = mentionOptions[activeMentionIndex]
   const mentionListId = useId()
   const mentionedNames = mentionTargets
     .filter((target) => mentionIdentityIds.includes(target.id))
     .map((target) => target.name)
 
-  const sendButtonWith = (className?: string) => (
+  const sendButton = (
     <TooltipProvider delay={500}>
       <Tooltip>
         <TooltipTrigger
@@ -196,9 +251,9 @@ export function Composer({
             <Button
               type="button"
               size="icon-sm"
-              className={cn("shrink-0 rounded-full", className)}
+              className="shrink-0 rounded-full max-sm:size-11"
               aria-label={label}
-              disabled={pending || disabled || !canSubmit || !value.trim()}
+              disabled={!ready}
               onMouseDown={keepFocus}
               onClick={onSubmit}
             />
@@ -216,23 +271,57 @@ export function Composer({
       </Tooltip>
     </TooltipProvider>
   )
-  const sendButton = sendButtonWith("max-sm:size-11")
 
   const updateMentionQuery = (nextValue: string, cursor: number) => {
     const nextMention = threadMentionQuery(nextValue, cursor)
     setMention(nextMention)
-    setActiveMentionIndex(0)
+    tools?.query(nextMention?.query)
+    if (!nextMention) setDocsOnly(false)
+    setActiveId(undefined)
   }
 
-  const selectMention = (target: ThreadMentionTarget) => {
+  const addMenu = tools ? (
+    <ThreadAddMenu
+      disabled={pending || disabled}
+      add={tools.add}
+      docs={() => {
+        const cursor = textareaRef.current?.selectionStart ?? value.length
+        const prefix = value.slice(0, cursor)
+        const next = prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + "@"
+        const inserted = next + value.slice(cursor)
+        docTrigger.current = { original: value, inserted }
+        onChange(inserted)
+        setDocsOnly(true)
+        updateMentionQuery(next, next.length)
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus()
+          textareaRef.current?.setSelectionRange(next.length, next.length)
+        })
+      }}
+    />
+  ) : null
+
+  const selectMention = (target: ThreadMentionTarget | ThreadDocOption) => {
     if (!mention) return
+    if ("doc" in target) {
+      void tools?.link(target, mention)
+      closePicker()
+      requestAnimationFrame(() => {
+        const box = textareaRef.current
+        if (!box) return
+        const end = mention.end + box.value.length - value.length
+        box.focus()
+        box.setSelectionRange(end, end)
+      })
+      return
+    }
     const inserted = insertThreadMention(value, mention, target)
     onChange(inserted.value)
     onMentionIdentityIdsChange?.([
       ...new Set([...mentionIdentityIds, target.id]),
     ])
     onMentionSelect?.(target.id)
-    setMention(undefined)
+    closePicker()
     requestAnimationFrame(() => {
       textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(inserted.cursor, inserted.cursor)
@@ -240,7 +329,13 @@ export function Composer({
   }
 
   const textField = (
-    <div className="relative w-full min-w-0 flex-1">
+    <div
+      className={cn(
+        "relative w-full min-w-0 flex-1",
+        line &&
+          (expanded ? "col-span-full row-start-1" : "col-start-2 row-start-2")
+      )}
+    >
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -248,7 +343,7 @@ export function Composer({
         <div
           ref={mentionMirrorRef}
           className={cn(
-            sizing.text,
+            textStyle,
             // Spans would otherwise take the global span letter
             // spacing, wider than the textarea's.
             "box-content break-words whitespace-pre-wrap text-foreground [&_span]:tracking-[inherit]"
@@ -257,6 +352,7 @@ export function Composer({
           <MentionOverlayText
             value={value.slice(0, mention?.end ?? value.length)}
             names={mentionedNames}
+            docTokens={tools?.docTokens}
           />
           {mention ? (
             <span
@@ -268,6 +364,7 @@ export function Composer({
             <MentionOverlayText
               value={value.slice(mention.end)}
               names={mentionedNames}
+              docTokens={tools?.docTokens}
             />
           ) : null}
           {"\u200b"}
@@ -303,15 +400,20 @@ export function Composer({
           mentionMirrorRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (mention && mentionOptions.length > 0) {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault()
-              setActiveMentionIndex((current) =>
-                event.key === "ArrowDown"
-                  ? (current + 1) % mentionOptions.length
-                  : (current - 1 + mentionOptions.length) %
-                    mentionOptions.length
-              )
+              const next =
+                (activeMentionIndex +
+                  (event.key === "ArrowDown" ? 1 : -1) +
+                  mentionOptions.length) %
+                mentionOptions.length
+              const id = mentionOptions[next]!.id
+              setActiveId(id)
+              document
+                .getElementById(mentionListId + "-" + id)
+                ?.scrollIntoView({ block: "nearest" })
               return
             }
             if (event.key === "Enter" && activeMentionOption) {
@@ -322,7 +424,7 @@ export function Composer({
           }
           if (event.key === "Escape" && mention) {
             event.preventDefault()
-            setMention(undefined)
+            closePicker(true)
             return
           }
           if (
@@ -333,7 +435,8 @@ export function Composer({
             event.keyCode !== 229
           ) {
             event.preventDefault()
-            if (!pending && !disabled && canSubmit && value.trim()) onSubmit()
+            if (mention && (docsOnly || tools?.searching)) return
+            if (ready) onSubmit()
           }
         }}
         rows={line ? 1 : 2}
@@ -345,14 +448,12 @@ export function Composer({
             ? [descriptionId, errorId].filter(Boolean).join(" ")
             : descriptionId
         }
-        // A list of people to mention opens only where there are any.
-        {...(mentionTargets.length > 0
+        {...(tools || mentionTargets.length > 0
           ? {
               role: "combobox",
               "aria-autocomplete": "list" as const,
-              "aria-expanded": mentionOptions.length > 0,
-              "aria-controls":
-                mentionOptions.length > 0 ? mentionListId : undefined,
+              "aria-expanded": showPicker,
+              "aria-controls": showPicker ? mentionListId : undefined,
               "aria-activedescendant": activeMentionOption
                 ? `${mentionListId}-${activeMentionOption.id}`
                 : undefined,
@@ -360,48 +461,86 @@ export function Composer({
           : {})}
         placeholder={placeholder}
         className={cn(
-          sizing.text,
+          textStyle,
           "scroll-fade relative z-1 max-h-40 w-full overflow-y-auto text-transparent caret-foreground selection:bg-primary/20 selection:text-foreground placeholder:font-normal placeholder:text-muted-foreground",
-          // A chat composer is one line on a phone, two on a wider screen.
-          line ? "min-h-11 sm:min-h-[calc(2lh+1rem)]" : "min-h-[calc(2lh+1rem)]"
+          line ? "min-h-11" : "min-h-[calc(2lh+1rem)]"
         )}
       />
       <Popover
-        open={mentionOptions.length > 0}
+        open={showPicker}
         onOpenChange={(open) => {
-          if (!open) setMention(undefined)
+          if (!open) closePicker(true)
         }}
       >
-        {mentionOptions.length > 0 ? (
+        {showPicker ? (
           <PopoverContent
             anchor={mentionAnchorRef}
             align="start"
-            side={line ? "top" : "bottom"}
+            side={line && placement === "docked" ? "top" : "bottom"}
             sideOffset={4}
             initialFocus={false}
             finalFocus={false}
-            className="max-h-48 w-64 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-1"
+            className="max-h-72 w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-1"
           >
-            <div id={mentionListId} role="listbox" aria-label="Mention someone">
-              {mentionOptions.map((target) => (
-                <button
-                  key={target.id}
-                  id={`${mentionListId}-${target.id}`}
-                  type="button"
-                  role="option"
-                  aria-selected={target.id === activeMentionOption?.id}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent aria-selected:bg-accent"
-                  onMouseDown={keepFocus}
-                  onClick={() => selectMention(target)}
+            <div
+              id={mentionListId}
+              role="listbox"
+              aria-label={tools ? "People, agents and Docs" : "Mention someone"}
+            >
+              {!mentionOptions.length && !tools?.retrySearch && (
+                <div
+                  role="status"
+                  className="px-2 py-3 text-sm text-muted-foreground"
                 >
-                  <ParticipantRow
-                    participant={target.participant}
-                    name={target.name}
-                    hint={target.description}
-                  />
-                </button>
+                  {tools?.searching
+                    ? "Searching…"
+                    : mention?.query
+                      ? "No matching Docs or files"
+                      : "Type to search Docs and files"}
+                </div>
+              )}
+              {mentionOptions.map((target, index) => (
+                <div key={target.id}>
+                  {tools && (index === 0 || index === people.length) && (
+                    <div className="flex items-center justify-between px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                      {"doc" in target ? "Docs and files" : "People and agents"}
+                    </div>
+                  )}
+                  <button
+                    id={`${mentionListId}-${target.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={target.id === activeMentionOption?.id}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent aria-selected:bg-accent max-sm:min-h-11"
+                    onMouseDown={keepFocus}
+                    onClick={() => selectMention(target)}
+                  >
+                    {"doc" in target ? (
+                      <DocOption option={target} />
+                    ) : (
+                      <ParticipantRow
+                        participant={target.participant}
+                        name={target.name}
+                        hint={target.description}
+                      />
+                    )}
+                  </button>
+                </div>
               ))}
             </div>
+            {tools?.retrySearch && (
+              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
+                Results may be incomplete
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={tools.retrySearch}
+                >
+                  Search again
+                </Button>
+              </div>
+            )}
           </PopoverContent>
         ) : null}
       </Popover>
@@ -410,6 +549,24 @@ export function Composer({
 
   return (
     <div
+      onDragOver={(event) => {
+        if (tools && event.dataTransfer.types.includes("Files"))
+          event.preventDefault()
+      }}
+      onDrop={(event) => {
+        if (tools && event.dataTransfer.files.length) {
+          event.preventDefault()
+          if (!pending && !disabled)
+            tools.add(Array.from(event.dataTransfer.files))
+        }
+      }}
+      onPaste={(event) => {
+        if (tools && event.clipboardData.files.length) {
+          event.preventDefault()
+          if (!pending && !disabled)
+            tools.add(Array.from(event.clipboardData.files))
+        }
+      }}
       data-composer-layout={layout}
       className={cn(
         placement !== "docked"
@@ -433,6 +590,7 @@ export function Composer({
           )}
           data-disabled={disabled || undefined}
         >
+          {tools?.tray && <DraftTray {...tools.tray} />}
           {replyContext ? (
             <InputGroupAddon
               align="block-start"
@@ -483,29 +641,43 @@ export function Composer({
               </InputGroupAddon>
             </>
           ) : (
-            <>
-              <div className="flex w-full min-w-0 items-end">
-                {textField}
-                {/* A phone keeps send on the text's line. */}
-                <div className="shrink-0 p-1 sm:hidden">
-                  {sendButtonWith("size-9")}
-                </div>
+            <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center p-1 sm:px-2">
+              {textField}
+              <div className="col-start-1 row-start-2 flex min-h-11 items-center gap-1">
+                {addMenu}
+                {toolbarActions}
               </div>
-              {/* Tools on the left, a place for what's to come; send on the right. */}
               <div
-                className={cn(
-                  "flex w-full items-center gap-1 px-2 pb-2",
-                  !toolbarActions && "max-sm:hidden"
-                )}
+                aria-hidden="true"
+                className="pointer-events-none invisible col-start-2 row-start-2 h-0 overflow-hidden"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-1">
-                  {toolbarActions}
+                <div
+                  ref={compactMeasure}
+                  className={cn(sizing.text, "break-words whitespace-pre-wrap")}
+                >
+                  {value}
+                  {"\u200b"}
                 </div>
-                <div className="max-sm:hidden">{sendButtonWith("size-8")}</div>
               </div>
-            </>
+              <div className="col-start-3 row-start-2 flex items-center">
+                {sendButton}
+              </div>
+            </div>
           )}
         </InputGroup>
+        {tools?.failedDoc && (
+          <div
+            role="alert"
+            className="mt-2 flex items-center gap-2 px-1 text-xs text-destructive"
+          >
+            <span className="truncate">
+              Couldn’t link {tools.failedDoc.title ?? tools.failedDoc.token}.
+            </span>
+            <Button size="xs" variant="outline" onClick={tools.retryDocs}>
+              Retry link
+            </Button>
+          </div>
+        )}
         {error ? (
           <p
             id={errorId}
@@ -523,22 +695,31 @@ export function Composer({
 function MentionOverlayText({
   value,
   names,
+  docTokens,
 }: {
   value: string
   names: string[]
+  docTokens?: string[]
 }) {
-  return threadMentionSegments(value, names).map((segment, index) => (
-    <span
-      key={`${index}:${segment.text}`}
-      className={
-        segment.mention
-          ? "rounded-sm bg-primary/10 text-primary-text"
-          : undefined
-      }
-    >
-      {segment.text}
-    </span>
-  ))
+  const parts = docTokens?.length ? value.split(/(〔[^〔〕\n]+〕)/g) : [value]
+  return parts
+    .flatMap((part) =>
+      docTokens?.includes(part)
+        ? [{ text: part, mention: true }]
+        : threadMentionSegments(part, names)
+    )
+    .map((segment, index) => (
+      <span
+        key={`${index}:${segment.text}`}
+        className={
+          segment.mention
+            ? "rounded-sm bg-primary/10 text-primary-text"
+            : undefined
+        }
+      >
+        {segment.text}
+      </span>
+    ))
 }
 
 export function ComposerSeparator() {

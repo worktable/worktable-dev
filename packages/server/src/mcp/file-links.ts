@@ -49,6 +49,25 @@ export function fileDownloadLink(
   }
 }
 
+/** The thread message, sent separately, determines who can read the upload. */
+export function threadUploadLink(
+  origin: string,
+  principal: RequestPrincipal,
+  memberId: string,
+  name: string
+) {
+  const { token, expiresAt } = issueFileTicket({
+    kind: "thread-upload",
+    memberId,
+    name,
+    ...ticketMaker(principal),
+  })
+  return {
+    uploadUrl: linkUrl(origin, token),
+    expiresAt: new Date(expiresAt).toISOString(),
+  }
+}
+
 /** A one-time upload link for a file at `path`. */
 export function fileUploadLink(
   origin: string,

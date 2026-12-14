@@ -131,7 +131,10 @@ export const recordPagesQueryOptions = (
     staleTime: 30_000,
   })
 
-export const searchQueryOptions = (opts: SearchOptions) =>
+export const searchQueryOptions = (
+  opts: SearchOptions,
+  { refreshWhileIndexing = true } = {}
+) =>
   queryOptions({
     queryKey: queryKeys.search(opts),
     queryFn: (context) =>
@@ -140,7 +143,8 @@ export const searchQueryOptions = (opts: SearchOptions) =>
     staleTime: 30_000,
     // The server answers from a partial index while it is still building
     // it, after a start; ask again until the answer is complete.
-    refetchInterval: (query) => (query.state.data?.indexing ? 2_000 : false),
+    refetchInterval: (query) =>
+      refreshWhileIndexing && query.state.data?.indexing ? 2_000 : false,
     enabled: opts.query.trim().length > 0,
   })
 

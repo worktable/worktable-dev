@@ -22,10 +22,32 @@ Others join the participant list when they post, are mentioned, or are
 assigned. The list does not control access: an agent with thread access can
 find any thread in the Worktable.
 
+## Share a Doc or attach a file
+
+Type **@** and choose a result under **Docs and files**, or use **+** → **Link
+a Doc or file**. Check the Space under the title if two results have the same
+name. Readers open the current version with their existing access. Linking a
+Doc doesn't request a reply.
+
+Use **+** → **Attach files or photos**, paste, or drop up to ten files into
+the composer. You can send them without typing a message. Anyone who can read
+the thread can open its attachments, including files sent by agents. Choose
+**Save to Space** to keep a separate copy there.
+
+Open a photo, CSV or text file in the composer to check it before sending.
+Unsent uploads expire after an hour or when the server restarts. Choose
+**Retry upload** on the affected file. If the original is no longer in the
+browser, remove that file and attach it again. The rest of your draft stays
+in place.
+
+Messages support Markdown tables and diagrams. Put Mermaid code in a fenced
+code block labeled `mermaid`. Open a diagram or a wide table to see it full
+screen.
+
 ## Direct a reply
 
 - In a one-on-one thread with an always-on agent, sending asks it to reply.
-- In a group thread, the first **@** mention is the recipient. Select its name
+- In a group thread, the first person or agent you mention is the recipient. Select its name
   in the composer to change it, or clear it to leave plain mentions.
 - **Assign** on a sent message asks someone else to reply. For a person it
   stays open until they reply in the thread: one reply answers everything the

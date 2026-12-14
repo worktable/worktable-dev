@@ -1,3 +1,5 @@
+import { publishThreadFiles, threadFilesIn } from "./thread-files.ts"
+import { noteStorageChange } from "./storage-usage.ts"
 import { z } from "zod"
 import { withAdmittedRoom } from "./storage-limit.ts"
 import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace, readableSpaceIds } from "./team-policy.ts";
@@ -16,6 +18,7 @@ import { nanoid } from "nanoid"
 import type {
   ParticipantRef,
   Thread,
+  ThreadFile,
   ThreadLifetimeState,
   ThreadLocation,
   ThreadMessage,
@@ -35,6 +38,8 @@ import {
   PERSON_WORDS_KEPT,
   PERSON_WORDS_KEY,
   ROOM_PERSON_WORDS_KEY,
+  THREAD_FILE_LIMIT,
+  threadFileHref,
   threadPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,
@@ -81,6 +86,7 @@ import { newWorktableId } from "./worktable-handle.ts"
 const MOVED_PAGE_SIZE = 20
 
 export type ThreadErrorCode =
+  | "ATTACHMENT_UNAVAILABLE"
   | "THREAD_NOT_FOUND"
   | "IDEMPOTENCY_CONFLICT"
   | "THREAD_STORE_INCOMPLETE"
@@ -241,6 +247,7 @@ function titleFromBody(body: string): string {
     ?.replace(/^#{1,6}\s+/, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/[*_`~]/g, "")
+    .replace(/&#(38|64|91|93|92|42|95|96|60|62|126);/g, (_, code) => String.fromCharCode(Number(code)))
     .replace(/\s+/g, " ")
     .trim()
   const title = firstLine || "New thread"
@@ -292,6 +299,27 @@ function withChosenTitle(thread: Thread, title: string): Thread {
   }
 }
 
+async function writeThreadWithFiles(thread: Thread, owner: string, files: ThreadFile[]) {
+  if (files.length > THREAD_FILE_LIMIT)
+    throw new ThreadError(
+      "ATTACHMENT_UNAVAILABLE",
+      `Attach up to ${THREAD_FILE_LIMIT} files at a time.`
+    )
+  const unavailable = await publishThreadFiles(
+    threadsDir(threadLocation(thread)),
+    thread.id,
+    owner,
+    files,
+    () => writeThreadFile(thread)
+  )
+  if (unavailable)
+    throw new ThreadError(
+      "ATTACHMENT_UNAVAILABLE",
+      "An upload expired or is unavailable. Remove it and attach the file again.",
+      { unavailableAttachmentIds: unavailable }
+    )
+}
+
 async function writeThreadFile(thread: Thread): Promise<void> {
   const parsed = ThreadV3Schema.parse(thread)
   const location = threadLocation(parsed)
@@ -333,6 +361,7 @@ async function writeThreadFile(thread: Thread): Promise<void> {
     }
     await writeFile(tmp, serialized, "utf8")
     await rename(tmp, path)
+    noteStorageChange(path)
   } finally {
     setTimeout(() => {
       unsuppressPath(path)
@@ -1359,7 +1388,8 @@ export async function createThread(
       }
     }
     // A retry is answered above; only a new message needs room.
-    admit(messageBytes(input))
+    const files = threadFilesIn(input.body)
+    admit(messageBytes(input) + files.reduce((sum, file) => sum + file.size, 0))
 
     const now = new Date().toISOString()
     let threadId: string
@@ -1498,7 +1528,7 @@ export async function createThread(
       createdAt: now,
       updatedAt: now,
     }
-    await writeThreadFile(thread)
+    await writeThreadWithFiles(thread, input.author.id, files)
     notifyWorkspaceChange({
       type: "thread",
       location,
@@ -1533,7 +1563,17 @@ export async function appendThreadMessage(
     const existing = idempotencyMatch(stored, input)
     if (existing) return { thread: stored, message: existing, created: false }
     // A retry is answered above; only a new message needs room.
-    admit(messageBytes(input))
+    const requested = threadFilesIn(input.body)
+    // Repeating a link in the same conversation reuses its existing bytes.
+    const posted = new Set(
+      requested.length
+        ? stored.messages.flatMap((message) =>
+            threadFilesIn(message.body).map(threadFileHref)
+          )
+        : []
+    )
+    const files = requested.filter((file) => !posted.has(threadFileHref(file)))
+    admit(messageBytes(input) + files.reduce((sum, file) => sum + file.size, 0))
     const now = new Date().toISOString()
     const thread = threadWithParticipants(
       stored,
@@ -1791,7 +1831,7 @@ export async function appendThreadMessage(
         : {}),
       updatedAt: now,
     }
-    await writeThreadFile(next)
+    await writeThreadWithFiles(next, input.author.id, files)
     notifyWorkspaceChange({
       type: "thread",
       location,

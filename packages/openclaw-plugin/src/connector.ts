@@ -370,6 +370,14 @@ function threadTurn(
           all.findIndex((other) => other.id === author.id) === index
       )
     : [lead]
+  const text = whole
+    ? turnText(delivery)
+    : delivery.interrupted
+      ? `${INTERRUPTED_NOTE}\n\n${delivery.message.body}`
+      : delivery.message.body
+  const agentBody = text.includes("/threads/files/att_")
+    ? `${text}\n\nOpen attachments with worktable_thread_file_read using threadId ${delivery.threadId} and the att_ ID in each link. To send a file, include the Markdown from worktable_thread_file_upload in your reply.`
+    : text
   return {
     conversationId: deliveryConversationId(delivery),
     // A turn keeps its id across retries, so a turn handed back meets its
@@ -380,13 +388,7 @@ function threadTurn(
     threadTarget: deliveryThreadTarget(delivery),
     threadId: delivery.threadId,
     body: delivery.message.body,
-    ...(whole || delivery.interrupted
-      ? {
-          agentBody: whole
-            ? turnText(delivery)
-            : `${INTERRUPTED_NOTE}\n\n${delivery.message.body}`,
-        }
-      : {}),
+    ...(whole || agentBody !== delivery.message.body ? { agentBody } : {}),
     nameThread,
     // A person's reply to the agent gets a response, as an ask does.
     quietAllowed:

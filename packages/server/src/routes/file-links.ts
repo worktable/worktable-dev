@@ -3,12 +3,13 @@
 // these routes sit outside the API's sign-in; each runs as whoever made the
 // link, with their access checked again now.
 
+import { threadFileMarkdown } from "@worktable/types"
+import { keepThreadUpload, threadUploadAdmission } from "../thread-files.ts"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Hono, type Context } from "hono"
 import { runAsActivityActor } from "../activity-log.ts"
 import { resolveCurrentFile } from "../document-page-service.ts"
-import { DocumentWriteError } from "../document-write-service.ts"
 import {
   pinDownloadTicket,
   redeemFileTicket,
@@ -32,11 +33,11 @@ import { getWorkspaceRoot } from "../workspace.ts"
 import {
   FILE_UPLOAD_MAX_BYTES,
   FILE_UPLOAD_TOO_LARGE,
-  FileReplaceRefused,
-  withStagedUpload,
+  fileWriteFailure,
+  stageUploadBody,
   writeUploadedFile,
 } from "../file-uploads.ts"
-import type { StagedFile } from "../staged-file.ts"
+import { discardStagedFile, StagingLimitError, type StagedFile } from "../staged-file.ts"
 import { filesEnabled } from "../files-enabled.ts"
 import {
   assertSpaceAccess,
@@ -61,25 +62,6 @@ function asMaker<T>(ticket: FileTicket, work: () => Promise<T>): Promise<T> {
   return ticket.identity ? runWithTeamIdentity(ticket.identity, run) : run()
 }
 
-function writeFailure(error: unknown) {
-  if (error instanceof FileReplaceRefused) {
-    return {
-      body: { error: error.message, code: error.code, ...error.details },
-      status: 409,
-    } as const
-  }
-  if (!(error instanceof DocumentWriteError)) return null
-  const status =
-    error.reason === "not-found"
-      ? 404
-      : error.reason === "forbidden"
-        ? 403
-        : error.reason === "invalid"
-          ? 400
-          : 409
-  return { body: { error: error.message, code: error.code }, status } as const
-}
-
 fileLinksRouter.put("/:token", async (c) => {
   if (!filesEnabled()) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
   const declared = Number(c.req.header("content-length") ?? "0")
@@ -88,12 +70,27 @@ fileLinksRouter.put("/:token", async (c) => {
   }
   const ticket = redeemFileTicket(c.req.param("token"), "upload")
   if (!ticket || ticket.kind === "download") return c.json(GONE, 410)
-  const saved = await withStagedUpload(c.req.raw, (file) =>
-    saveFileLinkUpload(ticket, file)
-  )
-  if (!saved) {
-    return c.json({ error: FILE_UPLOAD_TOO_LARGE, code: "PAYLOAD_TOO_LARGE" }, 413)
+  let file
+  try {
+    file = await stageUploadBody(
+      c.req.raw,
+      FILE_UPLOAD_MAX_BYTES,
+      ticket.kind === "thread-upload"
+        ? threadUploadAdmission(ticket.memberId, declared)
+        : undefined
+    )
+  } catch (error) {
+    if (error instanceof StagingLimitError)
+      return c.json({ error: error.message, code: "STORAGE_LIMIT" }, 413)
+    throw error
   }
+  if (!file) {
+    return c.json(
+      { error: FILE_UPLOAD_TOO_LARGE, code: "PAYLOAD_TOO_LARGE" },
+      413
+    )
+  }
+  const saved = await saveFileLinkUpload(ticket, file)
   return c.json(saved.body, saved.status)
 })
 
@@ -101,7 +98,37 @@ fileLinksRouter.put("/:token", async (c) => {
  * Save an upload link's staged file as whoever made the link. Its ticket is
  * already redeemed: here, or by Worktable Link once every piece is in.
  */
-export async function saveFileLinkUpload(ticket: UploadTicket, file: StagedFile) {
+export async function saveFileLinkUpload(
+  ticket: UploadTicket,
+  file: StagedFile
+) {
+  // The draft owns its staged bytes until posted or expired. Every other
+  // kind of upload finishes here and releases its staging immediately.
+  if (ticket.kind === "thread-upload") {
+    const attachment = await keepThreadUpload(
+      ticket.memberId,
+      ticket.name,
+      file
+    )
+    return {
+      body: {
+        markdown: threadFileMarkdown(attachment),
+        attachmentId: attachment.id,
+      },
+      status: 201 as const,
+    }
+  }
+  try {
+    return await writeFileLinkUpload(ticket, file)
+  } finally {
+    await discardStagedFile(file)
+  }
+}
+
+async function writeFileLinkUpload(
+  ticket: Exclude<UploadTicket, { kind: "thread-upload" }>,
+  file: StagedFile
+) {
   if (ticket.kind === "html-upload") return saveHtmlLinkUpload(ticket, file)
   try {
     const written = await asMaker(ticket, () =>
@@ -125,7 +152,7 @@ export async function saveFileLinkUpload(ticket: UploadTicket, file: StagedFile)
       status: written.status,
     }
   } catch (error) {
-    const failure = writeFailure(error)
+    const failure = fileWriteFailure(error)
     if (failure) return failure
     throw error
   }

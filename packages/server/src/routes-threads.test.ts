@@ -4,11 +4,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fc from "fast-check"
 import { Hono } from "hono"
-import type { SpaceFile } from "@worktable/types"
+import {
+  threadFileHref,
+  threadFileMarkdown,
+  type SpaceFile,
+} from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { threadsRouter } from "./routes/threads.ts"
+import { setStorageLimitForTests } from "./storage-limit.ts"
 import { postThreadMessage } from "./thread-service.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
@@ -116,6 +121,111 @@ afterEach(async () => {
 })
 
 describe("thread REST routes", () => {
+  it("shares draft space across concurrent uploaders and frees it on removal", async () => {
+    const upload = (client: Hono, body: string, declared?: string) =>
+      client.request("/api/threads/uploads?name=notes.txt", {
+        method: "PUT",
+        headers: declared ? { "content-length": declared } : {},
+        body,
+      })
+    const remove = async (client: Hono, response: Response) => {
+      const id = (await response.json()).id
+      const result = await client.request("/api/threads/uploads/" + id, {
+        method: "DELETE",
+      })
+      expect(result.status).toBe(204)
+    }
+    const clients = [app, buildApp(atlas)]
+    setStorageLimitForTests(10)
+    try {
+      const results = await Promise.all(
+        clients.map((client) => upload(client, "123456", "6"))
+      )
+      expect(results.map((result) => result.status).sort()).toEqual([201, 413])
+      const winner = results.findIndex((result) => result.ok)
+      const other = clients[1 - winner]!
+      // A stream with no declared length must fit alongside the saved draft.
+      expect((await upload(other, "12345")).status).toBe(413)
+      await remove(clients[winner]!, results[winner]!)
+      const retry = await upload(other, "1234567890")
+      expect(retry.status).toBe(201)
+      await remove(other, retry)
+    } finally {
+      setStorageLimitForTests(null)
+    }
+  })
+
+  it("previews a restored draft only for its uploader until removal", async () => {
+    const path = "/api/threads/uploads"
+    const upload = await app.request(path + "?name=notes.txt", {
+      method: "PUT",
+      body: "Private draft",
+    })
+    expect(upload.status).toBe(201)
+    const url = path + "/" + (await upload.json()).id
+    expect((await buildApp(atlas).request(url)).status).toBe(404)
+    const preview = await app.request(url)
+    expect(preview.headers.get("cache-control")).toBe("private, no-cache")
+    expect(await preview.text()).toBe("Private draft")
+    expect((await app.request(url, { method: "DELETE" })).status).toBe(204)
+    expect((await app.request(url)).status).toBe(404)
+  })
+
+  it("publishes an upload only when a message links it outside code", async () => {
+    const upload = await app.request("/api/threads/uploads?name=sample%3A2026.png", {
+      method: "PUT",
+      body: "Sample",
+    })
+    const file = await upload.json()
+    const link = threadFileMarkdown(file)
+    const created = await request("POST", "/api/threads", {
+      body: [
+        "Inline `" + link + "`",
+        "```md\n" + link + "\n```",
+        "    " + link,
+        "\\" + link,
+        "[unused]: " + threadFileHref(file),
+      ].join("\n\n"),
+      idempotencyKey: "example",
+    })
+    expect(created.status).toBe(201)
+    const path = `/api/threads/${created.json.threadId}`
+    const url = `${path}/files/${file.id}`
+    const reader = buildApp(atlas)
+    expect((await reader.request(url)).status).toBe(404)
+
+    const incomplete = await request("POST", path + "/messages", {
+      body: "```md\n" + link,
+      attachmentIds: [file.id],
+      idempotencyKey: "publish",
+    })
+    expect(incomplete.status).toBe(400)
+    expect(incomplete.json.error).toContain("code block")
+
+    const reply = await request("POST", path + "/messages", {
+      body: `[Photo][shot]\n\n[shot]: ${threadFileHref(file).replace("/", "&#47;")}`,
+      attachmentIds: [file.id],
+      idempotencyKey: "publish",
+    })
+    expect(reply.status).toBe(200)
+    const posted = await reader.request(url)
+    expect(await posted.text()).toBe("Sample")
+    expect(posted.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable"
+    )
+    expect(posted.headers.get("vary")).toContain("Cookie")
+    expect(posted.headers.get("vary")).toContain("Authorization")
+
+    // A portable attachment name can still be invalid as a Space path.
+    const writer = buildApp({ ...atlas, scopes: ["threads:*", "documents:write"] })
+    const refused = await writer.request(url + "/save", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: "connected-agents" }),
+    })
+    expect(refused.status).toBe(400)
+    expect(await (await reader.request(url)).text()).toBe("Sample")
+  })
+
   it("allows naming on released tools and rejects stale edits without changing the conversation", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     try {

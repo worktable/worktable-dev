@@ -193,6 +193,7 @@ export function parseChangedPath(
   // non-canonical activity inside this bounded directory reconciles its
   // current canonical files instead of guessing an editor-specific suffix.
   if (parts[1] === "threads") {
+    if (parts.length === 3 && isThreadUpload(parts[2])) return null
     return {
       type: "threadCollectionReconcile",
       location: { kind: "space", spaceId },
@@ -300,6 +301,7 @@ export function parseWorktableThreadChangedPath(
   const fullPath = join(watchedDir, filename)
   const relative = fullPath.slice(threadsBase.length + 1)
   const parts = relative.split("/")
+  if (parts.length === 1 && isThreadUpload(parts[0])) return null
   if (parts.length === 1 && parts[0]?.endsWith(".json")) {
     const threadId = parts[0].slice(0, -".json".length)
     if (/^thr_[A-Za-z0-9_-]{12,}$/.test(threadId)) {
@@ -673,4 +675,9 @@ function listFiles(dir: string): string[] {
     // Directory may have been removed between the fs event and the scan.
   }
   return files
+}
+
+// The thread JSON announces the new message after its attachments are complete.
+function isThreadUpload(name: string | undefined): boolean {
+  return /^thr_[A-Za-z0-9_-]{12,}\.[a-f0-9]{64}\.bin$/.test(name ?? "")
 }

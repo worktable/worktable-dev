@@ -853,3 +853,202 @@ test("a long thread list keeps its order and place when a thread opens", async (
     .click()
   await expect(oldest).toBeInViewport()
 })
+
+test("links a Doc without asking an agent and opens an attached picture and diagram", async ({
+  page,
+}) => {
+  const headers = { "Content-Type": "application/json" }
+  const space = await fetch(harness.apiUrl + "/api/spaces", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "Review" }),
+  })
+  expect(space.ok).toBe(true)
+  const doc = await fetch(
+    harness.apiUrl + "/api/spaces/review/docs/atlas-plan",
+    {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        content: [
+          {
+            type: "heading",
+            props: { level: 1 },
+            content: [{ type: "text", text: "Atlas plan", styles: {} }],
+          },
+        ],
+      }),
+    }
+  )
+  expect(doc.ok).toBe(true)
+  await page.goto(appUrl("/threads/"))
+  const composer = page.getByPlaceholder("Start a thread…")
+  await composer.fill("Review @At")
+  await expect(
+    page.getByRole("option", { name: "Atlas", exact: true })
+  ).toBeVisible()
+  await page.getByRole("option", { name: /Atlas plan/i }).click()
+  await expect(composer).toHaveValue(/Atlas plan/)
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL9WQAAAABJRU5ErkJggg==",
+    "base64"
+  )
+  await page.locator("[data-composer-layout] input[type=file]").setInputFiles({
+    name: "Screenshot @Atlas.png",
+    mimeType: "image/png",
+    buffer: png,
+  })
+  const dialog = page.getByRole("dialog")
+  await page.getByRole("img", { name: "Screenshot @Atlas.png" }).click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await page.getByRole("button", { name: "Send message" }).click()
+  await expect(page).toHaveURL(/\/threads\/worktable\/thr_/)
+  const threadId = new URL(page.url()).pathname.split("/").at(-1)!
+  const stored = await (
+    await fetch(harness.apiUrl + "/api/threads/" + threadId)
+  ).json()
+  expect(stored.messages[0].notifyIdentityIds).toEqual([])
+  expect(stored.activities).toEqual([])
+  const picture = page.getByRole("img", { name: "Screenshot @Atlas.png" })
+  await expect(picture).toBeVisible()
+  expect(
+    await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)
+  ).toBe(1)
+  const link = page.getByRole("link", { name: "Atlas plan", exact: true })
+  await expect(link).toBeVisible()
+  const target = await page.request.get(
+    await link.evaluate((a: HTMLAnchorElement) => a.href)
+  )
+  expect(target.url()).toContain("/spaces/review/documents/atlas-plan")
+  await page.getByRole("button", { name: "Save to Space" }).click()
+  await page.getByRole("menuitem", { name: "Review" }).click()
+  await expect(page.getByText("Saved Screenshot @Atlas.png")).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const reply = page.locator("[data-composer-layout] textarea")
+  const add = page.getByRole("button", { name: "Add to message" })
+  const controlsBelow = async () => {
+    const box = (await reply.boundingBox())!
+    return (await add.boundingBox())!.y >= box.y + box.height - 1
+  }
+  await reply.fill("short")
+  await expect.poll(controlsBelow).toBe(false)
+  await reply.fill("This message should wrap onto several lines. ".repeat(3))
+  await expect.poll(controlsBelow).toBe(true)
+  await reply.fill("")
+  await expect.poll(controlsBelow).toBe(false)
+  await add.click()
+  await page.getByRole("menuitem", { name: "Link a Doc or file" }).click()
+  await expect(page.getByRole("option", { name: /Atlas plan/i })).toBeVisible()
+  await expect(
+    page.getByRole("option", { name: "Atlas", exact: true })
+  ).toHaveCount(0)
+  await reply.press("Escape")
+  await expect(reply).toHaveValue("")
+  const notesUpload = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      response.url().endsWith("/uploads?name=notes.txt")
+  )
+  await reply.evaluate((box) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(
+      new File(["File-only reply"], "notes.txt", { type: "text/plain" })
+    )
+    clipboardData.items.add(
+      new File(["Day,Seats\nSaturday,99\nSunday,102"], "sailings.csv", {
+        type: "text/csv",
+      })
+    )
+    box.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  })
+  await page.getByRole("button", { name: "notes.txt", exact: true }).click()
+  await expect(dialog.getByText("File-only reply")).toBeVisible()
+  await page.keyboard.press("Escape")
+  // Expire just the text file. Retrying it must preserve the staged CSV.
+  const { id } = await (await notesUpload).json()
+  const removed = await fetch(harness.apiUrl + "/api/threads/uploads/" + id, {
+    method: "DELETE",
+  })
+  expect(removed.ok).toBe(true)
+  await page.getByRole("button", { name: "Send message" }).click()
+  await page.getByRole("button", { name: "Retry upload" }).click()
+  await page.getByRole("button", { name: "Send message" }).click()
+  const conversation = page.getByRole("region", { name: "Thread conversation" })
+  await conversation
+    .getByRole("button", { name: "sailings.csv", exact: true })
+    .click()
+  await dialog.getByRole("textbox", { name: "Search rows" }).fill("Sunday")
+  await expect(dialog.getByText("1 of 2 rows")).toBeVisible()
+  await page.keyboard.press("Escape")
+  const download = page.getByRole("button", { name: "Download notes.txt" })
+  await expect(download).toBeVisible()
+  const result = await page.request.get(
+    await download.evaluate((a: HTMLAnchorElement) => a.href)
+  )
+  expect(await result.text()).toBe("File-only reply")
+  await postThreadMessage(
+    threadId,
+    [
+      "```mermaid",
+      "graph LR",
+      "A-->B",
+      "```",
+      "",
+      "| Metric | First | Second | Third | Fourth | Fifth |",
+      "| --- | --- | --- | --- | --- | --- |",
+      "| Throughput | 10000 | 15000 | 20000 | 25000 | 30000 |",
+      "",
+      "```text",
+      "word ".repeat(50),
+      "```",
+      "",
+      "```mmd",
+      "invalid chart",
+      "```",
+    ].join("\n"),
+    "diagram-reply"
+  )
+  await expect(page.locator("[data-mermaid-open] svg")).toBeVisible({
+    timeout: 15000,
+  })
+  await page.locator("[data-mermaid-open]").click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByText("Diagram could not be rendered")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Expand table" })).toBeVisible()
+  await page.getByRole("button", { name: "Expand table" }).click()
+  await expect(page.getByRole("dialog").getByText("Throughput")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+
+  const code = page.locator(".worktable-code pre").filter({ hasText: "word" })
+  const overflows = () =>
+    code.evaluate((e) => e.scrollWidth > e.clientWidth + 1)
+  expect(await overflows()).toBe(true)
+  await page.getByRole("button", { name: "Wrap lines" }).first().click()
+  await expect.poll(overflows).toBe(false)
+
+  // Opening a missing Doc keeps the reader and the draft in this thread.
+  const archive = (action: "archive" | "restore") =>
+    fetch(harness.apiUrl + "/api/spaces/review/documents/" + action, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: "atlas-plan" }),
+    })
+  await reply.fill("Still writing")
+  expect((await archive("archive")).ok).toBe(true)
+  await link.click()
+  await expect(page.getByText(/Couldn’t open this Doc/)).toBeVisible()
+  await expect(reply).toHaveValue("Still writing")
+  expect((await archive("restore")).ok).toBe(true)
+  await link.click()
+  await expect(page).toHaveURL(/\/spaces\/review\/documents\/atlas-plan/)
+})

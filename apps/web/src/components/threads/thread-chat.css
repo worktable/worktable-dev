@@ -195,3 +195,24 @@ body[data-keyboard-open]
   top: var(--app-visual-viewport-offset-top, 0px);
   height: var(--app-visual-viewport-height, 100dvh);
 }
+
+/* A thread table opens in a dialog, so Expand is useful on a phone too. */
+@media (max-width: 767px) {
+  .typeset-thread .worktable-table-controls {
+    display: flex;
+    opacity: 1;
+  }
+}
+.typeset-thread .worktable-table-scroll {
+  overflow-x: auto;
+}
+.typeset-thread .worktable-code {
+  background: var(--doc-code-surface);
+  border-radius: var(--doc-radius);
+  overflow: hidden;
+}
+.typeset-thread .worktable-code pre {
+  margin: 0;
+  background: transparent;
+  overflow-x: auto;
+}

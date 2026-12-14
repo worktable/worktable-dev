@@ -79,6 +79,28 @@ function webAppManifest(): Plugin {
   }
 }
 
+// Rollup splits each small shared control when a viewer gains another
+// caller. Group the actions already on every app sidebar separately from
+// the reading controls shared by Docs, files and Threads.
+function controlsChunk(id: string) {
+  if (
+    id.endsWith("/apps/web/src/components/docs/rename-dialog.tsx") ||
+    id.endsWith("/apps/web/src/hooks/use-new-doc.ts") ||
+    id.endsWith("/apps/web/src/hooks/use-stable-callback.ts") ||
+    id.endsWith("/apps/web/src/lib/clipboard.ts") ||
+    id.endsWith("/apps/web/src/lib/message-openings.ts")
+  )
+    return "sidebar-actions"
+  if (
+    id.endsWith("/apps/web/src/components/document/data-tooltip.tsx") ||
+    id.endsWith("/apps/web/src/components/document/doc-details.tsx") ||
+    id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts")
+  )
+    return "reading-controls"
+}
+
+const iconChunk = sharedIconChunk()
+
 // One id per build. The client compiles it in; the server reports the id of
 // the build it serves (build-id.txt beside the assets), so an open tab can
 // tell when Worktable was updated under it. Release builds use their source
@@ -86,8 +108,6 @@ function webAppManifest(): Plugin {
 // Vite evaluates this file again for each environment it builds. Each build
 // takes its define from its own evaluation but shares the plugins of the
 // first, so the id is kept in process.env for every later evaluation to reuse.
-const iconChunk = sharedIconChunk()
-
 const buildId =
   process.env["WORKTABLE_BUILD_ID"]?.trim() ||
   process.env["WORKTABLE_PUBLIC_SOURCE_COMMIT"]?.trim() ||
@@ -116,7 +136,8 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       output: {
-        manualChunks: (id, graph) => helpChunk(id) ?? iconChunk(id, graph),
+        manualChunks: (id, graph) =>
+          helpChunk(id) ?? controlsChunk(id) ?? iconChunk(id, graph),
         onlyExplicitManualChunks: true,
       },
     },

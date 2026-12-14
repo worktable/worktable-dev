@@ -8,7 +8,13 @@ import { DocIconButton } from "./doc-icon-button"
  * A table that scrolls inside its own frame. When it is wider than the text
  * column, Expand widens it to the reading pane.
  */
-export function DocTable({ children }: { children: ReactNode }) {
+export function DocTable({
+  children,
+  onExpand,
+}: {
+  children: ReactNode
+  onExpand?: () => void
+}) {
   const fade = useScrollFadeX<HTMLDivElement>()
   const [expanded, setExpanded] = useState(false)
   const [overflows, setOverflows] = useState(false)
@@ -25,12 +31,15 @@ export function DocTable({ children }: { children: ReactNode }) {
   }, [])
   const scrollRef = useMemo(() => mergeRefs(fade, measure), [fade, measure])
   return (
-    <div className="worktable-table-frame" data-expanded={expanded || undefined}>
+    <div
+      className="worktable-table-frame"
+      data-expanded={expanded || undefined}
+    >
       {(overflows || expanded) && (
         <div className="worktable-table-controls">
           <DocIconButton
             label={expanded ? "Collapse table" : "Expand table"}
-            onClick={() => setExpanded((current) => !current)}
+            onClick={onExpand ?? (() => setExpanded((current) => !current))}
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </DocIconButton>
@@ -38,7 +47,11 @@ export function DocTable({ children }: { children: ReactNode }) {
       )}
       <div
         ref={scrollRef}
-        className="worktable-table-scroll scroll-fade-x"
+        className={
+          onExpand
+            ? "worktable-table-scroll scroll-fade-x typeset-scroll"
+            : "worktable-table-scroll scroll-fade-x"
+        }
       >
         <table>{children}</table>
       </div>

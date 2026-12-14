@@ -25,6 +25,8 @@ import {
   START_HERE_LIMIT,
   StartHerePinSchema,
   THREAD_IDENTITY_NAME_MAX_LENGTH,
+  ThreadFileName,
+  ThreadFileId,
   ThreadDeliveryStateSchema,
   ThreadLocationSchema,
   ThreadMessageIdSchema,
@@ -1628,12 +1630,34 @@ export const AnnotationsWriteInputPreview = z.strictObject({
   ]),
 })
 
+export const ReadThreadFileInput = z.object({
+  threadId: z.string().min(1),
+  location: ThreadLocationSchema.optional(),
+  attachmentId: ThreadFileId,
+  offset: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe("Byte offset for a binary file returned in parts."),
+})
+
+export const UploadThreadFileInput = z.object({
+  name: ThreadFileName.describe("File name with extension."),
+  file: ChatGptFileInput.optional(),
+  source: GenericDocumentSourceInput.source
+    .optional()
+    .describe("The file's bytes in base64, or its text with encoding utf8."),
+  encoding: z.enum(["base64", "utf8"]).optional(),
+})
+
 export const ThreadsReadInput = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("participants", {}),
     actionSchema("list", ListThreadsInput.shape),
     actionSchema("read", ReadThreadInput.shape),
     actionSchema("message", ReadThreadMessageInput.shape),
+    actionSchema("attachment", ReadThreadFileInput.shape),
     actionSchema("wait", WaitThreadInput.shape),
   ]),
 })
@@ -1641,6 +1665,7 @@ export const ThreadsReadInput = z.strictObject({
 export const ThreadsWriteInput = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("post", PostThreadInput.shape),
+    actionSchema("upload", UploadThreadFileInput.shape),
     actionSchema("assign_response", AssignResponseRequestInput.shape),
   ]),
 })
@@ -1648,6 +1673,7 @@ export const ThreadsWriteInput = z.strictObject({
 export const ThreadsWriteInputPreview = z.strictObject({
   request: z.discriminatedUnion("action", [
     actionSchema("post", PostThreadInputPreview.shape),
+    actionSchema("upload", UploadThreadFileInput.shape),
     actionSchema("assign_response", AssignResponseRequestInput.shape),
     actionSchema("rename", RenameThreadInput.shape),
     // Answered on the preview surface only.

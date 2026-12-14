@@ -24,6 +24,7 @@ import { contentHashFromHex, FileRevisionError } from "./file-revision.ts"
 import {
   discardStagedFile,
   StagingFile,
+  type StagingAdmission,
   type StagedFile,
 } from "./staged-file.ts"
 import { DocumentSourceReadError } from "./document-source-errors.ts"
@@ -45,13 +46,19 @@ const fileRegistry = createBuiltinDocumentFormatRegistry()
  * discards the staged file once it is saved.
  */
 export async function stageUploadBody(
-  message: Request | Response,
-  max: number = FILE_UPLOAD_MAX_BYTES
+  message: Request | Response | (() => Response),
+  max: number = FILE_UPLOAD_MAX_BYTES,
+  admit?: StagingAdmission
 ): Promise<StagedFile | null> {
-  const file = await StagingFile.create()
+  const file = await StagingFile.create(admit).catch((error) => {
+    if (typeof message !== "function") void message.body?.cancel().catch(() => {})
+    throw error
+  })
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
-    if (message.body) {
-      const reader = message.body.getReader()
+    const { body } = typeof message === "function" ? message() : message
+    if (body) {
+      reader = body.getReader()
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
@@ -65,6 +72,7 @@ export async function stageUploadBody(
     }
     return await file.finish()
   } catch (error) {
+    void reader?.cancel().catch(() => {})
     await file.discard()
     throw error
   }
@@ -121,6 +129,25 @@ export class FileReplaceRefused extends Error {
     this.code = code
     this.details = revision !== undefined ? { revision } : undefined
   }
+}
+
+export function fileWriteFailure(error: unknown) {
+  if (error instanceof FileReplaceRefused) {
+    return {
+      body: { error: error.message, code: error.code, ...error.details },
+      status: 409,
+    } as const
+  }
+  if (!(error instanceof DocumentWriteError)) return null
+  const status =
+    error.reason === "not-found"
+      ? 404
+      : error.reason === "forbidden"
+        ? 403
+        : error.reason === "invalid"
+          ? 400
+          : 409
+  return { body: { error: error.message, code: error.code }, status } as const
 }
 
 const FILE_REVISION_CHANGED =

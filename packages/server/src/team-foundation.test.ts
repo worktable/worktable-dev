@@ -828,6 +828,8 @@ describe("team foundation", () => {
       })
     )
     expect(reconnect.connection.id).toBe(first.connection.id)
+    // The new sign-in is unused, yet the agent counts as used: the first was.
+    expect(reconnect.connection.lastSeenAt).not.toBeNull()
     expect(reconnect.connection.displayName).toBe("Bob Research")
     expect(reconnect.connection.spaceIds).toEqual([])
     const otherMember = await runWithTeamIdentity(owner, () =>

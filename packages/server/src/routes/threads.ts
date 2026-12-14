@@ -363,15 +363,19 @@ threadsRouter.get("/:threadId/files/:id", async (c) => {
       id.success &&
       (await openThreadFile(threadsDir(location), thread, id.data))
     if (!found) return c.json({ error: "Attachment unavailable." }, 404)
-    return await serveFile(
+    // Posting consumes a unique upload ID. Its URL always names those
+    // bytes, even if another message attaches a file with the same name.
+    const response = await serveFile(
       c,
       {
         fileName: found.file.name,
         pinned: found.pinned,
         contentHash: await contentHashOf(found.pinned),
       },
-      { cacheForGood: false }
+      { cacheForGood: true }
     )
+    response.headers.set("Vary", "Cookie, Authorization, X-Worktable-Member")
+    return response
   } catch (error) {
     return errorResponse(c, error)
   }

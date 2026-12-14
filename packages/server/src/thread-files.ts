@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from "node:crypto"
 import { mkdir, open, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { fromMarkdown } from "mdast-util-from-markdown"
+import { gfmFromMarkdown } from "mdast-util-gfm"
+import { gfm } from "micromark-extension-gfm"
 import {
   DOCUMENT_GENERATION_MAX_ENTRY_BYTES,
   THREAD_FILE_LIMIT,
   ThreadFileName,
   threadFileHref,
-  threadFilesIn,
+  threadFileFromHref,
   type ThreadFile,
   type Thread,
 } from "@worktable/types"
@@ -122,6 +125,40 @@ export async function keepThreadUpload(
   }
 }
 
+/** Only links the thread renderer displays publish bytes. Code examples,
+ * escaped markup and unused link definitions leave a draft private. */
+export function threadFilesIn(body: string): ThreadFile[] {
+  if (!body.includes("/threads/files/")) return []
+  const { children } = fromMarkdown(body, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  })
+  const files = new Map<string, ThreadFile>()
+  const definitions = new Map<string, string>()
+  const references = new Set<string>()
+  const add = (href: string) => {
+    const file = threadFileFromHref(href)
+    if (file) files.set(file.id, file)
+  }
+  // Visit in source order so the first definition of a label wins.
+  const visit = (nodes: typeof children) => {
+    for (const node of nodes) {
+      if (node.type === "link") add(node.url)
+      else if (node.type === "linkReference") references.add(node.identifier)
+      else if (node.type === "definition") {
+        if (!definitions.has(node.identifier))
+          definitions.set(node.identifier, node.url)
+      } else if ("children" in node) visit(node.children)
+    }
+  }
+  visit(children)
+  for (const label of references) {
+    const href = definitions.get(label)
+    if (href) add(href)
+  }
+  return [...files.values()]
+}
+
 // Bind the name (and hence the file type), size and opaque id to the
 // stored bytes. Never use an authored filename as a path.
 function filePath(dir: string, threadId: string, file: ThreadFile) {
@@ -131,6 +168,9 @@ function filePath(dir: string, threadId: string, file: ThreadFile) {
 
 export async function openThreadFile(dir: string, thread: Thread, id: string) {
   for (const message of thread.messages) {
+    // Skip unrelated posts unless Markdown could have decoded the ID
+    // from a character reference or an escaped underscore.
+    if (!message.body.includes(id) && !/[&\\]/.test(message.body)) continue
     const file = threadFilesIn(message.body).find((f) => f.id === id)
     if (!file) continue
     const path = filePath(dir, thread.id, file)

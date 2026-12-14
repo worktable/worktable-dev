@@ -1,4 +1,4 @@
-import { publishThreadFiles } from "./thread-files.ts"
+import { publishThreadFiles, threadFilesIn } from "./thread-files.ts"
 import { z } from "zod"
 import { withAdmittedRoom } from "./storage-limit.ts"
 import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace, readableSpaceIds } from "./team-policy.ts";
@@ -39,7 +39,6 @@ import {
   ROOM_PERSON_WORDS_KEY,
   THREAD_FILE_LIMIT,
   threadFileHref,
-  threadFilesIn,
   threadPersonWords,
   ROOM_MESSAGES_KEY,
   threadRoomMessages,

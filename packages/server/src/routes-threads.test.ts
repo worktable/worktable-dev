@@ -4,7 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fc from "fast-check"
 import { Hono } from "hono"
-import type { SpaceFile } from "@worktable/types"
+import {
+  threadFileHref,
+  threadFileMarkdown,
+  type SpaceFile,
+} from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
@@ -125,9 +129,48 @@ describe("thread REST routes", () => {
     expect(upload.status).toBe(201)
     const url = path + "/" + (await upload.json()).id
     expect((await buildApp(atlas).request(url)).status).toBe(404)
-    expect(await (await app.request(url)).text()).toBe("Private draft")
+    const preview = await app.request(url)
+    expect(preview.headers.get("cache-control")).toBe("private, no-cache")
+    expect(await preview.text()).toBe("Private draft")
     expect((await app.request(url, { method: "DELETE" })).status).toBe(204)
     expect((await app.request(url)).status).toBe(404)
+  })
+
+  it("publishes an upload only when a message links it outside code", async () => {
+    const upload = await app.request("/api/threads/uploads?name=sample.png", {
+      method: "PUT",
+      body: "Sample",
+    })
+    const file = await upload.json()
+    const link = threadFileMarkdown(file)
+    const created = await request("POST", "/api/threads", {
+      body: [
+        "Inline `" + link + "`",
+        "```md\n" + link + "\n```",
+        "    " + link,
+        "\\" + link,
+        "[unused]: " + threadFileHref(file),
+      ].join("\n\n"),
+      idempotencyKey: "example",
+    })
+    expect(created.status).toBe(201)
+    const path = `/api/threads/${created.json.threadId}`
+    const url = `${path}/files/${file.id}`
+    const reader = buildApp(atlas)
+    expect((await reader.request(url)).status).toBe(404)
+
+    const reply = await request("POST", path + "/messages", {
+      body: `[Photo][shot]\n\n[shot]: ${threadFileHref(file)}`,
+      idempotencyKey: "publish",
+    })
+    expect(reply.status).toBe(200)
+    const posted = await reader.request(url)
+    expect(await posted.text()).toBe("Sample")
+    expect(posted.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable"
+    )
+    expect(posted.headers.get("vary")).toContain("Cookie")
+    expect(posted.headers.get("vary")).toContain("Authorization")
   })
 
   it("allows naming on released tools and rejects stale edits without changing the conversation", async () => {

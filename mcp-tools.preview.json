@@ -12823,7 +12823,8 @@
         },
         "source": {
           "description": "The file's bytes in base64, or its text with encoding utf8.",
-          "type": "string"
+          "type": "string",
+          "maxLength": 90000000
         },
         "encoding": {
           "type": "string",

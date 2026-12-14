@@ -392,7 +392,7 @@ import {
 function decodeGenericDocumentSource(
   source: string,
   encoding: "utf8" | "base64"
-): Uint8Array {
+) {
   if (encoding === "utf8") return new TextEncoder().encode(source)
   const normalized = source.replace(/=+$/u, "")
   const bytes = Buffer.from(source, "base64")
@@ -1415,9 +1415,17 @@ async function _dispatchOperationInner(
       return result
     }
     case "threads.upload": {
-      const { name, source, encoding, file } = UploadThreadFileInput.parse(args)
+      const { name, source, encoding = "base64", file } =
+        UploadThreadFileInput.parse(args)
       if (source !== undefined && file)
         throw new Error("Supply source or file.")
+      // The encoded source limit allows for base64 overhead. Check actual
+      // byte length before allocating the decoded file, including UTF-8 text.
+      if (
+        source !== undefined &&
+        Buffer.byteLength(source, encoding) > FILE_UPLOAD_MAX_BYTES
+      )
+        throw new Error("The file is too large.")
       const { participant } = await resolveParticipant(identity)
       if (source === undefined && !file) {
         if (!context.fileLinkOrigin || !filesEnabled())
@@ -1434,11 +1442,7 @@ async function _dispatchOperationInner(
       const staged = file
         ? await fetchChatGptFile(file, context.signal)
         : await stageUploadBody(
-            new Response(
-              Buffer.from(
-                decodeGenericDocumentSource(source!, encoding ?? "base64")
-              )
-            )
+            new Response(decodeGenericDocumentSource(source!, encoding))
           )
       if (!staged) throw new Error("The file is too large.")
       const saved = await keepThreadUpload(participant.id, name, staged)

@@ -46,13 +46,3 @@ export function threadFileFromHref(href: string): ThreadFile | undefined {
     return
   }
 }
-export function threadFilesIn(body: string): ThreadFile[] {
-  const files = new Map<string, ThreadFile>()
-  for (const match of body.matchAll(
-    /\]\((\/threads\/files\/att_[a-f0-9]{32}\/\d{1,16}\/[^)\s]+)\)/g
-  )) {
-    const file = threadFileFromHref(match[1]!)
-    if (file) files.set(file.id, file)
-  }
-  return [...files.values()]
-}

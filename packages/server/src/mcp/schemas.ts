@@ -1645,8 +1645,7 @@ export const ReadThreadFileInput = z.object({
 export const UploadThreadFileInput = z.object({
   name: ThreadFileName.describe("File name with extension."),
   file: ChatGptFileInput.optional(),
-  source: z
-    .string()
+  source: GenericDocumentSourceInput.source
     .optional()
     .describe("The file's bytes in base64, or its text with encoding utf8."),
   encoding: z.enum(["base64", "utf8"]).optional(),

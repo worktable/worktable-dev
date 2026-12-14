@@ -155,6 +155,54 @@ test("each agent is a row, and the first opens beside the list with its access, 
   }
 })
 
+test("once Cloud keeps the agent list, each agent says which Worktables it works in", () => {
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], {
+    mcpAuthMode: "local-token",
+    agentPairing: true,
+  })
+  const cloudUrl = "https://cloud.example/gateway/agents/agent?key=claude"
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      {
+        ...agent,
+        id: "acn_link_claude",
+        authKind: "oauth",
+        displayName: "Claude",
+        platform: "claude",
+        access: null,
+        target: { kind: "mcp-client", clientId: null },
+        lastSeenAt: new Date().toISOString(),
+        link: { manageUrl: cloudUrl },
+        reach: { worktables: ["Here", "Acme", "Northwind"], cloudUrl },
+      },
+      {
+        ...agent,
+        id: "agent:codex",
+        displayName: "Codex",
+        access: "edit",
+        reach: { worktables: ["Here"] },
+      },
+    ],
+  })
+  try {
+    const html = render(client)
+    const rows = html
+      .split("<button")
+      .filter((part) => part.includes("data-agent-row"))
+    expect(rows[0]).toContain("3 Worktables")
+    expect(rows[1]).not.toContain("Worktables")
+    // Claude opens first: Cloud keeps it, so its Worktables open Cloud.
+    const worktables = html.slice(html.indexOf('aria-label="Worktables"'))
+    expect(worktables).toContain("Here, Acme and Northwind")
+    expect(worktables).toContain(`href="${cloudUrl}"`)
+    expect(html).not.toContain("Worktable Link")
+    expect(html).not.toContain("Cloud holds its sign-in")
+  } finally {
+    client.clear()
+  }
+})
+
 test("on a Team, an admin sets a member's agent's access and removes it, and only its member changes the rest", () => {
   initializeBrowserTeamContext({
     worktableId: "wt",

@@ -267,7 +267,7 @@ function AgentSettings({
               AGENT_PLATFORMS[entry.platform]?.name,
               connection?.machine,
               connection ? ownerOf(connection, viewer) : null,
-              connection?.link ? "Worktable Link" : null,
+              connection?.link && !connection.reach ? "Worktable Link" : null,
               connection?.joinRequestedAt
                 ? "Waiting for approval"
                 : addedOn(connection?.connectedAt ?? null),
@@ -338,6 +338,8 @@ function AgentSettings({
         </DetailRow>
       ) : null}
 
+      {connection?.reach ? <WorktablesRow reach={connection.reach} /> : null}
+
       {connection && spaceScoped ? (
         <DetailSection title="Spaces" detail="Where it can work.">
           {spacesEditable ? (
@@ -380,7 +382,7 @@ function AgentSettings({
         </DetailSection>
       ) : null}
 
-      {connection?.link ? (
+      {connection?.link && !connection.reach ? (
         <DetailRow label="Cloud" description="Cloud holds its sign-in." action>
           <ExternalButton href={connection.link.manageUrl}>
             Manage in Cloud
@@ -917,6 +919,32 @@ function RemoveSection({
           Remove Agent
         </Button>
       )}
+    </DetailRow>
+  )
+}
+
+/** "Northwind, Ana’s Worktable and Acme". */
+function listed(names: string[]): string {
+  if (names.length < 2) return names[0] ?? ""
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}
+
+/** The Worktables the agent works in; one Cloud keeps is managed there. */
+function WorktablesRow({
+  reach,
+}: {
+  reach: NonNullable<ListedAgentConnection["reach"]>
+}) {
+  const names = reach.worktables
+  return (
+    <DetailRow
+      label="Worktables"
+      description={names.length === 1 ? `Only ${names[0]}` : listed(names)}
+      action={Boolean(reach.cloudUrl)}
+    >
+      {reach.cloudUrl ? (
+        <ExternalButton href={reach.cloudUrl}>Manage in Cloud</ExternalButton>
+      ) : null}
     </DetailRow>
   )
 }

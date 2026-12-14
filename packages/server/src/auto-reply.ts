@@ -129,6 +129,10 @@ function autoReplyFor(
       ? { kind: "task", state: "on", cloud: kept }
       : { ...taskAutoReply(local), cloud: kept }
   }
+  // Cloud's agent that hasn't called here yet: set up on Cloud too.
+  const cloudUrl = connection.reach?.cloudUrl
+  if (platform === "claude" && !id && cloudUrl && known.cloud)
+    return { ...taskAutoReply(undefined), cloud: { url: cloudUrl, on: false } }
   if (platform === "claude" && known.tasks)
     return taskAutoReply(id ? known.tasks.get(id) : undefined)
   if (!known.modern) return undefined

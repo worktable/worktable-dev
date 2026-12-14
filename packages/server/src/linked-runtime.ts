@@ -49,6 +49,7 @@ import {
   resolveConfiguredWorkspaceOrigin,
 } from "./workspace-origin.ts"
 import { currentTeamWorktable, requireTeamDatabase } from "./team-database.ts"
+import { cloudAgentListHeartbeat } from "./cloud-agent-list.ts"
 import {
   currentRequestIdentity,
   requireTeamHuman,
@@ -692,6 +693,8 @@ function launch(): void {
         let cloudTakesProfiles = false
         let savedProfile: string | null = null
         let profileRetryAt = 0
+        // The one agent list, once Cloud keeps it (cloud-agent-list.ts).
+        const agentList = cloudAgentListHeartbeat()
         while (!controller.signal.aborted && getWorkspaceRoot() === root) {
           try {
             if (link.disabled) {
@@ -773,6 +776,10 @@ function launch(): void {
             const profile = read ? profileWithin(read, LINKED_PROFILE_MAX_BYTES) : null
             const profileKey = profile ? JSON.stringify(profile) : null
             const sendProfile = profile && profileKey !== savedProfile ? profile : undefined
+            const agentFields = await agentList.fields().catch((error: unknown) => {
+              console.warn("[linked] could not list direct agents:", logError(error))
+              return {}
+            })
             const response = await fetch(
               `${link.cloudOrigin}/linked/heartbeat`,
               {
@@ -781,6 +788,7 @@ function launch(): void {
                 body: JSON.stringify({
                   ...(mark ? { mark } : {}),
                   ...(sendProfile ? { profile: sendProfile } : {}),
+                  ...agentFields,
                   workspaceEpoch: link.workspaceEpoch,
                   bootSequence: link.bootSequence,
                   bootNonce,
@@ -811,6 +819,7 @@ function launch(): void {
             // mark Cloud refuses can't keep the device offline.
             if (!response.ok && mark) markRetryAt = Date.now() + MARK_RETRY_MS
             if (!response.ok && sendProfile) profileRetryAt = Date.now() + MARK_RETRY_MS
+            if (!response.ok) agentList.failed(Date.now(), MARK_RETRY_MS)
             if (!response.ok) throw new Error("HEARTBEAT_FAILED")
             const reply = LinkedHostReply.parse(await response.json())
             // A device waiting for approval has no row to keep a mark on.
@@ -818,6 +827,9 @@ function launch(): void {
             if (mark && reply.markSaved) savedMark = markKey
             cloudTakesProfiles = reply.profiles === true && reply.state !== "pending"
             if (sendProfile && reply.profileSaved) savedProfile = profileKey
+            await agentList.replied(reply).catch((error: unknown) => {
+              console.warn("[linked] could not keep Cloud's agent list:", logError(error))
+            })
             if (controller.signal.aborted) break
             if (reply.state === "revoked" || reply.state === "superseded") {
               fence()

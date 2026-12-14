@@ -169,10 +169,23 @@ export function AgentsSection() {
   const unused = entries.filter(
     (entry) => stale.has(entry.key) && removable(entry.connection)
   )
+  // A Cloud agent takes this Worktable's id when it first calls here: the
+  // one open stays open, found by its Cloud page.
+  const [openCloudPage, setOpenCloudPage] = useState<string | null>(null)
+  const byKey = entries.find((entry) => entry.key === selected)
+  const moved =
+    !byKey && openCloudPage && selected?.startsWith("acn_cloud_")
+      ? entries.find(
+          (entry) => entry.connection?.reach?.cloudUrl === openCloudPage
+        )
+      : undefined
+  if (moved) setSelected(moved.key)
+  const page = byKey?.connection?.reach?.cloudUrl ?? null
+  if (byKey && page !== openCloudPage) setOpenCloudPage(page)
   // Beside the list, the first agent stands in until one is picked, and Add
   // Agent while the list loads or when it is empty. On a phone only what
   // was opened shows.
-  const chosen = entries.find((entry) => entry.key === selected) ?? null
+  const chosen = byKey ?? moved ?? null
   const fallback =
     selected === ADD ||
     selected === ADVANCED ||
@@ -182,7 +195,9 @@ export function AgentsSection() {
   const showing = isMobile ? (opened ? selected : null) : fallback
   const current =
     showing && showing !== ADD && showing !== ADVANCED && showing !== UNUSED
-      ? (entries.find((entry) => entry.key === showing) ?? null)
+      ? showing === selected
+        ? chosen
+        : (entries.find((entry) => entry.key === showing) ?? null)
       : null
   const shown = useRef<string | null>(null)
   useEffect(() => {
@@ -311,75 +326,72 @@ export function AgentsSection() {
       phone={isMobile}
     />
   )
-  const contents =
-    !connectionQuery.data ? (
-      <div className="flex flex-col gap-4">
-        {back ? <BackToAgents onBack={back} /> : null}
-        <PaneSkeleton />
-      </div>
-    ) : showing === ADD ? (
-      <AddAgentPane
-        onInteract={
-          selected !== ADD ? () => select(ADD) : undefined
-        }
-        active={sectionActive}
-        onBack={back}
-        onPendingChange={setPending}
-        onConnected={(id) => {
-          setPending([])
-          if (id) {
-            setSelected(id)
-            setOpened(true)
-          } else {
-            setSelected(null)
-            setOpened(false)
-          }
-          void queryClient.invalidateQueries({
-            queryKey: ["agent-connections"],
-          })
-        }}
-        otherWays={<DesktopAgentSkillsGroup enabled={sectionActive} />}
-      />
-    ) : showing === UNUSED ? (
-      unused.length > 0 ? (
-        <UnusedAgents
-          entries={unused}
-          removing={removeUnused.isPending}
-          onRemove={() =>
-            removeUnused.mutate(
-              unused.flatMap((entry) =>
-                entry.connection ? [entry.connection] : []
-              )
-            )
-          }
-          onBack={back}
-        />
-      ) : null
-    ) : showing === ADVANCED ? (
-      <div className="flex flex-col gap-4">
-        {back ? <BackToAgents onBack={back} /> : null}
-        <AccessTokensGroup>
-          <PreviewToolsRow />
-        </AccessTokensGroup>
-      </div>
-    ) : current ? (
-      <AgentDetail
-        key={current.key}
-        entry={current}
-        info={connectionQuery.data}
-        viewer={viewer}
-        removing={disconnect.isPending}
-        onRemove={() => {
-          if (current.connection) disconnect.mutate(current.connection)
-        }}
-        onBack={back}
-        onGrokRemoved={() => {
+  const contents = !connectionQuery.data ? (
+    <div className="flex flex-col gap-4">
+      {back ? <BackToAgents onBack={back} /> : null}
+      <PaneSkeleton />
+    </div>
+  ) : showing === ADD ? (
+    <AddAgentPane
+      onInteract={selected !== ADD ? () => select(ADD) : undefined}
+      active={sectionActive}
+      onBack={back}
+      onPendingChange={setPending}
+      onConnected={(id) => {
+        setPending([])
+        if (id) {
+          setSelected(id)
+          setOpened(true)
+        } else {
           setSelected(null)
           setOpened(false)
-        }}
-        onApproved={() => setSelected(current.key)}
+        }
+        void queryClient.invalidateQueries({
+          queryKey: ["agent-connections"],
+        })
+      }}
+      otherWays={<DesktopAgentSkillsGroup enabled={sectionActive} />}
+    />
+  ) : showing === UNUSED ? (
+    unused.length > 0 ? (
+      <UnusedAgents
+        entries={unused}
+        removing={removeUnused.isPending}
+        onRemove={() =>
+          removeUnused.mutate(
+            unused.flatMap((entry) =>
+              entry.connection ? [entry.connection] : []
+            )
+          )
+        }
+        onBack={back}
       />
     ) : null
+  ) : showing === ADVANCED ? (
+    <div className="flex flex-col gap-4">
+      {back ? <BackToAgents onBack={back} /> : null}
+      <AccessTokensGroup>
+        <PreviewToolsRow />
+      </AccessTokensGroup>
+    </div>
+  ) : current ? (
+    <AgentDetail
+      key={current.key}
+      entry={current}
+      info={connectionQuery.data}
+      viewer={viewer}
+      removing={disconnect.isPending}
+      onRemove={() => {
+        if (current.connection) disconnect.mutate(current.connection)
+      }}
+      onBack={back}
+      onGrokRemoved={() => {
+        setSelected(null)
+        setOpened(false)
+      }}
+      onApproved={() => setSelected(current.key)}
+    />
+  ) : null
 
   const pane = contents && (
     <SetupOrigin value={sectionActive ? "settings" : null}>
@@ -851,8 +863,7 @@ function AgentList({
                 <div
                   className={cn(
                     "flex items-center gap-2 px-2 pb-0.5",
-                    groups.length > 1 &&
-                      "mt-2 border-t border-border/60 pt-2.5"
+                    groups.length > 1 && "mt-2 border-t border-border/60 pt-2.5"
                   )}
                 >
                   <h4 className="flex-1 text-xs font-medium text-muted-foreground">
@@ -908,12 +919,7 @@ function AgentList({
           />
         ) : null}
         {agentsUrl ? (
-          <a
-            href={agentsUrl}
-            target="_blank"
-            rel="noopener"
-            className={ROW}
-          >
+          <a href={agentsUrl} target="_blank" rel="noopener" className={ROW}>
             <span className="flex size-9 shrink-0 items-center justify-center text-muted-foreground">
               <ArrowUpRight className="size-4" />
             </span>
@@ -1042,9 +1048,11 @@ function AgentRow({
     owner,
     unused
       ? lastUsed(connection)
-      : connection?.link
-        ? "Worktable Link"
-        : null,
+      : connection?.reach && connection.reach.worktables.length > 1
+        ? `${connection.reach.worktables.length} Worktables`
+        : connection?.link
+          ? "Worktable Link"
+          : null,
   ]
     .filter(Boolean)
     .join(" · ")
@@ -1055,12 +1063,12 @@ function AgentRow({
       ? null
       : "Waiting"
     : connection?.access
-    ? connection.access === "edit"
-      ? null
-      : accessLabel(connection.access)
-    : grok
-      ? GROK_BOT_STATUS_LABELS[grok.status]
-      : null
+      ? connection.access === "edit"
+        ? null
+        : accessLabel(connection.access)
+      : grok
+        ? GROK_BOT_STATUS_LABELS[grok.status]
+        : null
   return (
     <button
       type="button"

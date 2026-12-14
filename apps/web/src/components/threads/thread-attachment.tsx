@@ -45,11 +45,16 @@ export function ThreadAttachment({
       })
       toast.success(`Saved ${saved}`)
     } catch (error) {
-      toast.error(
-        error instanceof HttpError && error.status === 400
-          ? "This file name isn’t allowed in a Space. Download it and rename it first."
-          : "Couldn’t save this file. Check your Space access and available storage."
-      )
+      if (error instanceof HttpError && error.status === 400) {
+        toast.error(error.message, {
+          description:
+            "Download the file and rename it before uploading it to the Space.",
+        })
+      } else {
+        toast.error(
+          "Couldn’t save this file. Check your Space access and available storage."
+        )
+      }
     } finally {
       setSaving(false)
     }

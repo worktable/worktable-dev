@@ -18,6 +18,7 @@ import {
   createPendingTasks,
   createRouter,
   NoAnswerInTime,
+  WorktableRefused,
   UnknownTaskError,
   routedInstructions,
   routerErrorCode,
@@ -714,6 +715,7 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
         const code = routerErrorCode(result)
         if (code === "worktable_unreachable" || code === "default_unreachable") throw new Error("Worktable Cloud can't reach it.")
         if (code === "outcome_unknown") throw new NoAnswerInTime()
+        if (code === "worktable_refused") throw new WorktableRefused()
       }
       return result
     }

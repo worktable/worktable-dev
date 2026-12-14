@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { decodeCursor, encodeCursor } from "./cursor.ts"
 import type { WorktableEntry } from "./directory.ts"
 import { createRouter, type RouterHost } from "./router.ts"
-import { NoAnswerInTime, type ToolResult } from "./tool.ts"
+import { NoAnswerInTime, WorktableRefused, type ToolResult } from "./tool.ts"
 
 // A result id as a released Worktable makes it: its target, without the Worktable.
 const SAME_ID = `wt1.${btoa(JSON.stringify({ kind: "doc", spaceId: "general", docPath: "plan" })).replace(/=+$/, "")}`
@@ -28,6 +28,8 @@ interface Item {
  */
 class FakeWorktable {
   up = true
+  /** Answers, and turns the agent away. */
+  refuses = false
   /** Takes calls and never answers them. */
   silent = false
   /** Answers like a released Worktable, whose results don't name it. */
@@ -65,6 +67,7 @@ class FakeWorktable {
 
   async call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
     if (!this.up) throw new Error("connection refused")
+    if (this.refuses) throw new WorktableRefused()
     this.calls.push({ name, args })
     if (this.silent) throw new NoAnswerInTime()
     if (this.delay) await sleep(this.delay, signal)
@@ -313,6 +316,28 @@ describe("a router across three Worktables", () => {
     northwind.deliveries.push("msg-northwind")
     expect(error(await call("worktable_delivery_claim", {}))).toMatchObject({ code: "outcome_unknown" })
     expect(northwind.deliveries).toEqual(["msg-northwind"])
+  })
+
+  it("tells a Worktable that turned the agent away from one it can't reach", async () => {
+    const { ana, acme, call } = setup()
+    ana.refuses = true
+    const refused = {
+      code: "worktable_refused",
+      error: "Ana's Worktable, your Default Worktable, didn't accept this agent's sign-in, so trying again won't help.",
+    }
+    expect(error(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toEqual(refused)
+    // While it counts as down, the router answers for it the same way.
+    expect(error(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toEqual(refused)
+    // Reads go on elsewhere, and a search names it.
+    expect(data(await call("worktable_docs_read", { docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
+    expect(text(await call("worktable_search", { query: "plan" }))).toContain(
+      `Ana's Worktable (@${ANA}, your Default) didn't accept this agent's sign-in, so these results leave it out.`
+    )
+    acme.refuses = true
+    expect(error(await call("worktable_docs_write", { docPath: "plan", worktable: "Acme" }))).toMatchObject({
+      code: "worktable_refused",
+      error: `Acme (@${ACME}) didn't accept this agent's sign-in, so trying again won't help.`,
+    })
   })
 
   it("treats a Worktable the host saw miss as unreachable, even after it answered", async () => {

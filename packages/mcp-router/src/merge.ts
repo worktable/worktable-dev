@@ -34,10 +34,15 @@ function interleave<T>(lists: T[][]): T[] {
   return merged
 }
 
-function lateLine(late: Named[]): string[] {
-  if (late.length === 0) return []
+function lateLine(late: Named[], refused: Named[] = []): string[] {
+  const them = (worktables: Named[]) => (worktables.length === 1 ? "it" : "them")
   return [
-    `${late.map(describeWorktable).join(", ")} can't be reached right now, so these results leave ${late.length === 1 ? "it" : "them"} out.`,
+    ...(late.length
+      ? [`${late.map(describeWorktable).join(", ")} can't be reached right now, so these results leave ${them(late)} out.`]
+      : []),
+    ...(refused.length
+      ? [`${refused.map(describeWorktable).join(", ")} didn't accept this agent's sign-in, so these results leave ${them(refused)} out.`]
+      : []),
   ]
 }
 
@@ -85,7 +90,7 @@ export function mergeSearch(
   tool: string,
   results: PerWorktable<ToolResult>,
   late: Named[],
-  options: { maxResults?: number } = {}
+  options: { maxResults?: number; refused?: Named[] } = {}
 ): ToolResult | undefined {
   const ok = answered(results)
   if (ok.length === 0) return results.find((entry) => entry.result.isError)?.result
@@ -141,7 +146,7 @@ export function mergeSearch(
     })
   // In the data's notices, which every search lists: some clients show the agent only the data.
   const notices = joinedNotices([
-    ...lateLine(late),
+    ...lateLine(late, options.refused),
     ...failed,
     ...ok.map(({ result }) => result.structuredContent["notices"]),
   ])

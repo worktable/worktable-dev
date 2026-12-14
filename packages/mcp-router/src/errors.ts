@@ -6,6 +6,7 @@ export type RouterErrorCode =
   | "unknown_worktable"
   | "default_unreachable"
   | "worktable_unreachable"
+  | "worktable_refused"
   | "space_elsewhere"
   | "outcome_unknown"
 
@@ -64,6 +65,15 @@ export function worktableUnreachable(worktable: Named): RouterError {
     message: worktable.isDefault
       ? `${worktable.name}, your Default Worktable, can't be reached right now. Try again later.`
       : `${worktable.name} (@${worktable.handle}) can't be reached right now. Try again later.`,
+  }
+}
+
+/** The Worktable answered and turned the agent away: trying again won't help. */
+export function worktableRefused(worktable: Named): RouterError {
+  const who = worktable.isDefault ? `${worktable.name}, your Default Worktable,` : `${worktable.name} (@${worktable.handle})`
+  return {
+    code: "worktable_refused",
+    message: `${who} didn't accept this agent's sign-in, so trying again won't help.`,
   }
 }
 

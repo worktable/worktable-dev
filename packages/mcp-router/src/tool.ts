@@ -47,3 +47,19 @@ export class NoAnswerInTime extends Error {
 export function isNoAnswerInTime(error: unknown): boolean {
   return (error as { noAnswerInTime?: unknown } | null)?.noAnswerInTime === true
 }
+
+/**
+ * What a host throws when a Worktable answered and turned the agent away
+ * (401 or 403): it is up, and trying again won't change its answer.
+ */
+export class WorktableRefused extends Error {
+  readonly worktableRefused = true
+  constructor(message = "The Worktable didn't accept the agent's sign-in.") {
+    super(message)
+  }
+}
+
+/** Whether `error` says a Worktable turned the agent away, from any copy of this package. */
+export function isWorktableRefused(error: unknown): boolean {
+  return (error as { worktableRefused?: unknown } | null)?.worktableRefused === true
+}

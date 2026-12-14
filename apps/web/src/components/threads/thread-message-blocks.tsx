@@ -4,6 +4,7 @@ import { ImageViewControl } from "@/components/viewer/image-view-control"
 import "@/styles/document-controls.css"
 
 export { MarkdownPre } from "@/components/document/markdown-blocks"
+export { CodeBlock } from "@/components/document/code-block"
 export { DataTooltips } from "@/components/document/data-tooltip"
 export { ImageViewControl }
 

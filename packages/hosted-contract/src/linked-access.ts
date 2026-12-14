@@ -128,6 +128,25 @@ export const LocalAppIntent = z
 export type LocalAppIntent = z.infer<typeof LocalAppIntent>
 
 /**
+ * The owner chose Add to Your Worktables for an agent connected straight to
+ * this linked Worktable (agent-router preview): its next sign-in to Cloud
+ * from the same app, within a day, is that agent. Sent by the device with its
+ * owner's Cloud session. Cloud versions without it answer 404.
+ */
+export const LOCAL_AGENT_MOVE_PATH = "/gateway/local/agent-move"
+export const LocalAgentMove = z
+  .object({
+    enrollment: LinkedEnrollment,
+    /** Its connection id here, as the heartbeat reports it. */
+    connectionId: z.string().min(1).max(128),
+    platform: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    /** The app's OAuth client, when it signed in here with one. */
+    clientId: z.string().min(1).max(512).nullable(),
+  })
+  .strict()
+export type LocalAgentMove = z.infer<typeof LocalAgentMove>
+
+/**
  * Share requests a device serves beyond the original contract. Each request
  * that needs one goes only to a device whose current boot named it in its
  * heartbeat. Older devices name none and reject the newer claims outright,
@@ -168,6 +187,11 @@ export const LINKED_CAPABILITIES = {
    * from Cloud's agent list.
    */
   DIRECT_AGENTS: "direct-agents",
+  /**
+   * `replaces` on MCP grants: the agent's first request through Cloud after
+   * Add to Your Worktables names the direct connection it takes over.
+   */
+  AGENT_MOVES: "agent-moves",
 } as const
 
 /**
@@ -508,6 +532,11 @@ export const LinkedRequestGrant = z.discriminatedUnion("kind", [
       headers: LinkedMcpHeaders.optional(),
       /** Only to a device whose current boot reported `analytics-report`. */
       analytics: LinkedAnalyticsGrant.optional(),
+      /**
+       * Only to a device whose current boot reported `agent-moves`: the
+       * direct connection this agent takes over, from Add to Your Worktables.
+       */
+      replaces: z.string().min(1).max(128).optional(),
     })
     .strict(),
   z

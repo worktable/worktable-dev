@@ -37,7 +37,11 @@ import { currentTeamWorktable } from "./team-database.ts"
 import { resolveCloudTeamAgentCredential } from "./team-cloud.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { linkedGrokBotParticipantKey } from "./grok-bot-store.ts"
-import { noteLinkedApp } from "./agent-connection-store.ts"
+import {
+  carryOverDirectAgent,
+  movedParticipantKey,
+  noteLinkedApp,
+} from "./agent-connection-store.ts"
 import { applyDirectAgentGrant } from "./linked-direct-agents.ts"
 import {
   clearPendingUploads,
@@ -399,10 +403,20 @@ export async function createLinkedIngress(options: {
           authorizedBy: `workos:${binding.ownerSubject}`,
           ...(!currentTeamWorktable()
             ? {
-                participantKey: await linkedGrokBotParticipantKey(
-                  grant.principalId,
-                  grant.displayName
-                ),
+                // An agent that took over one connected straight here (Add
+                // to Your Worktables) answers as it.
+                participantKey:
+                  (grant.replaces
+                    ? await carryOverDirectAgent(
+                        grant.principalId,
+                        grant.replaces
+                      )
+                    : undefined) ??
+                  (await movedParticipantKey(grant.principalId)) ??
+                  (await linkedGrokBotParticipantKey(
+                    grant.principalId,
+                    grant.displayName
+                  )),
               }
             : {}),
         },

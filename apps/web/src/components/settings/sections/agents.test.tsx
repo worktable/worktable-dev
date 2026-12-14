@@ -203,6 +203,41 @@ test("once Cloud keeps the agent list, each agent says which Worktables it works
   }
 })
 
+test("an agent connected here alone can be added to the owner's other Worktables, unless it's paired here", () => {
+  for (const [platform, offered] of [
+    ["codex", true],
+    ["openclaw", false],
+  ] as const) {
+    const client = new QueryClient()
+    client.setQueryData(["system", "connection"], {
+      mcpAuthMode: "local-token",
+      agentPairing: true,
+    })
+    client.setQueryData(["agent-connections", false], {
+      connections: [
+        {
+          ...agent,
+          id: `agent:${platform}`,
+          displayName: "Scout",
+          platform,
+          access: "edit",
+          reach: {
+            worktables: ["Here"],
+            cloudMcpUrl: "https://cloud.example/api/mcp",
+          },
+        },
+      ],
+    })
+    try {
+      const worktables = render(client).split('aria-label="Worktables"')[1]
+      expect(worktables).toContain("Only Here")
+      expect(worktables?.includes(">Add to Your Worktables<")).toBe(offered)
+    } finally {
+      client.clear()
+    }
+  }
+})
+
 test("on a Team, an admin sets a member's agent's access and removes it, and only its member changes the rest", () => {
   initializeBrowserTeamContext({
     worktableId: "wt",

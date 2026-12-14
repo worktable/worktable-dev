@@ -28,7 +28,12 @@ import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
 import { setAppDirOverride } from "./app-storage.ts"
 import { verifyToken } from "./token-store.ts"
-import { resolveParticipant } from "./participant-store.ts"
+import {
+  findParticipant,
+  participantKey,
+  resolveParticipant,
+} from "./participant-store.ts"
+import { localSpaceLimitForKey } from "./local-agent-spaces.ts"
 import { cloudTaskFor, saveCloudTask } from "./cloud-task-store.ts"
 import { rotateWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import { hashSharePassword } from "./share-link-credentials.ts"
@@ -52,6 +57,7 @@ import { noteSpaceChanged } from "./workspace-read-model.ts"
 import {
   createAgentCredential,
   listAgentConnections,
+  updateAgentConnection,
 } from "./agent-connection-store.ts"
 import { disconnectLink } from "./linked-runtime.ts"
 import {
@@ -1407,4 +1413,69 @@ it("Cloud changes or removes an agent connected straight to the device, and noth
   ).toBe(false)
   expect(await cloudTaskFor(participant.id)).toBeUndefined()
   expect((await send("DELETE", {})).status).toBe(404)
+})
+
+it("an agent added to the owner's Worktables carries over the one connected straight here", async () => {
+  const codex = await createAgentCredential({
+    label: "codex",
+    groups: permissionGroupsForLevel("edit"),
+  })
+  await updateAgentConnection(codex.connection.id, {
+    spaceIds: ["space"],
+    icon: "rocket",
+  })
+  // It has worked here, so it is a participant in threads.
+  const verified = (await verifyToken(codex.token))!
+  const { participant } = await resolveParticipant(verified)
+  const principalId = "oauth:codex-client:user_owner:i:laptop"
+  const call = async (replaces?: string) =>
+    fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: {
+          ...grant,
+          principalId,
+          displayName: "Codex",
+          ...(replaces ? { replaces } : {}),
+        },
+        method: "POST",
+        path: "/api/mcp",
+        body: new TextEncoder().encode(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+        ),
+      })
+    )
+  expect((await call(codex.connection.id)).status).toBe(200)
+  // Its key is retired; it is the app through Link now, as the same
+  // participant and still limited to its Space.
+  expect(await verifyToken(codex.token)).toBeNull()
+  const listed = await listAgentConnections()
+  expect(listed.some((c) => c.id === codex.connection.id)).toBe(false)
+  const moved = listed.find((c) => c.link)
+  expect(moved?.participant?.id).toBe(participant.id)
+  expect(moved?.spaceIds).toEqual(["space"])
+  expect(moved?.icon).toBe("rocket")
+  // It can still be messaged, and its Spaces are the app's alone now.
+  expect((await findParticipant(participant.id))?.id).toBe(participant.id)
+  await updateAgentConnection(moved!.id, { spaceIds: null })
+  expect(localSpaceLimitForKey(participantKey(verified))).toBeNull()
+  // Later requests name nothing to take over, and stay that participant.
+  expect((await call()).status).toBe(200)
+  const again = (await listAgentConnections()).filter((c) => c.link)
+  expect(again).toHaveLength(1)
+  expect(again[0]?.participant?.id).toBe(participant.id)
+  // A connection that's gone carries nothing over.
+  expect((await call(codex.connection.id)).status).toBe(200)
+  // Connected straight here again, it keeps to the Spaces set for it now.
+  const back = await createAgentCredential({
+    label: "codex",
+    groups: permissionGroupsForLevel("edit"),
+  })
+  expect(back.connection.id).toBe(codex.connection.id)
+  await updateAgentConnection(back.connection.id, { spaceIds: ["space"] })
+  expect(
+    localSpaceLimitForKey(participantKey((await verifyToken(back.token))!))
+  ).toEqual(new Set(["space"]))
 })

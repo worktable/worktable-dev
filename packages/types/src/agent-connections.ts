@@ -443,7 +443,12 @@ export interface AgentConnection {
    * keeps the one agent list (agent-router preview). `cloudUrl` is its page
    * on Cloud when Cloud keeps it. Absent: the page stays as it was.
    */
-  reach?: { worktables: string[]; cloudUrl?: string }
+  reach?: {
+    worktables: string[]
+    cloudUrl?: string
+    /** For one connected straight here: Cloud's MCP address it can move to. */
+    cloudMcpUrl?: string
+  }
 }
 
 export interface AgentConnectionInventory {

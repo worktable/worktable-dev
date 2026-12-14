@@ -19,6 +19,7 @@ import {
 import { getWorkspaceRoot, workspaceCacheKey } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { logError } from "./debug-log.ts"
+import { movedAgentKey } from "./local-agent-spaces.ts"
 
 interface ParticipantBinding {
   key: string
@@ -477,6 +478,8 @@ export async function listParticipantBindings(): Promise<
   }
   return file.bindings
     .filter((binding) => {
+      // It works through Cloud now, as the same participant.
+      if (movedAgentKey(binding.key)) return true
       const credentialAgent = localCredentialAgentForBinding(binding.key)
       if (credentialAgent) {
         const credentialActive = localAgentCredentials.get(credentialAgent)

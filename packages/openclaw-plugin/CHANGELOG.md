@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.30
+
+- The agent can open photos and files sent in a thread and send its own. A message with an attachment tells it how. Needs Worktable 0.1.59 or later.
+
 ## 0.0.29
 
 - With agent previews on, the agent catches up on a conversation in one turn: everything new since it last answered, who wrote what, and which lines ask it. One reply answers every request in the turn. When nothing asks it, the agent can stay quiet and the turn ends without a post. When others wrote while it was answering, it reads them before it posts. A turn with one request reads as that message alone, so the owner's OpenClaw commands still work. Needs Worktable 0.1.58 or later with preview tools on; with an older one or previews off, messages come one at a time as before.

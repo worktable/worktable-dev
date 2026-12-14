@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.10
+
+- Hermes can open photos and files sent in a thread and send its own. A message with an attachment tells it how. Needs Worktable 0.1.59 or later.
+
 ## 0.1.9
 
 - With preview tools on in Worktable, Hermes catches up on a conversation in one turn: everything new since it last answered, who wrote what, and which lines ask it. One reply answers every request in the turn. When nothing asks it, Hermes is told no reply is needed and can stay quiet; its silence notice is never posted. When others wrote while it was answering, it reads them before it posts. Needs Worktable 0.1.58 or later; with an older one or previews off, messages come one at a time as before.

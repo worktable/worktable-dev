@@ -93,6 +93,7 @@ function controlsChunk(id: string) {
     return "sidebar-actions"
   if (
     id.endsWith("/apps/web/src/components/document/data-tooltip.tsx") ||
+    id.endsWith("/apps/web/src/components/document/doc-details.tsx") ||
     id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts")
   )
     return "reading-controls"

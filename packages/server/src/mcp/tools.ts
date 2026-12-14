@@ -3,7 +3,11 @@ import { takeResultMedia } from "./media.ts"
 import { ambientNotices } from "../pending-ambient.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillChangeNotice } from "../skill-notices.ts"
-import { currentRequestIdentity } from "../team-policy.ts"
+import type { AnalyticsFailureReason } from "@worktable/types/analytics"
+import { HtmlPermissionError } from "../html-permission-authority.ts"
+import { ManagedDocumentAdmissionError } from "../document-identity-admission.ts"
+import { StorageLimitError } from "../storage-limit.ts"
+import { TeamAccessError, currentRequestIdentity } from "../team-policy.ts"
 import { passageTargetForReader, readsDocs } from "../annotation-store.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { McpSurface } from "./surface.ts"
@@ -24,7 +28,7 @@ import {
   type ResolvedOperation,
   type WorktableToolName,
 } from "./operations.ts"
-import { dispatchOperation } from "./dispatcher.ts"
+import { dispatchOperation, OperationFailure } from "./dispatcher.ts"
 import { registerCompanyKnowledgeTools } from "./company-knowledge.ts"
 import {
   assertPublicOperationOutput,
@@ -402,7 +406,7 @@ export function registerTools(
     const analyticsOperation = operations.length === 1 ? operations[0]!.id : "compound"
     // A waiting agent learns only that it waits, and where.
     if (options?.joinPending) {
-      captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted)
+      captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted, "approval_pending")
       const listing =
         surface === "preview" &&
         operations.length === 1 &&
@@ -423,6 +427,10 @@ export function registerTools(
       let data: Record<string, unknown> = {}
       const media: Array<ReturnType<typeof takeResultMedia>["content"][number]> = []
       let last: { operation: ResolvedOperation; result: Record<string, unknown> } | null = null
+      // A reply that also resolves its comment: once the reply is saved, a
+      // resolve that fails returns the reply with a note, so a retry doesn't
+      // post the reply again.
+      let unresolved: string | null = null
       for (const resolved of operations) {
         // A file attached in ChatGPT goes with upload, the one operation that takes one.
         const operation =
@@ -458,7 +466,13 @@ export function registerTools(
               },
             })
           },
+        }).catch((error: unknown) => {
+          if (resolved.id !== "annotations.resolve" || last?.operation.id !== "annotations.reply")
+            throw error
+          unresolved = error instanceof Error ? error.message : String(error)
+          return null
         })
+        if (result === null) break
         const { data: resultData, content } = takeResultMedia(result)
         const linked = addUrlToSendInChat(
           definition.resultLink,
@@ -478,7 +492,10 @@ export function registerTools(
       // What waits on the agent rides beside the result, and on the preview
       // surface, a line when its skills changed.
       const reader = identity ? { ...identity, ...sameCaller(identity), scopes } : null
-      const notices =
+      const resolveNote = unresolved
+        ? `The reply was posted, but resolving the comment failed: ${unresolved} Resolve it on its own with annotationId and resolved: true; don't send the reply again.`
+        : null
+      const ambient =
         reader && last
           ? [
               await ambientNotices(
@@ -494,6 +511,7 @@ export function registerTools(
               .filter(Boolean)
               .join("\n\n") || null
           : null
+      const notices = [resolveNote, ambient].filter(Boolean).join("\n\n") || null
       captureMcpCall(toolName, analyticsOperation, "success", performance.now() - analyticsStarted)
       // Some clients show the model only the structured content, others
       // only the text, so the notices go in both.
@@ -510,7 +528,7 @@ export function registerTools(
         ],
       }
     } catch (error) {
-      captureMcpCall(toolName, analyticsOperation, "error", performance.now() - analyticsStarted)
+      captureMcpCall(toolName, analyticsOperation, "error", performance.now() - analyticsStarted, failureReason(error))
       return errorResult(error)
     }
   }
@@ -564,10 +582,18 @@ export function registerTools(
         outputSchema: CATALOG_OUTPUT_SCHEMAS[surface].get(tool.name),
       },
       async (args: Record<string, unknown>, extra: CallExtra) => {
+        const started = performance.now()
         let routed
         try {
           routed = routeCatalogCall(tool, surface === "preview" ? withOwnSpaceIds(args) : args)
         } catch (error) {
+          captureMcpCall(
+            tool.name,
+            error instanceof ToolArgumentError ? error.operation : "unresolved",
+            "error",
+            performance.now() - started,
+            failureReason(error)
+          )
           if (error instanceof ToolArgumentError) return mkErr(error.message)
           if (error instanceof WrongWorktableError) return errorResult(error)
           throw error
@@ -629,6 +655,17 @@ function waitingState() {
   return here
     ? { ...response, content: [...response.content, { type: "text" as const, text: worktableLine(here) }] }
     : response
+}
+
+function failureReason(error: unknown): AnalyticsFailureReason {
+  if (error instanceof OperationFailure) return error.reason
+  if (error instanceof ToolArgumentError || error instanceof MermaidDocumentValidationError) return "validation"
+  if (error instanceof TeamAccessError || error instanceof HtmlPermissionError) return "permission"
+  if (error instanceof WrongWorktableError) return "wrong_worktable"
+  if (error instanceof ManagedDocumentAdmissionError) return "document_admission"
+  if (error instanceof StorageLimitError) return "storage_limit"
+  if (error instanceof PublicOperationOutputError) return "invalid_output"
+  return "unknown"
 }
 
 function errorResult(error: unknown) {

@@ -28,14 +28,19 @@ export function ok(data: unknown) {
 
 export { JOIN_PENDING_MESSAGE }
 
+// Keep the refusal category off the wire and independent of the tool's text.
+const accessRefusals = new WeakMap<object, "permission" | "approval_pending">()
+
 /**
  * The answer to every call from an agent an owner or admin hasn't approved
  * yet, in the shape other refusals with a code take.
  */
 export function mkJoinPendingErr() {
-  return mkErr(
+  const result = mkErr(
     JSON.stringify({ error: JOIN_PENDING_MESSAGE, code: "join_pending" }, null, 2)
   )
+  accessRefusals.set(result, "approval_pending")
+  return result
 }
 
 export function mkErr(message: string) {
@@ -56,8 +61,6 @@ const ACCESS_LABELS = {
   "read-only": "Read Only",
 } as const
 
-const accessRefusals = new WeakSet<object>()
-
 /**
  * A call refused for the agent's access, naming the lowest access level that
  * allows it. No OAuth challenge: signing in again never adds access here,
@@ -71,11 +74,10 @@ export function mkAccessErr(toolName: string, requiredScope: string) {
       ? `${toolName} isn't available to agents here.`
       : `${toolName} needs ${label} access, which this agent doesn't have here. Its owner can change its access in Settings → Agents.`
   )
-  accessRefusals.add(result)
+  accessRefusals.set(result, "permission")
   return result
 }
 
-/** Whether a tool result is a refusal for the agent's access. */
-export function isAccessRefusal(result: unknown): boolean {
-  return typeof result === "object" && result !== null && accessRefusals.has(result)
+export function accessRefusalReason(result: unknown) {
+  return typeof result === "object" && result !== null ? accessRefusals.get(result) : undefined
 }

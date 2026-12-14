@@ -1,7 +1,6 @@
 import { useEffect } from "react"
 import { useRouterState } from "@tanstack/react-router"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
-import { noteScreen, screenOfRoute } from "@/lib/screen-views"
 
 /** Notes each screen a person shows on Cloud; nothing elsewhere. */
 export function ScreenViews({ settingsOpen }: { settingsOpen: boolean }) {
@@ -9,7 +8,13 @@ export function ScreenViews({ settingsOpen }: { settingsOpen: boolean }) {
   const routeId = useRouterState({ select: (state) => state.matches.at(-1)?.routeId })
   useEffect(() => {
     if (!cloud) return
-    noteScreen(settingsOpen ? "settings" : screenOfRoute(routeId))
+    // Keep optional reporting off the render path and out of local builds' startup.
+    const at = Date.now()
+    void import("@/lib/screen-views")
+      .then(({ noteScreen, screenOfRoute }) => {
+        noteScreen(settingsOpen ? "settings" : screenOfRoute(routeId), at)
+      })
+      .catch(() => undefined)
   }, [cloud, routeId, settingsOpen])
   return null
 }

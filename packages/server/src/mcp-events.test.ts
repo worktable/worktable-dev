@@ -15,6 +15,8 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { createAnnotation } from "./annotation-store.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import {
+  CLOUD_AUTO_REPLY_META,
+  cloudAutoReplies,
   EventsError,
   privateAddress,
   startMcpEventsRuntime,
@@ -500,6 +502,28 @@ describe("MCP Events", () => {
     } finally {
       link.revoke()
     }
+  })
+
+  it("takes Cloud's own subscription for an agent's Auto-reply only over Link, and only to a relay address", async () => {
+    const relay = `https://app.worktable.cloud/api/mcp/events/relay/${"b".repeat(64)}/relay_0123456789abcdefghijkl`
+    const cloud = { [CLOUD_AUTO_REPLY_META]: true }
+    const delivery = { mode: "webhook", url: relay, secret: SECRET }
+    const transport = callback([])
+    // Without Link the mark means nothing: it is the agent's own subscription.
+    await subscribe(caller, params({ delivery, _meta: cloud }), transport)
+    expect(await cloudAutoReplies()).toEqual(new Set())
+    expect((await watchingParticipants()).has(participantId)).toBe(true)
+    await unsubscribe(caller, params({ delivery: { mode: "webhook", url: relay } }))
+
+    // Over Link it is Cloud's, kept apart from what the agent watches itself.
+    const linked = { ...caller, link: "d".repeat(32) }
+    await subscribe(linked, params({ delivery, _meta: cloud }), transport)
+    expect(await cloudAutoReplies()).toEqual(new Set([participantId]))
+    expect((await watchingParticipants()).has(participantId)).toBe(false)
+    // Only to one of Cloud's relay addresses.
+    expect(
+      await subscribe(linked, params({ _meta: cloud }), transport).catch((error) => error)
+    ).toMatchObject({ code: -32602 })
   })
 
   it("refuses private addresses in every spelling, IPv4 inside IPv6 included", () => {

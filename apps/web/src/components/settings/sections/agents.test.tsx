@@ -5,9 +5,14 @@ import {
   initializeBrowserTeamContext,
   resetBrowserTeamContext,
 } from "@/lib/team-context"
+import { openSettings, settingsAgent } from "@/lib/settings-open"
 import { AccessTokensGroup, AgentsSection } from "./agents"
 
 afterEach(() => resetBrowserTeamContext())
+
+/** A time this many days before now, so a fixture never ages into "not used". */
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 24 * 60 * 60_000).toISOString()
 
 const agent = {
   authKind: "local-token",
@@ -71,7 +76,7 @@ test("each agent is a row, and the first opens beside the list with its access, 
           machine: "studio-mac",
           access: "edit",
           spaceIds: null,
-          connectedAt: "2026-10-24T10:00:00Z",
+          connectedAt: daysAgo(10),
           autoReply: { kind: "called", state: "on" },
         },
         // Left from WorkOS Agent Registration, which is retired: it still
@@ -147,6 +152,54 @@ test("each agent is a row, and the first opens beside the list with its access, 
     } finally {
       client.clear()
     }
+  }
+})
+
+test("once Cloud keeps the agent list, each agent says which Worktables it works in", () => {
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], {
+    mcpAuthMode: "local-token",
+    agentPairing: true,
+  })
+  const cloudUrl = "https://cloud.example/gateway/agents/agent?key=claude"
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      {
+        ...agent,
+        id: "acn_link_claude",
+        authKind: "oauth",
+        displayName: "Claude",
+        platform: "claude",
+        access: null,
+        target: { kind: "mcp-client", clientId: null },
+        lastSeenAt: new Date().toISOString(),
+        link: { manageUrl: cloudUrl },
+        reach: { worktables: ["Here", "Acme", "Northwind"], cloudUrl },
+      },
+      {
+        ...agent,
+        id: "agent:codex",
+        displayName: "Codex",
+        access: "edit",
+        reach: { worktables: ["Here"] },
+      },
+    ],
+  })
+  try {
+    const html = render(client)
+    const rows = html
+      .split("<button")
+      .filter((part) => part.includes("data-agent-row"))
+    expect(rows[0]).toContain("3 Worktables")
+    expect(rows[1]).not.toContain("Worktables")
+    // Claude opens first: Cloud keeps it, so its Worktables open Cloud.
+    const worktables = html.slice(html.indexOf('aria-label="Worktables"'))
+    expect(worktables).toContain("Here, Acme and Northwind")
+    expect(worktables).toContain(`href="${cloudUrl}"`)
+    expect(html).not.toContain("Worktable Link")
+    expect(html).not.toContain("Cloud holds its sign-in")
+  } finally {
+    client.clear()
   }
 })
 
@@ -235,7 +288,7 @@ test("on a Team, a member's agent asking to join opens first for an admin, with 
         memberId: "member:admin",
         access: "edit",
         spaceIds: null,
-        lastSeenAt: "2026-12-06T11:00:00Z",
+        lastSeenAt: daysAgo(1),
         canManage: true,
         canManageAccess: true,
       },
@@ -319,24 +372,22 @@ test("a member sees a team agent's access without changing it", () => {
 test("agents are listed by when they were last seen, and with none, Add Agent opens beside the list", () => {
   const client = new QueryClient()
   client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
-  const at = (day: number) =>
-    `2026-11-${String(day).padStart(2, "0")}T10:00:00Z`
   client.setQueryData(["agent-connections", false], {
     connections: [
-      { ...agent, id: "a", displayName: "Never Seen", connectedAt: at(20) },
-      { ...agent, id: "b", displayName: "Seen Early", lastSeenAt: at(2) },
+      { ...agent, id: "a", displayName: "Never Seen", connectedAt: daysAgo(8) },
+      { ...agent, id: "b", displayName: "Seen Early", lastSeenAt: daysAgo(26) },
       {
         ...agent,
         id: "c",
         displayName: "Seen Late",
-        lastSeenAt: at(28),
+        lastSeenAt: daysAgo(1),
         autoReply: { kind: "session", state: "off" },
       },
       {
         ...agent,
         id: "d",
         displayName: "Never Seen Older",
-        connectedAt: at(1),
+        connectedAt: daysAgo(27),
       },
     ].map((item) => ({ access: "edit", ...item })),
   })
@@ -380,6 +431,91 @@ test("agents are listed by when they were last seen, and with none, Add Agent op
     expect(empty).toContain('aria-label="Add Agent"')
     expect(empty).toContain('aria-label="Apps"')
     expect(empty).toContain('aria-label="Other Ways to Connect"')
+  } finally {
+    client.clear()
+  }
+})
+
+test("agents not used in 90 days wait at the end, and Remove All lists the ones that can go", () => {
+  const client = new QueryClient()
+  client.setQueryData(["system", "connection"], { mcpAuthMode: "local-token" })
+  client.setQueryData(["agent-connections", false], {
+    connections: [
+      { ...agent, id: "busy", displayName: "Busy", lastSeenAt: daysAgo(2) },
+      // Added lately and not used yet: still new, not stale.
+      { ...agent, id: "new", displayName: "New", connectedAt: daysAgo(30) },
+      {
+        ...agent,
+        id: "old",
+        displayName: "Old Codex",
+        machine: "old-laptop",
+        lastSeenAt: daysAgo(120),
+      },
+      { ...agent, id: "idle", displayName: "Idle", connectedAt: daysAgo(200) },
+      // Cloud holds a Link app's sign-in, so it isn't removed here.
+      {
+        ...agent,
+        id: "acn_link",
+        authKind: "oauth",
+        displayName: "Linked",
+        platform: "chatgpt",
+        access: null,
+        target: { kind: "mcp-client", clientId: null },
+        lastSeenAt: daysAgo(100),
+        link: { manageUrl: "https://cloud.example/linked/agents" },
+      },
+    ].map((item) => ({ access: "edit", ...item })),
+  })
+  const rows = (html: string) =>
+    html
+      .split("<button")
+      .filter((part) => part.includes("data-agent-row"))
+      .map((part) => part.slice(0, part.indexOf("</button>")))
+  try {
+    const list = render(client)
+    const names = rows(list).map(
+      (row) => row.match(/font-medium text-foreground[^"]*">([^<]+)</)?.[1]
+    )
+    expect(names).toEqual([
+      "Busy",
+      "New",
+      "Linked",
+      "Old Codex",
+      "Idle",
+      "Add Agent",
+      "Advanced",
+    ])
+    // The heading sits between the agents in use and the stale ones.
+    const heading = list.indexOf(">Not Used in 90 Days<")
+    expect(heading).toBeGreaterThan(list.indexOf(">New<"))
+    expect(heading).toBeLessThan(list.indexOf(">Linked<"))
+    expect(rows(list)[3]).toContain("old-laptop · Last used")
+    expect(rows(list)[4]).toContain("Never used")
+    expect(list).toContain(">Remove All<")
+
+    // Opened, Remove All names the stale agents that can be removed.
+    const page = globalThis as { window?: unknown }
+    const before = page.window
+    page.window ??= { dispatchEvent: () => true }
+    try {
+      openSettings("agents", "~unused")
+    } finally {
+      page.window = before
+    }
+    let pane: string
+    try {
+      pane = render(client)
+    } finally {
+      settingsAgent(true)
+    }
+    const at = pane.indexOf('aria-label="Not Used in 90 Days"')
+    expect(at).toBeGreaterThan(-1)
+    const section = pane.slice(at)
+    expect(section).toContain(">Old Codex<")
+    expect(section).toContain(">Idle<")
+    expect(section).not.toContain(">Linked<")
+    expect(section).not.toContain(">Busy<")
+    expect(section).toContain(">Remove 2 Agents<")
   } finally {
     client.clear()
   }

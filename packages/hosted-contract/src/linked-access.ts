@@ -162,6 +162,12 @@ export const LINKED_CAPABILITIES = {
    * and saves on its answer, and Cloud sends them.
    */
   ANALYTICS_REPORT: "analytics-report",
+  /**
+   * `POST` and `DELETE /linked/direct-agents` with `direct-agent` grants:
+   * the owner changes or removes an agent connected straight to the device
+   * from Cloud's agent list.
+   */
+  DIRECT_AGENTS: "direct-agents",
 } as const
 
 /**
@@ -217,6 +223,61 @@ export type WorktableProfileReport = z.infer<typeof WorktableProfileReport>
 /** The most a heartbeat's profile may take; a device leaves out Spaces past it. */
 export const LINKED_PROFILE_MAX_BYTES = 32 * 1024
 
+/** A calendar day, `2026-12-13`. */
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
+/**
+ * One of the owner's agents connected straight to a linked Worktable, as it
+ * reports them once Cloud keeps the one agent list (agent-router preview).
+ * Cloud lists it beside the agents that reach the Worktable through Cloud.
+ */
+export const LinkedDirectAgent = z
+  .object({
+    /** Its connection id on the Worktable. */
+    id: z.string().min(1).max(128),
+    name: z.string().trim().min(1).max(100),
+    platform: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    machine: z.string().max(100).nullable(),
+    access: z.enum(["edit", "read-reply", "read-only", "custom"]).nullable(),
+    addedOn: day.nullable(),
+    lastUsedOn: day.nullable(),
+    /**
+     * An OpenClaw or Hermes install, hashed, so Cloud shows one install
+     * paired with several Worktables as one agent.
+     */
+    install: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  })
+  .strict()
+export type LinkedDirectAgent = z.infer<typeof LinkedDirectAgent>
+
+/** The most direct agents a heartbeat reports: the most recently used. */
+export const LINKED_DIRECT_AGENTS_MAX = 50
+
+/** Which list of members a Worktable holds; opaque to it. */
+export const LinkedMembersRevision = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
+
+/**
+ * An agent that reaches a linked Worktable through Cloud, as Cloud lists it
+ * in a heartbeat's reply. The Worktable lists these in place of the apps it
+ * has seen call it, so an agent shows before its first call and goes once
+ * Cloud removes it.
+ */
+export const LinkedMember = z
+  .object({
+    /** Cloud's agent key; a call from it comes as this, or `<key>:w:<id>`. */
+    key: z.string().min(1).max(512),
+    name: z.string().trim().min(1).max(100),
+    platform: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    machine: z.string().max(100).nullable(),
+    /** The owner's Worktables it works in, this one first. */
+    worktables: z.array(z.string().max(100)).min(1).max(20),
+    lastUsedAt: z.string().datetime().nullable(),
+    /** Its page on Cloud, where it's managed for all of them. */
+    url: z.string().url().max(2048),
+  })
+  .strict()
+export type LinkedMember = z.infer<typeof LinkedMember>
+
 export const LinkedHeartbeat = z
   .object({
     workspaceEpoch: z.string().min(1).max(256),
@@ -260,6 +321,20 @@ export const LinkedHeartbeat = z
      * changes. Absent means unchanged.
      */
     profile: WorktableProfileReport.optional().catch(undefined),
+    /**
+     * The owner's direct agents, sent once Cloud says it takes them and
+     * again only when they change. Absent means unchanged.
+     */
+    directAgents: z
+      .array(LinkedDirectAgent)
+      .max(LINKED_DIRECT_AGENTS_MAX)
+      .optional()
+      .catch(undefined),
+    /**
+     * The members list the Worktable holds, sent once Cloud says it takes
+     * direct agents; the reply carries the list only when Cloud's differs.
+     */
+    membersRevision: LinkedMembersRevision.optional().catch(undefined),
   })
   .strict()
 
@@ -298,6 +373,16 @@ const LinkedHostReplyBase = z.object({
   /** Cloud saved the `profile` this heartbeat carried. */
   profileSaved: z.boolean().optional(),
   shareName: ShareName.optional().catch(undefined),
+  /**
+   * Cloud keeps the one agent list for this Worktable's owner: it takes a
+   * heartbeat's `directAgents` and `membersRevision`.
+   */
+  directAgents: z.boolean().optional(),
+  /** Cloud saved the `directAgents` this heartbeat carried. */
+  directAgentsSaved: z.boolean().optional(),
+  /** Cloud's members list, by revision; `members` comes when it differs. */
+  membersRevision: LinkedMembersRevision.optional().catch(undefined),
+  members: z.array(LinkedMember).max(200).optional().catch(undefined),
 })
 /** MCP-only deployments need no public document-sharing origins. */
 export const LinkedHostReply = z.union([
@@ -453,6 +538,15 @@ export const LinkedRequestGrant = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
+      kind: z.literal("direct-agent"),
+      /** Its connection id on the device, as the heartbeat reported it. */
+      id: z.string().min(1).max(128),
+      /** On a `POST`, the access the owner chose; a `DELETE` removes it. */
+      access: z.enum(["edit", "read-reply", "read-only"]).optional(),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal("file-link"),
       capability: FileLinkToken,
       offset: FileLinkOffset,
@@ -480,6 +574,7 @@ export const LinkedRequestClaims = z
       "/linked/health",
       "/linked/file-links/upload",
       "/linked/file-links/download",
+      "/linked/direct-agents",
     ]),
     bodyDigest: z.string().regex(/^[a-f0-9]{64}$/),
   })

@@ -87,7 +87,8 @@ export async function createHtmlDocument(
             `This path is reserved by another document: ${folderReservation.path}`
           )
         }
-        const slug = slugify(input.name)
+        if (!input.name.trim()) throw new ManagedDocumentAdmissionError("An HTML Doc needs a name.")
+        const slug = slugify(input.name) || "page"
         const base = input.folder ? `${input.folder}/${slug}` : slug
         const taken = widgetIdDedupePool(
           catalog.entries.map((entry) => ({

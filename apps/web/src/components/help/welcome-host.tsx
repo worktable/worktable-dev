@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
+import { SetupOrigin } from "@/hooks/setup-origin"
 import { useHelpEnabled } from "@/hooks/use-deployment-info"
 import { onOpenWelcome } from "@/lib/help/welcome-open"
 import { welcomeRole, welcomesOnItsOwn } from "@/lib/help/welcome"
@@ -20,7 +21,7 @@ const WelcomeDialog = lazy(() =>
  * The welcome inside the app: for someone joining a team, who skips setup,
  * and from Settings > Help's Show Again for anyone. Setup shows the owner's.
  */
-export function WelcomeHost() {
+export function WelcomeHost({ children }: { children: React.ReactNode }) {
   const enabled = useHelpEnabled()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -38,12 +39,11 @@ export function WelcomeHost() {
       role: person?.role,
       where: "app",
     })
-  if (!enabled || !person || !(again || first)) return null
-
-  return (
+  const welcome = enabled && person && (again || first) ? (
     <Suspense fallback={null}>
       <WelcomeDialog
         key={again ? "again" : "first"}
+        firstRun={first && !again}
         role={welcomeRole(person.role)}
         team={workspace?.name ?? ""}
         finishLabel={again ? "Done" : "Connect Your Agent"}
@@ -62,5 +62,13 @@ export function WelcomeHost() {
         }}
       />
     </Suspense>
+  ) : null
+
+  // A joiner can land directly on Getting Started. Its picker is still covered.
+  return (
+    <>
+      <SetupOrigin value={first ? null : "checklist"}>{children}</SetupOrigin>
+      {welcome}
+    </>
   )
 }

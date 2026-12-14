@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { lstat, readdir, statfs } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { singleDeviceTempDir } from "./test-support/single-device.ts"
 import { join, relative, sep } from "node:path"
 import { Hono } from "hono"
 import type { SpaceFile } from "@worktable/types"
@@ -159,8 +159,8 @@ async function createDoc(path: string, body: string) {
 }
 
 beforeEach(async () => {
-  workspace = mkdtempSync(join(tmpdir(), "wt-storage-ws-"))
-  app = mkdtempSync(join(tmpdir(), "wt-storage-app-"))
+  workspace = mkdtempSync(join(singleDeviceTempDir(), "wt-storage-ws-"))
+  app = mkdtempSync(join(singleDeviceTempDir(), "wt-storage-app-"))
   setWorkspaceRootOverride(workspace)
   setAppDirOverride(app)
   invalidateServerSettingsCache()

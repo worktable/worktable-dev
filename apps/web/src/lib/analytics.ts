@@ -2,6 +2,7 @@ import {
   parseAnalyticsPreference,
   type AnalyticsPreference,
 } from "@worktable/types/analytics"
+import { discardActivity } from "./screen-views"
 import { authenticatedFetch, BASE_URL } from "./http"
 
 export interface CloudAnalyticsContext {
@@ -35,5 +36,7 @@ export async function getAnalyticsContext(change?: {
     !body.distinctId.startsWith("workos:")
   )
     return null
-  return { ...body, preference: parseAnalyticsPreference(body.preference) }
+  const preference = parseAnalyticsPreference(body.preference)
+  if (change || preference?.enabled === false) discardActivity()
+  return { ...body, preference }
 }

@@ -142,6 +142,11 @@ export interface WorktableTurn {
   messages: WorktableMessage[]
   /** The messages that ask this agent to answer. */
   asks: string[]
+  /**
+   * A person's replies to this agent's own messages: each gets a response,
+   * even one saying what it can't do from here.
+   */
+  personReplies?: string[]
   /** Who connected each agent that wrote in the turn, by member id. */
   connectedBy?: Record<string, string | null>
 }

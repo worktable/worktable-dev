@@ -9,9 +9,9 @@ import type { ViewerPdf } from "./pdf-viewer-dialog"
 const loadViewer = () => import("./pdf-viewer-dialog")
 const PdfViewerDialog = lazy(loadViewer)
 
-/** The PDF cards in a Doc: a Markdown embed's, or a rich-text file block's name. */
+/** The PDF cards in a Doc: a Markdown embed's, a rich-text file block's name, or its file in the saved preview. */
 const PDF_TARGETS =
-  '[data-pdf-card], [data-content-type="file"] .bn-file-name-with-icon'
+  '[data-pdf-card], [data-file-url], [data-content-type="file"] .bn-file-name-with-icon'
 
 /**
  * The Space file a PDF card in a Doc stands for, or null for anything else,
@@ -25,6 +25,7 @@ function pdfOf(
   if (!target) return null
   const ref =
     target.getAttribute("data-pdf-card") ??
+    target.getAttribute("data-file-url") ??
     target.closest('[data-content-type="file"]')?.getAttribute("data-url")
   if (!ref) return null
   const file = sourceFileOf(resolve(ref))
@@ -77,7 +78,11 @@ export function PdfViewControl({
     }
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Enter" && event.key !== " ") return
-      if ((event.target as Element | null)?.matches?.("[data-pdf-card]"))
+      if (
+        (event.target as Element | null)?.matches?.(
+          "[data-pdf-card], [data-file-url]"
+        )
+      )
         show(event)
     }
     frame.addEventListener("pointerover", point)

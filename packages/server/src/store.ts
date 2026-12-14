@@ -693,6 +693,12 @@ export async function occupiedSpaceIds(): Promise<string[]> {
   return (await readdir(base, {withFileTypes: true})).map(entry => entry.name)
 }
 
+/** A display name need not contain any ASCII letters or digits. */
+export async function newSpaceId(name: string): Promise<string> {
+  const base = slugify(name) || `space-${crypto.randomUUID().slice(0, 8)}`;
+  return deduplicateSlug(base, await occupiedSpaceIds());
+}
+
 export async function listSpaces(): Promise<SpaceFile[]> {
   const base = baseDir();
   if (!existsSync(base)) return [];

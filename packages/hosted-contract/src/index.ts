@@ -931,6 +931,8 @@ export const TenantProvisionInput = z
     shareBaseUrl: httpUrl.optional(),
     htmlShareBaseUrl: httpUrl.optional(),
     shareName: ShareName.optional(),
+    // Verification tenants return bounded MCP reports only. No collector credentials.
+    analyticsVerification: z.literal(true).optional(),
     analytics: z.object({
       projectToken: z.string().min(1),
       apiHost: z.string().url().refine((value) => new URL(value).protocol === "https:"),
@@ -1032,7 +1034,9 @@ export function buildTenantEnv(
       parsed.browserAssertionKeyring
     ),
     [ENV.GATEWAY_SECRET]: parsed.gatewaySecret,
-    ...(parsed.analytics ? {
+    ...(parsed.analyticsVerification ? {
+      [ENV.ANALYTICS_ENABLED]: "verification",
+    } : parsed.analytics ? {
       [ENV.ANALYTICS_ENABLED]: "true",
       [ENV.ANALYTICS_TOKEN]: parsed.analytics.projectToken,
       [ENV.ANALYTICS_HOST]: parsed.analytics.apiHost,

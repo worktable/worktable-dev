@@ -1,0 +1,230 @@
+{
+  "type": "worktable.thread-deliveries",
+  "version": 4,
+  "deliveries": [
+    {
+      "messageId": "msg_jkza36m5_3ojBebGWNkCxQ7tD",
+      "threadId": "thr_jkza36m5_EPS1DxQ8IKnZty0N",
+      "location": {
+        "kind": "worktable"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_vjBUH1qwRYPAjhSsuNmiWw",
+      "identityId": "idt_vjBUH1qwRYPAjhSsuNmiWw",
+      "state": "replied",
+      "revision": 3,
+      "attempts": 1,
+      "createdAt": "2026-12-09T01:59:06.935Z",
+      "updatedAt": "2026-12-09T01:59:08.027Z",
+      "managedBy": "grok-bot"
+    },
+    {
+      "messageId": "msg_jkza36m5_2YtWf8KY5E5JSAh5",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_IXOwLI-TdEorS9G8CqHYtQ",
+      "identityId": "idt_IXOwLI-TdEorS9G8CqHYtQ",
+      "state": "replied",
+      "revision": 7,
+      "attempts": 1,
+      "createdAt": "2026-12-09T01:59:13.995Z",
+      "updatedAt": "2026-12-09T01:59:39.652Z",
+      "receivedCharacters": 43
+    },
+    {
+      "messageId": "msg_jkza36m5_b5A_bNPHZtzpIqLc",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_vjBUH1qwRYPAjhSsuNmiWw",
+      "identityId": "idt_vjBUH1qwRYPAjhSsuNmiWw",
+      "state": "failed",
+      "revision": 3,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:51:53.937Z",
+      "updatedAt": "2026-12-09T02:51:54.964Z",
+      "managedBy": "grok-bot",
+      "error": {
+        "code": "REMOTE_EXECUTION_UNCONFIRMED",
+        "retryable": false,
+        "message": "Grok Bot's execution deadline passed. Check its run before retrying; external work may have completed."
+      }
+    },
+    {
+      "messageId": "msg_jkza36m5_v8z3bXYgYkiS7WUn",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_vjBUH1qwRYPAjhSsuNmiWw",
+      "identityId": "idt_vjBUH1qwRYPAjhSsuNmiWw",
+      "state": "replied",
+      "revision": 3,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:52:08.955Z",
+      "updatedAt": "2026-12-09T02:52:09.942Z",
+      "managedBy": "grok-bot"
+    },
+    {
+      "messageId": "req_EahQyWTNGIMB",
+      "threadId": "ann_jkza36m5_PzkBuvr5IX7D",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "user",
+      "participantId": "ptc_vjBUH1qwRYPAjhSsuNmiWw",
+      "identityId": "idt_vjBUH1qwRYPAjhSsuNmiWw",
+      "state": "failed",
+      "revision": 3,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:52:10.021Z",
+      "updatedAt": "2026-12-09T02:52:10.790Z",
+      "pendingRevision": 5,
+      "comment": {
+        "spaceId": "launch",
+        "annotationId": "ann_jkza36m5_PzkBuvr5IX7D",
+        "requestId": "req_EahQyWTNGIMB",
+        "page": "doc_HttcC3XyLRWjJYZlcyi2lQ"
+      },
+      "managedBy": "grok-bot",
+      "batchId": "bat_qPjm7CdFP37dP_pD",
+      "error": {
+        "code": "REMOTE_EXECUTION_UNCONFIRMED",
+        "retryable": false,
+        "message": "Grok Bot's execution deadline passed. Check its run before retrying; external work may have completed."
+      }
+    },
+    {
+      "messageId": "req_qv-7kYeRRY8_",
+      "threadId": "ann_jkza36m5_tdUQBHS98Xtv",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "user",
+      "participantId": "ptc_vjBUH1qwRYPAjhSsuNmiWw",
+      "identityId": "idt_vjBUH1qwRYPAjhSsuNmiWw",
+      "state": "replied",
+      "revision": 3,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:52:11.050Z",
+      "updatedAt": "2026-12-09T02:52:11.928Z",
+      "pendingRevision": 6,
+      "comment": {
+        "spaceId": "launch",
+        "annotationId": "ann_jkza36m5_tdUQBHS98Xtv",
+        "requestId": "req_qv-7kYeRRY8_",
+        "page": "doc_HttcC3XyLRWjJYZlcyi2lQ"
+      },
+      "managedBy": "grok-bot",
+      "batchId": "bat_fufHWKvTdnGTbxOn",
+      "repliedUnder": "lease_jkza36m5_Wxkzyruw3CyVxhdc9Qodi22S"
+    },
+    {
+      "messageId": "msg_jkza36m5_YoZks9hiPg8Nsfov",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_IXOwLI-TdEorS9G8CqHYtQ",
+      "identityId": "idt_IXOwLI-TdEorS9G8CqHYtQ",
+      "state": "failed",
+      "revision": 9,
+      "attempts": 2,
+      "createdAt": "2026-12-09T02:52:33.078Z",
+      "updatedAt": "2026-12-09T02:53:18.396Z",
+      "error": {
+        "code": "EMPTY_REPLY",
+        "message": "OpenClaw could not complete this message (EMPTY_REPLY).",
+        "retryable": false
+      }
+    },
+    {
+      "messageId": "msg_jkza36m5_6ywiAOHuBwPwZqFE",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_IXOwLI-TdEorS9G8CqHYtQ",
+      "identityId": "idt_IXOwLI-TdEorS9G8CqHYtQ",
+      "state": "failed",
+      "revision": 5,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:53:18.583Z",
+      "updatedAt": "2026-12-09T02:53:20.704Z",
+      "error": {
+        "code": "EMPTY_REPLY",
+        "message": "OpenClaw could not complete this message (EMPTY_REPLY).",
+        "retryable": false
+      }
+    },
+    {
+      "messageId": "msg_jkza36m5_oeM2XzaL_gQ-H6bP",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_IXOwLI-TdEorS9G8CqHYtQ",
+      "identityId": "idt_IXOwLI-TdEorS9G8CqHYtQ",
+      "state": "replied",
+      "revision": 15,
+      "attempts": 2,
+      "createdAt": "2026-12-09T02:55:38.637Z",
+      "updatedAt": "2026-12-09T02:56:47.553Z",
+      "receivedCharacters": 105
+    },
+    {
+      "messageId": "msg_jkza36m5_hwRbAXGjYkHorK7y",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_IXOwLI-TdEorS9G8CqHYtQ",
+      "identityId": "idt_IXOwLI-TdEorS9G8CqHYtQ",
+      "state": "replied",
+      "revision": 5,
+      "attempts": 1,
+      "createdAt": "2026-12-09T02:56:47.794Z",
+      "updatedAt": "2026-12-09T02:56:49.135Z",
+      "receivedCharacters": 129
+    },
+    {
+      "messageId": "msg_jkza36m5_Q68TLXh9sU0YpTlO",
+      "threadId": "thr_jkza36m5_Wvo44_3e0WIZDCqM",
+      "location": {
+        "kind": "space",
+        "spaceId": "launch"
+      },
+      "authorId": "ptc_pgYWJGaf47e8xQYFTPenvA",
+      "participantId": "ptc_QL9rOMNYWm18XdSdHP6N-w",
+      "identityId": "idt_QL9rOMNYWm18XdSdHP6N-w",
+      "state": "queued",
+      "revision": 0,
+      "attempts": 0,
+      "createdAt": "2026-12-09T02:57:39.122Z",
+      "updatedAt": "2026-12-09T02:57:39.122Z"
+    }
+  ],
+  "canonicalRevisions": {},
+  "commentParticipants": [
+    "ptc_vjBUH1qwRYPAjhSsuNmiWw"
+  ]
+}

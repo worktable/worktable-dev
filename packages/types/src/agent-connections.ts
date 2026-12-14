@@ -366,6 +366,17 @@ export interface AutoReply {
   testing?: boolean
   /** What needs attention, in a line for the owner. */
   error?: string
+  /**
+   * Kept once on Cloud for every Worktable the agent is in (agent-router
+   * preview): set up on the agent's Cloud page, at `url`.
+   */
+  cloud?: {
+    url: string
+    /** Cloud keeps it now, for every Worktable the agent is in. */
+    on: boolean
+    /** A task set up in this Worktable before still exists, and can be removed here. */
+    local?: boolean
+  }
 }
 
 export interface AgentConnection {
@@ -427,6 +438,12 @@ export interface AgentConnection {
    */
   link?: { manageUrl: string }
   autoReply?: AutoReply
+  /**
+   * The owner's Worktables the agent works in, this one first, once Cloud
+   * keeps the one agent list (agent-router preview). `cloudUrl` is its page
+   * on Cloud when Cloud keeps it. Absent: the page stays as it was.
+   */
+  reach?: { worktables: string[]; cloudUrl?: string }
 }
 
 export interface AgentConnectionInventory {

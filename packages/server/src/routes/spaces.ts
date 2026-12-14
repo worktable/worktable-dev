@@ -8,14 +8,12 @@ import { RECOGNITION_COLORS } from "@worktable/types";
 import {
   listSpaces,
   nextSpaceColor,
-  occupiedSpaceIds,
+  newSpaceId,
   mutateSpace,
   readSpace,
   writeSpace,
   deleteSpace,
   setSpaceArchived,
-  slugify,
-  deduplicateSlug,
 } from "../store.ts";
 import { buildSpaceIndex } from "../space-index.ts";
 import {
@@ -66,7 +64,7 @@ spacesRouter.get("/", requireScope("docs:read"), async (c) => {
 
 // POST /api/spaces — create a new space
 const CreateSpaceSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().refine((name) => name.trim().length > 0, "A Space needs a name."),
   description: z.string().optional(),
   icon: z.string().optional(),
   group: z.string().optional(),
@@ -89,10 +87,7 @@ spacesRouter.post("/", requireScope("docs:write"), async (c) => {
 
   const { name, description, icon, group, createdBy = "user" } = parsed.data;
 
-  // Deduplicate slug
-  const existingSlugs = await occupiedSpaceIds();
-  const baseSlug = slugify(name);
-  const spaceId = await deduplicateSlug(baseSlug, existingSlugs);
+  const spaceId = await newSpaceId(name);
 
   const now = new Date().toISOString();
   const space: SpaceFile = {

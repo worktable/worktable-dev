@@ -78,7 +78,13 @@ export interface CatalogTool {
 }
 
 /** A call whose arguments don't describe one thing to do. */
-export class ToolArgumentError extends Error {}
+export class ToolArgumentError extends Error {
+  readonly operation: ResolvedOperation["id"] | "compound" | "unresolved"
+  constructor(message: string, operation: ToolArgumentError["operation"] = "unresolved") {
+    super(message)
+    this.operation = operation
+  }
+}
 
 // ---- Building inputs from the operations' own fields ----
 
@@ -776,6 +782,8 @@ const TOOLS: CatalogTool[] = [
     inputSchema: flatInput(["spaceId"], [annotationsCreate, annotationsReply, annotationsUpdate], {
       annotationId: z.string().describe("Annotation to change or resolve. Omit to create one."),
       replyTo: z.string().describe("Reply to this annotation instead of starting a new one; target is then not needed."),
+      // The listing is frozen while directory reviews are pending: with
+      // replyTo, true also resolves the comment after the reply (route).
       resolved: z.boolean().describe("With annotationId: true resolves it."),
       reason: z.string().describe("Optional reason recorded when resolving."),
     }),
@@ -786,19 +794,33 @@ const TOOLS: CatalogTool[] = [
       ["worktable_annotations_write", "resolve"],
     ],
     route: (args) => {
+      // A reply can resolve the comment it answers in the same call: the
+      // reply, then the resolve. annotationId may name the same comment.
+      if (args.replyTo !== undefined) {
+        const { replyTo, annotationId, resolved, reason, ...rest } = args
+        if (annotationId !== undefined && annotationId !== replyTo)
+          throw new ToolArgumentError(
+            "replyTo and annotationId name different comments. Reply to one comment per call."
+          )
+        const reply = step("worktable_annotations_write", "reply", { ...rest, annotationId: replyTo })
+        return resolved === true
+          ? [
+              reply,
+              step("worktable_annotations_write", "resolve", {
+                spaceId: args.spaceId,
+                annotationId: replyTo,
+                ...(reason !== undefined ? { reason } : {}),
+              }),
+            ]
+          : reply
+      }
       if (args.annotationId !== undefined) {
-        if (args.replyTo !== undefined)
-          throw new ToolArgumentError("Use replyTo or annotationId, not both.")
         return args.resolved === true
           ? step("worktable_annotations_write", "resolve", without(args, "resolved"))
           : step("worktable_annotations_write", "update", without(args, "resolved"))
       }
       if (args.resolved !== undefined)
-        throw new ToolArgumentError("resolved needs annotationId.")
-      if (args.replyTo !== undefined) {
-        const { replyTo, ...rest } = args
-        return step("worktable_annotations_write", "reply", { ...rest, annotationId: replyTo })
-      }
+        throw new ToolArgumentError("resolved needs annotationId or replyTo.")
       return step("worktable_annotations_write", "create", args)
     },
   },
@@ -827,7 +849,11 @@ const TOOLS: CatalogTool[] = [
       const rest = without(args, "wait", "participants")
       if (args.participants) {
         if (Object.keys(rest).length > 0)
-          throw new ToolArgumentError("participants takes no other arguments.")
+          throw new ToolArgumentError(
+            args.threadId !== undefined
+              ? "participants lists everyone you can message and takes no other arguments. To see who is in a thread, read it: pass threadId without participants."
+              : "participants lists everyone you can message and takes no other arguments."
+          )
         return step("worktable_threads_read", "participants", rest)
       }
       if (args.threadId === undefined) {
@@ -1670,7 +1696,10 @@ export function routeCatalogCall(
       ...(attached !== undefined ? { file: attached } : {}),
     })
     if (!parsed.success) {
-      throw new ToolArgumentError(describeIssues(tool.name, parsed.error))
+      throw new ToolArgumentError(
+        describeIssues(tool.name, parsed.error),
+        steps.length === 1 ? WORKTABLE_TOOL_ROUTES[grouped][action] : "compound"
+      )
     }
     const data = parsed.data as {
       request: Record<string, unknown>

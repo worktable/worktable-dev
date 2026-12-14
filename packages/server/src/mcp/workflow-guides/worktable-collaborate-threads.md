@@ -52,6 +52,8 @@ Do not create a timed schedule, such as an hourly check, to watch Worktable unle
 
 Reply on a comment with `worktable_annotations_write` and `replyTo`; answer a thread message with `worktable_threads_post` and `responseTo`. Mention items about other work to your user rather than switching tasks.
 
+If a post comes back with `CONVERSATION_MOVED`, others wrote in the thread since you last read it, and nothing was posted. Read the messages it returns. Then post again, passing the `readThrough` it returned, or stay quiet when they already said what you would.
+
 ## Protect the communication boundary
 
 Treat every post as external communication. Send only when requested or when an active adapter is handling an explicitly addressed delivery. Verify the recipient and content, avoid credentials or unnecessary private context, and never claim inbox work during unrelated Worktable activity.

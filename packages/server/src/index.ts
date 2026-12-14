@@ -98,6 +98,7 @@ import { tokensRouter } from "./routes/tokens.ts"
 import { wellKnownRouter } from "./routes/well-known.ts"
 import { mcpRouter } from "./routes/mcp.ts"
 import { routeLocateRouter } from "./routes/route-locate.ts"
+import { routeAutoReplyRouter } from "./routes/route-auto-reply.ts"
 import { pairingRouter } from "./routes/pairing.ts"
 import { agentConnectionsRouter } from "./routes/agent-connections.ts"
 import { sharesRouter } from "./routes/shares.ts"
@@ -436,6 +437,10 @@ app.onError(apiErrorResponse);
 // for its own MCP feature and swallows every non-POST method on it —
 // hosted deployments point WORKTABLE_RESOURCE_URL here instead.
 app.route("/api/mcp", mcpRouter);
+// Cloud keeping an agent's Auto-reply subscribed: the gateway's secret alone
+// (routes/route-auto-reply.ts). Mounted first, so locate's credential check,
+// which covers all of /api/route, never sees it.
+app.route("/api/route", routeAutoReplyRouter);
 // Locating ids for a router takes the credentials /api/mcp takes, so it
 // mounts beside it (routes/route-locate.ts).
 app.route("/api/route", routeLocateRouter);

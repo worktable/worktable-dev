@@ -215,7 +215,13 @@ export async function listTeamAgentConnections(): Promise<AgentConnection[]> {
         machine: row.machine,
         scopes,
         connectedAt: credentials[0]?.createdAt ?? null,
-        lastSeenAt: credentials.at(-1)?.lastUsedAt ?? null,
+        // Its latest use by any of its sign-ins.
+        lastSeenAt:
+          credentials
+            .map((token) => token.lastUsedAt)
+            .filter((at): at is string => at !== null)
+            .sort()
+            .at(-1) ?? null,
         permissionGroups: null,
       }
     })

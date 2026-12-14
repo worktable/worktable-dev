@@ -36,11 +36,15 @@ import { AccessMenu } from "./agent-access-fields"
 import { AgentAvatar } from "./agent-avatar"
 import { AgentIconGrid } from "./agent-fields"
 import { AgentSpaces } from "./agent-spaces"
-import { AutoReplyHelp, AutoReplySetting } from "./auto-reply"
+import {
+  AutoReplyHelp,
+  AutoReplySetting,
+} from "./auto-reply"
 import { pasteInto, pastesPrompt } from "./auto-reply-paste"
 import { CloudTaskSetup } from "./cloud-task-setup"
 import { GrokBotSetupPanel } from "./grok-bot-setup"
 import { ExternalButton } from "./setup-parts"
+import { managesAccess, removable } from "./agent-removal"
 
 /** One row of the agent list: a connection, a Grok Bot routine, or both. */
 export interface AgentEntry {
@@ -49,16 +53,6 @@ export interface AgentEntry {
   grok?: GrokBotConnection
   name: string
   platform: AgentPlatformId
-}
-
-/** Who may change an agent's access or remove it; off Teams, whoever manages it. */
-function managesAccess(connection: ListedAgentConnection): boolean {
-  return connection.canManageAccess ?? connection.canManage !== false
-}
-
-/** Whether Remove applies: a Link app's sign-in is Cloud's. */
-function removable(connection: ListedAgentConnection | undefined) {
-  return Boolean(connection && !connection.link && managesAccess(connection))
 }
 
 /** On a Team, whose agent this is. */
@@ -273,7 +267,7 @@ function AgentSettings({
               AGENT_PLATFORMS[entry.platform]?.name,
               connection?.machine,
               connection ? ownerOf(connection, viewer) : null,
-              connection?.link ? "Worktable Link" : null,
+              connection?.link && !connection.reach ? "Worktable Link" : null,
               connection?.joinRequestedAt
                 ? "Waiting for approval"
                 : addedOn(connection?.connectedAt ?? null),
@@ -344,6 +338,8 @@ function AgentSettings({
         </DetailRow>
       ) : null}
 
+      {connection?.reach ? <WorktablesRow reach={connection.reach} /> : null}
+
       {connection && spaceScoped ? (
         <DetailSection title="Spaces" detail="Where it can work.">
           {spacesEditable ? (
@@ -386,7 +382,7 @@ function AgentSettings({
         </DetailSection>
       ) : null}
 
-      {connection?.link ? (
+      {connection?.link && !connection.reach ? (
         <DetailRow label="Cloud" description="Cloud holds its sign-in." action>
           <ExternalButton href={connection.link.manageUrl}>
             Manage in Cloud
@@ -781,6 +777,11 @@ function SpacesSummary({
   )
 }
 
+/** What Cloud keeps once for every Worktable the agent is in, or will once set up there. */
+function cloudAutoReplyDetail(on: boolean): string {
+  return on ? "Covers all its Worktables." : "Set up once for all its Worktables."
+}
+
 function AutoReplySection({
   connection,
 }: {
@@ -798,11 +799,14 @@ function AutoReplySection({
     <DetailSection
       title="Auto-reply"
       help={<AutoReplyHelp connection={connection} />}
-      // Where to paste its prompt, for whoever runs it.
+      // Where to paste its prompt, for whoever runs it; or that Cloud keeps
+      // it once for all its Worktables.
       detail={
-        !settingUp && pastesPrompt(connection, elsewhere)
-          ? pasteInto(connection)
-          : null
+        autoReply.cloud
+          ? cloudAutoReplyDetail(autoReply.cloud.on)
+          : !settingUp && pastesPrompt(connection, elsewhere)
+            ? pasteInto(connection)
+            : null
       }
     >
       {settingUp ? (
@@ -915,6 +919,32 @@ function RemoveSection({
           Remove Agent
         </Button>
       )}
+    </DetailRow>
+  )
+}
+
+/** "Northwind, Ana’s Worktable and Acme". */
+function listed(names: string[]): string {
+  if (names.length < 2) return names[0] ?? ""
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}
+
+/** The Worktables the agent works in; one Cloud keeps is managed there. */
+function WorktablesRow({
+  reach,
+}: {
+  reach: NonNullable<ListedAgentConnection["reach"]>
+}) {
+  const names = reach.worktables
+  return (
+    <DetailRow
+      label="Worktables"
+      description={names.length === 1 ? `Only ${names[0]}` : listed(names)}
+      action={Boolean(reach.cloudUrl)}
+    >
+      {reach.cloudUrl ? (
+        <ExternalButton href={reach.cloudUrl}>Manage in Cloud</ExternalButton>
+      ) : null}
     </DetailRow>
   )
 }

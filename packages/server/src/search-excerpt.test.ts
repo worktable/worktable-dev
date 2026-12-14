@@ -37,7 +37,7 @@ import {
 } from "./document-inventory.ts";
 import { recordDocAlias, retireDocAlias } from "./doc-aliases.ts";
 import { notifyWorkspaceChange } from "./workspace-events.ts";
-import { keepSearchIndexOnDisk } from "./search-store.ts";
+import { closeSearchStore, keepSearchIndexOnDisk } from "./search-store.ts";
 import * as storeModule from "./store.ts";
 
 function buildTestApp() {
@@ -115,6 +115,9 @@ const LONG_TAIL = Array.from({ length: 60 }, (_, i) => `filler${i}`).join(" ");
 
 describe("search excerpts", () => {
   beforeEach(async () => {
+    // A new fixture needs its own vocabulary. Invalidating indexed documents
+    // alone keeps the previous workspace's word list until a later refresh.
+    closeSearchStore();
     workspaceDir = mkdtempSync(join(tmpdir(), "worktable-excerpt-ws-"));
     appDir = mkdtempSync(join(tmpdir(), "worktable-excerpt-app-"));
     setWorkspaceRootOverride(workspaceDir);

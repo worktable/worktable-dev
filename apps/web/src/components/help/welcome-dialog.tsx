@@ -16,6 +16,7 @@ import {
   SpaceIcon,
 } from "@/components/identity-icons"
 import { WorktableAppIcon } from "@/components/worktable-app-icon"
+import { useWelcomeTracking } from "@/hooks/use-setup-tracking"
 import { WELCOME_PICTURES } from "@/lib/help/registry"
 import {
   welcomeKey,
@@ -30,11 +31,13 @@ import { welcomeContent, type WelcomePicture } from "@/lib/help/welcome-content"
  */
 export function WelcomeDialog({
   role,
+  firstRun,
   team,
   finishLabel,
   onFinish,
 }: {
   role: WelcomeRole
+  firstRun: boolean
   /** The Worktable's name, for someone joining its team. */
   team: string
   finishLabel: string
@@ -43,6 +46,7 @@ export function WelcomeDialog({
   const content = welcomeContent(role, team)
   const count = content.screens.length
   const [at, setAt] = useState(0)
+  const trackFinish = useWelcomeTracking(firstRun ? role : null, at)
   const last = at === count - 1
   const picture = content.screens[at]!.picture
   const next = useRef<HTMLButtonElement>(null)
@@ -50,7 +54,10 @@ export function WelcomeDialog({
   const step = (move: WelcomeStep | null) => {
     if (move === "next") setAt((current) => Math.min(current + 1, count - 1))
     else if (move === "back") setAt((current) => Math.max(current - 1, 0))
-    else if (move === "finish") onFinish()
+    else if (move === "finish") {
+      trackFinish()
+      onFinish()
+    }
   }
 
   // Back hides on the first screen; keep focus on Next.

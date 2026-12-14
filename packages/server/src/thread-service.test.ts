@@ -3781,38 +3781,41 @@ describe("thread service", () => {
 
   it("keeps a wait's cursor below an item waiting out a retry delay (preview)", async () => {
     await pendingList()
-    // An ask whose runtime asked to try again later: no wait takes it yet.
-    const delayed = await postThreadMessage(finn, {
-      to: "Atlas",
-      body: "Renew the certificate.",
-      idempotencyKey: "retry-delay-ask",
-    })
-    const busy = (await claimNextThreadDelivery(atlas, 0))!
-    await failDelivery(atlas, {
-      messageId: busy.messageId,
-      leaseId: busy.leaseId,
-      retryable: true,
-      code: "AGENT_BUSY",
-      message: "Atlas is busy.",
-    })
-    for (let n = 1; n <= PENDING_READ_LIMIT; n += 1)
-      await postThreadMessage(finn, {
-        to: "Atlas",
-        body: `Check log ${n}.`,
-        idempotencyKey: `retry-delay-${n}`,
-      })
-    const read = (since?: number) =>
-      readPending(atlas, {
-        mode: "notices",
-        ...(since !== undefined ? { since } : {}),
-        holdId: "retry-delay-wait",
-        holdTurns: { threads: true, comments: true },
-      })
-    const first = await read()
-    expect(first.items?.map((item) => item.messageId)).not.toContain(delayed.messageId)
-    // Once its delay is over, reading on from that cursor offers it.
-    setSystemTime(new Date(Date.now() + 60 * 60_000))
+    // Writing a full page of asks can outlast the retry on a busy host.
+    const now = Date.now()
+    setSystemTime(new Date(now))
     try {
+      // An ask whose runtime asked to try again later: no wait takes it yet.
+      const delayed = await postThreadMessage(finn, {
+        to: "Atlas",
+        body: "Renew the certificate.",
+        idempotencyKey: "retry-delay-ask",
+      })
+      const busy = (await claimNextThreadDelivery(atlas, 0))!
+      await failDelivery(atlas, {
+        messageId: busy.messageId,
+        leaseId: busy.leaseId,
+        retryable: true,
+        code: "AGENT_BUSY",
+        message: "Atlas is busy.",
+      })
+      for (let n = 1; n <= PENDING_READ_LIMIT; n += 1)
+        await postThreadMessage(finn, {
+          to: "Atlas",
+          body: `Check log ${n}.`,
+          idempotencyKey: `retry-delay-${n}`,
+        })
+      const read = (since?: number) =>
+        readPending(atlas, {
+          mode: "notices",
+          ...(since !== undefined ? { since } : {}),
+          holdId: "retry-delay-wait",
+          holdTurns: { threads: true, comments: true },
+        })
+      const first = await read()
+      expect(first.items?.map((item) => item.messageId)).not.toContain(delayed.messageId)
+      // Once its delay is over, reading on from that cursor offers it.
+      setSystemTime(new Date(now + 60 * 60_000))
       const rest = await read(first.revision)
       expect(rest.items?.map((item) => item.messageId)).toContain(delayed.messageId)
     } finally {

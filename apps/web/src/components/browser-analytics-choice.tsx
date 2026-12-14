@@ -1,5 +1,4 @@
 import { useEffect } from "react"
-import { getAnalyticsContext } from "@/lib/analytics"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 
 // PUBLIC_ANALYTICS_PREFERENCE_KEY, without loading the website collector here.
@@ -27,6 +26,7 @@ export function BrowserAnalyticsChoice() {
       const consent = await import("@worktable/public-analytics/consent")
       consent.migrateLegacyAnalyticsPreference()
       if (consent.getBrowserAnalyticsPreference()?.enabled !== false) return
+      const { getAnalyticsContext } = await import("@/lib/analytics")
       const account = await getAnalyticsContext()
       if (account && !account.preference)
         await getAnalyticsContext({ enabled: false, initialOnly: true })

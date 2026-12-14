@@ -1,9 +1,10 @@
-import type { ToolResult } from "@worktable/mcp-router"
+import type { ToolResult } from "./tool.ts"
 
 // A pending wait as an MCP task, for a program that runs tasks (Claude Code on
-// 2026-07-28). The wait answers at once with a task, and the program asks for
+// 2026-07-28), wherever a router serves it: the CLI bridge, and Worktable
+// Cloud's agent router. The wait answers at once with a task, and the program asks for
 // it with tasks/get until it completes, while it carries on or sits idle. The
-// bridge keeps waiting through the router meanwhile: each round is one held
+// router's host keeps waiting meanwhile: each round is one held
 // wait on every Worktable, which returns when any of them has items, or empty
 // after the server's 25 s limit, when the next round starts from where the
 // last one got to.
@@ -16,6 +17,11 @@ import type { ToolResult } from "@worktable/mcp-router"
 // uncollected result holds goes to a wait for the same Worktables and scope:
 // one still working, else the next one started. Only the program leaving
 // stops a round.
+
+/** A timer that doesn't keep the process alive where it can say so (Bun, Node); Workers have no such thing. */
+function background(timer: unknown): void {
+  ;(timer as { unref?: () => void } | null)?.unref?.()
+}
 
 /** How often the program should ask. Asking is local and cheap; it bounds how late a wake is. */
 export const TASK_POLL_MS = 2_000
@@ -129,7 +135,7 @@ export function createPendingTasks(round: PendingRound) {
       if (Date.now() - task.askedAt > ABANDONED_MS) return forget(taskId)
       if (typeof data?.["revision"] === "number") since = data["revision"]
       const left = MIN_ROUND_MS - (Date.now() - started)
-      if (left > 0) await new Promise((resolve) => setTimeout(resolve, left))
+      if (left > 0) await new Promise<void>((resolve) => setTimeout(() => resolve(), left))
       if (signal.aborted || task.dropped || task.result) return
     }
   }
@@ -163,7 +169,7 @@ export function createPendingTasks(round: PendingRound) {
       if (!task.result) return { status: "working" as const, ...status(taskId, task) }
       if (!task.collected) {
         task.collected = true
-        setTimeout(() => forget(taskId), COLLECTED_KEPT_MS).unref()
+        background(setTimeout(() => forget(taskId), COLLECTED_KEPT_MS))
       }
       return { status: "completed" as const, ...status(taskId, task), result: task.result }
     },

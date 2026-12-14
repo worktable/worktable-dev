@@ -748,7 +748,9 @@ export const ListThreadsInput = z.object({
   location: ThreadLocationSchema.optional(),
   spaceId: z.string().min(1).optional(),
   participantId: z.string().optional(),
-  deliveryState: ThreadDeliveryStateSchema.optional(),
+  deliveryState: ThreadDeliveryStateSchema.optional().describe(
+    "Only threads where a message to you is in this state. Messages to other agents don't count."
+  ),
   // Held for the preview surface (PREVIEW_CHANGES). Left out, the list
   // returns every thread, as it did before threads archived.
   includeArchived: z

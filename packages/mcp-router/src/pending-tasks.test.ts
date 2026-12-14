@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test"
-import type { ToolResult } from "@worktable/mcp-router"
+import type { ToolResult } from "./tool.ts"
 import { createPendingTasks } from "./pending-tasks.ts"
 
 const items: ToolResult = {

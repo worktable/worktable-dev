@@ -16,6 +16,11 @@
 //
 // Event driven, with one timer for the next due time. Works only with the
 // MCP preview on. Never logs the URL or token.
+//
+// While Cloud keeps an agent's Auto-reply for all its Worktables (a Cloud
+// subscription in mcp-events.ts), this Worktable's own task for that agent
+// stays quiet, so one item never starts two runs. It fires again once Cloud's
+// is turned off.
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
@@ -38,6 +43,7 @@ import {
   pendingRevision,
 } from "./pending-list.ts"
 import { onCheckIn } from "./pending-read.ts"
+import { cloudAutoReplies } from "./mcp-events.ts"
 import {
   anyLocalSpaceLimits,
   limitsReach,
@@ -133,7 +139,8 @@ export function startCloudTaskRuntime(
     const testing = task.testingSince !== undefined
     if (
       !testing &&
-      !(await unshownAfter(participantId, task.firedRevision ?? 0))
+      ((await cloudAutoReplies()).has(participantId) ||
+        !(await unshownAfter(participantId, task.firedRevision ?? 0)))
     ) {
       // What gathered was shown or closed meanwhile.
       await updateCloudTask(participantId, generation, (t) => {
@@ -309,6 +316,7 @@ export function startCloudTaskRuntime(
     if (change.type !== "added") return
     const participantId = change.entry.recipient.participantId
     record(participantId, async () =>
+      !(await cloudAutoReplies()).has(participantId) &&
       Boolean(
         await updateCloudTask(participantId, null, (t) => {
           // A run out picks this up when it checks in.

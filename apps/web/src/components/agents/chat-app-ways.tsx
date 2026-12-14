@@ -1,3 +1,4 @@
+import { useSetupTracking } from "@/hooks/use-setup-tracking"
 import { HelpIcon } from "@/components/help/help"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -38,6 +39,7 @@ export function AddOfficialApp({
   /** Shows that Worktable waits for the app to sign in. */
   waiting?: boolean
 }) {
+  const track = useSetupTracking(undefined, app)
   return (
     <>
       {app === "claude" ? (
@@ -54,7 +56,7 @@ export function AddOfficialApp({
         </p>
       )}
       <div>
-        <ExternalButton href={OPEN_APP[app].href}>
+        <ExternalButton href={OPEN_APP[app].href} onClick={() => track("app_link_clicked")}>
           {OPEN_APP[app].label}
         </ExternalButton>
       </div>
@@ -92,6 +94,21 @@ export function OfficialAppSteps({
   const official = appOfFamily(choices.data, app)
   const added = Boolean(official?.worktable)
   const here = official?.worktable?.here === true
+  // This existing lookup lists grants and where the next request would
+  // go, even before an agent has called. Ignore cached data on entry.
+  function grantStep() {
+    if (!active || !ready || !choices.isFetchedAfterMount) return
+    if (choices.isError || !choices.data) return "grant_lookup_unavailable"
+    if (!official) return "grant_not_listed"
+    // A router can use multiple Worktables. Its app row alone cannot
+    // tell us which one a request will reach.
+    if (choices.data.agentsUrl) return "grant_multi_worktable"
+    if (!official.worktable) return "grant_no_destination"
+    return here ? "grant_routed_here" : "grant_routed_elsewhere"
+  }
+  // Settings keeps the steps mounted between visits. A new visit must
+  // wait for its lookup even when the previous one has already settled.
+  useSetupTracking(grantStep(), app, choices.fetchStatus !== "idle")
   // Its row here, to show auto-reply on once the chat is watching. The
   // agent list's own query, so live participant changes refresh it too.
   const system = useQuery({
@@ -113,6 +130,11 @@ export function OfficialAppSteps({
           connection.target.kind === "mcp-client" &&
           connection.target.clientId === official?.clientId
       )?.autoReply
+  const track = useSetupTracking(
+    active && here && app === "chatgpt" && connections.isSuccess && autoReply?.state !== "on"
+      ? "auto_reply_shown" : undefined,
+    app
+  )
   return (
     <>
       <SetupStep
@@ -148,7 +170,7 @@ export function OfficialAppSteps({
           >
             {!here ? null : (
               <>
-                <CopyLine text={AUTO_REPLY_PROMPT} />
+                <CopyLine text={AUTO_REPLY_PROMPT} onCopied={() => track("auto_reply_copied")} />
                 <p className="text-sm text-muted-foreground">
                   {WORK_CHAT_HINT}
                 </p>

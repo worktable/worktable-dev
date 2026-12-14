@@ -15,8 +15,10 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio"
 import { z } from "zod"
 import { MCP_BRIDGE_HEADER, sameOriginMcpFetch } from "@worktable/mcp-connect/bridge"
 import {
+  createPendingTasks,
   createRouter,
   NoAnswerInTime,
+  UnknownTaskError,
   routedInstructions,
   routerErrorCode,
   type Directory,
@@ -52,7 +54,6 @@ import {
   type CloudSignInAt,
   type CloudWorktable,
 } from "./cloud-login.ts"
-import { createPendingTasks, UnknownTaskError } from "./pending-tasks.ts"
 import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./routed-programs.ts"
 
 // `worktable mcp --client <program>`: one stdio entry per program that reaches
@@ -66,7 +67,7 @@ import { PREVIEWS_OFF_MESSAGE, PROGRAM_LABELS, type RoutedProgram } from "./rout
 //
 // It speaks both the initialize-based revisions and 2026-07-28. On 2026-07-28
 // Claude Code runs MCP tasks, so its pending waits become tasks it follows in
-// the background (pending-tasks.ts). Codex declares no tasks, so its waits
+// the background (@worktable/mcp-router's pending-tasks.ts). Codex declares no tasks, so its waits
 // stay held calls.
 
 /** Where this computer's Worktable answers right now. */

@@ -12017,6 +12017,7 @@
           "type": "string"
         },
         "deliveryState": {
+          "description": "Only threads where a message to you is in this state. Messages to other agents don't count.",
           "type": "string",
           "enum": [
             "queued",

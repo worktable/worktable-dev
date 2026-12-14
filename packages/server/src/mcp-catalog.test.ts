@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -10,6 +10,7 @@ import {
   ToolArgumentError,
   routeCatalogCall,
 } from "./mcp/catalog.ts"
+import * as annotationStore from "./annotation-store.ts"
 import { updateRecord } from "./record-store.ts"
 import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
@@ -96,6 +97,9 @@ describe("the listed tools", () => {
       ["worktable_annotations_write", { ...space, replyTo: "a1", body: "Hi" }, ["annotations.reply"]],
       ["worktable_annotations_write", { ...space, annotationId: "a1", patch: { body: "Edited" } }, ["annotations.update"]],
       ["worktable_annotations_write", { ...space, annotationId: "a1", resolved: true }, ["annotations.resolve"]],
+      // A reply can resolve the comment it answers, naming it once or twice.
+      ["worktable_annotations_write", { ...space, replyTo: "a1", body: "Done.", resolved: true }, ["annotations.reply", "annotations.resolve"]],
+      ["worktable_annotations_write", { ...space, annotationId: "a1", replyTo: "a1", body: "Done.", resolved: true }, ["annotations.reply", "annotations.resolve"]],
       ["worktable_threads_read", { participants: true }, ["threads.participants"]],
       ["worktable_threads_read", {}, ["threads.list"]],
       ["worktable_threads_read", { threadId: "t1" }, ["threads.read"]],
@@ -147,7 +151,8 @@ describe("the listed tools", () => {
     expect(rejects("worktable_files_update", file)).toContain("one change per call")
     expect(rejects("worktable_files_update", { spaceId: "s", path: "plans", folder: true, checkpoint: true, expectedRevision: "rev_1" })).toContain("not a folder")
     expect(rejects("worktable_files_read", { spaceId: "s", source: true })).toContain("need path")
-    expect(rejects("worktable_annotations_write", { spaceId: "s", annotationId: "a1", replyTo: "a2", body: "x" })).toContain("not both")
+    expect(rejects("worktable_annotations_write", { spaceId: "s", annotationId: "a1", replyTo: "a2", body: "x" })).toContain("different comments")
+    expect(rejects("worktable_threads_read", { participants: true, threadId: "t1" })).toContain("pass threadId without participants")
     expect(rejects("worktable_threads_update", { location: { kind: "space", spaceId: "s" }, threadId: "t", title: "T", assignResponse: { messageId: "msg_0123456789ab", identityId: null } })).toContain("separate calls")
     expect(rejects("worktable_delete", { spaceId: "s" })).toContain("Pass path")
     expect(rejects("worktable_html_write", { spaceId: "s", htmlId: "app", html: "<p>", edits: [] })).toContain("one of html, edits or upload")
@@ -210,7 +215,7 @@ describe("listed tools through MCP", () => {
     }
   })
 
-  it("covers a Space, Docs, files, Records and comments end to end", async () => {
+  it("keeps Docs and comments accessible through file changes", async () => {
     const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
     expect(spaceId).toBeTruthy()
 
@@ -243,6 +248,55 @@ describe("listed tools through MCP", () => {
     expect(await call("worktable_state", {})).toBeDefined()
     expect(await call("worktable_state", { spaceId, index: true })).toHaveProperty("index")
 
+    const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "plans/brief" } })
+    const annotationId = (created.annotation as { id: string }).id
+    await call("worktable_annotations_write", { spaceId, replyTo: annotationId, body: "Done" })
+    expect(await call("worktable_annotations_read", { spaceId, annotationId, includeTargetContext: true })).toBeDefined()
+    await call("worktable_annotations_write", { spaceId, annotationId, resolved: true })
+    expect(await call("worktable_annotations_read", { spaceId, includeResolved: true })).toBeDefined()
+    // A reply resolves the comment it answers in the same call.
+    const second = await call("worktable_annotations_write", { spaceId, body: "And this", target: { type: "doc", docPath: "plans/brief" } })
+    const secondId = (second.annotation as { id: string }).id
+    await call("worktable_annotations_write", { spaceId, annotationId: secondId, replyTo: secondId, body: "Done", resolved: true })
+    const answered = (await call("worktable_annotations_read", { spaceId, annotationId: secondId })) as { annotation: { status: string; thread: Array<{ body: string }> } }
+    expect(answered.annotation.status).toBe("resolved")
+    expect(answered.annotation.thread.at(-1)?.body).toBe("Done")
+
+    expect(await call("worktable_guidance", { topic: "html" })).toHaveProperty("guide")
+    expect(await call("worktable_mermaid", { source: "flowchart TD\nA-->B", preview: true })).toMatchObject({ ok: true })
+
+    await call("worktable_delete", { spaceId, path: "notes.txt" })
+    await call("worktable_spaces_write", { spaceId, archived: true })
+    await call("worktable_spaces_write", { spaceId, archived: false })
+  })
+
+  it("returns a saved reply when resolving its comment fails, so a retry doesn't post it twice", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
+    await call("worktable_docs_write", { spaceId, docPath: "brief", content: "# Brief", lifetime: "durable" })
+    const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "brief" } })
+    const annotationId = (created.annotation as { id: string }).id
+    const failing = spyOn(annotationStore, "resolveAnnotation").mockImplementation(async () => {
+      throw new Error("The comment is busy.")
+    })
+    try {
+      const result = await client!.callTool({
+        name: "worktable_annotations_write",
+        arguments: { spaceId, replyTo: annotationId, body: "Done", resolved: true },
+      })
+      expect(result.isError ?? false).toBe(false)
+      expect((result.structuredContent as { notices?: string }).notices).toContain("resolving the comment failed")
+    } finally {
+      failing.mockRestore()
+    }
+    const read = (await call("worktable_annotations_read", { spaceId, annotationId })) as {
+      annotation: { status: string; thread: Array<{ body: string }> }
+    }
+    expect(read.annotation.thread.filter((message) => message.body === "Done")).toHaveLength(1)
+    expect(read.annotation.status).not.toBe("resolved")
+  })
+
+  it("creates, updates and deletes Records through the listed tools", async () => {
+    const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
     await call("worktable_records_upsert_collection", { spaceId, collectionId: "tasks", name: "Tasks", fields: { title: { type: "string" }, done: { type: "boolean" } } })
     await call("worktable_records_create", { spaceId, collectionId: "tasks", recordId: "t1", data: { title: "First" } })
     await call("worktable_records_create", { spaceId, collectionId: "tasks", records: [{ recordId: "t2", data: { title: "Second" } }] })
@@ -252,20 +306,6 @@ describe("listed tools through MCP", () => {
     await call("worktable_records_update", { spaceId, collectionId: "tasks", recordId: "t1", data: { done: true } })
     await call("worktable_delete", { spaceId, collectionId: "tasks", recordId: "t2" })
     expect((await call("worktable_records_query", { spaceId, collectionId: "tasks" })).total).toBe(1)
-
-    const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "plans/brief" } })
-    const annotationId = (created.annotation as { id: string }).id
-    await call("worktable_annotations_write", { spaceId, replyTo: annotationId, body: "Done" })
-    expect(await call("worktable_annotations_read", { spaceId, annotationId, includeTargetContext: true })).toBeDefined()
-    await call("worktable_annotations_write", { spaceId, annotationId, resolved: true })
-    expect(await call("worktable_annotations_read", { spaceId, includeResolved: true })).toBeDefined()
-
-    expect(await call("worktable_guidance", { topic: "html" })).toHaveProperty("guide")
-    expect(await call("worktable_mermaid", { source: "flowchart TD\nA-->B", preview: true })).toMatchObject({ ok: true })
-
-    await call("worktable_delete", { spaceId, path: "notes.txt" })
-    await call("worktable_spaces_write", { spaceId, archived: true })
-    await call("worktable_spaces_write", { spaceId, archived: false })
   })
 
   it("takes the arguments agents commonly send", async () => {

@@ -211,21 +211,35 @@ const INTERRUPTED_NOTE =
 const QUIET_NOTE =
   "Nothing here asks you to answer. Reply only if you have something useful to add; otherwise reply NO_REPLY."
 
+/** A person replied to the agent: they get a response, even a short one. */
+const REPLY_NOTE =
+  "A person replied to you. Answer them, even if only to say what you can't do from here."
+
 /** A turn as the agent reads it: who wrote what, and what asks it. */
 function turnText(delivery: ClaimedWorktableDelivery): string {
   const turn = delivery.turn!
   const asks = new Set(turn.asks)
+  const replies = new Set(turn.personReplies ?? [])
   const lines: string[] = []
   if (delivery.interrupted) lines.push(INTERRUPTED_NOTE, "")
   for (const message of turn.messages) {
     const author = deliveryAuthor(delivery, message)
-    lines.push(
-      `${author.listed?.name ?? "Someone"}${asks.has(message.id) ? " (asks you)" : ""}:`,
-      message.body,
-      ""
-    )
+    const mark = asks.has(message.id)
+      ? " (asks you)"
+      : replies.has(message.id)
+        ? " (replies to you)"
+        : ""
+    lines.push(`${author.listed?.name ?? "Someone"}${mark}:`, message.body, "")
   }
-  lines.push(asks.size ? "Answer what asks you." : QUIET_NOTE)
+  lines.push(
+    asks.size && replies.size
+      ? "Answer what asks you, and the person who replied to you."
+      : asks.size
+        ? "Answer what asks you."
+        : replies.size
+          ? REPLY_NOTE
+          : QUIET_NOTE
+  )
   return lines.join("\n")
 }
 
@@ -374,7 +388,11 @@ function threadTurn(
         }
       : {}),
     nameThread,
-    quietAllowed: turn !== undefined && turn.asks.length === 0,
+    // A person's reply to the agent gets a response, as an ask does.
+    quietAllowed:
+      turn !== undefined &&
+      turn.asks.length === 0 &&
+      !turn.personReplies?.length,
     authors,
     retain: (answer) => {
       const { topic, body } = nameThread

@@ -12,6 +12,7 @@ import {
   ANALYTICS_REPORT_MAX,
   ANALYTICS_SCHEMA_VERSION,
   isAnalyticsClient,
+  type AnalyticsFailureReason,
   type AnalyticsGrant,
   type AnalyticsReport,
   type ProductAnalyticsEvent,
@@ -19,7 +20,7 @@ import {
 } from "@worktable/hosted-contract"
 import { gatewayAdmits, isHosted, trustedGatewayPrincipal } from "./hosted.ts"
 import type { TokenIdentity } from "./token-store.ts"
-import { isAccessRefusal } from "./mcp/helpers.ts"
+import { accessRefusalReason } from "./mcp/helpers.ts"
 import { servesMcpProtocolVersion } from "./mcp/surface.ts"
 
 /**
@@ -97,7 +98,11 @@ export function requestAnalyticsContext(
   request: Request,
   identity: TokenIdentity
 ): SaveAnalyticsContext | null {
-  if (!configuration() || !gatewayAdmits(request)) return null
+  const verification = process.env["WORKTABLE_ANALYTICS_ENABLED"] === "verification"
+  const worktableId = verification && isHosted()
+    ? process.env["WORKTABLE_CLOUD_WORKSPACE_ID"]
+    : configuration()?.worktableId
+  if (!worktableId || !gatewayAdmits(request)) return null
   const principal = trustedGatewayPrincipal(request)
   // Team authorization resolves external credentials to local actors. Bind the
   // grant to the credential proof retained by that resolution, not provenance.
@@ -123,8 +128,9 @@ export function requestAnalyticsContext(
     const expectedId =
       principal.type === "human"
         ? principal.id
-        : `${principal.id}:worktable:${configuration()!.worktableId}`
+        : `${principal.id}:worktable:${worktableId}`
     if (
+      (verification && (grant.sender !== "gateway" || grant.trafficType !== "verification")) ||
       grant.distinctId !== expectedId ||
       !subject?.startsWith("workos:") ||
       grant.consentSubject !== subject.slice(7) ||
@@ -322,15 +328,22 @@ export function captureMcpCall(
   tool: string,
   operation: string,
   outcome: "success" | "error" | "denied",
-  durationMs: number
+  durationMs: number,
+  reason?: AnalyticsFailureReason
 ): void {
   const value = currentAnalyticsContext()
   const grants = value?.contributors
   if (!grants || grants.length !== 1 || !grants[0]) return
   const duration = Math.max(0, Math.round(durationMs))
+  const failureReason = outcome === "success"
+    ? undefined
+    : reason ?? (outcome === "denied" ? "permission" : "unknown")
   if (value?.report) {
     if (value.report.calls.length < ANALYTICS_REPORT_MAX)
-      value.report.calls.push({ tool, operation, outcome, durationMs: duration })
+      value.report.calls.push({
+        tool, operation, outcome, durationMs: duration,
+        ...(failureReason ? { failureReason } : {}),
+      })
     return
   }
   enqueue(
@@ -343,6 +356,7 @@ export function captureMcpCall(
       operation,
       outcome,
       duration_ms: duration,
+      ...(failureReason ? { failure_reason: failureReason } : {}),
     },
     grants[0].distinctId
   )
@@ -356,16 +370,10 @@ export async function measureMcpCall<T>(
   const start = performance.now()
   try {
     const result = await action()
-    const outcome =
-      result &&
-      typeof result === "object" &&
-      "isError" in result &&
-      result.isError
-        ? isAccessRefusal(result)
-          ? "denied"
-          : "error"
-        : "success"
-    captureMcpCall(tool, operation, outcome, performance.now() - start)
+    const reason = accessRefusalReason(result)
+    const failed = result && typeof result === "object" && "isError" in result && result.isError
+    const outcome = reason ? "denied" : failed ? "error" : "success"
+    captureMcpCall(tool, operation, outcome, performance.now() - start, reason)
     return result
   } catch (error) {
     captureMcpCall(tool, operation, "error", performance.now() - start)

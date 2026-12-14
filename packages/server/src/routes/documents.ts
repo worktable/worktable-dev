@@ -45,7 +45,7 @@ import {
   pathRefusal,
 } from "../document-path.ts"
 import { BUILTIN_DOCUMENT_FORMATS, pathIsHidden } from "../document-format-registry.ts"
-import { listDocuments, readDocumentIdentities, resolveDocumentNavigation, useResolvedDocumentHandle } from "../document-query.ts"
+import { DocumentSpaceNotFoundError, listDocuments, readDocumentIdentities, resolveDocumentNavigation, useResolvedDocumentHandle } from "../document-query.ts"
 import { onEmbeddedFilesChanged, peekEmbeddedFiles } from "../link-graph.ts"
 import {
   applyLifetimeOnCreate,
@@ -286,21 +286,26 @@ documentsRouter.get("/reference", requireScope("documents:read"), async (c) => {
   const id = DocumentIdSchema.safeParse(c.req.query("id"))
   const unavailable = () => c.json({ error: "Doc unavailable." }, 404)
   if (!id.success) return unavailable()
-  let { identities } = await readDocumentIdentities(spaceId)
-  if (identities.spaceArchived) return unavailable()
-  // Follow a recorded move by identity only. A replacement at the old path
-  // must never become the target, and a private destination stays private.
-  if (!identities.current.has(id.data) && !identities.archived.has(id.data)) {
-    const moved = await locateDepartedDocument(spaceId, id.data)
-    if (!moved || !canAccessSpace(moved.spaceId, "read", reader)) return unavailable()
-    spaceId = moved.spaceId
-    identities = (await readDocumentIdentities(spaceId)).identities
+  try {
+    let { identities } = await readDocumentIdentities(spaceId)
+    if (identities.spaceArchived) return unavailable()
+    // Follow a recorded move by identity only. A replacement at the old path
+    // must never become the target, and a private destination stays private.
+    if (!identities.current.has(id.data) && !identities.archived.has(id.data)) {
+      const moved = await locateDepartedDocument(spaceId, id.data)
+      if (!moved || !canAccessSpace(moved.spaceId, "read", reader)) return unavailable()
+      spaceId = moved.spaceId
+      identities = (await readDocumentIdentities(spaceId)).identities
+    }
+    const doc = identities.current.get(id.data)
+    if (!doc || identities.spaceArchived) return unavailable()
+    if (c.req.query("format") === "json") return c.json({ spaceId, path: doc.path })
+    const path = doc.path.split("/").map(encodeURIComponent).join("/")
+    return c.redirect(`../../../../spaces/${encodeURIComponent(spaceId)}/documents/${path}`)
+  } catch (error) {
+    if (error instanceof DocumentSpaceNotFoundError) return unavailable()
+    throw error
   }
-  const doc = identities.current.get(id.data)
-  if (!doc || identities.spaceArchived) return unavailable()
-  if (c.req.query("format") === "json") return c.json({ spaceId, path: doc.path })
-  const path = doc.path.split("/").map(encodeURIComponent).join("/")
-  return c.redirect(`../../../../spaces/${encodeURIComponent(spaceId)}/documents/${path}`)
 })
 
 documentsRouter.get("/resolve", requireScope("documents:read"), async (c) => {

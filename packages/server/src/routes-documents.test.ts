@@ -3450,5 +3450,30 @@ describe("moving a Doc to another Space", () => {
       (await readRegisteredDocumentSource({ spaceId, path: "plans/launch" })).documentId
     ).toBe(created.documentId)
     expect(getShareLink(viewLink.id)?.spaceId).toBe(spaceId)
+
+    // A new occupant after the reservation expires owns the path. The
+    // earlier Doc's identity link must keep following the original.
+    const reference = `reference?id=${created.documentId}&format=json`
+    expect((await read("missing-space", reference)).status).toBe(404)
+    await createRegisteredDocument({
+      spaceId,
+      path: "new-launch",
+      format: { id: "worktable.markdown", sourceVersion: 1 },
+      bytes: markdown("# New launch"),
+      createdBy: "test",
+      source: "test",
+    })
+    setSystemTime(new Date(Date.now() + 31 * 24 * 60 * 60 * 1000))
+    try {
+      const reused = await move(spaceId, {
+        path: "new-launch", toSpaceId: otherId, to: "plans/launch",
+      })
+      expect(reused.status, await reused.text()).toBe(200)
+      expect(await (await read(otherId, reference)).json()).toEqual({
+        spaceId, path: "plans/launch",
+      })
+    } finally {
+      setSystemTime()
+    }
   })
 })

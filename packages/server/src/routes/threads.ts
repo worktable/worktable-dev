@@ -3,6 +3,7 @@ import { z } from "zod"
 import {
   ThreadFileName,
   ThreadFileId,
+  THREAD_FILE_LIMIT,
   ThreadDeliveryStateSchema,
   ConversationIdentityIdSchema,
   markdownPlainText,
@@ -45,11 +46,13 @@ import {
   withStagedUpload,
   namesAFile,
   writeUploadedFile,
+  fileWriteFailure,
   FILE_UPLOAD_MAX_BYTES,
   FILE_UPLOAD_TOO_LARGE,
 } from "../file-uploads.ts"
 import {
   keepThreadUpload,
+  threadFilesIn,
   threadUploadAdmission,
   openThreadFile,
   openThreadUpload,
@@ -64,6 +67,7 @@ import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
+  attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).optional(),
   title: ThreadTitleSchema.optional(),
   to: z.string().trim().min(1).optional(),
   body: z.string().min(1).max(100_000),
@@ -81,7 +85,11 @@ const PostThreadSchema = z.object({
   /** The newest message from someone else the person saw when they sent. */
   answering: ThreadMessageIdSchema.optional(),
   waitSeconds: z.number().min(0).max(25).optional(),
-})
+}).refine(({ body, attachmentIds }) => {
+  if (!attachmentIds?.length) return true
+  const linked = new Set(threadFilesIn(body).map((file) => file.id))
+  return attachmentIds.every((id) => linked.has(id))
+}, "Close any open code block before sending attachments.")
 
 const ReactSchema = z.object({
   emoji: ReactionEmojiSchema,
@@ -425,6 +433,8 @@ threadsRouter.post("/:threadId/files/:id/save", async (c) => {
     if (!written) return c.json({ error: FILE_UPLOAD_TOO_LARGE }, 413)
     return c.json(written.result, 201)
   } catch (error) {
+    const failure = fileWriteFailure(error)
+    if (failure) return c.json(failure.body, failure.status)
     return errorResponse(c, error)
   }
 })
@@ -437,7 +447,7 @@ threadsRouter.post("/", async (c) => {
   )
   if (!parsed.success) {
     return c.json(
-      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      { error: parsed.error.issues[0]?.message, code: "VALIDATION_ERROR" },
       400
     )
   }
@@ -690,7 +700,7 @@ threadsRouter.post("/:threadId/messages", async (c) => {
   )
   if (!parsed.success) {
     return c.json(
-      { error: parsed.error.message, code: "VALIDATION_ERROR" },
+      { error: parsed.error.issues[0]?.message, code: "VALIDATION_ERROR" },
       400
     )
   }

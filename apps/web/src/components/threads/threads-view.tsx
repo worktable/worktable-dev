@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -209,6 +210,41 @@ function ThreadsLayout({
   mobileNewOpen: boolean
   setMobileNewOpen: (open: boolean) => void
 }) {
+  // Completions from a previous detail must edit the latest workspace drafts.
+  const [drafts, setDrafts] = useState<ThreadDraftCollection>(() =>
+    loadThreadDrafts(workspaceId)
+  )
+  const draftsRef = useRef(drafts)
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  useEffect(
+    () =>
+      onThreadDraftsCleared(workspaceId, () => {
+        draftsRef.current = {}
+        setDrafts({})
+      }),
+    [workspaceId]
+  )
+
+  const commitDrafts = useCallback(
+    (
+      update: (current: ThreadDraftCollection) => ThreadDraftCollection
+    ): void => {
+      if (!mounted.current) return
+      const next = update(draftsRef.current)
+      if (next === draftsRef.current) return
+      draftsRef.current = next
+      setDrafts(next)
+      persistThreadDrafts(workspaceId, next)
+    },
+    [workspaceId]
+  )
+
   const threadsQuery = useThreads(listScope, view === "archived")
   const threads = useMemo(
     () =>
@@ -301,7 +337,8 @@ function ThreadsLayout({
           locationControl={locationControl}
           locationLabel={locationLabel}
           threadLink={threadLink}
-          workspaceId={workspaceId}
+          drafts={drafts}
+          commitDrafts={commitDrafts}
           navigateNew={navigateNew}
         />
       </section>
@@ -318,7 +355,8 @@ function ThreadDetail({
   locationControl,
   locationLabel,
   threadLink,
-  workspaceId,
+  drafts,
+  commitDrafts,
   navigateNew,
 }: Pick<
   ThreadsViewProps,
@@ -331,7 +369,10 @@ function ThreadDetail({
   | "locationLabel"
   | "threadLink"
 > & {
-  workspaceId: string
+  drafts: ThreadDraftCollection
+  commitDrafts: (
+    update: (current: ThreadDraftCollection) => ThreadDraftCollection
+  ) => void
   navigateNew: (showComposer: boolean) => void
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
@@ -344,10 +385,6 @@ function ThreadDetail({
   const lifetimeMutation = useThreadLifetime(selectedLocation)
   const draftLocation = threadId ? selectedLocation : createLocation
   const activeDraftKey = threadDraftKey(draftLocation, threadId)
-  const [drafts, setDrafts] = useState<ThreadDraftCollection>(() =>
-    loadThreadDrafts(workspaceId)
-  )
-  const draftsRef = useRef(drafts)
   const [sendFailure, setSendFailure] = useState<SendFailure>()
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const setPageMeta = useSetPageMeta()
@@ -361,29 +398,6 @@ function ThreadDetail({
   }, [])
   const navigate = useNavigate()
 
-  useEffect(
-    () =>
-      onThreadDraftsCleared(workspaceId, () => {
-        draftsRef.current = {}
-        setDrafts({})
-        setSendFailure(undefined)
-      }),
-    [workspaceId]
-  )
-
-  const commitDrafts = useCallback(
-    (
-      update: (current: ThreadDraftCollection) => ThreadDraftCollection
-    ): void => {
-      const next = update(draftsRef.current)
-      if (next === draftsRef.current) return
-      draftsRef.current = next
-      setDrafts(next)
-      persistThreadDrafts(workspaceId, next)
-    },
-    [workspaceId]
-  )
-
   const emptyActiveDraft = useMemo<ThreadDraftState>(
     () => ({ key: activeDraftKey, value: "", updatedAt: 0 }),
     [activeDraftKey]
@@ -395,6 +409,7 @@ function ThreadDetail({
     commitDrafts((current) => {
       const latest = current[activeDraftKey] ?? emptyActiveDraft
       const next = update(latest)
+      if (next === latest) return current
       return setThreadDraft(current, {
         ...next,
         submission: undefined,
@@ -670,6 +685,9 @@ function ThreadDetail({
   const submit = async () => {
     const body = outgoing
     if (!body || tools.busy) return
+    const attachmentIds = activeDraft.uploads?.flatMap((item) =>
+      item.file ? [item.file.id] : []
+    )
 
     setSendFailure(undefined)
     let submissionResponseIdentityId = effectiveResponseIdentityId
@@ -738,6 +756,7 @@ function ThreadDetail({
         await replyMutations.reply.mutateAsync({
           threadId,
           body,
+          attachmentIds,
           idempotencyKey: submission.idempotencyKey,
           notifyIdentityIds,
           responseIdentityId: submissionResponseIdentityId ?? null,
@@ -758,6 +777,7 @@ function ThreadDetail({
           notifyIdentityIds,
           responseIdentityId: submissionResponseIdentityId ?? null,
           body,
+          attachmentIds,
           idempotencyKey: submission.idempotencyKey,
         })
         const target = threadLink(result.location, result.threadId)
@@ -1351,7 +1371,7 @@ function ThreadResponseIdentityMenu({
                       type="button"
                       size="xs"
                       variant="ghost"
-                      className="max-w-48 min-w-0 max-sm:max-w-[28vw] rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11"
+                      className="max-w-48 min-w-0 rounded-s-full rounded-e-none px-2 text-primary-text hover:text-primary-text max-sm:h-11 max-sm:max-w-[28vw]"
                       aria-label={`Change ${selected.name}`}
                     />
                   }

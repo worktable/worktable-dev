@@ -9,7 +9,7 @@ export const ThreadFileName = z
   .trim()
   .min(1)
   .max(255)
-  .refine((name) => !/[\p{Cc}/\\]/u.test(name) && name !== "." && name !== "..")
+  .refine((name) => !/[\p{Cc}\p{Cs}/\\]/u.test(name) && name !== "." && name !== "..")
 export const ThreadFileId = z.string().regex(/^att_[a-f0-9]{32}$/)
 export const ThreadFileSchema = z.object({
   id: ThreadFileId,

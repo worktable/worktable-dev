@@ -80,8 +80,6 @@ export function listThreads(
   return fetchJSON(`${base}?${query}`, options)
 }
 
-
-
 export function readThread(
   location: ThreadLocation,
   threadId: string,
@@ -114,6 +112,7 @@ export function createThread(
     notifyIdentityIds?: string[]
     responseIdentityId?: string | null
     body: string
+    attachmentIds?: string[]
     idempotencyKey: string
     waitSeconds?: number
   }
@@ -140,6 +139,7 @@ export function postThreadReply(
   threadId: string,
   input: {
     body: string
+    attachmentIds?: string[]
     idempotencyKey: string
     notifyIdentityIds?: string[]
     responseIdentityId?: string | null

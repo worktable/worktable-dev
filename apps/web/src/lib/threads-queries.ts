@@ -381,6 +381,7 @@ export function useThreadMutations(location: ThreadLocation) {
         notifyIdentityIds?: string[]
         responseIdentityId?: string | null
         body: string
+        attachmentIds?: string[]
         idempotencyKey: string
       }) => createThread(location, input),
       onSuccess: showPosted,
@@ -389,6 +390,7 @@ export function useThreadMutations(location: ThreadLocation) {
       mutationFn: (input: {
         threadId: string
         body: string
+        attachmentIds?: string[]
         idempotencyKey: string
         notifyIdentityIds?: string[]
         responseIdentityId?: string | null
@@ -398,6 +400,7 @@ export function useThreadMutations(location: ThreadLocation) {
       }) =>
         postThreadReply(location, input.threadId, {
           body: input.body,
+          attachmentIds: input.attachmentIds,
           idempotencyKey: input.idempotencyKey,
           notifyIdentityIds: input.notifyIdentityIds,
           responseIdentityId: input.responseIdentityId,
@@ -438,7 +441,10 @@ export function applyThreadMessageChange(
     message.id === messageId ? change(message) : message
   return {
     ...current,
-    thread: { ...current.thread, messages: current.thread.messages.map(update) },
+    thread: {
+      ...current.thread,
+      messages: current.thread.messages.map(update),
+    },
     messages: current.messages.map(update),
   }
 }

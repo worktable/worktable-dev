@@ -12,7 +12,7 @@ import { recentQueryOptions } from "@/lib/lifetime"
 import { searchQueryOptions, useSpaces } from "@/lib/queries"
 import { threadBase } from "@/lib/threads-api"
 import type { ThreadDraftState } from "@/lib/thread-submission"
-import { docToken, type DraftUpload } from "@/lib/thread-content"
+import { docToken, type DraftDoc, type DraftUpload } from "@/lib/thread-content"
 import type { ThreadMentionQuery } from "@/lib/thread-mentions"
 
 export interface ThreadDocOption {
@@ -48,12 +48,13 @@ function useDocOptions(query: string | undefined, location: ThreadLocation) {
       },
       { refreshWhileIndexing: false }
     ),
+    select: (page) => page,
     enabled: Boolean(query) && settled === query,
   })
   if (query === undefined) return { options: [], searching: false }
   if (query && query !== settled) return { options: [], searching: true }
   const docs = query
-    ? (result.data ?? []).flatMap((item) =>
+    ? (result.data?.results ?? []).flatMap((item) =>
         item.type === "doc" && item.path && item.documentKind !== "conflict"
           ? [
               {
@@ -87,8 +88,17 @@ function useDocOptions(query: string | undefined, location: ThreadLocation) {
         spaceName: spaces?.find((s) => s.id === spaceId)?.name,
       },
     }))
-  return { options, searching: (query ? result : recent).isLoading }
+  return {
+    options,
+    searching: (query ? result : recent).isLoading,
+    retrySearch:
+      query && result.data?.indexing ? () => void result.refetch() : undefined,
+  }
 }
+
+// Draft objects survive thread switches. A restored pending reference gets
+// a new object, so it resumes once even if the original page closed mid-POST.
+const resolving = new WeakSet<DraftDoc>()
 
 type UpdateDraft = (
   update: (current: ThreadDraftState) => ThreadDraftState
@@ -100,7 +110,7 @@ export function useThreadComposerTools(
   update: UpdateDraft
 ) {
   const [search, setSearch] = useState<{ key: string; query: string }>()
-  const { options, searching } = useDocOptions(
+  const { options, searching, retrySearch } = useDocOptions(
     search?.key === draft.key ? search.query : undefined,
     location
   )
@@ -157,7 +167,7 @@ export function useThreadComposerTools(
     if (item.file) discard(item.file.id)
     else if (item.source && !item.error) removed.current.add(item.key)
   }
-  async function link(option: ThreadDocOption, mention: ThreadMentionQuery) {
+  function link(option: ThreadDocOption, mention: ThreadMentionQuery) {
     const { spaceId, path } = option.doc
     const token = docToken(option.name, draft.value)
     const value =
@@ -167,32 +177,54 @@ export function useThreadComposerTools(
       draft.value.slice(mention.end)
     const doc = { token, title: option.name, spaceId, path, documentId: "" }
     update((d) => ({ ...d, value, docs: [...(d.docs ?? []), doc] }))
-    try {
-      const { documentId } = await fetchJSON<{ documentId: string }>(
-        `/api/spaces/${encodeURIComponent(spaceId)}/documents/reference?path=${encodeURIComponent(path)}`,
-        { method: "POST" }
-      )
-      update((d) => ({
-        ...d,
-        docs: d.docs?.map((item) =>
-          item === doc ? { ...item, documentId } : item
-        ),
-      }))
-    } catch {
-      update((d) => ({
-        ...d,
-        docs: d.docs?.filter((item) => item !== doc),
-        value: d.value.replace(token, option.name.replaceAll("@", "＠")),
-      }))
-      toast.error("Couldn’t link this Doc. Its name was kept as text.")
-    }
   }
+  useEffect(() => {
+    async function resolve(doc: DraftDoc) {
+      const { spaceId, path } = doc
+      let documentId = ""
+      try {
+        const reference = await fetchJSON<{ documentId: string }>(
+          `/api/spaces/${encodeURIComponent(spaceId)}/documents/reference?path=${encodeURIComponent(path)}`,
+          { method: "POST" }
+        )
+        documentId = reference.documentId
+      } catch {
+        // A reload can cancel the request. Keep the token and its destination.
+      }
+      update((d) =>
+        d.docs?.includes(doc)
+          ? {
+              ...d,
+              docs: d.docs.map((item) =>
+                item === doc
+                  ? { ...item, documentId, failed: !documentId }
+                  : item
+              ),
+            }
+          : d
+      )
+    }
+    for (const doc of draft.docs ?? []) {
+      if (doc.documentId || doc.failed || resolving.has(doc)) continue
+      resolving.add(doc)
+      void resolve(doc)
+    }
+  }, [draft.docs, update])
   return {
     options,
     searching,
+    retrySearch,
     add,
     link,
     docTokens: draft.docs?.map((doc) => doc.token),
+    failedDoc: draft.docs?.find((doc) => doc.failed),
+    retryDocs: () =>
+      update((d) => ({
+        ...d,
+        docs: d.docs?.map((doc) =>
+          doc.failed ? { ...doc, failed: false } : doc
+        ),
+      })),
     query: (query?: string) =>
       setSearch(query === undefined ? undefined : { query, key: draft.key }),
     // The failed post tells us which uploads are gone. Keep the other

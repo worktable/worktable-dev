@@ -12,7 +12,7 @@ import {
 import { toast } from "@worktable/ui/components/sonner"
 import { useSpaces } from "@/lib/queries"
 import { documentQueryKeys } from "@/lib/documents-queries"
-import { BASE_URL, fetchJSON } from "@/lib/http"
+import { BASE_URL, fetchJSON, HttpError } from "@/lib/http"
 import { ViewableImage } from "@/components/document/markdown-blocks"
 import { DocumentFormatIcon } from "@/components/document-format-icon"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
@@ -44,9 +44,11 @@ export function ThreadAttachment({
         exact: true,
       })
       toast.success(`Saved ${saved}`)
-    } catch {
+    } catch (error) {
       toast.error(
-        "Couldn’t save this file. Check your Space access and available storage."
+        error instanceof HttpError && error.status === 400
+          ? "This file name isn’t allowed in a Space. Download it and rename it first."
+          : "Couldn’t save this file. Check your Space access and available storage."
       )
     } finally {
       setSaving(false)

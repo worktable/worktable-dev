@@ -230,7 +230,9 @@ export function Composer({
   const mentionOptions: (ThreadMentionTarget | ThreadDocOption)[] = mention
     ? [...people, ...(tools?.options ?? [])]
     : []
-  const showPicker = mentionOptions.length > 0 || Boolean(mention && docsOnly)
+  const showPicker =
+    mentionOptions.length > 0 ||
+    Boolean(mention && (docsOnly || tools?.retrySearch))
   const activeMentionIndex = Math.max(
     0,
     mentionOptions.findIndex((item) => item.id === activeId)
@@ -485,7 +487,7 @@ export function Composer({
               role="listbox"
               aria-label={tools ? "People, agents and Docs" : "Mention someone"}
             >
-              {!mentionOptions.length && (
+              {!mentionOptions.length && !tools?.retrySearch && (
                 <div
                   role="status"
                   className="px-2 py-3 text-sm text-muted-foreground"
@@ -526,6 +528,19 @@ export function Composer({
                 </div>
               ))}
             </div>
+            {tools?.retrySearch && (
+              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
+                Results may be incomplete
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={tools.retrySearch}
+                >
+                  Search again
+                </Button>
+              </div>
+            )}
           </PopoverContent>
         ) : null}
       </Popover>
@@ -650,6 +665,19 @@ export function Composer({
             </div>
           )}
         </InputGroup>
+        {tools?.failedDoc && (
+          <div
+            role="alert"
+            className="mt-2 flex items-center gap-2 px-1 text-xs text-destructive"
+          >
+            <span className="truncate">
+              Couldn’t link {tools.failedDoc.title ?? tools.failedDoc.token}.
+            </span>
+            <Button size="xs" variant="outline" onClick={tools.retryDocs}>
+              Retry link
+            </Button>
+          </div>
+        )}
         {error ? (
           <p
             id={errorId}

@@ -172,7 +172,7 @@ describe("thread REST routes", () => {
   })
 
   it("publishes an upload only when a message links it outside code", async () => {
-    const upload = await app.request("/api/threads/uploads?name=sample.png", {
+    const upload = await app.request("/api/threads/uploads?name=sample%3A2026.png", {
       method: "PUT",
       body: "Sample",
     })
@@ -194,8 +194,17 @@ describe("thread REST routes", () => {
     const reader = buildApp(atlas)
     expect((await reader.request(url)).status).toBe(404)
 
+    const incomplete = await request("POST", path + "/messages", {
+      body: "```md\n" + link,
+      attachmentIds: [file.id],
+      idempotencyKey: "publish",
+    })
+    expect(incomplete.status).toBe(400)
+    expect(incomplete.json.error).toContain("code block")
+
     const reply = await request("POST", path + "/messages", {
-      body: `[Photo][shot]\n\n[shot]: ${threadFileHref(file)}`,
+      body: `[Photo][shot]\n\n[shot]: ${threadFileHref(file).replace("/", "&#47;")}`,
+      attachmentIds: [file.id],
       idempotencyKey: "publish",
     })
     expect(reply.status).toBe(200)
@@ -206,6 +215,15 @@ describe("thread REST routes", () => {
     )
     expect(posted.headers.get("vary")).toContain("Cookie")
     expect(posted.headers.get("vary")).toContain("Authorization")
+
+    // A portable attachment name can still be invalid as a Space path.
+    const writer = buildApp({ ...atlas, scopes: ["threads:*", "documents:write"] })
+    const refused = await writer.request(url + "/save", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: "connected-agents" }),
+    })
+    expect(refused.status).toBe(400)
+    expect(await (await reader.request(url)).text()).toBe("Sample")
   })
 
   it("allows naming on released tools and rejects stale edits without changing the conversation", async () => {

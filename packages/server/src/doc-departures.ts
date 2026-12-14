@@ -4,7 +4,9 @@
 //
 // A move between Spaces leaves a forward in the Space the Doc left:
 // `spaces/<space>/doc-departures.json` maps the path it had to its durable id
-// and the Space it went to. Nothing else in the workspace maps an id to its
+// and the Space it went to. After path reuse an identity-only forward uses
+// a NUL-prefixed key that no document path can have. The same size and
+// age bounds apply to both. Nothing else in the workspace maps an id to its
 // Space, so a stale address (an old URL, a pin, a library entry or a share
 // link written before the move) finds the Doc through it. It is a file of its
 // own because an older build that rewrites `doc-aliases.json` drops fields it
@@ -82,6 +84,7 @@ export function departureAtIn(
   const key = keyOf(path)
   if (!key) return null
   for (const [candidate, departure] of Object.entries(departures)) {
+    if (candidate.startsWith("\0")) continue
     if (keyOf(candidate) === key) return { path: candidate, departure }
   }
   return null
@@ -96,7 +99,7 @@ export function withDeparture(
   path: string,
   departure: DocDeparture
 ): DocDepartures {
-  const next = withoutDepartureAt(departures, path)
+  const next = withoutDepartureAt(departures, path, departure.documentId)
   next[path] = departure
   const paths = Object.keys(next).sort((a, b) =>
     next[a]!.at < next[b]!.at ? -1 : next[a]!.at > next[b]!.at ? 1 : 0
@@ -107,14 +110,22 @@ export function withDeparture(
   return next
 }
 
-/** Drop the forward at a path, as the catalog compares paths. */
+/** Free a path without losing an earlier occupant's identity forward. */
 export function withoutDepartureAt(
   departures: DocDepartures,
-  path: string
+  path: string,
+  incoming: DocumentId
 ): DocDepartures {
   const next: DocDepartures = { ...departures }
   const found = departureAtIn(next, path)
-  if (found) delete next[found.path]
+  if (found) {
+    delete next[found.path]
+    const prior = found.departure
+    if (prior.documentId !== incoming) {
+      const key = "\0" + prior.documentId
+      if (!next[key] || next[key].at < prior.at) next[key] = prior
+    }
+  }
   return next
 }
 

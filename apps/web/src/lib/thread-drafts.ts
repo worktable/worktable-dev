@@ -170,6 +170,7 @@ export function parseThreadDrafts(
         continue
       }
 
+      const value = candidate.value
       const docs: ThreadDraftState["docs"] = Array.isArray(candidate.docs)
         ? candidate.docs.filter(
             (doc) =>
@@ -179,7 +180,7 @@ export function parseThreadDrafts(
               typeof doc.path === "string" &&
               typeof doc.spaceId === "string" &&
               typeof doc.documentId === "string" &&
-              doc.documentId.length > 0
+              value.includes(doc.token)
           )
         : []
       const uploads: ThreadDraftState["uploads"] = Array.isArray(
@@ -232,7 +233,14 @@ export function serializeThreadDrafts(drafts: ThreadDraftCollection): string {
   for (const [key, draft] of Object.entries(pruneThreadDrafts(drafts))) {
     persisted.drafts[key] = {
       value: draft.value,
-      docs: draft.docs,
+      // A request cancelled by navigation resumes when this draft opens.
+      docs: draft.docs?.map(({ token, title, path, spaceId, documentId }) => ({
+        token,
+        title,
+        path,
+        spaceId,
+        documentId,
+      })),
       uploads: draft.uploads?.map(({ key, name, file }) => ({
         key,
         name,

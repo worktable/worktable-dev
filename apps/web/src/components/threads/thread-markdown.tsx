@@ -1,3 +1,4 @@
+import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { threadFileFromHref } from "@worktable/types"
 import { FileText } from "lucide-react"
 import { threadBase } from "@/lib/threads-api"
@@ -11,6 +12,7 @@ import {
   memo,
   Suspense,
   useState,
+  useRef,
   useContext,
   useMemo,
   type ReactElement,
@@ -128,13 +130,18 @@ const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
 // A thread has no wider reading pane. Expand its tables over the thread.
 function ThreadTable({ children }: { children?: ReactNode }) {
   const [open, setOpen] = useState(false)
+  const frameRef = useRef<HTMLDivElement>(null)
   return (
     <>
       <DocTable onExpand={() => setOpen(true)}>{children}</DocTable>
       {open && (
         <Suspense fallback={null}>
           <ContentViewer fallbackTitle="Table" onOpenChange={setOpen}>
-            <div className="worktable-markdown typeset-thread min-h-0 overflow-auto p-4">
+            <div
+              ref={frameRef}
+              className="worktable-markdown typeset-thread min-h-0 overflow-auto p-4"
+            >
+              <ImageViewControl frameRef={frameRef} openOnClick />
               <table>{children}</table>
             </div>
           </ContentViewer>

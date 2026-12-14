@@ -1720,10 +1720,13 @@ export function routeCatalogCall(
   const steps = [tool.route(args)].flat()
   let file: Record<string, unknown> | undefined
   const operations = steps.map(({ tool: grouped, action, args: stepArgs }) => {
+    // Only the document upload takes its ChatGPT file on the envelope.
+    // Thread uploads validate and dispatch the file inside the request.
     const { file: attached, ...fields } = stepArgs
+    const envelope = grouped === "worktable_documents_write" && attached !== undefined
     const parsed = LEGACY_INPUT_SCHEMAS[grouped].safeParse({
-      request: { ...fields, action },
-      ...(attached !== undefined ? { file: attached } : {}),
+      request: { ...(envelope ? fields : stepArgs), action },
+      ...(envelope ? { file: attached } : {}),
     })
     if (!parsed.success) {
       throw new ToolArgumentError(

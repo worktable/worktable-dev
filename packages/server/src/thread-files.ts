@@ -24,6 +24,7 @@ import {
 } from "./staged-file.ts"
 import { contentHashFromHex, currentFileRevision } from "./file-revision.ts"
 import { storageFits, storageLimitBytes } from "./storage-limit.ts"
+import { noteStorageChange } from "./storage-usage.ts"
 
 // Allow one full message of maximum-size files per participant and two
 // across the server. Transfers are excluded from saved workspace usage.
@@ -179,7 +180,7 @@ export async function keepThreadUpload(
 /** Only links the thread renderer displays publish bytes. Code examples,
  * escaped markup and unused link definitions leave a draft private. */
 export function threadFilesIn(body: string): ThreadFile[] {
-  if (!body.includes("/threads/files/")) return []
+  if (!body.includes("/threads/files/") && !/[&\\]/.test(body)) return []
   const { children } = fromMarkdown(body, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
@@ -271,9 +272,13 @@ export async function publishThreadFiles(
       }
     }
     await save()
+    for (const path of created) noteStorageChange(path)
   } catch (error) {
     await Promise.all(
-      created.map((path) => rm(path, { force: true }).catch(() => undefined))
+      created.map(async (path) => {
+        await rm(path, { force: true }).catch(() => undefined)
+        noteStorageChange(path)
+      })
     )
     throw error
   } finally {

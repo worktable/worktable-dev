@@ -12031,7 +12031,7 @@ async function prepareSpaceMove(input: {
       "to",
       toDepartures.bytes,
       Buffer.from(
-        serializeDocDepartures(withoutDepartureAt(toDepartures.departures, to)),
+        serializeDocDepartures(withoutDepartureAt(toDepartures.departures, to, documentId)),
         "utf8"
       )
     )

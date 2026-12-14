@@ -10,7 +10,6 @@ import { resolve } from "node:path"
 import { Hono, type Context } from "hono"
 import { runAsActivityActor } from "../activity-log.ts"
 import { resolveCurrentFile } from "../document-page-service.ts"
-import { DocumentWriteError } from "../document-write-service.ts"
 import {
   pinDownloadTicket,
   redeemFileTicket,
@@ -34,7 +33,7 @@ import { getWorkspaceRoot } from "../workspace.ts"
 import {
   FILE_UPLOAD_MAX_BYTES,
   FILE_UPLOAD_TOO_LARGE,
-  FileReplaceRefused,
+  fileWriteFailure,
   stageUploadBody,
   writeUploadedFile,
 } from "../file-uploads.ts"
@@ -61,25 +60,6 @@ const CHANGED = {
 function asMaker<T>(ticket: FileTicket, work: () => Promise<T>): Promise<T> {
   const run = () => runAsActivityActor(ticket.principal, work)
   return ticket.identity ? runWithTeamIdentity(ticket.identity, run) : run()
-}
-
-function writeFailure(error: unknown) {
-  if (error instanceof FileReplaceRefused) {
-    return {
-      body: { error: error.message, code: error.code, ...error.details },
-      status: 409,
-    } as const
-  }
-  if (!(error instanceof DocumentWriteError)) return null
-  const status =
-    error.reason === "not-found"
-      ? 404
-      : error.reason === "forbidden"
-        ? 403
-        : error.reason === "invalid"
-          ? 400
-          : 409
-  return { body: { error: error.message, code: error.code }, status } as const
 }
 
 fileLinksRouter.put("/:token", async (c) => {
@@ -172,7 +152,7 @@ async function writeFileLinkUpload(
       status: written.status,
     }
   } catch (error) {
-    const failure = writeFailure(error)
+    const failure = fileWriteFailure(error)
     if (failure) return failure
     throw error
   }

@@ -1364,11 +1364,25 @@ it("an agent can send an attachment once and another can open it only in that th
     markdown: string
     attachmentId: string
   }
+  const attached = { file_id: "file-x", download_url: "https://files.oaiusercontent.com/notes" }
+  const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response("From ChatGPT"))
+  let attachedMarkdown: string
+  try {
+    const prepared = await sender.callTool({
+      name: "worktable_thread_file_upload",
+      arguments: { name: "notes.txt", file: attached },
+    })
+    expect(prepared.isError).toBeFalsy()
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(attached.download_url)
+    attachedMarkdown = (prepared.structuredContent as { markdown: string }).markdown
+  } finally {
+    fetchSpy.mockRestore()
+  }
   const reply = await sender.callTool({
     name: "worktable_threads_post",
     arguments: {
       threadId,
-      body: notes.markdown + "\n\n" + markdown,
+      body: [notes.markdown, markdown, attachedMarkdown].join("\n\n"),
       idempotencyKey: "send-notes",
     },
   })

@@ -131,6 +131,25 @@ export class FileReplaceRefused extends Error {
   }
 }
 
+export function fileWriteFailure(error: unknown) {
+  if (error instanceof FileReplaceRefused) {
+    return {
+      body: { error: error.message, code: error.code, ...error.details },
+      status: 409,
+    } as const
+  }
+  if (!(error instanceof DocumentWriteError)) return null
+  const status =
+    error.reason === "not-found"
+      ? 404
+      : error.reason === "forbidden"
+        ? 403
+        : error.reason === "invalid"
+          ? 400
+          : 409
+  return { body: { error: error.message, code: error.code }, status } as const
+}
+
 const FILE_REVISION_CHANGED =
   "This file changed since you read it. Read it again, then replace it with its new revision."
 

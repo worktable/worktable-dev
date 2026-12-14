@@ -1,4 +1,5 @@
 import { publishThreadFiles, threadFilesIn } from "./thread-files.ts"
+import { noteStorageChange } from "./storage-usage.ts"
 import { z } from "zod"
 import { withAdmittedRoom } from "./storage-limit.ts"
 import { assertSpaceAccess, assertCurrentTeamIdentity, assertWorktableThreadAccess, canAccessWorktableThreads, currentRequestIdentity, canAccessSpace, readableSpaceIds } from "./team-policy.ts";
@@ -360,6 +361,7 @@ async function writeThreadFile(thread: Thread): Promise<void> {
     }
     await writeFile(tmp, serialized, "utf8")
     await rename(tmp, path)
+    noteStorageChange(path)
   } finally {
     setTimeout(() => {
       unsuppressPath(path)

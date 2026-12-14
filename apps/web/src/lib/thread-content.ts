@@ -12,6 +12,7 @@ export interface DraftDoc {
   spaceId: string
   path: string
   documentId: string
+  failed?: boolean
 }
 
 export interface DraftUpload {

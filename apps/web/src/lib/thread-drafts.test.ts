@@ -49,7 +49,15 @@ describe("thread draft persistence", () => {
       },
       "space:product:thr_same": {
         key: "space:product:thr_same",
-        value: "In Product",
+        value: "In Product 〔Pending〕",
+        docs: [
+          {
+            token: "〔Pending〕",
+            path: "pending",
+            spaceId: "product",
+            documentId: "",
+          },
+        ],
         updatedAt: 1,
       },
     }

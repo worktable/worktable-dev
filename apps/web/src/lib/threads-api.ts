@@ -10,6 +10,7 @@ import type {
   ThreadWaitResult,
 } from "@worktable/types"
 import { fetchJSON, type ReadOptions } from "./http"
+import { withThreadBlocks } from "./thread-blocks"
 
 export type ThreadListScope = { kind: "all" } | ThreadLocation
 export type ThreadParticipant = ParticipantRef & {
@@ -89,10 +90,10 @@ export function readThread(
   if (options.after !== undefined) query.set("after", String(options.after))
   if (options.before !== undefined) query.set("before", String(options.before))
   const suffix = query.size > 0 ? `?${query}` : ""
-  return fetchJSON(
+  return fetchJSON<ThreadReadResult>(
     `${threadBase(location)}/${encodeURIComponent(threadId)}${suffix}`,
     { signal: options.signal }
-  )
+  ).then(withThreadBlocks)
 }
 
 export function readThreadMessage(

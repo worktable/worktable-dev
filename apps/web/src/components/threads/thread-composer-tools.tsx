@@ -11,8 +11,8 @@ import {
   DropdownMenuTrigger,
 } from "@worktable/ui/components/dropdown-menu"
 import { Spinner } from "@worktable/ui/components/spinner"
-import { ViewableImage } from "@/components/document/markdown-blocks"
-import { ImageViewControl } from "@/components/viewer/image-view-control"
+import { ViewableImage } from "@/components/document/viewable-image"
+import { useThreadBlocks } from "@/lib/thread-blocks"
 import { ThreadFileName } from "./thread-file-preview"
 import {
   DocLocation,
@@ -52,6 +52,7 @@ export function DraftTray({
   retry: (item: DraftUpload) => void
 }) {
   const frame = useRef<HTMLDivElement>(null)
+  const blocks = useThreadBlocks()
   return (
     <div
       ref={frame}
@@ -100,7 +101,13 @@ export function DraftTray({
           </Button>
         </div>
       ))}
-      <ImageViewControl frameRef={frame} openOnClick linksToFile={false} />
+      {blocks && (
+        <blocks.ImageViewControl
+          frameRef={frame}
+          openOnClick
+          linksToFile={false}
+        />
+      )}
     </div>
   )
 }

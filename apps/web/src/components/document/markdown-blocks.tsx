@@ -1,46 +1,11 @@
-import {
-  Suspense,
-  isValidElement,
-  lazy,
-  useContext,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react"
-import type { Components } from "react-markdown"
-import { viewableImage } from "@/lib/viewable-images"
-import { InLink } from "./markdown-link-context"
+import { Suspense, isValidElement, lazy, type ReactNode } from "react"
 import { CodeBlock } from "./code-block"
 import "@/styles/document-controls.css"
 
-/**
- * A Doc's image, which opens in the viewer. Once it has loaded as one the
- * viewer shows, it takes focus too, so the keyboard can open it.
- */
-export function ViewableImage({ onLoad, ...props }: ComponentProps<"img">) {
-  const inLink = useContext(InLink)
-  const [openable, setOpenable] = useState(false)
-  return (
-    <img
-      {...props}
-      data-viewable=""
-      tabIndex={openable && !inLink ? 0 : undefined}
-      onLoad={(event) => {
-        onLoad?.(event)
-        setOpenable(viewableImage(event.currentTarget) !== null)
-      }}
-    />
-  )
-}
-
 const Diagram = lazy(() => import("./markdown-diagram"))
 
-export const MarkdownPre: NonNullable<Components["pre"]> = ({
-  node,
-  children,
-  ...props
-}) => {
-  void node
+/** A Markdown code block: a diagram for Mermaid, otherwise code. */
+export function MarkdownPre({ children }: { children?: ReactNode }) {
   const child = Array.isArray(children) ? children[0] : children
   const childProps = isValidElement<{
     className?: string
@@ -63,7 +28,6 @@ export const MarkdownPre: NonNullable<Components["pre"]> = ({
       </Suspense>
     )
   }
-  void props
   const code = childProps?.className?.match(/(?:^|\s)language-([\w+#.-]+)/)
   return <CodeBlock language={code?.[1]}>{children}</CodeBlock>
 }

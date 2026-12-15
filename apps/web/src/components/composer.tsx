@@ -179,7 +179,7 @@ export function Composer({
     !disabled &&
     canSubmit &&
     !tools?.busy &&
-    Boolean(value.trim() || tools?.hasFiles)
+    Boolean(value.trim() || tools?.hasContent)
   const closePicker = (cancel = false) => {
     if (cancel && docsOnly && docTrigger.current?.inserted === value) {
       onChange(docTrigger.current.original)

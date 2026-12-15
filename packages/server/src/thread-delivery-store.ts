@@ -2506,6 +2506,7 @@ function heldTurns(
           : record.leaseExpiresAt
         : (record.leaseExpiresAt ?? known?.until)
     byIdentity.set(record.identityId, {
+      ...(record.handedAt ? { startedAt: record.handedAt } : {}),
       memberId: record.participantId,
       identityId: record.identityId,
       ...(until ? { until } : {}),

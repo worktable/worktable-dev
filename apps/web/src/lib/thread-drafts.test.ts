@@ -79,6 +79,40 @@ describe("thread draft persistence", () => {
     ).toBe("thread-post_stable")
   })
 
+  test("keeps a comment-only review together and quotes mentions and links as text", () => {
+    const first = {
+      key: "a",
+      messageId: "msg_123456789abc",
+      author: "Atlas",
+      quote: "@Finn [example](/threads/files/example)",
+      text: "Keep this",
+    }
+    const second = {
+      ...first,
+      key: "b",
+      messageId: "msg_abcdefghijkl",
+      quote: "Second point",
+      text: "Cut this",
+    }
+    const draft = {
+      key: "thread",
+      updatedAt: 2,
+      value: "",
+      comments: [first, second],
+    }
+    const saved = parseThreadDrafts(
+      serializeThreadDrafts({ thread: draft })
+    ).thread!
+    expect(saved).toEqual(draft)
+    const body = threadDraftBody(saved)
+    expect(body).toContain(first.messageId)
+    expect(body).toContain(second.messageId)
+    expect(body).not.toContain("@Finn")
+    expect(body).not.toContain("[example](")
+    expect(body.indexOf("Keep this")).toBeLessThan(body.indexOf("Second point"))
+    expect(body).toEndWith("Cut this")
+  })
+
   test("ignores malformed and incompatible payloads", () => {
     expect(parseThreadDrafts("not json")).toEqual({})
     expect(parseThreadDrafts('{"version":2,"drafts":{}}')).toEqual({})

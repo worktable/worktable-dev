@@ -976,6 +976,7 @@ function threadEntries(
   const from = last
     ? threadArchivedFrom({ lastMessageAt: last.createdAt, lifetime: threadLifetimeChoice(thread) })
     : null;
+  const authors = new Map(thread.identities.map((identity) => [identity.id, identity.name]));
   return thread.messages.map((message) => ({
     entry: {
       id: `thread:${spaceId}:${thread.id}:${message.id}`,
@@ -984,6 +985,8 @@ function threadEntries(
       type: "thread",
       threadId: thread.id,
       messageId: message.id,
+      author: authors.get(message.authorIdentityId) ?? "",
+      createdAt: message.createdAt,
       sequence: message.sequence,
       title: thread.title,
       body: message.body,
@@ -1418,6 +1421,8 @@ export async function searchWithStatus(
      * searched too, with common documents.
      */
     includeThreads?: boolean;
+    /** Search the messages of this thread in the named Space or the whole Worktable. */
+    threadId?: string;
   }
 ): Promise<{
   results: FoundResult[];
@@ -1436,7 +1441,10 @@ export async function searchWithStatus(
   const maxResults = opts?.maxResults ?? 50;
   const includeArchived = opts?.includeArchived ?? false;
   const documentAccess = opts?.documentAccess ?? "legacy";
-  const kinds = opts?.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null;
+  const threadId = opts?.threadId;
+  const kinds = threadId
+    ? new Set<SearchKind>(["thread"])
+    : opts?.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null;
   const includeThreads = opts?.includeThreads === true && documentAccess === "common";
   // Thread archive states follow the clock: one time decides them all.
   const now = Date.now();
@@ -1484,7 +1492,12 @@ export async function searchWithStatus(
   };
 
   const ask = (limit: number) => index.search(query, {
-    ...(opts?.spaceId ? { spaceId: opts.spaceId } : {}),
+    ...(threadId
+      ? {
+          thread: { id: threadId, key: THREAD_KEY + threadId },
+          spaceId: opts?.spaceId ?? WORKTABLE_THREADS,
+        }
+      : opts?.spaceId ? { spaceId: opts.spaceId } : {}),
     now,
     accept: (facts) => {
       if (facts.type === "thread") {
@@ -1520,11 +1533,11 @@ export async function searchWithStatus(
 
   const eligible = async (hits: IndexHit[]): Promise<IndexHit[]> => {
     const filtered: IndexHit[] = [];
-    // A thread is found once, by its message that matched best.
+    // Outside a thread, keep just its best matching message.
     const threadsFound = new Set<string>();
     for (const hit of hits) {
       const entry = hit.entry;
-      if (entry.type === "thread") {
+      if (!threadId && entry.type === "thread") {
         const key = `${entry.spaceId}:${entry.threadId}`;
         if (threadsFound.has(key)) continue;
         threadsFound.add(key);
@@ -1626,6 +1639,7 @@ export async function searchWithStatus(
         threadId: entry.threadId,
         messageId: entry.messageId,
         sequence: entry.sequence,
+        ...(threadId ? { author: entry.author, createdAt: entry.createdAt } : {}),
         title: entry.title,
         score,
         ...(excerpt !== undefined ? { excerpt } : {}),

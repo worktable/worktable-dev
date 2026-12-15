@@ -46,3 +46,21 @@ export function threadFileFromHref(href: string): ThreadFile | undefined {
     return
   }
 }
+
+/** The same live reference opens from the message and its shared files. */
+export function threadDocFromHref(href: string) {
+  const match =
+    /^\/spaces\/([a-zA-Z0-9_-]+)\/documents\/[^?]+\?wtRef=([a-zA-Z0-9_-]+)$/.exec(
+      href
+    )
+  if (match) return { spaceId: match[1]!, documentId: match[2]! }
+}
+
+export type ThreadSharedItem = {
+  messageId: string
+  createdAt: string
+  authorMemberId: string
+} & (
+  | { kind: "file"; file: ThreadFile }
+  | { kind: "doc"; documentId: string; spaceId: string; title: string }
+)

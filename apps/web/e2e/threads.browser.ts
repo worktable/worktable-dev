@@ -854,6 +854,67 @@ test("a long thread list keeps its order and place when a thread opens", async (
   await expect(oldest).toBeInViewport()
 })
 
+test("searches one thread and sends comments on different passages in a single reply", async ({
+  page,
+}) => {
+  const id = await createThread(
+    "Atlas",
+    "Boarding begins at noon.",
+    "boarding-review"
+  )
+  const second = await postThreadMessage(
+    id,
+    "Check the boarding gate upstairs.",
+    "boarding-gate"
+  )
+  await page.goto(appUrl("/threads/worktable/" + id))
+  const transcript = page.getByRole("region", { name: "Thread conversation" })
+  await expect(transcript.getByText("Boarding begins at noon.")).toBeVisible({
+    timeout: 20_000,
+  })
+  await page.keyboard.press("Control+k")
+  await page.getByRole("combobox", { name: "Search" }).fill("boarding")
+  const results = page
+    .getByRole("listbox", { name: "Results" })
+    .getByRole("option")
+  await expect(results).toHaveCount(2)
+  await results.filter({ hasText: "upstairs" }).click()
+  await expect(page).toHaveURL(new RegExp("message=" + second))
+  for (const [index, phrase, note] of [
+    [1, "noon", "Try 11 instead"],
+    [2, "upstairs", "Use the ramp"],
+  ] as const) {
+    await transcript.getByText(phrase).evaluate((root, text) => {
+      const node = root.firstChild!
+      const start = node.textContent!.indexOf(text)
+      window
+        .getSelection()!
+        .setBaseAndExtent(node, start, node, start + text.length)
+    }, phrase)
+    await page.getByRole("button", { name: "Add comment", exact: true }).click()
+    await page.getByLabel("Comment " + index, { exact: true }).fill(note)
+    await page.getByRole("button", { name: "Done", exact: true }).click()
+    await expect(page.getByRole("dialog")).toBeHidden()
+  }
+  await page.reload()
+  const review = page.getByRole("button", { name: "2 comments Review" })
+  await review.click()
+  await expect(page.getByLabel("Comment 1", { exact: true })).toHaveValue(
+    "Try 11 instead"
+  )
+  await page.getByRole("button", { name: "Done", exact: true }).click()
+  await page.getByRole("button", { name: "Send message" }).click()
+  await expect(review).toBeHidden()
+  await expect(transcript.getByText("Use the ramp")).toBeVisible()
+  const { messages } = await (
+    await page.request.get(harness.apiUrl + "/api/threads/" + id)
+  ).json()
+  expect(messages).toHaveLength(3)
+  expect(messages[2].body).toContain("> noon")
+  expect(messages[2].body).toContain("> upstairs")
+  expect(messages[2].body).toContain(second)
+})
+
 test("links a Doc without asking an agent and opens an attached picture and diagram", async ({
   page,
 }) => {
@@ -1035,6 +1096,24 @@ test("links a Doc without asking an agent and opens an attached picture and diag
   expect(await overflows()).toBe(true)
   await page.getByRole("button", { name: "Wrap lines" }).first().click()
   await expect.poll(overflows).toBe(false)
+
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: stored.thread.title, exact: true })
+    .click()
+  await page.getByText("Thread Info", { exact: true }).click()
+  await page.getByRole("button", { name: "Shared files" }).click()
+  await expect(dialog.getByRole("link", { name: "Atlas plan" })).toBeVisible()
+  await expect(
+    dialog.getByRole("button", { name: "notes.txt", exact: true })
+  ).toBeVisible()
+  await dialog
+    .getByRole("button", {
+      name: "Go to message sharing Screenshot @Atlas.png",
+    })
+    .click()
+  await expect(page).toHaveURL(new RegExp("message=" + stored.messages[0].id))
+  await expect(dialog).toBeHidden()
 
   // Opening a missing Doc keeps the reader and the draft in this thread.
   const archive = (action: "archive" | "restore") =>

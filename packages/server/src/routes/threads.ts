@@ -52,6 +52,7 @@ import {
 } from "../file-uploads.ts"
 import {
   keepThreadUpload,
+  sharedThreadItems,
   threadFilesIn,
   threadUploadAdmission,
   openThreadFile,
@@ -364,6 +365,17 @@ threadsRouter.delete("/uploads/:id", async (c) => {
   const { participant } = await resolveParticipant(c.get("identity"))
   await removeThreadUpload(participant.id, c.req.param("id"))
   return c.body(null, 204)
+})
+
+threadsRouter.get("/:threadId/shared", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  try {
+    const thread = await readThread(routeLocation(c), c.req.param("threadId"))
+    return c.json(sharedThreadItems(thread))
+  } catch (error) {
+    return errorResponse(c, error)
+  }
 })
 
 threadsRouter.get("/:threadId/files/:id", async (c) => {

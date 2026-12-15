@@ -13,6 +13,7 @@ import { ThreadViewSelect } from "@/components/threads/thread-view-select"
 import { ThreadsView } from "@/components/threads/threads-view"
 import { useShownThreadView, useThreadListFilter } from "@/lib/thread-lifetime"
 import {
+  parseSelectedThread,
   threadMessageSearch,
   threadViewSearch,
   withoutMessage,
@@ -81,23 +82,6 @@ function searchToScope(search: ThreadsSearch): ThreadListScope {
     return { kind: "space", spaceId: search.spaceId }
   }
   return { kind: "all" }
-}
-
-function parseSelectedThread(splat: string | undefined): {
-  location: ThreadLocation
-  threadId: string
-} {
-  const parts = (splat ?? "").split("/").filter(Boolean)
-  if (parts[0] === "worktable" && parts.length === 2) {
-    return { location: { kind: "worktable" }, threadId: parts[1]! }
-  }
-  if (parts[0] === "spaces" && parts.length === 3) {
-    return {
-      location: { kind: "space", spaceId: parts[1]! },
-      threadId: parts[2]!,
-    }
-  }
-  return { location: { kind: "worktable" }, threadId: "" }
 }
 
 function threadSplat(location: ThreadLocation, threadId: string): string {

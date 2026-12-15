@@ -194,6 +194,8 @@ describe("thread REST routes", () => {
     const reader = buildApp(atlas)
     expect((await reader.request(url)).status).toBe(404)
 
+    expect(await (await reader.request(path + "/shared")).json()).toEqual([])
+
     const incomplete = await request("POST", path + "/messages", {
       body: "```md\n" + link,
       attachmentIds: [file.id],
@@ -208,6 +210,15 @@ describe("thread REST routes", () => {
       idempotencyKey: "publish",
     })
     expect(reply.status).toBe(200)
+    const doc = "[Launch notes](/spaces/launch/documents/notes?wtRef=doc_notes)"
+    await request("POST", path + "/messages", {
+      body: doc + "\n\n" + doc,
+      idempotencyKey: "linked-doc",
+    })
+    expect(await (await reader.request(path + "/shared")).json()).toEqual([
+      expect.objectContaining({ kind: "doc", title: "Launch notes", documentId: "doc_notes" }),
+      expect.objectContaining({ kind: "file", file, messageId: reply.json.messageId }),
+    ])
     const posted = await reader.request(url)
     expect(await posted.text()).toBe("Sample")
     expect(posted.headers.get("cache-control")).toBe(

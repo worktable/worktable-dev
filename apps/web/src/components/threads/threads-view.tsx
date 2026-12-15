@@ -1,3 +1,5 @@
+import { ThreadFeedback, type AddComment } from "./thread-feedback"
+import { useJumpToMessage } from "@/lib/message-openings"
 import { useThreadComposerTools } from "./use-thread-composer-tools"
 import { threadDraftBody } from "@/lib/thread-content"
 import {
@@ -157,7 +159,11 @@ interface SendFailure {
 
 type ThreadDraftIntent = Pick<
   ThreadDraftState,
-  "notifyIdentityIds" | "responseIdentityId" | "replyTo" | "responseTo"
+  | "notifyIdentityIds"
+  | "responseIdentityId"
+  | "replyTo"
+  | "responseTo"
+  | "comments"
 >
 
 export function ThreadsView({ ...props }: ThreadsViewProps) {
@@ -387,6 +393,7 @@ function ThreadDetail({
   const activeDraftKey = threadDraftKey(draftLocation, threadId)
   const [sendFailure, setSendFailure] = useState<SendFailure>()
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const addComment = useRef<AddComment>(null)
   const setPageMeta = useSetPageMeta()
   const [renameTitle, setRenameTitle] = useState<string | null>(null)
   // Thread Info mounts on its first opening and stays, so it can close softly.
@@ -397,6 +404,8 @@ function ThreadDetail({
     setInfoOpen(true)
   }, [])
   const navigate = useNavigate()
+
+  const jumpToMessage = useJumpToMessage()
 
   const emptyActiveDraft = useMemo<ThreadDraftState>(
     () => ({ key: activeDraftKey, value: "", updatedAt: 0 }),
@@ -694,6 +703,11 @@ function ThreadDetail({
     let submissionFingerprint = fingerprint
 
     try {
+      if (body.length > 100_000) {
+        throw new Error(
+          "This reply is too long. Shorten the message or split the comments into separate replies."
+        )
+      }
       if (!threadId && activeDraft.recipientId && !selectedRecipient) {
         throw new Error(
           "That participant is unavailable. Choose another participant or No one."
@@ -801,13 +815,24 @@ function ThreadDetail({
         })
         if (cleared === latest) {
           // Edits made while sending are the next draft. Only remove the
-          // files consumed by this successful send.
+          // files and unchanged comments consumed by this successful send.
           const sent = new Set(activeDraft.uploads?.map((item) => item.key))
-          if (!latest.uploads?.some((item) => sent.has(item.key)))
+          const comments = latest.comments?.filter(
+            (item) =>
+              !activeDraft.comments?.some(
+                (previous) =>
+                  previous.key === item.key && previous.text === item.text
+              )
+          )
+          if (
+            !latest.uploads?.some((item) => sent.has(item.key)) &&
+            latest.comments?.length === comments?.length
+          )
             return current
           return setThreadDraft(current, {
             ...latest,
-            uploads: latest.uploads.filter((item) => !sent.has(item.key)),
+            comments,
+            uploads: latest.uploads?.filter((item) => !sent.has(item.key)),
           })
         }
         return removeThreadDraft(current, activeDraftKey)
@@ -891,7 +916,7 @@ function ThreadDetail({
         },
       ]
     }
-    const info: PageOverflowAction[] = chat
+    const info: PageOverflowAction[] = threadId
       ? [
           {
             id: "thread-info",
@@ -928,7 +953,7 @@ function ThreadDetail({
     return () => setPageMeta(null)
   }, [
     canRename,
-    chat,
+    threadId,
     openInfo,
     chooseLifetime,
     navigateNew,
@@ -1061,6 +1086,7 @@ function ThreadDetail({
             viewerMemberId={threadQuery.data.viewerMemberId}
             viewerIdentityId={threadQuery.data.viewerIdentityId}
             implicitResponseIdentityId={directAgent?.id}
+            onComment={(message, quote) => addComment.current?.(message, quote)}
             onReply={(messageId) => void selectReplyTarget(messageId, false)}
             onRespond={(messageId) => void selectReplyTarget(messageId, true)}
             onAssign={(messageId, identityId) =>
@@ -1167,10 +1193,17 @@ function ThreadDetail({
           />
         </div>
 
-        {chat && infoMounted ? (
+        {infoMounted ? (
           <Suspense fallback={null}>
             <ThreadInfoDialog
               open={infoOpen}
+              location={selectedLocation}
+              threadId={threadId}
+              newestId={newestId}
+              onJump={(messageId) => {
+                setInfoOpen(false)
+                jumpToMessage(messageId)
+              }}
               onOpenChange={setInfoOpen}
               members={threadQuery.data.thread.members}
               viewerMemberId={threadQuery.data.viewerMemberId}
@@ -1189,6 +1222,15 @@ function ThreadDetail({
         <div className="shrink-0 px-4 sm:px-6">
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
+        <ThreadFeedback
+          ref={addComment}
+          pending={pending}
+          comments={activeDraft.comments}
+          identities={threadQuery.data.thread.identities}
+          messages={threadQuery.data.thread.messages}
+          onChange={(comments) => updateDraftIntent({ comments })}
+          onJump={jumpToMessage}
+        />
         <Composer
           tools={tools}
           ref={composerRef}

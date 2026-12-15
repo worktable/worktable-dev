@@ -224,6 +224,7 @@ export function searchWorkspace(
   opts: {
     query: string
     spaceId?: string
+    threadId?: string
     /** Only results of this kind. */
     kind?: SearchKind
     includeArchived?: boolean
@@ -236,6 +237,7 @@ export function searchWorkspace(
   const params = new URLSearchParams({ query: opts.query })
   params.set("documentMode", "common")
   if (opts.spaceId) params.set("spaceId", opts.spaceId)
+  if (opts.threadId) params.set("threadId", opts.threadId)
   if (opts.kind) params.set("kinds", opts.kind)
   if (opts.includeArchived !== undefined)
     params.set("includeArchived", String(opts.includeArchived))

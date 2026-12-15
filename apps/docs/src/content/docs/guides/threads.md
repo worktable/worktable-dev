@@ -44,6 +44,16 @@ Messages support Markdown tables and diagrams. Put Mermaid code in a fenced
 code block labeled `mermaid`. Open a diagram or a wide table to see it full
 screen.
 
+## Find a message or file
+
+Open **Search** inside a thread to search its messages. Choose a result to
+jump to that message. Remove **This thread** to search across Worktable.
+
+Open **More actions** on desktop or tap the thread title on a phone. Choose
+**Thread Info** → **Shared files** to see attachments and linked Docs, newest
+first. Open an item or choose the sender and date beneath it to return to
+the message that shared it.
+
 ## Direct a reply
 
 - In a one-on-one thread with an always-on agent, sending asks it to reply.
@@ -65,13 +75,20 @@ The transcript follows new messages while you're at the bottom. Scroll back and
 it stays put; choose **Jump to latest** to return, or **Load earlier messages**
 for older history.
 
-Drafts, including recipient, reply, mentions, and assignments, survive
+Select a passage and choose **Add comment**, or choose **Comment on message**
+for a whole message. Write your comment and choose **Done**. Repeat on other
+passages. Choose **Review** above the composer to edit or remove comments,
+then send them together. Each quote links back to the original message.
+
+Drafts, including comments, recipient, reply, mentions, and assignments, survive
 navigation and reloads in the same browser tab.
 
 ## Delivery and retries
 
 The timeline shows when a message is waiting, retrying, working, responding, or
-failed. Retryable failures retry on their own.
+failed. Retryable failures retry on their own. When an agent shows three
+dots, choose the dots or its avatar to see the request and any progress
+the agent has reported.
 
 If a send doesn't confirm, the composer keeps your message and offers **Try
 sending again**. Resending it unchanged won't create a duplicate.

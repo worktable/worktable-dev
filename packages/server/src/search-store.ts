@@ -83,6 +83,8 @@ export interface ThreadEntry {
   type: "thread"
   threadId: string
   messageId: string
+  author: string
+  createdAt: string
   sequence: number
   title: string
   body: string
@@ -160,6 +162,7 @@ function factsOf(entry: IndexEntry, now: number): IndexFacts {
 }
 
 export interface IndexSearchOptions {
+  thread?: { id: string; key: string }
   spaceId?: string
   /** The time archive states are decided at. */
   now: number
@@ -211,7 +214,7 @@ const SCHEMA_VERSION = 2
  * document is read again, while the old entries answer meanwhile. A new
  * release does the same, as its readers may have changed.
  */
-const ENTRY_FORMAT = 1
+const ENTRY_FORMAT = 2
 
 /**
  * Items whose title holds every word come first. Each is ranked by its
@@ -558,9 +561,14 @@ class Fts5VariantIndex implements VariantIndex {
     const archivedSpaces = options.archivedLast?.spaces
     // Prepared for this search alone: a statement left part-read keeps its
     // read open, which holds back every checkpoint of the file.
+    // A thread's title occurs on every entry. Inside it only the message body counts.
     const statement = this.#store
       .db()
-      .prepare(
+      .prepare(options.thread ?
+        "SELECT i.id, i.entry_id, i.space_id, i.doc_key, i.type, i.kind, i.view, i.archived_from, " +
+        "-bm25(pieces) AS score FROM pieces JOIN items i ON i.id = pieces.rowid " +
+        "WHERE pieces MATCH ?1 AND i.variant = ?2 AND i.space_id = ?3 AND i.doc_key = ?4 AND i.type = 'thread' " +
+        "ORDER BY score DESC, i.id DESC" :
         // Title scores are read once: joined as a subquery, they were read
         // again for every match, which took seconds for a one-letter search.
         "WITH t AS MATERIALIZED (SELECT rowid, bm25(titles) AS score FROM titles WHERE titles MATCH ?1) " +
@@ -584,10 +592,10 @@ class Fts5VariantIndex implements VariantIndex {
     const threadsSeen = new Set<string>()
     try {
       const rows = statement.iterate(
-        indexQuery(queryWords),
+        options.thread ? `body : (${indexQuery(queryWords)})` : indexQuery(queryWords),
         this.#variant,
         options.spaceId ?? null,
-        ...(archivedSpaces ? [JSON.stringify([...archivedSpaces]), options.now] : [])
+        ...(options.thread ? [options.thread.key] : archivedSpaces ? [JSON.stringify([...archivedSpaces]), options.now] : [])
       ) as IterableIterator<Row>
       for (const row of rows) {
         const facts: IndexFacts = {
@@ -598,7 +606,7 @@ class Fts5VariantIndex implements VariantIndex {
           archived: row.archived_from !== null && row.archived_from <= options.now,
         }
         if (!options.accept(facts)) continue
-        if (row.type === "thread") {
+        if (!options.thread && row.type === "thread") {
           const thread = `${row.space_id}\0${row.doc_key}`
           if (threadsSeen.has(thread)) continue
           threadsSeen.add(thread)
@@ -691,6 +699,8 @@ class MiniSearchVariantIndex implements VariantIndex {
       "archived",
       "threadId",
       "messageId",
+      "author",
+      "createdAt",
       "sequence",
       "archivedFrom",
     ],
@@ -725,8 +735,10 @@ class MiniSearchVariantIndex implements VariantIndex {
   search(query: string, options: IndexSearchOptions): IndexSearch {
     const matched = this.#idx
       .search(query, {
+        ...(options.thread ? { fields: ["body"] } : {}),
         filter: (result) => {
           const entry = result as unknown as IndexEntry
+          if (options.thread && (entry.type !== "thread" || entry.threadId !== options.thread.id)) return false
           if (options.spaceId !== undefined && entry.spaceId !== options.spaceId) return false
           return options.accept(factsOf(entry, options.now))
         },
@@ -741,7 +753,7 @@ class MiniSearchVariantIndex implements VariantIndex {
       )
     const threadsSeen = new Set<string>()
     const found = matched.filter((hit) => {
-      if (hit.entry.type !== "thread") return true
+      if (options.thread || hit.entry.type !== "thread") return true
       const thread = `${hit.entry.spaceId}\0${hit.entry.threadId}`
       if (threadsSeen.has(thread)) return false
       threadsSeen.add(thread)

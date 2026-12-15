@@ -1,8 +1,16 @@
-import { CircleAlertIcon } from "lucide-react"
+import { markdownPlainText } from "@worktable/types"
+import { useState } from "react"
+import { Button } from "@worktable/ui/components/button"
+import { ThreadSharedFiles, type SharedFilesProps } from "./thread-shared-files"
+import {
+  CircleAlertIcon,
+  ChevronRight,
+  Paperclip,
+  ArrowLeft,
+} from "lucide-react"
 import type {
   ThreadActivity,
   ThreadHeldTurn,
-  ThreadMember,
   ThreadMessage,
   ThreadOpenAsk,
   ThreadPlace,
@@ -19,10 +27,9 @@ import { cn } from "@worktable/ui/lib/utils"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
 
-interface ThreadInfoDialogProps {
+interface ThreadInfoDialogProps extends SharedFilesProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  members: ThreadMember[]
   viewerMemberId: string
   messages: ThreadMessage[]
   /** The newest message in the thread, loaded or not. */
@@ -41,6 +48,10 @@ interface ThreadInfoDialogProps {
  */
 export default function ThreadInfoDialog({
   open,
+  location,
+  threadId,
+  newestId,
+  onJump,
   onOpenChange,
   members,
   viewerMemberId,
@@ -52,76 +63,172 @@ export default function ThreadInfoDialog({
   openAsks,
 }: ThreadInfoDialogProps) {
   const waiting = waitingAsks(openAsks)
+  const [showFiles, setShowFiles] = useState(false)
+  const jump = (id: string) => {
+    setShowFiles(false)
+    onJump(id)
+  }
   const others = members.filter((member) => member.id !== viewerMemberId)
   // A hold runs out while the dialog is open, as the typing row does.
   const working = useWorkingMembers(turns)
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setShowFiles(false)
+        onOpenChange(next)
+      }}
+    >
       <ResponsiveDialogContent className="sm:max-w-md">
         <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle>Thread Info</ResponsiveDialogTitle>
+          <ResponsiveDialogTitle className="flex items-center gap-2">
+            {showFiles && (
+              <Button
+                aria-label="Back to Thread Info"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setShowFiles(false)}
+              >
+                <ArrowLeft />
+              </Button>
+            )}
+            {showFiles ? "Shared files" : "Thread Info"}
+          </ResponsiveDialogTitle>
         </ResponsiveDialogHeader>
         <ResponsiveDialogBody className="pt-0 pb-2">
-          <ul className="flex flex-col">
-            {others.map((member) => {
-              const place = places.find(
-                (candidate) => candidate.memberId === member.id
-              )
-              const failed =
-                !working.has(member.id) &&
-                activities.some(
-                  (activity) =>
-                    activity.participantId === member.id &&
-                    failureCounts(activity, waiting)
-                )
-              return (
-                <li
-                  key={member.id}
-                  className="flex min-h-12 items-center gap-3 py-1.5"
-                >
-                  <ThreadParticipantAvatar
-                    participant={member}
-                    className="size-8"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {member.name}
-                    </span>
-                    {place ? (
-                      <span className="truncate text-xs text-muted-foreground">
-                        {seenLabel(place, latestSequence, messages)}
-                      </span>
-                    ) : null}
-                  </span>
-                  {working.has(member.id) ? (
-                    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                      <span
-                        className="typing-dots flex items-center gap-0.5"
-                        aria-hidden="true"
-                      >
-                        <span className="size-1 rounded-full bg-current" />
-                        <span className="size-1 rounded-full bg-current" />
-                        <span className="size-1 rounded-full bg-current" />
-                      </span>
-                      Working
-                    </span>
-                  ) : failed ? (
-                    <span
-                      className={cn(
-                        "flex shrink-0 items-center gap-1 text-xs text-destructive"
-                      )}
+          {showFiles ? (
+            <ThreadSharedFiles
+              location={location}
+              threadId={threadId}
+              newestId={newestId}
+              members={members}
+              onJump={jump}
+            />
+          ) : (
+            <>
+              <ul className="flex flex-col">
+                {others.map((member) => {
+                  const place = places.find(
+                    (candidate) => candidate.memberId === member.id
+                  )
+                  const turn = working.has(member.id)
+                    ? turns.find((turn) => turn.memberId === member.id)
+                    : undefined
+                  const startedAt = turn?.startedAt
+                  const activity =
+                    turn &&
+                    activities.find(
+                      (item) =>
+                        item.participantId === member.id &&
+                        (!item.identityId ||
+                          item.identityId === turn.identityId) &&
+                        (item.state === "working" || item.state === "receiving")
+                    )
+                  const request =
+                    activity &&
+                    messages.find(
+                      (message) => message.id === activity.messageId
+                    )
+                  const failed =
+                    !working.has(member.id) &&
+                    activities.some(
+                      (activity) =>
+                        activity.participantId === member.id &&
+                        failureCounts(activity, waiting)
+                    )
+                  return (
+                    <li
+                      key={member.id}
+                      className="flex min-h-12 items-center gap-3 py-1.5"
                     >
-                      <CircleAlertIcon
-                        className="size-3.5"
-                        aria-hidden="true"
+                      <ThreadParticipantAvatar
+                        participant={member}
+                        className="size-8"
                       />
-                      Didn't finish
-                    </span>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {member.name}
+                        </span>
+                        {request && (
+                          <button
+                            type="button"
+                            onClick={() => jump(request.id)}
+                            className="truncate text-start text-sm text-primary-text hover:underline"
+                            title="Go to request"
+                          >
+                            {markdownPlainText(request.body).trim() ||
+                              "Go to request"}
+                          </button>
+                        )}
+                        {startedAt ? (
+                          <span className="block text-xs text-muted-foreground">
+                            Started {formatSeen(startedAt)}
+                          </span>
+                        ) : null}
+                        {activity ? (
+                          <span className="block text-xs text-muted-foreground">
+                            {activity.attempts > 1 && (
+                              <span className="block">
+                                Attempt {activity.attempts}
+                              </span>
+                            )}
+                            {activity.receivedCharacters
+                              ? `${activity.receivedCharacters.toLocaleString()} characters received`
+                              : !startedAt ||
+                                  formatSeen(activity.updatedAt) !==
+                                    formatSeen(startedAt)
+                                ? `Updated ${formatSeen(activity.updatedAt)}`
+                                : ""}
+                          </span>
+                        ) : null}
+                        {place ? (
+                          <span className="truncate text-xs text-muted-foreground">
+                            {seenLabel(place, latestSequence, messages)}
+                          </span>
+                        ) : null}
+                      </span>
+                      {working.has(member.id) ? (
+                        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          <span
+                            className="typing-dots flex items-center gap-0.5"
+                            aria-hidden="true"
+                          >
+                            <span className="size-1 rounded-full bg-current" />
+                            <span className="size-1 rounded-full bg-current" />
+                            <span className="size-1 rounded-full bg-current" />
+                          </span>
+                          {activity?.state === "receiving"
+                            ? "Responding"
+                            : "Working"}
+                        </span>
+                      ) : failed ? (
+                        <span
+                          className={cn(
+                            "flex shrink-0 items-center gap-1 text-xs text-destructive"
+                          )}
+                        >
+                          <CircleAlertIcon
+                            className="size-3.5"
+                            aria-hidden="true"
+                          />
+                          Didn't finish
+                        </span>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+              <Button
+                variant="ghost"
+                className="mt-2 h-11 w-full justify-start"
+                onClick={() => setShowFiles(true)}
+              >
+                <Paperclip />
+                Shared files
+                <ChevronRight className="ml-auto text-muted-foreground" />
+              </Button>
+            </>
+          )}
         </ResponsiveDialogBody>
       </ResponsiveDialogContent>
     </ResponsiveDialog>

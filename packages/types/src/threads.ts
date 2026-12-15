@@ -1068,6 +1068,8 @@ export interface ThreadPlace {
 
 /** A member whose turn in a thread is held now, by one of its sessions or runtimes. */
 export interface ThreadHeldTurn {
+  /** When this attempt was handed to the agent, if known. */
+  startedAt?: string
   memberId: string
   identityId: string
   /** When the hold runs out if nothing renews it. */

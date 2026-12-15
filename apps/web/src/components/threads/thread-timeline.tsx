@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react"
 import {
+  MessageSquarePlus,
   ArrowDownIcon,
   CircleAlertIcon,
   CornerUpLeftIcon,
@@ -90,6 +91,7 @@ import {
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
 import { useLoadedThreadBlocks } from "@/lib/thread-blocks"
+import type { AddComment } from "./thread-feedback"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
@@ -169,7 +171,8 @@ interface ThreadTimelineProps {
     identityId: string,
     action: "retry" | "withdraw"
   ) => Promise<boolean>
-  /** Opens Thread Info: who read how far, who is working (preview). */
+  onComment?: AddComment
+  /** Opens Thread Info to see shared files, readers, and active agents. */
   onOpenInfo?: () => void
 }
 
@@ -320,6 +323,7 @@ function ThreadConversation({
   turns,
   openAsks,
   onSettleFailed,
+  onComment,
   onOpenInfo,
 }: ThreadTimelineProps) {
   const { scrollToMessage, scrollToEnd } = useMessageScroller()
@@ -448,6 +452,10 @@ function ThreadConversation({
   // A failure counts while its ask still waits; one reassigned, answered or
   // withdrawn since is over.
   const waiting = useMemo(() => waitingAsks(openAsks), [openAsks])
+  const comment = useStableCallback((message: ThreadMessage, quote: string) =>
+    onComment?.(message, quote)
+  )
+  const canComment = Boolean(onComment)
   const canOpenInfo = Boolean(onOpenInfo)
   const openInfo = useStableCallback(() => onOpenInfo?.())
 
@@ -691,6 +699,7 @@ function ThreadConversation({
               chat={chat}
               readers={readersByMessage.get(message.id) ?? NO_READERS}
               onSettleFailed={canSettle ? settleFailed : undefined}
+              onComment={canComment ? comment : undefined}
               onOpenInfo={canOpenInfo ? openInfo : undefined}
             />
           </Arrival>
@@ -700,6 +709,8 @@ function ThreadConversation({
     return rows
   }, [
     activityByMessage,
+    canComment,
+    comment,
     chat,
     newestAtOpen,
     readersByMessage,
@@ -755,6 +766,7 @@ function ThreadConversation({
             {items}
             {chat && turns ? (
               <TypingRows
+                onOpenInfo={openInfo}
                 turns={turns}
                 members={members}
                 viewerMemberId={viewerMemberId}
@@ -810,6 +822,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   chat,
   readers,
   onSettleFailed,
+  onComment,
   onOpenInfo,
 }: {
   message: ThreadMessage
@@ -835,6 +848,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   /** Members whose place is this message. */
   readers: ThreadMember[]
   onSettleFailed?: SettleFailedAsk
+  onComment?: AddComment
   /** Opens Thread Info from the read avatars. */
   onOpenInfo?: () => void
 }) {
@@ -964,6 +978,30 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
         <MessageTime iso={message.createdAt} className={cn(REVEAL, "ps-2")} />
       ) : null}
       {reactButton}
+      {onComment && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Comment on message"
+                className={cn("rounded-full", REVEAL)}
+                onClick={() =>
+                  onComment(
+                    message,
+                    markdownPlainText(message.body).trim() || message.body
+                  )
+                }
+              />
+            }
+          >
+            <MessageSquarePlus />
+          </TooltipTrigger>
+          <TooltipContent>Comment on message</TooltipContent>
+        </Tooltip>
+      )}
       <ThreadMessageAction
         canRespond={canRespond}
         responseIdentityId={responseIdentityId}
@@ -1417,6 +1455,7 @@ function ReadAvatars({
  * dots. A hold that runs out without word disappears when it does.
  */
 function TypingRows({
+  onOpenInfo,
   turns,
   members,
   viewerMemberId,
@@ -1426,6 +1465,7 @@ function TypingRows({
   turns: ThreadHeldTurn[]
   members: ThreadMember[]
   viewerMemberId: string
+  onOpenInfo: () => void
   /** Nothing above it in the conversation. */
   first: boolean
   /** Who wrote the message that arrived last, if one arrived while open. */
@@ -1455,14 +1495,18 @@ function TypingRows({
         <div>
           <div className={gap}>
             <Message align="start" className="gap-2.5">
-              <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent">
+              <button
+                type="button"
+                aria-label={`Show ${member.name}’s progress`}
+                disabled={!open}
+                onClick={onOpenInfo}
+                className="relative flex items-center gap-2.5 rounded-full after:absolute after:-inset-2 focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 <ThreadParticipantAvatar
                   participant={member}
                   className="size-7"
                 />
-              </MessageAvatar>
-              <MessageContent className="gap-0">
-                <div
+                <span
                   role={open ? "status" : undefined}
                   aria-label={open ? `${member.name} is working` : undefined}
                   className="typing-dots flex h-7 items-center gap-1 text-muted-foreground"
@@ -1470,8 +1514,8 @@ function TypingRows({
                   <span className="size-1.5 rounded-full bg-current" />
                   <span className="size-1.5 rounded-full bg-current" />
                   <span className="size-1.5 rounded-full bg-current" />
-                </div>
-              </MessageContent>
+                </span>
+              </button>
             </Message>
           </div>
         </div>

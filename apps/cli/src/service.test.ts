@@ -23,6 +23,7 @@ import {
   renderLaunchdPlist,
   renderSystemdUnit,
   resolveBackend,
+  restartService,
   ServiceLifecycleError,
   setServiceHomeOverride,
   startService,
@@ -120,6 +121,8 @@ describe("service file generation", () => {
       "StandardError=append:/tmp/worktable-app/logs/service.err.log"
     );
     expect(unit).toContain("WantedBy=default.target");
+    // A stop the manager didn't ask for (a stray kill) is restarted too.
+    expect(unit).toContain("Restart=always");
   });
 
   it("carries HOST=0.0.0.0 and WORKTABLE_REQUIRE_AUTH=1 into a reachable systemd unit", () => {
@@ -586,6 +589,71 @@ describe("managed-process service backend", () => {
     // still hold the port, so it must stay visible/stoppable from a proper session.
     expect(() => uninstallService()).toThrow(ServiceLifecycleError);
     expect(existsSync(unit)).toBe(true);
+  });
+
+  it("changes worktable.service only when the loaded unit is this install's", () => {
+    if (process.platform !== "linux") return;
+    const appDir = tempAppDir();
+    const home = tempHome();
+    process.env["WORKTABLE_SERVICE_BACKEND"] = "systemd";
+    const unit = join(home, ".config", "systemd", "user", "worktable.service");
+    mkdirSync(dirname(unit), { recursive: true });
+    const unitFor = (app: string) =>
+      `[Service]\nEnvironment=WORKTABLE_APP_DIR='${app}'\n`;
+    // Another install: a unit in another home, or this home's unit written by
+    // an install with another app dir.
+    const otherHome = mkdtempSync(join(tmpdir(), "wt-other-home-"));
+    tempDirs.push(otherHome);
+    const otherUnit = join(otherHome, "worktable.service");
+    writeFileSync(otherUnit, unitFor("/srv/other-worktable"));
+
+    // A user manager that has one worktable.service loaded and records calls.
+    const bin = mkdtempSync(join(tmpdir(), "wt-stubbin-"));
+    tempDirs.push(bin);
+    const calls = join(bin, "calls.log");
+    const load = (fragment: string) =>
+      writeFileSync(
+        join(bin, "systemctl"),
+        `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$*" in *FragmentPath*) echo 'FragmentPath=${fragment}';; esac\nexit 0\n`,
+        { mode: 0o755 }
+      );
+    process.env["PATH"] = bin;
+    const config = createDefaultConfig({
+      workspace: "/tmp/worktable-workspace",
+      service: { host: "127.0.0.1", port: 7480, startAtLogin: true },
+      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
+    });
+    const changes = () =>
+      (existsSync(calls) ? readFileSync(calls, "utf8") : "")
+        .split("\n")
+        .filter((call) =>
+          /^--user (start|stop|restart|enable|disable|daemon-reload)/.test(call)
+        );
+
+    for (const [loadedUnit, ownUnit] of [
+      [otherUnit, unitFor(appDir)],
+      [unit, unitFor("/srv/other-worktable")],
+    ] as const) {
+      load(loadedUnit);
+      writeFileSync(unit, ownUnit);
+      for (const operation of [
+        () => stopService(),
+        () => restartService(),
+        () => startService(),
+        () => installService(config),
+        () => uninstallService(),
+      ]) {
+        expect(operation).toThrow("belongs to another Worktable install");
+      }
+      expect(changes()).toEqual([]);
+      expect(readFileSync(unit, "utf8")).toBe(ownUnit);
+    }
+
+    // This install's own unit is managed as before.
+    load(unit);
+    writeFileSync(unit, unitFor(appDir));
+    stopService();
+    expect(changes()).toEqual(["--user stop worktable.service"]);
   });
 
   it("reports the linger gap when systemd auto-start can't be made boot-durable", () => {

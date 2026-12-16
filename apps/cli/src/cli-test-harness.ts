@@ -23,6 +23,9 @@ export function cliTestEnvironment(
   // A test runner may itself live under launchd/systemd. Do not let that
   // ambient manager identity turn ordinary foreground children into services;
   // tests that own that contract add the marker back explicitly.
+  // The user's systemd manager is reached through XDG_RUNTIME_DIR and the
+  // session bus whatever HOME says, and it knows only one worktable.service:
+  // a test that reaches it stops and disables the real install's service.
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key, value]) =>
@@ -32,6 +35,8 @@ export function cliTestEnvironment(
         key !== "XPC_SERVICE_NAME" &&
         key !== "INVOCATION_ID" &&
         key !== "JOURNAL_STREAM" &&
+        key !== "XDG_RUNTIME_DIR" &&
+        key !== "DBUS_SESSION_BUS_ADDRESS" &&
         !key.startsWith("WORKTABLE_")
     )
   ) as Record<string, string>
@@ -39,6 +44,9 @@ export function cliTestEnvironment(
     ...inherited,
     HOME: home,
     XDG_STATE_HOME: join(home, ".local", "state"),
+    // No real service manager unless a test opts in with its own backend
+    // and a stub manager on PATH. An empty value restores detection.
+    WORKTABLE_SERVICE_BACKEND: "unsupported",
     WORKTABLE_LAUNCHER: join(import.meta.dir, "..", "bin", "worktable.ts"),
     WORKTABLE_SKIP_STARTER_SEED: "1",
     WORKTABLE_SKIP_LINT_RETIREMENT: "1",

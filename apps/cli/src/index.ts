@@ -492,9 +492,23 @@ function installLocalRuntimeCleanup(runtime: LocalRuntimeRecord): void {
       // The runtime record may already have been replaced by a newer owner.
     }
   }
-  process.on("exit", cleanup)
+  // The background service says when it stops and why, so an unexpected
+  // stop shows in its log.
+  const logStop = (event: string): void => {
+    if (runtime.owner !== "service") return
+    try {
+      writeSync(2, `${new Date().toISOString()} Worktable ${event}\n`)
+    } catch {
+      // Logging never blocks shutdown.
+    }
+  }
+  process.on("exit", (code) => {
+    cleanup()
+    logStop(`exited with code ${code}`)
+  })
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => {
+      logStop(`received ${signal}`)
       cleanup()
       process.exit(0)
     })

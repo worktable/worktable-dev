@@ -4,12 +4,14 @@ import { isHosted } from "../hosted.ts"
 import { sanitizeDocPath } from "../store.ts"
 import type { ResultLinkKind } from "./operations.ts"
 
-/** Linked destinations have no remote browsing surface. Keep citations tied to
- * their device and present an authenticated unavailable-document page without disclosing a path. */
+/** A linked device's content opens through Cloud's owner-only
+ * `/linked/open/<destination>`, which sends the owner to the device's own
+ * address at `to`. The agent already knows the path it carries. */
 export function mcpContentUrl(origin: string, path: string): string {
   const url = new URL(origin)
   const destination = /^\/api\/mcp\/d\/([a-f0-9]{32})$/.exec(url.pathname)?.[1]
-  if (destination) return `${url.origin}/linked/open/${destination}`
+  if (destination)
+    return `${url.origin}/linked/open/${destination}?to=${encodeURIComponent(path)}`
   return new URL(`${cloudWorktablePrefix(url.origin)}${path}`, origin).href
 }
 

@@ -400,7 +400,8 @@ it("serves real MCP writes and read-only shares through a separate socket, with 
   expect(citation.pathname).toBe(
     `/linked/open/${ingress.binding.destinationId}`
   )
-  expect(citation.search).toBe("")
+  // Cloud sends the owner on to the Doc at the device's own address.
+  expect(citation.searchParams.get("to")).toBe("/spaces/space/documents/plan")
   const createdSpace = await fetch(
     await createLinkedRequest({
       origin: server.url.origin,

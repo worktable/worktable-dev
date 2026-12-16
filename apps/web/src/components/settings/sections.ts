@@ -5,6 +5,8 @@ import { GeneralSection } from "./sections/general"
 import { ProfileSection } from "./sections/profile"
 import { AppearanceSection } from "./sections/appearance"
 import { PrivacySection } from "./sections/privacy"
+import { visibleExperiments } from "./sections/experiments"
+import { LabsSection } from "./sections/labs"
 import { HelpSection } from "./sections/help"
 import type { LucideIcon } from "lucide-react"
 import {
@@ -12,6 +14,7 @@ import {
   CircleHelp,
   CreditCard,
   Database,
+  FlaskConical,
   Link2,
   Globe,
   MonitorCog,
@@ -65,6 +68,7 @@ export type SettingsSectionId =
   | "billing"
   | "remote"
   | "data"
+  | "labs"
   | "profile"
   | "appearance"
   | "privacy"
@@ -164,6 +168,15 @@ const DATA: SettingsSection = {
   preload: DataSection.preload,
 }
 
+const LABS: SettingsSection = {
+  id: "labs",
+  group: "Worktable",
+  label: "Labs",
+  description: "Experimental features may change or disappear.",
+  icon: FlaskConical,
+  component: LabsSection,
+}
+
 const PROFILE: SettingsSection = {
   id: "profile",
   group: "You",
@@ -203,7 +216,7 @@ const SYSTEM: SettingsSection = {
   id: "system",
   group: "Support",
   label: "System",
-  description: "Version, address, previews, and software updates.",
+  description: "Version, address, and software updates.",
   icon: MonitorCog,
   component: SystemSection.Component,
   preload: SystemSection.preload,
@@ -239,6 +252,7 @@ export function getSettingsSections(
     ...(cloud && capabilities.cloudAccount ? [BILLING] : []),
     ...(!cloud && capabilities.workspaceUrl ? [REMOTE] : []),
     ...(data ? [DATA] : []),
+    ...(visibleExperiments(deployment).length ? [LABS] : []),
     PROFILE,
     APPEARANCE,
     ...(cloud && capabilities.analyticsChoice ? [PRIVACY] : []),

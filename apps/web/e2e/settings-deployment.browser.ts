@@ -101,7 +101,7 @@ test("Settings prepares sections on open and stays navigable while code is loadi
     }
     if (
       switching &&
-      /\/settings\/sections\/(profile|appearance|general|help)\.tsx/.test(
+      /\/settings\/sections\/(profile|appearance|general|labs|help)\.tsx/.test(
         url.pathname
       )
     ) {
@@ -133,6 +133,7 @@ test("Settings prepares sections on open and stays navigable while code is loadi
       ["Profile", settings.getByRole("textbox", { name: "Display name" })],
       ["Appearance", settings.getByRole("radiogroup", { name: "Theme" })],
       ["General", settings.getByRole("switch", { name: "Spellcheck" })],
+      ["Labs", settings.getByRole("switch", { name: "Preview agent tools" })],
       [
         "Data",
         settings
@@ -282,6 +283,11 @@ test("Cloud composes relevant sections and saves human preferences", async ({
 test("self-managed Settings retain local controls and normalize Billing requests", async ({
   page,
 }) => {
+  const diagnostics: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith("/api/system/previews")) diagnostics.push(path)
+  })
   await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
   await expect(
     page.getByRole("button", { name: "Settings", exact: true })
@@ -314,6 +320,44 @@ test("self-managed Settings retain local controls and normalize Billing requests
   await expect(
     settings.getByText("Check for updates automatically", { exact: true })
   ).toBeVisible()
+  await expect(settings.getByText("Previews", { exact: true })).toHaveCount(0)
+  expect(diagnostics).toEqual([])
+
+  await settings.getByRole("button", { name: "Agents", exact: true }).click()
+  await settings.getByRole("button", { name: "Advanced" }).click()
+  await expect(
+    settings.getByRole("button", { name: "New token" })
+  ).toBeVisible()
+  const tools = settings.getByRole("switch", { name: "Preview agent tools" })
+  await expect(tools).toHaveCount(0)
+
+  await settings.getByRole("button", { name: "Labs", exact: true }).click()
+  await expect(tools).not.toBeChecked()
+  await tools.press("Space")
+  await expect(tools).toBeChecked()
+  await expect(tools).toBeEnabled()
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.getByRole("button", { name: "Labs", exact: true }).click()
+  await expect(tools).toBeChecked()
+
+  // A failed change must return to the saved value and allow another try.
+  await page.route(
+    "**/api/system/settings",
+    (route) =>
+      route.fulfill({
+        status: 500,
+        json: { error: "Couldn’t save previews." },
+      }),
+    { times: 1 }
+  )
+  await tools.click()
+  await expect(page.getByText("Couldn’t save previews.")).toBeVisible()
+  await expect(tools).toBeChecked()
+  await expect(tools).toBeEnabled()
+  await tools.click()
+  await expect(tools).not.toBeChecked()
+  await expect(tools).toBeEnabled()
 })
 
 test("Cloud mobile settings keeps the Billing section reachable", async ({

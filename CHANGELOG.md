@@ -35,6 +35,10 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, Cloud's Agents page can change the access of an agent connected straight to a linked Worktable, or remove it.
 
+### Changed
+
+- **Settings** — On local and self-hosted Worktables, **Preview agent tools** moved from **Agents → Advanced** to **Labs**. Your choice stays the same. The preview check in **System** is gone. Run `worktable doctor` to check Drawing and HTML Doc previews.
+
 ### Fixed
 
 - **Worktable Link:** A link an agent sends to a Doc, HTML Doc or Record in a linked Worktable opens that item on the Worktable's web address. Before, it opened the Worktable's home page.

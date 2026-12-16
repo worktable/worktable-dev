@@ -33,7 +33,7 @@ the workspace lives at its default location.
 
 ## Several Worktables (preview)
 
-With **Settings → Agents → Preview agent tools** on, Codex and Claude Code
+With **Settings → Labs → Preview agent tools** on, Codex and Claude Code
 reach every Worktable on this computer's list through one `worktable` entry
 each. With it off, these commands are hidden and refuse to run.
 

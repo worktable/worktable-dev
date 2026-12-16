@@ -176,6 +176,8 @@ export interface DeploymentInfo {
     workspaceClear?: boolean;
     updateChecks: boolean;
     previewStatus?: boolean;
+    /** This person can choose the MCP tools offered by this install. */
+    manageAgentPreviews: boolean;
     documentSharing: boolean;
     /** This person may see and manage share links in Settings → Sharing. */
     shareLinks: boolean;
@@ -183,9 +185,9 @@ export interface DeploymentInfo {
     files: boolean;
     /** PDFs open in the viewer; off where WORKTABLE_VIEWER_PDF=off. */
     pdfViewer: boolean;
-    /** Comments can be sent to people and agents (Preview agent tools). */
+    /** Comments can be sent to people and agents. */
     commentRecipients: boolean;
-    /** People manage the skill libraries agents read (Preview agent tools). */
+    /** People manage the skill libraries agents read. */
     skillLibraries: boolean;
     /** The welcome, Try Next, tips and How Worktable Works (Preview). */
     help: boolean;
@@ -212,6 +214,7 @@ export function getDeploymentInfo(): DeploymentInfo {
       workspaceClear: !cloud,
       updateChecks: !cloud,
       previewStatus: !cloud,
+      manageAgentPreviews: false,
       documentSharing,
       // Without Teams the only person here is the owner.
       shareLinks: documentSharing,
@@ -261,9 +264,9 @@ function managesShareLinks(c: Context): boolean {
 // process. The web app uses this instead of inferring deployment from agent auth.
 systemRouter.get("/deployment", (c) => {
   const deployment = getDeploymentInfo();
+  const owner = canManageUserSettings(c);
   if (teamsEnabled()) {
     // Admins manage the Worktable; only owners pay for, clear or replace it.
-    const owner = canManageUserSettings(c);
     const custody = canHoldWorktable(c);
     const operator = canOperateHost(c);
     Object.assign(deployment.capabilities, {
@@ -275,6 +278,8 @@ systemRouter.get("/deployment", (c) => {
       previewStatus: deployment.mode !== "cloud" && operator,
     });
   }
+  deployment.capabilities.manageAgentPreviews =
+    deployment.mode === "self-managed" && humanSession(c) && owner;
   deployment.capabilities.shareLinks =
     deployment.capabilities.shareLinks && managesShareLinks(c);
   // Usage analytics is each Cloud person's own choice, members included.

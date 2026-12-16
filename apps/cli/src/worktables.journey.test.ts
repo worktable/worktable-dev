@@ -154,7 +154,7 @@ it("adds two Worktables by approval, sets the Default and removes one", async ()
   // With previews off nothing is offered or changed.
   const off = await runCli(["add", acme], env)
   expect(off.exitCode).toBe(1)
-  expect(off.stderr).toContain("Turn on agent previews in Settings → Agents first.")
+  expect(off.stderr).toContain("Settings → Labs → Preview agent tools")
 
   env["WORKTABLE_MCP_PREVIEW"] = "1"
   const [addedAcme, addedNorthwind, refused] = await Promise.all([
@@ -168,7 +168,7 @@ it("adds two Worktables by approval, sets the Default and removes one", async ()
   // A Worktable with previews off can't say which one it is: refused, and
   // the keys it minted are revoked there.
   expect(refused).toMatchObject({ exitCode: 1, approvals: 2 })
-  expect(refused.stderr).toContain("Turn on agent previews in Contoso's Settings → Agents first.")
+  expect(refused.stderr).toContain("In Contoso, turn on Settings → Labs → Preview agent tools")
   const contosoTokens = (await (await fetch(`${contoso}/api/tokens`)).json()) as {
     tokens: Array<{ principal: { type: string }; revokedAt?: string | null }>
   }

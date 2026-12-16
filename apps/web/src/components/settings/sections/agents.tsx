@@ -30,11 +30,8 @@ import { Callout } from "@worktable/ui/components/callout"
 import { Card, CardContent } from "@worktable/ui/components/card"
 import { SettingRow } from "@worktable/ui/components/setting-row"
 import { Skeleton } from "@worktable/ui/components/skeleton"
-import { Switch } from "@worktable/ui/components/switch"
-import { useServerSettings } from "@/hooks/use-server-settings"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
-import { useSettingsPatch } from "../use-settings-patch"
 import { Checkbox } from "@worktable/ui/components/checkbox"
 import {
   Collapsible,
@@ -370,9 +367,7 @@ export function AgentsSection() {
   ) : showing === ADVANCED ? (
     <div className="flex flex-col gap-4">
       {back ? <BackToAgents onBack={back} /> : null}
-      <AccessTokensGroup>
-        <PreviewToolsRow />
-      </AccessTokensGroup>
+      <AccessTokensGroup />
     </div>
   ) : current ? (
     <AgentDetail
@@ -789,7 +784,7 @@ function AgentList({
   stale: Set<string>
   /** Some agents not used in 90 days can be removed. */
   removeAll: boolean
-  /** Access tokens and preview tools, which a computer's Worktable has. */
+  /** Access tokens are available on self-managed Worktables. */
   advanced: boolean
   /** Cloud's page for every agent across the person's Worktables. */
   agentsUrl?: string | undefined
@@ -1108,32 +1103,6 @@ function AgentRow({
   )
 }
 
-/** Self-hosted only: Cloud always serves the released tools. */
-function PreviewToolsRow() {
-  const settingsQuery = useServerSettings()
-  const patch = useSettingsPatch()
-  const settings = settingsQuery.data
-  if (settingsQuery.isError) return null
-  const override = settings?.agents.previewToolsOverride ?? null
-  return (
-    <SettingRow
-      className="min-h-14 rounded-xl card-surface px-4 py-3"
-      label="Preview agent tools"
-      description={
-        override === null
-          ? "Agents use tool changes that aren't released yet, from the next time they connect."
-          : "Set by WORKTABLE_MCP_PREVIEW on this server."
-      }
-    >
-      <Switch
-        checked={override ?? settings?.agents.previewTools ?? false}
-        disabled={!settings || patch.isPending || override !== null}
-        onCheckedChange={(v) => patch.mutate({ agents: { previewTools: v } })}
-      />
-    </SettingRow>
-  )
-}
-
 // ── Quick connect (pairing — the primary path) ───────────────────────────────
 
 const REMOTE_CLIENT_KEY = "worktable-connect-remote-client"
@@ -1415,7 +1384,7 @@ function PairingStatus({ session }: { session: PairingSession | undefined }) {
 // future Cloud inventory belongs to the stable agent-identity roadmap rather
 // than exposing raw authorization grants through this local-token surface.
 
-export function AccessTokensGroup({ children }: { children?: ReactNode } = {}) {
+export function AccessTokensGroup() {
   const queryClient = useQueryClient()
   const sectionActive = useSettingsSectionActive()
   const tokensQuery = useQuery({
@@ -1524,7 +1493,6 @@ export function AccessTokensGroup({ children }: { children?: ReactNode } = {}) {
           </CollapsibleContent>
         </Card>
       </Collapsible>
-      {children}
 
       <NewTokenDialog
         open={newOpen}

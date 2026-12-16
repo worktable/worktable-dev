@@ -538,6 +538,7 @@ describe("GET /api/system/deployment", () => {
         workspaceClear: true,
         updateChecks: true,
         previewStatus: true,
+        manageAgentPreviews: false,
         documentSharing: false,
         shareLinks: false,
         files: true,
@@ -572,6 +573,7 @@ describe("GET /api/system/deployment", () => {
         workspaceClear: false,
         updateChecks: false,
         previewStatus: false,
+        manageAgentPreviews: false,
         documentSharing: false,
         shareLinks: false,
         files: true,
@@ -600,19 +602,22 @@ describe("GET /api/system/deployment", () => {
     expect(getDeploymentInfo().capabilities).toMatchObject({ documentSharing: false, shareLinks: false });
   });
 
-  it("offers share links to the owner, never to an agent acting for them", async () => {
+  it("offers sharing and agent preview settings to the owner, never to an agent acting for them", async () => {
     setLinkedSharing({
       workspaceId: "ws_synthetic",
       shareOrigin: "https://share.example.test",
       htmlShareOrigin: "https://html.example.test",
     });
     try {
-      const shareLinks = async (headers: Record<string, string> = {}) =>
+      const capabilities = async (headers: Record<string, string> = {}) =>
         ((await (await app().request("/api/system/deployment", { headers })).json()) as DeploymentInfo)
-          .capabilities.shareLinks;
+          .capabilities;
       const { token } = await createToken({ scopes: ["*"], agent: "ci" });
-      expect(await shareLinks()).toBe(true);
-      expect(await shareLinks({ Authorization: `Bearer ${token}` })).toBe(false);
+      expect(await capabilities()).toMatchObject({ shareLinks: true, manageAgentPreviews: true });
+      expect(await capabilities({ Authorization: `Bearer ${token}` })).toMatchObject({
+        shareLinks: false,
+        manageAgentPreviews: false,
+      });
     } finally {
       setLinkedSharing(null);
     }

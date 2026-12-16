@@ -149,7 +149,8 @@ export interface DeploymentInfo {
     historySettings: boolean
     softwareUpdates: boolean
     updateChecks: boolean
-    previewStatus?: boolean
+    /** This person can choose the MCP tools offered by this install. */
+    manageAgentPreviews?: boolean
     documentSharing: boolean
     /** This person may see and manage share links in Settings → Sharing. */
     shareLinks: boolean
@@ -159,17 +160,11 @@ export interface DeploymentInfo {
     pdfViewer?: boolean
     /** Comments can be sent to people and agents. */
     commentRecipients?: boolean
-    /** People manage the skill libraries agents read (Preview agent tools). */
+    /** People manage the skill libraries agents read. */
     skillLibraries?: boolean
     /** The welcome, Try Next, tips and How Worktable Works (Preview). */
     help?: boolean
   }
-}
-
-/** Whether this host can start the sandboxed browser that renders previews. */
-export interface PreviewStatus {
-  status: "ready" | "not_checked" | "unavailable"
-  reason: string | null
 }
 
 /** How an agent connects to this install, from GET /api/system/connection. */
@@ -295,7 +290,7 @@ export interface ServerSettingsPatch {
   editor?: Partial<ServerSettings["editor"]>
   network?: Partial<ServerSettings["network"]>
   history?: Partial<ServerSettings["history"]>
-  agents?: Partial<ServerSettings["agents"]>
+  agents?: { previewTools?: boolean }
 }
 
 export async function getSystemVersion() {
@@ -339,18 +334,6 @@ export function getHealth() {
 /** How to connect an agent to this install (endpoint, reachability, origin). */
 export function getConnection() {
   return fetchJSON<ConnectionInfo>("/api/system/connection")
-}
-
-/** The preview browser's last observed availability. Never starts it. */
-export function getPreviewStatus() {
-  return fetchJSON<PreviewStatus>("/api/system/previews")
-}
-
-/** Start the preview browser once and report whether it works. */
-export function checkPreviewStatus() {
-  return fetchJSON<PreviewStatus>("/api/system/previews/check", {
-    method: "POST",
-  })
 }
 
 /** Read the persisted server settings that back the Settings dialog toggles. */

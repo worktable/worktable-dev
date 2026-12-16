@@ -11,6 +11,7 @@ import {
 import {
   agentPreviewsOn,
   PREVIEWS_OFF_MESSAGE,
+  PREVIEW_TOOLS_SETTING,
   PROGRAM_LABELS,
   ROUTED_PROGRAMS,
   type RoutedProgram,
@@ -378,7 +379,7 @@ export async function addWorktable(address: string): Promise<void> {
     )
     if (previewsOff) {
       throw new UsageError(
-        `Turn on agent previews in ${(previewsOff.reason as Error).message}'s Settings → Agents first.`
+        `In ${(previewsOff.reason as Error).message}, turn on ${PREVIEW_TOOLS_SETTING} first.`
       )
     }
     process.exitCode = 1

@@ -366,5 +366,5 @@ it("signs in from an ordinary install: turns agent previews on and routes each p
   const router = JSON.parse(readFileSync(join(computer.root, "app", "router.json"), "utf8"))
   expect(Object.keys(router.cloud.installs).sort()).toEqual(["claude-code", "codex"])
   expect(printed).toContain("Signed in to Worktable Cloud for Codex and Claude Code.")
-  expect(printed).toContain(`No Default yet. Choose one on the Agents page: ${cloud.origin}/gateway/agents`)
+  expect(printed).toContain(`Codex and Claude Code have no Default yet. Choose one on the Agents page: ${cloud.origin}/gateway/agents`)
 })

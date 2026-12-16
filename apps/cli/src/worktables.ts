@@ -549,10 +549,8 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
   }
   const { routeThroughBridge } = await import("./mcp.ts")
   const programs = await routeThroughBridge(chosen)
-  if (programs.length === 0) {
-    process.exitCode = 1
-    return
-  }
+  if (programs.length < chosen.length) process.exitCode = 1
+  if (programs.length === 0) return
   const { settleKeyStore } = await import("./agent-entries.ts")
   await settleKeyStore(programs)
   const store = openAgentKeyStore()
@@ -624,10 +622,15 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     for (const worktable of worktables)
       console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
   }
-  // Cloud's router sends a call that names no Worktable to the Default, so it needs one.
-  const worktables = [...listed.values()].flat()
-  if (worktables.length > 0 && !worktables.some((worktable) => worktable.isDefault))
-    console.log(`No Default yet. Choose one on the Agents page: ${origin}/gateway/agents`)
+  // Cloud's router sends a call that names no Worktable to the program's Default, so each needs one.
+  const noDefault = signedIn.filter((program) => {
+    const worktables = listed.get(program) ?? []
+    return worktables.length > 0 && !worktables.some((worktable) => worktable.isDefault)
+  })
+  if (noDefault.length > 0)
+    console.log(
+      `${noDefault.map((program) => PROGRAM_LABELS[program]).join(" and ")} ${noDefault.length > 1 ? "have" : "has"} no Default yet. Choose one on the Agents page: ${origin}/gateway/agents`
+    )
 }
 
 /** `worktable logout`: forget each program's Cloud sign-in and put back the entries it replaced. */

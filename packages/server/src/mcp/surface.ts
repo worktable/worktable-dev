@@ -1,7 +1,7 @@
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js"
 import { filesEnabled } from "../files-enabled.ts"
 import { isHosted } from "../hosted.ts"
-import { getServerSettings } from "../settings-store.ts"
+import { getServerSettings, updateServerSettings } from "../settings-store.ts"
 
 /**
  * Which MCP tool surface a server lists. "released" is the surface the agent
@@ -21,6 +21,11 @@ export function configuredMcpSurface(): McpSurface {
   if (override !== null) return override ? "preview" : "released"
   if (isHosted()) return "released"
   return getServerSettings().agents.previewTools ? "preview" : "released"
+}
+
+/** Turn agent previews on in this computer's settings, as Settings → Agents does. */
+export async function turnOnPreviewTools(): Promise<void> {
+  await updateServerSettings({ agents: { previewTools: true } })
 }
 
 /** WORKTABLE_MCP_PREVIEW when it is set to on or off, else null. */

@@ -48,6 +48,7 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, Codex and Claude Code signed in with `worktable login` reach your Cloud Team Worktables. Before, those Worktables turned them away.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent moving to all your Worktables, such as with `worktable login`, shows once in **Settings → Agents** as soon as it signs in, instead of beside its old entry until its first request.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on and you haven't chosen a Default Worktable, an agent asks which Worktable new things go in and links to the Agents page where you choose one, instead of saying your Worktables can't be reached.
+- **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 
 ## [0.1.60] - 2026-12-14
 

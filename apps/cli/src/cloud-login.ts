@@ -31,6 +31,8 @@ const REFRESH_EARLY_MS = 60_000
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000
 /** Each request a token refresh makes. */
 const REFRESH_TIMEOUT_MS = 5_000
+/** Asking Cloud which app `worktable login` signs in as. */
+const METADATA_TIMEOUT_MS = 10_000
 
 /** What the key store keeps for one program's Cloud sign-in. */
 interface StoredSignIn {
@@ -107,6 +109,8 @@ class CloudSignInProvider implements OAuthClientProvider {
   private readonly provisional: boolean
   /** A refresh's sign-in: its tokens are kept only while it is still the current one. */
   private readonly at: CloudSignInAt | undefined
+  /** Signing in as Cloud's own app, which issues a refresh token only when asked. */
+  private readonly ownApp: boolean
   constructor(
     store: AgentKeyStore,
     program: RoutedProgram,
@@ -120,6 +124,7 @@ class CloudSignInProvider implements OAuthClientProvider {
     this.redirect = redirect
     this.provisional = redirect !== undefined
     this.at = at
+    this.ownApp = redirect !== undefined && stored.client !== undefined
   }
 
   /** Keep what this sign-in has, replacing the program's earlier one. */
@@ -140,6 +145,7 @@ class CloudSignInProvider implements OAuthClientProvider {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
+      ...(this.ownApp ? { scope: "offline_access" } : {}),
     }
   }
 
@@ -184,8 +190,28 @@ class CloudSignInProvider implements OAuthClientProvider {
 }
 
 /**
+ * The app Cloud has `worktable login` sign in as, from the install address's
+ * metadata. Without one, the sign-in registers its own client, which the
+ * sign-in page shows as unverified.
+ */
+async function cloudLoginClient(origin: string, install: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(`${origin}/.well-known/oauth-protected-resource/api/mcp/i/${install}`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
+    })
+    const metadata = (await response.json()) as { worktable_cli_client_id?: unknown }
+    const id = metadata.worktable_cli_client_id
+    return response.ok && typeof id === "string" && id.trim() ? id.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Sign one program in at its install's shared address: the person approves
- * in the browser once, and the tokens go to the key store.
+ * in the browser once. The tokens go to the key store only once Cloud lists
+ * the program's Worktables with them, which this returns.
  */
 export async function signInProgram(
   program: RoutedProgram,
@@ -193,7 +219,7 @@ export async function signInProgram(
   install: string,
   open: (url: URL) => void | Promise<void>,
   store: AgentKeyStore = openAgentKeyStore()
-): Promise<void> {
+): Promise<CloudWorktable[]> {
   let settle!: (code: string) => void
   let fail!: (error: Error) => void
   const received = new Promise<string>((resolve, reject) => {
@@ -220,7 +246,8 @@ export async function signInProgram(
   })
   const serverUrl = sharedInstallAddress(origin, install)
   try {
-    provider = new CloudSignInProvider(store, program, {}, {
+    const client = await cloudLoginClient(origin, install)
+    provider = new CloudSignInProvider(store, program, client ? { client: { client_id: client } } : {}, {
       url: `http://127.0.0.1:${server.port}/callback`,
       open,
     })
@@ -231,8 +258,16 @@ export async function signInProgram(
         throw new Error("Worktable Cloud didn't accept the sign-in.")
       }
     }
+    // Kept only once Cloud answers with it: a sign-in Cloud turns away, such
+    // as one without the agent router preview, isn't recorded.
+    const response = await fetch(`${serverUrl}/directory`, {
+      headers: { Authorization: `Bearer ${provider.current.tokens?.access_token ?? ""}`, [PROGRAM_HEADER]: program },
+      redirect: "error",
+    })
+    const worktables = await directoryOf(response)
     await provider.keep()
-    forgetCloudDirectory(program)
+    keepCloudDirectory(program, { origin, install }, worktables)
+    return worktables
   } finally {
     void server.stop(true)
   }
@@ -336,14 +371,19 @@ export async function cloudDirectory(
 ): Promise<CloudWorktable[]> {
   const at = currentSignIn(program)
   const response = await cloudFetch(program, "/directory", { ...(signal ? { signal } : {}) }, store)
+  const worktables = await directoryOf(response)
+  // An answer for a sign-in that has since changed isn't kept.
+  if (at && stillSignedIn(program, at)) keepCloudDirectory(program, at, worktables)
+  return worktables
+}
+
+/** The Worktables in Cloud's `/directory` answer, or why Cloud refused. */
+async function directoryOf(response: Response): Promise<CloudWorktable[]> {
   const answer = (await response.json().catch(() => null)) as { worktables?: unknown; error?: unknown } | null
   if (!response.ok) {
     throw new Error(typeof answer?.error === "string" ? answer.error : `Worktable Cloud answered ${response.status}.`)
   }
-  const worktables = Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
-  // An answer for a sign-in that has since changed isn't kept.
-  if (at && stillSignedIn(program, at)) keepCloudDirectory(program, at, worktables)
-  return worktables
+  return Array.isArray(answer?.worktables) ? (answer.worktables as CloudWorktable[]) : []
 }
 
 interface CloudDirectoryCache {

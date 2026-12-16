@@ -1669,6 +1669,12 @@ describe("workspace and service handoff command integration", () => {
       expect(switched.stdout).not.toContain(
         `Worktable running at http://127.0.0.1:${port}`
       )
+      // The restart stopped the first service, and its log says when.
+      expect(
+        readFileSync(join(app, "logs", "service.err.log"), "utf8")
+      ).toMatch(
+        /\d{4}-\d\d-\d\dT[\d:.]+Z Worktable received SIGTERM\n\S+ Worktable exited with code 0\n/
+      )
     } finally {
       await blocker.stop()
       runCli(["service", "stop"], baseEnv)

@@ -4,6 +4,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -152,6 +153,61 @@ function commandExists(cmd: string): boolean {
 function systemdUserAvailable(): boolean {
   if (!commandExists("systemctl")) return false;
   return run(["systemctl", "--user", "show-environment"]).exitCode === 0;
+}
+
+function samePath(left: string, right: string): boolean {
+  const canonical = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return canonical(left) === canonical(right);
+}
+
+function unitAppDir(unitFile: string): string | null {
+  try {
+    const prefix = "Environment=WORKTABLE_APP_DIR=";
+    const line = readFileSync(unitFile, "utf8")
+      .split("\n")
+      .find((candidate) => candidate.startsWith(prefix));
+    return line ? decodeShellQuoted(line.slice(prefix.length)) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The user's systemd manager has one worktable.service, whatever HOME or app
+ * dir the caller has. Before changing it, make sure the loaded unit is this
+ * install's: its unit file is the one in this home and it serves this app dir.
+ * Refuses only on evidence of another owner; a manager that can't answer, or a
+ * unit that isn't loaded, leaves nothing of another install to touch.
+ */
+function assertSystemdUnitIsOurs(): void {
+  const shown = run([
+    "systemctl",
+    "--user",
+    "show",
+    "worktable.service",
+    "--property=FragmentPath",
+  ]);
+  if (shown.exitCode !== 0) return;
+  const loaded = shown.stdout.match(/^FragmentPath=(.*)$/m)?.[1]?.trim();
+  if (!loaded) return;
+  const ours = backendFilePath("systemd");
+  const appDir = unitAppDir(loaded);
+  if (
+    ours &&
+    samePath(loaded, ours) &&
+    (appDir === null || samePath(appDir, getAppDir()))
+  ) {
+    return;
+  }
+  throw new ServiceLifecycleError(
+    `worktable.service belongs to another Worktable install (${appDir ?? loaded}). Manage it from that install.`
+  );
 }
 
 function backendOverride(): ServiceBackend | null {
@@ -359,6 +415,7 @@ function teardownBackend(backend: ServiceBackend): boolean {
     // affects boot, so without `stop` a live worktable.service keeps holding the
     // port after its unit file is gone — the port contention this cleanup exists
     // to prevent. (launchd `bootout` above both stops and unloads in one step.)
+    assertSystemdUnitIsOurs();
     const stop = run(["systemctl", "--user", "stop", "worktable.service"]);
     run(["systemctl", "--user", "disable", "worktable.service"]);
     const unit = backendFilePath("systemd");
@@ -556,7 +613,7 @@ After=network.target
 Type=simple
 ${envLines}
 ExecStart=${shellQuote(executable)} launch --foreground --no-browser
-Restart=on-failure
+Restart=always
 RestartSec=2
 StandardOutput=append:${logs.stdout}
 StandardError=append:${logs.stderr}
@@ -941,6 +998,7 @@ export function prepareServiceInstall(): void {
       "Can't install the systemd service: the user manager (systemctl --user) isn't reachable in this session. Re-run from a full login session."
     );
   }
+  if (platform === "systemd") assertSystemdUnitIsOurs();
   if (platform === "process") {
     const pid = readPid();
     if (pid !== null && isAlive(pid) && verifyManagedPid(pid) === "unknown") {
@@ -1162,6 +1220,7 @@ export function startService(): ServiceStatus {
     if (kick.exitCode !== 0)
       failure = (kick.stderr || boot.stderr).trim() || undefined;
   } else if (paths.platform === "systemd") {
+    assertSystemdUnitIsOurs();
     const started = run(["systemctl", "--user", "start", "worktable.service"]);
     if (started.exitCode !== 0) failure = started.stderr.trim() || undefined;
   } else if (
@@ -1202,6 +1261,7 @@ export function restartService(): ServiceStatus {
     ]);
     if (kick.exitCode !== 0) failure = kick.stderr.trim() || undefined;
   } else if (paths.platform === "systemd") {
+    assertSystemdUnitIsOurs();
     const restarted = run([
       "systemctl",
       "--user",
@@ -1227,6 +1287,7 @@ export function stopService(): ServiceStatus {
       `gui/${process.getuid?.() ?? ""}/${SERVICE_LABEL}`,
     ]);
   } else if (paths.platform === "systemd") {
+    assertSystemdUnitIsOurs();
     run(["systemctl", "--user", "stop", "worktable.service"]);
   } else if (paths.platform === "process") {
     // A live managed process whose identity can't be verified was NOT stopped —
@@ -1268,6 +1329,7 @@ export function prepareServiceUninstall(): void {
         "Can't remove the systemd service: the user manager (systemctl --user) isn't reachable in this session. Re-run from a full login session."
       );
     }
+    if (backend === "systemd") assertSystemdUnitIsOurs();
     if (backend === "process") {
       const pid = readPid();
       if (pid !== null && isAlive(pid) && verifyManagedPid(pid) === "unknown") {

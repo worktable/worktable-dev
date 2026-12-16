@@ -37,6 +37,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Background service on Linux:** A second Worktable install for the same user no longer stops, restarts or turns off the first install's background service; it says which install the service belongs to. Its log now records when it was told to stop and when it exited, and a service set up or reinstalled from this version starts again by itself when something other than Worktable stops it.
 - **Worktable Link:** A link an agent sends to a Doc, HTML Doc or Record in a linked Worktable opens that item on the Worktable's web address. Before, it opened the Worktable's home page.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.

@@ -293,3 +293,87 @@ it("keeps the other Worktables when this one is removed from a program", async (
   expect(() => removeClient("claude-code", keep)).toThrow(/wasn't removed/)
   expect(readFileSync(computer.claudePath)).toEqual(claudeBefore)
 })
+
+/** Worktable Cloud for `worktable login`: sign-in at an install's shared address, then the agent's Worktables. */
+function cloudStandIn(worktables: Array<{ handle: string; name: string; isDefault: boolean }>) {
+  const install = /^\/api\/mcp\/i\/([A-Za-z0-9_-]+)$/
+  let issued = 0
+  const cloud = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      const origin = url.origin
+      const resource = /^\/\.well-known\/oauth-protected-resource(\/api\/mcp\/i\/[A-Za-z0-9_-]+)$/.exec(url.pathname)?.[1]
+      if (resource) return Response.json({ resource: `${origin}${resource}`, authorization_servers: [origin] })
+      if (url.pathname === "/.well-known/oauth-authorization-server")
+        return Response.json({
+          issuer: origin,
+          authorization_endpoint: `${origin}/authorize`,
+          token_endpoint: `${origin}/token`,
+          registration_endpoint: `${origin}/register`,
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+        })
+      if (url.pathname === "/register")
+        return Response.json({ ...((await request.json()) as object), client_id: "client_cli" }, { status: 201 })
+      if (url.pathname === "/authorize") {
+        const back = new URL(url.searchParams.get("redirect_uri")!)
+        back.searchParams.set("code", "approved")
+        back.searchParams.set("state", url.searchParams.get("state")!)
+        return Response.redirect(back.href, 302)
+      }
+      if (url.pathname === "/token") {
+        issued++
+        return Response.json({ access_token: `access-${issued}`, refresh_token: `refresh-${issued}`, token_type: "Bearer", expires_in: 3600 })
+      }
+      if (url.pathname.endsWith("/directory") && install.test(url.pathname.slice(0, -"/directory".length)))
+        return Response.json({
+          worktables: worktables.map((worktable) => ({ ...worktable, kind: "personal", access: "edit", spaces: [], available: true })),
+        })
+      return new Response(null, { status: 404 })
+    },
+  })
+  return { origin: `http://127.0.0.1:${cloud.port}`, stop: () => cloud.stop(true) }
+}
+
+it("signs in from an ordinary install: turns agent previews on and routes each program first", async () => {
+  const computer = useComputer()
+  // As installed: previews off in Settings, each program with its own entries.
+  delete process.env["WORKTABLE_MCP_PREVIEW"]
+  const cloud = cloudStandIn([{ handle: "bbbbbbbb", name: "Ana's Worktable", isDefault: false }])
+  const printed: string[] = []
+  const log = console.log
+  // The browser: the person approves each sign-in it prints.
+  console.log = (...args: unknown[]) => {
+    const line = args.join(" ")
+    printed.push(line)
+    const url = /^Sign in for [^:]+: (\S+)$/.exec(line)?.[1]
+    if (url) void fetch(url, { redirect: "manual" }).then((approved) => fetch(approved.headers.get("Location")!))
+  }
+  const { loginCloud } = await import("./worktables.ts")
+  const routerPath = join(computer.root, "app", "router.json")
+  const noDefault = `You don't have a Default Worktable yet. Choose one at ${cloud.origin}/gateway/agents so new things go there.`
+  try {
+    await loginCloud({ cloud: cloud.origin, browser: false })
+    expect(process.exitCode ?? 0).toBe(0)
+    const { configuredMcpSurface } = await import("@worktable/server/mcp-surface")
+    expect(configuredMcpSurface()).toBe("preview")
+    expect(codexServers(computer.codexPath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
+    expect(claudeServers(computer.claudePath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "claude-code"] })
+    const router = JSON.parse(readFileSync(routerPath, "utf8"))
+    expect(Object.keys(router.cloud.installs).sort()).toEqual(["claude-code", "codex"])
+    expect(printed).toContain("Signed in to Worktable Cloud for Codex and Claude Code.")
+    // New things go to this computer's Worktable until Cloud has a Default.
+    expect(printed).not.toContain(noDefault)
+
+    // With no Default here or in Cloud, signing in again says where to choose one.
+    delete router.default
+    writeFileSync(routerPath, JSON.stringify(router))
+    printed.length = 0
+    await loginCloud({ cloud: cloud.origin, browser: false })
+    expect(printed).toContain(noDefault)
+  } finally {
+    console.log = log
+    cloud.stop()
+  }
+})

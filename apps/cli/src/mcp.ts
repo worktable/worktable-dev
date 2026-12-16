@@ -1343,6 +1343,31 @@ export async function migrateOlderSetups(): Promise<void> {
   writeFileSync(migratedVersionPath(), `${VERSION}\n`, { mode: 0o600 })
 }
 
+/**
+ * For `worktable login`, with agent previews on: Codex and Claude Code get the
+ * one entry that runs the routing bridge, as setup gives them, keeping the
+ * keys they have. Returns the programs that have it; says why for the others.
+ */
+export async function routeThroughBridge(programs: RoutedProgram[]): Promise<RoutedProgram[]> {
+  const config = readConfig()
+  applyRuntimeConfig(config)
+  if (teamsEnabled()) throw new UsageError("Connect your agents from Settings → Agents when Teams is enabled.")
+  if (!currentWorktable()) throw new UsageError("Start Worktable first with `worktable launch`.")
+  const routed: RoutedProgram[] = []
+  for (const program of programs) {
+    try {
+      if (!hasBridgeEntry(program) || foldWanted(program, config.mcp.endpoint)) {
+        const older = olderSetupEntry(config, program)
+        await giveClientsOwnKeys(config, [program], [older?.entry ?? ownEntry(config, program)], [], { keepKeys: true })
+      }
+      routed.push(program)
+    } catch (error) {
+      console.error(`${PROGRAM_LABELS[program]} wasn't set up: ${(error as Error).message}`)
+    }
+  }
+  return routed
+}
+
 export function getMcpStatuses(config: WorktableConfig): McpClientStatus[] {
   return CONNECTOR_INSTALLABLE_MCP_CLIENT_IDS.map((clientId) =>
     adapters[clientId].status(config)

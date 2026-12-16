@@ -17,6 +17,7 @@ import {
   type RoutedProgram,
 } from "./routed-programs.ts"
 import { openUrl } from "./open-url.ts"
+import { mcpPreviewEnvOverride, turnOnPreviewTools } from "@worktable/server/mcp-surface"
 import { style, UsageError } from "./style.ts"
 import {
   claudeCodeAdd,
@@ -528,28 +529,33 @@ function cloudEntriesOf(program: RoutedProgram, origin: string): Array<{ entry: 
  * A program's own Cloud entries are folded in once Cloud answers it.
  */
 export async function loginCloud(options: { cloud?: string; client?: string; browser?: boolean } = {}): Promise<void> {
-  requirePreviews()
   const origin = cloudOrigin(options.cloud)
   const chosen = options.client ? ROUTED_PROGRAMS.filter((program) => program === options.client) : programsSetUp()
   if (options.client && chosen.length === 0)
     throw new UsageError(`worktable login signs in ${ROUTED_PROGRAMS.map((program) => PROGRAM_LABELS[program]).join(" and ")}.`)
-  // A program reaches Cloud through its routing entry, which setup makes.
-  const { settleKeyStore, hasBridgeEntry } = await import("./agent-entries.ts")
-  const programs = chosen.filter((program) => hasBridgeEntry(program))
-  if (programs.length === 0) {
-    const named = chosen.length === 1 ? PROGRAM_LABELS[chosen[0]!] : "Codex or Claude Code"
-    throw new UsageError(`Set up ${named} first with \`worktable mcp setup\`.`)
-  }
+  if (chosen.length === 0) throw new UsageError("Set up Codex or Claude Code first with `worktable mcp setup`.")
   // Signed in elsewhere: that sign-in and the entries it replaced go first.
   const current = readRouterState()?.cloud
   if (current && current.origin !== origin)
     throw new UsageError(`This computer is signed in to ${current.origin}. Run \`worktable logout\` first.`)
+  // This computer's Worktable, as its server sees it, for setup and the move below.
+  applyRuntimeConfig(readConfig())
+  // A program reaches Cloud through the routing bridge, which runs with agent
+  // previews on. Cloud's own preview decides whether the sign-in is taken.
+  if (!agentPreviewsOn()) {
+    if (mcpPreviewEnvOverride() === false) throw new UsageError(PREVIEWS_OFF_MESSAGE)
+    await turnOnPreviewTools()
+    console.log("Turned on preview agent tools.")
+  }
+  const { routeThroughBridge } = await import("./mcp.ts")
+  const programs = await routeThroughBridge(chosen)
+  if (programs.length < chosen.length) process.exitCode = 1
+  if (programs.length === 0) return
+  const { settleKeyStore } = await import("./agent-entries.ts")
   await settleKeyStore(programs)
   const store = openAgentKeyStore()
   const signedIn: RoutedProgram[] = []
   const listed = new Map<RoutedProgram, CloudWorktable[]>()
-  // This computer's Worktable, as its server sees it, for the move below.
-  applyRuntimeConfig(readConfig())
   const { addProgramToWorktables } = await import("@worktable/server/agent-move")
   for (const program of programs) {
     const entries = cloudEntriesOf(program, origin)
@@ -616,6 +622,18 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     for (const worktable of worktables)
       console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
   }
+  // As the bridge decides: Cloud's Default, or else the one listed here that
+  // the program holds a key for. With neither, the person chooses one in Cloud.
+  const state = readRouterState()
+  const localDefault = state?.worktables.find((worktable) => worktable.handle === state.default)
+  let noDefault = false
+  for (const program of signedIn) {
+    const worktables = listed.get(program) ?? []
+    if (worktables.length === 0 || worktables.some((worktable) => worktable.isDefault)) continue
+    if (localDefault && (await store.get(program, localDefault.handle).catch(() => null))) continue
+    noDefault = true
+  }
+  if (noDefault) console.log(`You don't have a Default Worktable yet. Choose one at ${origin}/gateway/agents so new things go there.`)
 }
 
 /** `worktable logout`: forget each program's Cloud sign-in and put back the entries it replaced. */

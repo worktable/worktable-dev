@@ -89,6 +89,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   async function directory(signal: AbortSignal): Promise<Directory> {
     const listed = await host.directory(signal)
     return {
+      ...listed,
       worktables: listed.worktables.map((worktable) => {
         const available = reachable(worktable.handle) ?? worktable.available
         // Down because it turned the agent away, which the agent is told.

@@ -3,6 +3,7 @@ import {
   ambiguousWorktable,
   conflictingWorktables,
   defaultUnreachable,
+  noDefault,
   noWorktables,
   spaceElsewhere,
   unknownWorktable,
@@ -336,7 +337,7 @@ export function routeCall(
     return to(up[0]!.handle, true)
   }
   const pick = home ?? (all.length === 1 ? all[0] : undefined)
-  if (!pick) return error(ambiguousWorktable("This could go in any of your Worktables", all))
+  if (!pick) return error(noDefault(all, directory.chooseDefaultAt))
   if (!pick.available) return error(down(pick, all.filter((worktable) => worktable !== pick && worktable.available)))
   return to(pick.handle, true)
 }

@@ -777,7 +777,10 @@ export async function runRouterBridge(options: RouterBridgeOptions): Promise<voi
       const chosenDefault = cloudDefault ?? defaultHandle
       if (cloudDefault) toolSource = cloudDefault
       else if (!toolSource) toolSource = cloud[0]?.handle
+      // Signed in to Cloud with no Default: the person chooses one there.
+      const signIn = cloudSignIn()
       const directory: Directory = {
+        ...(signIn && !chosenDefault ? { chooseDefaultAt: `${signIn.origin}/gateway/agents` } : {}),
         worktables: [
           ...listed.map((worktable) => {
             const known = profiles.get(worktable.handle)

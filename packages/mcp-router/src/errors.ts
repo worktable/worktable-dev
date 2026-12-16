@@ -101,6 +101,20 @@ export function ambiguousWorktable(reason: string, candidates: Named[]): RouterE
   }
 }
 
+/**
+ * A write names no Worktable and there's no Default to put it in. The agent
+ * asks which one, and can tell the person where to choose a Default.
+ */
+export function noDefault(candidates: Named[], chooseAt?: string): RouterError {
+  return {
+    code: "ambiguous_worktable",
+    message: `You don't have a Default Worktable, so this could go in any of yours: ${joined(candidates)}. Ask the person which one, then name it with the worktable argument.${
+      chooseAt ? ` They can choose a Default at ${chooseAt} so new things go there.` : ""
+    }`,
+    worktables: listed(candidates),
+  }
+}
+
 /** Two arguments name different Worktables. */
 export function conflictingWorktables(first: string, second: string): RouterError {
   return {

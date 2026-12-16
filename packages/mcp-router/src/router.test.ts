@@ -149,7 +149,7 @@ function entry(handle: string, name: string, isDefault = false): WorktableEntry 
   }
 }
 
-function setup(options: { searchBudgetMs?: number; locateBudgetMs?: number } = {}) {
+function setup(options: { searchBudgetMs?: number; locateBudgetMs?: number; chooseDefaultAt?: string } = {}) {
   const worktables = {
     ana: new FakeWorktable(entry(ANA, "Ana's Worktable", true)),
     acme: new FakeWorktable(entry(ACME, "Acme")),
@@ -161,7 +161,10 @@ function setup(options: { searchBudgetMs?: number; locateBudgetMs?: number } = {
   let mostClaimsAtOnce = 0
   const locates: string[][] = []
   const host: RouterHost = {
-    directory: async () => ({ worktables: all.map((worktable) => worktable.entry) }),
+    directory: async () => ({
+      worktables: all.map((worktable) => worktable.entry),
+      ...(options.chooseDefaultAt ? { chooseDefaultAt: options.chooseDefaultAt } : {}),
+    }),
     call: async (handle, name, args, signal) => {
       if (name !== "worktable_delivery_claim") return at(handle).call(name, args, signal)
       inFlightClaims += 1
@@ -258,6 +261,24 @@ describe("a router across three Worktables", () => {
     const named = await call("worktable_docs_write", { docPath: "plan", content: "x", worktable: "Acme" })
     expect(data(named)).toMatchObject({ answeredBy: "Acme" })
     expect(acme.calls.at(-1)!.args).not.toHaveProperty("worktable")
+  })
+
+  it("asks where new work goes without a Default, and says where to choose one", async () => {
+    const { ana, acme, call } = setup({ chooseDefaultAt: "https://cloud.example/gateway/agents" })
+    ana.entry.isDefault = false
+    const asked = await call("worktable_docs_write", { docPath: "plan", content: "x" })
+    expect(asked.isError).toBe(true)
+    expect(error(asked)).toMatchObject({
+      code: "ambiguous_worktable",
+      error:
+        `You don't have a Default Worktable, so this could go in any of yours: Ana's Worktable (@${ANA}), Acme (@${ACME}), Northwind (@${NORTHWIND}). ` +
+        "Ask the person which one, then name it with the worktable argument. " +
+        "They can choose a Default at https://cloud.example/gateway/agents so new things go there.",
+    })
+    // Reads and named writes go on.
+    expect(data(await call("worktable_docs_read", { docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
+    expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x", worktable: "Acme" }))).toMatchObject({ answeredBy: "Acme" })
+    expect(acme.calls.filter((made) => made.name === "worktable_docs_write")).toHaveLength(1)
   })
 
   it("writes to a plain Space only in the Default, and reads it wherever it is", async () => {

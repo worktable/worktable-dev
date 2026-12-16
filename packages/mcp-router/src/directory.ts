@@ -18,6 +18,8 @@ export interface WorktableEntry {
 
 export interface Directory {
   worktables: WorktableEntry[]
+  /** Where the person chooses a Default, for an agent that has none: a link to give them. */
+  chooseDefaultAt?: string
 }
 
 export function defaultWorktable(directory: Directory): WorktableEntry | undefined {

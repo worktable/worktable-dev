@@ -192,6 +192,11 @@ export const LINKED_CAPABILITIES = {
    * Add to Your Worktables names the direct connection it takes over.
    */
   AGENT_MOVES: "agent-moves",
+  /**
+   * `replaces` on the heartbeat reply's members: an agent that signed in to
+   * take over a direct connection here, before its first request lands it.
+   */
+  MEMBER_REPLACES: "member-replaces",
 } as const
 
 /**
@@ -298,6 +303,12 @@ export const LinkedMember = z
     lastUsedAt: z.string().datetime().nullable(),
     /** Its page on Cloud, where it's managed for all of them. */
     url: z.string().url().max(2048),
+    /**
+     * The direct connection here it is taking over (Add to Your Worktables):
+     * the Worktable lists the agent once, as this member. Only to a device
+     * that reported `member-replaces`.
+     */
+    replaces: z.string().min(1).max(128).optional(),
   })
   .strict()
 export type LinkedMember = z.infer<typeof LinkedMember>

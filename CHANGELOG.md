@@ -41,6 +41,7 @@ infrastructure and personal context out of release notes.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, Codex and Claude Code signed in with `worktable login` reach your Cloud Team Worktables. Before, those Worktables turned them away.
+- **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent moving to all your Worktables, such as with `worktable login`, shows once in **Settings → Agents** as soon as it signs in, instead of beside its old entry until its first request.
 
 ## [0.1.60] - 2026-12-14
 

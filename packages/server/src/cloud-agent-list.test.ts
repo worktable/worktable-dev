@@ -169,6 +169,30 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
     cloud: { url: `${CLOUD}claude-work`, on: false },
   })
 
+  // Codex signs in through Cloud to take over the direct Codex CLI: before
+  // its first request lands the move, it's listed once, as Cloud's member.
+  await agentList.replied(
+    reply({
+      directAgents: true,
+      membersRevision: "r1b",
+      members: [
+        {
+          key: "oauth:codex:owner:i:abcdefghijklmnopqrstuvwx",
+          name: "Codex CLI",
+          platform: "codex",
+          machine: "Laptop",
+          worktables: ["Here", "Acme"],
+          lastUsedAt: null,
+          url: `${CLOUD}codex`,
+          replaces: codex.connection.id,
+        },
+      ],
+    })
+  )
+  expect((await listAgentConnections()).filter((c) => c.displayName === "Codex CLI")).toEqual([
+    expect.objectContaining({ machine: "Laptop", reach: { worktables: ["Here", "Acme"], cloudUrl: `${CLOUD}codex` } }),
+  ])
+
   // A Cloud that stops keeping the list leaves Settings as it was.
   await agentList.replied(reply({}))
   expect(await agentList.fields()).toEqual({})

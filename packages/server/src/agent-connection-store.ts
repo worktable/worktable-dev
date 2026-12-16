@@ -792,10 +792,12 @@ async function listLocalAgentConnections(): Promise<AgentConnection[]> {
   const here = members
     ? [ensureWorkspaceManifest().name.trim() || "This Worktable"]
     : null
+  // A direct agent a Cloud member signed in to take over is that member now.
+  const replaced = new Set(members?.flatMap((member) => member.replaces ?? []))
   return [
     ...allConnections(file, tokens, workspace).flatMap((connection) => {
       const token = activeById.get(connection.credentialId)
-      if (!token) return []
+      if (!token || replaced.has(connection.id)) return []
       const listed = publicConnection(connection, token, participants)
       return [
         here

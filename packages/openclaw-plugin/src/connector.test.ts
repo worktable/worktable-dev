@@ -658,6 +658,13 @@ describe("OpenClaw Worktable connector", () => {
     // reconnecting, and so is an agent the owner connected. Only the owner's
     // message may carry OpenClaw commands.
     await run(from("msg_owner", OWNER, byOwner))
+    const forwarded = from("msg_guest", OWNER, byOwner)
+    forwarded.message.guestDelivery = {
+      guestId: "one",
+      name: "Cam",
+      reviewer: "Maya",
+    }
+    await run(forwarded)
     await run(
       from("msg_own_agent", "ptc_finn", { recipient: OWNER, author: OWNER })
     )
@@ -680,11 +687,12 @@ describe("OpenClaw Worktable connector", () => {
       ])
     ).toEqual([
       ["msg_owner", OWNER, true],
+      ["msg_guest", "guest:one", false],
       ["msg_own_agent", "ptc_finn", false],
       ["msg_older_one_person", OWNER, true],
       ["msg_trusted_teammate", TEAMMATE, false],
     ])
-    expect(client.replies).toHaveLength(4)
+    expect(client.replies).toHaveLength(5)
     expect(client.failed.at(-1)).toMatchObject({
       messageId: "msg_own_agent_off",
       code: "AGENT_NOT_TRUSTED",

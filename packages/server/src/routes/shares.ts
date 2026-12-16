@@ -1,7 +1,8 @@
 import { teamsEnabled } from "../team-database.ts";
 import { requireTeamHuman } from "../team-policy.ts";
 import { Hono } from "hono"
-import { requireHumanWorkspaceOwner } from "../auth.ts"
+import {isHosted} from "../hosted.ts"
+import { requireHumanWorkspaceOwner, publicSurfaceAuthRequired } from "../auth.ts"
 import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import { shareLinksRouter } from "./share-links.ts"
 import { sharePolicyRouter } from "./share-policy.ts"
@@ -12,7 +13,14 @@ import { sharePolicyRouter } from "./share-policy.ts"
 export const sharesRouter = new Hono()
 
 sharesRouter.use("*", async (c, next) => {
-  if (!getDocumentSharingConfig()) {
+  if (
+    !getDocumentSharingConfig() &&
+    !(
+      !isHosted() &&
+      publicSurfaceAuthRequired() &&
+      c.req.path === "/api/shares/policy"
+    )
+  ) {
     return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
   }
   if (teamsEnabled()) requireTeamHuman(c.get("identity"));

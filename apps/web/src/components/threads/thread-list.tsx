@@ -439,6 +439,11 @@ const ThreadListRow = memo(function ThreadListRow({
           <span className="min-w-0 flex-1 truncate text-muted-foreground/80">
             {thread.lastMessage.excerpt || "No readable text"}
           </span>
+          {thread.guestReviews ? (
+            <span className="text-primary-text">
+              {thread.guestReviews} to review
+            </span>
+          ) : null}
           <ThreadListActivity thread={thread} />
         </div>
       </ItemContent>

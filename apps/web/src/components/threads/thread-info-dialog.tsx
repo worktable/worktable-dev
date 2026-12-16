@@ -28,6 +28,7 @@ import { ThreadParticipantAvatar } from "./thread-participant-avatar"
 import { failureCounts, useWorkingMembers, waitingAsks } from "./chat-state"
 
 interface ThreadInfoDialogProps extends SharedFilesProps {
+  onShare?: () => void
   open: boolean
   onOpenChange: (open: boolean) => void
   viewerMemberId: string
@@ -48,6 +49,7 @@ interface ThreadInfoDialogProps extends SharedFilesProps {
  */
 export default function ThreadInfoDialog({
   open,
+  onShare,
   location,
   threadId,
   newestId,
@@ -106,6 +108,15 @@ export default function ThreadInfoDialog({
             />
           ) : (
             <>
+              {onShare && (
+                <Button
+                  variant="outline"
+                  className="mb-2 w-full"
+                  onClick={onShare}
+                >
+                  Share thread
+                </Button>
+              )}
               <ul className="flex flex-col">
                 {others.map((member) => {
                   const place = places.find(

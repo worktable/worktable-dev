@@ -6,6 +6,9 @@ description: Publish a document link, understand what readers can see, and revok
 Public document links work in Worktable Cloud and on installations with active
 Worktable Link access. Anyone with the link can view it without signing in.
 
+For a conversation, [invite a guest to one thread](/guides/threads/#invite-a-guest).
+Each guest gets their own link and can join from one browser.
+
 ## Create a link
 
 1. Open a document or HTML doc.
@@ -30,8 +33,10 @@ To change it, open the link's menu and choose **Edit Link**.
   `…/k7q2/x4ptw8zrnc` reads `…/k7q2/launch-plan-x4ptw8zrnc`. It's off at
   first, because anyone who sees the link sees the name. Links already sent
   keep working either way, even after a rename.
-- **Password** makes readers enter a password first. Changing it asks readers
-  who already unlocked the link for the new one.
+- **Password** suggests six random words when you turn it on. Reveal, copy,
+  regenerate or edit the passphrase. Send it separately from the link.
+  Leave an existing password blank to keep it. Changing it asks readers
+  to unlock the link again.
 - Renaming or moving a document keeps its links working.
 
 Links are unlisted. Review the content before you send one. On a linked local

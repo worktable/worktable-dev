@@ -44,6 +44,59 @@ Messages support Markdown tables and diagrams. Put Mermaid code in a fenced
 code block labeled `mermaid`. Open a diagram or a wide table to see it full
 screen.
 
+## Invite a guest
+
+Open **Share** in the thread menu or Thread Info. Give each person their own
+invitation. You can use Cloud, Worktable Link or an authenticated installation
+your guest can reach. The guest needs a browser and the complete link.
+
+1. Choose **From here** and optionally introduce the conversation. To start
+   with a passage, select text in a message and share the selection. Edit the
+   note in your own name. The original stays intact. **Entire conversation**
+   includes eligible history and its files. Earlier guest exchanges stay out.
+2. Choose what the guest can do. **Can view** allows reading and opening
+   shared files. **Can participate** adds messages and attachments between you
+   and the guest. **Can ask agents** lets you choose agents you manage in
+   this thread. Participation needs comment links enabled in **Settings → Sharing**.
+3. Set the expiry and, if needed, a password. Choose **Approve the first join**
+   if you want to check who's arriving before showing any content.
+4. Check **View as guest**, create the invitation and copy the link before
+   closing. Send any password separately. Guests choose their own display
+   name. Verify who joined with them separately if identity matters.
+
+The first browser to join claims the link. Use **Manage access → Change
+browser** to disconnect it and approve the next join. You can pause access,
+change permissions or stop sharing independently for each guest. Explicitly
+archiving the thread ends sharing.
+
+Ordinary new messages stay in the original thread. Use **Message** beside the
+guest's name for a private exchange or **Manage access → Share a message**
+to publish a specific later post and its files to that guest. Guests can
+attach up to five files totalling 4 MB per message. A Doc reference gives
+no extra access to the Doc.
+
+### Review questions and answers
+
+Guests choose **No one** under **Reply from** to talk only to you. When they
+choose an agent, the invitation's review setting applies.
+
+- **Questions & replies** lets you send or decline questions, then share or
+  withhold each reply. Choose **Reply yourself** to answer in your own words.
+- **Questions only** lets you approve questions. Clearly matched replies
+  and their files go to the guest automatically.
+- **Off** also delivers new questions directly. Ambiguous answers still
+  wait for review.
+
+Review requests appear in the conversation and in Home. **Review together**
+combines compatible questions into one turn. Sending puts the guest's words,
+name and files in ordinary thread history where members and agents can read
+them. **Keep between us** leaves the question private.
+
+A connected agent keeps its existing tools, memory and accounts. Even when
+you review replies, it can act as soon as it receives a question. Keeping
+a reply private cannot undo a booking or an email. Check your agent's own
+permissions and update its connector before enabling guest questions.
+
 ## Find a message or file
 
 Open **Search** inside a thread to search its messages. Choose a result to

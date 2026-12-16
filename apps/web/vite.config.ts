@@ -23,6 +23,7 @@ export const devServerProxy = {
   "/api": { target: apiTarget, changeOrigin: false },
   "/worktable-preview/fonts": { target: apiTarget, changeOrigin: false },
   "/auth": { target: apiTarget, changeOrigin: false },
+  "/public/share/thread": { target: apiTarget, changeOrigin: false },
   "/ws": { target: wsTarget, ws: true },
   "/yjs": { target: wsTarget, ws: true },
 }

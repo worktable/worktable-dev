@@ -128,6 +128,7 @@ const JumpToMessageContext = createContext<
 >(() => {})
 
 interface ThreadTimelineProps {
+  guestRows?: { id: string; at: number; node: ReactNode }[]
   threadId?: string
   location: ThreadLocation
   /** A message to open at instead of the newest, loading earlier ones if needed. */
@@ -300,6 +301,7 @@ function ThreadReadingControls({
 }
 
 function ThreadConversation({
+  guestRows,
   messages,
   members,
   identities,
@@ -597,7 +599,19 @@ function ThreadConversation({
         </MessageScrollerItem>
       )
     }
+    let guestIndex = 0
+    const insertGuests = (until: number) => {
+      while (guestRows?.[guestIndex] && guestRows[guestIndex]!.at < until) {
+        const row = guestRows[guestIndex++]!
+        rows.push(
+          <MessageScrollerItem key={"guest:" + row.id} eager>
+            {row.node}
+          </MessageScrollerItem>
+        )
+      }
+    }
     for (let index = firstRendered; index < messages.length; index += 1) {
+      insertGuests(Date.parse(messages[index]!.createdAt))
       const message = messages[index]!
       const previous = messages[index - 1]
       const startsDate = beginsLocalCalendarDate(
@@ -706,8 +720,10 @@ function ThreadConversation({
         </MessageScrollerItem>
       )
     }
+    insertGuests(Infinity)
     return rows
   }, [
+    guestRows,
     activityByMessage,
     canComment,
     comment,
@@ -852,7 +868,8 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   /** Opens Thread Info from the read avatars. */
   onOpenInfo?: () => void
 }) {
-  const own = message.authorMemberId === viewerMemberId
+  const own =
+    !message.guestDelivery && message.authorMemberId === viewerMemberId
   const react = onReact
     ? (emoji: string, remove: boolean) => onReact(message.id, emoji, remove)
     : undefined
@@ -868,8 +885,9 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   const authorIdentity = identities.find(
     (identity) => identity.id === message.authorIdentityId
   )
-  const authorLabel =
-    own && authorIdentity?.default
+  const authorLabel = message.guestDelivery
+    ? message.guestDelivery.name + " · Guest"
+    : own && authorIdentity?.default
       ? "You"
       : (author?.name ?? "Unknown participant")
   const hideOwnDefaultAuthorLabel = own && authorIdentity?.default === true
@@ -1093,7 +1111,18 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
                   onLoadTarget={onLoadReplyTarget}
                 />
               ) : null}
-              <ThreadMarkdown messageId={message.id} body={message.body} />
+              {message.guestDelivery ? (
+                <details className="text-sm">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    {message.guestDelivery.reviewer
+                      ? "Sent by " + message.guestDelivery.reviewer
+                      : "Sent directly to agent"}
+                  </summary>
+                  <ThreadMarkdown messageId={message.id} body={message.body} />
+                </details>
+              ) : (
+                <ThreadMarkdown messageId={message.id} body={message.body} />
+              )}
             </BubbleContent>
           </Bubble>
         </div>

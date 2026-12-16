@@ -1,3 +1,4 @@
+import { useThreadGuests } from "./use-thread-guests"
 import { ThreadFeedback, type AddComment } from "./thread-feedback"
 import { useJumpToMessage } from "@/lib/message-openings"
 import { useThreadComposerTools } from "./use-thread-composer-tools"
@@ -16,6 +17,7 @@ import {
 } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import {
+  Share2Icon,
   ArchiveIcon,
   CircleAlertIcon,
   Clock3Icon,
@@ -382,6 +384,7 @@ function ThreadDetail({
   navigateNew: (showComposer: boolean) => void
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
+  const guests = useThreadGuests(selectedLocation, threadId, threadQuery.data)
   const participantsQuery = useThreadParticipants(
     threadId ? selectedLocation : createLocation
   )
@@ -919,6 +922,12 @@ function ThreadDetail({
     const info: PageOverflowAction[] = threadId
       ? [
           {
+            id: "share-thread",
+            label: "Share",
+            icon: Share2Icon,
+            onSelect: () => guests.show(),
+          },
+          {
             id: "thread-info",
             label: "Thread Info",
             icon: InfoIcon,
@@ -1070,12 +1079,14 @@ function ThreadDetail({
           }}
         />
 
+        {guests.header}
         <div className="min-h-0 flex-1">
           <ThreadTimeline
+            guestRows={guests.rows.length ? guests.rows : undefined}
             threadId={threadId}
             key={`${threadLocationKey(selectedLocation)}:${threadId}`}
             location={selectedLocation}
-            {...(openAt ? { openAt } : {})}
+            {...(openAt && !openAt.startsWith("guest_") ? { openAt } : {})}
             {...(openKey ? { openKey } : {})}
             messages={threadQuery.data.thread.messages}
             members={threadQuery.data.thread.members}
@@ -1197,6 +1208,10 @@ function ThreadDetail({
           <Suspense fallback={null}>
             <ThreadInfoDialog
               open={infoOpen}
+              onShare={() => {
+                setInfoOpen(false)
+                guests.show()
+              }}
               location={selectedLocation}
               threadId={threadId}
               newestId={newestId}
@@ -1223,6 +1238,7 @@ function ThreadDetail({
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
         <ThreadFeedback
+          onShare={guests.show}
           ref={addComment}
           pending={pending}
           comments={activeDraft.comments}

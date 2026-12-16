@@ -1,0 +1,281 @@
+import { createHash, randomBytes } from "node:crypto"
+import type {
+  GuestQuestion,
+  GuestSettings,
+  ThreadLocation,
+} from "@worktable/types"
+import {
+  guestDatabase,
+  notifyStoreChange,
+  visitorCommentStoreFile,
+} from "./visitor-comment-store.ts"
+import {
+  visitorCommentNamespace,
+  visitorNamespaceStillCurrent,
+} from "./visitor-comment-access.ts"
+import { withAdmittedRoom } from "./storage-limit.ts"
+import { noteStorageChange } from "./storage-usage.ts"
+import {
+  onWorkspaceDrain,
+  isWorkspaceDraining,
+} from "./workspace-request-lifecycle.ts"
+import { onWorkspaceChange } from "./workspace-events.ts"
+import { wsManager } from "./ws.ts"
+
+export class GuestError extends Error {
+  constructor(
+    message = "This invitation is unavailable. Ask the person who invited you for a new link."
+  ) {
+    super(message)
+  }
+}
+export function check(ok: unknown, reason?: string): asserts ok {
+  if (!ok) throw new GuestError(reason)
+}
+export const secret = () => randomBytes(32).toString("base64url")
+export function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex")
+}
+export interface Invite extends GuestSettings {
+  id: string
+  thread: string
+  location: ThreadLocation
+  version: number
+  createdAt: number
+  owner: { id: string; name: string }
+  personKey: string
+  anchor: string
+  title: string
+  note: string
+  history: Record<string, string>
+  deliveries?: Record<string, string>
+  passwordHash?: string
+  passwordRevision: number
+  device?: string
+  name?: string
+  waiting?: boolean
+  paused: boolean
+  closed?: boolean
+  posts: GuestQuestion[]
+  awaiting?: Record<string, string>
+  answers: Record<
+    string,
+    { version: string; decision: "released" | "private"; at: number }
+  >
+}
+export type Namespace = Awaited<ReturnType<typeof visitorCommentNamespace>>
+const key = (ns: Namespace) => digest([ns.worktableId, ns.epoch])
+export function invites(ns: Namespace, thread: string): Invite[] {
+  return (
+    guestDatabase()
+      ?.query<{ payload: string }, [string, string, string]>(
+        "SELECT payload FROM guest_invites WHERE namespace IN (?,?) AND thread=?"
+      )
+      .all(key(ns), "history:" + ns.worktableId, thread)
+      .map((row) => JSON.parse(row.payload)) ?? []
+  )
+}
+export function hasInvite(ns: Namespace, thread: string, person: string) {
+  return !!guestDatabase()
+    ?.query(
+      "SELECT 1 FROM guest_invites WHERE namespace IN (?,?) AND thread=? AND json_extract(payload, '$.personKey')=? LIMIT 1"
+    )
+    .get(key(ns), "history:" + ns.worktableId, thread, person)
+}
+export function reviewRows(ns: Namespace, reviewer: string) {
+  return (
+    guestDatabase()
+      ?.query<
+        { payload: string; count: number; changed: number; target: string },
+        [string, string]
+      >(
+        "SELECT payload,count,changed,target FROM guest_reviews r JOIN guest_invites i ON i.id=r.invite WHERE r.namespace=? AND r.reviewer=? AND r.count>0 ORDER BY r.changed DESC"
+      )
+      .all(key(ns), reviewer) ?? []
+  )
+}
+export function byCapability(ns: Namespace, token: string): Invite {
+  const row = guestDatabase()
+    ?.query<{ payload: string }, [string, string]>(
+      "SELECT payload FROM guest_invites WHERE namespace=? AND capability=?"
+    )
+    .get(key(ns), digest(token))
+  check(row)
+  return JSON.parse(row.payload)
+}
+export function guestBytes(invite: string, id: string) {
+  const row = guestDatabase()
+    ?.query<{ bytes: Uint8Array }, [string, string]>(
+      "SELECT bytes FROM guest_files WHERE invite=? AND id=?"
+    )
+    .get(invite, id)
+  check(row, "This file is unavailable.")
+  return Buffer.from(row.bytes)
+}
+
+const listeners = new Map<string, Set<() => void>>()
+export async function waitForGuestChange(invite: Invite, signal: AbortSignal) {
+  const callbacks = listeners.get(invite.thread) ?? new Set()
+  check(callbacks.size < 24)
+  listeners.set(invite.thread, callbacks)
+  await new Promise<void>((resolve) => {
+    const stop = onWorkspaceChange((event) => {
+      if (
+        (event.type === "thread" || event.type === "threadActivity") &&
+        event.threadId === invite.thread
+      )
+        finish()
+    })
+    const removeDrain = onWorkspaceDrain(finish)
+    const timer = setTimeout(
+      finish,
+      Math.min(18000, invite.expiresAt - Date.now())
+    )
+    function finish() {
+      clearTimeout(timer)
+      removeDrain()
+      stop()
+      callbacks.delete(finish)
+      if (!callbacks.size) listeners.delete(invite.thread)
+      signal.removeEventListener("abort", finish)
+      resolve()
+    }
+    callbacks.add(finish)
+    signal.addEventListener("abort", finish, { once: true })
+    if (signal.aborted || isWorkspaceDraining()) finish()
+  })
+}
+export async function saveInvite(
+  ns: Namespace,
+  inv: Invite,
+  token?: string,
+  files: { id: string; bytes: Buffer }[] = []
+) {
+  let notify: string | undefined
+  const payload = JSON.stringify({
+    ...inv,
+    worktableId: ns.worktableId,
+    version: inv.version + 1,
+  })
+  const size = Buffer.byteLength(payload)
+  check(
+    size <= 2_000_000,
+    "This conversation is full. Ask for a new invitation."
+  )
+  await withAdmittedRoom(async (admit) => {
+    admit(size + files.reduce((sum, f) => sum + f.bytes.length, 0))
+    check(await visitorNamespaceStillCurrent(ns))
+    const db = guestDatabase(true)!
+    db.transaction(() => {
+      // The scoped backup uses this revision to fence concurrent captures.
+      db.run("UPDATE visitor_meta SET revision=revision+1 WHERE id=1")
+      if (files.length || token) {
+        const usage = db
+          .query<{ bytes: number }, []>(
+            "SELECT page_count*page_size AS bytes FROM pragma_page_count,pragma_page_size"
+          )
+          .get()
+        check(
+          usage &&
+            usage.bytes + size + files.reduce((n, f) => n + f.bytes.length, 0) <
+              192 * 1024 * 1024,
+          "No more room for guest files. Send text instead."
+        )
+      }
+      if (token) {
+        check(
+          invites(ns, inv.thread).filter(
+            (i) => !i.closed && i.expiresAt > Date.now()
+          ).length < 12,
+          "This thread already has 12 invitations."
+        )
+        db.run("INSERT INTO guest_invites VALUES(?,?,?,?,?,?)", [
+          key(ns),
+          inv.id,
+          digest(token),
+          inv.thread,
+          1,
+          payload,
+        ])
+      } else {
+        const update = db
+          .query(
+            "UPDATE guest_invites SET version=version+1,payload=? WHERE namespace=? AND id=? AND version=?"
+          )
+          .run(payload, key(ns), inv.id, inv.version)
+        check(
+          update.changes === 1,
+          "The invitation changed. Refresh and try again."
+        )
+      }
+      const targets =
+        inv.closed || inv.paused
+          ? []
+          : [
+              ...(inv.waiting ? [inv.id] : []),
+              ...inv.posts
+                .filter((p) => p.request && !p.decision)
+                .map((p) => p.id),
+              ...Object.keys(inv.awaiting ?? {}).filter(
+                (id) => !inv.answers[id]
+              ),
+            ]
+      if (targets.length) {
+        const prior = db
+          .query<{ count: number }, [string]>(
+            "SELECT count FROM guest_reviews WHERE invite=?"
+          )
+          .get(inv.id)
+        if (targets.length > (prior?.count ?? 0)) notify = targets[0]
+      }
+      db.run("INSERT OR REPLACE INTO guest_reviews VALUES (?,?,?,?,?,?,?)", [
+        inv.id,
+        key(ns),
+        inv.personKey,
+        inv.thread,
+        targets.length,
+        Date.now(),
+        targets[0] ?? "",
+      ])
+      for (const file of files)
+        db.run("INSERT INTO guest_files VALUES (?,?,?)", [
+          inv.id,
+          file.id,
+          file.bytes,
+        ])
+    }).immediate()
+    noteStorageChange(visitorCommentStoreFile())
+    notifyStoreChange()
+  })
+  inv.version++
+  wsManager.sendToPerson(inv.personKey, {
+    type: "thread_guests_changed",
+    threadId: inv.thread,
+    location: inv.location,
+    data: notify
+      ? notify.startsWith("msg_")
+        ? notify
+        : "guest_" + notify
+      : undefined,
+  })
+  for (const finish of listeners.get(inv.thread) ?? []) finish()
+}
+
+// Serialize decisions through the thread append, not just the receipt write.
+// SQLite's version check also rejects a stale write after a workspace switch.
+const pending = new Map<string, Promise<void>>()
+export async function serialized<T>(thread: string, action: () => Promise<T>) {
+  const prior = pending.get(thread)
+  let done!: () => void
+  const current = new Promise<void>((resolve) => {
+    done = resolve
+  })
+  pending.set(thread, current)
+  await prior
+  try {
+    return await action()
+  } finally {
+    done()
+    if (pending.get(thread) === current) pending.delete(thread)
+  }
+}

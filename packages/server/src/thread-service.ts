@@ -157,6 +157,8 @@ type ThreadIdentity = Pick<
 >
 
 export interface PostThreadInput {
+  /** Internal only. Never inferred from an author's words or a client field. */
+  guestDelivery?: ThreadMessage["guestDelivery"]
   /**
    * The newest message the writer has read in the thread (preview). Others
    * having written since refuses the post with what they wrote.
@@ -675,7 +677,7 @@ export async function postThreadMessageWithStored(
     // saved message named, not today's names; one saved with none on record
     // is read again.
     const mentioned =
-      actor.kind !== "human"
+      input.guestDelivery || actor.kind !== "human"
         ? []
         : ((saved && threadBodyMentions(existing)[saved.id]) ??
           bodyMentions(
@@ -913,7 +915,8 @@ export async function postThreadMessageWithStored(
             : {}),
           ...(readThrough !== undefined ? { readThrough } : {}),
           toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
-          writtenInApp: writtenInAppByPerson(identity),
+          guestDelivery: input.guestDelivery,
+          writtenInApp: !input.guestDelivery && writtenInAppByPerson(identity),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -1069,6 +1072,13 @@ export async function postThreadMessageWithStored(
       participantId: actor.id,
       identityId: answer.identityId,
     })
+  }
+  // Pin an automatic publication to the actual posted version, even if the
+  // guest is offline. A private-store failure leaves the answer held.
+  if (actor.kind === "agent" && result.thread.messages.some(m => m.guestDelivery)) {
+    await import("./thread-guests.ts").then(module =>
+      module.recordGuestAnswer(result.thread, result.message)
+    ).catch(() => {})
   }
   const resultLocation = threadLocation(result.thread)
   // Its author's place is at least its own message (preview).
@@ -1707,7 +1717,8 @@ export async function listThreadSummaries(
    * a person's view of the Worktable shows them, or only the caller's, as an
    * agent's list must, so it never takes another agent's request for its own.
    */
-  deliveries: "all" | "own" = "all"
+  deliveries: "all" | "own" = "all",
+  guestReviews?: ReadonlySet<string>
 ): Promise<ThreadSummary[]> {
   const location = locationInput
     ? normalizeThreadLocation(locationInput)
@@ -1740,7 +1751,9 @@ export async function listThreadSummaries(
     const storedLocation = summary.location
     return (
       (archived === undefined ||
-        isSummaryArchived(summary, nowMs) === (archived === "only")) &&
+        (isSummaryArchived(summary, nowMs) &&
+          !guestReviews?.has(summary.id)) ===
+          (archived === "only")) &&
       (locationKey !== undefined
         ? threadLocationKey(storedLocation) === locationKey
         : storedLocation.kind === "worktable" ||
@@ -1981,6 +1994,11 @@ export async function setThreadLifetimeChoice(input: {
     input.threadId,
     input.state
   )
+  if (input.state === "archived") {
+    await import("./thread-guests.ts").then((module) =>
+      module.endThreadInvitations(thread)
+    )
+  }
   const lifetime = threadLifetimeChoice(thread)!
   return {
     threadId: thread.id,
@@ -2580,6 +2598,8 @@ export async function claimNextDelivery(
   supportedThreadLocationVersion?: 2,
   options: {
     comments?: boolean
+    /** The runtime can distinguish an external guest from its owner. */
+    guestMessages?: boolean
     /** The runtime reads a thread turn whole (preview). */
     turns?: boolean
     /**
@@ -2763,6 +2783,24 @@ export async function claimNextDelivery(
           leaseId: claim.leaseId,
           messageIds: stale,
         })
+      }
+      // Old runtimes see the approving participant as the portable author.
+      // Never hand them a guest request, including inside a mixed turn.
+      const guestRequests = current.filter(item => item.ask && item.message.guestDelivery)
+      const allowed = !guestRequests.length || await import("./thread-guests.ts")
+        .then(module => module.guestDeliveryAllowed(thread, guestRequests.map(item => item.message), claim.identityId))
+        .catch(() => false)
+      if (!allowed || (!options.guestMessages && current.some(({message}) => message.guestDelivery))) {
+        await failThreadDelivery({
+          messageId: claim.messageId,
+          leaseId: claim.leaseId,
+          participantId: participant.id,
+          retryable: allowed,
+          spendAttempt: false,
+          code: allowed ? "GUEST_MESSAGES_UNSUPPORTED" : "GUEST_REQUEST_CLOSED",
+          message: allowed ? "Update this agent’s connector to receive guest questions." : "Guest access is no longer available.",
+        })
+        return null
       }
       // The thread as this claim read it is what the turn shows: a message
       // written after this read is checked against later, whatever its time.

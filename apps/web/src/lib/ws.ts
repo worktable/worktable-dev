@@ -824,6 +824,12 @@ function applyMessage(
 ): void {
   const queryClient = connection.queryClient
   if (!queryClient) return
+  if (message.type === "thread_guests_changed") {
+    void import("./thread-guest-events").then(({ guestChanged }) =>
+      guestChanged(queryClient, message)
+    )
+    return
+  }
   // Private person notices reach every one of their streams, including Home.
   if (message.type === "visitor_comments_changed") {
     applySpaceEvent(queryClient, connection.stream, message)

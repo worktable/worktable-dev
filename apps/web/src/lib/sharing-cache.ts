@@ -21,6 +21,7 @@ export function invalidateSharingQueries(
     const key = query.queryKey
     const page = query.state.data as DocumentPageResult | undefined
     if (
+      key[0] === "thread-guests" ||
       key[0] === "share-links" ||
       (key[0] === "share-policy" && !options.keepPolicy) ||
       (key[0] === "spaces" &&

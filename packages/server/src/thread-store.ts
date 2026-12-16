@@ -114,6 +114,7 @@ export class ThreadError extends Error {
 }
 
 export interface AppendThreadMessageInput {
+  guestDelivery?: ThreadMessage["guestDelivery"]
   /** Only new threads accept an explicit creation title. */
   title?: string
   /**
@@ -1699,6 +1700,7 @@ export async function appendThreadMessage(
           }
         : {}),
       body: input.body,
+      ...(input.guestDelivery ? { guestDelivery: input.guestDelivery } : {}),
       ...(replyTargetId ? { inReplyTo: replyTargetId } : {}),
       ...(answers ? { answers } : {}),
       idempotencyKey: input.idempotencyKey,

@@ -42,6 +42,7 @@ function selectedPassage() {
  * their original messages have scrolled out of the rendered transcript. */
 export function ThreadFeedback({
   ref,
+  onShare,
   comments = [],
   messages,
   identities,
@@ -49,6 +50,7 @@ export function ThreadFeedback({
   onJump,
   pending,
 }: {
+  onShare?: (quote: string) => void
   ref: Ref<AddComment>
   comments?: DraftComment[]
   messages: ThreadMessage[]
@@ -94,17 +96,33 @@ export function ThreadFeedback({
     <>
       {selected && selection && !open && !pending && (
         <div className="relative z-10 mx-auto w-full max-w-3xl">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="overlay-floating absolute bottom-2 left-1/2 h-11 -translate-x-1/2 rounded-full bg-popover px-4"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => add(selected, selection.quote)}
-          >
-            <MessageSquarePlus />
-            Add comment
-          </Button>
+          <div className="overlay-floating absolute bottom-2 left-1/2 flex -translate-x-1/2 rounded-full bg-popover px-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-11 rounded-full"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => add(selected, selection.quote)}
+            >
+              <MessageSquarePlus />
+              Add comment
+            </Button>
+            {onShare && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-11 rounded-full"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  onShare(selection.quote)
+                  window.getSelection()?.removeAllRanges()
+                }}
+              >
+                Share selection
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {comments.length > 0 && (

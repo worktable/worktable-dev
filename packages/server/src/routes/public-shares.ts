@@ -1,3 +1,4 @@
+import { publicThreadRouter } from "./thread-guests.ts"
 import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import {
   embeddedFilesUnchanged,
@@ -458,6 +459,10 @@ export function createPublicSharesRouter(
   options: { trustedLinkIngress?: boolean } = {}
 ): Hono {
   const router = new Hono()
+  router.route(
+    "/thread",
+    publicThreadRouter(options.trustedLinkIngress, getShareOrigin)
+  )
   router.route(
     "/comments",
     createPublicVisitorCommentsRouter(options.trustedLinkIngress)

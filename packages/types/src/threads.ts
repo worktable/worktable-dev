@@ -135,6 +135,14 @@ export const ThreadMessageV3Schema = z
     authorMemberId: z.string().regex(/^ptc_[A-Za-z0-9_-]{12,}$/),
     notifyIdentityIds: z.array(ConversationIdentityIdSchema).max(100),
     responseRequest: ThreadResponseRequestSchema.optional(),
+    guestDelivery: z
+      .object({
+        guestId: z.string(),
+        name: z.string(),
+        questionIds: z.array(z.string()),
+        reviewer: z.string().nullable(),
+      })
+      .optional(),
     creationIntent: z
       .object({
         notifyIdentityIds: z.array(ConversationIdentityIdSchema).max(100),
@@ -1050,6 +1058,7 @@ export type ThreadArchiveFilter = "exclude" | "only"
 
 /** A thread list row in the app: a plain-text excerpt of the last message. */
 export interface ThreadListItem extends Omit<ThreadSummary, "lastMessage"> {
+  guestReviews?: number
   lastMessage: { id: string; excerpt: string }
 }
 
@@ -1083,6 +1092,7 @@ export interface ThreadOpenAsk {
 }
 
 export interface ThreadReadResult {
+  hasGuests?: boolean
   /** Browser capability: naming is available only with preview agent tools. */
   canRename?: boolean
   /**

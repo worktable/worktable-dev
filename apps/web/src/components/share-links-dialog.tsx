@@ -1,3 +1,4 @@
+import { PasswordFields } from "./share-password"
 import { managesTeam } from "@worktable/types"
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -1369,72 +1370,6 @@ function ExpirySelect({
         ))}
       </SelectContent>
     </Select>
-  )
-}
-
-/** A password switch and, while it's on, the field for a new password. */
-function PasswordFields({
-  enabled,
-  required,
-  hasPassword,
-  value,
-  disabled,
-  onEnabledChange,
-  onValueChange,
-  inputRef,
-}: {
-  enabled: boolean
-  /** The owner policy needs a password on every link. */
-  required: boolean
-  /** The link already has one; a blank field keeps it. */
-  hasPassword: boolean
-  value: string
-  disabled: boolean
-  onEnabledChange: (enabled: boolean) => void
-  onValueChange: (value: string) => void
-  inputRef?: React.Ref<HTMLInputElement>
-}) {
-  const id = useId()
-  return (
-    <div className="space-y-2">
-      <SettingRow label="Ask for a password" htmlFor={`${id}-enabled`}>
-        <Switch
-          id={`${id}-enabled`}
-          checked={enabled}
-          disabled={disabled || required}
-          onCheckedChange={onEnabledChange}
-        />
-      </SettingRow>
-      {enabled ? (
-        <>
-          <label htmlFor={`${id}-password`} className="sr-only">
-            {hasPassword ? "New password" : "Link password"}
-          </label>
-          <Input
-            ref={inputRef}
-            id={`${id}-password`}
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            maxLength={128}
-            required={!hasPassword}
-            disabled={disabled}
-            placeholder={
-              hasPassword
-                ? "Leave blank to keep the password"
-                : "At least 8 characters"
-            }
-            value={value}
-            onChange={(event) => onValueChange(event.target.value)}
-          />
-          {hasPassword && value ? (
-            <p className="text-xs text-muted-foreground">
-              Changing it asks visitors to unlock the link again.
-            </p>
-          ) : null}
-        </>
-      ) : null}
-    </div>
   )
 }
 

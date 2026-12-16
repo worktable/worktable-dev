@@ -1,3 +1,4 @@
+import {useDeploymentInfo} from "@/hooks/use-deployment-info"
 import { managesTeam } from "@worktable/types"
 import { lazy, Suspense, useRef, useState } from "react"
 import {
@@ -102,13 +103,21 @@ import { useSettingsSectionActive } from "../settings-dialog"
 export function LinksSection() {
   const active = useSettingsSectionActive()
   const workspace = useWorkspace().data
-  const owner = managesTeam(workspace?.person?.role)
+  const capabilities = useDeploymentInfo().data?.capabilities
+  const owner =
+    capabilities?.threadSharingPolicy || managesTeam(workspace?.person?.role)
+  const threadsOnly =
+    !!capabilities?.threadSharingPolicy && !capabilities.documentSharing
   return (
     <div className="flex flex-col gap-6">
       {owner ? (
-        <PolicyGroup enabled={active} teams={Boolean(workspace?.teamContext)} />
+        <PolicyGroup
+          threadsOnly={threadsOnly}
+          enabled={active}
+          teams={Boolean(workspace?.teamContext)}
+        />
       ) : null}
-      <LinkList enabled={active} titled={owner} />
+      {!threadsOnly && <LinkList enabled={active} titled={owner} />}
     </div>
   )
 }
@@ -246,7 +255,7 @@ function useSharingPolicy(enabled: boolean) {
   return { query, update }
 }
 
-function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
+function PolicyGroup({ enabled, teams, threadsOnly }: { enabled: boolean; teams: boolean; threadsOnly: boolean }) {
   const [selectRef, selectContainer] = useDrawerPortal<HTMLButtonElement>()
   const { query, update } = useSharingPolicy(enabled)
   const policy = query.data?.policy
@@ -327,6 +336,7 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
             </SettingRow>
           ) : null}
           <SpacesSetting policy={policy} onChange={update} />
+          {!threadsOnly && <>
           <SettingRow label="Live data" description="Let links show the Records their page reads.">
             <Switch aria-label="Live data" checked={policy.liveLinks && policy.records === "scoped"} onCheckedChange={on => update(on ? {liveLinks: true, records: "scoped"} : {liveLinks: false})} />
           </SettingRow>
@@ -336,10 +346,11 @@ function PolicyGroup({ enabled, teams }: { enabled: boolean; teams: boolean }) {
               <SelectContent container={selectContainer}>{LONGEST_EXPIRY.map(choice => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}</SelectContent>
             </Select>
           </SettingRow>
-          <SettingRow label="Comment links" description="Let sharers make links that can receive visitor comments.">
+          </>}
+          <SettingRow label="Comment links" description="Let guests participate in threads and leave comments on shared pages.">
             <Switch aria-label="Comment links" checked={policy.levels.includes("comment")} disabled={policy.levels.length === 1 && policy.levels.includes("comment")} onCheckedChange={enabled => update({levels: enabled ? [...policy.levels.filter(level => level !== "comment"), "comment"] : policy.levels.filter(level => level !== "comment")})} />
           </SettingRow>
-          <SettingRow label="Accept visitor comments" description="Turning this off pauses new comments on every link.">
+          <SettingRow label="Accept visitor comments" description="Turning this off pauses visitor comments and participating guests.">
             <Switch aria-label="Accept visitor comments" checked={policy.allowComments} onCheckedChange={allowComments => update({allowComments})} />
           </SettingRow>
           <SettingRow

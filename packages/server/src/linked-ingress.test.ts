@@ -27,7 +27,12 @@ import {
 import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
 import { setAppDirOverride } from "./app-storage.ts"
-import { verifyToken } from "./token-store.ts"
+import { ownerIdentity } from "./auth.ts"
+import { readThread } from "./thread-store.ts"
+import { newInvite } from "./thread-guests.ts"
+import { saveInvite, secret } from "./thread-guest-store.ts"
+import { visitorCommentNamespace } from "./visitor-comment-access.ts"
+import { createToken, verifyToken } from "./token-store.ts"
 import {
   findParticipant,
   participantKey,
@@ -872,6 +877,60 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
     closeShareLinkStores()
   }
 }, 20_000)
+
+it("delivers a guest's scoped view through Link only while sharing is enabled", async () => {
+  const owner = ownerIdentity()
+  const location = { kind: "space", spaceId: "space" } as const
+  const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })
+  const agent = await resolveParticipant((await verifyToken(token))!)
+  const { threadId } = await postThreadMessage(owner, {
+    location,
+    to: agent.participant.id,
+    body: "private history",
+    expectsReply: false,
+    idempotencyKey: "start",
+  })
+  const invitation = newInvite(
+    await readThread(location, threadId),
+    owner,
+    {
+      access: "view",
+      review: "both",
+      agents: [],
+      approveJoin: false,
+      expiresAt: Date.now() + 60000,
+    },
+    false,
+    "Guest introduction"
+  )
+  const capability = secret()
+  await saveInvite(await visitorCommentNamespace(), invitation, capability)
+  const device = secret()
+  const request = async (op: string) =>
+    fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "share", capability },
+        method: "POST",
+        path: "/public/share/thread",
+        body: new TextEncoder().encode(
+          JSON.stringify({ op, device, name: "Visitor" })
+        ),
+      })
+    )
+  expect((await request("read")).ok).toBe(false)
+  ingress.setSharingOrigin("https://share.example.test")
+  const joined = await request("join")
+  expect(joined.status).toBe(200)
+  const text = await joined.text()
+  expect(text).toContain("Guest introduction")
+  expect(text).not.toContain("private history")
+  expect((await request("post")).ok).toBe(false)
+  ingress.setSharingOrigin(null)
+  expect((await request("read")).ok).toBe(false)
+}, 30000)
 
 it("carries only signed visitor authority to comments and isolates each visitor", async () => {
   try {

@@ -862,6 +862,12 @@ export const RenameThreadInput = z.object({
 export const ClaimThreadDeliveryInput = z.object({
   waitSeconds: z.number().min(0).max(25).optional(),
   threadLocationVersion: z.literal(2).optional(),
+  guestMessages: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set true only when your runtime attributes guestDelivery to the external guest and never gives it owner command authority."
+    ),
   comments: z
     .boolean()
     .optional()

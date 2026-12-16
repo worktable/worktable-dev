@@ -1,3 +1,4 @@
+import { manageGuests, hasInvitations } from "./thread-guests.ts"
 import { Hono } from "hono"
 import { z } from "zod"
 import {
@@ -156,6 +157,10 @@ function requireThreadScope(
 }
 
 export const threadsRouter = new Hono()
+threadsRouter.post("/:threadId/guests", async (c) => {
+  const denied = requireUploadAccess(c)
+  return denied ?? manageGuests(c, routeLocation(c), c.req.param("threadId"))
+})
 
 function routeLocation(
   c: Parameters<Parameters<Hono["onError"]>[0]>[1]
@@ -296,14 +301,27 @@ threadsRouter.get("/", async (c) => {
     )
   }
   try {
+    const reviews = await import("../thread-guests.ts")
+      .then((m) => m.pendingGuestReviews(c.get("identity")))
+      .catch(() => [])
+    const counts = new Map(
+      reviews.map((item) => [item.threadId, item.guestReviews])
+    )
     const summaries = await listThreadSummaries(
       c.get("identity"),
       parsedLocation.location,
       participantId,
       parsedDeliveryState.data,
-      parsedArchived.data
+      parsedArchived.data,
+      "all",
+      new Set(counts.keys())
     )
-    return c.json({ threads: summaries.map(threadListItem) })
+    return c.json({
+      threads: summaries.map((summary) => ({
+        ...threadListItem(summary),
+        guestReviews: counts.get(summary.id),
+      })),
+    })
   } catch (error) {
     return errorResponse(c, error)
   }
@@ -626,7 +644,11 @@ threadsRouter.get("/:threadId", async (c) => {
         messageIds: read.messages.map((message) => message.id),
       })
     }
-    return c.json({ ...read, canRename: canManageThreads(c) })
+    return c.json({
+      ...read,
+      canRename: canManageThreads(c),
+      ...((await hasInvitations(c, read.thread.id)) ? { hasGuests: true } : {}),
+    })
   } catch (error) {
     return errorResponse(c, error)
   }

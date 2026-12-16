@@ -10,12 +10,14 @@ describe("development server proxy", () => {
       "/api",
       "/worktable-preview/fonts",
       "/auth",
+      "/public/share/thread",
       "/ws",
       "/yjs",
     ])
     for (const route of [
       "/api",
       "/auth",
+      "/public/share/thread",
       "/worktable-preview/fonts",
     ] as const) {
       expect(devServerProxy[route].changeOrigin).toBe(false)

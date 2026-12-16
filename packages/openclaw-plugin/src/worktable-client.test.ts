@@ -282,6 +282,7 @@ describe("OpenClaw Worktable client", () => {
         action: "claim",
         waitSeconds: 25,
         threadLocationVersion: 2,
+        guestMessages: true,
       },
     ])
     expect(result).toEqual({ delivery: null })

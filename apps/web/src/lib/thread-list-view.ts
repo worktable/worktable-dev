@@ -33,7 +33,8 @@ export function withoutMessage<T extends ThreadMessageSearch>(search: T): Omit<T
 }
 
 export function threadMessageSearch(value: unknown): ThreadMessageSearch {
-  return typeof value === "string" && /^msg_[A-Za-z0-9_-]{12,}$/.test(value)
+  return typeof value === "string" &&
+    /^(?:msg_[A-Za-z0-9_-]{12,}|guest_[a-f0-9-]{36})$/.test(value)
     ? { message: value }
     : {}
 }

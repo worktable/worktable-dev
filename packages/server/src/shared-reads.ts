@@ -143,6 +143,8 @@ export const advanceGenerationOnWrite: MiddlewareHandler = async (c, next) => {
     return next()
   if (
     c.req.path === "/public/share/comments" ||
+    c.req.path === "/public/share/thread" ||
+    /^\/api\/(?:spaces\/[^/]+\/)?threads\/[^/]+\/guests$/.test(c.req.path) ||
     (method === "POST" &&
       /^\/api\/spaces\/[^/]+\/visitor-comments\/[^/]+\/(?:replies|done)$/.test(
         c.req.path

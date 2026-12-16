@@ -63,6 +63,7 @@ export async function listPending(
   const all = [
     ...requests,
     ...threadRequests(threadWork.requests),
+    ...(visitorAccess&&canReadThreads ? await import("./thread-guests.ts").then(m=>m.pendingGuestReviews(identity,spaceId)).catch(()=>[]) : []),
     ...failedDeliveries(threadWork.failures),
     ...comments,
     // The private inbox is auxiliary to ordinary team work on Home.

@@ -264,12 +264,21 @@ one-time upload URL over a direct, Cloud or Worktable Link connection.
 
 ## Preview tools
 
-On a self-hosted Worktable, **Settings → Agents → Preview agent tools** serves
-agents tool changes that aren't released yet. Agents get them the next time
-they connect. `WORKTABLE_MCP_PREVIEW=1` or `0` overrides the
-setting for one server process, and the switch then shows that it's set by
-the environment. Worktable Cloud serves the released tools. Nothing waits in
-preview right now.
+On a local or self-hosted Worktable, turn on **Settings → Labs → Preview agent tools**
+to try upcoming MCP changes. The choice applies to all agents on that server.
+Reconnect agents to refresh their tool lists. For Codex and Claude Code, see
+[Several Worktables](/reference/cli/#several-worktables-preview).
+
+`WORKTABLE_MCP_PREVIEW=1` or `0` overrides the saved choice for one server
+process. The switch shows the effective value and is locked while the override
+is set. Worktable Cloud manages its own tools.
+
+The preview can change existing tools as well as add new ones. Compare
+`mcp-tools.preview.json` with `mcp-tools.json` in the same release to see
+which tool definitions differ.
+
+## Agent connections
+
 The server instructions name the Worktable, so an
 agent connected to several can tell them apart. Team Worktables leave the name
 out. They also list the skills in the Library that apply to the connecting
@@ -282,9 +291,6 @@ when Worktable checks the agent's credential at each event (a local token or a
 team agent), up to an hour otherwise, and never past the credential's expiry.
 The agent renews it before the `refreshBefore` time that `events/subscribe`
 returns.
-The current files, Records and collaboration additions are released on both
-surfaces. `mcp-tools.preview.json` lists the preview tools next to the released
-`mcp-tools.json`.
 
 ## Prose edits
 

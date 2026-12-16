@@ -6,6 +6,7 @@ import {
   type WorktableEntryConfig,
 } from "@worktable/mcp-connect"
 import { isAbsolute, resolve } from "node:path"
+import { PREVIEW_TOOLS_SETTING } from "./routed-programs.ts"
 import { readRouterState, sameAddress, updateRouterState } from "./router-state.ts"
 import { isCloudHost, readIdentity, type RoutedProgram } from "./worktables.ts"
 
@@ -163,7 +164,10 @@ export async function planFold(
       try {
         const identity = await readIdentity(entry.url, entry.token, AbortSignal.timeout(IDENTITY_TIMEOUT_MS))
         if (!identity.handle) {
-          left.push({ entry: entry.name, reason: `turn on agent previews in ${identity.name || hostOf(entry.url)} first` })
+          left.push({
+            entry: entry.name,
+            reason: `turn on ${PREVIEW_TOOLS_SETTING} in ${identity.name || hostOf(entry.url)} first`,
+          })
           return null
         }
         // This computer's Worktable is reached here, never at an address that claims to be it.

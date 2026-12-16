@@ -70,8 +70,8 @@ beside the first, never in its place:
 - Each Worktable's Library skills are listed with its name added, for example
   `release-checklist-acme-team`.
 
-With agent previews on in the first Worktable's **Settings → Agents**, the
-agent gets one tool set instead: the `worktable` entry runs a small router from
+Turn on **Settings → Labs → Preview agent tools** in the first Worktable to
+give the agent one tool set. The `worktable` entry runs a small router from
 this plugin that reaches every connected Worktable with agent previews on, each
 with its own token, so the agent is still a separate member in each. A call
 goes to the Worktable named by its `worktable` argument, ids or Space, and

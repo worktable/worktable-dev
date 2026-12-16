@@ -1118,12 +1118,26 @@ describe("team foundation", () => {
           await app.request(`${origin}/api/system/deployment`, as(session))
         ).json()) as DeploymentInfo
       ).capabilities
+    const carolHeaders = sessionHeaders(carol.headers)
+    expect(await capabilities(carolHeaders)).toMatchObject({
+      manageAgentPreviews: false,
+    })
+    // Running the host does not grant control of the Worktable's agents.
+    const { setTeamOperator } = await import("./team-recovery.ts")
+    setTeamOperator({ memberId: carolId }, true, owner)
+    expect(await capabilities(carolHeaders)).toMatchObject({
+      softwareUpdates: true,
+      manageAgentPreviews: false,
+    })
+    setTeamOperator({ memberId: carolId }, false, owner)
     expect(await capabilities(bobHeaders)).toMatchObject({
+      manageAgentPreviews: true,
       workspacePortability: true,
       workspaceImport: false,
       workspaceClear: false,
     })
     expect(await capabilities(ownerHeaders)).toMatchObject({
+      manageAgentPreviews: true,
       workspaceImport: true,
       workspaceClear: true,
     })
@@ -1145,9 +1159,10 @@ describe("team foundation", () => {
     process.env["WORKTABLE_HOSTED"] = "1"
     try {
       const response = await cloud.request("/api/system/deployment")
-      expect(
-        ((await response.json()) as DeploymentInfo).capabilities.cloudAccount
-      ).toBe(false)
+      expect(((await response.json()) as DeploymentInfo).capabilities).toMatchObject({
+        cloudAccount: false,
+        manageAgentPreviews: false,
+      })
     } finally {
       if (hosted === undefined) delete process.env["WORKTABLE_HOSTED"]
       else process.env["WORKTABLE_HOSTED"] = hosted

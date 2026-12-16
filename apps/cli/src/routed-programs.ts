@@ -6,7 +6,8 @@ import { existsSync } from "node:fs"
 // apart from worktables.ts so `worktable mcp --client` starts without loading
 // the server runtime (mcp-client.ts).
 
-export const PREVIEWS_OFF_MESSAGE = "Turn on agent previews in Settings → Agents first."
+export const PREVIEW_TOOLS_SETTING = "Settings → Labs → Preview agent tools"
+export const PREVIEWS_OFF_MESSAGE = `Turn on ${PREVIEW_TOOLS_SETTING} first.`
 
 /** The programs the routing bridge serves, each its own member of a Worktable. */
 export const ROUTED_PROGRAMS = ["codex", "claude-code"] as const

@@ -46,7 +46,6 @@ export function useSettingsPatch() {
       if (patch.agents?.previewTools !== undefined) {
         await Promise.all([
           refreshThreadNamingCapabilities(queryClient),
-          // Sending comments follows the same setting.
           queryClient.invalidateQueries({
             queryKey: DEPLOYMENT_QUERY_KEY,
             exact: true,

@@ -12,7 +12,7 @@ export type McpSurface = "released" | "preview"
 
 /**
  * The surface this Worktable serves agents. Owners turn previews on in
- * Settings → Agents (machine-local); WORKTABLE_MCP_PREVIEW=1 or 0 overrides
+ * Settings → Labs (machine-local); WORKTABLE_MCP_PREVIEW=1 or 0 overrides
  * that for the process. Cloud ignores the setting and stays on the released
  * surface unless its environment says otherwise.
  */

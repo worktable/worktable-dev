@@ -14,6 +14,7 @@ const capabilities: DeploymentInfo["capabilities"] = {
   historySettings: true,
   softwareUpdates: true,
   updateChecks: true,
+  manageAgentPreviews: true,
   documentSharing: false,
   shareLinks: false,
   files: true,
@@ -55,11 +56,24 @@ describe("settings sections", () => {
       "Worktable/Agents",
       "Worktable/Remote",
       "Worktable/Data",
+      "Worktable/Labs",
       "You/Profile",
       "You/Appearance",
       "Support/Help",
       "Support/System",
     ])
+  })
+
+  it("omits Labs without an available experiment, including on older servers", () => {
+    const older = { ...capabilities }
+    delete older.manageAgentPreviews
+    for (const caps of [older, { ...older, manageAgentPreviews: false }]) {
+      const sections = getSettingsSections({
+        mode: "self-managed",
+        capabilities: caps,
+      })
+      expect(sections.some((section) => section.id === "labs")).toBe(false)
+    }
   })
 
   it("gives every Cloud person Privacy, and Billing only to its owners", () => {

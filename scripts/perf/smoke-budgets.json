@@ -607,13 +607,25 @@
       "max": 2996,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
     },
+    "requests, first, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
+    },
     "requests, first, open Settings Profile": {
       "max": 1,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
     },
+    "chain, first, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
+    },
     "chain, first, open Settings Profile": {
       "max": 0,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
+    },
+    "dom, first, open Settings Labs": {
+      "max": 3013,
+      "why": "Labs sits between Data and Profile. Its single setting must fit within the existing Profile screen limit."
     },
     "dom, first, open Settings Profile": {
       "max": 3013,
@@ -817,16 +829,32 @@
     "indicators, revisit, open Settings Data": {
       "max": 0
     },
+    "requests, revisit, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
+    },
     "requests, revisit, open Settings Profile": {
       "max": 1,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
+    },
+    "chain, revisit, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
     },
     "chain, revisit, open Settings Profile": {
       "max": 0,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
     },
+    "popin, revisit, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
+    },
     "popin, revisit, open Settings Profile": {
       "max": 0
+    },
+    "indicators, revisit, open Settings Labs": {
+      "max": 0,
+      "why": "The settings dialog already has the deployment and server settings when Labs opens."
     },
     "indicators, revisit, open Settings Profile": {
       "max": 0

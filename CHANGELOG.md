@@ -35,14 +35,8 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, a claude.ai agent's Auto-reply is set up once on Cloud's Agents page and covers every Worktable the agent is in. Each Worktable's **Settings → Agents** shows whether it's on, and **Set Up** opens it on Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, Cloud's Agents page can change the access of an agent connected straight to a linked Worktable, or remove it.
 
-### Changed
-
-- **Settings** — On local and self-hosted Worktables, **Preview agent tools** moved from **Agents → Advanced** to **Labs**. Your choice stays the same. The preview check in **System** is gone. Run `worktable doctor` to check Drawing and HTML Doc previews.
-
 ### Fixed
 
-- **Background service on Linux:** A second Worktable install for the same user no longer stops, restarts or turns off the first install's background service; it says which install the service belongs to. Its log now records when it was told to stop and when it exited, and a service set up or reinstalled from this version starts again by itself when something other than Worktable stops it.
-- **Worktable Link:** A link an agent sends to a Doc, HTML Doc or Record in a linked Worktable opens that item on the Worktable's web address. Before, it opened the Worktable's home page.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, Codex and Claude Code signed in with `worktable login` reach your Cloud Team Worktables. Before, those Worktables turned them away.
@@ -50,6 +44,17 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on and you haven't chosen a Default Worktable, an agent asks which Worktable new things go in and links to the Agents page where you choose one, instead of saying your Worktables can't be reached.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
+
+## [0.1.61] - 2026-12-16
+
+### Changed
+
+- **Settings:** On local and self-hosted Worktables, **Preview agent tools** moved from **Agents → Advanced** to **Labs**. Your choice stays the same. The preview check in **System** is gone. Run `worktable doctor` to check Drawing and HTML Doc previews.
+
+### Fixed
+
+- **Background Service on Linux:** A second Worktable install for the same user no longer stops, restarts or turns off the first install's background service; it says which install the service belongs to. Its log now records when it was told to stop and when it exited, and a service set up or reinstalled from this version starts again by itself when something other than Worktable stops it.
+- **Worktable Link:** A link an agent sends to a Doc, HTML Doc or Record in a linked Worktable opens that item on the Worktable's web address. Before, it opened the Worktable's home page.
 
 ## [0.1.60] - 2026-12-14
 

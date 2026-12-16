@@ -9,6 +9,7 @@ import {
   createAgentCredential,
   forgetLinkedApps,
   listAgentConnections,
+  listedAgentConnections,
   noteLinkedApp,
 } from "./agent-connection-store.ts"
 import { withAutoReply } from "./auto-reply.ts"
@@ -189,9 +190,12 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
       ],
     })
   )
-  expect((await listAgentConnections()).filter((c) => c.displayName === "Codex CLI")).toEqual([
+  expect((await listedAgentConnections()).filter((c) => c.displayName === "Codex CLI")).toEqual([
     expect.objectContaining({ machine: "Laptop", reach: { worktables: ["Here", "Acme"], cloudUrl: `${CLOUD}codex` } }),
   ])
+  // Only the list hides it: setting Codex up here again still works.
+  const again = await createAgentCredential({ label: "codex", groups: permissionGroupsForLevel("edit") })
+  expect(again.connection.id).toBe(codex.connection.id)
 
   // A Cloud that stops keeping the list leaves Settings as it was.
   await agentList.replied(reply({}))

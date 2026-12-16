@@ -22,6 +22,10 @@ let issued = 0
 let deny = false
 /** Runs while a refresh is with Cloud, before it answers. */
 let duringRefresh: (() => void) | undefined
+/** The app Cloud names for `worktable login`, if any. */
+let ownApp: string | undefined
+/** Cloud turns the signed-in agent away, as without the agent router preview. */
+let refused = false
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "worktable-cloud-login-"))
@@ -30,6 +34,8 @@ beforeEach(async () => {
   issued = 0
   deny = false
   duringRefresh = undefined
+  ownApp = undefined
+  refused = false
   cloud = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -37,7 +43,11 @@ beforeEach(async () => {
       const url = new URL(request.url)
       seen.push(`${request.method} ${url.pathname}`)
       if (url.pathname === `/.well-known/oauth-protected-resource/api/mcp/i/${INSTALL}`)
-        return Response.json({ resource: `${origin}/api/mcp/i/${INSTALL}`, authorization_servers: [origin] })
+        return Response.json({
+          resource: `${origin}/api/mcp/i/${INSTALL}`,
+          authorization_servers: [origin],
+          ...(ownApp ? { worktable_cli_client_id: ownApp } : {}),
+        })
       if (url.pathname === "/.well-known/oauth-authorization-server")
         return Response.json({
           issuer: origin,
@@ -58,6 +68,9 @@ beforeEach(async () => {
         // The person approves: back to the CLI with a code for this resource.
         expect(url.searchParams.get("resource")).toBe(`${origin}/api/mcp/i/${INSTALL}`)
         expect(url.searchParams.get("code_challenge_method")).toBe("S256")
+        expect(url.searchParams.get("client_id")).toBe(ownApp ?? "client_worktable_cli")
+        // Cloud's own app gives a refresh token only for offline access.
+        expect(url.searchParams.get("scope")).toBe(ownApp ? "offline_access" : null)
         const back = new URL(url.searchParams.get("redirect_uri")!)
         if (deny) {
           back.searchParams.set("error", "access_denied")
@@ -84,6 +97,8 @@ beforeEach(async () => {
       if (url.pathname === `/api/mcp/i/${INSTALL}/directory`) {
         if (request.headers.get("x-worktable-program") !== "codex") return new Response(null, { status: 404 })
         if (request.headers.get("Authorization") !== `Bearer access-${issued}`) return new Response(null, { status: 401 })
+        if (refused)
+          return Response.json({ error: "Turn on the agent router preview to sign in this way.", code: "AGENT_ROUTER_REQUIRED" }, { status: 403 })
         return Response.json({
           worktables: [
             { handle: "aaaaaaaa", name: "Ana's Worktable", kind: "personal", access: "edit", spaces: [], isDefault: true, available: true },
@@ -106,11 +121,9 @@ afterEach(async () => {
 test("signs a program in at its install's shared address, keeps the tokens in the key store, and refreshes them", async () => {
   const store = fileKeyStore(join(root, "agent-keys.json"))
   // The browser: open the sign-in address and follow it back to the CLI.
-  await signInProgram("codex", origin, INSTALL, async (url) => {
-    const approved = await fetch(url, { redirect: "manual" })
-    await fetch(approved.headers.get("Location")!)
-  }, store)
+  const signedIn = await signInProgram("codex", origin, INSTALL, approve, store)
   expect(seen).toContain("POST /register")
+  expect(signedIn.map((worktable) => worktable.handle)).toEqual(["aaaaaaaa", "bbbbbbbb"])
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.access_token).toBe("access-1")
 
   updateRouterState((router) => {
@@ -164,4 +177,27 @@ test("signs a program in at its install's shared address, keeps the tokens in th
   expect(await cloudAccessToken("codex", store, { force: true })).toBeNull()
   expect(issued).toBe(4)
   expect(JSON.parse((await store.get("codex", CLOUD_KEY))!).tokens.refresh_token).toBe("refresh-3")
+})
+
+/** The browser: open the sign-in address and follow it back to the CLI. */
+async function approve(url: URL) {
+  const approved = await fetch(url, { redirect: "manual" })
+  await fetch(approved.headers.get("Location")!)
+}
+
+test("signs in as the app Cloud names, and keeps a sign-in only once Cloud accepts it", async () => {
+  const store = fileKeyStore(join(root, "agent-keys.json"))
+  ownApp = "client_worktable_login"
+  // Turned away after approving: nothing is kept, so it isn't signed in.
+  refused = true
+  await expect(signInProgram("codex", origin, INSTALL, approve, store)).rejects.toThrow("agent router preview")
+  expect(await store.get("codex", CLOUD_KEY)).toBeNull()
+
+  refused = false
+  await signInProgram("codex", origin, INSTALL, approve, store)
+  // Never registered: the sign-in page shows Cloud's own app, not an unverified one.
+  expect(seen).not.toContain("POST /register")
+  const kept = JSON.parse((await store.get("codex", CLOUD_KEY))!)
+  expect(kept.client.client_id).toBe("client_worktable_login")
+  expect(kept.tokens.refresh_token).toBe("refresh-2")
 })

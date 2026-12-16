@@ -27,7 +27,6 @@ import {
 import {
   CLOUD_KEY,
   type CloudSignIn,
-  cloudDirectory,
   cloudOrigin,
   newInstallId,
   signInProgram,
@@ -567,7 +566,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     const install =
       readRouterState()?.cloud?.installs[program] ?? entries.find((entry) => entry.install)?.install ?? newInstallId()
     try {
-      await signInProgram(
+      const worktables = await signInProgram(
         program,
         origin,
         install,
@@ -582,7 +581,7 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
         cloud.installs[program] = install
         router.cloud = cloud
       })
-      listed.set(program, await cloudDirectory(program, store))
+      listed.set(program, worktables)
     } catch (error) {
       console.error(`${PROGRAM_LABELS[program]} wasn't signed in: ${(error as Error).message}`)
       process.exitCode = 1

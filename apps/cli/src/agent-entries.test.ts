@@ -350,21 +350,30 @@ it("signs in from an ordinary install: turns agent previews on and routes each p
     const url = /^Sign in for [^:]+: (\S+)$/.exec(line)?.[1]
     if (url) void fetch(url, { redirect: "manual" }).then((approved) => fetch(approved.headers.get("Location")!))
   }
+  const { loginCloud } = await import("./worktables.ts")
+  const routerPath = join(computer.root, "app", "router.json")
+  const noDefault = `You don't have a Default Worktable yet. Choose one at ${cloud.origin}/gateway/agents so new things go there.`
   try {
-    const { loginCloud } = await import("./worktables.ts")
     await loginCloud({ cloud: cloud.origin, browser: false })
+    expect(process.exitCode ?? 0).toBe(0)
+    const { configuredMcpSurface } = await import("@worktable/server/mcp-surface")
+    expect(configuredMcpSurface()).toBe("preview")
+    expect(codexServers(computer.codexPath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
+    expect(claudeServers(computer.claudePath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "claude-code"] })
+    const router = JSON.parse(readFileSync(routerPath, "utf8"))
+    expect(Object.keys(router.cloud.installs).sort()).toEqual(["claude-code", "codex"])
+    expect(printed).toContain("Signed in to Worktable Cloud for Codex and Claude Code.")
+    // New things go to this computer's Worktable until Cloud has a Default.
+    expect(printed).not.toContain(noDefault)
+
+    // With no Default here or in Cloud, signing in again says where to choose one.
+    delete router.default
+    writeFileSync(routerPath, JSON.stringify(router))
+    printed.length = 0
+    await loginCloud({ cloud: cloud.origin, browser: false })
+    expect(printed).toContain(noDefault)
   } finally {
     console.log = log
     cloud.stop()
   }
-
-  expect(process.exitCode ?? 0).toBe(0)
-  const { configuredMcpSurface } = await import("@worktable/server/mcp-surface")
-  expect(configuredMcpSurface()).toBe("preview")
-  expect(codexServers(computer.codexPath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
-  expect(claudeServers(computer.claudePath)["worktable"]).toMatchObject({ args: ["mcp", "--client", "claude-code"] })
-  const router = JSON.parse(readFileSync(join(computer.root, "app", "router.json"), "utf8"))
-  expect(Object.keys(router.cloud.installs).sort()).toEqual(["claude-code", "codex"])
-  expect(printed).toContain("Signed in to Worktable Cloud for Codex and Claude Code.")
-  expect(printed).toContain(`Codex and Claude Code have no Default yet. Choose one on the Agents page: ${cloud.origin}/gateway/agents`)
 })

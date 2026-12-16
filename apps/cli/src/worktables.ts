@@ -622,15 +622,18 @@ export async function loginCloud(options: { cloud?: string; client?: string; bro
     for (const worktable of worktables)
       console.log(`  ${worktable.name}  @${worktable.handle}${worktable.isDefault ? `  ${style.green("Default")}` : ""}`)
   }
-  // Cloud's router sends a call that names no Worktable to the program's Default, so each needs one.
-  const noDefault = signedIn.filter((program) => {
+  // As the bridge decides: Cloud's Default, or else the one listed here that
+  // the program holds a key for. With neither, the person chooses one in Cloud.
+  const state = readRouterState()
+  const localDefault = state?.worktables.find((worktable) => worktable.handle === state.default)
+  let noDefault = false
+  for (const program of signedIn) {
     const worktables = listed.get(program) ?? []
-    return worktables.length > 0 && !worktables.some((worktable) => worktable.isDefault)
-  })
-  if (noDefault.length > 0)
-    console.log(
-      `${noDefault.map((program) => PROGRAM_LABELS[program]).join(" and ")} ${noDefault.length > 1 ? "have" : "has"} no Default yet. Choose one on the Agents page: ${origin}/gateway/agents`
-    )
+    if (worktables.length === 0 || worktables.some((worktable) => worktable.isDefault)) continue
+    if (localDefault && (await store.get(program, localDefault.handle).catch(() => null))) continue
+    noDefault = true
+  }
+  if (noDefault) console.log(`You don't have a Default Worktable yet. Choose one at ${origin}/gateway/agents so new things go there.`)
 }
 
 /** `worktable logout`: forget each program's Cloud sign-in and put back the entries it replaced. */

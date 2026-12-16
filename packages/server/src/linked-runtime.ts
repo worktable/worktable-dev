@@ -838,6 +838,7 @@ function launch(): void {
                     LINKED_CAPABILITIES.ANALYTICS_REPORT,
                     LINKED_CAPABILITIES.DIRECT_AGENTS,
                     LINKED_CAPABILITIES.AGENT_MOVES,
+                    LINKED_CAPABILITIES.MEMBER_REPLACES,
                     ...(mcpModernEraOverLink()
                       ? [LINKED_CAPABILITIES.MCP_HEADERS]
                       : []),

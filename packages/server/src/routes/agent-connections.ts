@@ -17,6 +17,7 @@ import {
   findAppAgent,
   AgentConnectionUpdateError,
   listAgentConnections,
+  listedAgentConnections,
   updateAgentConnection,
   updateSignInAgent,
 } from "../agent-connection-store.ts"
@@ -48,7 +49,7 @@ export const agentConnectionsRouter = new Hono()
 agentConnectionsRouter.use("*", requireAgentManager())
 
 agentConnectionsRouter.get("/", async (c) => {
-  const connections = await listAgentConnections()
+  const connections = await listedAgentConnections()
   return c.json({
     connections: await withAutoReply(connections),
     ...(await grokBotInventory(connections)),

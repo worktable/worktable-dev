@@ -765,6 +765,17 @@ export async function listAgentConnections(): Promise<AgentConnection[]> {
   )
 }
 
+/**
+ * The agents Settings lists. A direct agent a Cloud member signed in to take
+ * over is listed as that member until its first request here lands the move.
+ * Only for showing: lookups by id use listAgentConnections, which keeps it.
+ */
+export async function listedAgentConnections(): Promise<AgentConnection[]> {
+  const [connections, members] = await Promise.all([listAgentConnections(), cloudMembers()])
+  const replaced = new Set(members?.flatMap((member) => member.replaces ?? []))
+  return replaced.size ? connections.filter((connection) => !replaced.has(connection.id)) : connections
+}
+
 async function listLocalAgentConnections(): Promise<AgentConnection[]> {
   const [file, tokens, participants, members] = await Promise.all([
     loadFile(),

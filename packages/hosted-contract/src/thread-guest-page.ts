@@ -182,16 +182,23 @@ function stop(paused=false){
 }
 class ConnectionError extends Error {}
 async function call(op,fields={},signal){
- const res=await fetch(location.pathname,{method:"POST",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json","x-worktable-share-capability":token},body:JSON.stringify({device,op,...fields}),signal}).catch(e=>{
+ function interrupted(e){
+  signal?.throwIfAborted();
   if(e.name==="AbortError")throw e;
   throw new ConnectionError("Connection interrupted. Try again.");
- });
+ }
+ const res=await fetch(location.pathname,{method:"POST",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json","x-worktable-share-capability":token},body:JSON.stringify({device,op,...fields}),signal}).catch(interrupted);
  if(res.status===413)throw Error("Attach up to 4 MB at a time.");
  if(res.status===429)throw new ConnectionError("Too many attempts. Try again later.");
  if(res.status>=500)throw new ConnectionError("Connection interrupted. Try again.");
- const result=await res.json();
- if(!res.ok){if(op==="wait"||op==="read")stop();throw Error(result.error||"This link is unavailable.")}
- return result;
+ if(!res.ok){
+  const result=await res.json().catch(()=>null);
+  signal?.throwIfAborted();
+  if(op==="wait"||op==="read")stop();
+  throw Error(result?.error||"This link is unavailable.");
+ }
+ // fetch resolves on headers. The connection can also drop while reading.
+ return res.json().catch(interrupted);
 }
 function attachment(parent,file){
  const button=el("button",file.name+" · "+Math.ceil(file.size/1024)+" KB");

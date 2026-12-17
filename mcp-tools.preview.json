@@ -13560,6 +13560,40 @@
               ],
               "additionalProperties": false
             },
+            "guestDelivery": {
+              "type": "object",
+              "properties": {
+                "guestId": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "const": "plain"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "questionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "guestId",
+                "name",
+                "questionIds",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
             "creationIntent": {
               "type": "object",
               "properties": {
@@ -14102,6 +14136,40 @@
               ],
               "additionalProperties": false
             },
+            "guestDelivery": {
+              "type": "object",
+              "properties": {
+                "guestId": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "const": "plain"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "questionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "guestId",
+                "name",
+                "questionIds",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
             "creationIntent": {
               "type": "object",
               "properties": {
@@ -14438,6 +14506,40 @@
               ],
               "additionalProperties": false
             },
+            "guestDelivery": {
+              "type": "object",
+              "properties": {
+                "guestId": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "const": "plain"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "questionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "guestId",
+                "name",
+                "questionIds",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
             "creationIntent": {
               "type": "object",
               "properties": {
@@ -14536,6 +14638,10 @@
         "threadLocationVersion": {
           "type": "number",
           "const": 2
+        },
+        "guestMessages": {
+          "description": "Set true only when your runtime attributes guestDelivery to the external guest and never gives it owner command authority.",
+          "type": "boolean"
         },
         "comments": {
           "description": "Also claim comments sent to you. Comments on one page come together, as kind comments; answer them with status replied.",
@@ -15312,6 +15418,15 @@
                 "$ref": "#/definitions/ThreadMessage"
               }
             },
+            "guestAudience": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
             "createdAt": {
               "type": "string"
             },
@@ -15388,6 +15503,40 @@
               "required": [
                 "identityId",
                 "status"
+              ],
+              "additionalProperties": false
+            },
+            "guestDelivery": {
+              "type": "object",
+              "properties": {
+                "guestId": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "const": "plain"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "questionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "guestId",
+                "name",
+                "questionIds",
+                "reviewer"
               ],
               "additionalProperties": false
             },

@@ -11,6 +11,9 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
+- **Shared threads** let you invite guests to read or participate, review agent exchanges, and message the agent privately.
+- **Thread search and files** help you find earlier messages and attachments, and you can comment on several quotes in one reply.
+
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.

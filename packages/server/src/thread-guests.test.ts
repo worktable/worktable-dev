@@ -228,15 +228,31 @@ it("keeps two invitations independent through join, file review, agent delivery,
     await manage({ op: "pause", id: pending.id, version: updated.version + 1 })
     await a(file, 400)
     const revoked = a({ op: "wait", cursor: (await a()).cursor }, 400)
-    await manage({ op: "revoke", id: pending.id, version: updated.version + 2 })
+    const afterRevoke = await manage({
+      op: "revoke",
+      id: pending.id,
+      version: updated.version + 2,
+    })
     await revoked
     await a({}, 400)
     await a(file, 400)
+    const revokedInvite = afterRevoke.invitations.find(
+      (i: { id: string }) => i.id === pending.id
+    )
+    const openFile = {
+      op: "file",
+      id: revokedInvite.id,
+      version: revokedInvite.version,
+      ids: [file.id],
+    }
+    expect((await manage(openFile)).data).toBe(post.files[0]!.data)
     expect((await b()).view.posts).toHaveLength(0)
     const pat = async () =>
       (await manage({ op: "list" })).invitations.find(
         (i: { name: string }) => i.name === "Pat"
       )
+    const other = await pat()
+    await manage({ ...openFile, id: other.id, version: other.version }, 409)
     const change = async (op: string, extra: object = {}) => {
       const current = await pat()
       return manage({ op, id: current.id, version: current.version, ...extra })

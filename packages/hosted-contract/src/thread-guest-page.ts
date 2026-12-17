@@ -180,11 +180,15 @@ function stop(paused=false){
  if(paused)return;
  recipient=replyId=undefined;privateMode=false;box.value="";upload.value="";$("#files").replaceChildren();requestId=null;
 }
+class ConnectionError extends Error {}
 async function call(op,fields={},signal){
- const res=await fetch(location.pathname,{method:"POST",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json","x-worktable-share-capability":token},body:JSON.stringify({device,op,...fields}),signal});
+ const res=await fetch(location.pathname,{method:"POST",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json","x-worktable-share-capability":token},body:JSON.stringify({device,op,...fields}),signal}).catch(e=>{
+  if(e.name==="AbortError")throw e;
+  throw new ConnectionError("Connection interrupted. Try again.");
+ });
  if(res.status===413)throw Error("Attach up to 4 MB at a time.");
- if(res.status===429)throw Error("Too many attempts. Try again later.");
- if(res.status>=500)throw Error("Connection interrupted. Try again.");
+ if(res.status===429)throw new ConnectionError("Too many attempts. Try again later.");
+ if(res.status>=500)throw new ConnectionError("Connection interrupted. Try again.");
  const result=await res.json();
  if(!res.ok){if(op==="wait"||op==="read")stop();throw Error(result.error||"This link is unavailable.")}
  return result;
@@ -351,20 +355,29 @@ $("#context button").onclick=()=>{
  if(!replyId)preferPrivate(false);
  setRecipient(privateMode?undefined:directAgent()?.id);box.focus();
 };
+function readFailed(e){
+ if(e.name==="AbortError")return;
+ error(e.message);
+ // A sleeping workspace may need to wake before we get the first cursor.
+ if(!(e instanceof ConnectionError)||document.hidden)return;
+ clearTimeout(refreshTimer);
+ refreshTimer=setTimeout(refresh,retry);
+ retry=Math.min(30000,retry*2);
+}
 function listen(){
  if(!cursor||document.hidden)return;
  controller=new AbortController();
- call("wait",{cursor},controller.signal).then(result=>{draw(result);listen()}).catch(e=>{
-  if(e.name==="AbortError")return;error(e.message);
-  if(cursor)refreshTimer=setTimeout(refresh,retry);
- });
+ call("wait",{cursor},controller.signal).then(result=>{draw(result);listen()}).catch(readFailed);
 }
 async function refresh(){
  clearTimeout(refreshTimer);controller?.abort();
  controller=new AbortController();
- try{draw(await call("read",{},controller.signal));listen()}catch(e){if(e.name==="AbortError")return;error(e.message);if(cursor&&!document.hidden)refreshTimer=setTimeout(refresh,retry=Math.min(30000,retry*2))}
+ try{draw(await call("read",{},controller.signal));listen()}catch(e){readFailed(e)}
 }
-document.addEventListener("visibilitychange",()=>{if(document.hidden)controller?.abort();else refresh()});
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){clearTimeout(refreshTimer);controller?.abort()}
+ else if(device)refresh();
+});
 const picker=$("#mentions");
 let active=0;
 function hidePicker(){

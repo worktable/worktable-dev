@@ -223,7 +223,12 @@ export async function manageGuests(
           inv && inv.version === input.version,
           "The invitation changed. Refresh and try again."
         )
-        if (input.op === "revoke") {
+        if (input.op === "file") {
+          // The inviter can still open saved files in their own conversation
+          // after guest access ends. Resolve only files in this invitation.
+          const { view } = project(inv, thread, agents)
+          panel.data = await download(inv, thread, view, input.ids[0])
+        } else if (input.op === "revoke") {
           inv.closed = true
           delete inv.device
           for (const p of inv.posts)
@@ -264,8 +269,6 @@ export async function manageGuests(
               inv.waiting = false
             }
             if (input.op === "view") panel.preview = view
-            if (input.op === "file")
-              panel.data = await download(inv, thread, view, input.ids[0])
             if (input.op === "message") {
               check(input.message)
               thread = await sendOwnerMessage(

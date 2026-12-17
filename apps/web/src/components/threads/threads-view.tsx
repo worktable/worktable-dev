@@ -80,10 +80,10 @@ import { subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
   threadQueryKeys,
   useThread,
-  useThreadMutations,
   useThreadParticipants,
   useThreads,
 } from "@/lib/threads-queries"
+import { useThreadMutations } from "@/lib/use-thread-mutations"
 import { useWorkspace } from "@/lib/queries"
 import { withOwnReaction } from "@/lib/reactions"
 import { createClientId } from "@/lib/client-id"

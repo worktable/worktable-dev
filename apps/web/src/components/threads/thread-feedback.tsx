@@ -145,7 +145,7 @@ export function ThreadFeedback({
         onOpenChange={(next) => (next ? setOpen(true) : close())}
         keyboardFriendly
       >
-        <ResponsiveDialogContent className="max-h-[85dvh] sm:max-w-lg">
+        <ResponsiveDialogContent className="thread-feedback-dialog sm:max-w-lg">
           <ResponsiveDialogHeader>
             <ResponsiveDialogTitle>Comments</ResponsiveDialogTitle>
           </ResponsiveDialogHeader>

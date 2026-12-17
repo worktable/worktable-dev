@@ -1,3 +1,4 @@
+import { cn } from "@worktable/ui/lib/utils"
 import { GuestMarkdown } from "./guest-markdown"
 import { ConversationMessage } from "@worktable/ui/components/conversation"
 import {
@@ -298,8 +299,7 @@ export default function ShareDialog(props: Props) {
               {panel.invitations.map((inv) => (
                 <section
                   key={inv.id}
-                  // Leave room for the actions menu inside a single-guest sheet.
-                  className="py-2 only:py-5 md:only:py-8"
+                  className="thread-invitation py-2"
                 >
                   <div className="flex items-center gap-3">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-tint text-muted-foreground">
@@ -315,7 +315,10 @@ export default function ShareDialog(props: Props) {
                       disabled={inv.ended}
                       onClick={() => setEdit(inv.id)}
                       aria-label={"Edit " + (inv.name ?? "invitation")}
-                      className="min-w-0 flex-1 rounded-lg py-1 text-left enabled:cursor-pointer enabled:hover:bg-surface-hover"
+                      className={cn(
+                        "min-w-0 flex-1 rounded-lg py-1 text-left",
+                        !inv.ended && "cursor-pointer hover:bg-surface-hover"
+                      )}
                     >
                       <span className="flex items-center gap-1.5 font-medium">
                         <span className="truncate">
@@ -432,7 +435,7 @@ function GuestMenu({
       <DropdownMenuContent
         side="left"
         align="center"
-        className="min-w-52"
+        className="min-w-56"
         container={container}
       >
         <DropdownMenuItem onClick={edit}>
@@ -790,7 +793,7 @@ function InviteForm({
                 >
                   <Input
                     type="date"
-                    className="h-9 w-auto max-w-[46vw] text-sm"
+                    className="thread-share-date h-9 w-auto text-sm"
                     value={date(options.expiresAt)}
                     min={date(openedAt)}
                     max={date(
@@ -881,7 +884,7 @@ function Choice<T extends string>({
           if (v) change(v)
         }}
       >
-        <SelectTrigger aria-label={label} className="h-9 w-auto max-w-[62%]">
+        <SelectTrigger aria-label={label} className="thread-share-select h-9 w-auto">
           <span className="truncate">{options[value]}</span>
         </SelectTrigger>
         <SelectContent container={container} align="end">

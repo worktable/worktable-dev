@@ -110,3 +110,26 @@ body[data-keyboard-open]
   background: transparent;
   overflow-x: auto;
 }
+
+.thread-share-date {
+  max-width: 46vw;
+}
+
+.thread-share-select {
+  max-width: 62%;
+}
+
+.thread-feedback-dialog {
+  max-height: 85dvh;
+}
+
+/* Leave room for the actions menu inside a single-guest sheet. */
+.thread-invitation:only-child {
+  padding-block: 1.25rem;
+}
+
+@media (min-width: 48rem) {
+  .thread-invitation:only-child {
+    padding-block: 2rem;
+  }
+}

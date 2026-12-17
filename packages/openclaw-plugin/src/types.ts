@@ -27,6 +27,7 @@ export interface ToolCallResult {
 }
 
 export interface WorktableMessage {
+  guestDelivery?: { guestId: string; name: string; reviewer: string | null }
   id: string
   sequence: number
   authorIdentityId?: string

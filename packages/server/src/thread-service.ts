@@ -1,3 +1,4 @@
+import { guestMessageForReader } from "./thread-guest-message.ts"
 import { isWorkspaceDraining } from "./workspace-request-lifecycle.ts"
 import { participantPhotoHash } from "./participant-photos.ts"
 import { grokBotPolicy, observeGrokBotCandidate, readGrokBots, resumeGrokBot } from "./grok-bot-store.ts"
@@ -157,6 +158,9 @@ type ThreadIdentity = Pick<
 >
 
 export interface PostThreadInput {
+  /** Internal only. Never inferred from an author's words or a client field. */
+  guestDelivery?: ThreadMessage["guestDelivery"]
+  guestAudience?: string
   /**
    * The newest message the writer has read in the thread (preview). Others
    * having written since refuses the post with what they wrote.
@@ -486,7 +490,8 @@ async function readResult(
   viewerParticipantId: string,
   /** An agent's read is its place; a person's moves only from the open view. */
   readerIsAgent: boolean,
-  knownThread?: ThreadReadResult["thread"]
+  knownThread?: ThreadReadResult["thread"],
+  agentContent = readerIsAgent
 ): Promise<ThreadReadResult> {
   const thread = knownThread ?? (await readThread(location, threadId))
   const messages =
@@ -518,7 +523,7 @@ async function readResult(
       identity.status === "active"
   )
   const latestSequence = thread.messages.at(-1)?.sequence ?? 0
-  const shown = threadForClient(thread, messages)
+  const shown = threadForClient(thread, messages, agentContent)
   return {
     location,
     ...(location.kind === "space" ? { spaceId: location.spaceId } : {}),
@@ -631,6 +636,9 @@ export async function postThreadMessageWithStored(
   }
   const actorBinding = await participantForIdentity(identity)
   const actor = actorBinding.participant
+  if (input.guestAudience && (!input.threadId || !writtenInAppByPerson(identity) ||
+    !input.responseIdentityId || input.expectsReply === false || input.to))
+    throw new ThreadError("FORBIDDEN", "Choose an agent in a one-on-one thread.")
   let responseTo = input.responseTo ?? undefined
   // The turn message a runtime's reply under its lease is for. A turn also
   // carries messages that ask this agent nothing; a reply to one of those is
@@ -675,7 +683,7 @@ export async function postThreadMessageWithStored(
     // saved message named, not today's names; one saved with none on record
     // is read again.
     const mentioned =
-      actor.kind !== "human"
+      input.guestDelivery || actor.kind !== "human"
         ? []
         : ((saved && threadBodyMentions(existing)[saved.id]) ??
           bodyMentions(
@@ -723,6 +731,7 @@ export async function postThreadMessageWithStored(
       responseTo = undefined
     }
     const replay = findThreadAppendRetry(existing, {
+      guestAudience: input.guestAudience,
       author: actor,
       authorIdentityId: input.authorIdentityId,
       to: input.to,
@@ -913,7 +922,9 @@ export async function postThreadMessageWithStored(
             : {}),
           ...(readThrough !== undefined ? { readThrough } : {}),
           toRoom: actor.kind === "human" && configuredMcpSurface() === "preview",
-          writtenInApp: writtenInAppByPerson(identity),
+          guestDelivery: input.guestDelivery,
+          guestAudience: input.guestAudience,
+          writtenInApp: !input.guestDelivery && writtenInAppByPerson(identity),
           participants: attentionContext.participants,
           availableParticipants: attentionContext.availableParticipants,
         })
@@ -1069,6 +1080,13 @@ export async function postThreadMessageWithStored(
       participantId: actor.id,
       identityId: answer.identityId,
     })
+  }
+  // Pin an automatic publication to the actual posted version, even if the
+  // guest is offline. A private-store failure leaves the answer held.
+  if (actor.kind === "agent" && (result.thread.guestAudience || result.thread.messages.some(m => m.guestDelivery))) {
+    await import("./thread-guests.ts").then(module =>
+      module.recordGuestAnswer(result.thread, result.message)
+    ).catch(() => {})
   }
   const resultLocation = threadLocation(result.thread)
   // Its author's place is at least its own message (preview).
@@ -1707,7 +1725,8 @@ export async function listThreadSummaries(
    * a person's view of the Worktable shows them, or only the caller's, as an
    * agent's list must, so it never takes another agent's request for its own.
    */
-  deliveries: "all" | "own" = "all"
+  deliveries: "all" | "own" = "all",
+  guestReviews?: ReadonlySet<string>
 ): Promise<ThreadSummary[]> {
   const location = locationInput
     ? normalizeThreadLocation(locationInput)
@@ -1740,7 +1759,9 @@ export async function listThreadSummaries(
     const storedLocation = summary.location
     return (
       (archived === undefined ||
-        isSummaryArchived(summary, nowMs) === (archived === "only")) &&
+        (isSummaryArchived(summary, nowMs) &&
+          !guestReviews?.has(summary.id)) ===
+          (archived === "only")) &&
       (locationKey !== undefined
         ? threadLocationKey(storedLocation) === locationKey
         : storedLocation.kind === "worktable" ||
@@ -1751,6 +1772,7 @@ export async function listThreadSummaries(
   })
   const summaries = threads.map(({ summary, requests }) => ({
     ...summary,
+    lastMessage: guestMessageForReader(summary.lastMessage, actor.kind === "agent"),
     activity: latestThreadSummaryActivity(
       requests,
       deliveries === "own"
@@ -1920,7 +1942,8 @@ export async function readThreadMessage(
   if (!message) {
     throw new ThreadError("THREAD_NOT_FOUND", "Message not found")
   }
-  return { message: messageForClient(thread, message) }
+  const agent = !!message.guestDelivery && (await participantForIdentity(identity)).participant.kind === "agent"
+  return { message: messageForClient(thread, message, agent) }
 }
 
 /** Whether a thread message still waits on this identity's answer. */
@@ -1981,6 +2004,11 @@ export async function setThreadLifetimeChoice(input: {
     input.threadId,
     input.state
   )
+  if (input.state === "archived") {
+    await import("./thread-guests.ts").then((module) =>
+      module.endThreadInvitations(thread)
+    )
+  }
   const lifetime = threadLifetimeChoice(thread)!
   return {
     threadId: thread.id,
@@ -2271,7 +2299,8 @@ export async function waitForThreadReply(
         { after: input.after },
         actorId,
         false,
-        freshThread
+        freshThread,
+        actor.kind === "agent"
       ),
       actorId,
       input.after,
@@ -2351,7 +2380,8 @@ export async function waitForThreadReply(
           { after: input.after },
           actorId,
           false,
-          finalThread
+          finalThread,
+          actor.kind === "agent"
         ),
         actorId,
         input.after,
@@ -2580,6 +2610,8 @@ export async function claimNextDelivery(
   supportedThreadLocationVersion?: 2,
   options: {
     comments?: boolean
+    /** The runtime can distinguish an external guest from its owner. */
+    guestMessages?: boolean
     /** The runtime reads a thread turn whole (preview). */
     turns?: boolean
     /**
@@ -2764,6 +2796,24 @@ export async function claimNextDelivery(
           messageIds: stale,
         })
       }
+      // Old runtimes see the approving participant as the portable author.
+      // Never hand them a guest request, including inside a mixed turn.
+      const guestRequests = current.filter(item => item.ask && item.message.guestDelivery)
+      const allowed = !guestRequests.length || await import("./thread-guests.ts")
+        .then(module => module.guestDeliveryAllowed(thread, guestRequests.map(item => item.message), claim.identityId))
+        .catch(() => false)
+      if (!allowed || (!options.guestMessages && current.some(({message}) => message.guestDelivery))) {
+        await failThreadDelivery({
+          messageId: claim.messageId,
+          leaseId: claim.leaseId,
+          participantId: participant.id,
+          retryable: allowed,
+          spendAttempt: false,
+          code: allowed ? "GUEST_MESSAGES_UNSUPPORTED" : "GUEST_REQUEST_CLOSED",
+          message: allowed ? "Update this agent’s connector to receive guest questions." : "Guest access is no longer available.",
+        })
+        return null
+      }
       // The thread as this claim read it is what the turn shows: a message
       // written after this read is checked against later, whatever its time.
       if (options.turns)
@@ -2831,8 +2881,10 @@ export async function claimNextDelivery(
         ...handed,
         // A runtime reports against the lead; the lease is the turn's.
         messageId: message.id,
-        thread,
-        message,
+        thread: thread.messages.some((m) => m.guestDelivery)
+          ? { ...thread, messages: thread.messages.map((m) => guestMessageForReader(m, true)) }
+          : thread,
+        message: guestMessageForReader(message, true),
         connectedBy,
         // An adapter asks its agent for a topic only while none was chosen.
         titleChosen: threadTitleChosen(thread),
@@ -2840,7 +2892,7 @@ export async function claimNextDelivery(
           ? {
               turn: {
                 id: turnId,
-                messages: current.map((item) => item.message),
+                messages: current.map((item) => guestMessageForReader(item.message, true)),
                 asks: current.flatMap((item) =>
                   item.ask ? [item.message.id] : []
                 ),

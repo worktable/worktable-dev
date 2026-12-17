@@ -907,8 +907,12 @@ Worktable carried well past its limit, by typing in a Doc or by files written
 on disk, may still not export with all its history; it exports with less. A
 Cloud plan's limit, once Cloud passes one, isn't tied to the export cap yet.
 The round trip at the limit is measured on a remote runner, not in a test.
-Share links and visitor comments live in app data, so an export doesn't carry
-them.
+Share links, visitor comments and private thread guest exchanges live in
+app data, outside portable exports. Approved guest questions and their
+attachments enter ordinary thread history and travel with it. A scoped
+backup preserves private guest messages and files in the visitor store.
+Restored guest invitations are closed. Passwords, browser grants and pending
+review authority do not return with them.
 
 ## Versions side by side
 

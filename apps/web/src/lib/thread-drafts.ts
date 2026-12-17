@@ -1,4 +1,4 @@
-import { ThreadFileSchema } from "@worktable/types"
+import { ThreadFileSchema, ThreadMessageIdSchema } from "@worktable/types"
 import { workspaceWritesFrozen } from "./workspace-content-state"
 import {
   threadDraftsStorageKey,
@@ -20,9 +20,11 @@ export interface PersistedThreadDraftsV1 {
     string,
     {
       value: string
+      comments?: ThreadDraftState["comments"]
       docs?: ThreadDraftState["docs"]
       uploads?: ThreadDraftState["uploads"]
       recipientId?: string
+      audience?: ThreadDraftState["audience"]
       notifyIdentityIds?: string[]
       responseIdentityId?: string | null
       replyTo?: string
@@ -78,8 +80,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function meaningfulDraft(draft: ThreadDraftState): boolean {
   return Boolean(
     draft.value.trim() ||
+    draft.comments?.length ||
     draft.uploads?.length ||
     draft.recipientId ||
+    draft.audience?.id === "private" ||
     draft.notifyIdentityIds?.length ||
     draft.responseIdentityId ||
     draft.replyTo ||
@@ -170,6 +174,15 @@ export function parseThreadDrafts(
         continue
       }
 
+      const audience = candidate.audience
+      if (
+        audience !== undefined &&
+        (!isRecord(audience) ||
+          typeof audience.id !== "string" ||
+          !audience.id ||
+          (audience.agent !== undefined && typeof audience.agent !== "string"))
+      )
+        continue
       const value = candidate.value
       const docs: ThreadDraftState["docs"] = Array.isArray(candidate.docs)
         ? candidate.docs.filter(
@@ -204,11 +217,33 @@ export function parseThreadDrafts(
             ]
           })
         : []
+      const comments: ThreadDraftState["comments"] = Array.isArray(
+        candidate.comments
+      )
+        ? candidate.comments.filter(
+            (entry) =>
+              isRecord(entry) &&
+              typeof entry.key === "string" &&
+              ThreadMessageIdSchema.safeParse(entry.messageId).success &&
+              typeof entry.author === "string" &&
+              typeof entry.quote === "string" &&
+              typeof entry.text === "string"
+          )
+        : []
       drafts[key] = {
+        ...(comments.length ? { comments } : {}),
         ...(docs.length ? { docs } : {}),
         ...(uploads.length ? { uploads } : {}),
         key,
         value: candidate.value,
+        ...(audience
+          ? {
+              audience: {
+                id: audience.id as string,
+                agent: audience.agent as string | undefined,
+              },
+            }
+          : {}),
         ...(candidate.recipientId
           ? { recipientId: candidate.recipientId }
           : {}),
@@ -233,6 +268,7 @@ export function serializeThreadDrafts(drafts: ThreadDraftCollection): string {
   for (const [key, draft] of Object.entries(pruneThreadDrafts(drafts))) {
     persisted.drafts[key] = {
       value: draft.value,
+      comments: draft.comments,
       // A request cancelled by navigation resumes when this draft opens.
       docs: draft.docs?.map(({ token, title, path, spaceId, documentId }) => ({
         token,
@@ -247,6 +283,7 @@ export function serializeThreadDrafts(drafts: ThreadDraftCollection): string {
         file,
       })),
       recipientId: draft.recipientId,
+      audience: draft.audience,
       notifyIdentityIds: draft.notifyIdentityIds,
       responseIdentityId: draft.responseIdentityId,
       replyTo: draft.replyTo,

@@ -191,12 +191,13 @@ const PortableThreadLocationSchema = z
     ThreadLocationSchema.options[1].loose(),
   ])
   .meta({ id: "ThreadLocation" })
-// Reactions, and whom a reply answers, are returned on the preview surface
-// only, so the listed output leaves them out; these schemas are loose, so a
-// preview result still fits.
+// Keep preview fields and guest routing metadata out of the released
+// listing. Loose schemas preserve those fields for the runtime connectors
+// that use them, including attribution on guest messages.
 const ListedThreadMessageSchema = ThreadMessageV3Schema.omit({
   reactions: true,
   answers: true,
+  guestDelivery: true,
 })
 const PortableThreadMessageSchema = ListedThreadMessageSchema.loose().meta({
   id: "ThreadMessage",
@@ -209,6 +210,7 @@ const PortableThreadSchema = z
     // surface returns reactions and whom a reply answers.
     messages: z.array(PortableThreadMessageSchema).min(1),
   })
+  .omit({ guestAudience: true })
   .passthrough()
   .meta({ id: "Thread" })
 const PortableThreadActivitySchema = ThreadActivitySchema.loose().meta({

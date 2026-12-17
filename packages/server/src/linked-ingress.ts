@@ -78,6 +78,7 @@ function validShareRequest(claims: LinkedRequestClaims): boolean {
     return false
   if (
     claims.path === "/public/share/unlock" ||
+    claims.path === "/public/share/thread" ||
     claims.path === "/public/share/bridge"
   ) {
     return (

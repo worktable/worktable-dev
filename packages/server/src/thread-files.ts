@@ -9,6 +9,8 @@ import {
   THREAD_FILE_LIMIT,
   ThreadFileName,
   threadFileHref,
+  threadDocFromHref,
+  type ThreadSharedItem,
   threadFileFromHref,
   type ThreadFile,
   type Thread,
@@ -177,26 +179,31 @@ export async function keepThreadUpload(
   }
 }
 
-/** Only links the thread renderer displays publish bytes. Code examples,
- * escaped markup and unused link definitions leave a draft private. */
-export function threadFilesIn(body: string): ThreadFile[] {
-  if (!body.includes("/threads/files/") && !/[&\\]/.test(body)) return []
+/** Use the same GFM links for publication and discovery. A code example
+ * or unused definition never publishes bytes or adds a shared item. */
+function visitLinks(body: string, add: (href: string, title: string) => void) {
   const { children } = fromMarkdown(body, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   })
-  const files = new Map<string, ThreadFile>()
   const definitions = new Map<string, string>()
-  const references = new Set<string>()
-  const add = (href: string) => {
-    const file = threadFileFromHref(href)
-    if (file) files.set(file.id, file)
+  const references = new Map<string, string>()
+  function label(nodes: typeof children): string {
+    return nodes
+      .map((node) =>
+        "value" in node
+          ? node.value
+          : "children" in node
+            ? label(node.children)
+            : ""
+      )
+      .join("")
   }
-  // Visit in source order so the first definition of a label wins.
   const visit = (nodes: typeof children) => {
     for (const node of nodes) {
-      if (node.type === "link") add(node.url)
-      else if (node.type === "linkReference") references.add(node.identifier)
+      if (node.type === "link") add(node.url, label(node.children))
+      else if (node.type === "linkReference")
+        references.set(node.identifier, label(node.children))
       else if (node.type === "definition") {
         if (!definitions.has(node.identifier))
           definitions.set(node.identifier, node.url)
@@ -204,11 +211,57 @@ export function threadFilesIn(body: string): ThreadFile[] {
     }
   }
   visit(children)
-  for (const label of references) {
-    const href = definitions.get(label)
-    if (href) add(href)
+  for (const [id, title] of references) {
+    const href = definitions.get(id)
+    if (href) add(href, title)
   }
+}
+
+export function threadFilesIn(body: string): ThreadFile[] {
+  if (!body.includes("/threads/files/") && !/[&\\]/.test(body)) return []
+  const files = new Map<string, ThreadFile>()
+  visitLinks(body, (href) => {
+    const file = threadFileFromHref(href)
+    if (file) files.set(file.id, file)
+  })
   return [...files.values()]
+}
+
+/** Newest share first. Only the label already visible in the thread is
+ * returned. Opening a live Doc still checks access at its destination. */
+export function sharedThreadItems(thread: Thread): ThreadSharedItem[] {
+  const items = new Map<string, ThreadSharedItem>()
+  for (let i = thread.messages.length - 1; i >= 0; i--) {
+    const {
+      body,
+      id: messageId,
+      createdAt,
+      authorMemberId,
+    } = thread.messages[i]!
+    if (
+      !body.includes("/threads/files/") &&
+      !body.includes("wtRef=") &&
+      !/[&\\]/.test(body)
+    )
+      continue
+    visitLinks(body, (href, title) => {
+      const source = { messageId, createdAt, authorMemberId }
+      const file = threadFileFromHref(href)
+      if (file && !items.has(file.id))
+        items.set(file.id, { ...source, kind: "file", file })
+      const doc = threadDocFromHref(href)
+      if (!doc) return
+      const key = doc.spaceId + "/" + doc.documentId
+      if (!items.has(key))
+        items.set(key, {
+          ...source,
+          kind: "doc",
+          ...doc,
+          title: title || "Doc",
+        })
+    })
+  }
+  return [...items.values()]
 }
 
 // Bind the name (and hence the file type), size and opaque id to the

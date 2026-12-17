@@ -1,4 +1,8 @@
 import {
+  chatSizing,
+  ChatComposerLayout,
+} from "@worktable/ui/components/conversation"
+import {
   ThreadAddMenu,
   DocOption,
   DraftTray,
@@ -19,6 +23,7 @@ import {
 import {
   ArrowUpIcon,
   CornerUpLeftIcon,
+  LockKeyholeIcon,
   RotateCwIcon,
   XIcon,
 } from "lucide-react"
@@ -53,6 +58,7 @@ import {
 
 interface ComposerProps {
   tools?: ReturnType<typeof useThreadComposerTools>
+  privateAgent?: { name: string; select: () => void }
   ref: Ref<HTMLTextAreaElement>
   value: string
   onChange: (value: string) => void
@@ -75,7 +81,9 @@ interface ComposerProps {
   size?: "regular" | "compact"
   replyContext?: {
     authorName: string
-    excerpt: string
+    excerpt?: string
+    private?: boolean
+    privateMessage?: boolean
   }
   onClearReply?: () => void
   toolbarActions?: ReactNode
@@ -93,13 +101,7 @@ interface ComposerProps {
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault()
 
 const SIZES = {
-  chat: {
-    // Half the 44px controls row, plus its padding and the border. This
-    // makes a pill on one line and keeps the corners concentric as it grows.
-    box: "rounded-[calc(1.625rem+1px)]",
-    text: "px-1 py-2.5 text-base leading-6 md:text-[0.9375rem]",
-    toolbar: "",
-  },
+  chat: chatSizing,
   regular: {
     box: "rounded-[1.5rem]",
     text: "px-4 pt-3 pb-1 text-base leading-6 md:text-[0.9375rem]",
@@ -118,6 +120,7 @@ const SIZES = {
  */
 export function Composer({
   tools,
+  privateAgent,
   ref,
   value,
   onChange,
@@ -179,7 +182,7 @@ export function Composer({
     !disabled &&
     canSubmit &&
     !tools?.busy &&
-    Boolean(value.trim() || tools?.hasFiles)
+    Boolean(value.trim() || tools?.hasContent)
   const closePicker = (cancel = false) => {
     if (cancel && docsOnly && docTrigger.current?.inserted === value) {
       onChange(docTrigger.current.original)
@@ -282,6 +285,7 @@ export function Composer({
 
   const addMenu = tools ? (
     <ThreadAddMenu
+      privateAgent={privateAgent}
       disabled={pending || disabled}
       add={tools.add}
       docs={() => {
@@ -596,17 +600,31 @@ export function Composer({
               align="block-start"
               className="items-start gap-2.5 px-4 pt-3.5 pb-0 text-sm font-normal"
             >
-              <CornerUpLeftIcon
-                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
+              {replyContext.private ? (
+                <LockKeyholeIcon
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              ) : (
+                <CornerUpLeftIcon
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              )}
               <span className="min-w-0 flex-1 leading-5">
                 <span className="block truncate font-medium text-foreground/80">
-                  Replying to {replyContext.authorName}
+                  {replyContext.privateMessage
+                    ? "Private to "
+                    : replyContext.private
+                      ? "Private reply to "
+                      : "Replying to "}
+                  {replyContext.authorName}
                 </span>
-                <span className="block truncate text-muted-foreground">
-                  {replyContext.excerpt}
-                </span>
+                {replyContext.excerpt && (
+                  <span className="block truncate text-muted-foreground">
+                    {replyContext.excerpt}
+                  </span>
+                )}
               </span>
               {onClearReply ? (
                 <Button
@@ -614,7 +632,11 @@ export function Composer({
                   variant="ghost"
                   size="icon-xs"
                   className="-my-1 shrink-0 rounded-full"
-                  aria-label="Remove reply"
+                  aria-label={
+                    replyContext.privateMessage
+                      ? "Exit private message"
+                      : "Remove reply"
+                  }
                   onClick={onClearReply}
                 >
                   <XIcon />
@@ -641,16 +663,15 @@ export function Composer({
               </InputGroupAddon>
             </>
           ) : (
-            <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center p-1 sm:px-2">
-              {textField}
-              <div className="col-start-1 row-start-2 flex min-h-11 items-center gap-1">
-                {addMenu}
-                {toolbarActions}
-              </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none invisible col-start-2 row-start-2 h-0 overflow-hidden"
-              >
+            <ChatComposerLayout
+              tools={
+                <>
+                  {addMenu}
+                  {toolbarActions}
+                </>
+              }
+              send={sendButton}
+              measure={
                 <div
                   ref={compactMeasure}
                   className={cn(sizing.text, "break-words whitespace-pre-wrap")}
@@ -658,11 +679,10 @@ export function Composer({
                   {value}
                   {"\u200b"}
                 </div>
-              </div>
-              <div className="col-start-3 row-start-2 flex items-center">
-                {sendButton}
-              </div>
-            </div>
+              }
+            >
+              {textField}
+            </ChatComposerLayout>
           )}
         </InputGroup>
         {tools?.failedDoc && (

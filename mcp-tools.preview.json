@@ -14550,6 +14550,10 @@
         "turns": {
           "description": "Take a thread's turn whole: a new turn holds every message waiting for you in it, under one lease, as turn, oldest first. A turn that comes back to you comes as it was; what came since waits for the next. Answer each of turn.asks with responseTo and the lease; the rest came while you last held the thread, for you to read.",
           "type": "boolean"
+        },
+        "guestMessages": {
+          "description": "Set true only when your runtime attributes guestDelivery to the external guest and never gives it owner command authority.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#",

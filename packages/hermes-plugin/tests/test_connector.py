@@ -659,3 +659,11 @@ async def test_a_kept_answer_for_a_message_that_left_its_turn_is_dropped_and_the
     await subject.handle(returned)
 
     assert [(reply["responseTo"], reply["body"]) for reply in tools.replies] == [("msg_b", "Answer to B.")]
+
+
+async def test_forwarded_guest_has_a_distinct_sender():
+    tools, dispatcher = FakeTools(), FakeDispatcher()
+    message = claimed()
+    message["message"]["guestDelivery"] = {"guestId": "one", "name": "Cam", "reviewer": "Maya"}
+    await connector(tools, dispatcher).handle(message)
+    assert dispatcher.turns[0].sender == {"id": "guest:one", "kind": "human", "name": "Cam (guest)"}

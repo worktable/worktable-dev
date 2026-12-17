@@ -59,7 +59,7 @@ export function onVisitorCommentStoreChange(listener: () => void): () => void {
     changeListeners.delete(listener)
   }
 }
-function notifyStoreChange(): void {
+export function notifyStoreChange(): void {
   visitorGeneration += 1
   for (const listener of changeListeners) {
     try {
@@ -156,6 +156,37 @@ function requireReadOnlyFile(path: string): void {
   } finally {
     closeSync(file)
   }
+}
+
+/** Guest exchanges share the private store's backup, permissions and write barrier. */
+export function guestDatabase(write = false) {
+  const db = database(write)
+  if (write) initializeGuestDatabase(db!)
+  else if (!db?.query("SELECT 1 FROM sqlite_master WHERE name='guest_invites'").get()) return null
+  return db
+}
+
+const guestStores = new WeakSet<Database>()
+export function initializeGuestDatabase(db: Database): void {
+  if (guestStores.has(db)) return
+  db.exec(`
+      CREATE TABLE IF NOT EXISTS guest_invites (
+        namespace TEXT NOT NULL, id TEXT PRIMARY KEY, capability TEXT UNIQUE NOT NULL,
+        thread TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS guest_by_thread ON guest_invites(namespace, thread);
+      CREATE TABLE IF NOT EXISTS guest_reviews (
+        invite TEXT PRIMARY KEY REFERENCES guest_invites(id) ON DELETE CASCADE,
+        namespace TEXT NOT NULL, reviewer TEXT NOT NULL, thread TEXT NOT NULL,
+        count INTEGER NOT NULL, changed INTEGER NOT NULL, target TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS pending_by_reviewer ON guest_reviews(namespace,reviewer,count);
+      CREATE TABLE IF NOT EXISTS guest_files (
+        invite TEXT NOT NULL REFERENCES guest_invites(id) ON DELETE CASCADE,
+        id TEXT PRIMARY KEY, bytes BLOB NOT NULL
+      )
+    `)
+  guestStores.add(db)
 }
 
 function database(create = false): Database | null {

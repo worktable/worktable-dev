@@ -140,6 +140,7 @@ export type PendingItem =
   | {
       /** A thread that asks the reader, once however many messages ask. */
       kind: "threadRequest"
+      guestReviews?: number
       id: string
       /** When it last asked. */
       at: string

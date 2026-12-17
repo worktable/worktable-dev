@@ -1,0 +1,490 @@
+import { Database } from "bun:sqlite"
+import { visitorCommentNamespace } from "./visitor-comment-access.ts"
+import { visitorCommentStoreFile } from "./visitor-comment-store.ts"
+import { writeVisitorCommentCapture } from "./visitor-comment-backup.ts"
+import { saveSharingPolicy } from "./share-links-store.ts"
+import { defaultSharingPolicy } from "@worktable/types"
+import { expect, it } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Hono } from "hono"
+import { SHARE_CAPABILITY_HEADER } from "@worktable/hosted-contract"
+import { ownerIdentity } from "./auth.ts"
+import { setAppDirOverride } from "./app-storage.ts"
+import {
+  ensureWorkspaceManifest,
+  setWorkspaceRootOverride,
+} from "./workspace.ts"
+import { resolveParticipant } from "./participant-store.ts"
+import { guestMessageForReader } from "./thread-guest-message.ts"
+import { pendingGuestReviews } from "./thread-guests.ts"
+import {
+  setThreadLifetimeChoice,
+  postThreadMessage,
+  readThreadMessages,
+  claimNextDelivery,
+} from "./thread-service.ts"
+import { threadsRouter } from "./routes/threads.ts"
+import { publicThreadRouter } from "./routes/thread-guests.ts"
+import { closeVisitorCommentStores } from "./visitor-comment-store.ts"
+import { secret } from "./thread-guest-store.ts"
+import { createToken, verifyToken } from "./token-store.ts"
+
+it("keeps two invitations independent through join, file review, agent delivery, publication and revocation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "thread-guests-"))
+  const auth = process.env.WORKTABLE_REQUIRE_AUTH
+  try {
+    setAppDirOverride(join(root, "app"))
+    setWorkspaceRootOverride(join(root, "workspace"))
+    ensureWorkspaceManifest()
+    process.env.WORKTABLE_REQUIRE_AUTH = "1"
+    const owner = ownerIdentity()
+    saveSharingPolicy(
+      { ...defaultSharingPolicy(), levels: ["view", "comment"] },
+      owner.principal.id
+    )
+    const { token } = await createToken({
+      scopes: ["threads:*"],
+      agent: "openclaw@atlas",
+    })
+    const agent = (await verifyToken(token))!
+    const participant = (await resolveParticipant(agent, { name: "Atlas" }))
+      .participant
+    const location = { kind: "worktable" } as const
+    const { threadId } = await postThreadMessage(owner, {
+      location,
+      to: participant.id,
+      body: "private background",
+      idempotencyKey: "private",
+      expectsReply: false,
+    })
+    const app = new Hono()
+    app.use("*", async (c, next) => {
+      c.set("identity", owner)
+      await next()
+    })
+    app.route("/api/threads", threadsRouter)
+    app.route("/public/share/thread", publicThreadRouter())
+    async function call(
+      path: string,
+      body: object,
+      capability = "",
+      status = 200
+    ) {
+      const res = await app.request(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [SHARE_CAPABILITY_HEADER]: capability,
+        },
+        body: JSON.stringify(body),
+      })
+      const json = await res.json()
+      expect(res.status, JSON.stringify(json).slice(0, 300)).toBe(status)
+      return json
+    }
+    const manage = (body: object, status = 200) =>
+      call("/api/threads/" + threadId + "/guests", body, "", status)
+    const list = await manage({ op: "list" })
+    const id = list.agents[0].id
+    const settings = {
+      access: "ask",
+      agents: [id],
+      approveJoin: false,
+      review: "both",
+      expiresAt: Date.now() + 86400000,
+    }
+    const invite = async () => {
+      const { fingerprint } = await manage({ op: "preview", settings })
+      const { link } = await manage({ op: "create", fingerprint, settings })
+      const cap = link.split("#")[1]
+      const device = secret()
+      return (body: object = {}, status = 200) =>
+        call(
+          "/public/share/thread",
+          { device, op: "read", ...body },
+          cap,
+          status
+        )
+    }
+    const a = await invite(),
+      b = await invite()
+    const joinGuest = { op: "join", name: "Cam" }
+    expect(await a()).toMatchObject({ join: true })
+    expect(JSON.stringify(await a(joinGuest))).not.toContain(
+      "private background"
+    )
+    await a({ ...joinGuest, device: secret() }, 400)
+    await b({ ...joinGuest, name: "Pat" })
+    const post = {
+      op: "post",
+      id: crypto.randomUUID(),
+      agent: id,
+      body: "May I? @Someone",
+      files: [{ name: "sample.txt", data: "YWJj" }],
+    }
+    const result = await a(post)
+    expect(result.view.directAgentId).toBe(id)
+    expect((await a(post)).view.posts).toHaveLength(1)
+    const file = { op: "file", id: result.view.posts[0].files[0].id }
+    await b(file, 400)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain("May I?")
+    expect(await pendingGuestReviews(agent)).toHaveLength(0)
+    expect((await pendingGuestReviews(owner))[0]?.guestReviews).toBe(1)
+    const original = (await manage({ op: "list" })).invitations.find(
+      (i: { name: string }) => i.name === "Cam"
+    )
+    const send = {
+      op: "send",
+      id: original.id,
+      version: original.version,
+      ids: [post.id],
+    }
+    await manage(send)
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    await manage(send, 409)
+    const delivered = await readThreadMessages(agent, threadId, { location })
+    const message = delivered.messages.at(-1)!
+    expect(message.guestDelivery?.name).toBe("Cam")
+    expect(message.body).toContain("sample.txt")
+    expect(message.body).toContain("External guest: Cam.")
+    const displayed = (
+      await readThreadMessages(owner, threadId, { location })
+    ).messages.at(-1)!
+    expect(displayed.body).toContain(post.body)
+    expect(displayed.body).not.toContain("External guest:")
+    expect(displayed.body).not.toContain("approved delivery only")
+    // Already delivered messages still contain their original preamble.
+    const legacy = {
+      ...message,
+      guestDelivery: { ...message.guestDelivery!, format: undefined },
+    }
+    expect(guestMessageForReader(legacy).body).toBe(displayed.body)
+    expect(guestMessageForReader(legacy, true).body).toBe(message.body)
+    expect(
+      guestMessageForReader({ ...message, guestDelivery: undefined }).body
+    ).toBe(message.body)
+    expect(message.notifyIdentityIds.filter((v) => v !== id)).toEqual([])
+    const lease = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
+    expect(lease?.messageId).toBe(message.id)
+    expect(lease && "message" in lease && lease.message.body).toBe(message.body)
+    await postThreadMessage(agent, {
+      location,
+      threadId,
+      idempotencyKey: "answer",
+      body: "reviewed estimate",
+      responseTo: message.id,
+      deliveryLeaseId: lease!.leaseId,
+    })
+    const beforeShare = await a()
+    expect(JSON.stringify(beforeShare)).not.toContain("reviewed estimate")
+    expect(beforeShare.view.posts[0].status).toBeUndefined()
+    const pending = (await manage({ op: "list" })).invitations.find(
+      (i: { name: string }) => i.name === "Cam"
+    )
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    const reply = pending.posts[0].reply
+    const release = {
+      op: "release",
+      id: pending.id,
+      version: pending.version,
+      ids: [reply.id],
+      fingerprint: reply.version,
+    }
+    await manage({ ...release, fingerprint: "stale" }, 409)
+    await manage({
+      op: "reply",
+      id: pending.id,
+      version: pending.version,
+      ids: [crypto.randomUUID()],
+      inReplyTo: post.id,
+      body: "I'll **meet** you there.",
+    })
+    const privateReply = (await a()).view.posts.at(-1)
+    expect(privateReply.inReplyTo).toBe(post.id)
+    expect(privateReply.content[0].children).toContainEqual({
+      tag: "strong",
+      children: ["meet"],
+    })
+    await b(
+      {
+        op: "post",
+        id: crypto.randomUUID(),
+        body: "Other invite",
+        inReplyTo: post.id,
+      },
+      400
+    )
+    expect(JSON.stringify(await a())).not.toContain("reviewed estimate")
+    const updated = (await manage({ op: "list" })).invitations.find(
+      (i: { name: string }) => i.name === "Cam"
+    )
+    await manage({ ...release, version: updated.version })
+    expect((await a()).view.posts.at(-1).body).toBe("reviewed estimate")
+    expect((await b()).view.posts).toHaveLength(0)
+    await manage({ op: "pause", id: pending.id, version: updated.version + 1 })
+    await a(file, 400)
+    const revoked = a({ op: "wait", cursor: (await a()).cursor }, 400)
+    const afterRevoke = await manage({
+      op: "revoke",
+      id: pending.id,
+      version: updated.version + 2,
+    })
+    await revoked
+    await a({}, 400)
+    await a(file, 400)
+    const revokedInvite = afterRevoke.invitations.find(
+      (i: { id: string }) => i.id === pending.id
+    )
+    const openFile = {
+      op: "file",
+      id: revokedInvite.id,
+      version: revokedInvite.version,
+      ids: [file.id],
+    }
+    expect((await manage(openFile)).data).toBe(post.files[0]!.data)
+    expect((await b()).view.posts).toHaveLength(0)
+    const pat = async () =>
+      (await manage({ op: "list" })).invitations.find(
+        (i: { name: string }) => i.name === "Pat"
+      )
+    const other = await pat()
+    await manage({ ...openFile, id: other.id, version: other.version }, 409)
+    const change = async (op: string, extra: object = {}) => {
+      const current = await pat()
+      return manage({ op, id: current.id, version: current.version, ...extra })
+    }
+    await postThreadMessage(owner, {
+      location,
+      threadId,
+      body: "new update",
+      idempotencyKey: "more",
+      expectsReply: false,
+    })
+    expect(JSON.stringify(await b())).not.toContain("new update")
+    const { candidates } = await change("choices")
+    expect(candidates.map((m: { body: string }) => m.body)).toEqual([
+      "new update",
+    ])
+    await change("publish", {
+      ids: [candidates[0].id],
+      fingerprint: candidates[0].version,
+    })
+    const active = await b()
+    expect(JSON.stringify(active)).toContain("new update")
+    await change("pause")
+    const paused = await b({ op: "wait", cursor: active.cursor })
+    expect(paused).toEqual({
+      waiting: true,
+      paused: true,
+      cursor: expect.any(String),
+    })
+    expect(await b()).toEqual(paused)
+    await b({ device: secret() }, 400)
+    await b({ ...post, id: crypto.randomUUID() }, 400)
+    const resumed = b({ op: "wait", cursor: paused.cursor })
+    await change("resume")
+    expect((await resumed).view).toEqual(active.view)
+    const waiting = {
+      ...post,
+      files: [],
+      id: crypto.randomUUID(),
+      body: "Waiting for review",
+    }
+    const dismissed = {
+      ...waiting,
+      id: crypto.randomUUID(),
+      body: "No longer needed",
+    }
+    await b(dismissed)
+    await b(waiting)
+    await change("decline", { ids: [dismissed.id] })
+    expect((await pendingGuestReviews(owner))[0]?.guestReviews).toBe(1)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(dismissed.body)
+    await change("update", { settings: { ...settings, review: "off" } })
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(waiting.body)
+    const personal = {
+      ids: [crypto.randomUUID()],
+      reviewId: waiting.id,
+      body: "I can help with this.",
+    }
+    await change("reply", personal)
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    expect(JSON.stringify(await b())).toContain(personal.body)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(personal.body)
+    const settled = await pat()
+    await manage(
+      {
+        op: "send",
+        id: settled.id,
+        version: settled.version,
+        ids: [waiting.id],
+      },
+      409
+    )
+    for (const mode of ["off", "questions"]) {
+      if (mode === "questions")
+        await change("update", { settings: { ...settings, review: mode } })
+      const question = {
+        ...waiting,
+        body: "Ask " + mode,
+        id: crypto.randomUUID(),
+      }
+      expect((await b(question)).view.directAgentId).toBe(id)
+      if (mode === "questions") await change("send", { ids: [question.id] })
+      const turn = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
+      expect(
+        turn && "message" in turn && turn.message.guestDelivery?.reviewer
+      ).toBe(mode === "off" ? null : "Owner")
+      const body = "Approved " + mode
+      await postThreadMessage(agent, {
+        location,
+        threadId,
+        idempotencyKey: mode,
+        body,
+        responseTo: turn!.messageId,
+        deliveryLeaseId: turn!.leaseId,
+      })
+      const visible = (await b()).view.posts
+      expect(visible.at(-1).body).toBe(body)
+      expect(
+        visible.find((item: { id: string }) => item.id === question.id).status
+      ).toBeUndefined()
+      expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    }
+    // The owner can send normally to the guest, or explicitly keep both
+    // halves of a turn out of current and future guest views.
+    await change("update", {
+      settings: { ...settings, access: "participate", agents: [] },
+    })
+    const greeting = { key: "greeting", body: "Hi Pat!" }
+    await change("message", { message: greeting })
+    await change("message", { message: greeting })
+    expect(
+      (await b()).view.posts.filter(
+        (p: { body: string }) => p.body === greeting.body
+      )
+    ).toHaveLength(1)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(greeting.body)
+    await change("update", { settings: { ...settings, review: "off" } })
+    const stale = await pat()
+    await manage(
+      {
+        op: "message",
+        id: stale.id,
+        version: stale.version,
+        message: { key: "wrong-mode", body: "Do not wake Atlas" },
+      },
+      409
+    )
+    const exchange = async (key: string, body: string) => {
+      const turn = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
+      expect(
+        turn && "message" in turn && turn.message.guestDelivery
+      ).toBeUndefined()
+      await postThreadMessage(agent, {
+        location,
+        threadId,
+        idempotencyKey: key,
+        body,
+        responseTo: turn!.messageId,
+        deliveryLeaseId: turn!.leaseId,
+      })
+    }
+    await change("message", {
+      message: { key: "public", body: "Shared question", agent: id },
+    })
+    await exchange("shared-answer", "Shared answer")
+    expect(
+      (await b()).view.posts.slice(-2).map((p: { body: string }) => p.body)
+    ).toEqual(["Shared question", "Shared answer"])
+    const privateMessage = {
+      body: "Hidden question",
+      responseIdentityId: id,
+      notifyIdentityIds: [],
+      idempotencyKey: "private-message",
+      privateToAgent: true,
+    }
+    const route = "/api/threads/" + threadId + "/messages"
+    await call(route, privateMessage)
+    await exchange("hidden-answer", "Hidden answer")
+    expect(JSON.stringify(await b())).not.toContain("Hidden")
+    expect(JSON.stringify(await change("choices"))).not.toContain("Hidden")
+    expect(
+      JSON.stringify(
+        (await manage({ op: "preview", settings, history: true })).preview
+      )
+    ).not.toContain("Hidden")
+    expect(
+      JSON.stringify(await readThreadMessages(owner, threadId, { location }))
+    ).toContain("Hidden answer")
+    await change("update", { settings, password: "example-correct-secret" })
+    expect(await b()).toMatchObject({ join: true, password: true })
+    await b({ ...joinGuest, password: "incorrect" }, 400)
+    expect(
+      await b({ ...joinGuest, password: "example-correct-secret" })
+    ).toMatchObject({ waiting: true })
+    await change("approve")
+    expect(
+      (await b()).view.posts.some((p: { name: string }) => p.name === "Pat")
+    ).toBe(true)
+    const offline = {
+      ...waiting,
+      id: crypto.randomUUID(),
+      body: "Queued guest question",
+    }
+    await b(offline)
+    await change("send", { ids: [offline.id] })
+    expect(await claimNextDelivery(agent, 0, 2)).toBeNull()
+    const capture = join(root, "capture.db")
+    await Bun.write(capture, "")
+    await writeVisitorCommentCapture(
+      visitorCommentStoreFile(),
+      capture,
+      (await visitorCommentNamespace()).worktableId
+    )
+    const db = new Database(capture, { readonly: true })
+    try {
+      const history = db
+        .query<{ payload: string; capability: string }, []>(
+          "SELECT payload,capability FROM guest_invites"
+        )
+        .all()
+      expect(history).toHaveLength(2)
+      for (const row of history) {
+        expect(row.capability.startsWith("closed:")).toBe(true)
+        const saved = JSON.parse(row.payload)
+        expect(saved.closed).toBe(true)
+        expect(saved.device).toBeUndefined()
+        expect(saved.passwordHash).toBeUndefined()
+      }
+      expect(
+        db.query("SELECT CAST(bytes AS TEXT) AS text FROM guest_files").get()
+      ).toEqual({ text: "abc" })
+      expect(db.query("SELECT * FROM guest_reviews").get()).toBeNull()
+    } finally {
+      db.close()
+    }
+    await setThreadLifetimeChoice({ threadId, location, state: "archived" })
+    await setThreadLifetimeChoice({ threadId, location, state: "kept" })
+    await b({}, 400)
+  } finally {
+    if (auth === undefined) delete process.env.WORKTABLE_REQUIRE_AUTH
+    else process.env.WORKTABLE_REQUIRE_AUTH = auth
+    closeVisitorCommentStores()
+    setAppDirOverride(null)
+    setWorkspaceRootOverride(null)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 45000)

@@ -140,6 +140,7 @@ export function postThreadReply(
   threadId: string,
   input: {
     body: string
+    privateToAgent?: true
     attachmentIds?: string[]
     idempotencyKey: string
     notifyIdentityIds?: string[]

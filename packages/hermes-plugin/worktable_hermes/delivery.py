@@ -98,7 +98,7 @@ def turn_text(delivery: dict) -> str:
     if delivery.get("interrupted"):
         lines += [INTERRUPTED_NOTE, ""]
     for message in turn.get("messages") or []:
-        author = author_of(delivery, message)
+        author = speaker(delivery, message)
         mark = " (asks you)" if message.get("id") in asks else " (replies to you)" if message.get("id") in replies else ""
         lines += [f"{author['name']}{mark}:", message.get("body") or "", ""]
     if asks and replies:
@@ -187,6 +187,14 @@ def comments_text(delivery: dict) -> str:
         "what you answer here is posted on each comment you didn't answer.",
     ]
     return "\n".join(lines)
+
+
+def speaker(delivery: dict, message: dict) -> dict:
+    """Display the original guest after the forwarding grant has been checked."""
+    guest = message.get("guestDelivery")
+    if guest:
+        return {"id": "guest:" + guest["guestId"], "kind": "human", "name": guest["name"] + " (guest)"}
+    return author_of(delivery, message)
 
 
 def sender(delivery: dict) -> dict:

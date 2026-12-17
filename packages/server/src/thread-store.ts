@@ -1,3 +1,4 @@
+import { guestMessageForReader } from "./thread-guest-message.ts"
 import { publishThreadFiles, threadFilesIn } from "./thread-files.ts"
 import { noteStorageChange } from "./storage-usage.ts"
 import { z } from "zod"
@@ -114,6 +115,8 @@ export class ThreadError extends Error {
 }
 
 export interface AppendThreadMessageInput {
+  guestAudience?: string
+  guestDelivery?: ThreadMessage["guestDelivery"]
   /** Only new threads accept an explicit creation title. */
   title?: string
   /**
@@ -386,8 +389,10 @@ const SERVER_THREAD_KEYS = [
 /** A message as a reader sees it: an assignment its asker's turn answered reads as answered. */
 export function messageForClient<Message extends ThreadMessage>(
   thread: Thread,
-  message: Message
+  message: Message,
+  readerIsAgent = false
 ): Message {
+  message = guestMessageForReader(message, readerIsAgent)
   const assignment = messageAssignment(thread, message)
   return assignment === message.responseRequest
     ? message
@@ -414,13 +419,14 @@ export function threadOpenAsks(
  */
 export function threadForClient(
   thread: Thread,
-  messages: readonly ThreadMessage[] = thread.messages
+  messages: readonly ThreadMessage[] = thread.messages,
+  readerIsAgent = false
 ): Thread {
   const shown: Record<string, unknown> & Thread = { ...thread }
   for (const key of SERVER_THREAD_KEYS) delete shown[key]
   return {
     ...shown,
-    messages: messages.map((message) => messageForClient(thread, message)),
+    messages: messages.map((message) => messageForClient(thread, message, readerIsAgent)),
   }
 }
 
@@ -1212,6 +1218,8 @@ function sameMessageIntent(
     message.authorMemberId === input.author.id &&
     message.authorIdentityId === intent.authorIdentityId &&
     message.body === input.body &&
+    (input.author.kind !== "human" ||
+      thread.guestAudience?.[message.id] === input.guestAudience) &&
     (message.sequence !== 1 || titleState(thread)?.creationTitle === input.title) &&
     ((message.inReplyTo === replyTarget &&
       responseTargetMatchesRetry(thread, message, input)) ||
@@ -1585,6 +1593,18 @@ export async function appendThreadMessage(
       now,
       input.availableParticipants
     )
+    // Check the roster under the append lock too. A new member must not
+    // silently turn a private exchange into a message to a group.
+    if (input.guestAudience) {
+      const agent = thread.identities.find((i) => i.id === input.responseIdentityId)
+      if (thread.members.length !== 2 || !agent || agent.status !== "active" ||
+        !thread.members.some((m) => m.id === agent.memberId && m.kind === "agent") ||
+        !thread.members.some((m) => m.id === input.author.id && m.kind === "human") ||
+        input.notifyIdentityIds?.some((id) => id !== agent.id) ||
+        input.mentionedIdentityIds?.some((id) => id !== agent.id)) {
+        throw new ThreadError("FORBIDDEN", "The participants changed. Check who will receive your message.")
+      }
+    }
     const namedTargetId = input.responseTo ?? input.inReplyTo
     if (
       namedTargetId &&
@@ -1699,6 +1719,7 @@ export async function appendThreadMessage(
           }
         : {}),
       body: input.body,
+      ...(input.guestDelivery ? { guestDelivery: input.guestDelivery } : {}),
       ...(replyTargetId ? { inReplyTo: replyTargetId } : {}),
       ...(answers ? { answers } : {}),
       idempotencyKey: input.idempotencyKey,
@@ -1795,8 +1816,15 @@ export async function appendThreadMessage(
     const repliesToAgent =
       named.members.find((member) => member.id === repliedTo?.authorMemberId)
         ?.kind === "agent"
+    // One answer can cover several asks. Any private source keeps the
+    // entire answer out of guest history, including a mixed direct turn.
+    let audience = input.guestAudience
+    if (input.author.kind === "agent" && named.guestAudience &&
+      [replyTargetId, ...alsoAnswers].some((id) => id && named.guestAudience?.[id] === "private"))
+      audience = "private"
     const next: Thread = {
       ...named,
+      ...(audience ? { guestAudience: { ...named.guestAudience, [message.id]: audience } } : {}),
       revision: stored.revision + 1,
       messages: [...messages, message],
       ...(mentionAsks.length ? { [MENTION_ASKS_KEY]: mentionAsks } : {}),

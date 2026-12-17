@@ -1,3 +1,6 @@
+import { useThreadGuests } from "./use-thread-guests"
+import { ThreadFeedback, type AddComment } from "./thread-feedback"
+import { useJumpToMessage } from "@/lib/message-openings"
 import { useThreadComposerTools } from "./use-thread-composer-tools"
 import { threadDraftBody } from "@/lib/thread-content"
 import {
@@ -14,6 +17,8 @@ import {
 } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import {
+  Share2Icon,
+  ListChecksIcon,
   ArchiveIcon,
   CircleAlertIcon,
   Clock3Icon,
@@ -34,6 +39,7 @@ import {
   type ThreadLocation,
   type ThreadMember,
 } from "@worktable/types"
+import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
 import { Button } from "@worktable/ui/components/button"
 import {
   DropdownMenu,
@@ -74,10 +80,10 @@ import { subscribeToWorktableThreadEvents } from "@/lib/ws"
 import {
   threadQueryKeys,
   useThread,
-  useThreadMutations,
   useThreadParticipants,
   useThreads,
 } from "@/lib/threads-queries"
+import { useThreadMutations } from "@/lib/use-thread-mutations"
 import { useWorkspace } from "@/lib/queries"
 import { withOwnReaction } from "@/lib/reactions"
 import { createClientId } from "@/lib/client-id"
@@ -157,7 +163,12 @@ interface SendFailure {
 
 type ThreadDraftIntent = Pick<
   ThreadDraftState,
-  "notifyIdentityIds" | "responseIdentityId" | "replyTo" | "responseTo"
+  | "audience"
+  | "notifyIdentityIds"
+  | "responseIdentityId"
+  | "replyTo"
+  | "responseTo"
+  | "comments"
 >
 
 export function ThreadsView({ ...props }: ThreadsViewProps) {
@@ -376,6 +387,7 @@ function ThreadDetail({
   navigateNew: (showComposer: boolean) => void
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
+  const guests = useThreadGuests(selectedLocation, threadId, threadQuery.data)
   const participantsQuery = useThreadParticipants(
     threadId ? selectedLocation : createLocation
   )
@@ -387,6 +399,7 @@ function ThreadDetail({
   const activeDraftKey = threadDraftKey(draftLocation, threadId)
   const [sendFailure, setSendFailure] = useState<SendFailure>()
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const addComment = useRef<AddComment>(null)
   const setPageMeta = useSetPageMeta()
   const [renameTitle, setRenameTitle] = useState<string | null>(null)
   // Thread Info mounts on its first opening and stays, so it can close softly.
@@ -398,9 +411,24 @@ function ThreadDetail({
   }, [])
   const navigate = useNavigate()
 
+  const jumpToMessage = useJumpToMessage()
+
+  const defaultGuest = guests.recipient
+  const [changeRecipient, setChangeRecipient] = useState(false)
+  const guestId = defaultGuest?.id
+  const guestAgentId = defaultGuest?.directAgentId
+  const defaultAudience = useMemo(
+    () => (guestId ? { id: guestId, agent: guestAgentId } : undefined),
+    [guestId, guestAgentId]
+  )
   const emptyActiveDraft = useMemo<ThreadDraftState>(
-    () => ({ key: activeDraftKey, value: "", updatedAt: 0 }),
-    [activeDraftKey]
+    () => ({
+      key: activeDraftKey,
+      value: "",
+      updatedAt: 0,
+      audience: defaultAudience,
+    }),
+    [activeDraftKey, defaultAudience]
   )
   const activeDraft = drafts[activeDraftKey] ?? emptyActiveDraft
   const draft = activeDraft.value
@@ -579,6 +607,28 @@ function ThreadDetail({
   }
   const directAgentResponse = directAgentResponseFor(participants)
   const directAgent = directAgentResponse.identity
+  // Never reinterpret a saved, unaddressed draft as a message to a newly
+  // admitted guest. The private action also pins the agent's identity.
+  const privateAudience = directAgent
+    ? { id: "private", agent: directAgent.id }
+    : undefined
+  const audience =
+    activeDraft.audience ??
+    (defaultGuest && drafts[activeDraftKey] ? privateAudience : undefined)
+  const isPrivate = audience?.id === "private"
+  const guest =
+    audience && !isPrivate
+      ? guests.participants.find((i) => i.id === audience.id)
+      : undefined
+  const audienceChanged =
+    !!audience &&
+    (isPrivate
+      ? !directAgent || audience.agent !== directAgent.id
+      : !guest || guest.directAgentId !== audience.agent)
+  const defaultRecipient = defaultGuest
+    ? defaultGuest.name +
+      (guestAgentId && directAgent ? " and " + directAgent.name : "")
+    : (directAgent?.name ?? "the thread")
   const directAgentResponseIsImplicit = directAgentResponse.implicit
   const effectiveResponseIdentityId = threadId
     ? directAgentResponse.responseIdentityId
@@ -589,6 +639,7 @@ function ThreadDetail({
     location: draftLocation,
     threadId,
     body: outgoing,
+    audience,
     recipientId: threadId ? undefined : selectedRecipient,
     notifyIdentityIds,
     // New threads already fingerprint the selected responder as recipientId.
@@ -629,13 +680,10 @@ function ThreadDetail({
   const setDraft = (value: string) => {
     setSendFailure(undefined)
     commitDrafts((current) => {
-      const currentDraft = current[activeDraftKey] ?? {
-        key: activeDraftKey,
-        value: "",
-        updatedAt: 0,
-      }
+      const currentDraft = current[activeDraftKey] ?? emptyActiveDraft
       return setThreadDraft(current, {
         ...currentDraft,
+        audience,
         value,
         docs: currentDraft.docs?.filter((doc) => value.includes(doc.token)),
         recipientId:
@@ -668,23 +716,37 @@ function ThreadDetail({
       setSendFailure(undefined)
       commitDrafts((current) =>
         setThreadDraft(current, {
-          ...(current[activeDraftKey] ?? {
-            key: activeDraftKey,
-            value: "",
-            updatedAt: 0,
-          }),
+          ...(current[activeDraftKey] ?? emptyActiveDraft),
           ...patch,
           submission: undefined,
           updatedAt: Date.now(),
         })
       )
     },
-    [activeDraftKey, commitDrafts]
+    [activeDraftKey, commitDrafts, emptyActiveDraft]
   )
 
+  const resetAudience = () => {
+    updateDraftIntent({
+      audience: defaultAudience,
+      replyTo: undefined,
+      responseTo: undefined,
+      responseIdentityId: undefined,
+      notifyIdentityIds: undefined,
+    })
+    setChangeRecipient(false)
+    requestAnimationFrame(() => composerRef.current?.focus())
+  }
   const submit = async () => {
     const body = outgoing
-    if (!body || tools.busy) return
+    if (
+      !body ||
+      tools.busy ||
+      guests.sending ||
+      guests.loading ||
+      audienceChanged
+    )
+      return
     const attachmentIds = activeDraft.uploads?.flatMap((item) =>
       item.file ? [item.file.id] : []
     )
@@ -694,6 +756,11 @@ function ThreadDetail({
     let submissionFingerprint = fingerprint
 
     try {
+      if (body.length > 100_000) {
+        throw new Error(
+          "This reply is too long. Shorten the message or split the comments into separate replies."
+        )
+      }
       if (!threadId && activeDraft.recipientId && !selectedRecipient) {
         throw new Error(
           "That participant is unavailable. Choose another participant or No one."
@@ -721,6 +788,7 @@ function ThreadDetail({
           location: draftLocation,
           threadId,
           body,
+          audience,
           notifyIdentityIds,
           responseIdentityId: submissionResponseIdentityId,
           inReplyTo: replyTo,
@@ -752,8 +820,22 @@ function ThreadDetail({
           : current
       )
 
-      if (threadId) {
+      if (guest) {
+        const sent = await guests.send(guest, {
+          key: submission.idempotencyKey,
+          body,
+          agent: audience?.agent,
+          attachmentIds,
+          inReplyTo: replyTo,
+        })
+        if (!sent) return
+      } else if (threadId) {
+        if (isPrivate && submissionResponseIdentityId !== audience?.agent)
+          throw new Error(
+            "The agent changed. Check your message before sending."
+          )
         await replyMutations.reply.mutateAsync({
+          privateToAgent: isPrivate ? true : undefined,
           threadId,
           body,
           attachmentIds,
@@ -801,13 +883,24 @@ function ThreadDetail({
         })
         if (cleared === latest) {
           // Edits made while sending are the next draft. Only remove the
-          // files consumed by this successful send.
+          // files and unchanged comments consumed by this successful send.
           const sent = new Set(activeDraft.uploads?.map((item) => item.key))
-          if (!latest.uploads?.some((item) => sent.has(item.key)))
+          const comments = latest.comments?.filter(
+            (item) =>
+              !activeDraft.comments?.some(
+                (previous) =>
+                  previous.key === item.key && previous.text === item.text
+              )
+          )
+          if (
+            !latest.uploads?.some((item) => sent.has(item.key)) &&
+            latest.comments?.length === comments?.length
+          )
             return current
           return setThreadDraft(current, {
             ...latest,
-            uploads: latest.uploads.filter((item) => !sent.has(item.key)),
+            comments,
+            uploads: latest.uploads?.filter((item) => !sent.has(item.key)),
           })
         }
         return removeThreadDraft(current, activeDraftKey)
@@ -830,7 +923,9 @@ function ThreadDetail({
   }
 
   const pending =
-    createMutations.create.isPending || replyMutations.reply.isPending
+    guests.sending ||
+    createMutations.create.isPending ||
+    replyMutations.reply.isPending
   const selectedLocationLabel = locationLabel(selectedLocation)
   const pageTitle = threadId ? thread?.title : "New thread"
   const canRename = threadQuery.data?.canRename === true
@@ -891,8 +986,14 @@ function ThreadDetail({
         },
       ]
     }
-    const info: PageOverflowAction[] = chat
+    const info: PageOverflowAction[] = threadId
       ? [
+          {
+            id: "share-thread",
+            label: "Share",
+            icon: Share2Icon,
+            onSelect: () => guests.show(),
+          },
           {
             id: "thread-info",
             label: "Thread Info",
@@ -901,6 +1002,19 @@ function ThreadDetail({
           },
         ]
       : []
+    if (guests.nextReview) {
+      const target = guests.nextReview
+      info.unshift({
+        id: "review-guest",
+        label: "Review guest messages",
+        icon: ListChecksIcon,
+        onSelect: () => {
+          const first = document.querySelector("[data-guest-review]")
+          if (first) first.scrollIntoView({ block: "center" })
+          else jumpToMessage(target)
+        },
+      })
+    }
     setPageMeta({
       titleOverride: pageTitle,
       parentTitleOverride: selectedLocationLabel,
@@ -928,7 +1042,8 @@ function ThreadDetail({
     return () => setPageMeta(null)
   }, [
     canRename,
-    chat,
+    guests.nextReview,
+    threadId,
     openInfo,
     chooseLifetime,
     navigateNew,
@@ -984,6 +1099,9 @@ function ThreadDetail({
   }
   const selectReplyTarget = async (messageId: string, responds: boolean) => {
     updateDraftIntent({
+      ...(thread?.guestAudience?.[messageId] === "private" && privateAudience
+        ? { audience: privateAudience }
+        : {}),
       replyTo: messageId,
       responseTo: responds ? messageId : null,
       ...(responds
@@ -1045,12 +1163,16 @@ function ThreadDetail({
           }}
         />
 
+        {guests.header}
         <div className="min-h-0 flex-1">
           <ThreadTimeline
+            composerDisabled={!!guests.privateComposer}
+            guestRows={guests.rows.length ? guests.rows : undefined}
+            guestFooters={guests.footers.size ? guests.footers : undefined}
             threadId={threadId}
             key={`${threadLocationKey(selectedLocation)}:${threadId}`}
             location={selectedLocation}
-            {...(openAt ? { openAt } : {})}
+            {...(openAt && !openAt.startsWith("guest_") ? { openAt } : {})}
             {...(openKey ? { openKey } : {})}
             messages={threadQuery.data.thread.messages}
             members={threadQuery.data.thread.members}
@@ -1061,6 +1183,7 @@ function ThreadDetail({
             viewerMemberId={threadQuery.data.viewerMemberId}
             viewerIdentityId={threadQuery.data.viewerIdentityId}
             implicitResponseIdentityId={directAgent?.id}
+            onComment={(message, quote) => addComment.current?.(message, quote)}
             onReply={(messageId) => void selectReplyTarget(messageId, false)}
             onRespond={(messageId) => void selectReplyTarget(messageId, true)}
             onAssign={(messageId, identityId) =>
@@ -1167,10 +1290,21 @@ function ThreadDetail({
           />
         </div>
 
-        {chat && infoMounted ? (
+        {infoMounted ? (
           <Suspense fallback={null}>
             <ThreadInfoDialog
               open={infoOpen}
+              onShare={() => {
+                setInfoOpen(false)
+                guests.show()
+              }}
+              location={selectedLocation}
+              threadId={threadId}
+              newestId={newestId}
+              onJump={(messageId) => {
+                setInfoOpen(false)
+                jumpToMessage(messageId)
+              }}
               onOpenChange={setInfoOpen}
               members={threadQuery.data.thread.members}
               viewerMemberId={threadQuery.data.viewerMemberId}
@@ -1189,68 +1323,164 @@ function ThreadDetail({
         <div className="shrink-0 px-4 sm:px-6">
           <TipCard tip="threadsMeet" className="mx-auto mb-3 max-w-3xl" />
         </div>
-        <Composer
-          tools={tools}
-          ref={composerRef}
-          layout="chat"
-          value={draft}
-          onChange={setDraft}
-          onSubmit={() => void submit()}
-          pending={pending}
-          // While participants refresh, sending waits; the box stays
-          // editable and focused rather than disabled.
-          canSubmit={!(threadId && participantsQuery.isFetching)}
-          error={activeSendError}
-          placeholder={threadPlaceholder(
-            threadMembers.length,
-            directAgent?.name
-          )}
-          replyContext={composerReplyContext}
-          onClearReply={clearReplyTarget}
-          mentionTargets={otherIdentities.map((identity) => ({
-            id: identity.id,
-            name: identity.name,
-            participant: identityParticipant(identity, targetMembers),
-            description: conversationIdentityDescription(
-              identity,
-              targetMembers,
-              targetIdentities
-            ),
-          }))}
-          mentionIdentityIds={draftMentionIdentityIds}
-          onMentionIdentityIdsChange={changeMentionIdentityIds}
-          onMentionSelect={(identityId) => {
-            const identity = targetIdentities.find(
-              (candidate) => candidate.id === identityId
-            )
-            // In a chat, the mention is the ask.
-            if (
-              !chat &&
-              identity &&
-              threadMentionRequestsResponse(threadMembers, identity) &&
-              (responseIdentityId === undefined || responseIdentityId === null)
-            ) {
-              changeResponseIdentityId(identityId)
-            }
-          }}
-          toolbarActions={
-            chat ? undefined : (
-              <ThreadIntentToolbar
-                identities={targetIdentities.filter(
-                  (identity) =>
-                    identity.id !== threadQuery.data.viewerIdentityId
-                )}
-                members={targetMembers}
-                responseIdentityId={
-                  directAgentResponseIsImplicit
-                    ? undefined
-                    : effectiveResponseIdentityId
+        {guests.privateComposer ?? (
+          <>
+            <ThreadFeedback
+              onShare={guests.show}
+              ref={addComment}
+              pending={pending}
+              comments={activeDraft.comments}
+              identities={threadQuery.data.thread.identities}
+              messages={threadQuery.data.thread.messages}
+              onChange={(comments) => updateDraftIntent({ comments })}
+              onJump={jumpToMessage}
+            />
+            {guests.retry && (
+              <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-4 text-sm">
+                Couldn’t load recipients
+                <Button variant="outline" size="sm" onClick={guests.retry}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {audienceChanged && !guests.loading && (
+              <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-4 text-sm">
+                Recipients changed
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setChangeRecipient(true)}
+                >
+                  Change recipient
+                </Button>
+              </div>
+            )}
+            <ConfirmDialog
+              open={changeRecipient}
+              onOpenChange={setChangeRecipient}
+              title={"Move this draft to " + defaultRecipient + "?"}
+              description="The text and attachments will stay in the composer until you send."
+              confirmLabel="Move draft"
+              onConfirm={resetAudience}
+            />
+            <Composer
+              tools={tools}
+              ref={composerRef}
+              layout="chat"
+              value={draft}
+              onChange={setDraft}
+              onSubmit={() => void submit()}
+              pending={pending}
+              privateAgent={
+                directAgent && (guests.shared || audienceChanged) && !isPrivate
+                  ? {
+                      name: directAgent.name,
+                      select: () => {
+                        updateDraftIntent({
+                          audience: privateAudience,
+                          responseIdentityId: undefined,
+                          notifyIdentityIds: undefined,
+                        })
+                        requestAnimationFrame(() =>
+                          composerRef.current?.focus()
+                        )
+                      },
+                    }
+                  : undefined
+              }
+              disabled={guests.loading}
+              canSubmit={
+                !audienceChanged && !(threadId && participantsQuery.isFetching)
+              }
+              error={activeSendError}
+              placeholder={
+                guest
+                  ? "Message " +
+                    guest.name +
+                    (audience?.agent && directAgent
+                      ? " and " + directAgent.name
+                      : "") +
+                    "…"
+                  : threadPlaceholder(threadMembers.length, directAgent?.name)
+              }
+              sendLabel={
+                isPrivate
+                  ? "Send privately to " + directAgent?.name
+                  : "Send message"
+              }
+              replyContext={
+                isPrivate
+                  ? {
+                      authorName: directAgent?.name ?? "agent",
+                      private: true,
+                      privateMessage: true,
+                      excerpt: composerReplyContext?.excerpt,
+                    }
+                  : composerReplyContext
+              }
+              onClearReply={
+                isPrivate
+                  ? () => {
+                      if (
+                        draft ||
+                        activeDraft.uploads?.length ||
+                        activeDraft.comments?.length
+                      )
+                        setChangeRecipient(true)
+                      else resetAudience()
+                    }
+                  : clearReplyTarget
+              }
+              mentionTargets={(guest
+                ? otherIdentities.filter((i) => i.id === audience?.agent)
+                : otherIdentities
+              ).map((identity) => ({
+                id: identity.id,
+                name: identity.name,
+                participant: identityParticipant(identity, targetMembers),
+                description: conversationIdentityDescription(
+                  identity,
+                  targetMembers,
+                  targetIdentities
+                ),
+              }))}
+              mentionIdentityIds={draftMentionIdentityIds}
+              onMentionIdentityIdsChange={changeMentionIdentityIds}
+              onMentionSelect={(identityId) => {
+                const identity = targetIdentities.find(
+                  (candidate) => candidate.id === identityId
+                )
+                // In a chat, the mention is the ask.
+                if (
+                  !chat &&
+                  identity &&
+                  threadMentionRequestsResponse(threadMembers, identity) &&
+                  (responseIdentityId === undefined ||
+                    responseIdentityId === null)
+                ) {
+                  changeResponseIdentityId(identityId)
                 }
-                onResponseIdentityIdChange={changeResponseIdentityId}
-              />
-            )
-          }
-        />
+              }}
+              toolbarActions={
+                chat || audience ? undefined : (
+                  <ThreadIntentToolbar
+                    identities={targetIdentities.filter(
+                      (identity) =>
+                        identity.id !== threadQuery.data.viewerIdentityId
+                    )}
+                    members={targetMembers}
+                    responseIdentityId={
+                      directAgentResponseIsImplicit
+                        ? undefined
+                        : effectiveResponseIdentityId
+                    }
+                    onResponseIdentityIdChange={changeResponseIdentityId}
+                  />
+                )
+              }
+            />
+          </>
+        )}
       </>
     ) : (
       <Empty className="min-h-full">
@@ -1464,6 +1694,7 @@ function ThreadDetailError({
 }
 
 function buildSubmissionFingerprint(input: {
+  audience?: ThreadDraftState["audience"]
   location: ThreadLocation
   threadId: string
   body: string
@@ -1475,6 +1706,7 @@ function buildSubmissionFingerprint(input: {
 }): string {
   return JSON.stringify({
     kind: input.threadId ? "reply" : "create",
+    audience: input.audience,
     location: input.location,
     threadId: input.threadId || null,
     body: input.body,

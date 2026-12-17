@@ -8,10 +8,11 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
   type RefObject,
 } from "react"
 import {
+  MessageSquarePlus,
+  MessageSquareLock,
   ArrowDownIcon,
   CircleAlertIcon,
   CornerUpLeftIcon,
@@ -31,7 +32,13 @@ import type {
   ThreadPlace,
 } from "@worktable/types"
 import { markdownPlainText } from "@worktable/types"
-import { Bubble, BubbleContent } from "@worktable/ui/components/bubble"
+import { ThreadReplyButton } from "./thread-reply-button"
+import { useMessageReveal } from "./use-message-reveal"
+import {
+  ConversationMessage,
+  MessageActions,
+  TypingDots,
+} from "@worktable/ui/components/conversation"
 import { Button } from "@worktable/ui/components/button"
 import {
   DropdownMenu,
@@ -54,8 +61,6 @@ import {
 } from "@worktable/ui/components/popover"
 import {
   Message,
-  MessageAvatar,
-  MessageContent,
   MessageFooter,
   MessageHeader,
 } from "@worktable/ui/components/message"
@@ -90,6 +95,8 @@ import {
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
 import { useLoadedThreadBlocks } from "@/lib/thread-blocks"
+import type { GuestTimelineRow, GuestAnswer } from "./use-thread-guests"
+import type { AddComment } from "./thread-feedback"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
 import chatStyles from "./thread-chat.css?inline"
 import { ThreadParticipantAvatar } from "./thread-participant-avatar"
@@ -126,6 +133,9 @@ const JumpToMessageContext = createContext<
 >(() => {})
 
 interface ThreadTimelineProps {
+  composerDisabled?: boolean
+  guestFooters?: ReadonlyMap<string, GuestAnswer>
+  guestRows?: GuestTimelineRow[]
   threadId?: string
   location: ThreadLocation
   /** A message to open at instead of the newest, loading earlier ones if needed. */
@@ -169,7 +179,8 @@ interface ThreadTimelineProps {
     identityId: string,
     action: "retry" | "withdraw"
   ) => Promise<boolean>
-  /** Opens Thread Info: who read how far, who is working (preview). */
+  onComment?: AddComment
+  /** Opens Thread Info to see shared files, readers, and active agents. */
   onOpenInfo?: () => void
 }
 
@@ -297,6 +308,9 @@ function ThreadReadingControls({
 }
 
 function ThreadConversation({
+  composerDisabled,
+  guestRows,
+  guestFooters,
   messages,
   members,
   identities,
@@ -320,6 +334,7 @@ function ThreadConversation({
   turns,
   openAsks,
   onSettleFailed,
+  onComment,
   onOpenInfo,
 }: ThreadTimelineProps) {
   const { scrollToMessage, scrollToEnd } = useMessageScroller()
@@ -448,6 +463,10 @@ function ThreadConversation({
   // A failure counts while its ask still waits; one reassigned, answered or
   // withdrawn since is over.
   const waiting = useMemo(() => waitingAsks(openAsks), [openAsks])
+  const comment = useStableCallback((message: ThreadMessage, quote: string) =>
+    onComment?.(message, quote)
+  )
+  const canComment = Boolean(onComment) && !composerDisabled
   const canOpenInfo = Boolean(onOpenInfo)
   const openInfo = useStableCallback(() => onOpenInfo?.())
 
@@ -589,19 +608,36 @@ function ThreadConversation({
         </MessageScrollerItem>
       )
     }
+    // Keep the original guest messages in order. Their delivery can arrive
+    // much later and may cover multiple questions. Attach it to their timestamps
+    // after the pass so the conversation never shows the same text twice.
+    const guestSlots = new Map<number, GuestTimelineRow>()
+    const deliveries = new Map<string, ReactNode>()
+    const guestPostIds = new Set(guestRows?.map((row) => row.id))
+    let guestIndex = 0
+    const insertGuests = (until: number) => {
+      while (guestRows?.[guestIndex] && guestRows[guestIndex]!.at < until) {
+        const row = guestRows[guestIndex++]!
+        guestSlots.set(rows.length, row)
+        rows.push(null)
+      }
+    }
     for (let index = firstRendered; index < messages.length; index += 1) {
+      insertGuests(Date.parse(messages[index]!.createdAt))
       const message = messages[index]!
       const previous = messages[index - 1]
       const startsDate = beginsLocalCalendarDate(
         message.createdAt,
         previous?.createdAt
       )
-      const groupedWithPrevious = canGroupMessages(
-        previous,
-        message,
-        startsDate,
-        chat
-      )
+      const delivery = message.guestDelivery
+      const alreadyShown =
+        delivery &&
+        delivery.questionIds.every((id) =>
+          guestPostIds.has(delivery.guestId + id)
+        )
+      const groupedWithPrevious =
+        !alreadyShown && canGroupMessages(previous, message, startsDate, chat)
       const messageActivities = activityByMessage.get(message.id) ?? []
       const visibleActivities = messageActivities.filter((activity) => {
         const recipient = members.find(
@@ -621,6 +657,44 @@ function ThreadConversation({
             ))
         )
       })
+      const messageRow = (
+        <ThreadMessageRow
+          guestFooter={guestFooters?.get(message.id)}
+          message={message}
+          replyTarget={
+            message.inReplyTo ? messagesById.get(message.inReplyTo) : undefined
+          }
+          members={members}
+          identities={identities}
+          targetMembers={targetMembers}
+          targetIdentities={targetIdentities}
+          viewerMemberId={viewerMemberId}
+          viewerIdentityId={viewerIdentityId}
+          implicitResponseIdentityId={implicitResponseIdentityId}
+          activities={
+            visibleActivities.length > 0 ? visibleActivities : NO_ACTIVITIES
+          }
+          groupedWithPrevious={groupedWithPrevious}
+          followsReplyTarget={
+            message.inReplyTo !== undefined &&
+            message.inReplyTo === previous?.id
+          }
+          onReply={composerDisabled ? undefined : reply}
+          onRespond={respond}
+          onAssign={assign}
+          onReact={canReact ? react : undefined}
+          onLoadReplyTarget={canLoadReplyTarget ? loadReplyTarget : undefined}
+          chat={chat}
+          readers={readersByMessage.get(message.id) ?? NO_READERS}
+          onSettleFailed={canSettle ? settleFailed : undefined}
+          onComment={canComment ? comment : undefined}
+          onOpenInfo={canOpenInfo ? openInfo : undefined}
+        />
+      )
+      if (alreadyShown) {
+        deliveries.set(message.id, messageRow)
+        continue
+      }
       if (startsDate) {
         rows.push(
           <MessageScrollerItem
@@ -647,6 +721,7 @@ function ThreadConversation({
           // An arrival lays out at its real size at once: a placeholder size
           // that corrects itself a frame later is a jump.
           eager={
+            guestFooters?.has(message.id) ||
             openedWith.has(message.id) ||
             (chat && message.sequence > newestAtOpen)
           }
@@ -659,47 +734,64 @@ function ThreadConversation({
           }
         >
           <Arrival live={chat && message.sequence > newestAtOpen}>
-            <ThreadMessageRow
-              message={message}
-              replyTarget={
-                message.inReplyTo
-                  ? messagesById.get(message.inReplyTo)
-                  : undefined
-              }
-              members={members}
-              identities={identities}
-              targetMembers={targetMembers}
-              targetIdentities={targetIdentities}
-              viewerMemberId={viewerMemberId}
-              viewerIdentityId={viewerIdentityId}
-              implicitResponseIdentityId={implicitResponseIdentityId}
-              activities={
-                visibleActivities.length > 0 ? visibleActivities : NO_ACTIVITIES
-              }
-              groupedWithPrevious={groupedWithPrevious}
-              followsReplyTarget={
-                message.inReplyTo !== undefined &&
-                message.inReplyTo === previous?.id
-              }
-              onReply={reply}
-              onRespond={respond}
-              onAssign={assign}
-              onReact={canReact ? react : undefined}
-              onLoadReplyTarget={
-                canLoadReplyTarget ? loadReplyTarget : undefined
-              }
-              chat={chat}
-              readers={readersByMessage.get(message.id) ?? NO_READERS}
-              onSettleFailed={canSettle ? settleFailed : undefined}
-              onOpenInfo={canOpenInfo ? openInfo : undefined}
-            />
+            {messageRow}
           </Arrival>
+        </MessageScrollerItem>
+      )
+    }
+    insertGuests(Infinity)
+    const anchored = new Set<string>()
+    for (const [slot, row] of guestSlots) {
+      const id = row.forwarded
+      const target =
+        id && deliveries.has(id) && !anchored.has(id) ? id : undefined
+      if (target) anchored.add(target)
+      const quote = row.replyTo
+      const quotedMessage = quote && messagesById.get(quote.id)
+      const context = quote?.privatePost ? (
+        <ReplyContextButton
+          targetId={quote.id}
+          authorName={quote.privatePost.name}
+          fullMessage={markdownPlainText(quote.privatePost.body)}
+          excerpt={threadExcerpt(quote.privatePost.body, 120)}
+          own={quote.own}
+          onJump={() =>
+            document
+              .querySelector('[data-guest-post="' + CSS.escape(quote.id) + '"]')
+              ?.scrollIntoView({ block: "center", behavior: "smooth" })
+          }
+        />
+      ) : quote ? (
+        <ReplyContext
+          targetId={quote.id}
+          target={quotedMessage}
+          authorName={
+            identities.find((i) => i.id === quotedMessage?.authorIdentityId)
+              ?.name
+          }
+          own={quote.own}
+          onLoadTarget={canLoadReplyTarget ? loadReplyTarget : undefined}
+        />
+      ) : undefined
+      rows[slot] = (
+        <MessageScrollerItem
+          key={"guest:" + row.id}
+          eager
+          messageId={target}
+          id={target ? "thread-message-" + target : undefined}
+        >
+          {row.render(id ? deliveries.get(id) : undefined, context)}
         </MessageScrollerItem>
       )
     }
     return rows
   }, [
+    guestRows,
+    guestFooters,
+    composerDisabled,
     activityByMessage,
+    canComment,
+    comment,
     chat,
     newestAtOpen,
     readersByMessage,
@@ -755,6 +847,7 @@ function ThreadConversation({
             {items}
             {chat && turns ? (
               <TypingRows
+                onOpenInfo={openInfo}
                 turns={turns}
                 members={members}
                 viewerMemberId={viewerMemberId}
@@ -790,6 +883,7 @@ function ThreadConversation({
 }
 
 const ThreadMessageRow = memo(function ThreadMessageRow({
+  guestFooter,
   message,
   replyTarget,
   members,
@@ -810,8 +904,10 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   chat,
   readers,
   onSettleFailed,
+  onComment,
   onOpenInfo,
 }: {
+  guestFooter?: GuestAnswer
   message: ThreadMessage
   replyTarget: ThreadMessage | undefined
   members: ThreadMember[]
@@ -825,7 +921,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   groupedWithPrevious: boolean
   /** The message it replies to is the one right above, so quoting it adds nothing. */
   followsReplyTarget: boolean
-  onReply: (messageId: string) => void
+  onReply?: (messageId: string) => void
   onRespond: (messageId: string) => void
   onAssign: (messageId: string, identityId: string | null) => void
   onReact?: (messageId: string, emoji: string, remove: boolean) => void
@@ -835,10 +931,12 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   /** Members whose place is this message. */
   readers: ThreadMember[]
   onSettleFailed?: SettleFailedAsk
+  onComment?: AddComment
   /** Opens Thread Info from the read avatars. */
   onOpenInfo?: () => void
 }) {
-  const own = message.authorMemberId === viewerMemberId
+  const own =
+    !message.guestDelivery && message.authorMemberId === viewerMemberId
   const react = onReact
     ? (emoji: string, remove: boolean) => onReact(message.id, emoji, remove)
     : undefined
@@ -854,8 +952,9 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   const authorIdentity = identities.find(
     (identity) => identity.id === message.authorIdentityId
   )
-  const authorLabel =
-    own && authorIdentity?.default
+  const authorLabel = message.guestDelivery
+    ? message.guestDelivery.name + " · Guest"
+    : own && authorIdentity?.default
       ? "You"
       : (author?.name ?? "Unknown participant")
   const hideOwnDefaultAuthorLabel = own && authorIdentity?.default === true
@@ -864,8 +963,9 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
         (identity) => identity.id === replyTarget.authorIdentityId
       )
     : undefined
-  const replyAuthorName =
-    replyTarget?.authorMemberId === viewerMemberId
+  const replyAuthorName = replyTarget?.guestDelivery
+    ? replyTarget.guestDelivery.name
+    : replyTarget?.authorMemberId === viewerMemberId
       ? replyAuthor?.default
         ? "You"
         : replyAuthor?.name
@@ -909,10 +1009,7 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   )
   const hasOpenAssignment = message.responseRequest?.status === "open"
 
-  // On a touch screen a tap on the message shows its time and actions, which
-  // a pointer gets by hovering; a tap anywhere else hides them again.
-  const [active, setActive] = useState(false)
-  const rowRef = useRef<HTMLDivElement>(null)
+  const { active, rowRef, toggleOnTap } = useMessageReveal()
   const actionsRef = useRef<HTMLSpanElement>(null)
   // A tap shows your own message's actions where they cover no other text.
   useLayoutEffect(() => {
@@ -931,23 +1028,6 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
         pill.style.removeProperty(side)
     }
   }, [own, active])
-  useEffect(() => {
-    if (!active) return
-    const hide = (event: PointerEvent) => {
-      if (!rowRef.current?.contains(event.target as Node)) setActive(false)
-    }
-    document.addEventListener("pointerdown", hide)
-    return () => document.removeEventListener("pointerdown", hide)
-  }, [active])
-  const toggleOnTap = (event: { target: EventTarget }) => {
-    if (!window.matchMedia("(hover: none)").matches) return
-    const target = event.target as HTMLElement
-    if (
-      target.closest("a,button,input,textarea,[role=button],[data-popup-open]")
-    )
-      return
-    setActive((current) => !current)
-  }
   const showsHeader = !own && !groupedWithPrevious
   const actions = (
     <MessageActions
@@ -964,13 +1044,60 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
         <MessageTime iso={message.createdAt} className={cn(REVEAL, "ps-2")} />
       ) : null}
       {reactButton}
-      <ThreadMessageAction
-        canRespond={canRespond}
-        responseIdentityId={responseIdentityId}
-        messageId={message.id}
-        onReply={onReply}
-        onRespond={onRespond}
-      />
+      {guestFooter?.onReply && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className={cn("rounded-full", REVEAL)}
+                aria-label={"Reply privately to " + guestFooter.replyTo}
+                onClick={guestFooter.onReply}
+              />
+            }
+          >
+            <MessageSquareLock />
+          </TooltipTrigger>
+          <TooltipContent>
+            Reply privately to {guestFooter.replyTo}
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {onComment && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Comment on message"
+                className={cn("rounded-full", REVEAL)}
+                onClick={() =>
+                  onComment(
+                    message,
+                    markdownPlainText(message.body).trim() || message.body
+                  )
+                }
+              />
+            }
+          >
+            <MessageSquarePlus />
+          </TooltipTrigger>
+          <TooltipContent>Comment on message</TooltipContent>
+        </Tooltip>
+      )}
+      {onReply && (
+        <ThreadMessageAction
+          canRespond={canRespond}
+          responseIdentityId={responseIdentityId}
+          messageId={message.id}
+          onReply={onReply}
+          onRespond={onRespond}
+        />
+      )}
       {own && !chat ? (
         <ThreadMessageAssignment
           messageId={message.id}
@@ -986,42 +1113,31 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
   )
 
   return (
-    <Message
+    <ConversationMessage
       ref={rowRef}
-      align={own ? "end" : "start"}
+      own={own}
       data-active={active || undefined}
-      className="gap-2.5"
       onClick={toggleOnTap}
-    >
-      {!own ? (
-        <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent group-has-data-[slot=message-footer]/message:translate-y-0">
-          {showsHeader ? (
-            <ThreadParticipantAvatar participant={author} className="size-7" />
-          ) : (
-            // A grouped message keeps its time in the avatar's place.
-            <MessageTime
-              iso={message.createdAt}
-              className={cn(REVEAL, "text-[0.6875rem]")}
-            />
-          )}
-        </MessageAvatar>
-      ) : null}
-      <MessageContent
-        className={cn(
-          "relative gap-0",
-          own ? "max-w-[85%] sm:max-w-[75%]" : "w-full"
-        )}
-      >
-        {own ? null : actions}
-        {showsHeader ? (
-          // Name and time share a baseline, on a line as tall as the avatar.
-          <MessageHeader className="items-baseline gap-2 px-0">
-            <span className="truncate text-[0.9375rem] leading-7 font-medium text-foreground">
-              {authorLabel}
+      avatar={
+        !own &&
+        (showsHeader ? (
+          message.guestDelivery ? (
+            <span className="grid size-7 place-items-center rounded-full bg-surface-tint text-muted-foreground">
+              <UserRoundIcon className="size-4" />
             </span>
-            <MessageTime iso={message.createdAt} />
-          </MessageHeader>
-        ) : own ? (
+          ) : (
+            <ThreadParticipantAvatar participant={author} className="size-7" />
+          )
+        ) : (
+          // A grouped message keeps its time in the avatar's place.
+          <MessageTime
+            iso={message.createdAt}
+            className={cn(REVEAL, "text-[0.6875rem]")}
+          />
+        ))
+      }
+      author={
+        own ? (
           hideOwnDefaultAuthorLabel ? (
             <span className="sr-only">You</span>
           ) : (
@@ -1032,117 +1148,111 @@ const ThreadMessageRow = memo(function ThreadMessageRow({
               </span>
             </MessageHeader>
           )
-        ) : null}
-        <div
-          className={cn(
-            "relative flex max-w-full min-w-0 flex-col",
-            own && "self-end"
-          )}
-        >
-          {own ? actions : null}
-          <Bubble
-            align={own ? "end" : "start"}
-            variant={own ? "secondary" : "ghost"}
-            className={own ? "max-w-full" : "w-full max-w-full"}
-          >
-            <BubbleContent className={own ? "px-3.5 py-2" : "w-full"}>
-              {message.inReplyTo && !followsReplyTarget ? (
-                <ReplyContext
-                  targetId={message.inReplyTo}
-                  target={replyTarget}
-                  authorName={replyAuthorName}
-                  own={own}
-                  onLoadTarget={onLoadReplyTarget}
-                />
-              ) : null}
-              <ThreadMarkdown messageId={message.id} body={message.body} />
-            </BubbleContent>
-          </Bubble>
-        </div>
-        <MessageReactions
-          reactions={message.reactions}
-          selfId={viewerMemberId}
-          onReact={react}
-          className={cn("mt-1", own && "justify-end")}
-        />
-        {chat ? (
-          // The row of read avatars and failures opens and closes in place,
-          // so lines don't shift when an avatar moves on or a ! appears.
-          <div
-            className="thread-presence"
-            data-closed={hasStatus ? undefined : ""}
-          >
-            <div>
-              <div className={cn("flex pt-1", own && "justify-end")}>
-                <MessageFooter className="h-6 w-fit items-center gap-1 px-0 py-0.5">
-                  {visibleActivities.map((activity) => (
-                    <FailedAskMark
-                      key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
-                      activity={activity}
-                      participantName={
-                        identities.find(
-                          (identity) => identity.id === activity.identityId
-                        )?.name ??
-                        members.find(
-                          (member) => member.id === activity.participantId
-                        )?.name ??
-                        "The agent"
-                      }
-                      onSettle={onSettleFailed}
-                    />
-                  ))}
-                  {readers.length > 0 ? (
-                    <ReadAvatars readers={readers} onOpen={onOpenInfo} />
-                  ) : null}
-                </MessageFooter>
+        ) : showsHeader ? (
+          authorLabel
+        ) : null
+      }
+      time={<MessageTime iso={message.createdAt} />}
+      actions={actions}
+      footer={
+        <>
+          {guestFooter?.footer}
+          <MessageReactions
+            reactions={message.reactions}
+            selfId={viewerMemberId}
+            onReact={react}
+            className={cn("mt-1", own && "justify-end")}
+          />
+          {chat ? (
+            // The row of read avatars and failures opens and closes in place,
+            // so lines don't shift when an avatar moves on or a ! appears.
+            <div
+              className="thread-presence"
+              data-closed={hasStatus ? undefined : ""}
+            >
+              <div>
+                <div className={cn("flex pt-1", own && "justify-end")}>
+                  <MessageFooter className="h-6 w-fit items-center gap-1 px-0 py-0.5">
+                    {visibleActivities.map((activity) => (
+                      <FailedAskMark
+                        key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
+                        activity={activity}
+                        participantName={
+                          identities.find(
+                            (identity) => identity.id === activity.identityId
+                          )?.name ??
+                          members.find(
+                            (member) => member.id === activity.participantId
+                          )?.name ??
+                          "The agent"
+                        }
+                        onSettle={onSettleFailed}
+                      />
+                    ))}
+                    {readers.length > 0 ? (
+                      <ReadAvatars readers={readers} onOpen={onOpenInfo} />
+                    ) : null}
+                  </MessageFooter>
+                </div>
               </div>
             </div>
-          </div>
-        ) : hasStatus ? (
-          <MessageFooter
-            className={cn(
-              "mt-1.5 w-fit flex-col items-start gap-1 px-0",
-              own && "items-end text-end"
-            )}
-          >
-            <div
+          ) : hasStatus ? (
+            <MessageFooter
               className={cn(
-                "flex min-w-0 flex-col gap-1 text-xs text-muted-foreground",
-                own && "items-end"
+                "mt-1.5 w-fit flex-col items-start gap-1 px-0",
+                own && "items-end text-end"
               )}
             >
-              {canRespond ? (
-                <ThreadMessageStatus
-                  kind="assigned"
-                  label="Assigned to you"
-                  emphasized
-                />
-              ) : showNamedAssignment ? (
-                <ThreadMessageStatus
-                  kind="assigned"
-                  label={`Assigned to ${formatNames(requestedNames)}`}
-                />
-              ) : null}
-              {visibleActivities.map((activity) => (
-                <ThreadActivityMarker
-                  key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
-                  activity={activity}
-                  participantName={
-                    identities.find(
-                      (identity) => identity.id === activity.identityId
-                    )?.name ??
-                    members.find(
-                      (member) => member.id === activity.participantId
-                    )?.name ??
-                    "The recipient"
-                  }
-                />
-              ))}
-            </div>
-          </MessageFooter>
-        ) : null}
-      </MessageContent>
-    </Message>
+              <div
+                className={cn(
+                  "flex min-w-0 flex-col gap-1 text-xs text-muted-foreground",
+                  own && "items-end"
+                )}
+              >
+                {canRespond ? (
+                  <ThreadMessageStatus
+                    kind="assigned"
+                    label="Assigned to you"
+                    emphasized
+                  />
+                ) : showNamedAssignment ? (
+                  <ThreadMessageStatus
+                    kind="assigned"
+                    label={`Assigned to ${formatNames(requestedNames)}`}
+                  />
+                ) : null}
+                {visibleActivities.map((activity) => (
+                  <ThreadActivityMarker
+                    key={`${activity.messageId}:${activity.identityId ?? activity.participantId}`}
+                    activity={activity}
+                    participantName={
+                      identities.find(
+                        (identity) => identity.id === activity.identityId
+                      )?.name ??
+                      members.find(
+                        (member) => member.id === activity.participantId
+                      )?.name ??
+                      "The recipient"
+                    }
+                  />
+                ))}
+              </div>
+            </MessageFooter>
+          ) : null}
+        </>
+      }
+    >
+      {message.inReplyTo && !followsReplyTarget ? (
+        <ReplyContext
+          targetId={message.inReplyTo}
+          target={replyTarget}
+          authorName={replyAuthorName}
+          own={own}
+          onLoadTarget={onLoadReplyTarget}
+        />
+      ) : null}
+      <ThreadMarkdown messageId={message.id} body={message.body} />
+    </ConversationMessage>
   )
 })
 
@@ -1169,32 +1279,6 @@ function Arrival({ live, children }: { live: boolean; children: ReactNode }) {
         {children}
       </div>
     </div>
-  )
-}
-
-/**
- * A message's actions float at its top end, on a pill while the message is
- * hovered or tapped, so they take no room from its name line or text.
- */
-function MessageActions({
-  ref,
-  className,
-  children,
-}: {
-  ref?: Ref<HTMLSpanElement>
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <span
-      ref={ref}
-      className={cn(
-        "message-floating absolute end-0 top-0 z-10 flex w-max items-center gap-0.5 whitespace-nowrap",
-        className
-      )}
-    >
-      {children}
-    </span>
   )
 }
 
@@ -1417,6 +1501,7 @@ function ReadAvatars({
  * dots. A hold that runs out without word disappears when it does.
  */
 function TypingRows({
+  onOpenInfo,
   turns,
   members,
   viewerMemberId,
@@ -1426,6 +1511,7 @@ function TypingRows({
   turns: ThreadHeldTurn[]
   members: ThreadMember[]
   viewerMemberId: string
+  onOpenInfo: () => void
   /** Nothing above it in the conversation. */
   first: boolean
   /** Who wrote the message that arrived last, if one arrived while open. */
@@ -1455,23 +1541,21 @@ function TypingRows({
         <div>
           <div className={gap}>
             <Message align="start" className="gap-2.5">
-              <MessageAvatar className="size-7 min-w-7 self-start overflow-visible bg-transparent">
+              <button
+                type="button"
+                aria-label={`Show ${member.name}’s progress`}
+                disabled={!open}
+                onClick={onOpenInfo}
+                className="relative flex items-center gap-2.5 rounded-full after:absolute after:-inset-2 focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 <ThreadParticipantAvatar
                   participant={member}
                   className="size-7"
                 />
-              </MessageAvatar>
-              <MessageContent className="gap-0">
-                <div
-                  role={open ? "status" : undefined}
-                  aria-label={open ? `${member.name} is working` : undefined}
-                  className="typing-dots flex h-7 items-center gap-1 text-muted-foreground"
-                >
-                  <span className="size-1.5 rounded-full bg-current" />
-                  <span className="size-1.5 rounded-full bg-current" />
-                  <span className="size-1.5 rounded-full bg-current" />
-                </div>
-              </MessageContent>
+                <TypingDots
+                  aria-label={open ? member.name + " is working" : undefined}
+                />
+              </button>
             </Message>
           </div>
         </div>
@@ -1572,35 +1656,16 @@ function ThreadMessageAction({
   onReply: (messageId: string) => void
   onRespond: (messageId: string) => void
 }) {
-  const label = canRespond ? "Respond" : "Reply"
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            className={cn(
-              "rounded-full",
-              // Asked of the viewer, it stays in view and in cobalt.
-              canRespond ? "text-primary-text hover:text-primary-text" : REVEAL
-            )}
-            aria-label={label}
-            onClick={() => {
-              if (canRespond && responseIdentityId) {
-                onRespond(messageId)
-              } else {
-                onReply(messageId)
-              }
-            }}
-          />
-        }
-      >
-        <CornerUpLeftIcon />
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <ThreadReplyButton
+      label={canRespond ? "Respond" : "Reply"}
+      respond={canRespond}
+      onClick={() =>
+        canRespond && responseIdentityId
+          ? onRespond(messageId)
+          : onReply(messageId)
+      }
+    />
   )
 }
 
@@ -1732,12 +1797,14 @@ function ReplyContextButton({
   authorName,
   excerpt,
   own,
+  onJump,
 }: {
   targetId: string
   fullMessage: string
   authorName: string
   excerpt: string
   own: boolean
+  onJump?: () => void
 }) {
   const jumpToMessage = useContext(JumpToMessageContext)
   return (
@@ -1752,11 +1819,13 @@ function ReplyContextButton({
                 ? "quoted mb-2 block w-full text-left text-sm leading-5 transition-colors outline-none hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
                 : "quoted mb-2 block max-w-full text-left text-sm leading-5 transition-colors outline-none hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
             }
-            onClick={() =>
-              jumpToMessage(targetId, {
-                align: "center",
-                behavior: "smooth",
-              })
+            onClick={
+              onJump ??
+              (() =>
+                jumpToMessage(targetId, {
+                  align: "center",
+                  behavior: "smooth",
+                }))
             }
           />
         }

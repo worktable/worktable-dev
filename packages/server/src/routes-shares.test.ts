@@ -20,6 +20,12 @@ import {
   runWithPreviewBrowserPool,
 } from "./document-preview-browser.ts"
 import { renameDocAndSync } from "./doc-rename.ts"
+import { threadsRouter } from "./routes/threads.ts"
+import { postThreadMessage } from "./thread-service.ts"
+import { createToken, verifyToken } from "./token-store.ts"
+import { resolveParticipant } from "./participant-store.ts"
+import { secret } from "./thread-guest-store.ts"
+import { closeVisitorCommentStores } from "./visitor-comment-store.ts"
 import { ownerIdentity } from "./auth.ts"
 import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
 import { gatewayAdmits } from "./hosted.ts"
@@ -58,6 +64,7 @@ function app(): Hono {
       })
     return proceed()
   })
+  next.route("/api/threads", threadsRouter)
   next.route("/api/shares", sharesRouter)
   next.route("/public/share", publicSharesRouter)
   return next
@@ -204,6 +211,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  closeVisitorCommentStores()
   closeShareLinkStores()
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
@@ -214,6 +222,62 @@ afterEach(async () => {
     rm(workspaceDir, { recursive: true, force: true }),
   ])
 })
+
+it("invites one guest through Cloud without exposing a tenant or a general thread session", async () => {
+  const owner = ownerIdentity()
+  owner.principal.id = "workos:user_owner"
+  const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })
+  const { participant } = await resolveParticipant((await verifyToken(token))!)
+  const { threadId } = await postThreadMessage(owner, {
+    location: { kind: "worktable" },
+    to: participant.id,
+    body: "Earlier private note",
+    expectsReply: false,
+    idempotencyKey: "first",
+  })
+  const settings = {
+    access: "view",
+    review: "both",
+    agents: [],
+    approveJoin: false,
+    expiresAt: Date.now() + 60000,
+  }
+  const manage = (op: string, fingerprint?: string) =>
+    app().request("/api/threads/" + threadId + "/guests", {
+      method: "POST",
+      headers: { ...admittedHeaders(true), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op,
+        settings,
+        note: "A new introduction",
+        fingerprint,
+      }),
+    })
+  const preview = await manage("preview")
+  expect(preview.status).toBe(200)
+  const { fingerprint } = (await preview.json()) as { fingerprint: string }
+  const created = await manage("create", fingerprint)
+  expect(created.status).toBe(200)
+  const { link } = (await created.json()) as { link: string }
+  const [url, capability] = link.split("#")
+  expect(url).toBe("https://share.worktable.cloud/s/workspace_cloud_123/thread")
+  const joinGuest = (viaGateway: boolean) =>
+    app().request("/public/share/thread", {
+      method: "POST",
+      headers: {
+        ...(viaGateway ? admittedHeaders() : {}),
+        "Content-Type": "application/json",
+        "x-worktable-share-capability": capability!,
+      },
+      body: JSON.stringify({ op: "join", device: secret(), name: "Guest" }),
+    })
+  expect((await joinGuest(false)).status).toBe(403)
+  const joined = await joinGuest(true)
+  expect(joined.status).toBe(200)
+  const visible = await joined.text()
+  expect(visible).toContain("A new introduction")
+  expect(visible).not.toContain("Earlier private note")
+}, 30000)
 
 describe("Cloud document share HTTP boundary", () => {
   it("issues a stable short address that resolves through the gateway until revoked", async () => {

@@ -8,12 +8,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { Link, useRouterState, type LinkProps } from "@tanstack/react-router"
+import { parseSelectedThread } from "@/lib/thread-list-view"
 import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query"
+  Link,
+  useMatch,
+  useRouterState,
+  type LinkProps,
+} from "@tanstack/react-router"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Database,
   History,
@@ -95,7 +97,9 @@ const ANY = "any"
 interface LinkTarget {
   to: string
   params?: Record<string, string>
-  search?: Record<string, string>
+  search?:
+    | Record<string, string>
+    | ((previous: Record<string, unknown>) => Record<string, unknown>)
 }
 
 interface Row {
@@ -171,11 +175,40 @@ function place(spaceName: string | undefined, folder: string | undefined) {
 function resultRow(
   result: FoundResult,
   spaces: ReadonlyMap<string, SpaceFile>,
-  worktableName: string
+  worktableName: string,
+  inThread: boolean
 ): Row {
   if (result.type === "thread") {
     // Opens at the message that matched, in the thread's own place.
     const search = { message: result.messageId }
+    if (inThread) {
+      return {
+        key: `result:message:${result.messageId}`,
+        title: result.author || result.title,
+        icon: <MessageCircle className={ICON} />,
+        action: countMessageOpening,
+        target: {
+          to: ".",
+          search: (previous: Record<string, unknown>) => ({
+            ...previous,
+            ...search,
+          }),
+        },
+        excerpt: result.excerpt,
+        location: result.createdAt
+          ? place(
+              new Date(result.createdAt).toLocaleString([], {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+              undefined
+            )
+          : undefined,
+      }
+    }
     return {
       key: `result:thread:${result.spaceId ?? ""}:${result.threadId}`,
       title: result.title,
@@ -186,7 +219,10 @@ function resultRow(
         result.location.kind === "space"
           ? {
               to: "/spaces/$spaceId/threads/$",
-              params: { spaceId: result.location.spaceId, _splat: result.threadId },
+              params: {
+                spaceId: result.location.spaceId,
+                _splat: result.threadId,
+              },
               search,
             }
           : {
@@ -377,6 +413,22 @@ function PaletteBody({
   onClose: () => void
 }) {
   const listId = useId()
+  const local = useMatch({
+    from: "/spaces/$spaceId/threads/$",
+    shouldThrow: false,
+  })
+  const global = useMatch({ from: "/threads/$", shouldThrow: false })
+  const selected = parseSelectedThread(global?.params._splat)
+  const [scope, setScope] = useState(() => {
+    const threadId = local?.params._splat ?? selected.threadId
+    if (!threadId) return null
+    const spaceId =
+      local?.params.spaceId ??
+      (selected.location.kind === "space"
+        ? selected.location.spaceId
+        : undefined)
+    return { threadId, spaceId, kind: "thread" as const }
+  })
   const currentPath = useRouterState({ select: (s) => s.location.pathname })
   const workspace = useWorkspace().data
   const worktableName = workspace?.name ?? "Worktable"
@@ -405,8 +457,10 @@ function PaletteBody({
       maxResults: 50,
       includeArchived: true,
       archivedLast: true,
-      ...(kind ? { kind } : {}),
-      ...(spaceId ? { spaceId } : {}),
+      ...(scope ?? {
+        ...(kind ? { kind } : {}),
+        ...(spaceId ? { spaceId } : {}),
+      }),
     })
   // Typing rests before a new search is sent; a search the tab has already
   // answered shows at once.
@@ -424,7 +478,10 @@ function PaletteBody({
   } = useQuery({
     ...searchFor(searched),
     select: (answer) => answer,
-    placeholderData: keepPreviousData,
+    // A message hit and a workspace hit have different destinations. Never
+    // show a previous scope's links while the next search is in flight.
+    placeholderData: (previous, query) =>
+      query?.queryKey[1].threadId === scope?.threadId ? previous : undefined,
   })
   const results = found?.results
   // The rows on screen answer what is typed now, not an earlier query.
@@ -499,12 +556,16 @@ function PaletteBody({
 
   // The words typed, and the words a misspelled one was searched as.
   const tokens = useMemo(
-    () => [...searched.split(/\s+/).filter(Boolean), ...(found?.corrected ?? [])],
+    () => [
+      ...searched.split(/\s+/).filter(Boolean),
+      ...(found?.corrected ?? []),
+    ],
     [searched, found?.corrected]
   )
 
   const rows = useMemo<Row[]>(() => {
     if (!typed) {
+      if (scope) return []
       // Only pages in Spaces this person can still open.
       const reachable = recent
         .filter((open) => {
@@ -520,7 +581,9 @@ function PaletteBody({
     }
     // A filter narrows to content, so places only show without one.
     const placeRows =
-      kind === null && spaceId === null ? matchPlaces(places, typed) : []
+      !scope && kind === null && spaceId === null
+        ? matchPlaces(places, typed)
+        : []
     const found: Row[] = placeRows.map((place) => ({
       key: `place:${place.id}`,
       title: place.name,
@@ -531,7 +594,7 @@ function PaletteBody({
     let archived = false
     // A search that failed shows none of an earlier query's results.
     for (const result of searched && !isError ? (results ?? []) : []) {
-      const row = resultRow(result, spacesById, worktableName)
+      const row = resultRow(result, spacesById, worktableName, !!scope)
       if (result.archived && !archived) {
         archived = true
         row.heading = "Archived"
@@ -551,6 +614,7 @@ function PaletteBody({
     isError,
     kind,
     spaceId,
+    scope,
   ])
 
   // The row the keys act on: the one last pointed at or moved to, or the
@@ -642,7 +706,7 @@ function PaletteBody({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="go"
-          placeholder={`Search ${worktableName}…`}
+          placeholder={scope ? "Search messages…" : `Search ${worktableName}…`}
           className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
         />
         {isMobile && (
@@ -656,36 +720,58 @@ function PaletteBody({
       </div>
 
       <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
-        <FilterMenu
-          label="File Type"
-          anyLabel="Any File Type"
-          value={kind}
-          valueLabel={kindLabel}
-          options={KINDS.map((item) => ({
-            value: item.kind,
-            label: item.label,
-            icon: item.formatId ? (
-              <DocumentFormatIcon formatId={item.formatId} className={ICON} />
-            ) : item.kind === "thread" ? (
-              <MessageCircle className={ICON} />
-            ) : (
-              <Database className={ICON} />
-            ),
-          }))}
-          onChange={(next) =>
-            onKindChange(KINDS.find((item) => item.kind === next)?.kind ?? null)
-          }
-          returnFocus={input}
-        />
-        <FilterMenu
-          label="Space"
-          anyLabel="Any Space"
-          value={spaceId}
-          valueLabel={spaceName}
-          options={spaceOptions}
-          onChange={onSpaceChange}
-          returnFocus={input}
-        />
+        {scope ? (
+          <button
+            type="button"
+            className="well well-interactive flex h-8 items-center gap-2 rounded-full bg-surface-selected px-3 text-sm"
+            aria-label="Remove This thread filter"
+            onClick={() => {
+              setScope(null)
+              setActiveKey(null)
+              input.current?.focus()
+            }}
+          >
+            This thread <X className="size-3.5" />
+          </button>
+        ) : (
+          <>
+            <FilterMenu
+              label="File Type"
+              anyLabel="Any File Type"
+              value={kind}
+              valueLabel={kindLabel}
+              options={KINDS.map((item) => ({
+                value: item.kind,
+                label: item.label,
+                icon: item.formatId ? (
+                  <DocumentFormatIcon
+                    formatId={item.formatId}
+                    className={ICON}
+                  />
+                ) : item.kind === "thread" ? (
+                  <MessageCircle className={ICON} />
+                ) : (
+                  <Database className={ICON} />
+                ),
+              }))}
+              onChange={(next) =>
+                onKindChange(
+                  KINDS.find((item) => item.kind === next)?.kind ?? null
+                )
+              }
+              returnFocus={input}
+            />
+            <FilterMenu
+              label="Space"
+              anyLabel="Any Space"
+              value={spaceId}
+              valueLabel={spaceName}
+              options={spaceOptions}
+              onChange={onSpaceChange}
+              returnFocus={input}
+            />
+          </>
+        )}
       </div>
 
       <div

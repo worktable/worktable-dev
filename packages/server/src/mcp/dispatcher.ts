@@ -1596,6 +1596,7 @@ async function _dispatchOperationInner(
         parsed.waitSeconds,
         parsed.threadLocationVersion,
         {
+          guestMessages: parsed.guestMessages === true,
           // Comment text goes only to credentials that may read comments.
           comments:
             parsed.comments === true &&

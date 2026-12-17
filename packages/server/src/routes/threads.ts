@@ -1,3 +1,4 @@
+import { manageGuests, hasInvitations } from "./thread-guests.ts"
 import { Hono } from "hono"
 import { z } from "zod"
 import {
@@ -52,6 +53,7 @@ import {
 } from "../file-uploads.ts"
 import {
   keepThreadUpload,
+  sharedThreadItems,
   threadFilesIn,
   threadUploadAdmission,
   openThreadFile,
@@ -67,6 +69,7 @@ import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
+  privateToAgent: z.literal(true).optional(),
   attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).optional(),
   title: ThreadTitleSchema.optional(),
   to: z.string().trim().min(1).optional(),
@@ -155,6 +158,10 @@ function requireThreadScope(
 }
 
 export const threadsRouter = new Hono()
+threadsRouter.post("/:threadId/guests", async (c) => {
+  const denied = requireUploadAccess(c)
+  return denied ?? manageGuests(c, routeLocation(c), c.req.param("threadId"))
+})
 
 function routeLocation(
   c: Parameters<Parameters<Hono["onError"]>[0]>[1]
@@ -295,14 +302,27 @@ threadsRouter.get("/", async (c) => {
     )
   }
   try {
+    const reviews = await import("../thread-guests.ts")
+      .then((m) => m.pendingGuestReviews(c.get("identity")))
+      .catch(() => [])
+    const counts = new Map(
+      reviews.map((item) => [item.threadId, item.guestReviews])
+    )
     const summaries = await listThreadSummaries(
       c.get("identity"),
       parsedLocation.location,
       participantId,
       parsedDeliveryState.data,
-      parsedArchived.data
+      parsedArchived.data,
+      "all",
+      new Set(counts.keys())
     )
-    return c.json({ threads: summaries.map(threadListItem) })
+    return c.json({
+      threads: summaries.map((summary) => ({
+        ...threadListItem(summary),
+        guestReviews: counts.get(summary.id),
+      })),
+    })
   } catch (error) {
     return errorResponse(c, error)
   }
@@ -364,6 +384,17 @@ threadsRouter.delete("/uploads/:id", async (c) => {
   const { participant } = await resolveParticipant(c.get("identity"))
   await removeThreadUpload(participant.id, c.req.param("id"))
   return c.body(null, 204)
+})
+
+threadsRouter.get("/:threadId/shared", async (c) => {
+  const denied = requireThreadScope(c, "threads:read")
+  if (denied) return denied
+  try {
+    const thread = await readThread(routeLocation(c), c.req.param("threadId"))
+    return c.json(sharedThreadItems(thread))
+  } catch (error) {
+    return errorResponse(c, error)
+  }
 })
 
 threadsRouter.get("/:threadId/files/:id", async (c) => {
@@ -455,6 +486,7 @@ threadsRouter.post("/", async (c) => {
     const posted = await postThreadMessageWithStored(c.get("identity"), {
       ...parsed.data,
       location: routeLocation(c),
+      guestAudience: parsed.data.privateToAgent ? "private" : undefined,
     })
     return c.json({ ...posted.result, message: posted.message }, 201)
   } catch (error) {
@@ -614,7 +646,11 @@ threadsRouter.get("/:threadId", async (c) => {
         messageIds: read.messages.map((message) => message.id),
       })
     }
-    return c.json({ ...read, canRename: canManageThreads(c) })
+    return c.json({
+      ...read,
+      canRename: canManageThreads(c),
+      ...((await hasInvitations(c, read.thread.id)) ? { hasGuests: true } : {}),
+    })
   } catch (error) {
     return errorResponse(c, error)
   }
@@ -709,6 +745,7 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       ...parsed.data,
       location: routeLocation(c),
       threadId: c.req.param("threadId"),
+      guestAudience: parsed.data.privateToAgent ? "private" : undefined,
     })
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {

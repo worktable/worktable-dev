@@ -290,7 +290,7 @@ class Connector:
                 else f"{deliveries.INTERRUPTED_NOTE}\n\n{message_body}"
                 if claimed.get("interrupted")
                 else message_body,
-                sender=deliveries.sender(claimed),
+                sender=deliveries.speaker(claimed, claimed["message"]),
                 group=len((claimed.get("thread") or {}).get("members") or []) > 2,
                 name_thread=deliveries.names_thread(claimed),
                 reply_expected=not deliveries.quiet_allowed(claimed) if claimed.get("turn") else None,
@@ -431,7 +431,7 @@ class Connector:
                             thread_id=claimed["threadId"],
                             thread_title=(claimed.get("thread") or {}).get("title") or "Worktable thread",
                             body=deliveries.moved_text(moved, not quiet),
-                            sender=deliveries.sender(claimed),
+                            sender=deliveries.speaker(claimed, claimed["message"]),
                             group=len((claimed.get("thread") or {}).get("members") or []) > 2,
                             reply_expected=not quiet,
                         )

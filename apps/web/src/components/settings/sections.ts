@@ -248,7 +248,9 @@ export function getSettingsSections(
     ...(general ? [cloud ? CLOUD_GENERAL : GENERAL] : []),
     TEAM,
     AGENTS,
-    ...(capabilities.shareLinks ? [SHARING] : []),
+    ...(capabilities.shareLinks || capabilities.threadSharingPolicy
+      ? [SHARING]
+      : []),
     ...(cloud && capabilities.cloudAccount ? [BILLING] : []),
     ...(!cloud && capabilities.workspaceUrl ? [REMOTE] : []),
     ...(data ? [DATA] : []),

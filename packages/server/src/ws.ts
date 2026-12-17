@@ -75,6 +75,7 @@ interface OutgoingMessage {
     | "share_policy_changed"
     | "navigation_changed"
     | "setup_changed"
+    | "thread_guests_changed"
     | "visitor_comments_changed"
     | "storage_counted"
     | "error"
@@ -502,6 +503,7 @@ function canReceive(ws: WsClient, msg: OutgoingMessage): boolean {
   )
     return false
   switch (msg.type) {
+    case "thread_guests_changed":
     case "visitor_comments_changed":
       // This private event must use sendToPeopleWithAccess exclusively.
       return false

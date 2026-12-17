@@ -642,7 +642,10 @@ test("creates and edits password links without retaining a password in the form"
   await expect(passwordSwitch).toBeDisabled()
   const newPassword = dialog.getByLabel("Link password", { exact: true })
   await expect(newPassword).toHaveAttribute("required", "")
-  // Closing the row doesn't let the link through without its password.
+  // The suggested passphrase is editable. Clearing it must still prevent
+  // creating an unprotected link, even when the field is collapsed.
+  await expect(newPassword).toHaveValue(/^.{8,128}$/)
+  await newPassword.clear()
   const passwordRow = dialog.getByRole("button", { name: /^Password/ })
   await passwordRow.click()
   await expect(newPassword).toBeHidden()

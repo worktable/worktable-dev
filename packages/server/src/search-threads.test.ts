@@ -148,6 +148,24 @@ describe("thread search", () => {
 
     expect(await find(app, "narwhal", "&kinds=doc")).toEqual([])
     expect(await find(app, "narwhal", "&kinds=thread")).toHaveLength(2)
+    const scope = `&spaceId=launch&threadId=${threadId}&includeArchived=true&archivedLast=true`
+    await call(app, "POST", `/api/spaces/launch/threads/${threadId}/messages`, {
+      body: "Second narwhal sighting.",
+      idempotencyKey: "search-second-sighting",
+    })
+    const sibling = await call(app, "POST", "/api/spaces/launch/threads", {
+      to: "Atlas",
+      body: "Another narwhal census.",
+      idempotencyKey: "search-sibling",
+    })
+    expect(sibling.status).toBe(201)
+    const messages = await find(app, "narwhal", scope)
+    expect(messages.map((hit) => hit.sequence).sort()).toEqual([2, 3])
+    expect(messages.every((hit) => hit.createdAt && hit.author === "Finn")).toBe(true)
+    expect((await find(app, "observatory", scope)).map((hit) => hit.sequence)).toEqual([1])
+    expect(await find(app, "narwhal", `&threadId=${threadId}`)).toEqual([])
+    expect((await find(app, "narwhal", `&threadId=${generalId}`)).map((hit) => hit.threadId)).toEqual([generalId])
+    expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal", scope)).toEqual([])
     // A reader without threads:read finds none.
     expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal")).toEqual([])
   })

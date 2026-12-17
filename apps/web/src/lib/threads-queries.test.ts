@@ -10,6 +10,8 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import {
   applyPostedThreadMessage,
   applyThreadAssignment,
+} from "./use-thread-mutations"
+import {
   mergeThreadPage,
   refreshThreadWindow,
   threadQueryKeys,

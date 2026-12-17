@@ -83,7 +83,7 @@ function PendingRow({
     item.kind === "agentJoinRequest"
       ? "asked to add this agent"
       : item.kind === "threadRequest"
-      ? "asked you"
+      ? item.guestReviews ? "needs review" : "asked you"
       : item.kind === "commentRequest"
         ? "commented"
         : item.kind === "deliveryFailed"
@@ -104,7 +104,8 @@ function PendingRow({
   // A request can be let go without an answer; the other kinds end where
   // they are acted on.
   const canMarkDone =
-    item.kind === "threadRequest" || item.kind === "commentRequest"
+    (item.kind === "threadRequest" && !item.guestReviews) ||
+    item.kind === "commentRequest"
   const className = cn(
     "group grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-px rounded-xl px-2.5 py-3 transition-colors hover:bg-surface-hover",
     // Where nothing hovers, Done always shows, so the row keeps room for it.

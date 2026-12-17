@@ -1,5 +1,6 @@
-import { threadFileFromHref } from "@worktable/types"
-import { FileText } from "lucide-react"
+import { useJumpToMessage } from "@/lib/message-openings"
+import { threadFileFromHref, threadDocFromHref } from "@worktable/types"
+import { CornerUpLeft, FileText } from "lucide-react"
 import { threadBase } from "@/lib/threads-api"
 import { ThreadAttachment } from "./thread-attachment"
 import {
@@ -73,13 +74,14 @@ export function ThreadMarkdownProvider({
   )
 }
 
-function ThreadDocLink({
-  path,
+export function ThreadDocLink({
+  doc,
   children,
 }: {
-  path: string
+  doc: { spaceId: string; documentId: string }
   children: ReactNode
 }) {
+  const path = `/api/spaces/${doc.spaceId}/documents/reference?id=${doc.documentId}`
   const navigate = useNavigate()
   return (
     <a
@@ -117,6 +119,27 @@ function ThreadDocLink({
   )
 }
 
+function SourceMessageLink({
+  id,
+  children,
+}: {
+  id: string
+  children: ReactNode
+}) {
+  const jump = useJumpToMessage()
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1 font-medium text-primary-text hover:underline"
+      title="Go to original message"
+      onClick={() => jump(id)}
+    >
+      <CornerUpLeft className="size-3.5" />
+      {children}
+    </button>
+  )
+}
+
 const remarkPlugins = [remarkGfm]
 
 const components: Components = {
@@ -141,6 +164,10 @@ const components: Components = {
     const { threadId, location, worktableOrigins } = useContext(
       ThreadMarkdownContext
     )
+    if (/^#msg_[A-Za-z0-9_-]{12,}$/.test(href))
+      return (
+        <SourceMessageLink id={href.slice(1)}>{children}</SourceMessageLink>
+      )
     const file = threadFileFromHref(href)
     if (file && threadId)
       return (
@@ -155,17 +182,8 @@ const components: Components = {
           }
         />
       )
-    const doc = href.match(
-      /^\/spaces\/([a-zA-Z0-9_-]+)\/documents\/[^?]+\?wtRef=([a-zA-Z0-9_-]+)$/
-    )
-    if (doc)
-      return (
-        <ThreadDocLink
-          path={`/api/spaces/${doc[1]}/documents/reference?id=${doc[2]}`}
-        >
-          {children}
-        </ThreadDocLink>
-      )
+    const doc = threadDocFromHref(href)
+    if (doc) return <ThreadDocLink doc={doc}>{children}</ThreadDocLink>
     const renderedHref = renderThreadLinkHref(location, href, worktableOrigins)
     return renderedHref ? (
       <a
@@ -248,7 +266,7 @@ export const ThreadMarkdown = memo(function ThreadMarkdown({
   body: string
 }) {
   return (
-    <div className="typeset typeset-thread">
+    <div data-thread-body={messageId} className="typeset typeset-thread">
       {parseThreadMarkdown(messageId, body)}
     </div>
   )

@@ -152,6 +152,8 @@ export interface DeploymentInfo {
     /** This person can choose the MCP tools offered by this install. */
     manageAgentPreviews?: boolean
     documentSharing: boolean
+    /** This person can manage guest thread access on this install. */
+    threadSharingPolicy?: boolean
     /** This person may see and manage share links in Settings → Sharing. */
     shareLinks: boolean
     /** File features are on: off only where WORKTABLE_FILES=0. */

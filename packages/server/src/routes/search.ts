@@ -30,6 +30,10 @@ searchRouter.get("/", async (c) => {
   }
 
   const spaceId = c.req.query("spaceId") || undefined;
+  const threadId = c.req.query("threadId");
+  if (threadId !== undefined && !/^thr_[A-Za-z0-9_-]{12,}$/.test(threadId)) {
+    return c.json({ error: "Invalid thread", code: "BAD_REQUEST" }, 400);
+  }
   const searchBlocks = c.req.query("searchBlocks") !== "false";
   const includeArchived = c.req.query("includeArchived") === "true";
   // The app's order: archived results marked, after the rest.
@@ -48,6 +52,7 @@ searchRouter.get("/", async (c) => {
 
   const { results, complete, corrected } = await searchWithStatus(query, {
     spaceId,
+    threadId,
     searchBlocks,
     includeArchived,
     archivedLast,
@@ -61,7 +66,7 @@ searchRouter.get("/", async (c) => {
   // a Doc, so a search for other kinds has none.
   const found =
     hasScope(c.get("identity")?.scopes ?? [], "documents:read") &&
-    (!kinds || kinds.includes("doc"))
+    !threadId && (!kinds || kinds.includes("doc"))
       ? await withSkills(c.get("identity"), query, results, { spaceId, maxResults })
       : results;
 

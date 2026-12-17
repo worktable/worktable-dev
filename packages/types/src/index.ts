@@ -131,7 +131,9 @@ export interface ThreadSearchResult {
   /** The thread's Space; absent for a thread of the whole Worktable. */
   spaceId?: string;
   threadId: string;
-  /** The message that matched best, and its place in the thread. */
+  /** Present when searching within one conversation. */
+  author?: string;
+  createdAt?: string;
   messageId: string;
   sequence: number;
   title: string;
@@ -196,3 +198,4 @@ export * from "./grok-bot.ts";
 export * from "./document-preview.ts";
 export * from "./passage-edit";
 export * from "./thread-files";
+export * from "./thread-guests"

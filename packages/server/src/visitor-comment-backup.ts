@@ -10,6 +10,7 @@ import { getAppDir } from "./app-storage.ts"
 import { getWorkspaceRoot } from "./workspace.ts"
 import { runBackupCommand } from "./workspace-backup-worker.ts"
 import {
+  initializeGuestDatabase,
   initializeVisitorCommentDatabase,
   prepareVisitorCommentStore,
   closeVisitorCommentStores,
@@ -144,6 +145,27 @@ export async function writeVisitorCommentCapture(
         db.query(
           `INSERT INTO ${table} SELECT * FROM source.${table} WHERE worktableId=?`
         ).run(worktableId)
+      // Keep the exchange for the reviewer without restoring an invitation,
+      // browser, password or outstanding authority to deliver a guest request.
+      if (
+        db
+          .query(
+            "SELECT 1 FROM source.sqlite_master WHERE name='guest_invites'"
+          )
+          .get()
+      ) {
+        initializeGuestDatabase(db)
+        db.query(
+          `INSERT INTO guest_invites
+          SELECT ?,id,'closed:'||id,thread,version,
+            json_set(json_remove(payload,'$.device','$.passwordHash','$.awaiting'),
+              '$.closed',json('true'),'$.waiting',json('false'))
+          FROM source.guest_invites WHERE json_extract(payload,'$.worktableId')=?`
+        ).run("history:" + worktableId, worktableId)
+        db.exec(
+          "INSERT INTO guest_files SELECT * FROM source.guest_files WHERE invite IN (SELECT id FROM guest_invites)"
+        )
+      }
       // Inserts fire the live schema's triggers. Keep the source's logical
       // checkpoint, independently of the unrelated rows we never copied.
       db.query(
@@ -216,6 +238,17 @@ async function verifiedBytes(
     )
     if (JSON.stringify(checkpoint) !== JSON.stringify(state.checkpoint))
       throw new Error("Visitor comment checkpoint changed")
+    if (
+      db
+        .query("SELECT 1 FROM sqlite_master WHERE name='guest_invites'")
+        .get() &&
+      db
+        .query(
+          "SELECT 1 FROM guest_invites WHERE namespace<>? OR capability<>'closed:'||id OR json_extract(payload,'$.closed') IS NOT 1 OR json_extract(payload,'$.worktableId') IS NOT ? LIMIT 1"
+        )
+        .get("history:" + state.worktableId, state.worktableId)
+    )
+      throw new Error("Invalid guest history")
     for (const table of [
       "visitor_comments",
       "visitor_link_state",

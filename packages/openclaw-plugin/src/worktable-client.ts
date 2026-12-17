@@ -66,12 +66,14 @@ export function claimWithThreadLocations(
   call: ThreadDeliveryCall,
   waitSeconds: number,
   comments = false,
-  turns = false
+  turns = false,
+  guestMessages = true
 ): Promise<Record<string, unknown>> {
   return call({
     action: "claim",
     waitSeconds,
     threadLocationVersion: 2,
+    ...(guestMessages ? { guestMessages: true } : {}),
     ...(comments ? { comments: true } : {}),
     ...(turns ? { turns: true } : {}),
   })
@@ -94,9 +96,16 @@ export const TURNS_REFUSAL_MS = 30 * 60 * 1_000
 export async function claimAskingForComments(
   call: ThreadDeliveryCall,
   waitSeconds: number,
-  asks: { comments: boolean; turnsRefusedAt?: number },
+  asks: {
+    comments: boolean
+    turnsRefusedAt?: number
+    guestsRefusedAt?: number
+  },
   now = Date.now()
 ): Promise<Record<string, unknown>> {
+  const guests =
+    asks.guestsRefusedAt === undefined ||
+    now - asks.guestsRefusedAt >= TURNS_REFUSAL_MS
   const turns =
     asks.turnsRefusedAt === undefined ||
     now - asks.turnsRefusedAt >= TURNS_REFUSAL_MS
@@ -105,11 +114,16 @@ export async function claimAskingForComments(
       call,
       waitSeconds,
       asks.comments,
-      turns
+      turns,
+      guests
     )
     if (turns) asks.turnsRefusedAt = undefined
     return result
   } catch (error) {
+    if (guests && refusedOption(error, "guestMessages")) {
+      asks.guestsRefusedAt = now
+      return claimAskingForComments(call, waitSeconds, asks, now)
+    }
     if (turns && refusedOption(error, "turns")) {
       asks.turnsRefusedAt = now
       return claimAskingForComments(call, waitSeconds, asks, now)

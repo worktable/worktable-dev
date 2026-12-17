@@ -229,7 +229,10 @@ function turnText(delivery: ClaimedWorktableDelivery): string {
       : replies.has(message.id)
         ? " (replies to you)"
         : ""
-    lines.push(`${author.listed?.name ?? "Someone"}${mark}:`, message.body, "")
+    const writer = message.guestDelivery
+      ? message.guestDelivery.name + " (guest)"
+      : (author.listed?.name ?? "Someone")
+    lines.push(`${writer}${mark}:`, message.body, "")
   }
   lines.push(
     asks.size && replies.size
@@ -1108,6 +1111,9 @@ export class WorktableConnector {
             reply: turn.retain(""),
             ...(turn.nameThread ? { nameThread: true } : {}),
           })
+          // The grant belongs to the connector owner. The speaker does not.
+          const guest = delivery.kind === "comments" ? undefined :
+            delivery.message.guestDelivery ?? delivery.turn?.messages.find(item => item.guestDelivery)?.guestDelivery
           const dispatchInput = {
             accountId: this.#accountId,
             location,
@@ -1122,8 +1128,8 @@ export class WorktableConnector {
             ...(turn.agentBody ? { agentBody: turn.agentBody } : {}),
             ...(delivery.worktable ? { worktable: delivery.worktable } : {}),
             ...(turn.nameThread ? { nameThread: true } : {}),
-            sender,
-            commandAuthorized: current.owner,
+            sender: guest ? { ...sender, id: "guest:" + guest.guestId, name: guest.name + " (guest)" } : sender,
+            commandAuthorized: current.owner && !guest,
           }
           const callbacks = {
             onWorking: () => renewLease(),

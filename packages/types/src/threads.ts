@@ -135,6 +135,15 @@ export const ThreadMessageV3Schema = z
     authorMemberId: z.string().regex(/^ptc_[A-Za-z0-9_-]{12,}$/),
     notifyIdentityIds: z.array(ConversationIdentityIdSchema).max(100),
     responseRequest: ThreadResponseRequestSchema.optional(),
+    guestDelivery: z
+      .object({
+        guestId: z.string(),
+        format: z.literal("plain").optional(),
+        name: z.string(),
+        questionIds: z.array(z.string()),
+        reviewer: z.string().nullable(),
+      })
+      .optional(),
     creationIntent: z
       .object({
         notifyIdentityIds: z.array(ConversationIdentityIdSchema).max(100),
@@ -218,6 +227,10 @@ export const ThreadV3Schema = z
     identities: z.array(ConversationIdentitySchema).min(1),
     revision: z.number().int().positive(),
     messages: z.array(ThreadMessageV3Schema).min(1),
+    // The inviter's scoped turns, keyed by message id. An invitation id
+    // identifies an audience, never an access grant. The guest store pins
+    // the versions it actually published.
+    guestAudience: z.record(z.string(), z.string()).optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -1050,6 +1063,7 @@ export type ThreadArchiveFilter = "exclude" | "only"
 
 /** A thread list row in the app: a plain-text excerpt of the last message. */
 export interface ThreadListItem extends Omit<ThreadSummary, "lastMessage"> {
+  guestReviews?: number
   lastMessage: { id: string; excerpt: string }
 }
 
@@ -1068,6 +1082,8 @@ export interface ThreadPlace {
 
 /** A member whose turn in a thread is held now, by one of its sessions or runtimes. */
 export interface ThreadHeldTurn {
+  /** When this attempt was handed to the agent, if known. */
+  startedAt?: string
   memberId: string
   identityId: string
   /** When the hold runs out if nothing renews it. */
@@ -1081,6 +1097,7 @@ export interface ThreadOpenAsk {
 }
 
 export interface ThreadReadResult {
+  hasGuests?: boolean
   /** Browser capability: naming is available only with preview agent tools. */
   canRename?: boolean
   /**

@@ -90,6 +90,7 @@ class WorktableTools:
         # Ask for comments too, until a Worktable says it doesn't know them,
         # and for turns, unless one refused them lately.
         self._asks_comments = True
+        self._guests_refused_at: Optional[float] = None
         self._turns_refused_at: Optional[float] = None
 
     async def _request(self, tool: str, request: dict, timeout: float = TOOL_TIMEOUT_SECONDS) -> dict:
@@ -101,11 +102,13 @@ class WorktableTools:
 
     async def claim(self, wait_seconds: int = CLAIM_WAIT_SECONDS, now: Optional[float] = None) -> Optional[dict]:
         now = time.monotonic() if now is None else now
+        guests = self._guests_refused_at is None or now - self._guests_refused_at >= TURNS_REFUSAL_SECONDS
         turns = self._turns_refused_at is None or now - self._turns_refused_at >= TURNS_REFUSAL_SECONDS
         request = {
             "action": "claim",
             "waitSeconds": wait_seconds,
             "threadLocationVersion": 2,
+            **({"guestMessages": True} if guests else {}),
             **({"comments": True} if self._asks_comments else {}),
             **({"turns": True} if turns else {}),
         }
@@ -114,6 +117,9 @@ class WorktableTools:
                 "worktable_thread_delivery", request, timeout=wait_seconds + TOOL_TIMEOUT_SECONDS
             )
         except WorktableError as error:
+            if guests and _refused_option(error, "guestMessages"):
+                self._guests_refused_at = now
+                return await self.claim(wait_seconds, now)
             if turns and _refused_option(error, "turns"):
                 # An older Worktable: claim without turns, and ask again later.
                 self._turns_refused_at = now

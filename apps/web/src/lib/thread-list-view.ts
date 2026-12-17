@@ -1,3 +1,4 @@
+import type { ThreadLocation } from "@worktable/types"
 // Routes read the view from the URL before their screen loads, so this file
 // imports nothing at run time.
 
@@ -32,7 +33,25 @@ export function withoutMessage<T extends ThreadMessageSearch>(search: T): Omit<T
 }
 
 export function threadMessageSearch(value: unknown): ThreadMessageSearch {
-  return typeof value === "string" && /^msg_[A-Za-z0-9_-]{12,}$/.test(value)
+  return typeof value === "string" &&
+    /^(?:msg_[A-Za-z0-9_-]{12,}|guest_[a-f0-9-]{36})$/.test(value)
     ? { message: value }
     : {}
+}
+
+export function parseSelectedThread(splat: string | undefined): {
+  location: ThreadLocation
+  threadId: string
+} {
+  const parts = (splat ?? "").split("/").filter(Boolean)
+  if (parts[0] === "worktable" && parts.length === 2) {
+    return { location: { kind: "worktable" }, threadId: parts[1]! }
+  }
+  if (parts[0] === "spaces" && parts.length === 3) {
+    return {
+      location: { kind: "space", spaceId: parts[1]! },
+      threadId: parts[2]!,
+    }
+  }
+  return { location: { kind: "worktable" }, threadId: "" }
 }

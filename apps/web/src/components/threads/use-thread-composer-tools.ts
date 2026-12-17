@@ -253,9 +253,11 @@ export function useThreadComposerTools(
       )
       return true
     },
-    hasFiles: uploads.length > 0,
+    hasContent: uploads.length > 0 || Boolean(draft.comments?.length),
     busy:
-      uploads.some((i) => !i.file) || draft.docs?.some((d) => !d.documentId),
+      draft.comments?.some((comment) => !comment.text.trim()) ||
+      uploads.some((i) => !i.file) ||
+      draft.docs?.some((d) => !d.documentId),
     tray: uploads.length
       ? {
           uploads,

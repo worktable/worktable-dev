@@ -19,9 +19,11 @@ import { ThreadFileName } from "./thread-file-preview"
 import { ThreadImage } from "./thread-image"
 
 export function ThreadAttachment({
+  compact,
   file,
   path,
 }: {
+  compact?: boolean
   file: ThreadFile
   path: string
 }) {
@@ -66,7 +68,11 @@ export function ThreadAttachment({
           src={url}
           alt={file.name}
           loading="lazy"
-          className="max-h-80 rounded-lg object-contain"
+          className={
+            compact
+              ? "h-28 w-full rounded-lg bg-surface-inset object-contain"
+              : "max-h-80 rounded-lg object-contain"
+          }
           onError={() => setFailed(true)}
         />
       )}

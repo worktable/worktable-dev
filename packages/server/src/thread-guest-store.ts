@@ -24,7 +24,7 @@ import { wsManager } from "./ws.ts"
 
 export class GuestError extends Error {
   constructor(
-    message = "This invitation is unavailable. Ask the person who invited you for a new link."
+    message = "This invitation is unavailable. Check with the person who invited you."
   ) {
     super(message)
   }
@@ -82,14 +82,19 @@ export function hasInvite(ns: Namespace, thread: string, person: string) {
     )
     .get(key(ns), "history:" + ns.worktableId, thread, person)
 }
+// Publishing an answer is optional. Only admission and questions require a decision.
+export function reviewTargets(inv: Invite) {
+  if (inv.closed || inv.paused) return []
+  return [
+    ...(inv.waiting ? [inv.id] : []),
+    ...inv.posts.filter((p) => p.request && !p.decision).map((p) => p.id),
+  ]
+}
 export function reviewRows(ns: Namespace, reviewer: string) {
   return (
     guestDatabase()
-      ?.query<
-        { payload: string; count: number; changed: number; target: string },
-        [string, string]
-      >(
-        "SELECT payload,count,changed,target FROM guest_reviews r JOIN guest_invites i ON i.id=r.invite WHERE r.namespace=? AND r.reviewer=? AND r.count>0 ORDER BY r.changed DESC"
+      ?.query<{ payload: string; changed: number }, [string, string]>(
+        "SELECT payload,changed FROM guest_reviews r JOIN guest_invites i ON i.id=r.invite WHERE r.namespace=? AND r.reviewer=? AND r.count>0 ORDER BY r.changed DESC"
       )
       .all(key(ns), reviewer) ?? []
   )
@@ -113,14 +118,19 @@ export function guestBytes(invite: string, id: string) {
   return Buffer.from(row.bytes)
 }
 
-const listeners = new Map<string, Set<() => void>>()
+const listeners = new Map<string, Set<(updated: Invite) => void>>()
 export async function waitForGuestChange(invite: Invite, signal: AbortSignal) {
   const callbacks = listeners.get(invite.thread) ?? new Set()
   check(callbacks.size < 24)
   listeners.set(invite.thread, callbacks)
   await new Promise<void>((resolve) => {
+    // While paused, activity in the thread must not wake this browser.
+    const changed = (updated: Invite) => {
+      if (!invite.paused || updated.id === invite.id) finish()
+    }
     const stop = onWorkspaceChange((event) => {
       if (
+        !invite.paused &&
         (event.type === "thread" || event.type === "threadActivity") &&
         event.threadId === invite.thread
       )
@@ -135,12 +145,12 @@ export async function waitForGuestChange(invite: Invite, signal: AbortSignal) {
       clearTimeout(timer)
       removeDrain()
       stop()
-      callbacks.delete(finish)
+      callbacks.delete(changed)
       if (!callbacks.size) listeners.delete(invite.thread)
       signal.removeEventListener("abort", finish)
       resolve()
     }
-    callbacks.add(finish)
+    callbacks.add(changed)
     signal.addEventListener("abort", finish, { once: true })
     if (signal.aborted || isWorkspaceDraining()) finish()
   })
@@ -208,18 +218,7 @@ export async function saveInvite(
           "The invitation changed. Refresh and try again."
         )
       }
-      const targets =
-        inv.closed || inv.paused
-          ? []
-          : [
-              ...(inv.waiting ? [inv.id] : []),
-              ...inv.posts
-                .filter((p) => p.request && !p.decision)
-                .map((p) => p.id),
-              ...Object.keys(inv.awaiting ?? {}).filter(
-                (id) => !inv.answers[id]
-              ),
-            ]
+      const targets = reviewTargets(inv)
       if (targets.length) {
         const prior = db
           .query<{ count: number }, [string]>(
@@ -252,13 +251,9 @@ export async function saveInvite(
     type: "thread_guests_changed",
     threadId: inv.thread,
     location: inv.location,
-    data: notify
-      ? notify.startsWith("msg_")
-        ? notify
-        : "guest_" + notify
-      : undefined,
+    data: notify ? "guest_" + notify : undefined,
   })
-  for (const finish of listeners.get(inv.thread) ?? []) finish()
+  for (const changed of listeners.get(inv.thread) ?? []) changed(inv)
 }
 
 // Serialize decisions through the thread append, not just the receipt write.

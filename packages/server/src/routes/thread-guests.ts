@@ -1,7 +1,12 @@
 import { Hono, type Context } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
-import { type GuestPanel, type ThreadLocation } from "@worktable/types"
+import {
+  ThreadFileId,
+  THREAD_FILE_LIMIT,
+  type GuestPanel,
+  type ThreadLocation,
+} from "@worktable/types"
 import {
   SHARE_CAPABILITY_HEADER,
   ShareLinkToken,
@@ -41,6 +46,7 @@ import {
   canInvite,
   configure,
   deliver,
+  sendOwnerMessage,
   download,
   eligibleAgents,
   ended,
@@ -69,16 +75,28 @@ const operation = z.object({
     "release",
     "private",
     "reply",
+    "message",
     "file",
     "view",
     "choices",
     "publish",
   ]),
+  message: z
+    .object({
+      key: z.string().min(1).max(200),
+      body: z.string().trim().min(1).max(100000),
+      agent: z.string().min(1).max(100).optional(),
+      attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).default([]),
+      inReplyTo: z.string().max(100).optional(),
+    })
+    .optional(),
   settings: settings.optional(),
   password: passwordInput.nullable().optional(),
   note: z.string().max(12000).default(""),
   history: z.boolean().default(false),
   fingerprint: z.string().optional(),
+  inReplyTo: z.string().min(1).max(100).optional(),
+  reviewId: z.string().min(1).max(100).optional(),
   id: z.string().optional(),
   version: z.number().optional(),
   ids: z.array(z.string()).max(20).default([]),
@@ -248,36 +266,69 @@ export async function manageGuests(
             if (input.op === "view") panel.preview = view
             if (input.op === "file")
               panel.data = await download(inv, thread, view, input.ids[0])
+            if (input.op === "message") {
+              check(input.message)
+              thread = await sendOwnerMessage(
+                ns,
+                inv,
+                identity,
+                thread,
+                view,
+                input.message
+              )
+            }
             if (input.op === "reply") {
               check(
                 input.body &&
                   input.ids[0] &&
                   z.string().uuid().safeParse(input.ids[0])
               )
+              if (input.inReplyTo)
+                check(
+                  view.posts.some((p) => p.id === input.inReplyTo),
+                  "This message is no longer shared."
+                )
               if (!inv.posts.some((p) => p.id === input.ids[0]))
                 inv.posts.push({
                   id: input.ids[0],
                   name: inv.owner.name,
                   kind: "person",
+                  inReplyTo: input.inReplyTo,
                   body: input.body,
                   at: Date.now(),
                   files: [],
                 })
             }
-            if (input.op === "decline")
-              for (const p of inv.posts) {
-                if (input.ids.includes(p.id) && !p.decision) {
-                  p.decision = "declined"
-                  p.decidedAt = Date.now()
-                }
+            // A personal answer settles just the review it was written from.
+            // Save both changes together so a stale review cannot send the reply.
+            const reviewing = input.op === "reply" ? input.reviewId : undefined
+            const questionReview = reviewing && !input.fingerprint
+            if (input.op === "decline" || questionReview) {
+              const ids = reviewing ? [reviewing] : input.ids
+              const pending = inv.posts.filter(
+                (p) => ids.includes(p.id) && p.request && !p.decision
+              )
+              if (reviewing)
+                check(
+                  pending.length === 1,
+                  "This question has already been reviewed."
+                )
+              for (const p of pending) {
+                p.decision = "declined"
+                p.decidedAt = Date.now()
               }
+            }
             if (input.op === "send") {
               await deliver(ns, inv, identity, input.ids)
               thread = await readThread(location, threadId)
             }
-            if (input.op === "release" || input.op === "private") {
+            if (
+              input.op === "release" ||
+              input.op === "private" ||
+              (reviewing && !questionReview)
+            ) {
               const question = current.posts.find(
-                (p) => p.reply?.id === input.ids[0]
+                (p) => p.reply?.id === (reviewing ?? input.ids[0])
               )
               if (input.op === "release")
                 check(
@@ -286,7 +337,10 @@ export async function manageGuests(
                 )
               const reply = question?.reply
               check(
-                reply && !reply.decision && input.fingerprint === reply.version,
+                reply &&
+                  (!reply.decision ||
+                    (input.op === "release" && reply.decision === "private")) &&
+                  input.fingerprint === reply.version,
                 "The answer changed. Review it again."
               )
               if (inv.awaiting) delete inv.awaiting[reply.id]
@@ -298,7 +352,7 @@ export async function manageGuests(
             }
           }
         }
-        if (!["view", "file", "send", "choices"].includes(input.op))
+        if (!["view", "file", "send", "choices", "message"].includes(input.op))
           await saveInvite(ns, inv)
       }
       const activity = mine.some((i) => i.posts.some((p) => p.forwarded))
@@ -329,7 +383,7 @@ export function publicThreadRouter(
   const router = new Hono()
   router.get("/", (c) =>
     !link && !isHosted() && publicSurfaceAuthRequired()
-      ? guestThreadPage()
+      ? guestThreadPage("local")
       : c.notFound()
   )
   router.post("/", bodyLimit({ maxSize: 6 * 1024 * 1024 }), async (c) => {

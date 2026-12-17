@@ -28,7 +28,7 @@ const tags: Record<string, string> = {
 }
 // Emit a tiny tree without author-supplied URLs or attributes. The share
 // origin constructs DOM nodes from an independent allowlist, even for Link.
-async function content(body: string) {
+async function content(body: string, diagramsAllowed: boolean) {
   const tree = fromMarkdown(body, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
@@ -53,12 +53,19 @@ async function content(body: string) {
           : "value" in node
             ? [node.value]
             : []
-      const tag = tags[node.type]
+      const tag = node.type === "list" && node.ordered ? "ol" : tags[node.type]
+      if (node.type === "table") {
+        const header = children[0]
+        if (typeof header === "object")
+          for (const cell of header.children)
+            if (typeof cell === "object" && cell.tag === "td") cell.tag = "th"
+      }
       if (!tag) {
         result.push(...children)
         continue
       }
       if (
+        diagramsAllowed &&
         node.type === "code" &&
         node.lang &&
         MERMAID_LANGUAGE_ALIASES.some((lang) => lang === node.lang) &&
@@ -83,15 +90,15 @@ const cache = new Map<string, Promise<Part[]>>()
 export async function renderedGuestView(view: GuestView) {
   const posts = []
   for (const post of view.posts) {
-    if (post.kind !== "agent" || post.body.length > 64000) {
+    if (post.body.length > 100000) {
       posts.push(post)
       continue
     }
-    const key = digest(post.body)
+    const key = digest([post.kind, post.body])
     let rendered = cache.get(key)
     if (!rendered) {
       if (cache.size >= 32) cache.delete(cache.keys().next().value!)
-      rendered = content(post.body)
+      rendered = content(post.body, post.kind === "agent")
       cache.set(key, rendered)
     }
     posts.push({ ...post, content: await rendered.catch(() => undefined) })

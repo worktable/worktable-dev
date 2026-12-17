@@ -69,6 +69,7 @@ import { ThreadDeliveryError } from "../thread-delivery-store.ts"
 import { writtenInAppByPerson } from "../written-in-app.ts"
 
 const PostThreadSchema = z.object({
+  privateToAgent: z.literal(true).optional(),
   attachmentIds: z.array(ThreadFileId).max(THREAD_FILE_LIMIT).optional(),
   title: ThreadTitleSchema.optional(),
   to: z.string().trim().min(1).optional(),
@@ -485,6 +486,7 @@ threadsRouter.post("/", async (c) => {
     const posted = await postThreadMessageWithStored(c.get("identity"), {
       ...parsed.data,
       location: routeLocation(c),
+      guestAudience: parsed.data.privateToAgent ? "private" : undefined,
     })
     return c.json({ ...posted.result, message: posted.message }, 201)
   } catch (error) {
@@ -743,6 +745,7 @@ threadsRouter.post("/:threadId/messages", async (c) => {
       ...parsed.data,
       location: routeLocation(c),
       threadId: c.req.param("threadId"),
+      guestAudience: parsed.data.privateToAgent ? "private" : undefined,
     })
     return c.json({ ...posted.result, message: posted.message })
   } catch (error) {

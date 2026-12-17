@@ -61,6 +61,10 @@ const filledIconSvg = renderWorktableFilledIconSvg()
 export const generatedBrandTextOutputs = new Map<string, string>([
   ["assets/brand/worktable-icon-filled.svg", filledIconSvg],
   [
+    "packages/hosted-contract/src/thread-guest-icon.generated.ts",
+    `// ${generatedNote}\nexport const GUEST_ICON = ${JSON.stringify(filledIconSvg)}\n`,
+  ],
+  [
     "assets/brand/worktable-icon-bare-blue.svg",
     renderBlueVariant("assets/brand/worktable-icon-bare.svg"),
   ],

@@ -1,12 +1,34 @@
-import { useEffect, useState } from "react"
+import {
+  Check,
+  Download,
+  FileText,
+  LockKeyhole,
+  Send,
+  UserRound,
+  Users,
+} from "lucide-react"
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+  ResponsiveDialogBody,
+} from "@worktable/ui/components/responsive-dialog"
+import { useMessageReveal } from "./use-message-reveal"
+import { GuestMarkdown } from "./guest-markdown"
+import { ThreadReplyButton } from "./thread-reply-button"
+import {
+  ConversationMessage,
+  MessageActions,
+} from "@worktable/ui/components/conversation"
+import { cn } from "@worktable/ui/lib/utils"
+import { useEffect, useState, type ReactNode } from "react"
 import { Button } from "@worktable/ui/components/button"
-import { Textarea } from "@worktable/ui/components/textarea"
 import { Checkbox } from "@worktable/ui/components/checkbox"
 import type {
   GuestInvitation,
   GuestQuestion,
   ThreadFile,
-  ThreadMessage,
 } from "@worktable/types"
 import type { GuestAction } from "./use-thread-guests"
 
@@ -14,44 +36,135 @@ interface Props {
   act: GuestAction
   inv: GuestInvitation
   post?: GuestQuestion
-  answer?: ThreadMessage
+  defaultRecipient?: boolean
+  delivery?: ReactNode
+  quote?: ReactNode
+  onReply?: () => void
+  replying?: boolean
 }
-export default function GuestRow({ act, inv, post, answer }: Props) {
-  const [reply, setReply] = useState<string>()
+
+export default function GuestRow({
+  act,
+  inv,
+  post,
+  defaultRecipient,
+  delivery,
+  quote,
+  onReply,
+  replying,
+}: Props) {
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [selected, setSelected] = useState<string[]>()
   const [busy, setBusy] = useState(false)
+  const { active, rowRef, toggleOnTap } = useMessageReveal()
   const live = !inv.paused && !inv.ended
-  const waiting = !!(
-    live &&
-    (answer
-      ? !post?.reply?.decision
-      : post
-        ? post.request && !post.decision
-        : inv.waiting)
-  )
-  const send = async (op: string, ids: string[] = [], body?: string) => {
+  const name = inv.name ?? "Guest"
+  const own = post?.kind === "person"
+  const waiting =
+    live && (post ? !!post.request && !post.decision : !!inv.waiting)
+  const group =
+    waiting && post
+      ? inv.posts.filter(
+          (p) =>
+            p.request === post.request &&
+            !p.decision &&
+            p.review === post.review
+        )
+      : []
+  const send = async (op: string, ids: string[] = []) => {
     setBusy(true)
     try {
-      if (
-        await act(op, inv, {
-          ids,
-          body,
-          fingerprint: answer ? post?.reply?.version : undefined,
-        })
-      ) {
-        setSelected(undefined)
-        if (op === "reply") setReply(undefined)
-      }
+      if (await act(op, inv, { ids })) setSelected(undefined)
     } finally {
       setBusy(false)
     }
   }
-  const name = inv.name ?? "Guest"
-  const group = inv.posts.filter(
-    (p) =>
-      p.request === post?.request && !p.decision && p.review === post?.review
+  const replyButton = onReply && live && inv.name && !inv.waiting && !own && (
+    <ThreadReplyButton
+      label={post ? "Reply privately to " + name : "Message " + name}
+      onClick={onReply}
+      disabled={busy}
+    />
   )
-  const pending = post?.reply
+  const approval = waiting && post && !replying && (
+    <div className="mt-0.5 min-w-0">
+      {selected && (
+        <div className="grid gap-2 py-2">
+          {group.map((p) => (
+            <label key={p.id} className="flex items-start gap-2">
+              <Checkbox
+                checked={selected.includes(p.id)}
+                onCheckedChange={(yes) =>
+                  setSelected(
+                    yes
+                      ? [...selected, p.id]
+                      : selected.filter((id) => id !== p.id)
+                  )
+                }
+              />
+              <span>
+                {p.body} {p.files.map((f) => f.name).join(", ")}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {group.length > 1 && !selected && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="mr-auto"
+            disabled={busy}
+            onClick={() => setSelected([post.id])}
+          >
+            Review together
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground max-sm:h-10"
+          disabled={busy}
+          onClick={() =>
+            selected ? setSelected(undefined) : void send("decline", [post.id])
+          }
+        >
+          {selected ? "Cancel" : "Decline"}
+        </Button>
+        <Button
+          variant="link"
+          size="sm"
+          className="px-2 max-sm:h-10"
+          disabled={busy || selected?.length === 0}
+          onClick={() => void send("send", selected ?? [post.id])}
+        >
+          {selected ? "Approve " + selected.length : "Approve"}
+        </Button>
+      </div>
+    </div>
+  )
+  const timestamp = post && (
+    <time
+      className="message-reveal shrink-0 text-xs font-normal text-muted-foreground/75 tabular-nums"
+      dateTime={new Date(post.at).toISOString()}
+    >
+      {new Date(post.at).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      })}
+    </time>
+  )
+  const status =
+    post && !own
+      ? !post.request || post.decision === "declined"
+        ? "Private"
+        : waiting
+          ? "For " + post.agent
+          : post.reply
+            ? undefined
+            : post.status
+      : undefined
   return (
     <section
       ref={(node) => {
@@ -67,177 +180,172 @@ export default function GuestRow({ act, inv, post, answer }: Props) {
           node.scrollIntoView({ block: "center" })
         }
       }}
+      data-guest-post={post?.id ?? inv.id}
       data-guest-review={waiting ? "" : undefined}
-      className={
-        "my-4 space-y-2 rounded-2xl border p-3 text-sm wrap-anywhere " +
-        (waiting ? "border-dashed border-foreground/40" : "border-border")
-      }
+      className="mt-4 min-w-0 wrap-anywhere"
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <strong>
-          {answer
-            ? "Reply for " + name
-            : post
-              ? post.name +
-                (post.kind === "guest" ? " · Guest" : " · Only " + name)
-              : inv.ended
+      {post ? (
+        <ConversationMessage
+          own={own}
+          ref={rowRef}
+          data-active={active || undefined}
+          onClick={toggleOnTap}
+          actions={
+            replyButton && <MessageActions>{replyButton}</MessageActions>
+          }
+          avatar={
+            <span className="grid size-7 place-items-center rounded-full bg-surface-tint text-muted-foreground">
+              <UserRound className="size-4" />
+            </span>
+          }
+          author={own ? <span className="sr-only">You</span> : post.name}
+          time={
+            <>
+              {delivery ? (
+                <button
+                  type="button"
+                  className="shrink-0 hover:underline"
+                  aria-label={"Message details for " + post.name}
+                  onClick={() => setDetailsOpen(true)}
+                >
+                  {timestamp}
+                </button>
+              ) : (
+                timestamp
+              )}
+              {status && (
+                <span className="flex min-w-0 items-center gap-1 truncate">
+                  {status === "Private" ? (
+                    <>
+                      <LockKeyhole className="size-3" />
+                      <span className="sr-only">Private</span>
+                    </>
+                  ) : (
+                    status
+                  )}
+                </span>
+              )}
+            </>
+          }
+          footer={
+            own && !defaultRecipient ? (
+              <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+                <LockKeyhole className="size-3" />
+                Only {name}
+              </span>
+            ) : (
+              approval
+            )
+          }
+        >
+          {quote}
+          {post.body && <GuestMarkdown body={post.body} />}
+          {post.files.map((file) => (
+            <Attachment key={file.id} inv={inv} act={act} file={file} />
+          ))}
+        </ConversationMessage>
+      ) : (
+        <div
+          data-slot="message"
+          className="relative"
+          ref={rowRef}
+          data-active={active || undefined}
+          onClick={toggleOnTap}
+        >
+          <div
+            className={cn(
+              "flex items-center gap-2",
+              !waiting && "text-xs text-muted-foreground"
+            )}
+          >
+            <Users className="size-4 shrink-0" />
+            <span className="min-w-0 font-medium">
+              {inv.ended
                 ? "Sharing ended"
                 : inv.paused
                   ? "Sharing paused"
                   : inv.waiting
                     ? name + " wants to join"
-                    : name + " · Shared from here"}
-        </strong>
-        <span className="text-xs text-muted-foreground">
-          {answer
-            ? pending?.decision === "released"
-              ? "Shared"
-              : pending?.decision === "private"
-                ? "Kept private"
-                : "Only visible in the original thread"
-            : (post?.status ??
-              (post
-                ? "Private exchange"
-                : new Date(inv.createdAt).toLocaleDateString()))}
-        </span>
-      </div>
-      {!answer && (
-        <p className="whitespace-pre-wrap">{post?.body ?? inv.note}</p>
-      )}
-      {!answer &&
-        post?.files.map((file) => (
-          <Attachment key={file.id} inv={inv} act={act} file={file} />
-        ))}
-      {waiting && !post && (
-        <div className="flex gap-2">
-          <Button
-            size="xs"
-            disabled={busy}
-            onClick={() => void send("approve")}
-          >
-            Let in
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void send("revoke")}
-          >
-            Decline
-          </Button>
-        </div>
-      )}
-      {waiting && post && !answer && (
-        <>
-          {selected && (
-            <div className="space-y-2">
-              {group.map((p) => (
-                <label key={p.id} className="flex items-start gap-2">
-                  <Checkbox
-                    checked={selected.includes(p.id)}
-                    onCheckedChange={(yes) =>
-                      setSelected(
-                        yes
-                          ? [...selected, p.id]
-                          : selected.filter((id) => id !== p.id)
-                      )
-                    }
-                  />
-                  <span>
-                    {p.body} {p.files.map((f) => f.name).join(", ")}
-                  </span>
-                </label>
-              ))}
+                    : inv.name
+                      ? "Shared with " + name
+                      : "Invitation sent"}
+            </span>
+            {replyButton && <MessageActions>{replyButton}</MessageActions>}
+          </div>
+          {inv.note && (
+            <div className="pl-6 text-muted-foreground">
+              <GuestMarkdown body={inv.note} />
             </div>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="xs"
-              disabled={busy || selected?.length === 0}
-              onClick={() => void send("send", selected ?? [post.id])}
-            >
-              Send {selected ? selected.length + " " : ""}to {post.agent}
-            </Button>
-            {group.length > 1 && !selected && (
+          {waiting && (
+            <div className="flex items-center gap-1 pl-4">
               <Button
-                variant="outline"
-                size="xs"
-                onClick={() => setSelected([post.id])}
-              >
-                Review together
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={busy}
-              onClick={() =>
-                selected
-                  ? setSelected(undefined)
-                  : void send("decline", [post.id])
-              }
-            >
-              {selected ? "Cancel" : "Keep between us"}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Sending adds this to the thread for all members and agents.
-          </p>
-        </>
-      )}
-      {live && name && (
-        <div className="flex flex-wrap gap-2">
-          {answer && waiting && (
-            <>
-              <Button
-                size="xs"
+                size="sm"
+                variant="link"
                 disabled={busy}
-                onClick={() => void send("release", [answer.id])}
+                onClick={() => void send("approve")}
               >
-                Share with {name}
+                <Check />
+                Let in
               </Button>
               <Button
-                size="xs"
-                variant="outline"
+                size="sm"
+                variant="ghost"
                 disabled={busy}
-                onClick={() => void send("private", [answer.id])}
+                onClick={() => void send("revoke")}
               >
-                Keep private
+                Decline
               </Button>
-            </>
+            </div>
           )}
-          {inv.name &&
-            !inv.waiting &&
-            (!post || answer || post.kind === "guest") &&
-            reply === undefined && (
-              <Button size="xs" variant="ghost" onClick={() => setReply("")}>
-                {answer ? "Reply yourself" : "Message " + name}
-              </Button>
-            )}
         </div>
       )}
-      {reply !== undefined && live && (
-        <div className="space-y-2">
-          <Textarea
-            autoFocus
-            aria-label={"Message " + name}
-            placeholder={"Only " + name + " can read this"}
-            value={reply}
-            onChange={(e) => setReply(e.target.value)}
-          />
-          <Button
-            size="xs"
-            disabled={busy || !reply.trim()}
-            onClick={() => void send("reply", [crypto.randomUUID()], reply)}
-          >
-            Send to {name}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setReply(undefined)}>
-            Cancel
-          </Button>
-        </div>
+      {delivery && detailsOpen && (
+        <ResponsiveDialog open onOpenChange={setDetailsOpen}>
+          <ResponsiveDialogContent className="sm:max-w-lg">
+            <ResponsiveDialogHeader>
+              <ResponsiveDialogTitle>Message details</ResponsiveDialogTitle>
+            </ResponsiveDialogHeader>
+            <ResponsiveDialogBody>{delivery}</ResponsiveDialogBody>
+          </ResponsiveDialogContent>
+        </ResponsiveDialog>
       )}
     </section>
+  )
+}
+export function ShareAnswer({ act, inv, post, replying }: Props) {
+  const [busy, setBusy] = useState(false)
+  const answer = post?.reply
+  if (!answer || replying) return null
+  if (answer.decision === "released")
+    return (
+      <div className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+        <Check className="size-3" /> Shared with {inv.name}
+      </div>
+    )
+  return (
+    <div className="flex justify-end">
+      <Button
+        variant="link"
+        size="sm"
+        className="min-w-0 px-2 max-sm:h-10"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          try {
+            await act("release", inv, {
+              ids: [answer.id],
+              fingerprint: answer.version,
+            })
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <Send />
+        <span className="truncate">Share with {inv.name}</span>
+      </Button>
+    </div>
   )
 }
 function Attachment({
@@ -275,13 +383,25 @@ function Attachment({
     )
   }
   return url ? (
-    <div>
+    <div className="space-y-1">
       {image && (
         <img src={url} alt={file.name} className="max-h-64 rounded-xl" />
       )}
-      {text && <pre className="max-h-64 overflow-auto text-xs">{text}</pre>}
-      <a className="underline" download={file.name} href={url}>
-        Download {file.name}
+      {text && (
+        <pre className="max-h-64 overflow-auto rounded-lg bg-surface-inset p-3 text-xs">
+          {text}
+        </pre>
+      )}
+      <a
+        className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary-text hover:underline"
+        download={file.name}
+        href={url}
+      >
+        <Download className="size-4 shrink-0" />
+        <span className="truncate">
+          <span className="sr-only">Download </span>
+          {file.name}
+        </span>
       </a>
     </div>
   ) : (
@@ -291,6 +411,7 @@ function Attachment({
       className="max-w-full"
       onClick={() => void load()}
     >
+      <FileText />
       <span className="truncate">{file.name}</span>
     </Button>
   )

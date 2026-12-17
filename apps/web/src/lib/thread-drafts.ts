@@ -24,6 +24,7 @@ export interface PersistedThreadDraftsV1 {
       docs?: ThreadDraftState["docs"]
       uploads?: ThreadDraftState["uploads"]
       recipientId?: string
+      audience?: ThreadDraftState["audience"]
       notifyIdentityIds?: string[]
       responseIdentityId?: string | null
       replyTo?: string
@@ -82,6 +83,7 @@ function meaningfulDraft(draft: ThreadDraftState): boolean {
     draft.comments?.length ||
     draft.uploads?.length ||
     draft.recipientId ||
+    draft.audience?.id === "private" ||
     draft.notifyIdentityIds?.length ||
     draft.responseIdentityId ||
     draft.replyTo ||
@@ -172,6 +174,15 @@ export function parseThreadDrafts(
         continue
       }
 
+      const audience = candidate.audience
+      if (
+        audience !== undefined &&
+        (!isRecord(audience) ||
+          typeof audience.id !== "string" ||
+          !audience.id ||
+          (audience.agent !== undefined && typeof audience.agent !== "string"))
+      )
+        continue
       const value = candidate.value
       const docs: ThreadDraftState["docs"] = Array.isArray(candidate.docs)
         ? candidate.docs.filter(
@@ -225,6 +236,14 @@ export function parseThreadDrafts(
         ...(uploads.length ? { uploads } : {}),
         key,
         value: candidate.value,
+        ...(audience
+          ? {
+              audience: {
+                id: audience.id as string,
+                agent: audience.agent as string | undefined,
+              },
+            }
+          : {}),
         ...(candidate.recipientId
           ? { recipientId: candidate.recipientId }
           : {}),
@@ -264,6 +283,7 @@ export function serializeThreadDrafts(drafts: ThreadDraftCollection): string {
         file,
       })),
       recipientId: draft.recipientId,
+      audience: draft.audience,
       notifyIdentityIds: draft.notifyIdentityIds,
       responseIdentityId: draft.responseIdentityId,
       replyTo: draft.replyTo,

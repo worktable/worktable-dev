@@ -21,6 +21,7 @@ describe("thread draft persistence", () => {
       "worktable:thr_same": {
         key: "worktable:thr_same",
         value: "Review 〔Launch〕",
+        audience: { id: "private", agent: "idn_maya" },
         docs: [
           {
             token: "〔Launch〕",
@@ -50,6 +51,7 @@ describe("thread draft persistence", () => {
       "space:product:thr_same": {
         key: "space:product:thr_same",
         value: "In Product 〔Pending〕",
+        audience: { id: "inv_jo" },
         docs: [
           {
             token: "〔Pending〕",

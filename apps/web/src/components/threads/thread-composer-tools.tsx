@@ -1,5 +1,12 @@
 import { useCallback, useRef, useState } from "react"
-import { FileText, Paperclip, Plus, RotateCw, X } from "lucide-react"
+import {
+  LockKeyhole,
+  FileText,
+  Paperclip,
+  Plus,
+  RotateCw,
+  X,
+} from "lucide-react"
 import { filePolicy } from "@worktable/types"
 import type { DraftUpload } from "@/lib/thread-content"
 import type { ThreadDocOption } from "./use-thread-composer-tools"
@@ -142,10 +149,12 @@ function Thumbnail({ item, base }: { item: DraftUpload; base: string }) {
 }
 
 export function ThreadAddMenu({
+  privateAgent,
   add,
   docs,
   disabled,
 }: {
+  privateAgent?: { name: string; select: () => void }
   add: (files: File[]) => void
   docs: () => void
   disabled: boolean
@@ -191,6 +200,14 @@ export function ThreadAddMenu({
             <FileText />
             Link a Doc or file
           </DropdownMenuItem>
+          {privateAgent && (
+            <DropdownMenuItem onClick={privateAgent.select}>
+              <LockKeyhole />
+              <span className="truncate">
+                Message {privateAgent.name} privately
+              </span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

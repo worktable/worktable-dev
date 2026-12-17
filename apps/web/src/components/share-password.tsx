@@ -1,3 +1,4 @@
+import { Copy, Eye, EyeOff, RefreshCw } from "lucide-react"
 import { useId, useState, useRef, useEffect } from "react"
 import { Button } from "@worktable/ui/components/button"
 import { Input } from "@worktable/ui/components/input"
@@ -27,6 +28,7 @@ export function PasswordFields({
   onEnabledChange,
   onValueChange,
   inputRef,
+  icon,
 }: {
   enabled: boolean
   /** The owner policy needs a password on every link. */
@@ -37,6 +39,7 @@ export function PasswordFields({
   disabled: boolean
   onEnabledChange: (enabled: boolean) => void
   onValueChange: (value: string) => void
+  icon?: React.ReactNode
   inputRef?: React.Ref<HTMLInputElement>
 }) {
   const id = useId()
@@ -67,7 +70,14 @@ export function PasswordFields({
   }, [enabled, hasPassword, value])
   return (
     <div className="space-y-2">
-      <SettingRow label="Ask for a password" htmlFor={`${id}-enabled`}>
+      <SettingRow
+        label={
+          <span className="flex items-center gap-2">
+            {icon}Ask for a password
+          </span>
+        }
+        htmlFor={`${id}-enabled`}
+      >
         <Switch
           id={`${id}-enabled`}
           checked={enabled}
@@ -83,60 +93,69 @@ export function PasswordFields({
           <label htmlFor={`${id}-password`} className="sr-only">
             {hasPassword ? "New password" : "Link password"}
           </label>
-          <Input
-            ref={inputRef}
-            id={`${id}-password`}
-            type={shown ? "text" : "password"}
-            autoComplete="new-password"
-            minLength={8}
-            maxLength={128}
-            required={!hasPassword}
-            disabled={disabled}
-            placeholder={
-              hasPassword
-                ? "Leave blank to keep the password"
-                : "At least 8 characters"
-            }
-            value={value}
-            onChange={(event) => onValueChange(event.target.value)}
-          />
-          <div className="flex flex-wrap gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={!value || disabled}
-              onClick={() => setShown(!shown)}
-            >
-              {shown ? "Hide" : "Reveal"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={!value || disabled}
-              onClick={() =>
-                void navigator.clipboard.writeText(value).then(
-                  () => toast.success("Password copied"),
-                  () => toast.error("Couldn’t copy password")
-                )
-              }
-            >
-              Copy password
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
+          <div className="relative">
+            <Input
+              className="pr-28"
+              ref={inputRef}
+              id={`${id}-password`}
+              type={shown ? "text" : "password"}
+              autoComplete="new-password"
+              minLength={8}
+              maxLength={128}
+              required={!hasPassword}
               disabled={disabled}
-              onClick={() =>
-                void generate()
-                  .then(onValueChange)
-                  .catch(() => toast.error("Enter your own password."))
+              placeholder={
+                hasPassword
+                  ? "Leave blank to keep the password"
+                  : "At least 8 characters"
               }
-            >
-              {value ? "Regenerate" : "Generate"}
-            </Button>
+              value={value}
+              onChange={(event) => onValueChange(event.target.value)}
+            />
+            <div className="absolute inset-y-0 right-1 flex items-center gap-0.5 text-muted-foreground">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={shown ? "Hide" : "Reveal"}
+                title={shown ? "Hide" : "Reveal"}
+                disabled={!value || disabled}
+                onClick={() => setShown(!shown)}
+              >
+                {shown ? <EyeOff /> : <Eye />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Copy password"
+                title="Copy password"
+                disabled={!value || disabled}
+                onClick={() =>
+                  void navigator.clipboard.writeText(value).then(
+                    () => toast.success("Password copied"),
+                    () => toast.error("Couldn’t copy password")
+                  )
+                }
+              >
+                <Copy />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={value ? "Regenerate" : "Generate"}
+                title={value ? "Regenerate" : "Generate"}
+                disabled={disabled}
+                onClick={() =>
+                  void generate()
+                    .then(onValueChange)
+                    .catch(() => toast.error("Enter your own password."))
+                }
+              >
+                <RefreshCw />
+              </Button>
+            </div>
           </div>
           <p className="text-xs text-muted-foreground">
             Send the password separately from the link.

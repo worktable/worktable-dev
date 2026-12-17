@@ -1,6 +1,8 @@
+import { cn } from "@worktable/ui/lib/utils"
+import { LockKeyhole } from "lucide-react"
 import { lazy, Suspense, useCallback, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Button } from "@worktable/ui/components/button"
+import { PrivateComposer, type GuestReply } from "./thread-private-composer"
 import { toast } from "@worktable/ui/components/sonner"
 import type {
   GuestInvitation,
@@ -13,6 +15,9 @@ import { fetchJSON } from "@/lib/http"
 
 const guestUI = {
   Dialog: lazy(() => import("./thread-share-dialog")),
+  Answer: lazy(async () => ({
+    default: (await import("./thread-guest-row")).ShareAnswer,
+  })),
   Row: lazy(() => import("./thread-guest-row")),
 }
 export type GuestAction = (
@@ -21,13 +26,32 @@ export type GuestAction = (
   fields?: Record<string, unknown>
 ) => Promise<GuestPanel | undefined>
 
+export interface GuestTimelineRow {
+  at: number
+  id: string
+  forwarded?: string
+  replyTo?: {
+    id: string
+    own: boolean
+    privatePost?: { name: string; body: string }
+  }
+  render: (delivery?: ReactNode, quote?: ReactNode) => ReactNode
+}
+export interface GuestAnswer {
+  footer: ReactNode
+  replyTo: string
+  onReply?: () => void
+}
+
 export function useThreadGuests(
   location: ThreadLocation,
   threadId: string | undefined,
   read?: ThreadReadResult
 ) {
+  const [reply, setReply] = useState<GuestReply>()
   const [selection, setSelection] = useState<string>()
   const [open, setOpen] = useState(false)
+  const [sending, setSending] = useState(false)
   const [created, setCreated] = useState(false)
   const queryClient = useQueryClient()
   const key = ["thread-guests", threadId]
@@ -71,25 +95,66 @@ export function useThreadGuests(
     setSelection(text)
     setOpen(true)
   }, [])
-  const rows: { at: number; id: string; node: ReactNode }[] = []
-  let pending = 0
+  const rows: GuestTimelineRow[] = []
+  const footers = new Map<string, GuestAnswer>()
+  const pending: string[] = []
+  const replyProps = (inv: GuestInvitation, id: string, reviewId?: string) => ({
+    replying: reply?.invId === inv.id && reply.target === id,
+    onReply:
+      reply || !inv.name
+        ? undefined
+        : () =>
+            setReply({
+              invId: inv.id,
+              name: inv.name ?? "Guest",
+              target: id,
+              reviewId,
+            }),
+  })
   const invitations = panel.data?.invitations ?? []
   const active = invitations.filter((i) => !i.ended && !i.paused)
-  const replies = new Set<string>()
+  const participants = active.filter(
+    (inv) => inv.joined && inv.name && inv.access !== "view"
+  )
+  // Invitations are independent. Never fan out to other guests.
+  const recipient = participants.length === 1 ? participants[0] : undefined
+  for (const message of read?.thread.messages ?? []) {
+    if (read?.thread.guestAudience?.[message.id] !== "private") continue
+    footers.set(message.id, {
+      replyTo: "",
+      footer: (
+        <span
+          className={cn(
+            "mt-1 flex items-center gap-1 text-xs text-muted-foreground",
+            message.authorMemberId === read?.viewerMemberId && "justify-end"
+          )}
+          title="Hidden from guests"
+        >
+          <LockKeyhole className="size-3" />
+          Private
+        </span>
+      ),
+    })
+  }
   for (const inv of invitations) {
     const live = active.includes(inv)
-    if (live && inv.waiting) pending++
+    if (live && inv.waiting) pending.push("guest_" + inv.id)
     rows.push({
       id: inv.id,
       at: inv.createdAt,
-      node: (
+      render: () => (
         <Suspense>
-          <guestUI.Row inv={inv} act={act} />
+          <guestUI.Row inv={inv} act={act} {...replyProps(inv, inv.id)} />
         </Suspense>
       ),
     })
+    const privatePosts = new Map(inv.posts.map((post) => [post.id, post]))
     for (const post of inv.posts) {
-      if (live && post.request && !post.decision) pending++
+      const target = post.inReplyTo
+        ? privatePosts.get(post.inReplyTo)
+        : undefined
+      const waiting = live && post.request && !post.decision
+      if (waiting) pending.push("guest_" + post.id)
       const state =
         post.forwarded && !post.reply
           ? read?.activities.find(
@@ -97,74 +162,95 @@ export function useThreadGuests(
                 a.messageId === post.forwarded && a.identityId === post.request
             )?.state
           : undefined
-      const status =
-        state === "working" || state === "receiving"
-          ? "Working…"
-          : state === "failed"
-            ? "Couldn’t get a reply"
-            : post.status
-      rows.push({
-        id: inv.id + post.id,
-        at: post.at,
-        node: (
+      const status = state === "failed" ? "Couldn’t get a reply" : post.status
+      // An owner's shared question already has an ordinary thread row.
+      if (post.kind !== "person" || !post.forwarded)
+        rows.push({
+          id: inv.id + post.id,
+          at: post.at,
+          forwarded: post.forwarded,
+          replyTo: post.inReplyTo
+            ? {
+                id: post.inReplyTo,
+                own: post.kind === "person",
+                privatePost: target
+                  ? {
+                      name: target.name,
+                      body: target.body || target.files[0]?.name || "",
+                    }
+                  : post.inReplyTo === inv.id
+                    ? { name: "You", body: inv.note }
+                    : undefined,
+              }
+            : undefined,
+          render: (delivery, quote) => (
+            <Suspense>
+              <guestUI.Row
+                inv={inv}
+                act={act}
+                defaultRecipient={inv === recipient && !inv.directAgentId}
+                delivery={delivery}
+                quote={quote}
+                {...replyProps(inv, post.id, waiting ? post.id : undefined)}
+                post={status === post.status ? post : { ...post, status }}
+              />
+            </Suspense>
+          ),
+        })
+      const answer = post.reply
+      if (!answer || footers.has(answer.id)) continue
+      if (post.review === "off" && answer.decision === "released") continue
+      if (!live || inv.waiting || !inv.name) continue
+      const { replying, onReply } = replyProps(inv, answer.id)
+      footers.set(answer.id, {
+        footer: (
           <Suspense>
-            <guestUI.Row
+            <guestUI.Answer
               inv={inv}
               act={act}
-              post={status === post.status ? post : { ...post, status }}
+              post={post}
+              replying={replying}
             />
           </Suspense>
         ),
+        onReply: answer.decision === "released" ? undefined : onReply,
+        replyTo: inv.name,
       })
-      if (post.reply && !replies.has(post.reply.id)) {
-        replies.add(post.reply.id)
-        const answer = read?.thread.messages.find(
-          (m) => m.id === post.reply?.id
-        )
-        if (live && !post.reply.decision) pending++
-        if (answer)
-          rows.push({
-            id: inv.id + answer.id,
-            at: Date.parse(answer.createdAt),
-            node: (
-              <Suspense>
-                <guestUI.Row inv={inv} act={act} post={post} answer={answer} />
-              </Suspense>
-            ),
-          })
-      }
     }
   }
   rows.sort((a, b) => a.at - b.at)
   return {
     show,
     rows,
+    footers,
+    nextReview: pending[0],
+    recipient,
+    participants,
+    sending,
+    shared: active.length > 0,
+    loading: !!read?.hasGuests && !panel.data,
+    retry:
+      read?.hasGuests && !panel.data && panel.isError
+        ? () => void panel.refetch()
+        : undefined,
+    send: async (inv: GuestInvitation, message: object) => {
+      setSending(true)
+      try {
+        return !!(await act("message", inv, { message }))
+      } finally {
+        setSending(false)
+      }
+    },
+    privateComposer: reply && (
+      <PrivateComposer
+        reply={reply}
+        inv={invitations.find((i) => i.id === reply.invId)}
+        act={act}
+        close={() => setReply(undefined)}
+      />
+    ),
     header: (
       <>
-        {active.length > 0 && (
-          <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 py-1 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate">
-              {active.map((i) => i.name ?? "Invited guest").join(", ")} ·{" "}
-              {active.length === 1 ? "Guest" : "Guests"}
-            </span>
-            {pending > 0 && (
-              <Button
-                size="xs"
-                variant="secondary"
-                onClick={() =>
-                  document
-                    .querySelector("[data-guest-review]")
-                    ?.scrollIntoView({ block: "center" })
-                }
-              >
-                {pending} to review
-              </Button>
-            )}
-            <Button size="xs" variant="ghost" onClick={() => show()}>
-              Manage access
-            </Button>
-          </div>
-        )}
         {open && (
           <Suspense>
             <guestUI.Dialog

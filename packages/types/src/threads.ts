@@ -138,6 +138,7 @@ export const ThreadMessageV3Schema = z
     guestDelivery: z
       .object({
         guestId: z.string(),
+        format: z.literal("plain").optional(),
         name: z.string(),
         questionIds: z.array(z.string()),
         reviewer: z.string().nullable(),
@@ -226,6 +227,10 @@ export const ThreadV3Schema = z
     identities: z.array(ConversationIdentitySchema).min(1),
     revision: z.number().int().positive(),
     messages: z.array(ThreadMessageV3Schema).min(1),
+    // The inviter's scoped turns, keyed by message id. An invitation id
+    // identifies an audience, never an access grant. The guest store pins
+    // the versions it actually published.
+    guestAudience: z.record(z.string(), z.string()).optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

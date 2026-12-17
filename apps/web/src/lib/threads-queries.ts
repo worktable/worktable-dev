@@ -390,6 +390,7 @@ export function useThreadMutations(location: ThreadLocation) {
       mutationFn: (input: {
         threadId: string
         body: string
+        privateToAgent?: true
         attachmentIds?: string[]
         idempotencyKey: string
         notifyIdentityIds?: string[]
@@ -400,6 +401,7 @@ export function useThreadMutations(location: ThreadLocation) {
       }) =>
         postThreadReply(location, input.threadId, {
           body: input.body,
+          privateToAgent: input.privateToAgent,
           attachmentIds: input.attachmentIds,
           idempotencyKey: input.idempotencyKey,
           notifyIdentityIds: input.notifyIdentityIds,

@@ -17,6 +17,7 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { resolveParticipant } from "./participant-store.ts"
+import { guestMessageForReader } from "./thread-guest-message.ts"
 import { pendingGuestReviews } from "./thread-guests.ts"
 import {
   setThreadLifetimeChoice,
@@ -124,6 +125,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
       files: [{ name: "sample.txt", data: "YWJj" }],
     }
     const result = await a(post)
+    expect(result.view.directAgentId).toBe(id)
     expect((await a(post)).view.posts).toHaveLength(1)
     const file = { op: "file", id: result.view.posts[0].files[0].id }
     await b(file, 400)
@@ -148,9 +150,27 @@ it("keeps two invitations independent through join, file review, agent delivery,
     const message = delivered.messages.at(-1)!
     expect(message.guestDelivery?.name).toBe("Cam")
     expect(message.body).toContain("sample.txt")
+    expect(message.body).toContain("External guest: Cam.")
+    const displayed = (
+      await readThreadMessages(owner, threadId, { location })
+    ).messages.at(-1)!
+    expect(displayed.body).toContain(post.body)
+    expect(displayed.body).not.toContain("External guest:")
+    expect(displayed.body).not.toContain("approved delivery only")
+    // Already delivered messages still contain their original preamble.
+    const legacy = {
+      ...message,
+      guestDelivery: { ...message.guestDelivery!, format: undefined },
+    }
+    expect(guestMessageForReader(legacy).body).toBe(displayed.body)
+    expect(guestMessageForReader(legacy, true).body).toBe(message.body)
+    expect(
+      guestMessageForReader({ ...message, guestDelivery: undefined }).body
+    ).toBe(message.body)
     expect(message.notifyIdentityIds.filter((v) => v !== id)).toEqual([])
     const lease = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
     expect(lease?.messageId).toBe(message.id)
+    expect(lease && "message" in lease && lease.message.body).toBe(message.body)
     await postThreadMessage(agent, {
       location,
       threadId,
@@ -159,13 +179,13 @@ it("keeps two invitations independent through join, file review, agent delivery,
       responseTo: message.id,
       deliveryLeaseId: lease!.leaseId,
     })
-    expect(JSON.stringify(await a())).not.toContain("reviewed estimate")
+    const beforeShare = await a()
+    expect(JSON.stringify(beforeShare)).not.toContain("reviewed estimate")
+    expect(beforeShare.view.posts[0].status).toBeUndefined()
     const pending = (await manage({ op: "list" })).invitations.find(
       (i: { name: string }) => i.name === "Cam"
     )
-    expect((await pendingGuestReviews(owner))[0]?.messageId).toBe(
-      pending.posts[0].reply.id
-    )
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
     const reply = pending.posts[0].reply
     const release = {
       op: "release",
@@ -175,10 +195,41 @@ it("keeps two invitations independent through join, file review, agent delivery,
       fingerprint: reply.version,
     }
     await manage({ ...release, fingerprint: "stale" }, 409)
-    await manage(release)
-    expect(JSON.stringify(await a())).toContain("reviewed estimate")
+    await manage({
+      op: "reply",
+      id: pending.id,
+      version: pending.version,
+      ids: [crypto.randomUUID()],
+      inReplyTo: post.id,
+      body: "I'll **meet** you there.",
+    })
+    const privateReply = (await a()).view.posts.at(-1)
+    expect(privateReply.inReplyTo).toBe(post.id)
+    expect(privateReply.content[0].children).toContainEqual({
+      tag: "strong",
+      children: ["meet"],
+    })
+    await b(
+      {
+        op: "post",
+        id: crypto.randomUUID(),
+        body: "Other invite",
+        inReplyTo: post.id,
+      },
+      400
+    )
+    expect(JSON.stringify(await a())).not.toContain("reviewed estimate")
+    const updated = (await manage({ op: "list" })).invitations.find(
+      (i: { name: string }) => i.name === "Cam"
+    )
+    await manage({ ...release, version: updated.version })
+    expect((await a()).view.posts.at(-1).body).toBe("reviewed estimate")
     expect((await b()).view.posts).toHaveLength(0)
-    await manage({ op: "revoke", id: pending.id, version: pending.version + 1 })
+    await manage({ op: "pause", id: pending.id, version: updated.version + 1 })
+    await a(file, 400)
+    const revoked = a({ op: "wait", cursor: (await a()).cursor }, 400)
+    await manage({ op: "revoke", id: pending.id, version: updated.version + 2 })
+    await revoked
     await a({}, 400)
     await a(file, 400)
     expect((await b()).view.posts).toHaveLength(0)
@@ -206,22 +257,64 @@ it("keeps two invitations independent through join, file review, agent delivery,
       ids: [candidates[0].id],
       fingerprint: candidates[0].version,
     })
-    expect(JSON.stringify(await b())).toContain("new update")
+    const active = await b()
+    expect(JSON.stringify(active)).toContain("new update")
     await change("pause")
-    await b({}, 400)
+    const paused = await b({ op: "wait", cursor: active.cursor })
+    expect(paused).toEqual({
+      waiting: true,
+      paused: true,
+      cursor: expect.any(String),
+    })
+    expect(await b()).toEqual(paused)
+    await b({ device: secret() }, 400)
+    await b({ ...post, id: crypto.randomUUID() }, 400)
+    const resumed = b({ op: "wait", cursor: paused.cursor })
     await change("resume")
+    expect((await resumed).view).toEqual(active.view)
     const waiting = {
       ...post,
       files: [],
       id: crypto.randomUUID(),
       body: "Waiting for review",
     }
+    const dismissed = {
+      ...waiting,
+      id: crypto.randomUUID(),
+      body: "No longer needed",
+    }
+    await b(dismissed)
     await b(waiting)
+    await change("decline", { ids: [dismissed.id] })
+    expect((await pendingGuestReviews(owner))[0]?.guestReviews).toBe(1)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(dismissed.body)
     await change("update", { settings: { ...settings, review: "off" } })
     expect(
       JSON.stringify(await readThreadMessages(agent, threadId, { location }))
     ).not.toContain(waiting.body)
-    await change("decline", { ids: [waiting.id] })
+    const personal = {
+      ids: [crypto.randomUUID()],
+      reviewId: waiting.id,
+      body: "I can help with this.",
+    }
+    await change("reply", personal)
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    expect(JSON.stringify(await b())).toContain(personal.body)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(personal.body)
+    const settled = await pat()
+    await manage(
+      {
+        op: "send",
+        id: settled.id,
+        version: settled.version,
+        ids: [waiting.id],
+      },
+      409
+    )
     for (const mode of ["off", "questions"]) {
       if (mode === "questions")
         await change("update", { settings: { ...settings, review: mode } })
@@ -230,7 +323,7 @@ it("keeps two invitations independent through join, file review, agent delivery,
         body: "Ask " + mode,
         id: crypto.randomUUID(),
       }
-      await b(question)
+      expect((await b(question)).view.directAgentId).toBe(id)
       if (mode === "questions") await change("send", { ids: [question.id] })
       const turn = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
       expect(
@@ -245,9 +338,81 @@ it("keeps two invitations independent through join, file review, agent delivery,
         responseTo: turn!.messageId,
         deliveryLeaseId: turn!.leaseId,
       })
-      expect(JSON.stringify(await b())).toContain(body)
+      const visible = (await b()).view.posts
+      expect(visible.at(-1).body).toBe(body)
+      expect(
+        visible.find((item: { id: string }) => item.id === question.id).status
+      ).toBeUndefined()
       expect(await pendingGuestReviews(owner)).toHaveLength(0)
     }
+    // The owner can send normally to the guest, or explicitly keep both
+    // halves of a turn out of current and future guest views.
+    await change("update", {
+      settings: { ...settings, access: "participate", agents: [] },
+    })
+    const greeting = { key: "greeting", body: "Hi Pat!" }
+    await change("message", { message: greeting })
+    await change("message", { message: greeting })
+    expect(
+      (await b()).view.posts.filter(
+        (p: { body: string }) => p.body === greeting.body
+      )
+    ).toHaveLength(1)
+    expect(
+      JSON.stringify(await readThreadMessages(agent, threadId, { location }))
+    ).not.toContain(greeting.body)
+    await change("update", { settings: { ...settings, review: "off" } })
+    const stale = await pat()
+    await manage(
+      {
+        op: "message",
+        id: stale.id,
+        version: stale.version,
+        message: { key: "wrong-mode", body: "Do not wake Atlas" },
+      },
+      409
+    )
+    const exchange = async (key: string, body: string) => {
+      const turn = await claimNextDelivery(agent, 0, 2, { guestMessages: true })
+      expect(
+        turn && "message" in turn && turn.message.guestDelivery
+      ).toBeUndefined()
+      await postThreadMessage(agent, {
+        location,
+        threadId,
+        idempotencyKey: key,
+        body,
+        responseTo: turn!.messageId,
+        deliveryLeaseId: turn!.leaseId,
+      })
+    }
+    await change("message", {
+      message: { key: "public", body: "Shared question", agent: id },
+    })
+    await exchange("shared-answer", "Shared answer")
+    expect(
+      (await b()).view.posts.slice(-2).map((p: { body: string }) => p.body)
+    ).toEqual(["Shared question", "Shared answer"])
+    const privateMessage = {
+      body: "Hidden question",
+      responseIdentityId: id,
+      notifyIdentityIds: [],
+      idempotencyKey: "private-message",
+      privateToAgent: true,
+    }
+    const route = "/api/threads/" + threadId + "/messages"
+    await call(route, privateMessage)
+    await exchange("hidden-answer", "Hidden answer")
+    expect(JSON.stringify(await b())).not.toContain("Hidden")
+    expect(JSON.stringify(await change("choices"))).not.toContain("Hidden")
+    expect(
+      JSON.stringify(
+        (await manage({ op: "preview", settings, history: true })).preview
+      )
+    ).not.toContain("Hidden")
+    expect(
+      JSON.stringify(await readThreadMessages(owner, threadId, { location }))
+    ).toContain("Hidden answer")
     await change("update", { settings, password: "example-correct-secret" })
     expect(await b()).toMatchObject({ join: true, password: true })
     await b({ ...joinGuest, password: "incorrect" }, 400)

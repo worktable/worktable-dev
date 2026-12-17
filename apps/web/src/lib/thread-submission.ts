@@ -13,6 +13,8 @@ export interface ThreadDraftState {
   docs?: DraftDoc[]
   uploads?: DraftUpload[]
   recipientId?: string
+  /** Pin the audience while the draft can outlive the invitation or roster. */
+  audience?: { id: string; agent?: string }
   notifyIdentityIds?: string[]
   responseIdentityId?: string | null
   replyTo?: string

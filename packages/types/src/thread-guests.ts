@@ -20,12 +20,16 @@ export interface GuestPost {
   body: string
   at: number
   files: ThreadFile[]
+  inReplyTo?: string
+  agentId?: string
   agent?: string
+  activity?: "working" | "queued"
   status?: string
 }
 export interface GuestView {
   title: string
   reviewer: string
+  directAgentId?: string
   access: GuestAccess
   review: GuestReview
   expiresAt: number
@@ -45,6 +49,8 @@ export interface GuestInvitation extends GuestSettings {
   version: number
   name?: string
   waiting?: boolean
+  joined?: boolean
+  directAgentId?: string
   password: boolean
   paused: boolean
   ended: boolean

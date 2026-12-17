@@ -1,3 +1,4 @@
+import { threadGuestTemplates } from "./thread-guest-templates"
 import targets from "./generation-targets.json"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -925,6 +926,44 @@ export function renderHtmlDocThemeTs(): string {
 }
 
 
+// The standalone guest page also runs on the share origin without the UI package.
+async function renderGuestTheme(): Promise<string> {
+  const { templates, composer, css: utilities } = await threadGuestTemplates()
+  const css = THEME_MODES.map((mode) => {
+    const roles: Record<string, string> = {
+      ...getModeVariables(mode),
+      ...htmlDocModeTokens(mode),
+      ...themeConfig.conversation[mode],
+    }
+    const declarations = [
+      "background",
+      "foreground",
+      "muted-foreground",
+      "primary",
+      "primary-text",
+      "primary-foreground",
+      "secondary",
+      "border",
+      "input",
+      "card",
+      "card-border",
+      "well-bg",
+      "destructive",
+      "surface-hover",
+      "popover",
+      "overlay-floating-shadow",
+      "shadow",
+      "surface-tint",
+      "secondary-foreground",
+    ]
+      .map((key) => `--${key}:${roles[key]};`)
+      .join("")
+    const rule = `:root{${declarations}}`
+    return mode === "dark" ? `@media(prefers-color-scheme:dark){${rule}}` : rule
+  }).join("\n")
+  return `// ${generatedNote}\nexport const GUEST_THEME = ${JSON.stringify(css + "\n" + utilities)}\nexport const GUEST_ROWS = ${JSON.stringify(templates)}\nexport const GUEST_COMPOSER = ${JSON.stringify(composer)}\n`
+}
+
 export const generatedThemeOutputs = new Map([
   ["packages/ui/src/styles/theme.generated.css", renderThemeCss()],
   ["apps/web/src/styles/blocknote-theme.generated.css", renderBlockNoteCss()],
@@ -935,6 +974,10 @@ export const generatedThemeOutputs = new Map([
   ["packages/ui/src/theme/mermaid-theme.generated.ts", renderMermaidTs()],
   ["packages/ui/src/lib/html-doc-theme.generated.ts", renderHtmlDocThemeTs()],
   ["packages/types/src/drawing-theme.generated.ts", renderDrawingTs()],
+  [
+    "packages/hosted-contract/src/thread-guest-theme.generated.ts",
+    await renderGuestTheme(),
+  ],
   [
     "packages/ui/src/styles/document-content.generated.ts",
     renderDocumentContentTs(),

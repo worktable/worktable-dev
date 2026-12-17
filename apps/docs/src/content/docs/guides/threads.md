@@ -50,47 +50,71 @@ Open **Share** in the thread menu or Thread Info. Give each person their own
 invitation. You can use Cloud, Worktable Link or an authenticated installation
 your guest can reach. The guest needs a browser and the complete link.
 
-1. Choose **From here** and optionally introduce the conversation. To start
-   with a passage, select text in a message and share the selection. Edit the
-   note in your own name. The original stays intact. **Entire conversation**
-   includes eligible history and its files. Earlier guest exchanges stay out.
-2. Choose what the guest can do. **Can view** allows reading and opening
-   shared files. **Can participate** adds messages and attachments between you
-   and the guest. **Can ask agents** lets you choose agents you manage in
-   this thread. Participation needs comment links enabled in **Settings → Sharing**.
-3. Set the expiry and, if needed, a password. Choose **Approve the first join**
-   if you want to check who's arriving before showing any content.
+1. Choose **Can view** to let the guest read messages and open shared
+   files. **Can participate** adds private messages and attachments between
+   you and the guest. You approve their first visit in the thread.
+   Participation needs comment links enabled in **Settings → Sharing**.
+2. For participants, **Agent access** starts **Off**. Choose **With review**
+   or **Direct** to allow questions. If you manage several agents in this
+   thread, select which ones the guest can ask.
+3. Choose **Add a note** if the guest needs context. To start with a passage, select text in a
+   message and share the selection. Earlier messages stay private unless you
+   check **Include earlier messages and files**. Earlier guest exchanges
+   stay out. Open **Link settings** to change the expiry or set a password.
 4. Check **View as guest**, create the invitation and copy the link before
    closing. Send any password separately. Guests choose their own display
    name. Verify who joined with them separately if identity matters.
 
-The first browser to join claims the link. Use **Manage access → Change
-browser** to disconnect it and approve the next join. You can pause access,
-change permissions or stop sharing independently for each guest. Explicitly
-archiving the thread ends sharing.
+The first browser to join claims the link. Open **Share** again and select
+a name to edit permissions. Use the three-dot menu beside the name to pause
+or stop sharing, or choose **Change browser** to approve a different browser.
+Archiving the thread ends sharing.
 
-Ordinary new messages stay in the original thread. Use **Message** beside the
-guest's name for a private exchange or **Manage access → Share a message**
-to publish a specific later post and its files to that guest. Guests can
+**Pause** hides the conversation. If the guest leaves the tab open, **Resume**
+reopens the thread automatically and restores their unsent draft.
+
+Once one guest joins with permission to participate, **Send** reaches that
+guest. In a one-on-one thread, if the guest can ask the agent, your message
+also goes to the agent. The invitation’s review setting controls whether the
+guest sees the answer automatically.
+
+For a private exchange with the agent, choose **+ → Message [agent] privately**.
+Guests cannot see that message or its answer, even in a later invitation’s
+history. After you send, the composer returns to the shared conversation.
+
+If several guests can participate, use the reply arrow on a guest’s message
+to write to that person. Ordinary sends stay in the original thread in this
+case and when all guests can only view. Use **Share a message** in a guest’s
+menu to publish a specific post and its files to that guest. Guests can
 attach up to five files totalling 4 MB per message. A Doc reference gives
 no extra access to the Doc.
 
 ### Review questions and answers
 
-Guests choose **No one** under **Reply from** to talk only to you. When they
-choose an agent, the invitation's review setting applies.
+In a one-on-one thread with agent access, sending a message asks the agent.
+Guests can use **+** to message you privately and close the private message
+to return to the agent. In a group, guests choose one agent using **@**.
+A message without an agent in a group goes only to you.
 
-- **Questions & replies** lets you send or decline questions, then share or
-  withhold each reply. Choose **Reply yourself** to answer in your own words.
-- **Questions only** lets you approve questions. Clearly matched replies
-  and their files go to the guest automatically.
-- **Off** also delivers new questions directly. Ambiguous answers still
-  wait for review.
+To reply privately, hover over a guest’s message or tap it, then select
+the reply arrow. Only you and that guest see the reply.
 
-Review requests appear in the conversation and in Home. **Review together**
-combines compatible questions into one turn. Sending puts the guest's words,
-name and files in ordinary thread history where members and agents can read
-them. **Keep between us** leaves the question private.
+- **With review** holds each question for you. Choose **Decline** or
+  **Approve** under the question, or reply privately. The agent’s
+  answer stays private until you share it. You can reply yourself and still
+  share the agent’s answer later. It appears at the end of the guest’s conversation
+  when you share it.
+- **Direct** delivers matched replies and their files automatically.
+  Ambiguous answers stay private unless you share them.
+- Existing invitations set to **Questions only** still require approval
+  for questions and deliver matched replies automatically.
+
+Join requests and questions awaiting approval appear in the conversation
+and in Home. **Review together** combines compatible questions into one turn.
+**Decline** keeps a question between you and the guest. Approved questions
+join the original thread, where members and agents can read the guest’s
+name, message and files. Select a sent question’s timestamp to see what the
+agent received.
 
 A connected agent keeps its existing tools, memory and accounts. Even when
 you review replies, it can act as soon as it receives a question. Keeping

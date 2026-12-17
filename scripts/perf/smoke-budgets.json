@@ -583,6 +583,18 @@
       "max": 2866,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
     },
+    "requests, first, open Settings Sharing": {
+      "max": 1,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
+    "chain, first, open Settings Sharing": {
+      "max": 0,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
+    "dom, first, open Settings Sharing": {
+      "max": 2658,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
     "requests, first, open Settings Remote": {
       "max": 2,
       "why": "New journey: a Space opened with a quick click, or Settings and its sections (experience harness)."
@@ -800,6 +812,22 @@
     },
     "indicators, revisit, open Settings Agents": {
       "max": 0
+    },
+    "requests, revisit, open Settings Sharing": {
+      "max": 1,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
+    "chain, revisit, open Settings Sharing": {
+      "max": 0,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
+    "popin, revisit, open Settings Sharing": {
+      "max": 0,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
+    },
+    "indicators, revisit, open Settings Sharing": {
+      "max": 0,
+      "why": "Sharing is now available for thread invitations on authenticated installs. CI run 49967789765 measured one policy request and no blocking chain."
     },
     "requests, revisit, open Settings Remote": {
       "max": 2,

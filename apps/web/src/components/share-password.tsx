@@ -58,7 +58,7 @@ export function PasswordFields({
     let active = true
     void generate()
       .then((password) => {
-        if (active) {
+        if (active && !initialized.current) {
           initialized.current = true
           update.current(password)
         }
@@ -110,7 +110,15 @@ export function PasswordFields({
                   : "At least 8 characters"
               }
               value={value}
-              onChange={(event) => onValueChange(event.target.value)}
+              // Don't insert a suggestion after someone starts entering their
+              // own password while the word list is still loading.
+              onFocus={() => {
+                initialized.current = true
+              }}
+              onChange={(event) => {
+                initialized.current = true
+                onValueChange(event.target.value)
+              }}
             />
             <div className="absolute inset-y-0 right-1 flex items-center gap-0.5 text-muted-foreground">
               <Button

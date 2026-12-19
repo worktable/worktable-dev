@@ -119,6 +119,8 @@ export function ThreadDocLink({
   )
 }
 
+const messageHref = /^#msg_[A-Za-z0-9_-]{12,}$/
+
 function SourceMessageLink({
   id,
   children,
@@ -130,12 +132,12 @@ function SourceMessageLink({
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 font-medium text-primary-text hover:underline"
+      className="thread-source-link inline-flex max-w-full items-center gap-1.5 text-start align-middle font-medium text-primary-text not-italic hover:underline"
       title="Go to original message"
       onClick={() => jump(id)}
     >
-      <CornerUpLeft className="size-3.5" />
-      {children}
+      <CornerUpLeft className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
     </button>
   )
 }
@@ -143,6 +145,23 @@ function SourceMessageLink({
 const remarkPlugins = [remarkGfm]
 
 const components: Components = {
+  blockquote: function ThreadQuote({ node, ...props }) {
+    // commentMarkdown puts the author link alone on the first line. Markdown
+    // folds that newline into the paragraph, so keep the attribution distinct.
+    const first = node?.children.find((child) => child.type === "element")
+    const [link, passage] = first?.tagName === "p" ? first.children : []
+    const comment =
+      link?.type === "element" &&
+      link.tagName === "a" &&
+      messageHref.test(String(link.properties.href)) &&
+      (!passage || (passage.type === "text" && passage.value.startsWith("\n")))
+    return (
+      <blockquote
+        {...props}
+        className={comment ? "quoted thread-comment-quote leading-5" : undefined}
+      />
+    )
+  },
   p: function ThreadParagraph({ node, children, ...props }) {
     void node
     const { mentionNames } = useContext(ThreadMarkdownContext)
@@ -164,7 +183,7 @@ const components: Components = {
     const { threadId, location, worktableOrigins } = useContext(
       ThreadMarkdownContext
     )
-    if (/^#msg_[A-Za-z0-9_-]{12,}$/.test(href))
+    if (messageHref.test(href))
       return (
         <SourceMessageLink id={href.slice(1)}>{children}</SourceMessageLink>
       )

@@ -913,6 +913,19 @@ test("searches one thread and sends comments on different passages in a single r
   expect(messages[2].body).toContain("> noon")
   expect(messages[2].body).toContain("> upstairs")
   expect(messages[2].body).toContain(second)
+
+  // Even a short passage starts below its source, aligned to the same edge.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const quote = transcript.locator("blockquote").filter({ hasText: "noon" })
+  const source = quote.getByRole("button")
+  const passage = quote.getByText("noon", { exact: true })
+  await expect(passage).toBeVisible()
+  const header = (await source.boundingBox())!
+  const text = (await passage.boundingBox())!
+  expect(text.y).toBeGreaterThanOrEqual(header.y + header.height - 1)
+  expect(text.x).toBeCloseTo(header.x, 0)
+  await source.click()
+  await expect(page).toHaveURL(new RegExp("message=" + messages[0].id))
 })
 
 test("links a Doc without asking an agent and opens an attached picture and diagram", async ({

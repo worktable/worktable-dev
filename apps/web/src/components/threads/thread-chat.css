@@ -90,6 +90,16 @@ body[data-keyboard-open]
   height: var(--app-visual-viewport-height, 100dvh);
 }
 
+/* Keep a comment's source and passage on separate lines, as in a reply. */
+.thread-comment-quote > p:first-child > .thread-source-link:first-child {
+  display: flex;
+  width: fit-content;
+}
+
+.thread-comment-quote + p {
+  margin-block-start: 0.5rem;
+}
+
 /* A thread table opens in a dialog, so Expand is useful on a phone too. */
 @media (max-width: 767px) {
   .typeset-thread .worktable-table-controls {

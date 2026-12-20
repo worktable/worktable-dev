@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-19T03:43:33.636Z",
+  "updatedAt": "2026-12-20T03:15:07.558Z",
   "unmeasuredNights": 0,
   "detail": null,
   "lastFinished": {
-    "head": "afdcab64c6990a4f73e0897c43c9c164ef7df8a2",
-    "at": "2026-12-19T03:43:33.636Z",
+    "head": "abd21427744bea2a9fcd1f7401ea41ace2a87151",
+    "at": "2026-12-20T03:15:07.558Z",
     "regressions": []
   }
 }

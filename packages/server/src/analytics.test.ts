@@ -14,6 +14,7 @@ import {
   browserAssertionAudience,
   browserAssertionIssuer,
   browserRequestBinding,
+  isAnalyticsFailureReason,
 } from "@worktable/hosted-contract"
 import {
   captureWorkSaved,
@@ -29,6 +30,7 @@ import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace"
 import { setAppDirOverride } from "./app-storage"
 import { ownerIdentity } from "./auth"
 import { handleRemoteMcpRequest } from "./routes/mcp"
+import { addToLibrary, SKILL_MAX_BYTES } from "./skill-libraries"
 import {
   writeDoc,
   writeSpace,
@@ -560,6 +562,62 @@ describe("consented committed-work analytics", () => {
     ).toHaveLength(3)
     expect(JSON.stringify(events)).not.toContain("Private-->")
   })
+  test("reports skill listings, named reads and lookup failures to Cloud without skill data", async () => {
+    const owner = ownerIdentity()
+    const name = "private-skill"
+    const skill = { spaceId: "test", path: name, description: "Private description" }
+    await writeDoc("test", name, "Private instructions")
+    await addToLibrary(owner, { ...skill, library: { kind: "worktable" } })
+    await addToLibrary(owner, { ...skill, library: { kind: "space" } })
+    await writeDoc("test", "private-large", "x".repeat(SKILL_MAX_BYTES + 1))
+    await addToLibrary(owner, { ...skill, path: "private-large", library: { kind: "worktable" } })
+
+    const tool = "worktable_skills_read"
+    const analytics: AnalyticsGrant = { ...grant(), actorType: "agent", sender: "gateway", surface: "mcp" }
+    for (const [args, operation, failureReason] of [
+      [{}, "skills.list", undefined],
+      [{ name: "private-missing" }, "skills.read_named", "skill_not_found"],
+      [{ name }, "skills.read_named", "skill_ambiguous"],
+      [{ name, library: "space", spaceId: "test" }, "skills.read_named", undefined],
+      [{ name: "private-large" }, "skills.read_named", "skill_invalid"],
+    ] as const) {
+      const response = await handleRemoteMcpRequest(
+        new Request(`${publicOrigin}/api/mcp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+          body: JSON.stringify({
+            jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args },
+          }),
+        }),
+        owner,
+        publicOrigin,
+        { analytics }
+      )
+      const { result } = await response.json()
+      expect(Boolean(result.isError)).toBe(Boolean(failureReason))
+      if (operation === "skills.list") {
+        expect(result.structuredContent.skills).toContainEqual(expect.objectContaining({ name }))
+      } else if (!failureReason) {
+        expect(result.structuredContent.content).toContain("Private instructions")
+      }
+      const header = response.headers.get(ANALYTICS_REPORT_HEADER)!
+      expect(header.toLowerCase()).not.toContain("private")
+      const report = JSON.parse(header)
+      expect(report.calls).toEqual([
+        {
+          tool,
+          operation,
+          durationMs: expect.any(Number),
+          outcome: failureReason ? "error" : "success",
+          ...(failureReason ? { failureReason } : {}),
+        },
+      ])
+      if (failureReason) expect(isAnalyticsFailureReason(report.calls[0].failureReason)).toBe(true)
+      expect(report.saved).toEqual([])
+    }
+    await flushAnalytics()
+    expect(events).toEqual([])
+  })
   test("captures metadata for real MCP calls without inputs, results, or duplicate saves", async () => {
     process.env[ENV.OWNER_SUBJECT] = cloudProof.subject
     process.env[ENV.AUTH_SERVER_URL] = cloudProof.issuer
@@ -703,6 +761,23 @@ describe("consented committed-work analytics", () => {
     ])
       expect(JSON.stringify(events)).not.toContain(secret)
 
+    const readSkill = "worktable_skills_read"
+    await call({}, readSkill)
+    await call({ name: "private-missing" }, readSkill)
+    await flushAnalytics()
+    const skills = calls().filter((event) => event.properties.$mcp_tool_name === readSkill)
+    expect(skills).toHaveLength(2)
+    expect(skills.find((event) => event.properties.outcome === "success")?.properties).toMatchObject({
+      operation: "skills.list",
+      $mcp_is_error: false,
+    })
+    expect(skills.find((event) => event.properties.outcome === "error")?.properties).toMatchObject({
+      operation: "skills.read_named",
+      failure_reason: "skill_not_found",
+      $mcp_is_error: true,
+    })
+    expect(JSON.stringify(skills)).not.toContain("private-missing")
+
     // A hosted Worktable sleeps before an event sent after its answer can
     // leave. When the gateway says it sends them, the call and its save ride
     // the response, and nothing is sent from here.
@@ -727,7 +802,7 @@ describe("consented committed-work analytics", () => {
         {
           tool: "worktable_records_write",
           operation: calls().find(
-            (event) => event.properties.outcome === "success"
+            (event) => event.properties.tool === "worktable_records_write" && event.properties.outcome === "success"
           )!.properties.operation,
           outcome: "success",
           durationMs: expect.any(Number),
@@ -780,6 +855,11 @@ describe("consented committed-work analytics", () => {
       saved: [],
     })
     expect(report).not.toContain("Private")
+    await call({ name: "private-missing" }, readSkill, verification)
+    expect(JSON.parse(report!)).toMatchObject({
+      calls: [{ tool: readSkill, operation: "skills.read_named", outcome: "denied", failureReason: "permission" }],
+      saved: [],
+    })
     identity.team!.joinPending = true
     for (const [tool, input] of [
       ["search", { query: "Private search" }],

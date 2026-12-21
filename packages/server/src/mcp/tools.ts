@@ -1,7 +1,7 @@
 import { captureMcpCall } from "../analytics.ts"
 import { takeResultMedia } from "./media.ts"
 import { ambientNotices } from "../pending-ambient.ts"
-import { skillReaderFor } from "../skill-libraries.ts"
+import { LibraryError, skillReaderFor } from "../skill-libraries.ts"
 import { skillChangeNotice } from "../skill-notices.ts"
 import type { AnalyticsFailureReason } from "@worktable/types/analytics"
 import { HtmlPermissionError } from "../html-permission-authority.ts"
@@ -25,6 +25,7 @@ import { MermaidDocumentValidationError } from "../mermaid-document.ts"
 import {
   OPERATION_DEFINITIONS,
   resolvePublicOperation,
+  type OperationId,
   type ResolvedOperation,
   type WorktableToolName,
 } from "./operations.ts"
@@ -403,15 +404,17 @@ export function registerTools(
     call: { file?: Record<string, unknown>; legacyFileRead?: boolean } = {}
   ) => {
     const analyticsStarted = performance.now()
-    const analyticsOperation = operations.length === 1 ? operations[0]!.id : "compound"
+    const single = operations.length === 1 ? operations[0] : undefined
+    const analyticsOperation = single?.id === "skills.read"
+      ? skillReadOperation(single.args)
+      : single?.id ?? "compound"
     // A waiting agent learns only that it waits, and where.
     if (options?.joinPending) {
       captureMcpCall(toolName, analyticsOperation, "denied", performance.now() - analyticsStarted, "approval_pending")
       const listing =
         surface === "preview" &&
-        operations.length === 1 &&
-        operations[0]!.id === "workspace.state" &&
-        operations[0]!.args["spaceId"] === undefined
+        single?.id === "workspace.state" &&
+        single.args["spaceId"] === undefined
       return listing ? waitingState() : mkJoinPendingErr()
     }
     for (const operation of operations) {
@@ -528,7 +531,13 @@ export function registerTools(
         ],
       }
     } catch (error) {
-      captureMcpCall(toolName, analyticsOperation, "error", performance.now() - analyticsStarted, failureReason(error))
+      captureMcpCall(
+        toolName,
+        analyticsOperation,
+        "error",
+        performance.now() - analyticsStarted,
+        failureReason(error, single?.id)
+      )
       return errorResult(error)
     }
   }
@@ -587,9 +596,10 @@ export function registerTools(
         try {
           routed = routeCatalogCall(tool, surface === "preview" ? withOwnSpaceIds(args) : args)
         } catch (error) {
+          const operation = error instanceof ToolArgumentError ? error.operation : "unresolved"
           captureMcpCall(
             tool.name,
-            error instanceof ToolArgumentError ? error.operation : "unresolved",
+            tool.name === "worktable_skills_read" ? skillReadOperation(args) : operation,
             "error",
             performance.now() - started,
             failureReason(error)
@@ -657,8 +667,21 @@ function waitingState() {
     : response
 }
 
-function failureReason(error: unknown): AnalyticsFailureReason {
+// Keep the tool total across releases. Older servers reported both cases
+// as skills.read, so give each a distinct operation even in mixed traffic.
+function skillReadOperation(args: Record<string, unknown>) {
+  return args.name ? "skills.read_named" : "skills.list"
+}
+
+function failureReason(error: unknown, operation?: OperationId): AnalyticsFailureReason {
   if (error instanceof OperationFailure) return error.reason
+  // A conflict on read means several libraries matched. Proposals can
+  // conflict for other reasons.
+  if (operation === "skills.read" && error instanceof LibraryError) {
+    if (error.code === "not_found") return "skill_not_found"
+    if (error.code === "conflict") return "skill_ambiguous"
+    if (error.code === "invalid") return "skill_invalid"
+  }
   if (error instanceof ToolArgumentError || error instanceof MermaidDocumentValidationError) return "validation"
   if (error instanceof TeamAccessError || error instanceof HtmlPermissionError) return "permission"
   if (error instanceof WrongWorktableError) return "wrong_worktable"

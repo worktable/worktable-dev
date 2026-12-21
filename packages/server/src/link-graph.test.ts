@@ -253,6 +253,8 @@ describe("link graph", () => {
       expect(resolveDocLink("planning/agenda", "/notes/other.json")).toBe("notes/other");
       expect(resolveDocLink("planning/agenda", "/notes/other#heading")).toBe("notes/other");
       expect(resolveDocLink("planning/agenda", "/notes/spaced%20name")).toBe("notes/spaced name");
+      // The linking Doc's folder clamps at the docs root, like the target.
+      expect(resolveDocLink("../", "$")).toBe("$");
     });
 
     it("returns null for external, anchor, and empty targets", () => {

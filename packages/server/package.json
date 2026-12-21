@@ -42,13 +42,13 @@
     "@worktable/mcp-router": "workspace:*",
     "@worktable/types": "workspace:*",
     "@worktable/ui": "workspace:*",
-    "better-auth": "1.7.29",
-    "hono": "^4.13.23",
+    "better-auth": "1.7.30",
+    "hono": "^4.13.26",
     "htmlparser2": "^10.1.0",
     "image-size": "2.3.0",
-    "jose": "6.3.0",
+    "jose": "6.3.1",
     "jsdom": "^26.1.0",
-    "lib0": "^0.2.120",
+    "lib0": "^0.2.121",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm": "^3.1.0",
     "mermaid": "^11.17.2",
@@ -79,6 +79,6 @@
     "eslint": "^9.39.4",
     "fast-check": "^4.11.0",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.75.0"
   }
 }

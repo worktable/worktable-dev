@@ -25,7 +25,7 @@ import {
 } from "./workspace.ts";
 import { setAppDirOverride } from "./app-storage.ts";
 import { pathMovesFor } from "./doc-aliases.ts";
-import { notifyWorkspaceChange } from "./workspace-events.ts";
+import { drainWorkspaceChanges, notifyWorkspaceChange } from "./workspace-events.ts";
 import { noteAllSpacesChanged } from "./workspace-read-model.ts";
 import type { SpaceFile } from "@worktable/types";
 
@@ -53,15 +53,23 @@ const write = (path: string, md: string) =>
 
 describe("link graph", () => {
   it("shares a graph rebuild across concurrent readers", async () => {
-    await write("source", "[target](target)")
-    await write("target", "Target")
+    // Its own Space, and its setup's change handlers settled first: a change
+    // landing mid-build rightly costs another round, which would count here.
+    // Other test files in the same process also use SPACE.
+    const space = `concurrent-readers-${crypto.randomUUID().slice(0, 8)}`
+    await writeSpace(makeSpace(space))
+    const writeIn = (path: string, md: string) =>
+      writeDoc(space, path, md, { updatedBy: "test", source: "rest-api" })
+    await writeIn("source", "[target](target)")
+    await writeIn("target", "Target")
+    await drainWorkspaceChanges()
     let builds = 0
     setLinkGraphRebuildHookForTests(async () => {
       builds += 1
     })
     try {
       const results = await Promise.all(
-        Array.from({ length: 8 }, () => getSpaceLinkGraph(SPACE))
+        Array.from({ length: 8 }, () => getSpaceLinkGraph(space))
       )
       expect(builds).toBe(1)
       expect(results[0]!.inbound.get("target")).toEqual(["source"])

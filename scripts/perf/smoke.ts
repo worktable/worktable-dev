@@ -119,6 +119,26 @@ function shortLabel(label: string): string {
   return label.length > 120 ? `${label.slice(0, 117)}...` : label
 }
 
+/**
+ * Script files a cold load's content could have waited for: those that had
+ * arrived when it showed. A file that loads alongside (a tooltip, a tip, an
+ * idle preload) can start just before content or just after it depending on
+ * timing; content did not wait for it unless it arrived first.
+ */
+export function coldScripts(
+  click: Pick<ClickRecord, "requests" | "contentMs">
+): string[] {
+  return click.requests
+    .filter(
+      (request) =>
+        request.kind === "script" &&
+        !request.cached &&
+        click.contentMs !== null &&
+        request.end <= click.contentMs
+    )
+    .map((request) => request.label.split("/").pop() ?? request.label)
+}
+
 export function measureClicks(result: ClickTraceResult): {
   measurements: Measurement[]
   failures: string[]
@@ -166,16 +186,12 @@ export function measureClicks(result: ClickTraceResult): {
       })
     }
     if (click.pass === "cold") {
-      const scripts = click.requests.filter(
-        (request) =>
-          request.kind === "script" &&
-          !request.cached &&
-          request.start <= click.contentMs!
-      )
+      const scripts = coldScripts(click)
       measurements.push({
         key: `cold js, ${click.journey}`,
         metric: "cold js",
         value: scripts.length,
+        detail: scripts,
       })
     }
     // What the screen did on a revisit: pop-in and loading indicators. A

@@ -17,7 +17,7 @@
       "why": "A redirect adds a round trip before anything loads (Plan 16 gate D5)."
     },
     "cold js": {
-      "why": "JavaScript files a cold page load fetches before content. Each file is a request the phone waits on before any data."
+      "why": "JavaScript files a cold page load fetches before content shows (a file still loading when it shows is left out). Each file is a request the phone waits on before any data."
     },
     "dom": {
       "why": "Elements once a screen settles. Long lists render only what is visible (W3-05); layout cost grows with the element count.",

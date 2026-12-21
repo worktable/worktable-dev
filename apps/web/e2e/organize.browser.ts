@@ -495,12 +495,13 @@ test.describe("archive date editing", () => {
       })
     )
     await save.click()
-    await expect(
-      page.getByText("Couldn’t change when this document archives.")
-    ).toBeVisible()
-    await expect(
-      page.getByRole("dialog", { name: "Change archive date" })
-    ).toBeVisible()
+    // The failure shows in the popover beside Save, where nothing covers the
+    // retry, not in a toast.
+    const dateDialog = page.getByRole("dialog", { name: "Change archive date" })
+    await expect(dateDialog.getByRole("alert")).toHaveText(
+      "Couldn’t change when this document archives."
+    )
+    await expect(dateDialog).toBeVisible()
     await expect(save).toBeEnabled()
     expect(await savedDate()).toBe(archiveOn)
 

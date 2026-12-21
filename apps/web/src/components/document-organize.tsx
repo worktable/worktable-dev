@@ -152,7 +152,10 @@ export function DocumentLifetimeControls({
 }) {
   const { data: space } = useSpace(spaceId)
   const summary = useDocumentSummary(spaceId, path)
-  const actions = useLifetimeActions(spaceId, path)
+  // A failure shows here, beside the action, as other dialogs show theirs. A
+  // toast could cover this popover's own buttons, so a retry would close it.
+  const [error, setError] = useState<string | null>(null)
+  const actions = useLifetimeActions(spaceId, path, { onError: setError })
   const archiveOn = summary?.archiveOn
   const [date, setDate] = useState<Date | undefined>(() =>
     archiveOn ? localDay(archiveOn) : undefined
@@ -184,6 +187,11 @@ export function DocumentLifetimeControls({
   }, [editingDate])
   if (!archiveOn || space?.space.permissions?.edit === false) return null
   const currentDate = localDay(archiveOn)
+  const alert = error ? (
+    <p role="alert" className="px-1 text-xs text-destructive">
+      {error}
+    </p>
+  ) : null
   // Today's midnight has already passed. Immediate archiving has its own action.
   const tomorrow = localDay(new Date().toISOString())
   tomorrow.setDate(tomorrow.getDate() + 1)
@@ -194,6 +202,7 @@ export function DocumentLifetimeControls({
     action: () => Promise<boolean>
   ) => {
     if (pending) return
+    setError(null)
     setPending(kind)
     onPendingChange?.(true)
     const saved = await action()
@@ -213,17 +222,22 @@ export function DocumentLifetimeControls({
             autoFocus
             selected={date}
             defaultMonth={date}
-            onSelect={setDate}
+            onSelect={(next) => {
+              setError(null)
+              setDate(next)
+            }}
             disabled={pending !== null ? true : { before: tomorrow }}
             startMonth={tomorrow}
           />
         </Suspense>
+        {alert}
         <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
           <Button
             variant="ghost"
             disabled={pending !== null}
             onClick={() => {
               restoreDateFocus.current = true
+              setError(null)
               setEditingDate(false)
               setDate(currentDate)
             }}
@@ -264,6 +278,7 @@ export function DocumentLifetimeControls({
         disabled={pending !== null}
         onClick={() => {
           // Start from the date as it is now; activity may have moved it.
+          setError(null)
           setDate(currentDate)
           // Step in once the picker has loaded, so the step never shows
           // without it. If it fails to load, stay here: a failed chunk would
@@ -281,6 +296,7 @@ export function DocumentLifetimeControls({
         Change date
         <ChevronRight className="ml-auto" />
       </Button>
+      {alert}
       <div className="border-t border-border pt-2">
         <Button
           variant="ghost"

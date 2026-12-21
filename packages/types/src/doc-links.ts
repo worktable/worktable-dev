@@ -44,12 +44,11 @@ export function resolveDocLinkTarget(
   target = target.replace(/\.(md|json)$/i, "")
 
   const absolute = target.startsWith("/")
-  const baseSegments = absolute
-    ? []
-    : fromDocPath.split("/").slice(0, -1).filter(Boolean)
+  // The linking document's folder clamps at the docs root like the target.
+  const baseSegments = absolute ? [] : fromDocPath.split("/").slice(0, -1)
 
-  const segments = [...baseSegments]
-  for (const segment of target.split("/")) {
+  const segments: string[] = []
+  for (const segment of [...baseSegments, ...target.split("/")]) {
     if (segment === "" || segment === ".") continue
     if (segment === "..") {
       segments.pop()

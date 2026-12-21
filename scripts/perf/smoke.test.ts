@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { criticalChain, type Req } from "./click-trace.ts"
 import {
   check,
+  coldScripts,
   failing as fails,
   type Measurement,
   type SmokeBudgets,
@@ -123,6 +124,40 @@ describe("perf-smoke budgets", () => {
       "ok",
       "moved",
       "ok",
+    ])
+  })
+})
+
+describe("cold js", () => {
+  test("counts the script files that arrived before content showed", () => {
+    const script = (label: string, start: number, end: number): Req => ({
+      url: `https://localhost/assets/${label}`,
+      label: `/assets/${label}`,
+      kind: "script",
+      start,
+      end,
+      queue: 0,
+      wait: 0,
+      download: 0,
+      server: null,
+      transfer: 0,
+      encoded: 0,
+      decoded: 0,
+      cached: false,
+      status: 200,
+      protocol: "h2",
+      initiator: null,
+    })
+    const requests = [
+      script("index.js", 40, 110),
+      script("route.js", 250, 320),
+      // Starts as content shows; content did not wait for it.
+      script("tooltip.js", 673, 717),
+      { ...script("cached.js", 40, 41), cached: true },
+    ]
+    expect(coldScripts({ requests, contentMs: 678 })).toEqual([
+      "index.js",
+      "route.js",
     ])
   })
 })

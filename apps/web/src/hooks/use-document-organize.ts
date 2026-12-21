@@ -27,7 +27,14 @@ import {
 } from "@/lib/lifetime"
 import { spaceQueryOptions, useSpace } from "@/lib/queries"
 
-export function useLifetimeActions(spaceId: string, path: string) {
+export function useLifetimeActions(
+  spaceId: string,
+  path: string,
+  options: {
+    /** Show a failure where the action was taken instead of in a toast. */
+    onError?: (message: string) => void
+  } = {}
+) {
   const refresh = useRefreshDocumentLists(spaceId)
   const navigate = useNavigate()
   const run = async (action: () => Promise<unknown>, failure: string) => {
@@ -37,7 +44,8 @@ export function useLifetimeActions(spaceId: string, path: string) {
       return true
     } catch (error) {
       console.error(failure, error)
-      toast.error(failure)
+      if (options.onError) options.onError(failure)
+      else toast.error(failure)
       return false
     }
   }

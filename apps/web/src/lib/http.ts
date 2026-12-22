@@ -160,21 +160,23 @@ export function prefetchBrowserCsrfToken(): void {
 /**
  * The token a change should carry now. A session read already running gets
  * `CSRF_WAIT_MS` to answer; after that the change goes without it, and a
- * refusal is retried once the read answers.
+ * refusal is retried once the read answers. Abandoning either wait must
+ * leave the shared session read available to other changes.
  */
 async function currentCsrfToken(
-  signal: AbortSignal | null | undefined
+  signal: AbortSignal | null | undefined,
+  afterRefusal = false
 ): Promise<string | null> {
-  const request = csrfRequest;
-  if (!request) return csrfToken;
   signal?.throwIfAborted();
+  const request = afterRefusal ? acquireCsrfToken() : csrfRequest;
+  if (!request) return csrfToken;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   try {
     return await Promise.race([
-      request.catch(() => csrfToken),
+      afterRefusal ? request : request.catch(() => csrfToken),
       new Promise<string | null>((resolve) => {
-        timer = setTimeout(() => resolve(csrfToken), CSRF_WAIT_MS);
+        if (!afterRefusal) timer = setTimeout(() => resolve(csrfToken), CSRF_WAIT_MS);
       }),
       new Promise<never>((_resolve, reject) => {
         if (!signal) return;
@@ -232,11 +234,9 @@ export async function authenticatedFetch(
     return fetch(input, { ...init, method, headers, credentials: "include" })
   }
 
-  let token = unsafe(method)
-    ? await currentCsrfToken(
-        init.signal ?? (input instanceof Request ? input.signal : undefined)
-      )
-    : csrfToken;
+  const signal =
+    init.signal ?? (input instanceof Request ? input.signal : undefined);
+  let token = unsafe(method) ? await currentCsrfToken(signal) : csrfToken;
   let response = await send(token);
   noteServerBuild(response);
   // One CSRF recovery per request, whichever attempt first meets the refusal.
@@ -244,7 +244,7 @@ export async function authenticatedFetch(
   const recoverCsrf = async () => {
     if (csrfRecovered || !unsafe(method) || !(await csrfFailure(response))) return;
     csrfRecovered = true;
-    const fresh = await acquireCsrfToken();
+    const fresh = await currentCsrfToken(signal, true);
     if (fresh) {
       token = fresh;
       response = await send(token);
@@ -253,8 +253,6 @@ export async function authenticatedFetch(
   await recoverCsrf();
   // A backup or restore refuses requests before any handler runs, so even a
   // write can be retried. Waits stay short and follow the request's signal.
-  const signal =
-    init.signal ?? (input instanceof Request ? input.signal : undefined);
   for (let attempt = 0; attempt < 3 && response.status === 503; attempt++) {
     const code = await response
       .clone()

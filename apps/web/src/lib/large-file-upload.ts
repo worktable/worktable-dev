@@ -34,12 +34,17 @@ function refused(error: unknown) {
 async function sendPart(
   url: string,
   body: Blob,
-  signal: AbortSignal,
+  cancel: AbortSignal,
   reconnecting: () => void
 ) {
-  let deadline = 0
+  // One deadline covers the request, its response body and any replays.
+  // Never start a fresh five-minute wait for a stalled acknowledgement.
+  const deadline = Date.now() + RETRY_MS
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(RETRY_MS)])
   for (let delay = 500; ; delay = Math.min(15_000, delay * 2)) {
     signal.throwIfAborted()
+    if (Date.now() >= deadline)
+      throw new DOMException("Upload timed out", "TimeoutError")
     try {
       const response = await authenticatedFetch(url, {
         method: "PUT",
@@ -54,13 +59,8 @@ async function sendPart(
     } catch (error) {
       signal.throwIfAborted()
       if (refused(error)) throw error
-      if (!deadline) {
-        deadline = Date.now() + RETRY_MS
-        reconnecting()
-      }
-      const remaining = deadline - Date.now()
-      if (remaining <= 0) throw error
-      await waitForRetry(Math.min(delay, remaining), signal)
+      if (delay === 500) reconnecting()
+      await waitForRetry(delay, signal)
     }
   }
 }

@@ -208,6 +208,173 @@ export function MarkdownViewer({
         : worktableLinkOrigins(window.location.origin, BASE_URL),
     []
   )
+  // react-markdown uses these functions as component types. Replacing
+  // them when a panel opens would unmount a playing recording.
+  const components = useMemo<MarkdownOptions["components"]>(
+    () => ({
+      h1: TitleHeading,
+      a: ({ node, href = "", children, ...props }) => {
+        void node
+        const renderedHref = renderDocLinkHref(spaceId, docPath, href)
+        return (
+          <a
+            {...props}
+            href={renderedHref}
+            onClick={(event) => {
+              props.onClick?.(event)
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return
+              if (renderedHref.startsWith("#")) return
+              const anchor = event.currentTarget
+              if (
+                anchor.hasAttribute("download") ||
+                (anchor.target && anchor.target !== "_self")
+              )
+                return
+              const url = new URL(anchor.href)
+              // Only app document routes belong to the client router.
+              // Attachments, fragments and external URLs retain browser behavior.
+              if (
+                url.origin !== window.location.origin ||
+                !/^\/spaces\/[^/]+\/(?:documents|docs|widgets)\//.test(
+                  url.pathname
+                )
+              )
+                return
+              event.preventDefault()
+              void router.navigate({
+                href: url.pathname + url.search + url.hash,
+              })
+            }}
+            {...externalLinkProps(renderedHref, worktableOrigins)}
+          >
+            <InLink value>{children}</InLink>
+          </a>
+        )
+      },
+      table: ({ node, children }) => {
+        void node
+        return <DocTable>{children}</DocTable>
+      },
+      ol: ({ node, ...props }) => {
+        void node
+        return <NumberedList {...props} />
+      },
+      img: ({ node, title, src, ...props }) => {
+        void node
+        // A Space's file waits for its version, so an image loads once and
+        // a PDF opens the version the Doc names.
+        if (
+          filesOn &&
+          fileVersionsPending &&
+          !filesAt &&
+          typeof src === "string" &&
+          resolveDocLink(docPath, src) !== null
+        ) {
+          return <span aria-hidden className="worktable-image-pending" />
+        }
+        // A Space's PDF is a card that opens it full screen.
+        if (
+          filesOn &&
+          typeof src === "string" &&
+          resolveDocLink(docPath, src) !== null &&
+          filePolicy(resolveDocLink(docPath, src)!, "page") === "pdf"
+        ) {
+          return (
+            <EmbeddedPdf
+              target={src}
+              href={renderDocLinkHref(spaceId, docPath, src)}
+            />
+          )
+        }
+        const source =
+          filesOn && typeof src === "string"
+            ? embedSourceUrl(spaceId, docPath, src, {
+                versions: fileVersions,
+                at: filesAt,
+              })
+            : src
+        const local =
+          typeof src === "string" &&
+          typeof source === "string" &&
+          source !== src
+            ? sourceFileOf(source)
+            : null
+        if (local && filePolicy(local.path, "page") === "media") {
+          const caption = title || props.alt
+          return (
+            <InLink.Consumer>
+              {(linked) =>
+                linked ? (
+                  <span>{caption || local.path}</span>
+                ) : (
+                  <span className="worktable-figure">
+                    <EmbeddedMedia file={local} />
+                    {caption && (
+                      <span className="worktable-caption">{caption}</span>
+                    )}
+                  </span>
+                )
+              }
+            </InLink.Consumer>
+          )
+        }
+        // A size known from before holds the image's space, unless
+        // the Doc gives one itself.
+        const known =
+          typeof source === "string" &&
+          props.width === undefined &&
+          props.height === undefined
+            ? knownImageSize(source)
+            : undefined
+        const image = (
+          <ViewableImage
+            {...known}
+            {...props}
+            src={source}
+            title={title}
+            onLoad={(event) => {
+              if (typeof source === "string") {
+                rememberImageSize(source, event.currentTarget)
+              }
+            }}
+          />
+        )
+        return title ? (
+          <span className="worktable-figure">
+            {image}
+            <span className="worktable-caption">{title}</span>
+          </span>
+        ) : (
+          image
+        )
+      },
+      details: ({ node, open, children }) => {
+        void node
+        return <DocDetails open={open}>{children}</DocDetails>
+      },
+      // Mapped directly, so DocDetails can find it among its children.
+      summary: DocSummary,
+      pre: MarkdownPre,
+    }),
+    [
+      spaceId,
+      docPath,
+      router,
+      worktableOrigins,
+      filesOn,
+      fileVersionsPending,
+      filesAt,
+      fileVersions,
+    ]
+  )
   return (
     <div className="flex h-full flex-col">
       {/* Scrollable content area with scroll fade (matches BlockNote editor) */}
@@ -229,156 +396,7 @@ export function MarkdownViewer({
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={html.rehypePlugins}
                 skipHtml={html.skipHtml}
-                components={{
-                  h1: TitleHeading,
-                  a: ({ node, href = "", children, ...props }) => {
-                    void node
-                    const renderedHref = renderDocLinkHref(
-                      spaceId,
-                      docPath,
-                      href
-                    )
-                    return (
-                      <a
-                        {...props}
-                        href={renderedHref}
-                        onClick={(event) => {
-                          props.onClick?.(event)
-                          if (
-                            event.defaultPrevented ||
-                            event.button !== 0 ||
-                            event.metaKey ||
-                            event.ctrlKey ||
-                            event.shiftKey ||
-                            event.altKey
-                          )
-                            return
-                          if (renderedHref.startsWith("#")) return
-                          const anchor = event.currentTarget
-                          if (
-                            anchor.hasAttribute("download") ||
-                            (anchor.target && anchor.target !== "_self")
-                          )
-                            return
-                          const url = new URL(anchor.href)
-                          // Only app document routes belong to the client router.
-                          // Attachments, fragments and external URLs retain browser behavior.
-                          if (
-                            url.origin !== window.location.origin ||
-                            !/^\/spaces\/[^/]+\/(?:documents|docs|widgets)\//.test(
-                              url.pathname
-                            )
-                          )
-                            return
-                          event.preventDefault()
-                          void router.navigate({
-                            href: url.pathname + url.search + url.hash,
-                          })
-                        }}
-                        {...externalLinkProps(renderedHref, worktableOrigins)}
-                      >
-                        <InLink value>{children}</InLink>
-                      </a>
-                    )
-                  },
-                  table: ({ node, children }) => {
-                    void node
-                    return <DocTable>{children}</DocTable>
-                  },
-                  ol: ({ node, ...props }) => {
-                    void node
-                    return <NumberedList {...props} />
-                  },
-                  img: ({ node, title, src, ...props }) => {
-                    void node
-                    // A Space's file waits for its version, so an image loads once and
-                    // a PDF opens the version the Doc names.
-                    if (
-                      filesOn &&
-                      fileVersionsPending &&
-                      !filesAt &&
-                      typeof src === "string" &&
-                      resolveDocLink(docPath, src) !== null
-                    ) {
-                      return (
-                        <span aria-hidden className="worktable-image-pending" />
-                      )
-                    }
-                    // A Space's PDF is a card that opens it full screen.
-                    if (
-                      filesOn &&
-                      typeof src === "string" &&
-                      resolveDocLink(docPath, src) !== null &&
-                      filePolicy(resolveDocLink(docPath, src)!, "page") ===
-                        "pdf"
-                    ) {
-                      return (
-                        <EmbeddedPdf
-                          target={src}
-                          href={renderDocLinkHref(spaceId, docPath, src)}
-                        />
-                      )
-                    }
-                    const source =
-                      filesOn && typeof src === "string"
-                        ? embedSourceUrl(spaceId, docPath, src, {
-                            versions: fileVersions,
-                            at: filesAt,
-                          })
-                        : src
-                    const local = typeof src === "string" && typeof source === "string" && source !== src
-                      ? sourceFileOf(source) : null
-                    if (local && filePolicy(local.path, "page") === "media") {
-                      const caption = title || props.alt
-                      return (
-                        <InLink.Consumer>
-                          {linked => linked ? <span>{caption || local.path}</span> : (
-                            <span className="worktable-figure">
-                              <EmbeddedMedia file={local} />
-                              {caption && <span className="worktable-caption">{caption}</span>}
-                            </span>
-                          )}
-                        </InLink.Consumer>
-                      )
-                    }
-                    // A size known from before holds the image's space, unless
-                    // the Doc gives one itself.
-                    const known =
-                      typeof source === "string" &&
-                      props.width === undefined &&
-                      props.height === undefined
-                        ? knownImageSize(source)
-                        : undefined
-                    const image = (
-                      <ViewableImage
-                        {...known}
-                        {...props}
-                        src={source}
-                        title={title}
-                        onLoad={(event) => {
-                          if (typeof source === "string") {
-                            rememberImageSize(source, event.currentTarget)
-                          }
-                        }}
-                      />
-                    )
-                    return title ? (
-                      <span className="worktable-figure">
-                        {image}
-                        <span className="worktable-caption">{title}</span>
-                      </span>
-                    ) : (
-                      image
-                    )
-                  },
-                  details: ({ node, open, children }) => {
-                    void node
-                    return <DocDetails open={open}>{children}</DocDetails>
-                  },
-                  // Mapped directly, so DocDetails can find it among its children.
-                  summary: DocSummary,
-                  pre: MarkdownPre,
-                }}
+                components={components}
               >
                 {content}
               </Markdown>

@@ -112,8 +112,13 @@ test("embeds wait for Play and hand off the only active recording", async ({
   await expect(
     page.getByRole("button", { name: "Pause take.wav" })
   ).toBeVisible({ timeout: 30000 })
-  await play.first().click()
   const audio = page.locator("audio")
+  await page.getByRole("button", { name: /open comments/ }).click()
+  await expect(
+    page.getByRole("button", { name: "Close comments" })
+  ).toBeVisible()
+  await expect(audio.first()).toHaveJSProperty("paused", false)
+  await play.first().click()
   await expect(audio.nth(1)).toHaveJSProperty("paused", false)
   await expect(audio.first()).not.toHaveAttribute("src", /.+/)
 })

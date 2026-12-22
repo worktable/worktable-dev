@@ -2022,7 +2022,7 @@ describe("format-neutral document route", () => {
     block.set(new TextEncoder().encode("0000ftypM4A "))
     const part = (
       offset: number,
-      body: Uint8Array<ArrayBuffer> | string,
+      body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | string,
       extra = "",
       headers = {}
     ) =>
@@ -2041,7 +2041,19 @@ describe("format-neutral document route", () => {
       expect((await part(0, "bad", "", { "If-Match": "*" })).status).toBe(400)
       expect((await part(block.length, "bad")).status).toBe(410)
       expect((await part(0, block)).status).toBe(200)
+      // An unfinished request must not keep its reader or its stage after
+      // cancellation, even if the sender never finishes that part.
+      const reading = Promise.withResolvers<void>()
+      let cancelled = false
+      const stalled = part(block.length, new ReadableStream<Uint8Array>({
+        pull() { reading.resolve() },
+        cancel() { cancelled = true },
+      }, { highWaterMark: 0 }))
+      await reading.promise
       expect((await part(0, "", "&cancel=1")).status).toBe(204)
+      expect(cancelled).toBe(true)
+      expect((await stalled).status).toBe(410)
+      expect(await readdir(stagingDirectory())).toEqual([])
       expect((await part(block.length, "bad")).status).toBe(410)
       expect(await (await part(0, block)).json()).toEqual({
         next: block.length,

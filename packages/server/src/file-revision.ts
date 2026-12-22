@@ -411,6 +411,10 @@ export async function settlePlaybackRevision(pinned: PinnedFile & { changedAtNs:
   if (!settledBefore(key, pinned.changedAtNs, nowNs())) {
     throw new FileRevisionError("changed", "the revision has not settled")
   }
+  // The source lookup can hand out the pin before a player opens it.
+  // Recheck only when we actually waited outside the Space lock.
+  if ((await currentFileRevision(pinned.path)).revision !== pinned.revision)
+    throw new FileRevisionError("changed", "file changed while settling")
 }
 
 function keepContentHash(key: string, hash: string): void {

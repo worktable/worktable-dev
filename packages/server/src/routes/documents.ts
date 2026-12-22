@@ -613,8 +613,11 @@ documentsRouter.get("/file/playback/source", requireScope("documents:read"), asy
   const result = await resolveCurrentFile({ spaceId, path, revision })
   if (result.kind === "changed") return playbackConflict(c, "REVISION_CHANGED")
   if (result.kind !== "file") return c.body(null, 404)
-  if (!revision) return c.json({ pin: result.current.pinned.revision })
   try {
+    if (!revision) {
+      await settlePlaybackRevision(result.current.pinned)
+      return c.json({ pin: result.current.pinned.revision })
+    }
     const version = await currentMediaVersion(spaceId, result.current)
     return version ? c.json({ version }) : c.body(null, 404)
   } catch (error) {

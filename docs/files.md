@@ -689,14 +689,15 @@ history limit.
 For a new oversized file, the browser sends 4 MiB parts in order. A retry
 of the last part must have identical bytes and returns the same receipt,
 including after publication. One retry can wait for a save in progress.
-On a dropped connection the open tab retries the same part for up to
-five minutes and retries immediately when back online. Every part checks
+The open tab gives each part five minutes including its response and
+retries. It retries immediately when back online. Every part checks
 edit access. An upload belongs to the workspace, Space, path and member
 who started it. Worktable stages at most four active uploads per process.
 It publishes a closed file under a free name after rechecking storage.
-A cross-volume copy finishes before the Space write lock. Cancel discards
-the stage. An idle upload expires after ten minutes and restarting the
-server ends it.
+A cross-volume copy finishes before the Space write lock. Cancel stops
+the active read and holds the slot until the stage is discarded. An idle
+upload, including a stalled body, expires after ten minutes. Restarting
+the server ends the upload.
 
 **Why:** one large file shouldn't slow everyone else's Worktable.
 

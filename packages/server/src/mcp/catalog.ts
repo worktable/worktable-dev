@@ -1600,7 +1600,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       downloadExpiresAt: z.string().optional().describe("When the download link expires."),
     },
     description:
-      "Open an attachment from a message with its threadId and att_ ID. Returns an image, text or base64 bytes. Larger binary files come as a 10-minute downloadUrl where supported. For chunks instead pass offset 0 and continue with nextOffset.",
+      "Open an attachment from a message with its threadId and att_ ID. Returns an image, text or base64 bytes. Larger binary files come as a 10-minute downloadUrl where supported. If you receive a downloadUrl, you can request base64 chunks by passing offset 0 and continuing with nextOffset.",
   }),
   worktable_threads_read: (tool) => ({
     ...tool,

@@ -217,7 +217,8 @@ export default function MediaFileView({
 
   const { error, variables } = mutations.create
   const missingVersion =
-    variables?.moment?.pin === page.version &&
+    draft?.moment &&
+    variables?.moment === draft.moment &&
     error instanceof HttpError &&
     (error.body as { code?: unknown } | null)?.code === "VERSION_UNAVAILABLE"
   const timed =
@@ -225,7 +226,6 @@ export default function MediaFileView({
     ready &&
     moments &&
     capabilities.versions &&
-    !missingVersion &&
     time !== null &&
     !earlier &&
     !invalid &&
@@ -425,8 +425,7 @@ export default function MediaFileView({
       {canComment && draft && (
         <AnnotationComposer
           blocked={
-            !!draft.moment &&
-            (!ready || missingVersion || draft.moment.pin !== page.version)
+            !!draft.moment && (!ready || draft.moment.pin !== page.version)
           }
           open
           draft={draft}
@@ -445,13 +444,18 @@ export default function MediaFileView({
                 >
                   {mediaTime(draft.moment.atMs / 1000)} <X />
                 </Button>
-                {(missingVersion || draft.moment.pin !== page.version) && (
+                {draft.moment.pin !== page.version ? (
                   <p role="status">
-                    {missingVersion
-                      ? "There’s no saved version for this time."
-                      : "The recording changed."}{" "}
-                    Remove the time to comment on the file.
+                    The recording changed. Remove the time to comment on the
+                    file.
                   </p>
+                ) : (
+                  missingVersion && (
+                    <p role="status">
+                      This version hasn’t been saved yet. Try again or remove
+                      the time.
+                    </p>
+                  )
                 )}
               </div>
             )

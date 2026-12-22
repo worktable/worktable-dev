@@ -199,8 +199,13 @@ export default function MediaPlayer({
 
   useImperativeHandle(ref, () => ({
     pause() {
-      element.current?.pause()
-      return element.current?.currentTime ?? resume.current
+      const media = element.current
+      media?.pause()
+      // currentTime can already be the requested time before the browser
+      // confirms the seek. Keep links and comments at the reported position.
+      if (!media?.readyState || media.seeking || wanted.current !== null)
+        return resume.current
+      return media.currentTime
     },
   }))
 

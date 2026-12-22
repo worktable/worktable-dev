@@ -9,6 +9,7 @@ import {
   threadFileMarkdown,
   type SpaceFile,
 } from "@worktable/types"
+import { ownerIdentity } from "./auth.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
@@ -152,6 +153,40 @@ describe("thread REST routes", () => {
       await remove(other, retry)
     } finally {
       setStorageLimitForTests(null)
+    }
+  })
+
+  it("plays a private media upload under its owner, then under the posted attachment", async () => {
+    const previousPlayer = process.env["WORKTABLE_VIEWER_MEDIA"]
+    try {
+      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
+      app = buildApp(ownerIdentity())
+      const path = "/api/threads/uploads"
+      const upload = await app.request(path + "?name=voice.opus", {
+        method: "PUT",
+        body: "OggS-voice-recording",
+      })
+      const file = await upload.json()
+      const draft = path + "/" + file.id + "/playback"
+      const read = (url: string) => app.request(url, { headers: { range: "bytes=5-9" } })
+      const before = await read(draft)
+      expect(before.status).toBe(206)
+      expect(before.headers.get("content-type")).toBe("audio/ogg")
+      expect(await before.text()).toBe("voice")
+      expect((await buildApp(atlas).request(draft)).status).toBe(404)
+      const posted = await request("POST", "/api/threads", {
+        body: threadFileMarkdown(file),
+        attachmentIds: [file.id],
+        idempotencyKey: "publish-voice",
+      })
+      expect(posted.status).toBe(201)
+      expect((await read(draft)).status).toBe(404)
+      const response = await read(`/api/threads/${posted.json.threadId}/files/${file.id}/playback`)
+      expect(response.headers.get("cache-control")).toBe("private, no-store")
+      expect(await response.text()).toBe("voice")
+    } finally {
+      if (previousPlayer === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
+      else process.env["WORKTABLE_VIEWER_MEDIA"] = previousPlayer
     }
   })
 

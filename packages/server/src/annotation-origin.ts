@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { ANNOTATION_SENT_TO_KEY, IsoTimestampSchema } from "@worktable/types"
+import { ANNOTATION_SENT_TO_KEY, MEDIA_MOMENT_KEY, IsoTimestampSchema } from "@worktable/types"
 
 export const ANNOTATION_ORIGIN_KEY = "worktable.origin"
 export const VISITOR_ANNOTATION_PREFIX = "visitor-comment:"
@@ -15,6 +15,7 @@ export function reservedAnnotationInput(input: unknown): boolean {
     (metadata &&
       typeof metadata === "object" &&
       (Object.hasOwn(metadata, ANNOTATION_ORIGIN_KEY) ||
+        Object.hasOwn(metadata, MEDIA_MOMENT_KEY) ||
         Object.hasOwn(metadata, ANNOTATION_SENT_TO_KEY))) ||
     (typeof value.idempotencyKey === "string" &&
       value.idempotencyKey.startsWith(VISITOR_ANNOTATION_PREFIX))

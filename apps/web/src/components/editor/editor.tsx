@@ -77,6 +77,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { sideMenuFirstLine } from "./side-menu-position"
 import { usePaneWidth } from "@/hooks/use-pane-width"
 import { DataTooltips } from "@/components/document/data-tooltip"
+import { MediaResolver, WorktableAudioBlock, WorktableVideoBlock } from "./rich-media-blocks"
 import { createRichCodeBlockSpec } from "./rich-code-block"
 import {
   placedFor,
@@ -106,6 +107,8 @@ function getSchema() {
   const blockSpecs: Record<string, unknown> = {
     ...BlockNoteSchema.create().blockSpecs,
     codeBlock: createRichCodeBlockSpec(),
+    audio: WorktableAudioBlock(),
+    video: WorktableVideoBlock(),
   }
 
   blockSpecs.mermaid = WorktableMermaidBlock()
@@ -700,6 +703,7 @@ function EditorInner({
           passages={passages}
         />
         {showsAfterTitle && createPortal(afterTitle, afterTitleHost)}
+        <MediaResolver value={files?.resolve}>
         <BlockNoteView
           editor={editor}
           editable={editable}
@@ -737,6 +741,7 @@ function EditorInner({
             getItems={getSlashMenuItems}
           />
         </BlockNoteView>
+        </MediaResolver>
       </div>
     </div>
   )

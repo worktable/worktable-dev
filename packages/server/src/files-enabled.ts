@@ -10,3 +10,8 @@ export function filesEnabled(): boolean {
   const env = process.env["WORKTABLE_FILES"]?.trim().toLowerCase()
   return env !== "0" && env !== "false"
 }
+
+/** New, unversioned Space files only. Existing replace contracts stay bounded. */
+export function largeFileUploadsEnabled(): boolean {
+  return filesEnabled() && process.env["WORKTABLE_LARGE_FILES"] === "on"
+}

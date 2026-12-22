@@ -197,6 +197,7 @@ export async function startWebHarness(
   options: {
     onboarding?: "pending" | "complete"
     storageVersion?: 2
+    mediaPlayback?: boolean
     /** Stand in for Link's external sharing configuration, using real routes. */
     sharing?: {
       workspaceId: string
@@ -257,6 +258,7 @@ export async function startWebHarness(
           {
             HOST: "127.0.0.1",
             PORT: String(port),
+            ...(options.mediaPlayback ? { WORKTABLE_VIEWER_MEDIA: "on", WORKTABLE_MEDIA_MOMENTS: "on" } : {}),
             WORKTABLE_WORKSPACE: workspace,
             WORKTABLE_APP_DIR: appDir,
           },

@@ -1364,6 +1364,17 @@ it("an agent can send an attachment once and another can open it only in that th
     markdown: string
     attachmentId: string
   }
+  const recording = await sender.callTool({
+    name: "worktable_thread_file_upload",
+    arguments: { name: "cut.mp4" },
+  })
+  const binary = Buffer.alloc(1024 * 1024 + 3)
+  binary.write("end", binary.length - 3)
+  const file = await fileLinksRouter.request(
+    new URL((recording.structuredContent as { uploadUrl: string }).uploadUrl).pathname.replace("/api/file-links", ""),
+    { method: "PUT", body: binary }
+  )
+  const clip = await file.json() as { markdown: string; attachmentId: string }
   const attached = { file_id: "file-x", download_url: "https://files.oaiusercontent.com/notes" }
   const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(new Response("From ChatGPT"))
   let attachedMarkdown: string
@@ -1382,11 +1393,35 @@ it("an agent can send an attachment once and another can open it only in that th
     name: "worktable_threads_post",
     arguments: {
       threadId,
-      body: [notes.markdown, markdown, attachedMarkdown].join("\n\n"),
+      body: [notes.markdown, markdown, attachedMarkdown, clip.markdown].join("\n\n"),
       idempotencyKey: "send-notes",
     },
   })
   expect(reply.isError).toBeFalsy()
+  const preview = await connect("openclaw@personal", atlas, ["threads:read"],
+    "openclaw@personal", "preview", undefined, "http://127.0.0.1:7480")
+  const request = { threadId, attachmentId: clip.attachmentId }
+  const direct = await preview.callTool({
+    name: "worktable_thread_file_read", arguments: request,
+  })
+  expect(direct.isError).toBeFalsy()
+  expect(direct.structuredContent).toMatchObject({
+    encoding: "download", byteLength: binary.length, name: "cut.mp4",
+  })
+  const target = new URL((direct.structuredContent as { downloadUrl: string }).downloadUrl)
+    .pathname.replace("/api/file-links", "")
+  expect((await fileLinksRouter.request(target, { method: "PUT", body: "no" })).status).toBe(410)
+  const range = await fileLinksRouter.request(target, { headers: { range: "bytes=-3" } })
+  expect(range.status).toBe(206)
+  expect(range.headers.get("cache-control")).toBe("private, no-store")
+  expect(await range.text()).toBe("end")
+  for (const client of [reader, preview]) {
+    const paged = await client.callTool({
+      name: "worktable_thread_file_read",
+      arguments: { ...request, offset: binary.length - 3 },
+    })
+    expect(paged.structuredContent).toMatchObject({ encoding: "base64", source: "ZW5k" })
+  }
   const read = await reader.callTool({
     name: "worktable_thread_file_read",
     arguments: { threadId, attachmentId: notes.attachmentId },

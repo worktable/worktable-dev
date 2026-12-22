@@ -25,8 +25,8 @@ import {
   type ServerSettingsPatch,
 } from "../settings-store.ts";
 import { mcpPreviewEnvOverride } from "../mcp/surface.ts";
-import { filesEnabled } from "../files-enabled.ts";
-import { viewerEnabled } from "../viewer-frames.ts";
+import { filesEnabled, largeFileUploadsEnabled } from "../files-enabled.ts";
+import { mediaMomentsEnabled, viewerEnabled } from "../viewer-frames.ts";
 import { noteAllSpacesChanged } from "../workspace-read-model.ts";
 import { invalidateLinkGraph } from "../link-graph.ts";
 import { notifyWorkspaceChange } from "../workspace-events.ts";
@@ -187,6 +187,9 @@ export interface DeploymentInfo {
     files: boolean;
     /** PDFs open in the viewer; off where WORKTABLE_VIEWER_PDF=off. */
     pdfViewer: boolean;
+    largeFileUploads: boolean;
+    mediaPlayer: boolean;
+    mediaMoments: boolean;
     /** Comments can be sent to people and agents. */
     commentRecipients: boolean;
     /** People manage the skill libraries agents read. */
@@ -222,6 +225,9 @@ export function getDeploymentInfo(): DeploymentInfo {
       shareLinks: documentSharing,
       files: filesEnabled(),
       pdfViewer: filesEnabled() && viewerEnabled("pdf"),
+      largeFileUploads: largeFileUploadsEnabled(),
+      mediaPlayer: filesEnabled() && viewerEnabled("media"),
+      mediaMoments: filesEnabled() && mediaMomentsEnabled(),
       commentRecipients: true,
       skillLibraries: true,
       help: true,

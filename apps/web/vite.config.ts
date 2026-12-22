@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type Plugin } from "vite"
+import { defineConfig, type Plugin, type ProxyOptions } from "vite"
 import { precompressAssets } from "./precompress-assets"
 import { agentLogoAssets } from "./agent-logo-assets"
 import { sharedIconChunk } from "./shared-icon-chunk"
@@ -20,7 +20,32 @@ const wsTarget = apiTarget.replace(/^http/, "ws")
 export const devServerProxy = {
   // Preserve the browser-facing Host so same-origin writes stay same-origin
   // at the API. Vite's string shorthand rewrites Host but retains Origin.
-  "/api": { target: apiTarget, changeOrigin: false },
+  "/api": {
+    target: apiTarget,
+    changeOrigin: false,
+    configure(proxy) {
+      // WebKit needs the length before it will seek. Node already decoded
+      // chunked framing. Restore only the size of this exact playback body.
+      proxy.on("proxyRes", (response, request, downstream) => {
+        const { headers, statusCode } = response
+        const length = headers["x-worktable-media-length"]
+        delete headers["x-worktable-media-length"]
+        if (
+          typeof length !== "string" ||
+          !/^[1-9]\d*$/.test(length) ||
+          !Number.isSafeInteger(Number(length)) ||
+          request.method !== "GET" ||
+          !request.url?.split("?")[0]?.endsWith("/playback") ||
+          (statusCode !== 200 && statusCode !== 206) ||
+          headers["content-encoding"] ||
+          headers["transfer-encoding"] !== "chunked"
+        ) return
+        delete headers["transfer-encoding"]
+        headers["content-length"] = length
+        response.once("aborted", () => downstream.destroy())
+      })
+    },
+  } satisfies ProxyOptions,
   "/worktable-preview/fonts": { target: apiTarget, changeOrigin: false },
   "/auth": { target: apiTarget, changeOrigin: false },
   "/public/share/thread": { target: apiTarget, changeOrigin: false },

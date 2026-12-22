@@ -72,6 +72,7 @@ import {
   type PageOverflowAction,
   type PageSecondaryAction,
 } from "@/hooks/use-page-meta"
+import { MediaBlockHost } from "@/components/editor/media-block-host"
 import { DocumentPreview } from "@/components/editor/document-preview"
 import { useDocName, useNameFromTitleOnLeave } from "@/hooks/use-doc-name"
 import { takeJustCreated } from "@/hooks/use-new-doc"
@@ -742,28 +743,30 @@ function DocEditorPage({
   }
 
   return (
-    <BlockNoteDocPage
-      spaceId={spaceId}
-      docPath={docPath}
-      takeOpening={takeOpening}
-      archived={archived}
-      readOnly={!page || page.capabilities.edit === false}
-      page={page}
-      fileVersions={fileVersions}
-      revision={revision}
-      onRestore={handleRestore}
-      restoring={restoring}
-      onConvertToMarkdown={
-        !archived && page?.capabilities.edit !== false
-          ? handleConvertToMarkdown
-          : undefined
-      }
-      convertingToMarkdown={convertingToMarkdown}
-      onCopyMarkdown={handleCopyMarkdown}
-      onDownload={handleDownload}
-      onRecoverOfflineEdits={recoverOfflineEditsAction}
-      afterTitle={afterTitle}
-    />
+    <MediaBlockHost key={JSON.stringify([spaceId, docPath])}>
+      <BlockNoteDocPage
+        spaceId={spaceId}
+        docPath={docPath}
+        takeOpening={takeOpening}
+        archived={archived}
+        readOnly={!page || page.capabilities.edit === false}
+        page={page}
+        fileVersions={fileVersions}
+        revision={revision}
+        onRestore={handleRestore}
+        restoring={restoring}
+        onConvertToMarkdown={
+          !archived && page?.capabilities.edit !== false
+            ? handleConvertToMarkdown
+            : undefined
+        }
+        convertingToMarkdown={convertingToMarkdown}
+        onCopyMarkdown={handleCopyMarkdown}
+        onDownload={handleDownload}
+        onRecoverOfflineEdits={recoverOfflineEditsAction}
+        afterTitle={afterTitle}
+      />
+    </MediaBlockHost>
   )
 }
 
@@ -786,6 +789,7 @@ function ReadOnlyRichDoc({
   titlePlaceholder,
   afterTitle,
   files,
+  mediaPlayer,
   editorAllowed,
   largeDocument,
   held,
@@ -794,6 +798,7 @@ function ReadOnlyRichDoc({
   titlePlaceholder: string
   afterTitle: ReactNode
   files: EditorFiles | undefined
+  mediaPlayer: boolean
   /** The editor learns once what it can do with files, so it waits to know. */
   editorAllowed: boolean
   largeDocument: boolean
@@ -872,6 +877,7 @@ function ReadOnlyRichDoc({
             titlePlaceholder={titlePlaceholder}
             afterTitle={afterTitle}
             resolveUrl={files?.resolve}
+            mediaPlayer={mediaPlayer}
           />
         )}
       </div>
@@ -1502,7 +1508,9 @@ function BlockNoteDocPage({
   afterTitle?: ReactNode
 }) {
   // The editor learns once whether files can be added, so it waits to know.
-  const deploymentKnown = useDeploymentInfo().data !== undefined
+  const deployment = useDeploymentInfo().data
+  const deploymentKnown = deployment !== undefined
+  const mediaPlayer = deployment?.capabilities.mediaPlayer === true
   const editingFiles = useEditorFiles(spaceId, docPath, {
     upload: !readOnly && !archived,
     versions: fileVersions,
@@ -2076,6 +2084,7 @@ function BlockNoteDocPage({
                 afterTitle={byline}
                 files={editingFiles}
                 editorAllowed={deploymentKnown}
+                mediaPlayer={mediaPlayer}
                 largeDocument={previewContent.length > 200}
                 held={standInPressed}
               />
@@ -2086,6 +2095,7 @@ function BlockNoteDocPage({
                 titlePlaceholder={docName}
                 afterTitle={byline}
                 resolveUrl={editingFiles?.resolve}
+                mediaPlayer={mediaPlayer}
               />
             ) : (
               <EditorSkeleton />

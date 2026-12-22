@@ -1,5 +1,13 @@
 import { requireScope, restWriteActor } from "../auth.ts";
-import { reservedAnnotationInput } from "../annotation-origin.ts";
+import { MEDIA_MOMENT_KEY, MediaMomentInputSchema } from "@worktable/types";
+import { currentFileRevision, FileRevisionError } from "../file-revision.ts";
+import { resolveCurrentFile } from "../document-page-service.ts";
+import { filesEnabled } from "../files-enabled.ts";
+import { mediaMomentsEnabled } from "../viewer-frames.ts";
+import { currentMediaVersion } from "../media-versions.ts";
+import { hasScope } from "../token-store.ts";
+import { isPersonWriter } from "../html-permission-authority.ts";
+import { type AnnotationWriteGuard, reservedAnnotationInput } from "../annotation-origin.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { ANNOTATION_SENT_TO_KEY, AnnotationTargetSchema, ReactionEmojiSchema, ReactionLimitError, WidgetIdSchema, annotationSentTo, type Annotation, type AnnotationAuthor, type AnnotationTarget } from "@worktable/types";
@@ -58,6 +66,7 @@ const StorableAnnotationTargetSchema = AnnotationTargetSchema.refine(
 
 const CreateAnnotationSchema = z.object({
   target: StorableAnnotationTargetSchema,
+  moment: MediaMomentInputSchema.optional(),
   category: AnnotationCategorySchema,
   body: z.string().min(1),
   title: z.string().optional(),
@@ -227,8 +236,34 @@ annotationsRouter.post("/", requireScope("annotations:write", commentAccess), as
   const to = await recipientsFor(c, spaceId, parsed.data.to);
   if (to instanceof Response) return to;
   const target = parsed.data.target as AnnotationTarget;
+  const { moment, ...input } = parsed.data;
+  let guard: AnnotationWriteGuard | undefined;
+  const changed = () => c.json({ error: "This recording changed.", code: "REVISION_CHANGED" }, 409);
+  if (moment) {
+    if (!isPersonWriter(c.get("identity")) || !hasScope(c.get("identity").scopes, "documents:read") ||
+        !filesEnabled() || !mediaMomentsEnabled() || !(await usesHtmlDocumentStorageV2()))
+      return c.json({ error: "Timed comments unavailable." }, 403);
+    if (target.type !== "doc" || input.category !== "comment")
+      return c.json({ error: "Choose a recording." }, 400);
+    const found = await resolveCurrentFile({ spaceId, path: target.docPath, revision: moment.pin });
+    if (found.kind !== "file") return changed();
+    const { pinned, documentId } = found.current;
+    const version = await currentMediaVersion(spaceId, found.current).catch(error => {
+      if (error instanceof FileRevisionError) return undefined;
+      throw error;
+    });
+    if (version === undefined) return changed();
+    if (!version)
+      return c.json({ error: "No saved version is available. Remove the time to comment on the file.", code: "VERSION_UNAVAILABLE" }, 409);
+    input.metadata = { ...input.metadata, [MEDIA_MOMENT_KEY]: { v: 1, atMs: moment.atMs, ...version } };
+    // Hash outside the Space lock. Check both owner and revision inside it.
+    guard = async owner => {
+      if (owner !== documentId || (await currentFileRevision(pinned.path)).revision !== moment.pin)
+        throw new FileRevisionError("changed", "This recording changed.");
+    };
+  }
   const result = await createAnnotation(spaceId, {
-    ...parsed.data,
+    ...input,
     target,
     author: annotationAuthor(c, parsed.data.author),
     to,
@@ -236,7 +271,11 @@ annotationsRouter.post("/", requireScope("annotations:write", commentAccess), as
     passageAuthor: to.length
       ? await passageAuthorForTarget(spaceId, target, c.get("identity").scopes)
       : null,
+  }, guard).catch(error => {
+    if (moment && error instanceof FileRevisionError) return null;
+    throw error;
   });
+  if (!result) return changed();
   broadcast(spaceId, result.annotation.id, { annotation: result.annotation, event: "created" });
   // A person's first note to an agent finishes Try Next's Leave a Note.
   if (result.created && byPerson(c) && to.some((recipient) => recipient.kind === "agent")) {

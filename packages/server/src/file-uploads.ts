@@ -267,11 +267,17 @@ export async function writeUploadedFile(options: {
     } catch (error) {
       // The file now is past what a version holds, so replacing it would
       // lose it: nothing could keep it in history.
-      if (error instanceof DocumentSourceReadError && error.reason === "too-large") {
+      if (
+        error instanceof DocumentSourceReadError &&
+        error.reason === "too-large"
+      ) {
         throw new DocumentWriteError("conflict", FILE_REPLACE_TOO_LARGE)
       }
       // Someone saved a newer version first. It stays current.
-      if (error instanceof DocumentWriteError && error.currentRevision !== undefined) {
+      if (
+        error instanceof DocumentWriteError &&
+        error.currentRevision !== undefined
+      ) {
         throw new FileReplaceRefused(
           "REVISION_CHANGED",
           FILE_REVISION_CHANGED,
@@ -281,23 +287,32 @@ export async function writeUploadedFile(options: {
       throw error
     }
   }
+  const result = await withUploadName(path, mode.keepBoth, (candidate) =>
+    createRegisteredDocument({
+      spaceId,
+      path: candidate,
+      format: { id: BUILTIN_DOCUMENT_FORMATS.file, sourceVersion: 1 },
+      bytes,
+      createdBy: options.actor,
+      source: options.source,
+      reason: "Uploaded",
+      htmlAsFile: true,
+    })
+  )
+  return { status: 201, result, contentHash }
+}
+
+export async function withUploadName<T>(
+  path: string,
+  keepBoth: boolean,
+  create: (candidate: string) => Promise<T>
+): Promise<T> {
   for (let n = 1; ; n++) {
-    const candidate = n === 1 ? path : numberedFilePath(path, n)
     try {
-      const result = await createRegisteredDocument({
-        spaceId,
-        path: candidate,
-        format: { id: BUILTIN_DOCUMENT_FORMATS.file, sourceVersion: 1 },
-        bytes,
-        createdBy: options.actor,
-        source: options.source,
-        reason: "Uploaded",
-        htmlAsFile: true,
-      })
-      return { status: 201, result, contentHash }
+      return await create(n === 1 ? path : numberedFilePath(path, n))
     } catch (error) {
       if (
-        !mode.keepBoth ||
+        !keepBoth ||
         n >= FILE_KEEP_BOTH_TRIES ||
         !(error instanceof DocumentWriteError) ||
         error.reason !== "conflict"

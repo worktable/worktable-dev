@@ -20,6 +20,7 @@ type Budget = {
   truncated: boolean
   /** Where an image's stored path loads from. */
   resolveUrl?: (url: string) => string
+  renderMedia?: (url: string, id?: string) => ReactNode
 }
 
 function record(value: unknown): Props {
@@ -251,7 +252,7 @@ function media(block: Props, props: Props, budget: Budget): ReactNode {
             alt: caption ?? text(props.name) ?? "",
             "data-viewable": true,
           })
-  } else if (block.type === "file")
+  } else if (block.type === "file" || props.showPreview === false)
     return h(
       "div",
       {
@@ -265,7 +266,7 @@ function media(block: Props, props: Props, budget: Budget): ReactNode {
       text(props.name) ?? url
     )
   else
-    body = h("div", {
+    body = budget.renderMedia?.(url, text(block.id) ?? undefined) ?? h("div", {
       className: `worktable-preview-media worktable-preview-${String(block.type)}`,
     })
   return h(
@@ -545,11 +546,13 @@ export function DocumentReadingPreview({
   afterTitle,
   titlePlaceholder,
   resolveUrl,
+  renderMedia,
 }: {
   content: unknown[] | string
   showStatus?: boolean
   /** Where an image's stored path loads from, when it names a file. */
   resolveUrl?: (url: string) => string
+  renderMedia?: (url: string, id?: string) => ReactNode
   /** Shown under the title (the opening level-one heading), as the open Doc shows it. */
   afterTitle?: ReactNode
   /**
@@ -563,6 +566,7 @@ export function DocumentReadingPreview({
   const budget: Budget = {
     remaining: 80,
     truncated: typeof content === "string" && content.length > 64 * 1024,
+    renderMedia,
     ...(resolveUrl ? { resolveUrl } : {}),
   }
   const opensWithTitle = documentOpensWithTitle(content)

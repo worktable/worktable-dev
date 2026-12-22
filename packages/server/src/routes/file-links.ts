@@ -4,13 +4,15 @@
 // link, with their access checked again now.
 
 import { threadFileMarkdown } from "@worktable/types"
-import { keepThreadUpload, threadUploadAdmission } from "../thread-files.ts"
+import { readThread, ThreadError, threadsDir } from "../thread-store.ts"
+import { keepThreadUpload, openThreadFile, threadUploadAdmission } from "../thread-files.ts"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Hono, type Context } from "hono"
 import { runAsActivityActor } from "../activity-log.ts"
 import { resolveCurrentFile } from "../document-page-service.ts"
 import {
+  isDownloadTicket,
   pinDownloadTicket,
   redeemFileTicket,
   type FileTicket,
@@ -69,7 +71,7 @@ fileLinksRouter.put("/:token", async (c) => {
     return c.json({ error: FILE_UPLOAD_TOO_LARGE, code: "PAYLOAD_TOO_LARGE" }, 413)
   }
   const ticket = redeemFileTicket(c.req.param("token"), "upload")
-  if (!ticket || ticket.kind === "download") return c.json(GONE, 410)
+  if (!ticket || isDownloadTicket(ticket)) return c.json(GONE, 410)
   let file
   try {
     file = await stageUploadBody(
@@ -161,8 +163,21 @@ async function writeFileLinkUpload(
 fileLinksRouter.get("/:token", async (c) => {
   if (!filesEnabled()) return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
   const ticket = redeemFileTicket(c.req.param("token"), "download")
-  if (!ticket || ticket.kind !== "download") return c.json(GONE, 410)
+  if (!ticket || !isDownloadTicket(ticket)) return c.json(GONE, 410)
   try {
+    if (ticket.kind === "thread-download") {
+      const found = await asMaker(ticket, async () => {
+        const thread = await readThread(ticket.location, ticket.threadId)
+        return openThreadFile(threadsDir(thread.location), thread, ticket.attachmentId)
+      })
+      if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+      if (found.pinned.revision !== ticket.revision) return c.json(CHANGED, 409)
+      return await serveFile(c, {
+        fileName: found.file.name,
+        pinned: found.pinned,
+        contentHash: await contentHashOf(found.pinned),
+      }, { cacheForGood: false, noStore: true })
+    }
     if (ticket.html) return await serveHtmlSource(c, ticket, ticket.html.revision)
     const result = await asMaker(ticket, () => {
       // The maker may have lost the Space since making the link.
@@ -187,7 +202,7 @@ fileLinksRouter.get("/:token", async (c) => {
       cacheForGood: false,
     })
   } catch (error) {
-    if (error instanceof TeamAccessError) {
+    if (error instanceof TeamAccessError || error instanceof ThreadError) {
       return c.json({ error: "File not found.", code: "NOT_FOUND" }, 404)
     }
     if (error instanceof FileRevisionError) {

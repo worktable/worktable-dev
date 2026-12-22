@@ -13,6 +13,7 @@
 // is the only key, so only its hash is kept, in this process's memory: a
 // restart ends every link.
 
+import type { ThreadLocation } from "@worktable/types"
 import { createHash, randomBytes } from "node:crypto"
 import type { RequestPrincipal, TokenIdentity } from "./token-store.ts"
 import type { FileUploadMode } from "./file-uploads.ts"
@@ -50,6 +51,13 @@ export interface HtmlUploadCall {
 
 export type FileTicket =
   | (Omit<TicketBase, "spaceId" | "path"> & {
+      kind: "thread-download"
+      location: ThreadLocation
+      threadId: string
+      attachmentId: string
+      revision: string
+    })
+  | (Omit<TicketBase, "spaceId" | "path"> & {
       kind: "thread-upload"
       memberId: string
       name: string
@@ -72,6 +80,7 @@ export type UploadTicket = Extract<
 
 /** A file link's ticket, before its token. */
 export type FileTicketInput =
+  | Omit<Extract<FileTicket, { kind: "thread-download" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "thread-upload" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "upload" }>, "expiresAt">
   | Omit<Extract<FileTicket, { kind: "html-upload" }>, "expiresAt">
@@ -118,17 +127,17 @@ export function redeemFileTicket(
   const hash = tokenHash(token)
   const ticket = tickets.get(hash)
   // Every upload link takes bytes the same way, for a file or an HTML Doc.
-  if (
-    !ticket ||
-    (kind === "upload" ? ticket.kind === "download" : ticket.kind !== kind)
-  )
-    return null
+  if (!ticket || (kind === "download") !== isDownloadTicket(ticket)) return null
   if (ticket.expiresAt <= now) {
     tickets.delete(hash)
     return null
   }
-  if (ticket.kind !== "download") tickets.delete(hash)
+  if (kind === "upload") tickets.delete(hash)
   return ticket
+}
+
+export function isDownloadTicket(ticket: FileTicket): ticket is Exclude<FileTicket, UploadTicket> {
+  return ticket.kind === "download" || ticket.kind === "thread-download"
 }
 
 /** Pin a download link to the revision its first use read. */

@@ -13,6 +13,8 @@ import {
   DOCUMENT_ARCHIVE_REASON_MAX_LENGTH,
   DocumentAnnotationSelectorSchema,
   DocumentIdSchema,
+  MediaVersionSchema,
+  filePolicy,
   DocumentContentRevisionSchema,
   DocumentFormatClaimSchema,
   DocumentLifetimeSchema,
@@ -42,6 +44,7 @@ import {
   analyzeDocumentPath,
   DOC_NAME_MESSAGE,
   HIDDEN_NAME_MESSAGE,
+  newPathRefusal,
   pathRefusal,
 } from "../document-path.ts"
 import { BUILTIN_DOCUMENT_FORMATS, pathIsHidden } from "../document-format-registry.ts"
@@ -81,9 +84,12 @@ import {
   updateDocumentAnnotation,
 } from "../document-annotation-service.ts"
 import { wsManager } from "../ws.ts"
-import { filesEnabled } from "../files-enabled.ts"
+import { filesEnabled, largeFileUploadsEnabled } from "../files-enabled.ts"
+import { receiveFilePart } from "../large-file-upload.ts"
 import { serveFile, servedCurrentFile } from "../file-response.ts"
-import { FileRevisionError } from "../file-revision.ts"
+import { FileRevisionError, settlePlaybackRevision } from "../file-revision.ts"
+import { denyPlayback, playbackConflict, servePlayback } from "../media-playback.ts"
+import { currentMediaVersion, mediaVersionAsOf, openMediaVersion } from "../media-versions.ts"
 import { isSameOriginAppRequest } from "./widgets.ts"
 import {
   FILE_UPLOAD_MAX_BYTES,
@@ -588,6 +594,68 @@ documentsRouter.get(
 // who can edit it. Both exist only while files are on, and only for files:
 // Docs keep their own routes.
 
+// Only missing embed stamps, historical embeds and an explicit Copy Link
+// need a lookup. Ordinary Play goes straight to the pinned bytes.
+documentsRouter.get("/file/playback/source", requireScope("documents:read"), async (c) => {
+  const denied = denyPlayback(c)
+  if (denied) return denied
+  const spaceId = c.req.param("spaceId") ?? ""
+  const path = exactDocumentPath(c.req.query("path"))
+  if (!path || filePolicy(path, "page") !== "media") return c.body(null, 400)
+  const at = c.req.query("at")
+  if (at !== undefined) {
+    if (c.req.query("pin") !== undefined) return c.body(null, 400)
+    const time = Date.parse(at)
+    const version = Number.isFinite(time) && await mediaVersionAsOf(spaceId, path, time)
+    return version ? c.json({ version }) : c.body(null, 404)
+  }
+  const revision = c.req.query("pin")
+  const result = await resolveCurrentFile({ spaceId, path, revision })
+  if (result.kind === "changed") return playbackConflict(c, "REVISION_CHANGED")
+  if (result.kind !== "file") return c.body(null, 404)
+  try {
+    if (!revision) {
+      await settlePlaybackRevision(result.current.pinned)
+      return c.json({ pin: result.current.pinned.revision })
+    }
+    const version = await currentMediaVersion(spaceId, result.current)
+    return version ? c.json({ version }) : c.body(null, 404)
+  } catch (error) {
+    if (error instanceof FileRevisionError) return playbackConflict(c, "REVISION_CHANGED")
+    throw error
+  }
+})
+
+documentsRouter.get("/file/playback", requireScope("documents:read"), async (c) => {
+  const denied = denyPlayback(c)
+  if (denied) return denied
+  const spaceId = c.req.param("spaceId") ?? ""
+  const path = exactDocumentPath(c.req.query("path"))
+  const pin = c.req.query("pin")
+  const version = MediaVersionSchema.safeParse(c.req.query())
+  const historical = ["fileId", "generation", "hash"].some(key => c.req.query(key) !== undefined)
+  if (!path || (historical ? !version.success || pin !== undefined : !pin) || c.req.query("at") !== undefined)
+    return c.body(null, 400)
+  try {
+    const result = await resolveCurrentFile({ spaceId, path, revision: pin })
+    if (result.kind === "changed") return playbackConflict(c, "REVISION_CHANGED")
+    if (result.kind === "not-found") return c.body(null, 404)
+    if (result.kind !== "file") return playbackConflict(c, "SOURCE_UNAVAILABLE")
+    const file = result.current
+    if (version.success) {
+      const kept = await openMediaVersion(spaceId, file, version.data)
+      if (!kept) return c.body(null, 404)
+      return await servePlayback(c, kept)
+    }
+    await settlePlaybackRevision(file.pinned)
+    return await servePlayback(c, file)
+  } catch (error) {
+    if (error instanceof FileRevisionError)
+      return playbackConflict(c, historical ? "SOURCE_UNAVAILABLE" : "REVISION_CHANGED")
+    throw error
+  }
+})
+
 documentsRouter.get("/file", requireScope("documents:read"), async (c) => {
   if (!filesEnabled()) {
     return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
@@ -699,7 +767,7 @@ documentsRouter.get("/picture", requireScope("documents:read"), async (c) => {
 const FILE_REVISION_REQUIRED =
   "Replacing a file needs the revision you read. Read the file, then send its sourceRevision as If-Match."
 
-documentsRouter.put("/file", requireScope("documents:write"), async (c) => {
+documentsRouter.on("PUT", ["/file", "/file/parts"], requireScope("documents:write"), async (c) => {
   if (!filesEnabled()) {
     return c.json({ error: "Not found", code: "NOT_FOUND" }, 404)
   }
@@ -720,6 +788,16 @@ documentsRouter.put("/file", requireScope("documents:write"), async (c) => {
   }
   if (!namesAFile(path)) {
     return c.json({ error: DOC_NAME_MESSAGE, code: "DOC_NAME" }, 415)
+  }
+  if (c.req.routePath.endsWith("/file/parts")) {
+    if (!largeFileUploadsEnabled() || !isPersonWriter(c.get("identity")))
+      return c.json({ error: "Not found" }, 404)
+    if (c.req.header("if-match") !== undefined || c.req.query("replace") !== undefined ||
+        c.req.query("keepBoth") !== "1")
+      return c.json({ error: "Large uploads require a new file name." }, 400)
+    const invalid = newPathRefusal(path, { fileName: true })
+    if (invalid) return c.json({ error: invalid.message, code: invalid.code }, 400)
+    return receiveFilePart(c, spaceId, path)
   }
   const declared = Number(c.req.header("content-length") ?? "0")
   if (declared > FILE_UPLOAD_MAX_BYTES) {

@@ -88,6 +88,8 @@ export interface AnnotationPanelContentProps {
   /** May reply; with Teams a viewer may. Defaults to not readOnly. */
   canReply?: boolean
   annotations: Annotation[]
+  momentLabel?: (annotation: Annotation) => string | undefined
+  onMoment?: (annotation: Annotation) => void
   activeAnnotationId?: string | null
   onSelectAnnotation: (annotation: Annotation) => void
   /** Back from a comment to the list: lets go of the one chosen. */
@@ -118,6 +120,8 @@ export function AnnotationPanelContent({
   canReply = !readOnly,
   annotations,
   activeAnnotationId,
+  momentLabel,
+  onMoment,
   onSelectAnnotation,
   onDeselectAnnotation,
   onResolve,
@@ -163,6 +167,7 @@ export function AnnotationPanelContent({
     <li key={annotation.id}>
       <ThreadRow
         annotation={annotation}
+        moment={momentLabel?.(annotation)}
         detached={detachedIds?.has(annotation.id) ?? false}
         onOpen={() => {
           setOpenId(annotation.id);
@@ -268,6 +273,12 @@ export function AnnotationPanelContent({
           }
           actions={listActions}
         />
+      )}
+      {thread && momentLabel?.(thread) && (
+        <Button size="sm" variant="secondary" className="mx-4 mt-1 self-start tabular-nums"
+          disabled={!onMoment} onClick={() => onMoment?.(thread)}>
+          {momentLabel(thread)}
+        </Button>
       )}
       {thread ? (
         <CommentThread
@@ -425,10 +436,12 @@ function agentStatus(annotation: Annotation): string | null {
  * it. Opening it shows the whole conversation.
  */
 function ThreadRow({
+  moment,
   annotation,
   detached,
   onOpen,
 }: {
+  moment?: string
   annotation: Annotation
   detached: boolean
   onOpen: () => void
@@ -454,6 +467,7 @@ function ThreadRow({
       <span className="grid min-w-0 gap-1">
         <span className="flex min-h-6 items-center text-sm/6 font-medium text-foreground">
           <span className="truncate">{authorName(latest.author)}</span>
+          {moment && <span className="ml-2 text-xs text-muted-foreground tabular-nums">{moment}</span>}
         </span>
         {quote ? (
           <PassageQuote as="span" presentation="inline" removed={detached} className="line-clamp-2">

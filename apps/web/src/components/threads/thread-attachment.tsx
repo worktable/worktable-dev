@@ -62,7 +62,9 @@ export function ThreadAttachment({
     }
   }
   return (
-    <span className="inline-flex max-w-full flex-col gap-1.5 align-middle">
+    <span
+      className={`inline-flex max-w-full flex-col gap-1.5 align-middle ${policy === "media" && capabilities?.mediaPlayer ? "w-full max-w-xl" : ""}`}
+    >
       {policy === "image" && !failed && (
         <ThreadImage
           src={url}

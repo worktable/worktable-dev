@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Annotation, AnnotationCategory, AnnotationTarget, Reaction } from "@worktable/types";
+import type { Annotation, Reaction } from "@worktable/types";
 import { createAnnotation, listAnnotations, reactToAnnotation, replyAnnotation, resolveAnnotation, reopenAnnotation } from "./annotations-api";
 import { spaceReadMark, spaceValidatedLive, trackSpaceRead } from "./space-observation";
 
@@ -116,7 +116,7 @@ function useAnnotationMutationsForKey(spaceId: string, invalidateKey: readonly u
 
   return {
     create: useMutation({
-      mutationFn: (input: { target: AnnotationTarget; category: AnnotationCategory; body: string; to?: string[]; idempotencyKey?: string }) => createAnnotation(spaceId, input),
+      mutationFn: (input: Parameters<typeof createAnnotation>[1]) => createAnnotation(spaceId, input),
       onSuccess: invalidate,
     }),
     reply: useMutation({

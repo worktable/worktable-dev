@@ -71,8 +71,9 @@ export interface FileSurfacePolicies {
    * scripts, as the server's sandboxed response does too. A pdf shows in
    * the PDF viewer, which parses the file inside a viewer frame: a frame
    * with no origin that is handed the file's bytes and nothing else.
+   * Media uses a private, pinned source in a native audio or video element.
    */
-  page: "image" | "frame" | "table" | "text" | "pdf" | "card"
+  page: "image" | "frame" | "table" | "text" | "pdf" | "media" | "card"
   /** The icon lists show for it. */
   icon:
     | "image"
@@ -156,6 +157,7 @@ const CODE = {
 } as const
 
 const BINARY = { ...NONE, page: "card", agent: "bytes" } as const
+const MEDIA = { ...BINARY, page: "media" } as const
 
 /**
  * Every plain file type Worktable knows. A name that matches none of them
@@ -507,55 +509,55 @@ export const FILE_TYPES = {
     extensions: ["mp3"],
     mediaType: "audio/mpeg",
     family: "audio",
-    surfaces: { ...BINARY, serve: "download", icon: "audio" },
+    surfaces: { ...MEDIA, serve: "download", icon: "audio" },
   },
   wav: {
     extensions: ["wav"],
     mediaType: "audio/wav",
     family: "audio",
-    surfaces: { ...BINARY, serve: "download", icon: "audio" },
+    surfaces: { ...MEDIA, serve: "download", icon: "audio" },
   },
   m4a: {
     extensions: ["m4a"],
     mediaType: "audio/mp4",
     family: "audio",
-    surfaces: { ...BINARY, serve: "bytes", icon: "audio" },
+    surfaces: { ...MEDIA, serve: "bytes", icon: "audio" },
   },
   ogg: {
-    extensions: ["ogg"],
+    extensions: ["ogg", "opus"],
     mediaType: "audio/ogg",
     family: "audio",
-    surfaces: { ...BINARY, serve: "bytes", icon: "audio" },
+    surfaces: { ...MEDIA, serve: "bytes", icon: "audio" },
   },
   flac: {
     extensions: ["flac"],
     mediaType: "audio/flac",
     family: "audio",
-    surfaces: { ...BINARY, serve: "bytes", icon: "audio" },
+    surfaces: { ...MEDIA, serve: "bytes", icon: "audio" },
   },
   mp4: {
     extensions: ["mp4"],
     mediaType: "video/mp4",
     family: "video",
-    surfaces: { ...BINARY, serve: "download", icon: "video" },
+    surfaces: { ...MEDIA, serve: "download", icon: "video" },
   },
   webm: {
     extensions: ["webm"],
     mediaType: "video/webm",
     family: "video",
-    surfaces: { ...BINARY, serve: "download", icon: "video" },
+    surfaces: { ...MEDIA, serve: "download", icon: "video" },
   },
   mov: {
     extensions: ["mov"],
     mediaType: "video/quicktime",
     family: "video",
-    surfaces: { ...BINARY, serve: "bytes", icon: "video" },
+    surfaces: { ...MEDIA, serve: "bytes", icon: "video" },
   },
   mkv: {
     extensions: ["mkv"],
     mediaType: "video/x-matroska",
     family: "video",
-    surfaces: { ...BINARY, serve: "bytes", icon: "video" },
+    surfaces: { ...MEDIA, serve: "bytes", icon: "video" },
   },
   zip: {
     extensions: ["zip"],

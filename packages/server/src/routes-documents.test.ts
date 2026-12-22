@@ -2012,6 +2012,210 @@ describe("format-neutral document route", () => {
     }
   })
 
+  it("publishes large uploads once, only after the last part, and seeks without history", async () => {
+    const previous = process.env["WORKTABLE_LARGE_FILES"]
+    const player = process.env["WORKTABLE_VIEWER_MEDIA"]
+    const client = app()
+    const base = `/api/spaces/${spaceId}/documents/file`
+    const total = FILE_UPLOAD_MAX_BYTES + 3
+    const block = new Uint8Array(4 * 1024 ** 2)
+    block.set(new TextEncoder().encode("0000ftypM4A "))
+    const part = (
+      offset: number,
+      body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | string,
+      extra = "",
+      headers = {}
+    ) =>
+      client.request(
+        `${base}/parts?keepBoth=1&upload=${"a".repeat(32)}&total=${total}&offset=${offset}&path=long.m4a${extra}`,
+        { method: "PUT", body, headers }
+      )
+    try {
+      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
+      process.env["WORKTABLE_LARGE_FILES"] = "off"
+      expect((await part(0, "bad")).status).toBe(404)
+      process.env["WORKTABLE_LARGE_FILES"] = "on"
+      expect(
+        (await part(0, "bad", "", { "x-test-principal": "agent" })).status
+      ).toBe(404)
+      expect((await part(0, "bad", "", { "If-Match": "*" })).status).toBe(400)
+      expect((await part(block.length, "bad")).status).toBe(410)
+      expect((await part(0, block)).status).toBe(200)
+      // An unfinished request must not keep its reader or its stage after
+      // cancellation, even if the sender never finishes that part.
+      const reading = Promise.withResolvers<void>()
+      let cancelled = false
+      const stalled = part(block.length, new ReadableStream<Uint8Array>({
+        pull() { reading.resolve() },
+        cancel() { cancelled = true },
+      }, { highWaterMark: 0 }))
+      await reading.promise
+      expect((await part(0, "", "&cancel=1")).status).toBe(204)
+      expect(cancelled).toBe(true)
+      expect((await stalled).status).toBe(410)
+      expect(await readdir(stagingDirectory())).toEqual([])
+      expect((await part(block.length, "bad")).status).toBe(410)
+      expect(await (await part(0, block)).json()).toEqual({
+        next: block.length,
+      })
+      expect(await (await part(0, block)).json()).toEqual({
+        next: block.length,
+      })
+      block.fill(0)
+      expect((await part(0, block)).status).toBe(409)
+      expect((await part(2 * block.length, block)).status).toBe(409)
+      for (let i = block.length; i < total - 3; i += block.length)
+        expect((await part(i, block)).status).toBe(200)
+      const original = base + "?path=long.m4a"
+      expect((await client.request(original)).status).toBe(404)
+      // Someone else took the name during the upload.
+      expect(
+        (await client.request(original, { method: "PUT", body: "original" }))
+          .status
+      ).toBe(201)
+      // A retry may reach the server while the first request is still
+      // publishing the complete file. Both must acknowledge one save.
+      const [saved, retry] = await Promise.all([
+        part(total - 3, "end"),
+        part(total - 3, "end"),
+      ])
+      expect([saved.status, retry.status].sort()).toEqual([200, 201])
+      const receipt = { next: total, path: "long-2.m4a" }
+      expect(await saved.json()).toEqual(receipt)
+      expect(await retry.json()).toEqual(receipt)
+      expect(await (await part(total - 3, "end")).json()).toEqual(receipt)
+      expect((await part(total - 3, "new")).status).toBe(409)
+      expect(await (await client.request(original)).text()).toBe("original")
+      const query = "?path=long-2.m4a"
+      const page = await client.request(
+        `/api/spaces/${spaceId}/documents/page${query}`
+      )
+      expect((await page.json()).page).toMatchObject({
+        byteLength: total,
+        noHistory: { reason: "too-large" },
+      })
+      const source = base + "/playback/source" + query
+      const pin = (await (await client.request(source)).json()).pin
+      expect((await client.request(source + "&pin=" + pin)).status).toBe(404)
+      const end = await client.request(
+        base + "/playback" + query + "&pin=" + pin,
+        {
+          headers: { Range: "bytes=-3" },
+        }
+      )
+      expect(end.status).toBe(206)
+      expect(await end.text()).toBe("end")
+    } finally {
+      if (previous === undefined) delete process.env["WORKTABLE_LARGE_FILES"]
+      else process.env["WORKTABLE_LARGE_FILES"] = previous
+      if (player === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
+      else process.env["WORKTABLE_VIEWER_MEDIA"] = player
+    }
+  })
+
+  it("pins playback across seeks and can reopen only the exact earlier recording", async () => {
+    const previousPlayer = process.env["WORKTABLE_VIEWER_MEDIA"]
+    const previousMoments = process.env["WORKTABLE_MEDIA_MOMENTS"]
+    try {
+      process.env["WORKTABLE_VIEWER_MEDIA"] = "on"
+      process.env["WORKTABLE_MEDIA_MOMENTS"] = "on"
+      const client = app()
+      const { annotationsRouter } = await import("./routes/annotations.ts")
+      client.route("/api/spaces/:spaceId/annotations", annotationsRouter)
+      const base = `/api/spaces/${spaceId}/documents/file`
+      const url = base + "?path=voice.m4a"
+      const play = base + "/playback?path=voice.m4a"
+      const upload = await client.request(url, { method: "PUT", body: "0000ftypM4A first" })
+      expect(upload.status).toBe(201)
+      const pin = (await (await client.request(base + "/playback/source?path=voice.m4a")).json()).pin
+      const pinned = play + "&pin=" + pin
+      expect((await client.request(play)).status).toBe(400)
+      expect((await client.request(pinned + "&member=other")).status).toBe(409)
+      expect((await client.request(pinned + "&hash=partial")).status).toBe(400)
+      expect((await client.request(pinned, { headers: { "x-test-principal": "agent" } })).status).toBe(404)
+      const hashes = spyOn(OpenFileRevision.prototype, "contentHash")
+      try {
+        const head = await client.request(pinned, { method: "HEAD" })
+        expect(head.status).toBe(200)
+        expect(head.headers.get("Content-Length")).toBe("17")
+        const probe = await client.request(pinned, { headers: { range: "bytes=0-1" } })
+        expect(await probe.text()).toBe("00")
+        expect(probe.headers.get("Content-Range")).toBe("bytes 0-1/17")
+        expect(hashes).not.toHaveBeenCalled()
+      } finally {
+        hashes.mockRestore()
+      }
+      const part = await client.request(pinned, { headers: { range: "bytes=12-" } })
+      expect(part.status).toBe(206)
+      expect(await part.text()).toBe("first")
+      expect(part.headers.get("Content-Type")).toBe("audio/mp4")
+      expect(part.headers.get("Content-Disposition")).toStartWith("attachment")
+      expect(part.headers.get("Cache-Control")).toBe("private, no-store")
+      expect((await client.request(url, { method: "HEAD" })).headers.get("Content-Type"))
+        .toBe("application/octet-stream")
+      const source = await client.request(base + "/playback/source?path=voice.m4a&pin=" + pin)
+      const version = (await source.json()).version
+      expect(version.fileId).toBeTruthy()
+      const comments = `/api/spaces/${spaceId}/annotations`
+      const comment = (fields: object) => client.request(comments, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: { type: "doc", docPath: "voice.m4a" }, category: "comment",
+          body: "Keep this part.", ...fields,
+        }),
+      })
+      const moment = { pin, atMs: 42200 }
+      expect((await comment({ metadata: { "worktable.media": moment } })).status).toBe(400)
+      process.env["WORKTABLE_MEDIA_MOMENTS"] = "off"
+      expect((await comment({ moment })).status).toBe(403)
+      process.env["WORKTABLE_MEDIA_MOMENTS"] = "on"
+      const saved = await comment({ moment })
+      expect(saved.status).toBe(200)
+      const { annotation } = await saved.json()
+      expect(annotation.metadata["worktable.media"]).toEqual({ v: 1, atMs: 42200, ...version })
+      const changed = await client.request(url, {
+        method: "PUT", body: "0000ftypM4A other", headers: { "If-Match": `"${pin}"` },
+      })
+      expect(changed.ok).toBe(true)
+      expect((await comment({ moment })).status).toBe(409)
+      const stale = await client.request(pinned, { headers: { range: "bytes=14-" } })
+      expect(stale.status).toBe(409)
+      expect((await client.request(pinned, { method: "HEAD" })).status).toBe(409)
+      const earlier = play + "&" + new URLSearchParams(version)
+      expect(await (await client.request(earlier, { headers: { range: "bytes=12-" } })).text()).toBe("first")
+      expect((await client.request(play + "&" + new URLSearchParams({
+        ...version, hash: "A".repeat(43),
+      }))).status).toBe(404)
+      // WebKit can start with a full GET and play before reaching the
+      // final byte. Refuse a changed archive before sending any of it.
+      const { documentGenerationV2Directory } = await import("./workspace-storage-v2.ts")
+      const folder = join(
+        documentGenerationV2Directory(root, spaceId, version.fileId, version.generation),
+        "source"
+      )
+      const [entry] = await readdir(folder)
+      await writeFile(join(folder, entry!), "0000ftypM4A wrong")
+      expect((await client.request(earlier)).status).toBe(409)
+      expect((await client.request(earlier, { method: "HEAD" })).status).toBe(409)
+      const playlist = base + "?path=playlist.mp4"
+      const put = await client.request(playlist, {
+        method: "PUT", body: "#EXTM3U\nhttps://example.com/track.mp3",
+      })
+      expect(put.status).toBe(201)
+      const lookup = await client.request(base + "/playback/source?path=playlist.mp4")
+      const unsafe = base + "/playback?path=playlist.mp4&pin=" + (await lookup.json()).pin
+      expect((await client.request(unsafe)).status).toBe(415)
+      process.env["WORKTABLE_VIEWER_MEDIA"] = "off"
+      expect((await client.request(earlier)).status).toBe(404)
+      expect(await (await client.request(url)).text()).toBe("0000ftypM4A other")
+    } finally {
+      if (previousPlayer === undefined) delete process.env["WORKTABLE_VIEWER_MEDIA"]
+      else process.env["WORKTABLE_VIEWER_MEDIA"] = previousPlayer
+      if (previousMoments === undefined) delete process.env["WORKTABLE_MEDIA_MOMENTS"]
+      else process.env["WORKTABLE_MEDIA_MOMENTS"] = previousMoments
+    }
+  }, 20_000)
+
   it("serves ranges of a file, streamed at one revision without holding its Space", async () => {
     const previous = process.env["WORKTABLE_FILES"]
     process.env["WORKTABLE_FILES"] = "1"

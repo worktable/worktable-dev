@@ -2042,6 +2042,15 @@ const HELD_OPERATION_OUTPUT_VARIANTS: Partial<Record<OperationId, readonly z.Zod
   "workspace.state": [SpaceOrientationSchema],
   // Ranked search with threads, on the preview surface.
   "workspace.search": [ThreadSearchOutputSchema],
+  "threads.attachment": [
+    z.strictObject({
+      name: z.string(),
+      byteLength: z.number().int().nonnegative(),
+      encoding: z.literal("download"),
+      downloadUrl: z.string(),
+      downloadExpiresAt: z.string(),
+    }),
+  ],
   // A page of a file's contents, on the preview surface.
   "documents.read_source": [FileContentsOutputSchema],
   // Exact search in plain files, on the preview surface.

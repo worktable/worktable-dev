@@ -86,6 +86,8 @@ export function AnnotationComposer({
   onOpenChange,
   onSubmit,
   context,
+  contextAction,
+  blocked = false,
   label = "Add Comment",
 }: {
   draft:
@@ -103,6 +105,8 @@ export function AnnotationComposer({
    */
   onSubmit: (body: string, to: string[], key: string) => Promise<unknown>;
   context?: CommentContext;
+  contextAction?: React.ReactNode;
+  blocked?: boolean;
   /** Names the box for assistive technology, and on a phone, its sheet. */
   label?: string;
 }) {
@@ -180,7 +184,7 @@ export function AnnotationComposer({
   const submit = () => {
     const trimmed = body.trim();
     // A second press can arrive before the first one renders.
-    if (!trimmed || awaitingRecipient || inFlight.current) return;
+    if (!trimmed || blocked || awaitingRecipient || inFlight.current) return;
     const key = draftKey.current;
     inFlight.current = true;
     const send = ++sendCount.current;
@@ -220,6 +224,7 @@ export function AnnotationComposer({
   }, []);
   const composer = (
     <Suspense fallback={<div className="well min-h-24 rounded-2xl" />}>
+      {contextAction}
       <Composer
         ref={focusOnArrival}
         value={body}
@@ -228,7 +233,7 @@ export function AnnotationComposer({
         pending={sending}
         error={failed ? "Couldn't send the comment." : undefined}
         disabled={!draft}
-        canSubmit={!awaitingRecipient}
+        canSubmit={!blocked && !awaitingRecipient}
         placeholder={placeholder}
         label={label}
         sendLabel="Send comment"

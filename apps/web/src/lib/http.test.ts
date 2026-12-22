@@ -235,6 +235,29 @@ describe("authenticatedFetch", () => {
     releaseSession()
     await session
     expect(changes()).toHaveLength(0)
+
+    // A refusal can also start a session read. Cancel just this change
+    // while another caller is still waiting for that same session.
+    const cloud = slowCloudSession("csrf-recovery")
+    const retry = new AbortController()
+    let failure: unknown
+    const refused = authenticatedFetch(
+      "https://app.worktable.cloud/api/spaces",
+      { method: "POST", body: "{}", signal: retry.signal }
+    ).catch((error) => { failure = error })
+    await settle(() => cloud.requests.length === 2)
+    const shared = getFreshBrowserCsrfToken()
+    retry.abort()
+    try {
+      expect(cloud.requests).toHaveLength(2)
+      await settle(() => !!failure)
+      expect(failure).toBe(retry.signal.reason)
+    } finally {
+      cloud.releaseSession()
+      await refused
+    }
+    expect(await shared).toBe("csrf-recovery")
+    expect(cloud.changes()).toHaveLength(1)
   })
 
   it("does not involve Cloud CSRF for safe requests", async () => {

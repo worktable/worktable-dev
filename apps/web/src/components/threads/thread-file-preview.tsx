@@ -2,7 +2,6 @@ import { lazy, Suspense, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Download } from "lucide-react"
 import { filePolicy } from "@worktable/types"
-import { MediaPreview } from "@/components/viewer/media-preview"
 import { Button } from "@worktable/ui/components/button"
 import { Spinner } from "@worktable/ui/components/spinner"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
@@ -15,6 +14,8 @@ import {
 const ContentViewer = lazy(() => import("@/components/viewer/content-viewer"))
 const TableFileView = lazy(() => import("@/components/viewer/table-file-view"))
 const PdfViewer = lazy(() => import("@/components/viewer/pdf-viewer-dialog"))
+// Import the card directly so opening Threads needs no Doc embed code.
+const MediaCard = lazy(() => import("@/components/viewer/media-card"))
 // Through the message blocks, so the code block stays in the chunk Docs load.
 const CodeBlock = lazy(() =>
   import("./thread-message-blocks").then((module) => ({
@@ -37,11 +38,14 @@ export function ThreadFileName({
   const capabilities = useDeploymentInfo().data?.capabilities
   const pdf = policy === "pdf" && capabilities?.pdfViewer
   const text = policy === "table" || policy === "text"
-  if (url && policy === "media" && capabilities?.mediaPlayer) {
-    return <MediaPreview key={url} source={{ attachment: url, name }} />
-  }
-  if (!url || (!pdf && !text))
-    return <span className="block truncate">{name}</span>
+  const fallback = <span className="block truncate">{name}</span>
+  if (url && policy === "media" && capabilities?.mediaPlayer)
+    return (
+      <Suspense fallback={fallback}>
+        <MediaCard key={url} source={{ attachment: url, name }} />
+      </Suspense>
+    )
+  if (!url || (!pdf && !text)) return fallback
   return (
     <>
       <button

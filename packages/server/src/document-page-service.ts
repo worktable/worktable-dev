@@ -840,7 +840,7 @@ export interface CurrentFile {
   source: DocumentSource
   fileName: string
   /** The file at its current revision, not yet open. */
-  pinned: PinnedFile
+  pinned: PinnedFile & { changedAtNs: bigint }
 }
 
 export type CurrentFileResolution =

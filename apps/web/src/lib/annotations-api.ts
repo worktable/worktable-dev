@@ -44,6 +44,7 @@ async function canonicalUserAuthor(): Promise<AnnotationAuthor> {
 
 export async function createAnnotation(spaceId: string, input: {
   target: AnnotationTarget;
+  moment?: import("@worktable/types").MediaMomentInput;
   category: AnnotationCategory;
   body: string;
   title?: string;

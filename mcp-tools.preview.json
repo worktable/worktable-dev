@@ -12642,7 +12642,7 @@
   {
     "name": "worktable_thread_file_read",
     "title": "Read a thread attachment",
-    "description": "Open a file linked as /threads/files/att_… in a message. Pass its att_ ID and threadId. Returns an image, text, or base64 bytes. Continue large files with nextOffset.",
+    "description": "Open an attachment from a message with its threadId and att_ ID. Returns an image, text or base64 bytes. Larger binary files come as a 10-minute downloadUrl where supported. For chunks instead pass offset 0 and continue with nextOffset.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -12715,7 +12715,8 @@
           "enum": [
             "image",
             "utf8",
-            "base64"
+            "base64",
+            "download"
           ]
         },
         "mediaType": {
@@ -12726,6 +12727,14 @@
         },
         "nextOffset": {
           "type": "number"
+        },
+        "downloadUrl": {
+          "description": "The attachment’s bytes, when encoding is download.",
+          "type": "string"
+        },
+        "downloadExpiresAt": {
+          "description": "When the download link expires.",
+          "type": "string"
         },
         "notices": {
           "description": "What waits on you in Worktable, when anything new does. Mention items about other work to your user rather than switching tasks.",

@@ -81,8 +81,25 @@ See [Drawings](/guides/drawings/).
 **Images, PDFs and spreadsheets.** Add any file to a Space. Your agents can
 open it.
 
-Choose **Upload File** from a Space's **+** menu. Agents read a file's text and
-look at its images. A file keeps its history when it changes.
+Choose **New** in a Space, then **Upload File**. Agents can read text, view
+images and retrieve other files for use with their own tools.
+
+Worktable keeps versions of files up to 64 MiB. If large uploads are enabled,
+you can add a new file up to 1 GiB, subject to available storage. Leave the
+tab open until it finishes. Worktable retries interrupted parts. Larger files
+have no version history. Upload a new copy to keep both.
+
+If your Worktable has media playback enabled, choose **Play** on a file,
+thread attachment or recording embedded in a Doc. Audio plays in place.
+Videos open in a larger view from threads and Docs. You can download the
+original if your browser can’t play it.
+
+On Worktables with timed comments, open a file with history in its Space.
+Play or seek to a moment, then choose **Comment at** or **Copy link at
+this time**.
+Remove the time from a draft to comment on the whole file. A timed link
+requires access to the file and opens the recording paused. If the recording
+changes, the link opens the earlier version when it’s still available.
 
 ### Records
 

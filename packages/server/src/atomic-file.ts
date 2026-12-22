@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { constants } from "node:fs"
-import { link, open, rename, rm } from "node:fs/promises"
+import { link, lstat, open, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { copyStagedFileInto, type StagedFile } from "./staged-file.ts"
 import { noteStorageChange } from "./storage-usage.ts"
@@ -79,6 +79,37 @@ export async function atomicWriteBytesAfterValidation(
     if (!published) {
       await rm(temporaryPath, { force: true }).catch(() => undefined)
     }
+  }
+}
+
+/**
+ * Put a closed upload on the workspace volume before taking a Space lock.
+ * Usually the stage is already there. A cross-volume copy uses the same
+ * private temporary name that watchers and exports ignore.
+ */
+export async function withLocalStagedFile<T>(
+  directory: string,
+  file: StagedFile,
+  publish: (local: StagedFile) => Promise<T>
+): Promise<T> {
+  const source = await lstat(file.path)
+  if (!source.isFile() || source.size !== file.byteLength)
+    throw new Error("Staged file changed before publication")
+  if (source.dev === (await lstat(directory)).dev) return publish(file)
+  const path = join(
+    directory,
+    `.worktable-write-${process.pid}-${randomBytes(16).toString("hex")}.tmp`
+  )
+  const handle = await open(path, ATOMIC_WRITE_FLAGS, 0o600)
+  try {
+    try {
+      await copyStagedFileInto(file, handle)
+    } finally {
+      await handle.close()
+    }
+    return await publish({ ...file, path })
+  } finally {
+    await rm(path, { force: true }).catch(() => undefined)
   }
 }
 

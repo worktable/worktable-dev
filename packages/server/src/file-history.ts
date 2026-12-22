@@ -8,7 +8,7 @@
 // A version retention has since removed, or a file kept only later, reads
 // as nothing, never as today's file.
 
-import { resolveDocLink } from "@worktable/types"
+import { resolveDocLink, type DocumentGenerationManifestV2 } from "@worktable/types"
 import { resolveDocAliasIn } from "./doc-aliases.ts"
 import {
   createRegisteredDocument,
@@ -47,7 +47,7 @@ const RESTORE_COPIES_MAX = 50
 const RESTORE_COPY_BYTES_MAX = 256 * 1024 * 1024
 
 /** The version that holds what a file had at `at` (epoch ms), if one was kept. */
-async function fileVersionAsOf(spaceId: string, path: string, at: number) {
+export async function fileVersionAsOf(spaceId: string, path: string, at: number) {
   const catalog = await readDocumentCatalogSnapshot(spaceId)
   // Paths compare as the current file read compares them, so a link that
   // differs from the file's name only in case finds it here too.
@@ -127,8 +127,16 @@ export async function fileAsOf(
   at: number
 ): Promise<ServedFile | null> {
   const then = await fileVersionAsOf(spaceId, path, at)
-  const entryPath = then?.manifest.authoredSource.entries[0]?.path
-  if (!then || entryPath === undefined) return null
+  return then && serveGeneration(then)
+}
+
+export async function serveGeneration(then: {
+  workspaceRoot: string
+  manifest: DocumentGenerationManifestV2
+  fileName: string
+}): Promise<ServedFile | null> {
+  const entryPath = then.manifest.authoredSource.entries[0]?.path
+  if (entryPath === undefined) return null
   const entry = await documentGenerationSourceEntryPathV2({
     workspaceRoot: then.workspaceRoot,
     manifest: then.manifest,

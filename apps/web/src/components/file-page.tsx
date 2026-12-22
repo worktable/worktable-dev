@@ -1,11 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import {
@@ -13,6 +6,7 @@ import {
   Database,
   Download,
   File as FileIcon,
+  Link2,
   Upload,
 } from "lucide-react"
 import { ConfirmDialog } from "@worktable/ui/components/confirm-dialog"
@@ -26,6 +20,7 @@ import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { DataTooltips } from "@/components/document/data-tooltip"
 import { ImageViewControl } from "@/components/viewer/image-view-control"
+import type { MediaActions } from "@/components/viewer/media-file-view"
 import { useSetPageMeta } from "@/hooks/use-page-meta"
 import { DocumentByline } from "@/components/document/document-byline"
 import { TipCard } from "@/components/help/help"
@@ -33,11 +28,7 @@ import { documentQueryKeys } from "@/lib/documents-queries"
 import { documentRoute } from "@/lib/document-views"
 import { fetchJSON, refusalReason } from "@/lib/http"
 import { filePreviewTextKey, readPreviewText } from "@/lib/file-preview-text"
-import {
-  FileChangedError,
-  fileSourceUrl,
-  replaceFile,
-} from "@/lib/file-embeds"
+import { FileChangedError, fileSourceUrl, replaceFile } from "@/lib/file-embeds"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import "@/styles/document-controls.css"
 
@@ -50,6 +41,7 @@ const ImportRecordsDialog = lazy(() =>
 
 // The grid loads only when a table file opens.
 const TableFileView = lazy(() => import("@/components/viewer/table-file-view"))
+const MediaFileView = lazy(() => import("@/components/viewer/media-file-view"))
 // pdf.js and the viewer's tools load only when a PDF opens.
 const PdfFileView = lazy(() => import("@/components/viewer/pdf-file-view"))
 
@@ -128,6 +120,9 @@ export function FilePage({
   // file is past what a preview reads, it is a card like any other file.
   const deployment = useDeploymentInfo().data
   const pdf = view === "pdf" && !page.noHistory && page.byteLength !== undefined
+  const [mediaActions, setMediaActions] = useState<MediaActions>({})
+  const mediaView =
+    view === "media" && !!page.version && deployment?.capabilities.mediaPlayer === true
   const pdfOn = pdf && deployment?.capabilities.pdfViewer === true
 
   const uploadVersion = useCallback(
@@ -188,13 +183,30 @@ export function FilePage({
     setPageMeta({
       titleOverride: name,
       document: { spaceId, path },
+      ...(mediaView && mediaActions.annotations
+        ? { annotations: mediaActions.annotations }
+        : {}),
+      ...(mediaView && mediaActions.copy
+        ? {
+            overflowActions: [
+              {
+                id: "copy-time",
+                label: "Copy link at this time",
+                icon: Link2,
+                onSelect: mediaActions.copy,
+              },
+            ],
+          }
+        : {}),
       primaryAction: {
         label: "Download",
         icon: Download,
         onClick: () => {
-          window.location.href = fileSourceUrl(spaceId, path, null, {
-            download: true,
-          })
+          window.location.href =
+            (mediaView && mediaActions.download) ||
+            fileSourceUrl(spaceId, path, null, {
+              download: true,
+            })
         },
       },
       ...(importable || openableAsHtml
@@ -224,7 +236,7 @@ export function FilePage({
             ],
           }
         : {}),
-      ...(canReplace
+      ...(canReplace && !(mediaView && mediaActions.download)
         ? {
             secondaryAction: {
               label: "Upload New Version",
@@ -241,6 +253,8 @@ export function FilePage({
     return () => setPageMeta(null)
   }, [
     canReplace,
+    mediaView,
+    mediaActions,
     importable,
     name,
     openAsHtml,
@@ -290,6 +304,25 @@ export function FilePage({
       />
     </>
   )
+
+  if (mediaView) {
+    return (
+      <div className="flex h-full flex-col">
+        {dialogs}
+        <Suspense fallback={null}>
+          <MediaFileView
+            key={JSON.stringify([spaceId, path])}
+            spaceId={spaceId}
+            page={page}
+            ready={caughtUp}
+            moments={!page.noHistory && deployment.capabilities.mediaMoments === true}
+            onActions={setMediaActions}
+            fallback={<FileCard name={name} status="Download to open" />}
+          />
+        </Suspense>
+      </div>
+    )
+  }
 
   if (pdfOn) {
     return (
@@ -374,7 +407,9 @@ export function FilePage({
           <FileContent
             key={url}
             // While the page learns whether the viewer is on, nothing shows.
-            view={pdf ? (deployment ? "card" : "pending") : view}
+            view={
+              pdf || view === "media" ? (deployment ? "card" : "pending") : view
+            }
             url={url}
             name={name}
             // A table's text is read above, once; this only says why it
@@ -488,7 +523,9 @@ function FileCard({ name, status }: { name: string; status: string }) {
         <FileIcon className="size-5" />
       </div>
       <div className="min-w-0">
-        <div className="truncate text-sm font-medium text-foreground">{name}</div>
+        <div className="truncate text-sm font-medium text-foreground">
+          {name}
+        </div>
         <div className="text-sm text-muted-foreground">
           {type} · {status}
         </div>

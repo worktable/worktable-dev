@@ -26,11 +26,18 @@ export function isViewerKey(value: string): value is ViewerKey {
  * `WORKTABLE_VIEWER_PDF=off`, when its parser has a problem; its files then
  * show as a card with Download, as they did before the viewer.
  */
-export function viewerEnabled(key: ViewerKey): boolean {
+export function viewerEnabled(key: ViewerKey | "media"): boolean {
   const value = process.env[`WORKTABLE_VIEWER_${key.toUpperCase()}`]
     ?.trim()
     .toLowerCase()
+  // Pilot the native transport before switching it on for all browsers.
+  if (key === "media") return value === "on" || value === "1" || value === "true"
   return value !== "off" && value !== "0" && value !== "false"
+}
+
+/** Existing timed comments stay readable if writers are disabled. */
+export function mediaMomentsEnabled(): boolean {
+  return viewerEnabled("media") && process.env["WORKTABLE_MEDIA_MOMENTS"] === "on"
 }
 
 type Viewers = { dir: string; buildId: string | null }

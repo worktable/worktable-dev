@@ -11,7 +11,7 @@ import {
 import { effectiveArchiveOn } from "./lifetime-rules.ts"
 import { createHash, type Hash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
-import { lstat, rm } from "node:fs/promises"
+import { link, lstat, rm } from "node:fs/promises"
 import { basename, dirname, resolve } from "node:path"
 import {
   DocumentGenerationIdSchema,
@@ -33,6 +33,7 @@ import {
   sourceStampSize,
   type DocumentCatalog,
 } from "./document-catalog.ts"
+import { noteStorageChange } from "./storage-usage.ts"
 import { fileNoHistory } from "./file-limits.ts"
 import { documentAt, readDocumentCatalogSnapshot } from "./document-query.ts"
 import {
@@ -64,6 +65,7 @@ import { richTextSourceIsDoc } from "./rich-text-blocks.ts"
 import { stagedJsonIsDoc } from "./doc-source-kind.ts"
 import {
   mintDocumentId,
+  readDocumentInventory,
   updateDocumentInventory,
   updateDocumentInventoryAt,
   validateDocumentInventoryMutation,
@@ -383,7 +385,8 @@ function contentChanged(
 function stagedFileContent(
   format: DocumentFormatClaim,
   staged: StagedFile,
-  options: { agentMutation?: unknown; onPrevious?: unknown }
+  options: { agentMutation?: unknown; onPrevious?: unknown },
+  allowLarge = false
 ): StagedFile {
   if (
     format.id !== BUILTIN_DOCUMENT_FORMATS.file ||
@@ -395,7 +398,7 @@ function stagedFileContent(
       "Only a file's bytes can be saved from a staged file"
     )
   }
-  if (staged.byteLength > WRITE_ADAPTER_BUDGET.maxInputBytes) {
+  if (!allowLarge && staged.byteLength > WRITE_ADAPTER_BUDGET.maxInputBytes) {
     throw new DocumentWriteError(
       "invalid",
       "Document source exceeds the authoring size limit"
@@ -1261,9 +1264,46 @@ export async function createRegisteredDocument(
   )
 }
 
+// An oversized plain file is a create only. It has the same inventory entry
+// as any other managed file, but no generation or replaceable sourceRevision.
+export async function createLargeFile(
+  spaceId: string,
+  path: string,
+  file: StagedFile,
+  actor: string
+) {
+  assertSpaceAccess(spaceId, "edit")
+  if (!fileNoHistory(file.byteLength))
+    throw new DocumentWriteError("invalid", "Expected a large file")
+  return withStorageRoom({ adds: file.byteLength }, () =>
+    createRegisteredDocumentWithRoom(
+      {
+        spaceId,
+        path,
+        bytes: file,
+        createdBy: actor,
+        source: "app",
+        format: { id: BUILTIN_DOCUMENT_FORMATS.file, sourceVersion: 1 },
+        htmlAsFile: true,
+      },
+      true
+    )
+  )
+}
+
+type LargeFileResult = { documentId: DocumentId; path: string; format: DocumentFormatClaim }
+
 async function createRegisteredDocumentWithRoom(
   options: CreateRegisteredDocumentOptions
-): Promise<DocumentWriteResult> {
+): Promise<DocumentWriteResult>
+async function createRegisteredDocumentWithRoom(
+  options: CreateRegisteredDocumentOptions & { bytes: StagedFile },
+  large: true
+): Promise<LargeFileResult>
+async function createRegisteredDocumentWithRoom(
+  options: CreateRegisteredDocumentOptions,
+  large = false
+): Promise<DocumentWriteResult | LargeFileResult> {
   const workspaceRoot = getWorkspaceRoot()
   const registry = options.registry ?? createBuiltinDocumentFormatRegistry()
   const path = requirePortablePath(
@@ -1282,7 +1322,7 @@ async function createRegisteredDocumentWithRoom(
   const content: SourceContent =
     options.bytes instanceof Uint8Array
       ? await preparedBytes(registration, options.format, options.bytes)
-      : stagedFileContent(options.format, options.bytes, options)
+      : stagedFileContent(options.format, options.bytes, options, large)
 
   const result = await withDocPathLock(options.spaceId, async () => {
     assertSpaceAccess(options.spaceId, "edit");
@@ -1375,6 +1415,52 @@ async function createRegisteredDocumentWithRoom(
         registration,
       })
       try {
+        if (large && !(content instanceof Uint8Array)) {
+          // Publish the closed staging file in one no-overwrite operation.
+          // A crash between publication and inventory adoption leaves a
+          // complete ordinary on-disk file that the catalog can still see.
+          const staged = await lstat(content.path, { bigint: true })
+          try {
+            await link(content.path, absoluteSource)
+            noteStorageChange(absoluteSource)
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code
+            if (code === "EEXIST")
+              throw new DocumentWriteError(
+                "conflict",
+                "Another file already uses this path"
+              )
+            throw error
+          }
+          try {
+            await updateDocumentInventory(options.spaceId, {
+              upsert: [inventoryEntry],
+            })
+          } catch (error) {
+            // Inventory publication can succeed before its reread fails.
+            // Roll back only our own unchanged link on a confirmed refusal.
+            const inventory = await readDocumentInventory(options.spaceId)
+            if (inventory.entries.get(documentId)?.path !== path) {
+              const current = await lstat(absoluteSource, { bigint: true })
+              if (
+                current.dev === staged.dev &&
+                current.ino === staged.ino &&
+                current.size === staged.size &&
+                current.mtimeNs === staged.mtimeNs
+              ) {
+                await rm(absoluteSource)
+                noteStorageChange(absoluteSource)
+              }
+              throw error
+            }
+          }
+          if (
+            !isAnalyticsMaintenance(options.source, options.createdBy) &&
+            contentHasAuthoredSource(content, registration)
+          )
+            captureWorkSaved("document")
+          return { documentId, path, format: options.format }
+        }
         const now = new Date().toISOString()
         const versionId = mintVersionId(now)
         const generationEntry = `document${registration.fileSource!.extension}`
@@ -1505,10 +1591,12 @@ async function createRegisteredDocumentWithRoom(
     await noteDocumentCreated(options.spaceId, path)
     return created
   })
-  await pruneCommittedHistory({
-    spaceId: options.spaceId,
-    documentId: result.documentId,
-  })
+  if (!large) {
+    await pruneCommittedHistory({
+      spaceId: options.spaceId,
+      documentId: result.documentId,
+    })
+  }
   await publishMutation(options.spaceId)
   await notifyWorkspaceChangeAndWait({
     type: "documentCorpus",

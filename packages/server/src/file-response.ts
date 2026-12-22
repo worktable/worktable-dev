@@ -82,13 +82,16 @@ export function requestedRange(c: Context, size: number, etag: string): ByteRang
  */
 export async function serveFile(
   c: Context,
-  served: ServedFile,
-  options: { cacheForGood: boolean }
+  served: ServedFile | (Pick<ServedFile, "fileName" | "pinned" | "verify"> & {
+    playback: { type: string; validator: string }
+  }),
+  options: { cacheForGood: boolean; noStore?: boolean }
 ): Promise<Response> {
   const size = served.pinned.size
-  const etag = etagOf(served.contentHash)
+  const etag = etagOf("playback" in served ? served.playback.validator : served.contentHash)
   const v = c.req.query("v")
   const cacheControl =
+    "playback" in served || options.noStore ? "private, no-store" :
     options.cacheForGood ||
     v === served.contentHash ||
     (served.version !== undefined && v === served.version)
@@ -100,7 +103,7 @@ export async function serveFile(
     ETag: etag,
     "Accept-Ranges": "bytes",
     ...SECURITY_HEADERS,
-    "Content-Type": fileMediaType(served.fileName),
+    "Content-Type": "playback" in served ? served.playback.type : fileMediaType(served.fileName),
     "Content-Disposition": documentSourceDisposition(
       served.fileName,
       inline ? "inline" : "attachment"
@@ -119,6 +122,11 @@ export async function serveFile(
       status: 416,
       headers: { ...headers, "Content-Range": `bytes */${size}` },
     })
+  }
+  // Bun removes Content-Length from ReadableStream responses. Give a
+  // same-origin proxy the exact length to restore after HTTP dechunking.
+  if ("playback" in served) {
+    headers["X-Worktable-Media-Length"] = String(range ? range.end - range.start + 1 : size)
   }
   if (range) {
     // A range can't be checked against the whole file's recorded hash as it

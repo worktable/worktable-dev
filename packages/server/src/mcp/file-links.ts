@@ -49,6 +49,24 @@ export function fileDownloadLink(
   }
 }
 
+/** A posted attachment is visible only through the thread that owns it. */
+export function threadDownloadLink(
+  origin: string,
+  principal: RequestPrincipal,
+  target: Pick<Extract<FileTicketInput, { kind: "thread-download" }>,
+    "location" | "threadId" | "attachmentId" | "revision">
+) {
+  const { token, expiresAt } = issueFileTicket({
+    kind: "thread-download",
+    ...target,
+    ...ticketMaker(principal),
+  })
+  return {
+    downloadUrl: linkUrl(origin, token),
+    downloadExpiresAt: new Date(expiresAt).toISOString(),
+  }
+}
+
 /** The thread message, sent separately, determines who can read the upload. */
 export function threadUploadLink(
   origin: string,

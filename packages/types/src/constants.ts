@@ -6,6 +6,10 @@ import type { ThreadLocation } from "./threads"
 /** The largest file a document generation or thread upload can hold. */
 export const DOCUMENT_GENERATION_MAX_ENTRY_BYTES = 64 * 1024 * 1024
 
+/** A new unversioned Space file, sent one part at a time. */
+export const SPACE_FILE_UPLOAD_MAX_BYTES = 1024 ** 3
+export const SPACE_FILE_PART_BYTES = 4 * 1024 ** 2
+
 /** The longest chosen thread topic. */
 export const THREAD_TITLE_MAX_LENGTH = 160
 

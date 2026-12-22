@@ -61,6 +61,7 @@ import {
   removeThreadUpload,
 } from "../thread-files.ts"
 import { serveFile } from "../file-response.ts"
+import { denyPlayback, servePlayback } from "../media-playback.ts"
 import { contentHashOf, pinnedFileStream } from "../file-revision.ts"
 import { ThreadError, readThread, threadsDir } from "../thread-store.ts"
 import { settleRepliesSeen } from "../pending-read.ts"
@@ -369,12 +370,14 @@ threadsRouter.put("/uploads", async (c) => {
   }
 })
 
-threadsRouter.get("/uploads/:id", async (c) => {
-  const denied = requireUploadAccess(c)
+threadsRouter.on("GET", ["/uploads/:id", "/uploads/:id/playback"], async (c) => {
+  const playback = c.req.routePath.endsWith("/playback")
+  const denied = requireUploadAccess(c) ?? (playback ? denyPlayback(c) : null)
   if (denied) return denied
   const { participant } = await resolveParticipant(c.get("identity"))
-  const found = await openThreadUpload(participant.id, c.req.param("id"))
+  const found = await openThreadUpload(participant.id, c.req.param("id") ?? "")
   if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+  if (playback) return servePlayback(c, { ...found, validator: found.contentHash })
   return serveFile(c, found, { cacheForGood: false })
 })
 
@@ -397,17 +400,21 @@ threadsRouter.get("/:threadId/shared", async (c) => {
   }
 })
 
-threadsRouter.get("/:threadId/files/:id", async (c) => {
-  const denied = requireThreadScope(c, "threads:read")
+threadsRouter.on("GET", ["/:threadId/files/:id", "/:threadId/files/:id/playback"], async (c) => {
+  const playback = c.req.routePath.endsWith("/playback")
+  const denied = requireThreadScope(c, "threads:read") ?? (playback ? denyPlayback(c) : null)
   if (denied) return denied
   const location = routeLocation(c)
   try {
-    const thread = await readThread(location, c.req.param("threadId"))
+    const thread = await readThread(location, c.req.param("threadId") ?? "")
     const id = ThreadFileId.safeParse(c.req.param("id"))
     const found =
       id.success &&
       (await openThreadFile(threadsDir(location), thread, id.data))
     if (!found) return c.json({ error: "Attachment unavailable." }, 404)
+    if (playback) return await servePlayback(c, {
+      fileName: found.file.name, pinned: found.pinned, validator: found.file.id,
+    })
     // Posting consumes a unique upload ID. Its URL always names those
     // bytes, even if another message attaches a file with the same name.
     const response = await serveFile(

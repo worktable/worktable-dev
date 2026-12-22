@@ -73,7 +73,7 @@ export const FILE_SURFACE_NOTES: {
   },
   page: {
     where: "apps/web/src/components/file-page.tsx",
-    note: "A PDF is parsed inside a viewer frame (apps/web/viewer-frames), never in the app's own page. Where the viewer is off, or can't show a file, the page shows a card.",
+    note: "Audio and video use browser playback on a private, pinned source. Agents keep the original bytes. A PDF is parsed inside a viewer frame (apps/web/viewer-frames), never in the app's own page. Where the viewer is off, or can't show a file, the page shows a card.",
   },
   icon: { where: "apps/web/src/components/document-format-icon.tsx" },
   agent: {
@@ -125,7 +125,7 @@ export const FILE_SURFACE_RULES: readonly {
     holds: ({ page, agent }) =>
       page === "image"
         ? agent === "image"
-        : page === "card"
+        : page === "card" || page === "media"
           ? agent === "bytes"
           : agent === "text",
   },

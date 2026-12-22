@@ -158,27 +158,29 @@ export function SpaceNewActions({
   const [widgetOpen, setWidgetOpen] = useState(false)
   const [collectionOpen, setCollectionOpen] = useState(false)
   const newDoc = useNewDoc(spaceId, onCreated)
-  const filesOn = useDeploymentInfo().data?.capabilities.files ?? false
+  const capabilities = useDeploymentInfo().data?.capabilities
+  const filesOn = capabilities?.files ?? false
   const picker = useRef<HTMLInputElement>(null)
 
   const uploadFiles = async (files: File[]) => {
     // Upload code loads when a file is chosen, not with every page.
-    let upload: typeof import("@/components/file-page-entry").uploadFileToFolder
-    try {
-      // With the Doc renderer, which the uploaded file's page opens with.
-      upload = (await import("@/components/file-page-entry")).uploadFileToFolder
-    } catch (err) {
-      console.error("File upload failed:", err)
-      toast.error("Couldn’t upload the file. Try again.")
-      return
-    }
+    const uploader = import("@/components/file-page-entry")
     const paths: string[] = []
     let failed: File | null = null
     let reason: string | null = null
     for (const file of files) {
       try {
-        paths.push(await upload(spaceId, folder ?? "", file))
+        const { uploadFileToFolder } = await uploader
+        paths.push(
+          await uploadFileToFolder(
+            spaceId,
+            folder ?? "",
+            file,
+            capabilities?.largeFileUploads
+          )
+        )
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") break
         console.error("File upload failed:", err)
         failed = file
         reason = refusalReason(err)
@@ -202,6 +204,7 @@ export function SpaceNewActions({
       )
       return
     }
+    if (paths.length === 0) return
     if (paths.length === 1) {
       void navigate({
         to: "/spaces/$spaceId/documents/$",

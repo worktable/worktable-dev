@@ -44,8 +44,9 @@ Opening, viewing, downloading, indexing, previewing, sharing and archiving never
 change a file's bytes. A file changes only when someone writes or restores it,
 or when a move within a Space rewrites links that pointed at what moved (a move
 to another Space rewrites none); each change through
-Worktable is a version. Nothing becomes a Worktable format unless a person chooses it, and the
-original is kept.
+Worktable keeps a version when the file fits in history. A new oversized
+file can only be added under a free name. Nothing becomes a Worktable format
+unless a person chooses it, and the original is kept.
 
 **Why:** people and agents keep their own files in a Space. A file that changes
 because someone looked at it can't be trusted, and an agent's next write would
@@ -83,10 +84,18 @@ object can be refused, and only for a reason on this list:
 | Not portable           | Reserved Windows names, characters Windows refuses, a trailing dot or space, a path that is too long                               | `document-path.ts` (`PORTABILITY_CODES`) |
 | A Doc's name           | `.md`, `.excalidraw` and `.quickdraw` are for the Doc tools; a `.json` holding Doc blocks is a Doc                                 | `file-uploads.ts` (`namesAFile`)         |
 | A link or special file | Symbolic links, sockets and devices are skipped; an export leaves them out and lists them                                          | `document-adapters.ts`                   |
-| Over a limit           | An upload over 64 MiB; a write through Worktable past the storage limit                                                            | `file-uploads.ts`, `storage-limit.ts`    |
+| Over a limit           | An upload over its size limit or a write past the Worktable storage limit                                                         | `file-uploads.ts`, `storage-limit.ts`    |
 
 A `.json` that doesn't hold Doc blocks and an outside `.html` are plain files,
 so they upload as files.
+
+The normal upload and version limit is 64 MiB. `WORKTABLE_LARGE_FILES=on`
+lets a person use **Upload File** in a Space for a new file up to 1 GiB,
+subject to available storage. Larger than 64 MiB means no history, no
+replacement through the app and no new timed links or comments. A name
+collision gets a numbered name. Thread attachments, Doc drops and agent
+uploads keep their existing limits. Removing the flag stops new transfers.
+Files already saved remain ordinary readable files.
 
 **Why:** a Worktable that silently drops, renames or rewrites what it is given
 loses work. A refusal that names its reason lets a person or agent fix the name.
@@ -302,6 +311,12 @@ why; a difference it doesn't record is a bug. The name nominates a type;
 content can only narrow it (a would-be Doc becomes a plain file), never widen it
 or allow anything to run.
 
+Audio and video use the `media` page policy. A private player can offer
+MP3, WAV, M4A, Ogg (including `.opus`), FLAC, MP4, WebM, MOV and MKV. The
+browser decides which codecs it can play. A filename alone never authorizes
+playback. Ordinary downloads, public pages, previews for agents and text
+extraction retain their own policies.
+
 **Why:** when the app, the agent tools and shared pages disagree about a file,
 each surface's behaviour is a surprise.
 
@@ -394,6 +409,13 @@ Anything said to come from a revision (a download, a range, a Link piece, a
 preview, a history read) comes from exactly those bytes, or says it's
 unavailable. Nothing mixes revisions: a file replaced during a transfer fails
 the transfer or restarts it.
+
+Every playback range names the stamp the page opened, an immutable thread
+attachment, or a kept document generation and its content hash. A changed
+stamp returns 409, even on HEAD. A kept recording must still belong to the
+file the caller can read and match the generation's hash. An old Doc first
+selects its embed as of the Doc's save time. A missing version never falls
+through to today's recording.
 
 **Why:** a download stitched from two versions is a corrupt file that looks
 fine.
@@ -574,7 +596,18 @@ and still reads and downloads. Pictures for tiles wait in the browser's
 background lane: they run only when no other job waits, and never take a
 place in its queue.
 
-A PDF is the one format parsed for people, and it is parsed in the browser,
+With `WORKTABLE_VIEWER_MEDIA=on`, a signed-in app page uses native audio and
+video elements, like its native images. Each request checks the session, team
+member and access to the Space, draft or posted attachment. The playback route
+checks the file policy, size and container signature before serving an explicit
+media type. It keeps the attachment disposition, sandbox, same-origin resource
+policy and `nosniff`, and forbids caching. It issues no bearer links. The app
+doesn't hand playlists or remote Doc links to this player. A signature is a
+format check, not proof that every decoder is safe. Verify the browser and
+hosted transport before enabling this pilot. Removing the flag disables new
+requests. It cannot recall bytes already buffered by the browser.
+
+A PDF is parsed for people in the browser,
 never on the server and never in the app's own page. pdf.js runs inside a
 viewer frame: a document served with `sandbox allow-scripts`, so it has no
 origin, and a policy that lets it fetch, frame, submit and navigate to
@@ -644,6 +677,27 @@ with ranges. Lists read no file content. A hash is computed once per version and
 reused. Long transfers never hold a lock that other work waits on. Slow work is
 bounded and cancellable, and shows as pending until it's ready.
 
+Opening a page or scrolling past an embed does not request media. Play and
+a deliberate jump to a time are loading intents. A current range reads a
+12-byte signature and streams from a revision-checked handle. Its validator
+comes from the stamp, without a whole-file hash. Historical ranges keep the
+hash check before playback starts, including when a browser requests the
+entire file. Resolving a durable time link or comment may hash the file
+on demand outside the write lock. Current playback works above the 64 MiB
+history limit.
+
+For a new oversized file, the browser sends 4 MiB parts in order. A retry
+of the last part must have identical bytes and returns the same receipt,
+including after publication. One retry can wait for a save in progress.
+On a dropped connection the open tab retries the same part for up to
+five minutes and retries immediately when back online. Every part checks
+edit access. An upload belongs to the workspace, Space, path and member
+who started it. Worktable stages at most four active uploads per process.
+It publishes a closed file under a free name after rechecking storage.
+A cross-volume copy finishes before the Space write lock. Cancel discards
+the stage. An idle upload expires after ten minutes and restarting the
+server ends it.
+
 **Why:** one large file shouldn't slow everyone else's Worktable.
 
 **Enforced in:** `file-revision.ts` (256 KiB chunks, read outside the Space
@@ -657,6 +711,9 @@ lock, hashes kept per revision), `staged-file.ts` and `file-uploads.ts`
   succeeds while a download streams.
 - `routes-documents.test.ts` "streams an upload to disk as it arrives, and saves
   only a whole one".
+- `routes-documents.test.ts` "publishes large uploads once, only after the
+  last part, and seeks without history" covers cancellation, replay, a
+  concurrent name collision and reading the final bytes.
 - `routes-documents.test.ts` "keeps a version when a file with history changes
   on disk": a file past 64 MiB moves, and its move names no revision.
 - `mcp-documents.test.ts` "sends a file to a one-time upload link and reads it
@@ -682,12 +739,24 @@ is released, and a file past 64 MiB moves without being read. Restoring a
 plain file's version copies it from where it is kept to a staged file, a chunk
 at a time, checked against the hash its version recorded.
 
+On the MCP preview surface, a posted binary attachment over 1 MiB can
+also return a ten-minute download link. Each request checks the issuing
+identity's access to the thread and the attachment revision. An explicit
+offset, including zero, requests chunks. Connections without links and
+the released tool keep their existing response. The player does no
+transcription or analysis for agents.
+
 **Gaps:**
 
 - Where an agent gets no download link (a local stdio connection), a binary
   read still comes back whole as base64, up to 64 MiB.
-- A full download carries no `Content-Length`: Bun 1.3 drops it from every
-  streamed response body. HEAD and range responses carry sizes.
+- Bun 1.3 drops `Content-Length` from streamed GETs. HEAD reports the
+  full size and ranges retain `Content-Range`. For playback GETs the server
+  also sends `X-Worktable-Media-Length` with the exact body length. The
+  development proxy removes that header and restores `Content-Length` after
+  dechunking the uncompressed body. On upstream failure it ends the stream.
+  Direct servers still use chunked framing. Verify seeking on each deployed
+  path before enabling playback, especially in WebKit.
 - No test shows that listing opens no file; only the perf budget does.
 
 ### 14. Storage is accounted, bounded and recoverable
@@ -927,6 +996,15 @@ or rewrites it.
 that worked. That only helps if the older version can run on what the newer
 one left behind. Without this rule, the first start of a new release is a
 one-way door for the whole Worktable.
+
+A timed file comment remains an ordinary document comment. Its optional
+`worktable.media` metadata records a schema version, integer milliseconds,
+document ID, generation and content hash. Only the server writes this key.
+The file page keeps its download card when playback is off. Existing comments
+and their metadata stay in the annotation store. Enable
+`WORKTABLE_MEDIA_MOMENTS=on` with playback only after the previous release
+has preserved the metadata through edit, reply, export and restore. Turning
+the switch off leaves existing comments and their locations intact.
 
 **What it asks of a change:**
 

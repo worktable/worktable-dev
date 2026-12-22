@@ -461,6 +461,8 @@ describe("released tool surface", () => {
       "worktable_state",
       "worktable_files_update",
       "worktable_threads_read",
+      // A private download link for larger attachments.
+      "worktable_thread_file_read",
       "worktable_files_render",
       "worktable_files_read",
       "worktable_search",
@@ -521,6 +523,10 @@ describe("released tool surface", () => {
     expect(threadsRead(released).inputSchema.properties).not.toHaveProperty(
       "includeArchived"
     )
+    const attachment = (tools: typeof released) =>
+      tools.find((tool) => tool.name === "worktable_thread_file_read")!
+    expect(attachment(preview).outputSchema?.properties).toHaveProperty("downloadUrl")
+    expect(attachment(released).outputSchema?.properties).not.toHaveProperty("downloadUrl")
     const claim = (tools: typeof released) =>
       tools.find((tool) => tool.name === "worktable_delivery_claim")!
     // Runtimes may claim comments and answer them on both surfaces.

@@ -399,6 +399,20 @@ export function readIsKeepable(
   return settledBefore(hashKey(path, revision), changedAtNs, BigInt(startedAtMs) * 1_000_000n)
 }
 
+/** A media session uses a stamp across multiple independent reads. Wait
+ * outside the Space lock for a just-written file's clock tick to pass.
+ * The caller must still open at that exact revision after waiting. */
+export async function settlePlaybackRevision(pinned: PinnedFile & { changedAtNs: bigint }) {
+  const key = hashKey(pinned.path, pinned.revision)
+  const now = nowNs()
+  if (settledBefore(key, pinned.changedAtNs, now)) return
+  const since = pinned.changedAtNs > now ? now : pinned.changedAtNs
+  await Bun.sleep(Number((since + REVISION_SETTLES_NS - now) / 1_000_000n) + 2)
+  if (!settledBefore(key, pinned.changedAtNs, nowNs())) {
+    throw new FileRevisionError("changed", "the revision has not settled")
+  }
+}
+
 function keepContentHash(key: string, hash: string): void {
   if (contentHashes.size >= CONTENT_HASHES_MAX) {
     const oldest = contentHashes.keys().next().value

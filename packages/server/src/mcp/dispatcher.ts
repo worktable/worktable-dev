@@ -224,6 +224,7 @@ import { filesEnabled } from "../files-enabled.ts"
 import {
   fileDownloadLink,
   fileUploadLink,
+  threadDownloadLink,
   threadUploadLink,
   htmlDownloadLink,
   htmlUploadLink,
@@ -1467,6 +1468,21 @@ async function _dispatchOperationInner(
       const { file, pinned } = found
       const fields = { name: file.name, byteLength: file.size }
       const native = offset === 0 && fileReadsAs(file.name, file.size)
+      // Prefer one download over many base64 tool calls. An explicit
+      // offset (including 0) still requests the original paged form.
+      if (
+        !native && file.size > FILE_INLINE_BINARY_MAX_BYTES &&
+        args["offset"] === undefined && context.surface === "preview" &&
+        context.fileLinkOrigin && filesEnabled()
+      ) {
+        return {
+          ...fields,
+          encoding: "download",
+          ...threadDownloadLink(context.fileLinkOrigin, principal, {
+            threadId, location: thread.location, attachmentId, revision: pinned.revision,
+          }),
+        }
+      }
       const end = native
         ? file.size
         : Math.min(file.size, offset + FILE_INLINE_BINARY_MAX_BYTES)

@@ -72,7 +72,13 @@ export function DraftTray({
         >
           <Thumbnail item={item} base={base} />
           <div className="min-w-0">
-            <div className="max-w-44">
+            <div
+              className={
+                filePolicy(item.name, "page") === "media"
+                  ? "w-96 max-w-full"
+                  : "max-w-44"
+              }
+            >
               <ThreadFileName
                 name={item.name}
                 size={item.file?.size ?? item.source?.size ?? 0}

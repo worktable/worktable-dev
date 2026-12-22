@@ -33,6 +33,7 @@ import { DocDetails, DocSummary } from "@/components/document/doc-details"
 import { DataTooltips } from "@/components/document/data-tooltip"
 import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { PdfViewControl } from "@/components/viewer/pdf-view-control"
+import { EmbeddedMedia } from "@/components/viewer/media-preview"
 import { PdfCard } from "@/components/document/pdf-card"
 import { NumberedList } from "@worktable/ui/lib/numbered-list"
 import { markdownTitleLine } from "@worktable/ui/document-reading-preview"
@@ -44,6 +45,7 @@ import {
 } from "@/lib/file-embeds"
 import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { externalLinkProps, worktableLinkOrigins } from "@/lib/external-links"
+import { sourceFileOf } from "@/lib/file-source-url"
 import { BASE_URL } from "@/lib/http"
 import { filePolicy, resolveDocLink } from "@worktable/types"
 
@@ -324,6 +326,21 @@ export function MarkdownViewer({
                             at: filesAt,
                           })
                         : src
+                    const local = typeof src === "string" && typeof source === "string" && source !== src
+                      ? sourceFileOf(source) : null
+                    if (local && filePolicy(local.path, "page") === "media") {
+                      const caption = title || props.alt
+                      return (
+                        <InLink.Consumer>
+                          {linked => linked ? <span>{caption || local.path}</span> : (
+                            <span className="worktable-figure">
+                              <EmbeddedMedia file={local} />
+                              {caption && <span className="worktable-caption">{caption}</span>}
+                            </span>
+                          )}
+                        </InLink.Consumer>
+                      )
+                    }
                     // A size known from before holds the image's space, unless
                     // the Doc gives one itself.
                     const known =

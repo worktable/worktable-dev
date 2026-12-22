@@ -160,6 +160,9 @@ export interface DeploymentInfo {
     files: boolean
     /** PDFs open in the viewer: off where WORKTABLE_VIEWER_PDF=off. */
     pdfViewer?: boolean
+    largeFileUploads?: boolean
+    mediaPlayer?: boolean
+    mediaMoments?: boolean
     /** Comments can be sent to people and agents. */
     commentRecipients?: boolean
     /** People manage the skill libraries agents read. */

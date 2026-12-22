@@ -1591,6 +1591,17 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
       },
     }
   },
+  worktable_thread_file_read: (tool) => ({
+    ...tool,
+    outputFields: {
+      ...tool.outputFields,
+      encoding: z.enum(["image", "utf8", "base64", "download"]),
+      downloadUrl: z.string().optional().describe("The attachment’s bytes, when encoding is download."),
+      downloadExpiresAt: z.string().optional().describe("When the download link expires."),
+    },
+    description:
+      "Open an attachment from a message with its threadId and att_ ID. Returns an image, text or base64 bytes. Larger binary files come as a 10-minute downloadUrl where supported. For chunks instead pass offset 0 and continue with nextOffset.",
+  }),
   worktable_threads_read: (tool) => ({
     ...tool,
     description:

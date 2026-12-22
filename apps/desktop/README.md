@@ -9,6 +9,34 @@ The bundled shell manages connections and native commands. Workspace content
 loads in a separate webview with limited capabilities. Keep that separation when
 adding native integrations.
 
+## Checking media playback
+
+Desktop opens the same signed-in player as the web app. Its local server
+connection is direct. A passing test through the web development proxy
+alone cannot establish that seeking works in Desktop.
+
+Run `node apps/desktop/scripts/check-media.mjs` from the repository root on
+a Mac with a graphical session, Xcode command line tools, Node 24, Bun and
+FFmpeg with libx264. The check starts an isolated local Worktable and makes
+two synthetic MP4s over 64 MiB, with the index at opposite ends. It runs
+WKWebView and AVPlayer against identical pinned URLs directly and through
+the development proxy. Each must start and advance after jumping to 2:30,
+0:02 and 2:10. The command exits with a failure if any comparison stalls.
+On other systems or with `--transport-only` it checks HTTP responses only.
+
+This comparison uses no personal workspace, login or native command bridge.
+Before enabling playback, repeat the jumps in the packaged app on local,
+self-hosted and Cloud connections. Confirm that replacing the recording
+stops the next range and that signing out stops new reads. In both the
+packaged app and Safari, open a Doc that embeds a local clip by path.
+Check that it stays idle until Play and that one click starts it, including
+when the app needs to look up its revision. Check that a playlist renamed
+to `.mp4` makes no external request.
+
+If both players work only through the proxy, fix response framing first.
+Consider a native player if AVPlayer succeeds where WKWebView still fails
+on identical responses.
+
 ## Development
 
 Use macOS, the Bun version in the root `package.json`, and the Rust toolchain

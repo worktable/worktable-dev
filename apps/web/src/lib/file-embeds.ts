@@ -6,15 +6,25 @@
 // `onboarding/signup-flow/`), and the Doc stores the path relative to it.
 
 import {
+  DOCUMENT_GENERATION_MAX_ENTRY_BYTES,
   FILE_TYPES,
+  filePolicy,
   pastedFileType,
   resolveDocLink,
   versionIdTimestamp,
 } from "@worktable/types"
 import { authenticatedFetch, BASE_URL, HttpError } from "./http"
-import { fileSourceUrl } from "./file-source-url"
+import { fileSourceUrl, sourceFileOf } from "./file-source-url"
 
 export { fileSourceUrl, sourceFileOf, type SourceFile } from "./file-source-url"
+
+// The saved preview and the editor must agree on the identity of the file
+// before the host can move a running player between them.
+export function localMediaFile(ref: string, resolve?: (ref: string) => string) {
+  const address = ref && resolve?.(ref)
+  const file = address && address !== ref ? sourceFileOf(address) : null
+  return file && filePolicy(file.path, "page") === "media" ? file : null
+}
 
 /**
  * Upload New Version: the file's new bytes, keeping the old in its history.
@@ -189,13 +199,20 @@ export function embeddedFileName(file: File, now = new Date()): string {
 export async function uploadFileToFolder(
   spaceId: string,
   folder: string,
-  file: File
+  file: File,
+  largeUploads = false
 ): Promise<string> {
   const target = folder
     ? `${folder}/${embeddedFileName(file)}`
     : embeddedFileName(file)
+  const url = `${BASE_URL}/api/spaces/${encodeURIComponent(spaceId)}/documents/file`
+  const query = `path=${encodeURIComponent(target)}&keepBoth=1`
+  if (largeUploads && file.size > DOCUMENT_GENERATION_MAX_ENTRY_BYTES) {
+    const { uploadLargeFile } = await import("./large-file-upload")
+    return uploadLargeFile(`${url}/parts?${query}`, file)
+  }
   const response = await authenticatedFetch(
-    `${BASE_URL}/api/spaces/${encodeURIComponent(spaceId)}/documents/file?path=${encodeURIComponent(target)}&keepBoth=1`,
+    `${url}?${query}`,
     { method: "PUT", body: file }
   )
   const body = (await response.json().catch(() => null)) as {

@@ -28,6 +28,7 @@ import { documentQueryKeys } from "@/lib/documents-queries"
 import { documentRoute } from "@/lib/document-views"
 import { fetchJSON, refusalReason } from "@/lib/http"
 import { filePreviewTextKey, readPreviewText } from "@/lib/file-preview-text"
+import { leavePage } from "@/lib/leave-page"
 import { FileChangedError, fileSourceUrl, replaceFile } from "@/lib/file-embeds"
 import { DeferredMount } from "@worktable/ui/components/deferred-mount"
 import "@/styles/document-controls.css"
@@ -202,11 +203,12 @@ export function FilePage({
         label: "Download",
         icon: Download,
         onClick: () => {
-          window.location.href =
+          leavePage(
             (mediaView && mediaActions.download) ||
-            fileSourceUrl(spaceId, path, null, {
-              download: true,
-            })
+              fileSourceUrl(spaceId, path, null, {
+                download: true,
+              })
+          )
         },
       },
       ...(importable || openableAsHtml

@@ -59,9 +59,12 @@ function forbidden() {
 }
 
 profileRouter.get("/", async (c) => {
-  if (teamsEnabled()) requireTeamHuman(c.get("identity"))
-  else if (!canManageUserSettings(c)) return c.json(forbidden(), 403)
   const identity = c.get("identity");
+  // A chat app's panel asks who it shows pages to, and changes nothing here.
+  if (!identity.through) {
+    if (teamsEnabled()) requireTeamHuman(identity)
+    else if (!canManageUserSettings(c)) return c.json(forbidden(), 403)
+  }
   const { participant } = await resolveParticipant(identity, teamsEnabled() ? { initialName: identity.principal.displayName } : {})
   return c.json({ id: participant.id, name: participant.name })
 })

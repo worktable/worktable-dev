@@ -1,6 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmod, link, readFile, rename, unlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
@@ -16,7 +14,6 @@ import type {
   JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
-import { ensureAppDir } from "../app-storage.ts"
 import { PendingHoldIdSchema, PendingInput, PendingInputPreview } from "./schemas.ts"
 import { matchLegacyCall } from "./legacy-calls.ts"
 import { resolveParticipant } from "../participant-store.ts"
@@ -40,10 +37,11 @@ import {
   unsubscribe,
   type EventsCaller,
 } from "../mcp-events.ts"
-import { SKILLS_EXTENSION } from "./skills-extension.ts"
+import { mcpSigningSecret } from "./signing-secret.ts"
 import { JOIN_PENDING_MESSAGE } from "./helpers.ts"
 import {
   createWorktableMcpServer,
+  resourceCapabilities,
   serverIdentity,
   type WorktableMcpServerOptions,
 } from "./server.ts"
@@ -127,21 +125,25 @@ function createModernServer(exchange: ModernMcpExchange): Server {
   // A waiting agent sees no skills until it may work here.
   const skills =
     exchange.server.skillsExtension === true && !exchange.server.joinPending
+  const panel = exchange.server.panel === true && !exchange.server.joinPending
+  const serves = resourceCapabilities({ skills, panel })
   // Pending waits are released. Both tool surfaces use the same task path.
   const server = new Server(info, {
     capabilities: {
       tools: {},
       events: {},
-      ...(skills ? { resources: {} } : {}),
-      extensions: { [TASKS_EXTENSION]: {}, ...(skills ? { [SKILLS_EXTENSION]: {} } : {}) },
-    } as ServerCapabilities,
+      ...serves,
+      extensions: { [TASKS_EXTENSION]: {}, ...serves.extensions },
+    } as unknown as ServerCapabilities,
     instructions,
   })
-  if (skills) {
+  if (skills || panel) {
     // The shared server answers these as it does on the earlier revisions.
     for (const method of ["resources/list", "resources/read"] as const) {
       server.setRequestHandler(method, (request, ctx) => relay(exchange, request, ctx))
     }
+  }
+  if (skills) {
     for (const method of ["skills/list", "skills/get"]) {
       server.setRequestHandler(method, { params: z.unknown() }, (params, ctx) =>
         relay<Record<string, unknown>>(exchange, { method, params: (params ?? {}) as Record<string, unknown> }, ctx)
@@ -259,63 +261,6 @@ const WaitTask = z.strictObject({
 type WaitTask = z.infer<typeof WaitTask>
 type WaitArgs = Omit<WaitTask, "v" | "at" | "since" | "id"> & { since?: number }
 
-let cachedTaskSecret: { dir: string; key: Buffer } | null = null
-
-/**
- * App-dir HMAC key authenticating issued wait task IDs across restarts so a
- * client cannot forge or alter a task's holder id, revision, or scope.
- */
-async function waitTaskSecret(): Promise<Buffer> {
-  const dir = ensureAppDir()
-  if (cachedTaskSecret?.dir === dir) return cachedTaskSecret.key
-  const file = join(dir, "mcp-task-secret")
-  const loadExisting = async (): Promise<Buffer | null> => {
-    try {
-      const raw = (await readFile(file, "utf8")).trim()
-      const key = Buffer.from(raw, "base64url")
-      return key.length >= 32 ? key : null
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-      throw error
-    }
-  }
-  const existing = await loadExisting()
-  if (existing) {
-    cachedTaskSecret = { dir, key: existing }
-    return existing
-  }
-  const key = randomBytes(32)
-  const tmp = join(
-    dir,
-    `.mcp-task-secret.${process.pid}.${randomBytes(6).toString("hex")}`
-  )
-  try {
-    await writeFile(tmp, `${key.toString("base64url")}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    })
-    await chmod(tmp, 0o600)
-    try {
-      await link(tmp, file)
-      cachedTaskSecret = { dir, key }
-      return key
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      const winner = await loadExisting()
-      if (winner) {
-        cachedTaskSecret = { dir, key: winner }
-        return winner
-      }
-      // Existing file is empty or corrupt (< 32 decoded bytes); replace it atomically.
-      await rename(tmp, file)
-      cachedTaskSecret = { dir, key }
-      return key
-    }
-  } finally {
-    await unlink(tmp).catch(() => {})
-  }
-}
-
 function signWaitTaskPayload(secret: Buffer, payloadB64: string): string {
   return createHmac("sha256", secret)
     .update(`${WAIT_TASK_SIG_PREFIX}${payloadB64}`)
@@ -326,7 +271,7 @@ async function encodeWaitTask(task: WaitTask): Promise<string> {
   const payloadB64 = Buffer.from(JSON.stringify(task), "utf8").toString(
     "base64url"
   )
-  const sig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  const sig = signWaitTaskPayload(await mcpSigningSecret(), payloadB64)
   return `${payloadB64}.${sig}`
 }
 
@@ -337,7 +282,7 @@ async function parseWaitTask(taskId: string): Promise<WaitTask | null> {
   const payloadB64 = taskId.slice(0, dot)
   const presentedSig = taskId.slice(dot + 1)
   if (!payloadB64 || !presentedSig) return null
-  const expectedSig = signWaitTaskPayload(await waitTaskSecret(), payloadB64)
+  const expectedSig = signWaitTaskPayload(await mcpSigningSecret(), payloadB64)
   const presented = Buffer.from(presentedSig, "utf8")
   const expected = Buffer.from(expectedSig, "utf8")
   if (

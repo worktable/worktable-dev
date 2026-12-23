@@ -26,9 +26,9 @@ const RECORD_ACTIONS = ["read", "create", "update", "delete"] as const
  * sign-in, anything on the machine is the owner.
  */
 export function isPersonWriter(
-  identity: Pick<TokenIdentity, "agent" | "principal" | "credentialClass" | "team"> | undefined
+  identity: Pick<TokenIdentity, "agent" | "principal" | "credentialClass" | "team" | "through"> | undefined
 ): boolean {
-  if (!identity || identity.agent !== null || identity.principal.type !== "human") return false
+  if (!identity || identity.through || identity.agent !== null || identity.principal.type !== "human") return false
   if (identity.team) return Boolean(identity.team.memberId && !identity.team.agentId)
   return identity.credentialClass === "browser" || identity.principal.id === "local:owner"
 }

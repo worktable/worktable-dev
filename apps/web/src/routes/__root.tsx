@@ -1,9 +1,5 @@
 import { RUNTIME_BASE_PATH, runtimePath } from "@/lib/runtime-path"
 /// <reference types="vite/client" />
-import {
-  DocumentLifetimeChip,
-  DocumentOrganizeMenuItems,
-} from "@/components/document-organize"
 import { DEPLOYMENT_QUERY_KEY } from "@/hooks/use-deployment-info"
 import type { DeploymentInfo } from "@/lib/system-api"
 import { WorkspaceOperationObserver } from "@/components/workspace-operation-observer"
@@ -19,7 +15,6 @@ import {
 } from "@/components/document-opening"
 
 import {
-  Fragment,
   Suspense,
   lazy,
   memo,
@@ -45,10 +40,6 @@ import { QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import {
   PanelLeft,
   PanelRight,
-  MessageSquareText,
-  MoreVertical,
-  Pencil,
-  Loader2,
   Search,
 } from "lucide-react"
 import { Button } from "@worktable/ui/components/button"
@@ -60,18 +51,7 @@ import {
 } from "@worktable/ui/lib/fonts"
 import { ResizeHandle } from "@worktable/ui/components/resize-handle"
 import { useResizable } from "@worktable/ui/hooks/use-resizable"
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@worktable/ui/components/dropdown-menu"
 import { Toaster } from "@worktable/ui/components/sonner"
-// Only header actions that explain themselves load the tooltip.
-const HeaderActionTooltip = lazy(
-  () => import("@/components/header-action-tooltip")
-)
 const SettingsDialog = lazy(() =>
   import("@/components/settings/settings-dialog").then((module) => ({
     default: module.SettingsDialog,
@@ -84,7 +64,8 @@ import { onOpenWelcome } from "@/lib/help/welcome-open"
 import { UpdateNudge } from "@/components/update-nudge"
 import { BillingRoot } from "@/components/billing/billing-root"
 import { UpdateIndicatorDot } from "@/components/update-indicator"
-import { ShareDocumentAction } from "@/components/share-document-action"
+import { PageHeaderActions } from "@/components/page-header-actions"
+import { PageMetaProvider } from "@/components/page-meta-provider"
 import { WorktableAppIcon } from "@/components/worktable-app-icon"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useMobileVisualViewport } from "@/hooks/use-mobile-visual-viewport"
@@ -100,19 +81,6 @@ import {
   DiscardRecoveryOverlay,
   useRestoreDiscardedPage,
 } from "@/hooks/use-page-lifecycle"
-import {
-  PageContextualActionContext,
-  PageMetaContext,
-  SetPageContextualActionContext,
-  SetPageMetaContext,
-  narrowHeaderAction,
-  resolvePageContextualAction,
-  usePageContextualAction,
-  usePageMeta,
-  type OwnedPageContextualAction,
-  type PageMeta,
-  type SetPageContextualAction,
-} from "@/hooks/use-page-meta"
 import { Breadcrumb } from "@/components/breadcrumb"
 import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
 import { PageMenu } from "@/components/page-menu"
@@ -452,40 +420,6 @@ function RootLayoutWithProviders() {
 }
 
 // ── Root Layout ──────────────────────────────────────────────
-
-/**
- * Holds the open page's header meta and any active contextual action. A change
- * re-renders only the header parts that read it, not the shell or the page
- * that set it.
- */
-function PageMetaProvider({ children }: { children: ReactNode }) {
-  const [pageMeta, setPageMeta] = useState<PageMeta | null>(null)
-  const [contextual, setContextual] =
-    useState<OwnedPageContextualAction | null>(null)
-
-  const setContextualAction = useCallback<SetPageContextualAction>(
-    (owner, action) => {
-      setContextual((current) =>
-        resolvePageContextualAction(current, owner, action)
-      )
-    },
-    []
-  )
-
-  return (
-    <SetPageMetaContext.Provider value={setPageMeta}>
-      <PageMetaContext.Provider value={pageMeta}>
-        <SetPageContextualActionContext.Provider value={setContextualAction}>
-          <PageContextualActionContext.Provider
-            value={contextual?.action ?? null}
-          >
-            {children}
-          </PageContextualActionContext.Provider>
-        </SetPageContextualActionContext.Provider>
-      </PageMetaContext.Provider>
-    </SetPageMetaContext.Provider>
-  )
-}
 
 /**
  * The tab title: the open page's name, or "Worktable" where no page is open,
@@ -908,196 +842,3 @@ function PreloadScreensWhenIdle() {
   }, [router])
   return null
 }
-
-/** The open page's header actions, from the meta it set. */
-const PageHeaderActions = memo(function PageHeaderActions({
-  isMobile,
-}: {
-  isMobile: boolean
-}) {
-  const pageMeta = usePageMeta()
-  const contextualAction = usePageContextualAction()
-  const ContextualActionIcon = contextualAction?.icon
-  const primaryAction = pageMeta?.primaryAction
-  const PrimaryActionIcon = primaryAction?.icon ?? Pencil
-  const secondaryAction = pageMeta?.secondaryAction
-  const SecondaryActionIcon = secondaryAction?.icon
-
-  return (
-    <>
-      {/* Narrow screens keep one action; the page menu holds the rest. */}
-      {secondaryAction &&
-        SecondaryActionIcon &&
-        (!isMobile ||
-          (!contextualAction &&
-            narrowHeaderAction(pageMeta) === "secondary")) &&
-        (() => {
-          const button = (
-            <Button
-              variant={secondaryAction.displayLabel ? "outline" : "ghost"}
-              size={secondaryAction.displayLabel ? "sm" : "icon"}
-              className={
-                secondaryAction.displayLabel
-                  ? "h-8 shrink-0 gap-1.5 px-2.5 max-sm:size-8 max-sm:px-0"
-                  : "size-8 shrink-0 text-muted-foreground hover:text-foreground"
-              }
-              onClick={secondaryAction.onClick}
-              aria-label={secondaryAction.label}
-              {...(secondaryAction.description
-                ? {}
-                : { title: secondaryAction.label })}
-              disabled={secondaryAction.disabled || secondaryAction.pending}
-            >
-              {secondaryAction.pending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <SecondaryActionIcon className="size-4" />
-              )}
-              {secondaryAction.displayLabel ? (
-                <span className="hidden sm:inline">
-                  {secondaryAction.displayLabel}
-                </span>
-              ) : null}
-            </Button>
-          )
-          return secondaryAction.description ? (
-            <Suspense fallback={button}>
-              <HeaderActionTooltip
-                label={secondaryAction.label}
-                description={secondaryAction.description}
-              >
-                {button}
-              </HeaderActionTooltip>
-            </Suspense>
-          ) : (
-            button
-          )
-        })()}
-
-      {!isMobile && pageMeta?.annotations && (
-        <Button
-          variant={pageMeta.annotations.open ? "secondary" : "ghost"}
-          size="sm"
-          onClick={pageMeta.annotations.onToggle}
-          aria-label={`${pageMeta.annotations.count} open comments`}
-          aria-pressed={pageMeta.annotations.open}
-          className="h-8 shrink-0 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
-        >
-          <MessageSquareText className="size-4" />
-          <span className="text-xs tabular-nums">
-            {pageMeta.annotations.count}
-          </span>
-        </Button>
-      )}
-
-      {contextualAction ? (
-        <Button
-          size="sm"
-          className="h-8 shrink-0 gap-1.5 px-2.5"
-          data-preserve-selection={
-            contextualAction.preserveSelection ? "true" : undefined
-          }
-          onPointerDown={
-            contextualAction.preserveSelection
-              ? (event) => event.preventDefault()
-              : undefined
-          }
-          onMouseDown={
-            contextualAction.preserveSelection
-              ? (event) => event.preventDefault()
-              : undefined
-          }
-          onClick={contextualAction.onClick}
-          aria-label={contextualAction.label}
-          title={contextualAction.label}
-          disabled={contextualAction.disabled || contextualAction.pending}
-        >
-          {contextualAction.pending ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : ContextualActionIcon ? (
-            <ContextualActionIcon className="size-3.5" />
-          ) : null}
-          <span>
-            {contextualAction.pending
-              ? (contextualAction.pendingLabel ?? contextualAction.label)
-              : contextualAction.label}
-          </span>
-        </Button>
-      ) : (
-        primaryAction && (
-          <Button
-            size="sm"
-            className="h-8 shrink-0 gap-1.5 px-2.5"
-            onClick={primaryAction.onClick}
-            aria-label={primaryAction.label}
-            title={primaryAction.label}
-            disabled={primaryAction.disabled || primaryAction.pending}
-          >
-            <PrimaryActionIcon className="size-3.5" />
-            <span className="hidden sm:inline">
-              {primaryAction.pending
-                ? (primaryAction.pendingLabel ?? primaryAction.label)
-                : (primaryAction.displayLabel ?? primaryAction.label)}
-            </span>
-          </Button>
-        )
-      )}
-
-      {!isMobile && pageMeta?.document && !pageMeta.document.lifetimeInPage && (
-        <DocumentLifetimeChip
-          key={`${pageMeta.document.spaceId}:${pageMeta.document.path}`}
-          spaceId={pageMeta.document.spaceId}
-          path={pageMeta.document.path}
-        />
-      )}
-
-      {!isMobile && pageMeta?.shareTarget && (
-        <ShareDocumentAction
-          key={`${pageMeta.shareTarget.kind}:${pageMeta.shareTarget.spaceId}:${pageMeta.shareTarget.artifactKey}`}
-          target={pageMeta.shareTarget}
-        />
-      )}
-
-      {!isMobile &&
-      (pageMeta?.overflowActions?.length || pageMeta?.document) ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label="More actions"
-            title="More actions"
-            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            render={<button type="button" />}
-          >
-            <MoreVertical className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={4} className="min-w-44">
-            {(pageMeta.overflowActions ?? []).map((action) => {
-              const ActionIcon = action.icon
-              return (
-                <Fragment key={action.id}>
-                  {action.separatorBefore ? <DropdownMenuSeparator /> : null}
-                  <DropdownMenuItem
-                    disabled={action.disabled}
-                    variant={
-                      action.tone === "destructive" ? "destructive" : undefined
-                    }
-                    onClick={action.onSelect}
-                  >
-                    <ActionIcon className="mr-2 size-4" />
-                    {action.label}
-                  </DropdownMenuItem>
-                </Fragment>
-              )
-            })}
-            {pageMeta.document && (
-              <DocumentOrganizeMenuItems
-                spaceId={pageMeta.document.spaceId}
-                path={pageMeta.document.path}
-                separatorBefore={Boolean(pageMeta.overflowActions?.length)}
-              />
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
-    </>
-  )
-})

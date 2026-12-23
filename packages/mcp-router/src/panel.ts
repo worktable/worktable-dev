@@ -1,0 +1,52 @@
+/**
+ * The names an agent's app and a Worktable share for the panel that shows
+ * Worktable pages beside a conversation; the page itself is panel-page.ts.
+ */
+
+export const UI_EXTENSION = "io.modelcontextprotocol/ui"
+export const PANEL_URI = "ui://worktable/panel"
+export const PANEL_MIME = "text/html;profile=mcp-app"
+/** Where a result's `_meta` carries what only the panel reads. */
+export const PANEL_META = "worktable/panel"
+
+export const PANEL_SHOW = "worktable_show"
+export const PANEL_LOAD = "worktable_panel_load"
+export const PANEL_SAVE = "worktable_panel_save"
+export const PANEL_LISTEN = "worktable_panel_listen"
+export const PANEL_TYPE = "worktable_panel_type"
+export const PANEL_TOOLS: ReadonlySet<string> = new Set([
+  PANEL_SHOW,
+  PANEL_LOAD,
+  PANEL_SAVE,
+  PANEL_LISTEN,
+  PANEL_TYPE,
+])
+
+/** Whether a client's capabilities say it can show an MCP App. */
+export function declaresUi(capabilities: unknown): boolean {
+  const extensions = (
+    capabilities as { extensions?: unknown } | null | undefined
+  )?.extensions
+  if (!extensions || typeof extensions !== "object") return false
+  const ui = (extensions as Record<string, unknown>)[UI_EXTENSION]
+  if (!ui || typeof ui !== "object") return false
+  const types = (ui as { mimeTypes?: unknown }).mimeTypes
+  return !Array.isArray(types) || types.includes(PANEL_MIME)
+}
+
+/**
+ * Before the 2026-07-28 revision an app says what it can show only as it
+ * connects, and lists the tools in a request of its own. The session id it is
+ * given then, and sends with every later request, says it again. It holds
+ * nothing else, and no server keeps it.
+ */
+export const SESSION_HEADER = "mcp-session-id"
+const PANEL_SESSION = "ui-"
+
+export function panelSessionId(): string {
+  return PANEL_SESSION + crypto.randomUUID()
+}
+
+export function isPanelSession(id: string | null): boolean {
+  return id?.startsWith(PANEL_SESSION) ?? false
+}

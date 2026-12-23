@@ -28,6 +28,7 @@ import {
   waitForWorkspaceAdmission,
   WRITE_ADMISSION_WAIT_MS,
 } from "./workspace-request-lifecycle.ts"
+import { PANEL_LISTEN } from "@worktable/mcp-router"
 import { signInAgentName } from "@worktable/types"
 import { handleRemoteMcpRequest } from "./routes/mcp.ts"
 import { mcpModernEraOverLink } from "./mcp/surface.ts"
@@ -117,6 +118,21 @@ function validFileLinkRequest(claims: LinkedRequestClaims): boolean {
   )
 }
 
+const LISTENING_MAX = 24
+
+/** Whether a request is an open panel's wait for what changes. */
+function panelListens(body: Uint8Array): boolean {
+  if (body.byteLength > 16 * 1024) return false
+  try {
+    const message = JSON.parse(new TextDecoder().decode(body))
+    return (
+      message?.method === "tools/call" && message.params?.name === PANEL_LISTEN
+    )
+  } catch {
+    return false
+  }
+}
+
 async function readBody(
   request: Request,
   expiresAt: number,
@@ -202,6 +218,7 @@ export async function createLinkedIngress(options: {
   let active = true
   let inFlight = 0
   let shareInFlight = 0
+  let listening = 0
 
   async function fetch(request: Request): Promise<Response> {
     const denied = () =>
@@ -224,6 +241,7 @@ export async function createLinkedIngress(options: {
     }
     inFlight++
     if (sharing) shareInFlight++
+    let listens = false
     let release: (() => void) | null = null
     try {
       const kind =
@@ -387,6 +405,18 @@ export async function createLinkedIngress(options: {
         )
       }
       const grant = claims.grant
+      // An open panel holds one request to hear what changes. Counted apart,
+      // so a few of them leave the slots to the work.
+      if (panelListens(body)) {
+        if (listening >= LISTENING_MAX)
+          return new Response(null, {
+            status: 503,
+            headers: { "Cache-Control": "no-store", "Retry-After": "5" },
+          })
+        listens = true
+        listening++
+        inFlight--
+      }
       const credential: TokenIdentity = {
         credentialClass: "resource",
         credentialIssuedAt: grant.credentialIssuedAt,
@@ -459,7 +489,8 @@ export async function createLinkedIngress(options: {
         }
       )
     } finally {
-      inFlight--
+      if (listens) listening--
+      else inFlight--
       if (sharing) shareInFlight--
       release?.()
     }

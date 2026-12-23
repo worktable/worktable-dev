@@ -29,8 +29,9 @@ import {
   type ResolvedOperation,
   type WorktableToolName,
 } from "./operations.ts"
-import { dispatchOperation, OperationFailure } from "./dispatcher.ts"
+import { addsToSpace, dispatchOperation, OperationFailure } from "./dispatcher.ts"
 import { registerCompanyKnowledgeTools } from "./company-knowledge.ts"
+import { pageNotice, registerPanelTools } from "./panel/tools.ts"
 import {
   assertPublicOperationOutput,
   PublicOperationOutputError,
@@ -357,6 +358,8 @@ export function registerTools(
     joinPending?: boolean
     /** Aborts when the HTTP caller goes away. */
     requestSignal?: AbortSignal
+    /** Offer the panel (panel/tools.ts). */
+    panel?: boolean
   }
 ): void {
   const scopes = options?.scopes ?? ["*"]
@@ -434,6 +437,10 @@ export function registerTools(
       // resolve that fails returns the reply with a note, so a retry doesn't
       // post the reply again.
       let unresolved: string | null = null
+      const adds =
+        options?.panel === true &&
+        single !== undefined &&
+        (await addsToSpace(single.id, single.args))
       for (const resolved of operations) {
         // A file attached in ChatGPT goes with upload, the one operation that takes one.
         const operation =
@@ -514,7 +521,8 @@ export function registerTools(
               .filter(Boolean)
               .join("\n\n") || null
           : null
-      const notices = [resolveNote, ambient].filter(Boolean).join("\n\n") || null
+      const show = options?.panel && single && last ? pageNotice(last.operation, last.result, adds) : null
+      const notices = [resolveNote, show, ambient].filter(Boolean).join("\n\n") || null
       captureMcpCall(toolName, analyticsOperation, "success", performance.now() - analyticsStarted)
       // Some clients show the model only the structured content, others
       // only the text, so the notices go in both.
@@ -570,6 +578,12 @@ export function registerTools(
         }
       : {}),
   })
+
+  if (options?.panel)
+    registerPanelTools(server, {
+      urlOrigin: urlOriginFor(),
+      ...(options.requestSignal ? { requestSignal: options.requestSignal } : {}),
+    })
 
   for (const tool of catalogTools(surface)) {
     const metadata = oauthToolMetadata()

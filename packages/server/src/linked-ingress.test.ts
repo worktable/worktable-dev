@@ -4,7 +4,7 @@ import {
   permissionGroupsForLevel,
 } from "@worktable/types"
 import { afterEach, beforeEach, expect, it } from "bun:test"
-import { mkdtemp, open, readdir, rm, stat, truncate } from "node:fs/promises"
+import { mkdir, mkdtemp, open, readdir, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fc from "fast-check"
@@ -51,6 +51,8 @@ import {
   saveSharingPolicy,
 } from "./share-links-store.ts"
 import { useResolvedDocumentHandle } from "./document-query.ts"
+import { resetPanelBuildForTests } from "./mcp/panel/page.ts"
+import { endPanelSessions } from "./mcp/panel/sockets.ts"
 import { setLinkedSharing } from "./linked-sharing.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { receiveUploadPiece } from "./linked-file-links.ts"
@@ -1234,6 +1236,58 @@ it("carries bounded live bridge calls and reserves MCP capacity while share bodi
     closeShareLinkStores()
   }
 }, 20_000)
+
+it("keeps its slots for the work while panels in a chat app wait for changes", async () => {
+  const panelDir = join(directory, "panel")
+  await mkdir(join(panelDir, "modules"), { recursive: true })
+  await writeFile(
+    join(panelDir, "manifest.json"),
+    JSON.stringify({ build: "b1", entry: "main.js", css: "main.css", modules: { "main.js": [] } })
+  )
+  await writeFile(join(panelDir, "main.css"), "")
+  await writeFile(join(panelDir, "modules", "main.js"), "")
+  process.env["WORKTABLE_PANEL_DIR"] = panelDir
+  process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+  resetPanelBuildForTests()
+  const panels = await newIngress([...HOSTED_OAUTH_SCOPES])
+  const call = async (name: string, args: object) =>
+    panels.fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: panels.binding,
+        grant,
+        method: "POST",
+        path: "/api/mcp",
+        body: new TextEncoder().encode(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })
+        ),
+      })
+    )
+  try {
+    const shown = await (await call("worktable_show", {})).json()
+    const { key: panelKey } = shown.result._meta["worktable/panel"]
+    let answered = 0
+    const waits: Promise<Response>[] = []
+    // One more than the requests a device serves at once.
+    for (let panel = 0; panel < 9; panel++) {
+      waits.push(
+        call("worktable_panel_listen", { key: panelKey, session: crypto.randomUUID(), ack: null }).then((response) => {
+          answered++
+          return response
+        })
+      )
+      expect((await call("worktable_state", {})).status).toBe(200)
+    }
+    expect(answered).toBe(0)
+    endPanelSessions()
+    for (const response of await Promise.all(waits)) expect(response.status).toBe(200)
+  } finally {
+    endPanelSessions()
+    delete process.env["WORKTABLE_PANEL_DIR"]
+    resetPanelBuildForTests()
+  }
+})
 
 it("carries a file link in pieces: an upload saved after its last piece, and a download piece by piece", async () => {
   const principal = { id: "agent:test", type: "agent" as const, displayName: "Test" }

@@ -1,6 +1,7 @@
 import { prunedHistoryFor, type PrunedItem } from "./storage-pruned.ts"
 import { teamsEnabled } from "./team-database.ts"
-import { canAccessSpace, commentAccess } from "./team-policy.ts"
+import { canAccessSpace, commentAccess, currentRequestIdentity } from "./team-policy.ts"
+import { hasScope } from "./token-store.ts"
 import { stat } from "node:fs/promises"
 import { extname, resolve } from "node:path"
 import { DOCUMENT_GENERATION_MAX_ENTRY_BYTES } from "@worktable/types"
@@ -510,6 +511,10 @@ async function pageForHandle(
   const skills = skillsOf && handle.identity === "durable"
     ? await skillsOf(handle.documentId)
     : undefined
+  // A person working through an agent edits only what the agent may too.
+  const identity = currentRequestIdentity()
+  const through = identity?.through && identity
+  const editable = Boolean(through) && canAccessSpace(spaceId, "edit")
   return {
     kind: "document",
     document: handle.document,
@@ -517,12 +522,26 @@ async function pageForHandle(
     ...(skills && skills.length > 0 ? { skills } : {}),
     renderer,
     capabilities: {
-      ...(teamsEnabled()
+      ...(through
         ? {
-            edit: canAccessSpace(spaceId, "edit"),
-            comment: canAccessSpace(spaceId, commentAccess()),
+            edit:
+              editable &&
+              hasScope(
+                through.scopes,
+                renderer?.key === "doc"
+                  ? "docs:write"
+                  : renderer?.key === "html"
+                    ? "widgets:write"
+                    : "documents:write"
+              ),
+            comment: editable && hasScope(through.scopes, "annotations:write"),
           }
-        : {}),
+        : teamsEnabled()
+          ? {
+              edit: canAccessSpace(spaceId, "edit"),
+              comment: canAccessSpace(spaceId, commentAccess()),
+            }
+          : {}),
       rawSource:
         rawSourceAuthorized &&
         (handle.document.health !== "invalid" || handle.sourceNotADoc === true),

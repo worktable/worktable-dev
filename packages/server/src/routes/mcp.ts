@@ -4,6 +4,7 @@ import {
   reportedToGateway,
   withAnalyticsContext,
 } from "../analytics.ts"
+import { PANEL_TOOLS, panelSessionId, SESSION_HEADER } from "@worktable/mcp-router"
 import { Hono } from "hono"
 import { cors } from "hono/cors"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
@@ -29,6 +30,8 @@ import { logError } from "../debug-log.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
 import { skillsBrief } from "../skill-notices.ts"
 import { declaresSkills } from "../mcp/skills-extension.ts"
+import { wantsPanel } from "../mcp/panel/extension.ts"
+import { canShowPanel } from "../mcp/panel/tools.ts"
 import { CLIENT_CAPABILITIES_META_KEY } from "@modelcontextprotocol/server"
 import { DEFAULT_AGENT_PRINCIPAL } from "../mcp/helpers.ts"
 import { noteMcpClients } from "../mcp-client-sightings.ts"
@@ -149,7 +152,7 @@ function bridgeCallKey(bridgeId: string, id: unknown): string {
 interface JsonRpcMessage {
   id?: unknown
   method?: unknown
-  params?: { requestId?: unknown; capabilities?: unknown; _meta?: Record<string, unknown> }
+  params?: { requestId?: unknown; name?: unknown; uri?: unknown; capabilities?: unknown; _meta?: Record<string, unknown> }
 }
 
 /**
@@ -162,6 +165,23 @@ function offersSkills(messages: JsonRpcMessage[], modern: boolean): boolean {
   if (modern) return messages.some((message) => declaresSkills(message.params?._meta?.[CLIENT_CAPABILITIES_META_KEY]))
   const opening = messages.filter((message) => message.method === "initialize")
   return opening.length === 0 || opening.some((message) => declaresSkills(message.params?.capabilities))
+}
+
+/**
+ * Whether to offer the panel: on the preview surface, to an app that shows
+ * one, when the agent works for a person and this server has the page.
+ */
+function offersPanel(
+  identity: TokenIdentity,
+  messages: JsonRpcMessage[],
+  modern: boolean,
+  headers: Headers
+): boolean | Promise<boolean> {
+  return (
+    configuredMcpSurface() === "preview" &&
+    wantsPanel(messages, modern, headers) &&
+    runWithTeamIdentity(identity, canShowPanel)
+  )
 }
 
 async function jsonRpcMessages(request: Request): Promise<JsonRpcMessage[]> {
@@ -204,7 +224,7 @@ export interface RemoteMcpRequestOptions {
 
 /** Tells the Cloud gateway which call it answered, for its request counts. */
 export const MCP_CALL_HEADER = "x-worktable-mcp"
-const LISTED_TOOLS: ReadonlySet<string> = new Set(PUBLIC_TOOL_NAMES)
+const LISTED_TOOLS: ReadonlySet<string> = new Set([...PUBLIC_TOOL_NAMES, ...PANEL_TOOLS])
 
 function callName(message: unknown): string | null {
   const call = message as { method?: unknown; params?: { name?: unknown } } | null
@@ -247,6 +267,7 @@ export async function handleRemoteMcpRequest(
     void noteMcpClients(identity, messages)
     void noteRoutedCalls(identity, messages, { request, ...(options.link ? { link: options.link } : {}) })
     const brief = await connectionSkills(identity, messages)
+    const panel = await offersPanel(identity, messages, true, request.headers)
     const response = await withAnalyticsContext(analytics, () =>
       runWithTeamIdentity(identity, () =>
         handleModernMcpRequest(request, modern.body, {
@@ -254,6 +275,7 @@ export async function handleRemoteMcpRequest(
             ...remoteMcpServerOptions(request, identity, options.inProcess ? undefined : origin),
             skillsBrief: brief,
             skillsExtension: offersSkills(messages, true),
+            panel,
           },
           stream: options.stream ?? false,
           ...(options.link ? { link: options.link } : {}),
@@ -315,10 +337,14 @@ export async function handleRemoteMcpRequest(
     void noteMcpClients(identity, await messagesOf())
     void noteRoutedCalls(identity, await messagesOf(), { request, ...(options.link ? { link: options.link } : {}) })
   }
+  const panel =
+    request.method === "POST" &&
+    (await offersPanel(identity, await messagesOf(), false, request.headers))
   const server = createWorktableMcpServer({
     ...remoteMcpServerOptions(request, identity, options.inProcess ? undefined : origin),
     skillsBrief: request.method === "POST" ? await connectionSkills(identity, await messagesOf()) : null,
     skillsExtension: request.method !== "POST" || offersSkills(await messagesOf(), false),
+    panel,
   })
   await server.connect(transport)
   // Read the call from the message the transport already parsed.
@@ -343,6 +369,10 @@ export async function handleRemoteMcpRequest(
   } catch (error) {
     release()
     throw error
+  }
+  if (panel && (await messagesOf()).some(({ method }) => method === "initialize")) {
+    response = new Response(response.body, response)
+    response.headers.set(SESSION_HEADER, panelSessionId())
   }
   response = reportedToGateway(namedCall(response, call), analytics)
   if (callKeys.length === 0) return response

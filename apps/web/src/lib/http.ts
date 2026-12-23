@@ -1,3 +1,4 @@
+import { leavePage } from "./leave-page"
 import { RUNTIME_BASE_PATH, runtimePath } from "./runtime-path"
 import {
   acceptTeamResponse,
@@ -37,7 +38,7 @@ export function redirectToLogin(): void {
   // Avoid a redirect loop if we're already on /login.
   if (window.location.pathname === runtimePath("/login")) return
   void clearTeamBrowserData().finally(() =>
-    window.location.assign(RUNTIME_BASE_PATH ? `/login?return_to=${next}` : `${runtimePath("/login")}?next=${next}`)
+    leavePage(RUNTIME_BASE_PATH ? `/login?return_to=${next}` : `${runtimePath("/login")}?next=${next}`)
   )
 }
 
@@ -278,12 +279,12 @@ export async function authenticatedFetch(
     if (body?.code === "MEMBERSHIP_REQUIRED") {
       fenceChangedWorkspace()
       void clearTeamBrowserData().finally(() =>
-        window.location.replace(runtimePath("/"))
+        leavePage(runtimePath("/"), { replace: true })
       )
     }
     if (body?.code === "MEMBER_CHANGED") {
       fenceChangedWorkspace()
-      void clearTeamBrowserData().finally(() => window.location.replace(runtimePath("/")))
+      void clearTeamBrowserData().finally(() => leavePage(runtimePath("/"), { replace: true }))
     }
   }
   acceptTeamResponse(response);

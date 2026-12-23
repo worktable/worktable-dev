@@ -1,3 +1,4 @@
+import { leavePage } from "./leave-page"
 import { runtimePath } from "./runtime-path"
 import {
   setWorkspaceWritesFrozen,
@@ -66,7 +67,7 @@ export async function acceptWorkspaceContentEpoch(
         } catch {
           /* private browsing */
         }
-        if (wasMounted) window.location.replace(runtimePath("/"))
+        if (wasMounted) leavePage(runtimePath("/"), { replace: true })
       })
     }
     await resetting

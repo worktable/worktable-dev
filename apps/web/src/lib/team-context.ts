@@ -1,3 +1,4 @@
+import { leavePage } from "./leave-page"
 import { runtimePath } from "./runtime-path"
 import { fetchSpaces, type SpaceView } from "./api"
 import {
@@ -92,7 +93,7 @@ export function acceptTeamContext(value: unknown): void {
     resetting = true
     window.dispatchEvent(new Event("worktable:workspace-changed"))
     void clearTeamBrowserData(previous).finally(() =>
-      window.location.replace(runtimePath("/"))
+      leavePage(runtimePath("/"), { replace: true })
     )
     return
   }
@@ -159,7 +160,7 @@ export function applySpaceAccess(spaces: SpaceView[]): SpaceAccessChange | null 
   if (scope && (change.lost.length || change.readOnly.length))
     void deleteTeamStores(scope, new Set([...change.lost, ...change.readOnly]))
   const here = currentSpaceId()
-  if (here && change.lost.includes(here)) window.location.replace(runtimePath("/"))
+  if (here && change.lost.includes(here)) leavePage(runtimePath("/"), { replace: true })
   return change
 }
 
@@ -243,5 +244,5 @@ export async function signOutLocalTeam(): Promise<void> {
   channel?.postMessage({ type: "logout" })
   channel?.close()
   await clearTeamBrowserData()
-  window.location.replace(runtimePath("/login"))
+  leavePage(runtimePath("/login"), { replace: true })
 }

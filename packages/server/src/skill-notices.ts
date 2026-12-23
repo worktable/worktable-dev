@@ -113,7 +113,8 @@ function marksFor(participantId: string): Record<string, string> | undefined {
 }
 
 function sameMarks(a: Record<string, string> | undefined, b: Record<string, string>): boolean {
-  if (!a) return Object.keys(b).length === 0
+  // Seeing an empty Library establishes a baseline for the first addition.
+  if (!a) return false
   const keys = Object.keys(b)
   return keys.length === Object.keys(a).length && keys.every((key) => a[key] === b[key])
 }
@@ -180,7 +181,11 @@ export async function skillsBrief(reader: SkillReader): Promise<string | null> {
     if (size(mid) <= budget) limit = mid
     else upper = mid - 1
   }
+  const more = (count: number) =>
+    `${count} more. worktable_skills_read without a name lists all available skills.`
   let remaining = budget
+  if (size(limit) > budget) remaining -= more(entries.length).length + 1
+  let shown = 0
   for (const { prefix, description } of entries) {
     const when = description.length <= limit
       ? description
@@ -188,8 +193,10 @@ export async function skillsBrief(reader: SkillReader): Promise<string | null> {
     const line = prefix + when
     if (remaining < line.length + 1) break
     lines.push(line)
+    shown++
     remaining -= line.length + 1
   }
+  if (shown < entries.length) lines.push(more(entries.length - shown))
   return lines.join("\n")
 }
 
@@ -256,7 +263,7 @@ export async function stateSkills(
   // A name is shared whether or not the other skill is in this Space, since
   // reading by name looks in every library.
   const selector = selectorFor(scoped ? (await skillsForAgent(reader)).live : live)
-  if (reader.participantId && (shown.length > 0 || removed.length > 0)) {
+  if (reader.participantId && (!scoped || shown.length > 0 || removed.length > 0)) {
     // Merged after the wait, so a change seen meanwhile isn't undone.
     const marks = { ...marksFor(reader.participantId), ...marksOf(shown, removed) }
     setMarks(reader.participantId, marks)

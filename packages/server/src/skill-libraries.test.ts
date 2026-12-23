@@ -224,7 +224,11 @@ describe("skill libraries", () => {
     expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: looked })).status).toBe(409)
     await writeDoc("ops", "release-checklist", `${RELEASE}\nSkip the smoke test on Fridays.\n`)
     const current = (await getDocProvenance("ops", "release-checklist"))?.contentHash
-    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current })).status).toBe(200)
+    const { token } = await createToken({ scopes: ["*"] })
+    const owner = (await verifyToken(token))!
+    expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current }, owner)).status).toBe(200)
+    // Using another credential doesn't make this someone else's version.
+    expect((await call(agent, "worktable_skills_read", { name: "release-checklist" })).use).toBeUndefined()
     // A save keeps the content, so a second skill of the same Doc saves the same content.
     expect((await rest("POST", `/api/library/${entry.id}/save`, { contentHash: current })).status).toBe(200)
     const saved = await call(agent, "worktable_skills_read", { name: "release-checklist" })
@@ -681,12 +685,14 @@ describe("skill libraries", () => {
   })
 
   it("tells an agent once when its skills change", async () => {
-    const entry = await addRelease()
     const agent = await connect()
     const notices = async () =>
       (await call(agent, "worktable_docs_read", { spaceId: "ops", docPath: "release-checklist" })).notices as
         | string
         | undefined
+    expect(await notices()).toBeUndefined()
+    const entry = await addRelease()
+    expect(await notices()).toContain("added release-checklist")
     expect(await notices()).toBeUndefined()
 
     await writeDoc("ops", "release-checklist", `${RELEASE}\nAnnounce in the channel.\n`)

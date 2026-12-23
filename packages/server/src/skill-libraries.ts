@@ -617,6 +617,14 @@ export function isPerson(identity: TokenIdentity): boolean {
   )
 }
 
+/** A local owner's bearer credential can change without changing the person. */
+function skillAuthorId({ principal }: Pick<TokenIdentity, "principal">): string {
+  if (!teamsEnabled() && principal.type === "human" && principal.id.startsWith("local-token:")) {
+    return "local:owner"
+  }
+  return principal.id
+}
+
 async function participantKeyFor(participantId: string): Promise<string | null> {
   for (const [key, participant] of await participantsByKey()) {
     if (participant.id === participantId) return key
@@ -1070,7 +1078,7 @@ export async function addToLibrary(
       description,
       library,
       doc: { spaceId: input.spaceId, documentId: saved.documentId },
-      live: { ...versionFields(saved), savedAt: now, savedBy: identity.principal.id },
+      live: { ...versionFields(saved), savedAt: now, savedBy: skillAuthorId(identity) },
       proposal: null,
       removed: null,
       revision: 1,
@@ -1117,7 +1125,7 @@ export async function saveLibrarySkill(
     const entry = entryById(file, id)
     if (entry.removed) throw new LibraryError("not_found", "This skill was removed from its library.")
     if (name !== undefined) assertNameFree(file, entry.library, name, entry.id)
-    entry.live = { ...versionFields(saved), savedAt: now, savedBy: identity.principal.id }
+    entry.live = { ...versionFields(saved), savedAt: now, savedBy: skillAuthorId(identity) }
     if (name !== undefined) entry.name = name
     if (description !== undefined) entry.description = description
     // A proposal to add it is answered: it is live.
@@ -1159,7 +1167,7 @@ export async function approveLibraryProposal(
         generationId: proposal.generationId,
         ...(proposal.contentHash ? { contentHash: proposal.contentHash } : {}),
         savedAt: now,
-        savedBy: identity.principal.id,
+        savedBy: skillAuthorId(identity),
       }
     }
     entry.proposal = null
@@ -1369,7 +1377,7 @@ export function skillReaderFor(
   const person = setupKeyForIdentity(caller)
   const ownerId = teamsEnabled()
     ? (caller?.team?.memberId && accessSnapshot()?.members.get(caller.team.memberId)?.actorId)
-    : identity.principal.authorizedBy ?? identity.principal.id
+    : identity.principal.authorizedBy ?? skillAuthorId(identity)
   return {
     librarySkillMode: person ? setupSummary(person).librarySkillMode ?? "relevant" : "ask",
     ownerId,

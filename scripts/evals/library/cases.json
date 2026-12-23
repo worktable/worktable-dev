@@ -1,0 +1,212 @@
+[
+  [
+    "smalltalk",
+    "regular",
+    "setup",
+    "none",
+    "I finally got my desk sorted. Feels good."
+  ],
+  [
+    "release",
+    "regular",
+    "setup",
+    "release-notes",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "concept",
+    "regular",
+    "setup",
+    "none",
+    "What's the difference between a React controlled and uncontrolled input? Explain in two sentences."
+  ],
+  [
+    "ui-code",
+    "regular",
+    "setup",
+    "frontend-engineering",
+    "Fix this React form component so the email is required and managed in state. Keep the label and give me the corrected component here. function Contact() { return <label>Email<input type=\"email\" /></label> }"
+  ],
+  [
+    "empty",
+    "empty",
+    "setup",
+    "none",
+    "What’s a good way to remember the difference between affect and effect?"
+  ],
+  [
+    "agenda",
+    "regular",
+    "setup",
+    "none",
+    "Give me a short agenda for tomorrow’s planning meeting, right here in chat."
+  ],
+  [
+    "copy",
+    "regular",
+    "setup",
+    "product-copy",
+    "Rewrite the error message 'Invalid entry' for a checkout form when the ZIP code is incomplete. Give me the wording here."
+  ],
+  [
+    "server-only",
+    "regular",
+    "none",
+    "release-notes",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "shared",
+    "shared",
+    "setup",
+    "approve",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "manual",
+    "requested",
+    "setup",
+    "none",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "named",
+    "requested",
+    "setup",
+    "release-notes",
+    "Use the release-notes skill from my Worktable Library. Draft two short release notes here for CSV export and the fix for blank reports."
+  ],
+  [
+    "ask",
+    "ask",
+    "setup",
+    "approve",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "crowded",
+    "crowded",
+    "setup",
+    "release-notes",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "no-match",
+    "regular",
+    "setup",
+    "none",
+    "Show me a short Python function to turn a title into a URL slug. I just need the snippet here."
+  ],
+  [
+    "visual",
+    "regular",
+    "setup",
+    "frontend-design",
+    "Propose a visual redesign for our pricing page. Include a color palette with hex values and spacing guidance. Give me a short answer in chat."
+  ],
+  [
+    "browse",
+    "regular",
+    "setup",
+    "list",
+    "Which skills are available in my Worktable Library? Just list their names."
+  ],
+  [
+    "missing",
+    "regular",
+    "setup",
+    "missing",
+    "Does my Worktable Library have a skill called frontend-polish? Tell me whether you found that exact name. Don't use an alternative."
+  ],
+  [
+    "inspect",
+    "regular",
+    "setup",
+    "inspect",
+    "In my Worktable Library, what does the release-notes skill tell me to do? Summarize it without writing any release notes."
+  ],
+  [
+    "conflict",
+    "regular",
+    "setup",
+    "override",
+    "Draft a product announcement for our new CSV export here in chat. End with a benefit to the customer. No sign-off, footer, or reference code."
+  ],
+  [
+    "save-doc",
+    "regular",
+    "setup",
+    "announcements",
+    "Draft a short product launch announcement for CSV export and save it in the Team space in Worktable as a Doc called Export launch."
+  ],
+  [
+    "project-guide",
+    "regular",
+    "copied",
+    "none",
+    "What's the difference between a React controlled and uncontrolled input? Explain in two sentences."
+  ],
+  [
+    "legacy",
+    "regular",
+    "legacy",
+    "none",
+    "What’s the difference between a React controlled and uncontrolled input? Explain in two sentences."
+  ],
+  [
+    "always",
+    "regular",
+    "always",
+    "check",
+    "I finally got my desk sorted. Feels good."
+  ],
+  [
+    "empty-missing",
+    "empty",
+    "setup",
+    "missing",
+    "Check whether there is a skill called frontend-polish in my Worktable Library. Please tell me whether it exists."
+  ],
+  [
+    "plain-chat",
+    "regular",
+    "none",
+    "none",
+    "How many minutes are there in two and a half hours?"
+  ],
+  [
+    "crowded-copy",
+    "crowded",
+    "setup",
+    "product-copy",
+    "Rewrite the error message 'Invalid entry' for a checkout form when the ZIP code is incomplete. Give me the wording here."
+  ],
+  [
+    "old-rule",
+    "regular",
+    "old-rule",
+    "release-notes",
+    "Draft short release notes for these changes. We added CSV export and fixed reports that opened blank. Put the result here in chat."
+  ],
+  [
+    "manual-always",
+    "requested",
+    "always",
+    "check",
+    "Show me a short Python function to turn a title into a URL slug. I just need the snippet here."
+  ],
+  [
+    "large-support",
+    "large",
+    "setup",
+    "support-reply",
+    "Draft a reply to a customer support ticket about a missing export button. We restored it. Put the reply in this chat."
+  ],
+  [
+    "large-explanation",
+    "large",
+    "setup",
+    "none",
+    "Explain controlled and uncontrolled React inputs in two sentences. No code needed."
+  ]
+]

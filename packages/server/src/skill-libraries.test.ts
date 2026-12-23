@@ -13,6 +13,7 @@ import { WORKFLOW_GUIDES } from "./mcp/workflow-guides.generated.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingRouter } from "./routes/activity.ts"
 import { documentsRouter } from "./routes/documents.ts"
+import { profileRouter } from "./routes/profile.ts"
 import { libraryRouter } from "./routes/library.ts"
 import { searchRouter } from "./routes/search.ts"
 import { mcpRouter } from "./routes/mcp.ts"
@@ -30,7 +31,7 @@ import {
 } from "./skill-libraries.ts"
 import { listAgentConnections, updateAgentConnection } from "./agent-connection-store.ts"
 import { createToken, verifyToken } from "./token-store.ts"
-import { LIBRARY_FOR_AGENTS, SESSION_GAP_MS, skillChangeNotice } from "./skill-notices.ts"
+import { skillChangeNotice, skillsBrief } from "./skill-notices.ts"
 import { markdownToBlocks } from "./markdown.ts"
 import { readPersonSetup } from "./personal-navigation-store.ts"
 import { OWNER_SETUP_KEY } from "./personal-setup.ts"
@@ -40,7 +41,15 @@ import { clearTeamAuthInstances, getTeamAuth } from "./team-auth.ts"
 import { closeTeamDatabases, currentTeamWorktable } from "./team-database.ts"
 import { identityForTeamMember } from "./team-identity.ts"
 import { findTeamMember } from "./team-members.ts"
-import { canAccessSpace, createTeamAgent, runWithTeamIdentity, setSpaceAccessPolicy } from "./team-policy.ts"
+import {
+  approveTeamAgent,
+  bindTeamAgentCredential,
+  canAccessSpace,
+  createTeamAgent,
+  resolveTeamAgentCredential,
+  runWithTeamIdentity,
+  setSpaceAccessPolicy,
+} from "./team-policy.ts"
 import { getDocProvenance, writeDoc, writeSpace } from "./store.ts"
 import type { RequestPrincipal, TokenIdentity } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -104,6 +113,7 @@ function app(identity: TokenIdentity): Hono {
     c.set("identity", identity)
     return next()
   })
+  server.route("/api/profile", profileRouter)
   server.route("/api/library", libraryRouter)
   server.route("/api/pending", pendingRouter)
   server.route("/api/spaces/:spaceId/documents", documentsRouter)
@@ -598,6 +608,27 @@ describe("skill libraries", () => {
     // Nor can they change it, and nothing about it comes back.
     expect((await rest("DELETE", `/api/library/${hidden.id}`, undefined, member)).status).toBe(404)
     expect((await rest("PATCH", `/api/library/${hidden.id}`, { description: "Mine now." }, member)).status).toBe(404)
+
+    // The same version is the owner's own choice and a teammate's shared skill.
+    const personalAgent = (person: TokenIdentity, name: string) => {
+      const agent = createTeamAgent({ name, platform: "codex", ownership: "personal" }, person)
+      if (agent.joinRequestedAt !== null) approveTeamAgent(agent.id, owner)
+      const principal = { ...helper, id: `local-token:${agent.id}` }
+      bindTeamAgentCredential(agent.id, principal.id, person)
+      return resolveTeamAgentCredential({ ...helperIdentity, principal })!
+    }
+    const mine = personalAgent(owner, "Owner's Codex")
+    const theirs = personalAgent(member, "Member's Codex")
+    const readShared = (identity: TokenIdentity) => runWithTeamIdentity(identity, () =>
+      readSkillForAgent(skillReaderFor(identity), { name: "pay-runbook" })
+    )
+    expect((await readShared(mine)).note).toBe(SKILLS_NEVER_AUTHORIZE)
+    expect((await readShared(theirs)).note).toContain("approval before following")
+    expect((await rest("PUT", "/api/profile/setup", { librarySkillMode: "requested" }, member)).status).toBe(200)
+    const brief = (identity: TokenIdentity) => runWithTeamIdentity(identity, () => skillsBrief(skillReaderFor(identity)))
+    expect(await brief(theirs)).toBeNull()
+    expect(await brief(mine)).toContain("pay-runbook")
+    expect((await readShared(theirs)).note).toContain("approval before following")
   })
 
   it("gives a skill to the agents its library applies to, whether or not they open its Doc", async () => {
@@ -656,9 +687,6 @@ describe("skill libraries", () => {
       (await call(agent, "worktable_docs_read", { spaceId: "ops", docPath: "release-checklist" })).notices as
         | string
         | undefined
-    expect(await notices()).toBe(
-      `${LIBRARY_FOR_AGENTS} Skills in it that apply to you: release-checklist. worktable_skills_read returns the current ones.`
-    )
     expect(await notices()).toBeUndefined()
 
     await writeDoc("ops", "release-checklist", `${RELEASE}\nAnnounce in the channel.\n`)
@@ -687,13 +715,10 @@ describe("skill libraries", () => {
     )
     expect(await notices()).toBeUndefined()
 
-    // After a break, the next call starts a session and names the skills
-    // again, even when that call is a search.
-    setSystemTime(new Date(Date.now() + SESSION_GAP_MS + 1000))
+    // A break alone does not warrant a reminder.
+    setSystemTime(new Date(Date.now() + 60 * 60 * 1000))
     try {
-      expect((await call(agent, "search", { query: "release" })).notices).toBe(
-        `${LIBRARY_FOR_AGENTS} Skills in it that apply to you: release-checklist. worktable_skills_read returns the current ones.`
-      )
+      expect((await call(agent, "search", { query: "release" })).notices).toBeUndefined()
       expect(await notices()).toBeUndefined()
     } finally {
       setSystemTime()
@@ -714,7 +739,7 @@ describe("skill libraries", () => {
     await resolveParticipant(identity)
     const reader = skillReaderFor(identity)
     const notice = () => runWithTeamIdentity(identity, () => skillChangeNotice(reader, "documents.read"))
-    expect(await notice()).toContain("Skills in it that apply to you: release-checklist")
+    expect(await notice()).toBeNull()
     // Its owner keeps it out of the skill's Space.
     const codex = (await listAgentConnections()).find((connection) => connection.target.kind === "mcp-client" && connection.target.clientId === "codex")!
     await updateAgentConnection(codex.id, { spaceIds: ["private"] })
@@ -743,15 +768,33 @@ describe("skill libraries", () => {
       )
       return client.getInstructions() ?? ""
     }
-    expect(await instructions()).not.toContain("your team's skills")
+    expect(await instructions()).not.toContain("Library skills")
 
     await addRelease()
     const brief = await instructions()
-    // The rule leads: some apps show only the first 300 or so characters.
-    expect(brief).toStartWith("Before a task, check whether one of your team's skills")
-    expect(brief.indexOf("say which skill you used")).toBeLessThan(300)
-    expect(brief).not.toContain("over your own approach")
+    expect(brief).toContain("directly matches")
+    expect(brief).not.toContain("Before a task")
+    expect(brief).not.toContain("say which skill you used")
     expect(brief).toContain("- release-checklist: Use when shipping a release.")
+
+    const mode = (librarySkillMode: string, who = ownerIdentity()) =>
+      rest("PUT", "/api/profile/setup", { librarySkillMode }, who)
+    expect((await mode("always")).status).toBe(400)
+    expect((await mode("requested", helperIdentity)).status).toBe(403)
+    const client = await connect()
+    expect((await mode("ask")).status).toBe(200)
+    expect(await instructions()).toContain("approval before following")
+    const readRelease = () => call(client, "worktable_skills_read", { name: "release-checklist" })
+    expect((await readRelease()).note).toContain("approval before following")
+    expect((await mode("requested")).status).toBe(200)
+    expect(await instructions()).not.toContain("release-checklist")
+    expect((await call(client, "worktable_state")).skills).toEqual([])
+    expect((await call(client, "worktable_skills_read")).skills).toMatchObject([
+      { name: "release-checklist", use: "requested" },
+    ])
+    expect((await readRelease()).content).toContain("smoke test")
+    expect((await mode("relevant")).status).toBe(200)
+    expect((await readRelease()).note).toBe(SKILLS_NEVER_AUTHORIZE)
 
     // A local connection's tools act as the default agent, and so does its
     // brief: that agent's own skills are in it.
@@ -863,6 +906,11 @@ describe("skill libraries", () => {
     } finally {
       delete process.env["WORKTABLE_MCP_MODERN"]
     }
+    // Native loaders cannot ask for approval. The preference also applies
+    // to a previously discovered URI, including on an existing connection.
+    await rest("PUT", "/api/profile/setup", { librarySkillMode: "ask" })
+    expect((await agent.listResources()).resources).toEqual([])
+    await expect(agent.readResource({ uri: listed[0]!.uri })).rejects.toThrow("No skill at")
   })
 
   it("serves the guide each of the plugin's skills points to", async () => {

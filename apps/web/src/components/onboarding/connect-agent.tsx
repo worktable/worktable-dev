@@ -188,7 +188,7 @@ function RulesChoice({
             : `Add to ${app.name}’s Rules`}
         </span>
         <span className="text-xs text-muted-foreground">
-          So it saves your work here without being asked.
+          Save work here automatically and consider Library skills that match the task.
         </span>
       </span>
     </label>
@@ -1811,7 +1811,7 @@ export function ConnectAgentStep({
               Add Worktable to your agent’s rules
             </h2>
             <p className="text-xs text-muted-foreground">
-              So your agents save here without being asked.
+              Edit this rule to choose what your agent saves here and when it looks for skills.
             </p>
           </div>
           <AgentInstructions

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { CODEX_AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -645,9 +646,7 @@ test("a new owner creates their Worktable, connects agents and finishes their fi
     origin: new URL(page.url()).origin,
   })
   await rules.getByRole("button", { name: "Copy", exact: true }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    "I keep my work in Worktable."
-  )
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODEX_AGENT_RULES_LINE)
   await expect(page.getByText("~/.codex/AGENTS.md")).toBeVisible()
   // Either failed write must leave confirmation available to retry.
   let failedHelp = false

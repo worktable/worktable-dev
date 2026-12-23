@@ -444,6 +444,9 @@ const SpaceOrientationSchema = z.looseObject({
 
 /** Preview: one skill from a library that applies to the caller. */
 export const SkillListingSchema = z.looseObject({
+  use: z.enum(["ask", "requested"]).optional().describe(
+    "ask: show the relevant instructions and get approval before use. requested: only use on explicit request."
+  ),
   name: z.string(),
   description: z.string(),
   library: z.string().describe('"Worktable", "Space: <name>" or "Yours".'),

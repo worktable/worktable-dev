@@ -360,7 +360,7 @@ export const TIPS = {
     reason: "first-meeting",
     display: "card",
     concept: "library",
-    text: "Skills are instructions your team approved. Every agent with access follows them, so you explain things once. When an agent suggests a change, someone approves it first.",
+    text: "Skills describe how your team does specific tasks. Choose when your agents use them in Library preferences.",
     doneWhen: "skill-added",
     comesBack: 0,
     priority: 20,
@@ -550,7 +550,7 @@ export const TRY_NEXT: readonly TryNextCard[] = [
   {
     id: "agent-rules",
     title: "Add Worktable to Your Agent's Rules",
-    line: "So your agents save here without being asked.",
+    line: "Choose what your agent saves here and when it looks for skills.",
     doneWhen: "rules-added",
   },
   {
@@ -611,8 +611,7 @@ export const NOTE_STARTERS = [
 export type NoteStarterId = (typeof NOTE_STARTERS)[number]["id"]
 
 /** The line people paste into their agent's own rules. */
-export const AGENT_RULES_LINE =
-  "I keep my work in Worktable. When I ask you to write, plan, research or track something, save it in Worktable without me saying so, and look there for context before asking me. Before a task, check whether my team has a Worktable skill for it."
+export { AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 
 /** Words around Try Next's cards on Home. */
 export const TRY_NEXT_COPY = {

@@ -21,6 +21,7 @@ import { z } from "zod"
 import {
   HELP_EVENTS,
   HELP_ID_PATTERN,
+  LIBRARY_SKILL_MODES,
   SELF_REPORTED_HELP_EVIDENCE_IDS,
   SELF_REPORTED_SETUP_ITEM_IDS,
   SKIPPABLE_SETUP_ITEM_IDS,
@@ -215,6 +216,7 @@ profileRouter.put("/navigation", async (c) => {
 
 const SaveSetupSchema = z
   .object({
+    librarySkillMode: z.enum(LIBRARY_SKILL_MODES).optional(),
     hidden: z.boolean().optional(),
     welcomed: z.boolean().optional(),
     skip: z.enum(SKIPPABLE_SETUP_ITEM_IDS).optional(),

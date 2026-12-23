@@ -48,7 +48,7 @@ const AGENT_INSTRUCTIONS_ADDED_AT = "2026-10-28T02:57:07.000Z"
 const AGENT_INSTRUCTIONS: ChecklistItem = {
   id: "agent-instructions",
   title: "Add Worktable to your agent's global rules",
-  description: "So you don't have to say “in Worktable” every time.",
+  description: "Choose what your agent saves here and when it looks for skills.",
 }
 
 /**
@@ -159,6 +159,7 @@ export function usePersonalSetup() {
 }
 
 export interface SetupChoices {
+  librarySkillMode?: PersonalSetup["librarySkillMode"]
   hidden?: boolean
   welcomed?: boolean
   /** Pass over a step that needs someone else, such as inviting. */

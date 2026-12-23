@@ -12,7 +12,7 @@ import {
 // Navigation metadata only. Instructions and discovery descriptions live in
 // SKILL.md, or in the skill's guide when its SKILL.md points to one.
 export const SKILL_PAGES: Record<string, { slug: string; title: string }> = {
-  "worktable-library": { slug: "library-check", title: "Check the Library" },
+  "worktable-library": { slug: "library-check", title: "Find a skill" },
   "worktable-setup": { slug: "setup", title: "Set up Worktable" },
   "worktable-find-and-synthesize-context": {
     slug: "find-context",
@@ -99,7 +99,7 @@ export function geminiAppSkill(rootDir: string): string {
       throw new Error(`${skill.name} needs a short description`)
     return `- \`${skill.name}\`: ${purpose}.`
   })
-  const description = `${check.description} It also names Worktable's current guides for finding context, Docs, HTML Docs, Records, annotations and threads.`
+  const description = `${check.description} Also use for Worktable Docs, HTML Docs, Records, annotations, threads and finding context in Worktable.`
   return `---
 name: worktable
 description: ${JSON.stringify(description)}
@@ -107,7 +107,7 @@ description: ${JSON.stringify(description)}
 
 # Worktable
 
-## Check the Library
+## Find a Library skill
 
 ${check.body}
 

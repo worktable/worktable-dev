@@ -164,9 +164,10 @@ team approved for its agents. Agents suggest changes, and someone approves
 them.
 
 Choose **Add to Library** from a Doc's menu. A skill can be for the whole
-Worktable, one Space or one agent. Every agent that library reaches follows the
-skill, even one that can't open the Doc's Space: it gets the skill's text, not
-the rest of the Space, and the Library names those agents. Agents get the
+Worktable, one Space or one agent. Each agent that library reaches can read
+the saved skill, even if it can't open the Doc's Space. The Library names
+those agents. Choose when your own agents use [skills](/agents/skills/#your-teams-skills)
+under **Library → Preferences**. Agents get the
 version someone saved, never a half-done edit. If the Doc is archived, agents
 keep the saved version until you restore the Doc or remove the skill.
 

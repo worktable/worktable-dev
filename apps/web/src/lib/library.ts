@@ -96,11 +96,7 @@ export function useLibrary() {
   return useQuery({ ...libraryQueryOptions(), enabled, staleTime: 0 })
 }
 
-/**
- * Agents that follow a skill without opening its Doc's Space, said plainly:
- * "Codex can't open Ops. It still follows this skill." With adding, before
- * the skill exists, "It'll still follow this skill."
- */
+/** Who can read the saved skill even without access to its Doc. */
 export function outsideAgentsLine(
   names: readonly string[],
   spaceName: string,
@@ -114,8 +110,8 @@ export function outsideAgentsLine(
         ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
         : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`
   const one = names.length === 1
-  const follows = options.adding
-    ? `${one ? "It'll" : "They'll"} still follow this skill.`
-    : `${one ? "It still follows" : "They still follow"} this skill.`
-  return `${who} can't open ${spaceName}. ${follows}`
+  const access = options.adding
+    ? `${one ? "It'll" : "They'll"} be able to read this skill.`
+    : `${one ? "It" : "They"} can still read this skill.`
+  return `${who} can't open ${spaceName}. ${access}`
 }

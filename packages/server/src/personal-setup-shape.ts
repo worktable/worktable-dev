@@ -3,6 +3,7 @@ import {
   HELP_EVIDENCE_IDS,
   HELP_ID_PATTERN,
   HELP_STATE_MAX,
+  LIBRARY_SKILL_MODES,
   SETUP_ITEM_IDS,
   type PersonalSetup,
 } from "@worktable/types/setup"
@@ -48,6 +49,7 @@ export const PersonalSetupSchema = z.object({
     z.partialRecord(z.enum(SETUP_ITEM_IDS), EvidenceSchema)
   ),
   hidden: z.boolean().optional(),
+  librarySkillMode: z.enum(LIBRARY_SKILL_MODES).optional().catch(undefined),
   welcomed: z.boolean().optional(),
   help: z
     .preprocess(

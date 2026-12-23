@@ -90,7 +90,7 @@ function ArchivedSkillDoc({
         {archived.space ? "Space Archived" : "Doc Archived"}
       </p>
       <p className="mt-0.5 text-sm text-muted-foreground">
-        Agents still follow the approved version.
+        Agents still have the approved version.
       </p>
       <div className="mt-3 flex gap-2">
         <Button size="sm" disabled={pending} onClick={() => void restore()}>

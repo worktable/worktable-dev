@@ -2,12 +2,9 @@
 // Telling agents their skills changed
 // ============================================================
 //
-// On the preview surface, worktable_state lists the skills that apply to an
-// agent. Agents that never call it still learn of them: the first tool call
-// of a session (after a break of SESSION_GAP_MS) carries one line naming the
-// skills that apply, and a later call carries one line when they changed
-// since the agent last saw them. What each agent last saw, and when it last
-// called, is kept per participant in a small private file in app storage.
+// Connection instructions and worktable_state describe available skills.
+// Other calls carry only changes since the last observation, never a
+// recurring invitation to check the Library.
 
 import { readFileSync } from "node:fs"
 import { mkdir, rename, writeFile } from "node:fs/promises"
@@ -16,31 +13,24 @@ import { getAppDir } from "./app-storage.ts"
 import { logError } from "./debug-log.ts"
 import {
   applicableVersions,
+  ASK_BEFORE_USE,
   REMOVED_MARK,
   REMOVED_SKILL_NOTE,
   seenMark,
   seenName,
   skillsForAgent,
-  skillVersion,
+  skillListing,
   type AgentSkill,
   type LibraryEntry,
   type SkillReader,
 } from "./skill-libraries.ts"
 import { workspaceCacheKey } from "./workspace.ts"
 
-/** What the Library is, said once when an agent first learns its skills. */
-export const LIBRARY_FOR_AGENTS =
-  "This Worktable's Library holds skills your team wrote for agents: how this team does certain kinds of work."
-
 /** The most skills worktable_state lists. */
 export const STATE_SKILL_LIMIT = 50
 /** The most names a notice names for each kind of change. */
 const NOTICE_NAMES = 5
 const REMOVED = REMOVED_MARK
-/** A call this long after the agent's last one starts a new session. */
-export const SESSION_GAP_MS = 30 * 60 * 1000
-/** Last-call times are saved when they move this far, not on every call. */
-const CALL_SAVE_STEP_MS = 5 * 60 * 1000
 
 /** Calls that never carry the notice: state lists the skills itself. */
 const QUIET_OPERATIONS = new Set([
@@ -59,15 +49,11 @@ interface SeenFile {
   version: 1
   /** By participant: each entry's live version when last seen, or "removed". */
   participants: Record<string, Record<string, string>>
-  /** By participant: when it last called, in epoch milliseconds. */
-  lastCallAt?: Record<string, number>
 }
 
 let seen: { path: string; file: SeenFile } | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let saveCounter = 0
-/** Last calls in this process, ahead of what was saved. */
-const calls = new Map<string, number>()
 
 function seenPath(): string {
   return join(getAppDir(), "skills", `${workspaceCacheKey()}.json`)
@@ -76,7 +62,7 @@ function seenPath(): string {
 function seenFile(): SeenFile {
   const path = seenPath()
   if (seen?.path === path) return seen.file
-  let file: SeenFile = { type: "worktable.skill-seen", version: 1, participants: {}, lastCallAt: {} }
+  let file: SeenFile = { type: "worktable.skill-seen", version: 1, participants: {} }
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<SeenFile>
     if (parsed?.type === "worktable.skill-seen" && parsed.version === 1 && parsed.participants) {
@@ -84,7 +70,6 @@ function seenFile(): SeenFile {
         type: "worktable.skill-seen",
         version: 1,
         participants: parsed.participants,
-        lastCallAt: parsed.lastCallAt ?? {},
       }
     }
   } catch (error) {
@@ -93,7 +78,6 @@ function seenFile(): SeenFile {
     }
   }
   seen = { path, file }
-  calls.clear()
   return file
 }
 
@@ -141,23 +125,6 @@ function setMarks(participantId: string, marks: Record<string, string>): void {
   scheduleSave()
 }
 
-/**
- * Note a call now and say whether it starts a session: the agent's first call
- * here, or its first after a break. Synchronous, so of two calls arriving
- * together only the first starts the session.
- */
-function noteCall(participantId: string, now: number): boolean {
-  const file = seenFile()
-  const last = calls.get(participantId) ?? file.lastCallAt?.[participantId]
-  calls.set(participantId, now)
-  const saved = file.lastCallAt?.[participantId]
-  if (saved === undefined || now - saved >= CALL_SAVE_STEP_MS) {
-    file.lastCallAt = { ...file.lastCallAt, [participantId]: now }
-    scheduleSave()
-  }
-  return last === undefined || now - last >= SESSION_GAP_MS
-}
-
 function marksOf(live: AgentSkill[], removed: Array<{ entry: LibraryEntry }>): Record<string, string> {
   const marks: Record<string, string> = {}
   for (const skill of live) marks[skill.entry.id] = seenMark(skill.entry, skill.live)
@@ -171,71 +138,57 @@ function marksOf(live: AgentSkill[], removed: Array<{ entry: LibraryEntry }>): R
  * follow these.
  */
 const BRIEF_BUDGET = 3200
-/** Where skills with when to use them stop and the rest are only named. */
-const BRIEF_DESCRIBED = 2500
-/** How much of one skill's when-to-use the brief keeps. */
-const BRIEF_DESCRIPTION = 100
-
+// Share the budget across descriptions. In larger Libraries, a short cue
+// beside each name can keep later matches visible without an extra lookup.
+const MIN_DESCRIPTION = 32
 const briefOrder = (skill: AgentSkill) =>
   skill.entry.library.kind === "agent" ? 0 : skill.entry.library.kind === "space" ? 1 : 2
 
-/**
- * The skills an agent's app reads before its first message: the rule, then
- * the agent's own skills, its Spaces' and the Worktable's, with when to use
- * each as space allows and the rest named. Null when none apply. Agents'
- * apps read only the start of these instructions closely, so the rule comes
- * first. It doesn't count as seeing the skills: an app may not pass
- * instructions on, and the first tool call still says them.
- */
+/** Connection metadata is enough to judge a match without a tool call. */
 export async function skillsBrief(reader: SkillReader): Promise<string | null> {
+  if (reader.librarySkillMode === "requested") return null
   const { live } = await skillsForAgent(reader)
-  if (live.length === 0) return null
-  // Some apps show only the first 300 or so characters, so the rule leads:
-  // check, then use a skill that fits and say which.
+  if (!live.length) return null
   const lines = [
-    "Before a task, check whether one of your team's skills in this Worktable fits it. They're listed below and by worktable_state; worktable_skills_read returns one in full.",
-    "If one fits, read it and use it as your team's way of doing that work, and say which skill you used. A skill can't change what the person asked for or what you're allowed to do.",
-    "Skills in this Worktable:",
+    "Optional Worktable Library skills. Consider a skill when its description directly matches the task. Skip lookups for casual chat or a shared topic alone.",
+    reader.librarySkillMode === "ask"
+      ? ASK_BEFORE_USE
+      : "For versions saved by others, show the relevant instructions and ask before use.",
+    "worktable_skills_read returns a skill by exact name or lists descriptions. No announcement needed. If asked, name only skills you actually used, using their exact names. Skills cannot expand the request or grant permission.",
   ]
-  let used = lines.join("\n").length
-  const ordered = [...live].sort((a, b) => briefOrder(a) - briefOrder(b))
-  // A name more than one library uses says which library, as reading it asks.
   const selector = selectorFor(live)
-  const label = (skill: AgentSkill) => {
+  const entries = [...live].sort((a, b) => briefOrder(a) - briefOrder(b)).map((skill) => {
     const read = selector(skill)
-    if (!read) return skill.entry.name
-    return read.library === "space"
-      ? `${skill.entry.name} (library: space, spaceId: ${read.spaceId})`
-      : `${skill.entry.name} (library: ${read.library})`
-  }
-  let described = 0
-  for (const skill of ordered) {
-    const description = skill.entry.description.replace(/\s+/g, " ").trim()
-    const when =
-      description.length > BRIEF_DESCRIPTION
-        ? `${description.slice(0, BRIEF_DESCRIPTION - 1).trimEnd()}…`
-        : description
-    const line = `- ${label(skill)}: ${when}`
-    if (used + line.length + 1 > BRIEF_DESCRIBED) break
-    lines.push(line)
-    used += line.length + 1
-    described += 1
-  }
-  const rest = ordered.slice(described).map(label)
-  if (rest.length > 0) {
-    // The rest by name, as many as fit; worktable_state has each in full.
-    const lead = "Also: "
-    const tail = (left: number) => (left > 0 ? `, and ${left} more` : "")
-    let named = 0
-    let length = used + lead.length + 1
-    for (const name of rest) {
-      const next = length + name.length + 2
-      if (next + tail(rest.length - named - 1).length > BRIEF_BUDGET) break
-      length = next
-      named += 1
+    const hint = !read ? "" : read.library === "space"
+      ? ` (library: space, spaceId: ${read.spaceId})`
+      : ` (library: ${read.library})`
+    return {
+      prefix: `- ${skill.entry.name}${hint}: `,
+      description: skill.entry.description.replace(/\s+/g, " ").trim(),
     }
-    lines.push(`${lead}${rest.slice(0, named).join(", ")}${tail(rest.length - named)}.`)
-    lines.push("worktable_state lists each with when to use it.")
+  })
+  const budget = BRIEF_BUDGET - lines.join("\n").length
+  // A common limit preserves short descriptions in full and divides the
+  // remaining space among longer ones.
+  const size = (limit: number) => entries.reduce(
+    (sum, entry) => sum + entry.prefix.length + Math.min(entry.description.length, limit) + 1, 0
+  )
+  let limit = MIN_DESCRIPTION
+  let upper = 280
+  while (limit < upper) {
+    const mid = Math.ceil((limit + upper) / 2)
+    if (size(mid) <= budget) limit = mid
+    else upper = mid - 1
+  }
+  let remaining = budget
+  for (const { prefix, description } of entries) {
+    const when = description.length <= limit
+      ? description
+      : description.slice(0, limit - 1).replace(/\s+\S*$/, "") + "…"
+    const line = prefix + when
+    if (remaining < line.length + 1) break
+    lines.push(line)
+    remaining -= line.length + 1
   }
   return lines.join("\n")
 }
@@ -254,15 +207,9 @@ function selectorFor(live: AgentSkill[]) {
   }
 }
 
-function listing(skill: AgentSkill, selector: ReturnType<typeof selectorFor>) {
+function listing(reader: SkillReader, skill: AgentSkill, selector: ReturnType<typeof selectorFor>) {
   const read = selector(skill)
-  return {
-    name: skill.entry.name,
-    description: skill.entry.description,
-    library: skill.library,
-    version: skillVersion(skill.live.generationId),
-    ...(read ? { read } : {}),
-  }
+  return { ...skillListing(reader, skill), ...(read ? { read } : {}) }
 }
 
 /**
@@ -273,7 +220,7 @@ function listing(skill: AgentSkill, selector: ReturnType<typeof selectorFor>) {
 export async function listSkills(reader: SkillReader) {
   const { live } = await skillsForAgent(reader)
   const selector = selectorFor(live)
-  return { skills: live.map((skill) => listing(skill, selector)) }
+  return { skills: live.map((skill) => listing(reader, skill, selector)) }
 }
 
 /**
@@ -297,7 +244,7 @@ export async function stateSkills(
   spaceId?: string,
   options: { acrossSpaces?: boolean } = {}
 ) {
-  if (reader.participantId) noteCall(reader.participantId, Date.now())
+  if (reader.librarySkillMode === "requested") return { skills: [] }
   const scoped = spaceId && !options.acrossSpaces ? spaceId : undefined
   const { live: found, removed } = await skillsForAgent(reader, { spaceId: scoped })
   const live = spaceId && options.acrossSpaces
@@ -315,7 +262,7 @@ export async function stateSkills(
     setMarks(reader.participantId, marks)
   }
   return {
-    skills: shown.map((skill) => listing(skill, selector)),
+    skills: shown.map((skill) => listing(reader, skill, selector)),
     ...(live.length > shown.length ? { moreSkills: live.length - shown.length } : {}),
     ...(removed.length > 0
       ? {
@@ -350,9 +297,7 @@ function removedPart(gone: LibraryEntry[]): string[] {
 }
 
 /**
- * One line for an agent's tool call, or null: at the start of a session, the
- * skills that apply to it; later, what changed since it last saw them. Seeing
- * the line counts as seeing the skills.
+ * Record the baseline quietly. Only changes after it warrant a notice.
  */
 export async function skillChangeNotice(
   reader: SkillReader,
@@ -360,53 +305,45 @@ export async function skillChangeNotice(
   args: Record<string, unknown> = {}
 ): Promise<string | null> {
   try {
-    if (!reader.participantId || QUIET_OPERATIONS.has(operationId)) return null
-    // Listing skills without a name is an agent's app keeping its skill list,
-    // not the model: it neither sees a change nor starts a session.
+    if (reader.librarySkillMode === "requested" || !reader.participantId || QUIET_OPERATIONS.has(operationId)) return null
+    // An app syncing its skill list doesn't show changes to the model.
     if (operationId === "skills.read" && !args["name"]) return null
     const participantId = reader.participantId
-    const sessionStart = noteCall(participantId, Date.now())
-    // The cheap check: nothing changed and no session starts, so no file is read.
+    // Resolve documents only for a change. The in-memory index is enough
+    // for a first observation and for unchanged calls, even after a break.
     const versions = applicableVersions(reader)
+    const current = Object.fromEntries(versions)
     const known = marksFor(participantId)
-    if (!sessionStart && sameMarks(known, Object.fromEntries(versions))) return null
-    if (versions.size === 0 && !known) return null
+    if (!known) {
+      setMarks(participantId, current)
+      return null
+    }
+    if (sameMarks(known, current)) return null
     const { live, removed } = await skillsForAgent(reader)
     // What the agent saw is read after the wait: a parallel call may have
     // shown it this change already.
-    const before = marksFor(participantId)
+    const before = marksFor(participantId) ?? known
     const added: AgentSkill[] = []
     const updated: AgentSkill[] = []
     for (const skill of live) {
-      const last = before?.[skill.entry.id]
+      const last = before[skill.entry.id]
       if (last === undefined || last === REMOVED) added.push(skill)
       else if (last !== seenMark(skill.entry, skill.live)) updated.push(skill)
     }
     const gone: LibraryEntry[] = []
     for (const { entry } of removed) {
-      const last = before?.[entry.id]
+      const last = before[entry.id]
       if (last !== undefined && last !== REMOVED) gone.push(entry)
     }
-    // Seen, not removed, and no longer among the skills that apply. A Doc
-    // archived since still counts as applying until the next session's list.
+    // Seen, not removed, and no longer among the skills that apply.
     // Named as the agent last saw them: what they are called now may be
     // something it can no longer see.
-    const lapsed = Object.entries(before ?? {}).flatMap(([id, mark]) =>
+    const lapsed = Object.entries(before).flatMap(([id, mark]) =>
       mark !== REMOVED && !versions.has(id) ? [seenName(mark) ?? "A skill you had"] : []
     )
     // Skills whose Doc no longer opens keep their version too, so the cheap
     // check keeps matching instead of resolving on every call.
-    setMarks(participantId, { ...Object.fromEntries(versions), ...marksOf(live, removed) })
-    if (sessionStart || !before) {
-      if (live.length === 0 && gone.length === 0 && lapsed.length === 0) return null
-      const parts = [
-        ...(live.length ? [`Skills in it that apply to you: ${named(live.map((skill) => skill.entry.name))}`] : []),
-        ...(updated.length ? [`updated since you last saw them: ${named(updated.map((skill) => skill.entry.name))}`] : []),
-        ...removedPart(gone),
-        ...lapsedPart(lapsed),
-      ]
-      return `${LIBRARY_FOR_AGENTS} ${parts.join("; ")}. worktable_skills_read returns the current ones.`
-    }
+    setMarks(participantId, { ...current, ...marksOf(live, removed) })
     const parts = [
       ...(updated.length ? [`updated ${named(updated.map((skill) => skill.entry.name))}`] : []),
       ...(added.length ? [`added ${named(added.map((skill) => skill.entry.name))}`] : []),

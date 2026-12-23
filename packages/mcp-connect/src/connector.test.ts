@@ -16,7 +16,7 @@ import {
 } from "./connector.ts"
 import { setUpCatalogSkills } from "./skill-catalog.ts"
 import { offerAgentRules } from "./agent-rules.ts"
-import { AGENT_RULES_LINE } from "@worktable/types/agent-rules"
+import { CODEX_AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 
 interface FakeHostOptions {
   client?: string
@@ -408,7 +408,7 @@ describe("connector transaction model", () => {
         )
       ).toBe(0)
       expect(readFileSync(join(codexHome, "AGENTS.md"), "utf8")).toContain(
-        AGENT_RULES_LINE
+        CODEX_AGENT_RULES_LINE
       )
       expect(notes).toEqual([["https://worktable.example", "wt_replacement"]])
 

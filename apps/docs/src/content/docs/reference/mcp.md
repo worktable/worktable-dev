@@ -28,13 +28,13 @@ can still be searched and read through the ordinary Doc tools, but MCP never
 promotes them to instructions.
 
 Your team's skills come from the [Library](/concepts/#library), not from a
-folder. `worktable_state` lists the skills that apply to the agent, and
+folder. `worktable_state` can list available skills, and
 `worktable_skills_read` reads one by name, or lists them without a name.
 `worktable_skills_write` proposes adding a Doc, changing a skill or removing
-one; nothing changes until a person approves it. After a skill changes, the
-agent's next tool call says so. Apps that support Skills over MCP
-(`io.modelcontextprotocol/skills`) also get the skills as `skill://`
-resources.
+one; nothing changes until a person approves it. [Library preferences](/agents/skills/#your-teams-skills)
+control suggestions and change notices. Apps that support Skills over MCP
+(`io.modelcontextprotocol/skills`) receive only automatically usable versions
+as `skill://` resources.
 
 `worktable_files_read` works across Docs, HTML Docs, drawings, and other
 registered file formats. Without `path` it lists a Space's files, filtered by

@@ -12,7 +12,7 @@ skills does not connect an agent.
 | Skill | Purpose |
 | --- | --- |
 | [Set up Worktable](/agents/setup/) | Install or connect Worktable for a user and verify access. |
-| [Check the Library](/agents/library-check/) | Check whether your team has a skill for the task, and use it. |
+| [Find a skill](/agents/library-check/) | Look up a Library skill on request. |
 | [Find context](/agents/find-context/) | Retrieve sources and answer without changing the workspace. |
 | [Edit documents](/agents/writing-docs/) | Create and revise prose while preserving existing work. |
 | [Build HTML](/agents/building-widgets/) | Build and verify interactive HTML docs. |
@@ -23,7 +23,7 @@ skills does not connect an agent.
 The workflow skills are short. Each tells the agent to read its guide from
 the connected Worktable with `worktable_guidance`, so a copy that an app never
 updates still follows the current guide. Each page shows that guide. Set up
-Worktable and Check the Library hold their full instructions.
+Worktable and Find a skill hold their full instructions.
 
 Copy a skill for a one-off instruction, or download the complete package, with
 supporting files and license, to install by hand. The
@@ -36,6 +36,32 @@ Your team can also keep its own skills as Docs in the
 [Library](/concepts/#library). Agents get the version someone saved. When an
 agent suggests a new skill or a change, it waits until a person approves it.
 
+Choose **Library → Preferences** to tell your own agents how to use skills
+in this Worktable. This leaves other people's preferences and shared team
+agents alone.
+
+- **When relevant** is the default. Agents can use a version you saved when
+  its description directly matches the task. For a version someone else
+  saved, agents should show the relevant instructions and ask you first.
+- **Ask first** asks agents to show you the relevant instructions and wait
+  for approval before applying any Library skill.
+- **Only when requested** leaves skills out of connection instructions,
+  workspace summaries and automatic suggestions. You can still ask an
+  agent to list or read a skill by name.
+
+Reconnect after a change to refresh the instructions. Agents decide how
+to follow them. Your agent's own rules or an older installed copy of Check
+the Library may still tell it to check on every task. Review those rules
+separately. The optional rule in Getting Started asks the agent to check
+for a direct match when you ask it to create or change something. The
+general and Codex rules suggest checking the workspace summary once if
+no descriptions are visible. With **Only when requested**, that summary
+leaves out skills. To skip the check entirely, remove the skill instructions
+from the agent's rule.
+
+Built-in workflows such as **Find context** and **Edit documents** help
+agents operate Worktable. Library preferences don't turn those off.
+
 The Library is for how your team works. A skill that comes with a tool stays
 with that tool, and a skill about one codebase stays in its repository.
 
@@ -43,7 +69,7 @@ with that tool, and a skill about one codebase stays in its repository.
 
 Plugins already include skills, so don't install a second copy:
 
-- The general Worktable plugin bundles every skill except Set up Worktable,
+- The general Worktable plugin bundles the six workflow skills
   along with its **Cloud** MCP connection.
 - Worktable Skills bundles the same skills without a connection. The connect
   command, for a Worktable on Cloud or anywhere else, installs it in Claude Code,
@@ -58,10 +84,8 @@ Plugins already include skills, so don't install a second copy:
   serves, and Kiro gets them the same way as a Power, with `kiro-cli`.
 - OpenCode and Kilo load the same skills from a [skills address](#skills-address).
   The connect command adds it.
-- The Hermes plugin bundles the same skills except Check the Library. Hermes
-  lists your team's skills itself.
-- The OpenClaw plugin bundles all of them except Check the Library, for the
-  same reason.
+- Hermes and OpenClaw bundle the same six workflows and list team skills
+  separately. Restart the agent to clear any cached suggestions.
 
 To add only Set up Worktable, download its package from the
 [Set up Worktable](/agents/setup/) page into your client's skills folder.
@@ -118,7 +142,7 @@ address replaces a copied one with the same name.
 The Gemini app takes one skill folder and never updates it. Download
 [worktable.tar](/downloads/skills/gemini/worktable.tar), unpack it, and in
 Gemini on the web or on Mac open **Customize**, then **Skills**, and upload the
-`worktable` folder. It checks your team's Library and names each workflow
+`worktable` folder. It can look up team skills on request and names each workflow
 guide, which the connected Worktable keeps current, so it counts once toward
 Gemini's 100 active skills. Or save its
 [SKILL.md](/downloads/skills/gemini/worktable/SKILL.md) in a folder named

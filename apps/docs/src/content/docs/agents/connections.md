@@ -60,9 +60,10 @@ turned it off.
 Setup then asks whether to add Worktable to each agent's own rules, the file
 it reads in every session. The rule asks the agent to save work in Worktable
 and check for a matching [Library skill](/agents/skills/) when you ask it to
-create or change something. It uses the descriptions it already has or checks
-the workspace summary once if none are visible. It skips this check for
-conversation and explanations.
+create or change something. It skips this check for conversation and
+explanations. If no skill descriptions are visible, the Codex and general
+rules suggest checking the workspace summary once. The Claude Code rule
+uses the descriptions already in context.
 
 Yes is the default. Pass `--rules` to add it
 without the question, or `--no-rules` to skip it. When nobody can answer, such

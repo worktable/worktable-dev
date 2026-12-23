@@ -6,18 +6,21 @@ import type { ConnectorInstallableMcpClientId } from "./mcp-clients"
 const SAVE_WORK =
   "I keep my work in Worktable. When I ask for a draft, plan or other reusable result “here” or “in chat”, deliver it first, then ask “Want me to save this in Worktable?” and wait for my answer. Skip saving and offers for “chat only”, “don’t save”, quick answers and code snippets. When I specify no destination for writing, plans, research or tracking, save the work in Worktable without asking. Check Worktable for missing context before asking me."
 
+const CHECK_DELIVERABLE =
+  "When I ask you to create or change something, including a small code or copy edit, first check whether my team has a Worktable skill for that specific deliverable. Use the descriptions in context or, if none are visible, check worktable_state once. For a direct match, read it by exact name with worktable_skills_read and follow it subject to its approval instructions. Skip this for casual conversation, explanations and topic overlap alone."
+
 /**
  * The line people keep in their agent's own rules, which the agent reads in
  * every session. It is what makes an agent save work in Worktable without
  * being asked, so setup offers to add it and the web shows it to copy.
  */
 export const AGENT_RULES_LINE =
-  `${SAVE_WORK} When I ask you to create or change something, first check whether my team has a Worktable skill for that specific deliverable. Use the descriptions in context or, if none are visible, check worktable_state once. Read only a direct match by exact name and respect its approval instructions. Skip this for casual conversation, explanations and topic overlap alone. No need to announce the check.`
+  `${SAVE_WORK} ${CHECK_DELIVERABLE} Keep routine checks quiet. Describe searches and saves plainly. Use the word “skill” only for an exact Library name you have read.`
 
 // Codex can call a routine search or save a "skill" in progress messages.
 // Giving examples of updates made Claude Code start announcing more checks.
 export const CODEX_AGENT_RULES_LINE =
-  `Describe Worktable actions plainly in updates (“I’ll look up the notes”, “I’ll save the draft”). Reserve the word “skill” for an exact Library name you have read. ${SAVE_WORK} When I ask you to create or change something, including a small code or copy edit, first check whether my team has a Worktable skill for that specific deliverable. Use the descriptions in context or, if none are visible, check worktable_state once. For a direct match, read it by exact name with worktable_skills_read and follow it subject to its approval instructions. Skip this for casual conversation, explanations and topic overlap alone.`
+  `Describe Worktable actions plainly in updates (“I’ll look up the notes”, “I’ll save the draft”). Reserve the word “skill” for an exact Library name you have read. ${SAVE_WORK} ${CHECK_DELIVERABLE}`
 
 export const CLAUDE_CODE_AGENT_RULES_LINE =
   `${SAVE_WORK} Silently apply team skills that directly match what I ask you to create or edit. Use descriptions in context. Read each match by exact name and respect its approval instructions. Skip chat, explanations and topic overlap. Keep routine checks and formatting choices out of replies. Explain unexpected effects or conflicts with my request. Mention skills only when I ask or need to approve one. Don’t guess to fill a template.`

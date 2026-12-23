@@ -25,7 +25,8 @@ interface Message {
  * Whether these messages come from an app that shows panels. A 2026-07-28
  * request says so every time. Earlier revisions say it only when they
  * connect, so there the session they were given says it, and so does a call
- * that names the panel.
+ * that names the panel. Cloud's router sends each call alone in an earlier
+ * revision, and says it for the app the way a 2026-07-28 request does.
  */
 export function wantsPanel(
   messages: Message[],
@@ -35,11 +36,8 @@ export function wantsPanel(
   if (!modern && isPanelSession(headers.get(SESSION_HEADER))) return true
   return messages.some(
     (message) =>
-      declaresUi(
-        modern
-          ? message.params?._meta?.[CLIENT_CAPABILITIES_META_KEY]
-          : message.params?.capabilities
-      ) ||
+      declaresUi(message.params?._meta?.[CLIENT_CAPABILITIES_META_KEY]) ||
+      (!modern && declaresUi(message.params?.capabilities)) ||
       isPanelUri(message.params?.uri) ||
       (message.method === "tools/call" &&
         PANEL_TOOLS.has(String(message.params?.name)))

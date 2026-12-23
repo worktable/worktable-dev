@@ -245,8 +245,14 @@ export function registerCompanyKnowledgeTools(
     notice?: (operationId: string) => Promise<string | null>
     /** An agent waiting for an owner or admin to approve it here. */
     joinPending?: boolean
+    /** What a tool's `_meta` says of who may call it, beside the panel. */
+    callers?: (name: string) => object
   }
 ): void {
+  const metadataFor = (name: string) => {
+    const metadata = oauthToolMetadata()
+    return { ...metadata, _meta: { ...metadata._meta, ...options.callers?.(name) } }
+  }
   const worktable = () => (options.surface === "preview" ? worktableLabel() : null)
   // Notices go beside results.
   const searchOutput = SearchOutput.extend({ notices: z.string().optional() })
@@ -266,7 +272,7 @@ export function registerCompanyKnowledgeTools(
         idempotentHint: true,
         openWorldHint: false,
       },
-      ...oauthToolMetadata(),
+      ...metadataFor("search"),
     },
     async ({ query }) => measureMcpCall("search", "search.query", async () => withNotice(namingWorktable(await (async () => {
       if (options.joinPending) return mkJoinPendingErr()
@@ -367,7 +373,7 @@ export function registerCompanyKnowledgeTools(
         idempotentHint: true,
         openWorldHint: false,
       },
-      ...oauthToolMetadata(),
+      ...metadataFor("fetch"),
     },
     async ({ id }) => measureMcpCall("fetch", "company_knowledge.fetch", async () => withNotice(namingWorktable(await (async () => {
       if (options.joinPending) return mkJoinPendingErr()

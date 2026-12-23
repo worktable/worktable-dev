@@ -10,7 +10,7 @@
  * A Worktable serves it, and so does a router in front of several.
  */
 
-import { PANEL_LOAD, PANEL_META, PANEL_MIME, PANEL_SHOW, PANEL_URI } from "./panel.ts"
+import { PANEL_LOAD, PANEL_META, PANEL_MIME, PANEL_URI } from "./panel.ts"
 
 const DISPLAY = {
   availableDisplayModes: ["inline", "fullscreen"],
@@ -51,7 +51,7 @@ export function panelContents(uri: string = PANEL_URI) {
 const LOADER = String.raw`
 (function () {
   "use strict"
-  var LOAD = "${PANEL_LOAD}", SHOW = "${PANEL_SHOW}", META = "${PANEL_META}"
+  var LOAD = "${PANEL_LOAD}", META = "${PANEL_META}"
   var boot = document.getElementById("boot")
 
   // ---- Host: JSON-RPC over postMessage ----
@@ -136,20 +136,16 @@ const LOADER = String.raw`
     for (var k in extra) out[k] = extra[k]
     return out
   }
-  function firstResult() {
+  // Only what the tool answered says it: the panel can't ask for a page
+  // itself, or it could ask for one in another Worktable. The answer can take
+  // a while when that Worktable was asleep.
+  function findStart() {
     return new Promise(function (resolve) {
       on("ui/notifications/tool-result", resolve)
-      // Some hosts reopen a panel without what the tool answered.
-      setTimeout(function () { resolve(null) }, 8000)
-    })
-  }
-  function findStart() {
-    return firstResult().then(function (result) {
-      var meta = result && result._meta && result._meta[META]
-      if (meta) return meta
+      setTimeout(function () { resolve(null) }, 60000)
+    }).then(function (result) {
       if (result && result.isError) refuse(result)
-      var input = last["ui/notifications/tool-input"]
-      return call(SHOW, (input && input.arguments) || {}).then(function (r) { return r.meta })
+      return result && result._meta && result._meta[META]
     })
   }
 

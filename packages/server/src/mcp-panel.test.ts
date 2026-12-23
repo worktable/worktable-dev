@@ -101,8 +101,8 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
       )
     ).result
   const call = (name: string, args: object = {}) => request("tools/call", { name, arguments: args })
-  const panelTools = async () =>
-    ((await request("tools/list")).tools as { name: string }[]).map(({ name }) => name).filter((name) => PANEL_TOOLS.includes(name)).sort()
+  const tools = async () => (await request("tools/list")).tools as { name: string; _meta?: { ui?: { visibility?: string[] } } }[]
+  const panelTools = async () => (await tools()).map(({ name }) => name).filter((name) => PANEL_TOOLS.includes(name)).sort()
   /** The panel itself, opened on the plan: its calls carry the key it was given. */
   const open = async () => {
     const shown = await call("worktable_show", { spaceId: "launch", path: "plan" })
@@ -117,7 +117,7 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
       type: (args: object) => ask("worktable_panel_type", args),
     }
   }
-  return { post, request, call, panelTools, open }
+  return { post, request, call, tools, panelTools, open }
 }
 
 it("offers the panel only on the preview surface, to an app that shows one", async () => {
@@ -148,11 +148,22 @@ it("tells an agent to show a page it made, once and only where it can", async ()
   const edited = await chat.call("worktable_docs_write", { ...write("new"), content: "# Newer", expectedRevision: revision })
   expect(edited.isError).toBeFalsy()
   expect(JSON.stringify(edited)).not.toContain("worktable_show")
+  // Cloud's router calls in an earlier revision, and says what the app shows.
+  const routed = async (_meta: object) =>
+    JSON.stringify((await chat.post("tools/call", { name: "worktable_docs_write", arguments: write(`routed-${Object.keys(_meta).length}`), _meta }, { "mcp-protocol-version": "2025-06-18" })).result)
+  expect(await routed({ "io.modelcontextprotocol/clientCapabilities": { extensions: UI } })).toContain("worktable_show")
+  expect(await routed({})).not.toContain("worktable_show")
   // A link to send the page through isn't a page yet.
   const link = await chat.call("worktable_html_write", { spaceId: "launch", name: "Later", lifetime: "durable", upload: true })
   expect(link.isError).toBeFalsy()
   expect(JSON.stringify(link)).not.toContain("worktable_show")
   expect(JSON.stringify(await (await app(["*"], {})).call("worktable_docs_write", write("other")))).not.toContain("worktable_show")
+})
+
+it("lets the panel's page call the panel's tools and no other", async () => {
+  // Apps refuse a panel's call to a tool that isn't marked for it.
+  for (const { name, _meta } of await (await app()).tools())
+    expect([name, _meta?.ui?.visibility]).toEqual([name, [name.startsWith("worktable_panel_") ? "app" : "model"]])
 })
 
 it("keeps the panel's key from the model and refuses calls without it", async () => {

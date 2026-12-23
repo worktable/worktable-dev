@@ -18,6 +18,7 @@ import {
   PANEL_SHOW,
   PANEL_TYPE,
   PANEL_URI,
+  toolCallers,
 } from "@worktable/mcp-router"
 import {
   documentReferenceHref,
@@ -176,9 +177,8 @@ export function registerPanelTools(
   const auth = oauthToolMetadata()
   const show = {
     ...auth._meta,
-    ui: { resourceUri: PANEL_URI, visibility: ["model", "app"] },
+    ui: { resourceUri: PANEL_URI, ...toolCallers(PANEL_SHOW) },
     "openai/outputTemplate": PANEL_URI,
-    "openai/widgetAccessible": true,
     "openai/toolInvocation/invoking": "Opening Worktable",
     "openai/toolInvocation/invoked": "Opened Worktable",
     // Also from the app's own menus, where it opens on recent pages.
@@ -188,7 +188,7 @@ export function registerPanelTools(
   }
   const panelOnly = {
     ...auth._meta,
-    ui: { visibility: ["app"] },
+    ui: toolCallers(PANEL_LOAD),
     "openai/widgetAccessible": true,
     "openai/visibility": "private",
   }

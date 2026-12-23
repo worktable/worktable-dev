@@ -30,5 +30,7 @@ export {
   PANEL_URI,
   SESSION_HEADER,
   panelSessionId,
+  toolCallers,
   UI_EXTENSION,
+  withToolCallers,
 } from "./panel.ts"

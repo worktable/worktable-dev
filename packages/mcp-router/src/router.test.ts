@@ -405,6 +405,21 @@ describe("a router across three Worktables", () => {
     expect(acme.calls.at(-1)).toEqual({ name: "worktable_panel_save", args: { key: "k" } })
   })
 
+  it("lets a panel call only the panel's tools, whatever the Default says", () => {
+    const { router } = setup()
+    const open = { ui: { visibility: ["model", "app"] }, kept: true }
+    const listed = router.listTools([
+      { name: "worktable_show", inputSchema: { type: "object" }, _meta: { ui: { ...open.ui, resourceUri: "ui://worktable/panel" } } },
+      { name: "worktable_docs_write", inputSchema: { type: "object" }, _meta: open },
+      { name: "worktable_panel_load", inputSchema: { type: "object" } },
+    ])
+    expect(listed.map((tool) => (tool as { _meta?: unknown })._meta)).toEqual([
+      { ui: { resourceUri: "ui://worktable/panel", visibility: ["model"] } },
+      { ui: { visibility: ["model"] }, kept: true },
+      { ui: { visibility: ["app"] } },
+    ])
+  })
+
   it("hands back a pending answer that never reached the agent on its next wait", async () => {
     const { acme, call } = setup()
     const start = data(await call("worktable_pending", {}))

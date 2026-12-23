@@ -10,6 +10,7 @@ import { StorageLimitError } from "../storage-limit.ts"
 import { TeamAccessError, currentRequestIdentity } from "../team-policy.ts"
 import { passageTargetForReader, readsDocs } from "../annotation-store.ts"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { toolCallers } from "@worktable/mcp-router"
 import type { McpSurface } from "./surface.ts"
 import { ok, mkAccessErr, mkErr, mkJoinPendingErr, JOIN_PENDING_MESSAGE } from "./helpers.ts"
 import {
@@ -562,8 +563,11 @@ export function registerTools(
   }, (name, args) => forgivenArguments(name, args, surface))
   const restoreToolListing = installOpenAiToolDescriptorCompatibility(server)
 
+  // Beside the panel, a tool says it isn't one of the panel's.
+  const callers = (name: string) => (options?.panel ? { ui: toolCallers(name) } : {})
   registerCompanyKnowledgeTools(server, {
     scopes,
+    callers,
     joinPending: options?.joinPending ?? false,
     surface,
     urlOrigin: urlOriginFor(),
@@ -598,6 +602,7 @@ export function registerTools(
         ...metadata,
         _meta: {
           ...metadata._meta,
+          ...callers(tool.name),
           // ChatGPT passes a file the user attached as a link to it.
           ...(tool.fileParams ? { "openai/fileParams": tool.fileParams } : {}),
         },

@@ -179,6 +179,9 @@ Worktable page beside a conversation. It is on the preview surface only
 - `packages/server/src/mcp/panel` answers it. The work is recorded as the
   person's and never exceeds the agent's own access. `api.ts` lists every
   request the panel may make; a page that needs a new one adds it there.
+- The page code comes from the Worktable it shows, which may not be the only
+  one the agent works in. Every other tool, `worktable_show` included, is
+  therefore marked for the agent only, and apps refuse a panel that calls it.
 
 An app that connects with an MCP revision before 2026-07-28 learns of the
 panel through a session id, which Worktable Link does not carry, so there the

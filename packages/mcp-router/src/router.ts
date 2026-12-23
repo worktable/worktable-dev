@@ -2,7 +2,7 @@ import type { PendingCursor } from "./cursor.ts"
 import type { Directory, WorktableEntry } from "./directory.ts"
 import { defaultUnreachable, outcomeUnknown, worktableRefused, worktableUnreachable, type RouterError } from "./errors.ts"
 import { mergePending, mergeSearch, mergeState, type PerWorktable } from "./merge.ts"
-import { PANEL_LISTEN, PANEL_LOAD, PANEL_SHOW } from "./panel.ts"
+import { PANEL_LISTEN, PANEL_LOAD, PANEL_SHOW, withToolCallers } from "./panel.ts"
 import { routeCall, withWorktableArgument, type Route } from "./route.ts"
 import { isNoAnswerInTime, isWorktableRefused, type Tool, type ToolResult } from "./tool.ts"
 
@@ -586,7 +586,7 @@ export function createRouter(host: RouterHost, options: RouterOptions = {}) {
         if (output && output.additionalProperties !== false) openOutput.add(tool.name)
         else openOutput.delete(tool.name)
       }
-      return withWorktableArgument(base)
+      return withToolCallers(withWorktableArgument(base))
     },
     callTool,
   }

@@ -81,6 +81,14 @@ export interface TokenIdentity {
    * Worktables it is in, so it needs no install made here first.
    */
   routedInstall?: true
+  /**
+   * The agent whose connection a person is working through, when they use a
+   * Worktable page inside another app (mcp/panel). The work is the person's,
+   * within what both of them may do: scopes are the agent's, and every Space
+   * check asks both. Nothing that needs the person alone (sharing, people,
+   * settings, allowing a page more access) is open to it.
+   */
+  through?: TokenIdentity
 }
 
 export interface TokenMetadata extends Omit<

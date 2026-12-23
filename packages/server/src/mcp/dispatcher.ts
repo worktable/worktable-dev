@@ -1204,7 +1204,7 @@ function storageNotice(surface: McpSurface | undefined) {
 }
 
 /** Whether an operation would add a new item to the Space it names. */
-async function addsToSpace(
+export async function addsToSpace(
   operationId: OperationId,
   args: Record<string, unknown>
 ): Promise<boolean> {

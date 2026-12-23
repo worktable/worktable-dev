@@ -2,6 +2,7 @@ import type { PendingCursor } from "./cursor.ts"
 import type { Directory, WorktableEntry } from "./directory.ts"
 import { defaultUnreachable, outcomeUnknown, worktableRefused, worktableUnreachable, type RouterError } from "./errors.ts"
 import { mergePending, mergeSearch, mergeState, type PerWorktable } from "./merge.ts"
+import { PANEL_LISTEN, PANEL_LOAD, PANEL_SHOW } from "./panel.ts"
 import { routeCall, withWorktableArgument, type Route } from "./route.ts"
 import { isNoAnswerInTime, isWorktableRefused, type Tool, type ToolResult } from "./tool.ts"
 
@@ -52,7 +53,8 @@ const DELIVERED_KEPT = 512
 export function createRouter(host: RouterHost, options: RouterOptions = {}) {
   const searchBudgetMs = options.searchBudgetMs ?? 1500
   const locateBudgetMs = options.locateBudgetMs ?? 5000
-  const readOnly = new Map<string, boolean>()
+  // A Default that isn't asked as an app with panels doesn't list these.
+  const readOnly = new Map<string, boolean>([PANEL_SHOW, PANEL_LOAD, PANEL_LISTEN].map((name) => [name, true]))
   /** Tools whose results may carry fields their output schema doesn't list. */
   const openOutput = new Set<string>()
   const located = new Map<string, string[]>()

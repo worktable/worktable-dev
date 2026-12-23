@@ -19,7 +19,9 @@ import { createHash } from "node:crypto"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { McpError } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
+import { PANEL_RESOURCE, panelContents } from "@worktable/mcp-router/panel-page"
 import { logError } from "../debug-log.ts"
+import { isPanelUri } from "./panel/extension.ts"
 import { liveSkillText, skillsForAgent, type AgentSkill, type SkillReader } from "../skill-libraries.ts"
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
@@ -111,9 +113,15 @@ export function skillsMethods(reader: () => Promise<SkillReader>) {
 const Params = z.looseObject({ uri: z.unknown().optional() }).optional()
 const method = (name: string) => z.object({ method: z.literal(name), params: Params })
 
-/** Serve the extension on a server whose capabilities declare it and resources. */
-export function registerSkillsExtension(server: McpServer, reader: () => Promise<SkillReader>): void {
-  const methods = skillsMethods(reader)
+/**
+ * Serve resources on a server whose capabilities declare them: the skills
+ * extension with a reader, and the panel's page when the app shows one.
+ */
+export function registerResources(
+  server: McpServer,
+  options: { skills?: () => Promise<SkillReader>; panel?: boolean }
+): void {
+  const methods = options.skills && skillsMethods(options.skills)
   const answer = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
       return await run()
@@ -123,8 +131,18 @@ export function registerSkillsExtension(server: McpServer, reader: () => Promise
     }
   }
   const low = server.server
-  low.setRequestHandler(method("skills/list"), () => answer(() => methods.list()) as never)
-  low.setRequestHandler(method("skills/get"), (request) => answer(() => methods.get(request.params)) as never)
-  low.setRequestHandler(method("resources/list"), () => answer(() => methods.resources()) as never)
-  low.setRequestHandler(method("resources/read"), (request) => answer(() => methods.read(request.params)) as never)
+  if (methods) {
+    low.setRequestHandler(method("skills/list"), () => answer(() => methods.list()) as never)
+    low.setRequestHandler(method("skills/get"), (request) => answer(() => methods.get(request.params)) as never)
+  }
+  const list = async () => ({
+    resources: [...(options.panel ? [PANEL_RESOURCE] : []), ...(methods ? (await methods.resources()).resources : [])],
+  })
+  const read = async (params: { uri?: unknown } | undefined) => {
+    if (options.panel && isPanelUri(params?.uri)) return panelContents(params.uri)
+    if (methods) return methods.read(params)
+    throw new SkillsError(`No resource at ${String(params?.uri)}.`)
+  }
+  low.setRequestHandler(method("resources/list"), () => answer(list) as never)
+  low.setRequestHandler(method("resources/read"), (request) => answer(() => read(request.params)) as never)
 }

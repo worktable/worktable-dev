@@ -79,6 +79,7 @@ const ROUTER_SOURCES = [
   "src/ids.ts",
   "src/index.ts",
   "src/merge.ts",
+  "src/panel.ts",
   "src/pending-tasks.ts",
   "src/route.ts",
   "src/router.ts",

@@ -3,6 +3,7 @@
 declare function atob(data: string): string
 declare function setTimeout(handler: () => void, ms: number): unknown
 declare function clearTimeout(id: unknown): void
+declare const crypto: { randomUUID(): string }
 
 interface AbortSignal {
   readonly aborted: boolean

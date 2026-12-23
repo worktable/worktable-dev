@@ -17,8 +17,21 @@ import type { TeamRole } from "@worktable/types"
 import { fetchJSON, fetchVoid, type ReadOptions } from "./http.ts"
 
 export type SpaceView = SpaceFile & {
-  permissions?: { edit: boolean; manage: boolean; shared?: boolean; accessKey?: string };
+  permissions?: {
+    edit: boolean;
+    /** Only where it differs from `edit`: in a chat app's panel. */
+    records?: boolean;
+    manage: boolean;
+    shared?: boolean;
+    accessKey?: string;
+  };
 };
+
+/** Whether the person may change the Space's Records, once it has loaded. */
+export function canEditRecords(space: SpaceView | undefined): boolean {
+  const permissions = space?.permissions;
+  return Boolean(space) && (permissions?.records ?? permissions?.edit) !== false;
+}
 
 export type WorkspaceMode = "daily" | "staging" | "sandbox" | "fixture"
 

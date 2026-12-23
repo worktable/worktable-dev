@@ -16,6 +16,7 @@ import {
 import { DocumentReferenceScope } from "@/components/records/field-value"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useSetPageMeta } from "@/hooks/use-page-meta"
+import { canEditRecords } from "@/lib/api"
 import { queryKeys, useSpace, useRecordCollectionHealth } from "@/lib/queries"
 import { readRecord } from "@/lib/records-api"
 import { useRecordMutations } from "@/lib/records-queries"
@@ -32,7 +33,7 @@ function FullRecordPage() {
   const { spaceId, collectionId, recordId } = Route.useParams()
   const navigate = Route.useNavigate()
   const { data: spaceDetail } = useSpace(spaceId)
-  const canEdit = Boolean(spaceDetail && spaceDetail.space.permissions?.edit !== false)
+  const canEdit = canEditRecords(spaceDetail?.space)
   const valid =
     CanonicalIdSchema.safeParse(collectionId).success &&
     CanonicalIdSchema.safeParse(recordId).success

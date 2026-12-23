@@ -15,12 +15,13 @@ import { currentRequestIdentity, teamMemberForIdentity } from "./team-policy.ts"
 export function hasWorkspaceOwnerAuthority(
   identity: Pick<
     TokenIdentity,
-    "agent" | "credentialClass" | "principal" | "scopes"
+    "agent" | "credentialClass" | "principal" | "scopes" | "through"
   >
 ): boolean {
+  if (identity.through) return false
   if (teamsEnabled()) {
     const current = currentRequestIdentity()
-    return Boolean(current && current.principal.id === identity.principal.id && managesTeam(teamMemberForIdentity(current)?.role))
+    return Boolean(current && !current.through && current.principal.id === identity.principal.id && managesTeam(teamMemberForIdentity(current)?.role))
   }
   if (identity.scopes.includes("*")) return true
   if (

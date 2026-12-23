@@ -7,10 +7,14 @@ import { serveTeamDirectory, TEAM_DIRECTORY_PATH } from "./team-directory.ts"
 import { finalizeCommittedTeamSnapshotRestore } from "./workspace-snapshot-restore.ts"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { verifyTeamSession } from "./team-session.ts"
+import { endPanelSessions } from "./mcp/panel/sockets.ts"
 import {
-  canAccessSpace,
-  canAccessWorktableThreads,
-  assertCurrentTeamIdentity,
+  docRoomRefusal,
+  realtimeAccess,
+  realtimePolicy,
+  realtimeWorktableThreads,
+} from "./realtime-policy.ts"
+import {
   teamMemberForIdentity,
   resolveTeamAgentCredential,
 } from "./team-policy.ts"
@@ -135,7 +139,6 @@ import { rememberPeer } from "./request-source.ts"
 import { warmAuthServerCaches } from "./oauth-jwt.ts"
 import { verifyRawCookieHeader, hasOwnerPasswordSync } from "./session-store.ts"
 import {
-  hasScope,
   listTokens,
   tokenIdFromToken,
   tokenStorePath,
@@ -163,8 +166,6 @@ import { THREADS_SCOPE, wsManager } from "./ws.ts";
 import { yjsManager } from "./yjs-manager.ts";
 import {
   assignMissingSpaceColors,
-  docStat,
-  getDocCollaborationCacheEpoch,
   listSpaces } from "./store.ts";
 import { syncExternalDocChange } from "./external-doc-sync.ts"
 import { recordExternalWidgetChange } from "./widget-version-store.ts";
@@ -213,7 +214,6 @@ import {
   notifyWorkspaceChangeAndWaitOrThrow,
   onWorkspaceChange,
 } from "./workspace-events.ts";
-import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts";
 import { runServerMaintenance } from "./server-maintenance.ts";
 import { declareServerStart } from "./thread-delivery-store.ts";
 import {
@@ -877,58 +877,6 @@ function realtimeCookieCheck(req: Request, url: URL): (() => Promise<boolean>) |
   const cookie = req.headers.get("Cookie");
   // Keep the cookie in a private verifier closure, never in a serializable field.
   return cookie ? teamsEnabled() ? async () => Boolean(await verifyTeamSession(req)) : () => verifyRawCookieHeader(cookie) : undefined;
-}
-
-function realtimeWorktableThreads(identity: TokenIdentity): () => boolean {
-  return () => {
-    try {
-      assertCurrentTeamIdentity(identity)
-      return canAccessWorktableThreads("read", identity)
-    } catch {
-      return false
-    }
-  }
-}
-
-function realtimePolicy(identity: TokenIdentity): (spaceId?: string, edit?: boolean) => boolean {
-  return (spaceId, edit = false) => {
-    try {
-      assertCurrentTeamIdentity(identity)
-      return (
-        !spaceId || canAccessSpace(spaceId, edit ? "edit" : "read", identity)
-      )
-    } catch {
-      return false
-    }
-  }
-}
-
-async function realtimeAccess(identity: TokenIdentity): Promise<{
-  canReadDocs: boolean;
-  canReadWidgets: boolean;
-  canReadRecords: boolean;
-  canReadAnnotations: boolean;
-  canReadThreads: boolean;
-  canReadAny: boolean;
-}> {
-  const canReadDocs = hasScope(identity.scopes, "docs:read");
-  const canReadWidgets = hasScope(identity.scopes, "widgets:read");
-  const canReadRecords = hasScope(identity.scopes, "records:read");
-  const canReadAnnotations = hasScope(identity.scopes, "annotations:read");
-  const canReadThreads = hasScope(identity.scopes, "threads:read");
-  return {
-    canReadDocs,
-    canReadWidgets,
-    canReadRecords,
-    canReadAnnotations,
-    canReadThreads,
-    canReadAny:
-      canReadDocs ||
-      canReadWidgets ||
-      canReadRecords ||
-      canReadAnnotations ||
-      canReadThreads,
-  };
 }
 
 // One deferred pass that resolves findings left by the retired wiki lint.
@@ -1907,6 +1855,7 @@ export function startServer(
   }
 
   const stopWorkspaceSafetyHandler = onWorkspaceRecoveryRequired(() => {
+    endPanelSessions()
     wsManager.closeAll()
     yjsManager.quarantineForWorkspaceRecovery()
   })
@@ -2140,53 +2089,15 @@ export function startServer(
           }
           // Browser edit-intent frames become human provenance. Agent writes use
           // the REST/MCP paths, which attribute them to the verified principal.
-          if (
-            identity.principal.type !== "human" ||
-            !hasScope(identity.scopes, "docs:write") ||
-            !realtimePolicy(identity)(spaceId, true)
-          ) {
-            return new Response("Forbidden", { status: 403 })
-          }
-          const access = await realtimeAccess(identity)
-
-          // Existence and format only: opening the room reads the content, and
-          // a live room already holds it.
-          const roomDoc = await docStat(spaceId, docPath)
-          if (!roomDoc) {
-            return new Response("Document not found", { status: 404 })
-          }
-          if (roomDoc.format === "md") {
-            return new Response("Markdown documents are read-only", {
-              status: 409,
-            })
-          }
-          const collaborationEpoch = url.searchParams.get("collaborationEpoch")
-          const collaborationCacheEpoch = url.searchParams.get(
-            "collaborationCacheEpoch"
-          )
-          const expectedCacheEpoch = await getDocCollaborationCacheEpoch(
+          const refusal = await docRoomRefusal(
+            identity,
             spaceId,
-            docPath
+            docPath,
+            url.searchParams
           )
-          if (
-            !collaborationEpoch ||
-            collaborationEpoch !== (await getWorkspaceCollaborationEpoch()) ||
-            (collaborationCacheEpoch
-              ? collaborationCacheEpoch !== expectedCacheEpoch
-              : expectedCacheEpoch !== "legacy")
-          ) {
-            return new Response(
-              "Collaboration session expired; reload the document",
-              { status: 409 }
-            )
-          }
-
-          if (
-            !realtimePolicy(identity)(
-              spaceId === THREADS_SCOPE ? undefined : spaceId
-            )
-          )
-            return new Response("Forbidden", { status: 403 })
+          if (refusal)
+            return new Response(refusal.message, { status: refusal.status })
+          const access = realtimeAccess(identity)
           const success = server.upgrade(req, {
             data: {
               identity,
@@ -2217,7 +2128,7 @@ export function startServer(
           if (!identity || (identity.team?.memberId && identity.principal.type === "human" && url.searchParams.get("memberId") !== identity.team.memberId)) {
             return new Response("Forbidden", { status: 403 })
           }
-          const access = await realtimeAccess(identity)
+          const access = realtimeAccess(identity)
           if (!access.canReadAny) {
             return new Response("Forbidden", { status: 403 })
           }
@@ -2547,6 +2458,7 @@ export function startServer(
         // A server lifecycle cannot remain half-alive behind an indefinitely
         // open upgraded connection. Worktable drains its own durable work
         // below, so the listener boundary itself is always force-closed.
+        await settle(async () => endPanelSessions());
         await settle(() => stopSocket(true));
         await settle(() => closePreviewBrowsers());
         await settle(stopLinked);

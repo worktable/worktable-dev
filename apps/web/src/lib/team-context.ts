@@ -1,4 +1,4 @@
-import { leavePage } from "./leave-page"
+import { leavePage, shownPath } from "./leave-page"
 import { runtimePath } from "./runtime-path"
 import { fetchSpaces, type SpaceView } from "./api"
 import {
@@ -123,7 +123,7 @@ export function acceptTeamResponse(response: Response): void {
 }
 
 function currentSpaceId(): string | null {
-  const match = window.location.pathname.match(
+  const match = shownPath().match(
     /^(?:\/t\/[A-Za-z0-9_-]+)?\/spaces\/([^/]+)/
   )
   return match ? decodeURIComponent(match[1]!) : null

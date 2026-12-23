@@ -129,6 +129,8 @@ import { findThread } from "./thread-store.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { participantKey } from "./participant-store.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
+import { answerPanelRequest } from "./mcp/panel/api.ts"
+import { panelPerson, type PanelPerson } from "./mcp/panel/person.ts"
 
 let root: string
 const origin = "http://localhost:7481"
@@ -3654,6 +3656,42 @@ test("Cloud maps provider subjects to the same membership model and keeps browse
       else process.env[key] = value
     }
   }
+})
+
+test("a chat app's panel works as the member whose agent opened it, never past either's access", async () => {
+  const { owner, member } = await setup()
+  // Alice's Space stays hers; Bob can edit one everyone shares.
+  runWithTeamIdentity(member, () => registerTeamSpace("shared"))
+  await writeSpace({ ...(await readSpace("original")).data!, id: "shared", name: "Shared" })
+  await writeDoc("shared", "plan", "# Plan")
+  const panelOf = async (scopes: string[], ownership: "personal" | "team" = "personal", by = member) => {
+    const agent = await connectTeamAgent(crypto.randomUUID(), ownership, by, owner)
+    return panelPerson({ ...agent, scopes })
+  }
+  const ask = async (person: PanelPerson, method: string, path: string, body?: object) =>
+    answerPanelRequest(person.identity, new URL(path, "http://panel.test"), {
+      method,
+      ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}),
+    })
+  const comment = { target: { type: "doc", docPath: "plan" }, category: "comment", body: "From the panel" }
+
+  const panel = (await panelOf(["*"]))!
+  expect(panel.identity.principal).toEqual(member.principal)
+  const listed = await ask(panel, "GET", "/api/spaces")
+  expect(listed.text).toContain("shared")
+  expect(listed.text).not.toContain("original")
+  expect((await ask(panel, "GET", "/api/spaces/original")).status).toBeGreaterThanOrEqual(403)
+  const created = await ask(panel, "POST", "/api/spaces/shared/annotations", comment)
+  expect(JSON.parse(created.text!).annotation.author.name).toBe("Bob")
+
+  const reading = (await panelOf(["workspace:read", "annotations:read"]))!
+  expect((await ask(reading, "POST", "/api/spaces/shared/annotations", comment)).status).toBe(403)
+  // An owner's agent doesn't hand its panel what only owners do.
+  const owners = (await panelOf(["*"], "personal", owner))!
+  expect(owners.identity.principal).toEqual(owner.principal)
+  expect(() => requireTeamOwner(owners.identity)).toThrow()
+  // An agent the team owns answers to nobody in particular.
+  expect(await panelOf(["*"], "team", owner)).toBeNull()
 })
 
 test("linked Cloud agents require an explicit local member binding and follow live Space permissions", async () => {

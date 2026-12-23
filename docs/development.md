@@ -163,6 +163,27 @@ annotations or security schemes, unless the pull request has the
 revision with `bun run check:tool-surface --base <ref>`; add `--approved` to
 accept a change outside a pull request.
 
+### The panel in chat apps
+
+ChatGPT, Claude and other apps that support
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) can show a
+Worktable page beside a conversation. It is on the preview surface only
+(`WORKTABLE_MCP_PREVIEW=1`) and is offered to apps that say they can show one.
+
+- `packages/mcp-router/src/panel-page.ts` is the page the app opens: a loader
+  that apps keep for a long time, so it depends on no one release.
+- `apps/web/src/panel` runs the web app's own pages in it. `fetch`,
+  `WebSocket`, images and frames go through the agent's connection.
+  `bun run --cwd apps/web build:panel` builds it into `dist/client/panel`;
+  the server offers no panel without that build.
+- `packages/server/src/mcp/panel` answers it. The work is recorded as the
+  person's and never exceeds the agent's own access. `api.ts` lists every
+  request the panel may make; a page that needs a new one adds it there.
+
+An app that connects with an MCP revision before 2026-07-28 learns of the
+panel through a session id, which Worktable Link does not carry, so there the
+panel needs a current app.
+
 For product docs, use `bun run dev:docs` or `bun run build:docs`. CLI and MCP
 reference pages, runtime references, skill pages, and skill downloads are generated
 from their owning sources. Edit the command/tool definitions, runtime guide, or

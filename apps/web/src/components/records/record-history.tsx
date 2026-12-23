@@ -19,6 +19,7 @@ import {
 } from "@worktable/ui/components/select"
 import { cn } from "@worktable/ui/lib/utils"
 import { ArrowRight, RotateCcw } from "lucide-react"
+import { canEditRecords } from "@/lib/api"
 import { queryKeys, useActorName, useSpace } from "@/lib/queries"
 import {
   columnLabel,
@@ -426,7 +427,7 @@ export function RecordHistory({
 }) {
   const nameOf = useActorName()
   const { data: space } = useSpace(spaceId)
-  const editable = Boolean(space && space.space.permissions?.edit !== false)
+  const editable = canEditRecords(space?.space)
   const { undo } = useRecordMutations(spaceId, record.collectionId)
   const [undoing, setUndoing] = useState<RecordChange | null>(null)
   // One field's changes only, picked from the menu or a field's name.

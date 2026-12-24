@@ -19,6 +19,7 @@ import {
 } from "@worktable/ui/components/dropdown-menu"
 import { Spinner } from "@worktable/ui/components/spinner"
 import { ViewableImage } from "@/components/document/viewable-image"
+import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { useThreadBlocks } from "@/lib/thread-blocks"
 import { ThreadFileName } from "./thread-file-preview"
 import {
@@ -114,13 +115,12 @@ export function DraftTray({
           </Button>
         </div>
       ))}
-      {blocks && (
-        <blocks.ImageViewControl
-          frameRef={frame}
-          openOnClick
-          linksToFile={false}
-        />
-      )}
+      <ImageViewControl
+        frameRef={frame}
+        openOnClick
+        linksToFile={false}
+        showButton={!!blocks}
+      />
     </div>
   )
 }

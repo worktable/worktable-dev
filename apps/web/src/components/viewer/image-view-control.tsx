@@ -45,11 +45,14 @@ export function ImageViewControl({
   frameRef,
   openOnClick,
   linksToFile,
+  showButton = true,
 }: {
   /** The positioned element the images are in. */
   frameRef: RefObject<HTMLElement | null>
   /** Clicking an image opens it too, where a click has nothing else to do. */
   openOnClick: boolean
+  /** A thread loads the floating button's styles after its first image appears. */
+  showButton?: boolean
   /** Offer Open for a Space's file; off on the file's own page. */
   linksToFile?: boolean
 }) {
@@ -124,14 +127,15 @@ export function ImageViewControl({
       event.preventDefault()
       show(image)
     }
-    // A control that mounts under a resting pointer, as a thread's does once
-    // its image brings it in, starts from the image already pointed at.
-    const rested = frame.querySelectorAll(":hover")
-    if (rested.length) select(rested[rested.length - 1]!)
-    frame.addEventListener("pointermove", point)
-    frame.addEventListener("pointerdown", point)
-    frame.addEventListener("pointerleave", leave)
-    frame.addEventListener("focusin", point)
+    if (showButton) {
+      // The pointer may already be resting on an image when the styles arrive.
+      const rested = frame.querySelectorAll(":hover")
+      if (rested.length) select(rested[rested.length - 1]!)
+      frame.addEventListener("pointermove", point)
+      frame.addEventListener("pointerdown", point)
+      frame.addEventListener("pointerleave", leave)
+      frame.addEventListener("focusin", point)
+    }
     frame.addEventListener("click", click)
     frame.addEventListener("keydown", key)
     return () => {
@@ -143,11 +147,11 @@ export function ImageViewControl({
       frame.removeEventListener("keydown", key)
       cancelAnimationFrame(frameRequest)
     }
-  }, [frameRef, openOnClick, show])
+  }, [frameRef, openOnClick, show, showButton])
 
   return (
     <>
-      {target && (
+      {showButton && target && (
         <div
           className="worktable-image-controls"
           style={{ top: target.top + 5, right: target.right + 5, opacity: 1 }}

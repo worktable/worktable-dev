@@ -1,8 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 
 /**
- * What a message adds to plain text: code, tables and the image Full screen
- * control, with the Doc controls' styles. A plain thread never loads them.
+ * Code, tables and the Doc controls' styles. A plain thread never loads them.
  */
 type ThreadBlocks = typeof import("@/components/threads/thread-message-blocks")
 

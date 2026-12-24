@@ -11,6 +11,7 @@ import { Spinner } from "@worktable/ui/components/spinner"
 import { threadBase } from "@/lib/threads-api"
 import { fetchJSON } from "@/lib/http"
 import { useLoadedThreadBlocks } from "@/lib/thread-blocks"
+import { ImageViewControl } from "@/components/viewer/image-view-control"
 import { ThreadAttachment } from "./thread-attachment"
 import { ThreadDocLink } from "./thread-markdown"
 
@@ -60,7 +61,7 @@ export function ThreadSharedFiles({
     )
   return (
     <div ref={frameRef}>
-      {blocks && <blocks.ImageViewControl frameRef={frameRef} openOnClick />}
+      <ImageViewControl frameRef={frameRef} openOnClick showButton={!!blocks} />
       <ul className="divide-y divide-border/60">
         {files.data.map((item) => {
           const author = members.find(

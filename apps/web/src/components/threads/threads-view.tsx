@@ -1,5 +1,6 @@
 import { useThreadGuests } from "./use-thread-guests"
 import { ThreadFeedback, type AddComment } from "./thread-feedback"
+import { useDeploymentInfo } from "@/hooks/use-deployment-info"
 import { useJumpToMessage } from "@/lib/message-openings"
 import { useThreadComposerTools } from "./use-thread-composer-tools"
 import { threadDraftBody } from "@/lib/thread-content"
@@ -388,6 +389,7 @@ function ThreadDetail({
 }) {
   const threadQuery = useThread(selectedLocation, threadId)
   const guests = useThreadGuests(selectedLocation, threadId, threadQuery.data)
+  const canShare = useDeploymentInfo().data?.capabilities.sharedThreads === true
   const participantsQuery = useThreadParticipants(
     threadId ? selectedLocation : createLocation
   )
@@ -988,12 +990,16 @@ function ThreadDetail({
     }
     const info: PageOverflowAction[] = threadId
       ? [
-          {
-            id: "share-thread",
-            label: "Share",
-            icon: Share2Icon,
-            onSelect: () => guests.show(),
-          },
+          ...(canShare
+            ? [
+                {
+                  id: "share-thread",
+                  label: "Share",
+                  icon: Share2Icon,
+                  onSelect: () => guests.show(),
+                },
+              ]
+            : []),
           {
             id: "thread-info",
             label: "Thread Info",
@@ -1042,6 +1048,7 @@ function ThreadDetail({
     return () => setPageMeta(null)
   }, [
     canRename,
+    canShare,
     guests.nextReview,
     threadId,
     openInfo,
@@ -1294,10 +1301,14 @@ function ThreadDetail({
           <Suspense fallback={null}>
             <ThreadInfoDialog
               open={infoOpen}
-              onShare={() => {
-                setInfoOpen(false)
-                guests.show()
-              }}
+              onShare={
+                canShare
+                  ? () => {
+                      setInfoOpen(false)
+                      guests.show()
+                    }
+                  : undefined
+              }
               location={selectedLocation}
               threadId={threadId}
               newestId={newestId}
@@ -1326,7 +1337,7 @@ function ThreadDetail({
         {guests.privateComposer ?? (
           <>
             <ThreadFeedback
-              onShare={guests.show}
+              onShare={canShare ? guests.show : undefined}
               ref={addComment}
               pending={pending}
               comments={activeDraft.comments}

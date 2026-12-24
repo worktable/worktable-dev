@@ -224,6 +224,7 @@ afterEach(async () => {
 })
 
 it("invites one guest through Cloud without exposing a tenant or a general thread session", async () => {
+  process.env["WORKTABLE_SHARED_THREADS"] = "1"
   const owner = ownerIdentity()
   owner.principal.id = "workos:user_owner"
   const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })

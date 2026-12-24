@@ -1,4 +1,4 @@
-import { refreshThreadNamingCapabilities } from "@/lib/thread-naming-cache"
+import { refreshThreadCapabilities } from "@/lib/thread-naming-cache"
 import { DEPLOYMENT_QUERY_KEY } from "@/hooks/use-deployment-info"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "@worktable/ui/components/sonner"
@@ -32,6 +32,7 @@ export function useSettingsPatch() {
           network: { ...previous.network, ...patch.network },
           history: { ...previous.history, ...patch.history },
           agents: { ...previous.agents, ...patch.agents },
+          labs: { ...previous.labs, ...patch.labs },
         })
       }
     },
@@ -43,9 +44,15 @@ export function useSettingsPatch() {
     },
     onSuccess: async (settings, patch) => {
       queryClient.setQueryData(SETTINGS_QUERY_KEY, settings)
-      if (patch.agents?.previewTools !== undefined) {
+      const guests = patch.labs?.sharedThreads
+      // Off: an open thread drops its guests with the setting, not on reload.
+      if (guests === false)
+        queryClient.removeQueries({ queryKey: ["thread-guests"] })
+      const threads =
+        guests !== undefined || patch.agents?.previewTools !== undefined
+      if (threads || patch.labs) {
         await Promise.all([
-          refreshThreadNamingCapabilities(queryClient),
+          threads && refreshThreadCapabilities(queryClient),
           queryClient.invalidateQueries({
             queryKey: DEPLOYMENT_QUERY_KEY,
             exact: true,

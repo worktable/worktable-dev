@@ -3077,6 +3077,9 @@ async function main() {
         // Space images in HTML Docs are held behind the preview; only the
         // HTML Doc with images names any, so the other journeys are as before.
         WORKTABLE_MCP_PREVIEW: "1",
+        // Off by default in Labs. On an install without Link, Settings has a
+        // Sharing section to measure only with them on.
+        WORKTABLE_SHARED_THREADS: "1",
       },
     })
     const bootMs = Math.round(performance.now() - booted)

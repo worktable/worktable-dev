@@ -11,6 +11,10 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { SHARE_CAPABILITY_HEADER } from "@worktable/hosted-contract"
 import { ownerIdentity } from "./auth.ts"
+import {
+  invalidateServerSettingsCache,
+  updateServerSettings,
+} from "./settings-store.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   ensureWorkspaceManifest,
@@ -38,6 +42,8 @@ it("keeps two invitations independent through join, file review, agent delivery,
     setAppDirOverride(join(root, "app"))
     setWorkspaceRootOverride(join(root, "workspace"))
     ensureWorkspaceManifest()
+    invalidateServerSettingsCache()
+    await updateServerSettings({ labs: { sharedThreads: true } })
     process.env.WORKTABLE_REQUIRE_AUTH = "1"
     const owner = ownerIdentity()
     saveSharingPolicy(
@@ -134,6 +140,20 @@ it("keeps two invitations independent through join, file review, agent delivery,
     ).not.toContain("May I?")
     expect(await pendingGuestReviews(agent)).toHaveLength(0)
     expect((await pendingGuestReviews(owner))[0]?.guestReviews).toBe(1)
+    // Turning the experiment off stops guests, and turning it back on returns
+    // each of them to the same conversation.
+    const offered = async () =>
+      (await (await app.request("/api/threads/" + threadId)).json()).hasGuests
+    expect(await offered()).toBe(true)
+    await updateServerSettings({ labs: { sharedThreads: false } })
+    expect((await a({}, 400)).view).toBeUndefined()
+    await a({ ...post, id: crypto.randomUUID() }, 400)
+    expect((await app.request("/public/share/thread")).status).toBe(404)
+    await manage({ op: "list" }, 403)
+    expect(await offered()).toBeUndefined()
+    expect(await pendingGuestReviews(owner)).toHaveLength(0)
+    await updateServerSettings({ labs: { sharedThreads: true } })
+    expect((await a()).view.posts).toHaveLength(1)
     const original = (await manage({ op: "list" })).invitations.find(
       (i: { name: string }) => i.name === "Cam"
     )

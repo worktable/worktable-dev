@@ -4,7 +4,7 @@
  */
 export interface NoAccess {
   /** The signed-in account, when the server names it. */
-  email: string | null
+  email?: string
 }
 
 let current: NoAccess | null = null

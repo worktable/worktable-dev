@@ -5,6 +5,7 @@ import type { DeploymentInfo } from "@/lib/system-api"
 import { WorkspaceOperationObserver } from "@/components/workspace-operation-observer"
 import { BrowserAnalyticsChoice } from "@/components/browser-analytics-choice"
 import { ScreenViews } from "@/components/screen-views"
+import { NoAccessGate } from "@/components/no-access-gate"
 import { WorkspaceStorageGate } from "@/components/workspace-storage-gate"
 import appStylesheet from "@/styles/app.css?url"
 import {
@@ -23,7 +24,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useSyncExternalStore,
   type ComponentType,
 } from "react"
 import type { CSSProperties, ReactNode } from "react"
@@ -87,7 +87,6 @@ import { useBreadcrumbs } from "@/hooks/use-breadcrumbs"
 import { PageMenu } from "@/components/page-menu"
 import { TraceProfiler } from "@/components/trace-profiler"
 import { onBrowserLogout } from "@/lib/auth-events"
-import { noAccess, onNoAccess } from "@/lib/no-access"
 import { rendererPreloads } from "@/lib/document-renderers"
 import { preloadWhenIdle, whenQuiet } from "@/lib/idle-preload"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
@@ -101,11 +100,6 @@ const inDesktop = typeof window !== "undefined" && "__TAURI__" in window
 const DesktopHosts = lazy(() =>
   import("@/components/desktop-hosts").then((module) => ({
     default: module.DesktopHosts,
-  }))
-)
-const NoAccessPage = lazy(() =>
-  import("@/components/no-access-page").then((module) => ({
-    default: module.NoAccessPage,
   }))
 )
 const Onboarding = lazy(() =>
@@ -404,39 +398,26 @@ function RootLayoutWithProviders() {
   const router = useRouter()
   const queryClient = router.options.context.queryClient
   const [hydrated, setHydrated] = useState(false)
-  const refused = useSyncExternalStore(onNoAccess, noAccess, () => null)
 
   useEffect(() => {
     setHydrated(true)
   }, [])
-
-  // Nothing of the Worktable stays in this tab once it refuses the account.
-  useEffect(() => {
-    if (refused) queryClient.clear()
-  }, [refused, queryClient])
 
   // The static SPA shell is built at `/`, while the first browser URL may be
   // any route. Keep the hydration tree independent of route, viewport, theme,
   // and persisted sidebar state; mount the route-aware app immediately after.
   if (!hydrated) return <InitialLoader />
 
-  if (refused)
-    return (
-      <ThemeProvider>
-        <Suspense fallback={<InitialLoader />}>
-          <NoAccessPage {...refused} />
-        </Suspense>
-      </ThemeProvider>
-    )
-
   return (
     <QueryClientProvider client={queryClient}>
-      <WorkspaceTitle />
-      <ThemeProvider>
-        <WorkspaceStorageGate>
-          <RootLayout />
-        </WorkspaceStorageGate>
-      </ThemeProvider>
+      <NoAccessGate>
+        <WorkspaceTitle />
+        <ThemeProvider>
+          <WorkspaceStorageGate>
+            <RootLayout />
+          </WorkspaceStorageGate>
+        </ThemeProvider>
+      </NoAccessGate>
     </QueryClientProvider>
   )
 }

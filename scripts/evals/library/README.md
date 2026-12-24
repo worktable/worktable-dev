@@ -63,6 +63,7 @@ Use `--serial` on the suite to force one session at a time. Otherwise it runs at
 
 `results.csv` and `results.json` contain the prompts, user-visible responses, exact rules, server call sequence, and evidence for each trial. A trial marked `ok` completed with the tool surface available. That says nothing about the quality of the decision.
 
+- `requested_model` records the model selected for the run when available. `model` records only what the assistant trace reports. Codex traces can leave it blank.
 - `state` counts general state calls. `listing` counts calls to the skills tool without a name. A client can see descriptions during initialization without either call.
 - `reads` lists successful named reads with content. `failed_names` records errors. A lookup can be appropriate even if the name does not exist.
 - For direct tasks, require both `matched` and `marker` to count confirmed use. The distinctive text lives in the skill body and is absent from prompts and descriptions. For save tasks, check `write` and `marker_on_disk` separately. A chat draft alone does not prove persistence.

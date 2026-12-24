@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11
+
+- In a shared thread, Hermes sees which messages come from a guest and never treats a guest as its owner. Needs Worktable 0.1.62 or later.
+- Hermes uses a Library skill when it directly fits the task, asks first where you or your settings require it, and skips skills set to **Only when requested**.
+
 ## 0.1.10
 
 - Hermes can open photos and files sent in a thread and send its own. A message with an attachment tells it how. Needs Worktable 0.1.60 or later.

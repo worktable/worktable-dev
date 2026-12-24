@@ -13,6 +13,8 @@ export interface PanelStart {
   name?: string
   /** What the first page asks for, already answered. */
   answers?: Record<string, PanelResponse>
+  /** When they were answered. */
+  at?: number
 }
 
 export interface HostContext {

@@ -86,9 +86,17 @@ function responseOf(answer: PanelResponse, bodies: PanelResponse[]): Response {
   })
 }
 
-/** What the first page needs came with the panel, for one use each. */
+/** As long as the pages trust the same answer (documents-queries.ts). */
+const FRESH_MS = 10_000
+
+/**
+ * What the first page needs came with the panel, for one use each. A chat
+ * opened again later brings the same answers, about a page that may have
+ * changed since: those are asked for anew.
+ */
 function answered(path: string): PanelResponse | undefined {
-  const answers = loader.start().answers
+  const { answers, at = 0 } = loader.start()
+  if (Math.abs(Date.now() - at) > FRESH_MS) return undefined
   const answer = answers?.[path]
   if (answer) delete answers[path]
   return answer

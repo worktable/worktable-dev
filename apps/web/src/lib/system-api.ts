@@ -152,6 +152,8 @@ export interface DeploymentInfo {
     /** This person can choose the MCP tools offered by this install. */
     manageAgentPreviews?: boolean
     documentSharing: boolean
+    /** People can invite guests to a thread (Settings → Labs). */
+    sharedThreads?: boolean
     /** This person can manage guest thread access on this install. */
     threadSharingPolicy?: boolean
     /** This person may see and manage share links in Settings → Sharing. */
@@ -282,6 +284,10 @@ export interface ServerSettings {
     /** Set when WORKTABLE_MCP_PREVIEW overrides the setting on this server. */
     previewToolsOverride?: boolean | null
   }
+  /** Machine-local: features being tried out, off until an owner turns them on. */
+  labs: { sharedThreads: boolean; mediaPlayer: boolean }
+  /** What this server's environment sets instead, or null for each. */
+  labsOverrides?: Record<keyof ServerSettings["labs"], boolean | null>
   /** Not a setting: null until the server has counted; absent on older servers. */
   storage?: StorageUsage | null
 }
@@ -296,6 +302,7 @@ export interface ServerSettingsPatch {
   network?: Partial<ServerSettings["network"]>
   history?: Partial<ServerSettings["history"]>
   agents?: { previewTools?: boolean }
+  labs?: Partial<ServerSettings["labs"]>
 }
 
 export async function getSystemVersion() {

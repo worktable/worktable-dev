@@ -12,6 +12,9 @@ infrastructure and personal context out of release notes.
 ### Added
 
 - **Chat apps (preview):** With preview tools on, ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. The agent opens a page when you ask to see one, and when it has made you a new one.
+- **Labs:** On local and self-hosted Worktables, **Settings → Labs** has two more features to try, both off until you turn them on. **Shared threads** lets you invite guests to read a thread or take part in it, review their exchanges with your agents, and message the agent privately. **Audio and video** plays recordings in files, Docs and threads.
+- **Thread search and files** help you find earlier messages and attachments, and you can comment on several quotes in one reply.
+
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.

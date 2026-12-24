@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3] - 2026-12-24
+
+### Changed
+
+- The six built-in workflows describe when they apply and give their exact names so agents can distinguish them from skills saved in your team's Library.
+- Agents can reuse a workflow guide they already have for the current task.
+
 ## [0.2.2] - 2026-12-02
 
 ### Changed

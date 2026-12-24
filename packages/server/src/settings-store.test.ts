@@ -21,6 +21,7 @@ import { createToken } from "./token-store.ts";
 import { setOwnerPassword } from "./session-store.ts";
 import { configuredMcpSurface, mcpModernEraEnabled } from "./mcp/surface.ts";
 import { filesEnabled } from "./files-enabled.ts";
+import { labEnabled } from "./labs.ts";
 
 let appDir: string;
 let workspaceDir: string;
@@ -199,6 +200,49 @@ describe("preview agent tools", () => {
   });
 });
 
+describe("Labs features", () => {
+  afterEach(() => {
+    delete process.env["WORKTABLE_SHARED_THREADS"];
+    delete process.env["WORKTABLE_VIEWER_MEDIA"];
+    delete process.env["WORKTABLE_HOSTED"];
+  });
+  const offered = async () => {
+    const res = await app().request("/api/system/deployment");
+    const { sharedThreads, mediaPlayer } = ((await res.json()) as DeploymentInfo).capabilities;
+    return { sharedThreads, mediaPlayer };
+  };
+
+  it("are each off until the owner turns them on, one without the other", async () => {
+    expect(await offered()).toEqual({ sharedThreads: false, mediaPlayer: false });
+    await updateServerSettings({ labs: { sharedThreads: true } });
+    invalidateServerSettingsCache();
+    expect(await offered()).toEqual({ sharedThreads: true, mediaPlayer: false });
+    await updateServerSettings({ labs: { mediaPlayer: true } });
+    expect(await offered()).toEqual({ sharedThreads: true, mediaPlayer: true });
+
+    await expect(updateServerSettings({ labs: { mediaPlayer: "yes" } })).rejects.toThrow("labs.mediaPlayer must be a boolean");
+    await expect(updateServerSettings({ labs: { other: true } } as never)).rejects.toThrow("Unknown labs field: other");
+  });
+
+  it("follow the environment over the setting, and stay off on Cloud without it", async () => {
+    await updateServerSettings({ labs: { sharedThreads: true, mediaPlayer: false } });
+    process.env["WORKTABLE_SHARED_THREADS"] = "0";
+    process.env["WORKTABLE_VIEWER_MEDIA"] = "on";
+    expect(await offered()).toEqual({ sharedThreads: false, mediaPlayer: true });
+    const settings = await (await app().request("/api/system/settings")).json();
+    expect(settings).toMatchObject({
+      labs: { sharedThreads: true, mediaPlayer: false },
+      labsOverrides: { sharedThreads: false, mediaPlayer: true },
+    });
+
+    delete process.env["WORKTABLE_SHARED_THREADS"];
+    process.env["WORKTABLE_HOSTED"] = "1";
+    expect(labEnabled("sharedThreads")).toBe(false);
+    process.env["WORKTABLE_SHARED_THREADS"] = "1";
+    expect(labEnabled("sharedThreads")).toBe(true);
+  });
+});
+
 describe("file features", () => {
   afterEach(() => {
     delete process.env["WORKTABLE_FILES"];
@@ -228,6 +272,7 @@ describe("GET /api/system/settings", () => {
     expect(await res.json()).toEqual({
       ...SETTINGS_DEFAULTS,
       agents: { ...SETTINGS_DEFAULTS.agents, previewToolsOverride: null },
+      labsOverrides: { sharedThreads: null, mediaPlayer: null },
       // Nothing is counting storage here.
       storage: null,
     });

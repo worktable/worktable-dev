@@ -25,6 +25,7 @@ import {
   type ServerSettingsPatch,
 } from "../settings-store.ts";
 import { mcpPreviewEnvOverride } from "../mcp/surface.ts";
+import { labEnabled, labOverrides } from "../labs.ts";
 import { filesEnabled, largeFileUploadsEnabled } from "../files-enabled.ts";
 import { mediaMomentsEnabled, viewerEnabled } from "../viewer-frames.ts";
 import { noteAllSpacesChanged } from "../workspace-read-model.ts";
@@ -179,6 +180,8 @@ export interface DeploymentInfo {
     /** This person can choose the MCP tools offered by this install. */
     manageAgentPreviews: boolean;
     documentSharing: boolean;
+    /** People can invite guests to a thread (Settings → Labs). */
+    sharedThreads: boolean;
     /** This person can manage guest thread access on this install. */
     threadSharingPolicy?: boolean;
     /** This person may see and manage share links in Settings → Sharing. */
@@ -221,6 +224,7 @@ export function getDeploymentInfo(): DeploymentInfo {
       previewStatus: !cloud,
       manageAgentPreviews: false,
       documentSharing,
+      sharedThreads: labEnabled("sharedThreads"),
       // Without Teams the only person here is the owner.
       shareLinks: documentSharing,
       files: filesEnabled(),
@@ -289,7 +293,12 @@ systemRouter.get("/deployment", (c) => {
   }
   deployment.capabilities.manageAgentPreviews =
     deployment.mode === "self-managed" && humanSession(c) && owner;
-  if (owner && !isHosted() && publicSurfaceAuthRequired())
+  if (
+    deployment.capabilities.sharedThreads &&
+    owner &&
+    !isHosted() &&
+    publicSurfaceAuthRequired()
+  )
     deployment.capabilities.threadSharingPolicy = true;
   deployment.capabilities.shareLinks =
     deployment.capabilities.shareLinks && managesShareLinks(c);
@@ -461,6 +470,7 @@ function withEnvironmentOverrides(settings: ServerSettings) {
   return {
     ...settings,
     agents: { ...settings.agents, previewToolsOverride: mcpPreviewEnvOverride() },
+    labsOverrides: labOverrides(),
     storage: storageSummary(),
   };
 }

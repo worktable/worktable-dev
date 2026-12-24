@@ -6,7 +6,8 @@ description: Publish a document link, understand what readers can see, and revok
 Public document links work in Worktable Cloud and on installations with active
 Worktable Link access. Anyone with the link can view it without signing in.
 
-For a conversation, [invite a guest to one thread](/guides/threads/#invite-a-guest).
+For a conversation, [invite a guest to one thread](/guides/threads/#invite-a-guest),
+an experiment you turn on in **Settings → Labs**.
 Each guest gets their own link and can join from one browser.
 
 ## Create a link

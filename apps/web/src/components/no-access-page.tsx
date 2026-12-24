@@ -1,5 +1,7 @@
+import { useEffect } from "react"
 import { Button } from "@worktable/ui/components/button"
 import { WorktableAppIcon } from "./worktable-app-icon"
+import { onBrowserLogout } from "@/lib/auth-events"
 import { leavePage } from "@/lib/leave-page"
 import type { NoAccess } from "@/lib/no-access"
 
@@ -13,6 +15,8 @@ function switchAccount(): void {
 
 /** What someone sees at a Worktable their account is not a member of. */
 export function NoAccessPage({ email }: NoAccess) {
+  // Signed out or switched in another tab: ask again as whoever that leaves.
+  useEffect(() => onBrowserLogout(() => window.location.reload()), [])
   // Desktop signs in and out itself.
   const desktop = document.documentElement.hasAttribute("data-worktable-desktop")
   return (

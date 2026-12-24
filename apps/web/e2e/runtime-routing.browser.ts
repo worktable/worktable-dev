@@ -133,6 +133,11 @@ test("someone without access to a Worktable stays on a page that says so", async
   ).rejects.toThrow()
   expect(loads).toBe(1)
 
+  // Another tab signs out or changes account: this one asks again.
+  await page.evaluate(() => new BroadcastChannel("worktable-auth").postMessage({ type: "account-changed" }))
+  await expect.poll(() => loads).toBe(2)
+  await expect(page.getByText("Signed in as ana@example.test")).toBeVisible({ timeout: 30_000 })
+
   await page.getByRole("button", { name: "Switch Account" }).click()
   await expect(page.getByText("Sign in", { exact: true })).toBeVisible()
   const asked = new URL(signIn)

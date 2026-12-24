@@ -388,10 +388,7 @@ export function publicThreadRouter(
 ) {
   const router = new Hono()
   router.get("/", (c) =>
-    !link &&
-    !isHosted() &&
-    publicSurfaceAuthRequired() &&
-    labEnabled("sharedThreads")
+    !link && !isHosted() && publicSurfaceAuthRequired()
       ? guestThreadPage("local")
       : c.notFound()
   )

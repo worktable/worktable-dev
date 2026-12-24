@@ -148,7 +148,6 @@ it("keeps two invitations independent through join, file review, agent delivery,
     await updateServerSettings({ labs: { sharedThreads: false } })
     expect((await a({}, 400)).view).toBeUndefined()
     await a({ ...post, id: crypto.randomUUID() }, 400)
-    expect((await app.request("/public/share/thread")).status).toBe(404)
     await manage({ op: "list" }, 403)
     expect(await offered()).toBeUndefined()
     expect(await pendingGuestReviews(owner)).toHaveLength(0)

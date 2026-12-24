@@ -183,9 +183,9 @@ Worktable page beside a conversation. It is on the preview surface only
   one the agent works in. Every other tool, `worktable_show` included, is
   therefore marked for the agent only, and apps refuse a panel that calls it.
 
-An app that connects with an MCP revision before 2026-07-28 learns of the
-panel through a session id, which Worktable Link does not carry, so there the
-panel needs a current app.
+An app that connects with an MCP revision before 2026-07-28 keeps the panel
+through a session id. Worktable Link does not carry it, so Cloud says the same
+in each request it sends on.
 
 For product docs, use `bun run dev:docs` or `bun run build:docs`. CLI and MCP
 reference pages, runtime references, skill pages, and skill downloads are generated

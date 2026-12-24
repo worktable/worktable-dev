@@ -11,9 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Labs:** On local and self-hosted Worktables, **Settings → Labs** has two more features to try, both off until you turn them on. **Shared threads** lets you invite guests to read a thread or take part in it, review their exchanges with your agents, and message the agent privately. **Audio and video** plays recordings in files, Docs and threads.
-- **Thread search and files** help you find earlier messages and attachments, and you can comment on several quotes in one reply.
-
+- **Chat apps (preview):** With preview tools on, ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. The agent opens a page when you ask to see one, and when it has made you a new one.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
@@ -47,6 +45,24 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on and you haven't chosen a Default Worktable, an agent asks which Worktable new things go in and links to the Agents page where you choose one, instead of saying your Worktables can't be reached.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
+
+## [0.1.62] - 2026-12-24
+
+### Added
+
+- **Thread search and files:** Find earlier messages and attachments in a thread, and comment on several quotes in one reply.
+- **Library:** **Preferences** sets when agents use your Library's skills: **When relevant**, **Ask first** or **Only when requested**. It changes nothing for your teammates.
+- **Labs:** On local and self-hosted Worktables, **Settings → Labs** has two more features to try, both off until you turn them on. **Shared threads** lets you invite guests to read a thread or take part in it, review their exchanges with your agents, and message the agent privately. **Audio and video** plays recordings in files, Docs and threads.
+
+### Changed
+
+- **Library:** Agents use a skill when it directly fits the task, and ask you before using a version someone else saved.
+- **Agent setup:** Agents set up with the suggested instructions write a reusable draft in the chat first and offer to save it.
+
+### Fixed
+
+- **Thread comments:** A quoted passage starts on its own line below its source, lined up with the comment.
+- **Archive dates:** When a new date can't be saved, the message shows where you set it, so **Save** stays in place for another try.
 
 ## [0.1.61] - 2026-12-16
 

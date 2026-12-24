@@ -88,7 +88,6 @@ import { PageMenu } from "@/components/page-menu"
 import { TraceProfiler } from "@/components/trace-profiler"
 import { onBrowserLogout } from "@/lib/auth-events"
 import { noAccess, onNoAccess } from "@/lib/no-access"
-import { NoAccessPage } from "@/components/no-access-page"
 import { rendererPreloads } from "@/lib/document-renderers"
 import { preloadWhenIdle, whenQuiet } from "@/lib/idle-preload"
 import { useUpdateWaiting } from "@/hooks/use-update-availability"
@@ -102,6 +101,11 @@ const inDesktop = typeof window !== "undefined" && "__TAURI__" in window
 const DesktopHosts = lazy(() =>
   import("@/components/desktop-hosts").then((module) => ({
     default: module.DesktopHosts,
+  }))
+)
+const NoAccessPage = lazy(() =>
+  import("@/components/no-access-page").then((module) => ({
+    default: module.NoAccessPage,
   }))
 )
 const Onboarding = lazy(() =>
@@ -419,7 +423,9 @@ function RootLayoutWithProviders() {
   if (refused)
     return (
       <ThemeProvider>
-        <NoAccessPage {...refused} />
+        <Suspense fallback={<InitialLoader />}>
+          <NoAccessPage {...refused} />
+        </Suspense>
       </ThemeProvider>
     )
 

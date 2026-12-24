@@ -1,4 +1,4 @@
-import { refreshThreadNamingCapabilities } from "./thread-naming-cache"
+import { refreshThreadCapabilities } from "./thread-naming-cache"
 import { describe, expect, test } from "bun:test"
 import type {
   ThreadActivity,
@@ -117,7 +117,7 @@ describe("thread query refresh", () => {
     try {
       for (const enabled of [true, false]) {
         previewEnabled = enabled
-        await refreshThreadNamingCapabilities(client)
+        await refreshThreadCapabilities(client)
         expect(observer.getCurrentResult().data?.canRename).toBe(enabled)
         expect(client.getQueryState(listKey)?.isInvalidated).toBe(false)
       }

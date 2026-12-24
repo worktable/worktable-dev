@@ -596,7 +596,8 @@ and still reads and downloads. Pictures for tiles wait in the browser's
 background lane: they run only when no other job waits, and never take a
 place in its queue.
 
-With `WORKTABLE_VIEWER_MEDIA=on`, a signed-in app page uses native audio and
+With **Audio and video** on in Settings → Labs, or `WORKTABLE_VIEWER_MEDIA=on`,
+a signed-in app page uses native audio and
 video elements, like its native images. Each request checks the session, team
 member and access to the Space, draft or posted attachment. The playback route
 checks the file policy, size and container signature before serving an explicit

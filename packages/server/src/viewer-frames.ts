@@ -10,6 +10,7 @@
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve, sep } from "node:path"
+import { labEnabled } from "./labs.ts"
 import { preferredEncoding, type ContentEncoding } from "./http-compression.ts"
 import { getStaticAssetsInfo, readBuildId } from "./static-assets.ts"
 
@@ -27,11 +28,11 @@ export function isViewerKey(value: string): value is ViewerKey {
  * show as a card with Download, as they did before the viewer.
  */
 export function viewerEnabled(key: ViewerKey | "media"): boolean {
+  // Audio and video are being tried out: an owner turns them on in Labs.
+  if (key === "media") return labEnabled("mediaPlayer")
   const value = process.env[`WORKTABLE_VIEWER_${key.toUpperCase()}`]
     ?.trim()
     .toLowerCase()
-  // Pilot the native transport before switching it on for all browsers.
-  if (key === "media") return value === "on" || value === "1" || value === "true"
   return value !== "off" && value !== "0" && value !== "false"
 }
 

@@ -14,6 +14,7 @@ import {
 } from "@worktable/hosted-contract"
 import { isHumanWorkspaceOwner, publicSurfaceAuthRequired } from "../auth.ts"
 import { cameThroughGateway, isHosted } from "../hosted.ts"
+import { labEnabled } from "../labs.ts"
 import { getDocumentSharingConfig } from "../linked-sharing.ts"
 import { getThreadActivities } from "../thread-delivery-store.ts"
 import { readThread } from "../thread-store.ts"
@@ -118,7 +119,7 @@ function permitted(c: Context) {
   }
 }
 export async function hasInvitations(c: Context, thread: string) {
-  if (!permitted(c)) return false
+  if (!labEnabled("sharedThreads") || !permitted(c)) return false
   try {
     return (
       !!guestDatabase() &&
@@ -140,6 +141,8 @@ export async function manageGuests(
   c.header("Cache-Control", "private, no-store")
   if (!permitted(c))
     return c.json({ error: "Only people can manage guests." }, 403)
+  if (!labEnabled("sharedThreads"))
+    return c.json({ error: "Turn on Shared threads in Labs first." }, 403)
   const parsed = operation.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success)
     return c.json({ error: "Check the invitation settings." }, 400)
@@ -392,6 +395,7 @@ export function publicThreadRouter(
   router.post("/", bodyLimit({ maxSize: 6 * 1024 * 1024 }), async (c) => {
     c.header("Cache-Control", "private, no-store")
     try {
+      check(labEnabled("sharedThreads"))
       check(
         link
           ? !!sharingOrigin?.()

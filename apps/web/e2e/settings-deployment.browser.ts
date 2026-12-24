@@ -341,6 +341,17 @@ test("self-managed Settings retain local controls and normalize Billing requests
   await settings.getByRole("button", { name: "Labs", exact: true }).click()
   await expect(tools).toBeChecked()
 
+  // Each experiment is its own choice.
+  const sharedThreads = settings.getByRole("switch", { name: "Shared threads" })
+  await expect(sharedThreads).not.toBeChecked()
+  await sharedThreads.click()
+  await expect(sharedThreads).toBeChecked()
+  await expect(sharedThreads).toBeEnabled()
+  await expect(
+    settings.getByRole("switch", { name: "Audio and video" })
+  ).not.toBeChecked()
+  await expect(tools).toBeChecked()
+
   // A failed change must return to the saved value and allow another try.
   await page.route(
     "**/api/system/settings",

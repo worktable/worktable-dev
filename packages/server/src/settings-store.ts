@@ -100,6 +100,16 @@ export interface ServerSettings {
      */
     previewTools: boolean;
   };
+  /**
+   * Features being tried out, each off until an owner turns it on in
+   * Settings → Labs. MACHINE-LOCAL; ignored on Cloud. Read with labEnabled.
+   */
+  labs: {
+    /** Guests invited to a thread. */
+    sharedThreads: boolean;
+    /** Audio and video play in files, Docs and threads. */
+    mediaPlayer: boolean;
+  };
 }
 
 export const SETTINGS_DEFAULTS: ServerSettings = {
@@ -111,6 +121,7 @@ export const SETTINGS_DEFAULTS: ServerSettings = {
   // policy reads as the longest one offered, so nothing is pruned early.
   history: { retention: RETENTION_CARRIED_OVER, retentionNotice: null },
   agents: { previewTools: false },
+  labs: { sharedThreads: false, mediaPlayer: false },
 };
 
 type StoredRetention =
@@ -246,6 +257,9 @@ function coerce(parsed: unknown): ServerSettings {
   const agents = (obj["agents"] && typeof obj["agents"] === "object"
     ? obj["agents"]
     : {}) as Record<string, unknown>;
+  const labs = (obj["labs"] && typeof obj["labs"] === "object"
+    ? obj["labs"]
+    : {}) as Record<string, unknown>;
   return {
     version: 1,
     updates: {
@@ -263,6 +277,10 @@ function coerce(parsed: unknown): ServerSettings {
     },
     agents: {
       previewTools: boolOr(agents["previewTools"], SETTINGS_DEFAULTS.agents.previewTools),
+    },
+    labs: {
+      sharedThreads: boolOr(labs["sharedThreads"], SETTINGS_DEFAULTS.labs.sharedThreads),
+      mediaPlayer: boolOr(labs["mediaPlayer"], SETTINGS_DEFAULTS.labs.mediaPlayer),
     },
   };
 }
@@ -466,6 +484,7 @@ export interface ServerSettingsPatch {
   network?: { publicUrl?: unknown };
   history?: { retention?: unknown };
   agents?: { previewTools?: unknown };
+  labs?: { sharedThreads?: unknown; mediaPlayer?: unknown };
 }
 
 export class SettingsValidationError extends Error {
@@ -597,11 +616,12 @@ async function applyPatchWithResult(
     network: { ...current.network },
     history: { ...current.history },
     agents: { ...current.agents },
+    labs: { ...current.labs },
   };
 
   const patchObj = patch as Record<string, unknown>;
   for (const key of Object.keys(patchObj)) {
-    if (key !== "updates" && key !== "editor" && key !== "network" && key !== "history" && key !== "agents") {
+    if (key !== "updates" && key !== "editor" && key !== "network" && key !== "history" && key !== "agents" && key !== "labs") {
       throw new SettingsValidationError(`Unknown settings group: ${key}`);
     }
   }
@@ -660,6 +680,18 @@ async function applyPatchWithResult(
     }
     if (group["previewTools"] !== undefined) {
       next.agents.previewTools = assertBool(group["previewTools"], "agents.previewTools");
+    }
+  }
+
+  if (patch.labs !== undefined) {
+    if (!patch.labs || typeof patch.labs !== "object" || Array.isArray(patch.labs)) {
+      throw new SettingsValidationError("labs must be an object");
+    }
+    for (const [key, value] of Object.entries(patch.labs)) {
+      if (key !== "sharedThreads" && key !== "mediaPlayer") {
+        throw new SettingsValidationError(`Unknown labs field: ${key}`);
+      }
+      if (value !== undefined) next.labs[key] = assertBool(value, `labs.${key}`);
     }
   }
 

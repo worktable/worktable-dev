@@ -186,6 +186,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   delete process.env["WORKTABLE_MCP_PREVIEW"]
+  delete process.env["WORKTABLE_SHARED_THREADS"]
   await server?.stop(true)
   await drainWorkspaceChanges()
   closeVisitorCommentStores()
@@ -881,6 +882,7 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
 }, 20_000)
 
 it("delivers a guest's scoped view through Link only while sharing is enabled", async () => {
+  process.env["WORKTABLE_SHARED_THREADS"] = "1"
   const owner = ownerIdentity()
   const location = { kind: "space", spaceId: "space" } as const
   const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })

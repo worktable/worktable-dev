@@ -32,6 +32,7 @@ import {
   sharerOf,
 } from "./share-policy.ts"
 import { isHosted } from "./hosted.ts"
+import { labEnabled } from "./labs.ts"
 import { getOwnerSubject } from "./oauth-jwt.ts"
 import {
   runWithTeamIdentity,
@@ -121,6 +122,7 @@ export function canInvite(
   const policy = currentSharingPolicy()
   const level = access === "view" ? "view" : "comment"
   if (
+    !labEnabled("sharedThreads") ||
     policy.paused ||
     !policy.levels.includes(level) ||
     (level === "comment" && !policy.allowComments)

@@ -11,7 +11,7 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Shared threads** let you invite guests to read or participate, review agent exchanges, and message the agent privately.
+- **Labs:** On local and self-hosted Worktables, **Settings → Labs** has two more features to try, both off until you turn them on. **Shared threads** lets you invite guests to read a thread or take part in it, review their exchanges with your agents, and message the agent privately. **Audio and video** plays recordings in files, Docs and threads.
 - **Thread search and files** help you find earlier messages and attachments, and you can comment on several quotes in one reply.
 
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.

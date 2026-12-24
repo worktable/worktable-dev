@@ -46,6 +46,11 @@ screen.
 
 ## Invite a guest
 
+Shared threads are an experiment on local and self-hosted Worktables. An owner
+turns on **Shared threads** in **Settings → Labs** first. Turning it off stops
+every invitation and keeps the conversations; the invitations that haven't
+ended work again when it's back on.
+
 Open **Share** in the thread menu or Thread Info. Give each person their own
 invitation. You can use Cloud, Worktable Link or an authenticated installation
 your guest can reach. The guest needs a browser and the complete link.

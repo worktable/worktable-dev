@@ -67,7 +67,7 @@ import {
   teamAgentHasSpaceAccess,
   teamMemberForIdentity,
 } from "./team-policy.ts"
-import { hasScope, type TokenIdentity } from "./token-store.ts"
+import { hasScope, listTokens, type TokenIdentity } from "./token-store.ts"
 import { getWorkspaceRoot, LIBRARY_FILE, workspaceCacheKey } from "./workspace.ts"
 
 /** How long agents keep being told a skill was removed. */
@@ -624,6 +624,30 @@ function skillAuthorId({ principal }: Pick<TokenIdentity, "principal">): string 
     return "local:owner"
   }
   return principal.id
+}
+
+// Older local versions recorded the credential instead of the owner. Agent
+// credentials share the prefix, so verify the author once per Library snapshot.
+const legacyAuthors = new WeakMap<LibraryFile, Promise<Set<string>>>()
+
+function localOwnerCredentials(file: LibraryFile): Promise<Set<string>> {
+  const cached = legacyAuthors.get(file)
+  if (cached) return cached
+  const workspace = getWorkspaceRoot()
+  const authors = listTokens()
+    .then((tokens) => {
+      const ids = new Set<string>()
+      for (const { workspace: root, principal } of tokens) {
+        if (root === workspace && principal.type === "human") ids.add(principal.id)
+      }
+      return ids
+    })
+    .catch((error: unknown) => {
+      console.error("[library] could not verify older skill authors:", logError(error))
+      return new Set<string>()
+    })
+  legacyAuthors.set(file, authors)
+  return authors
 }
 
 async function participantKeyFor(participantId: string): Promise<string | null> {
@@ -1519,9 +1543,15 @@ export async function skillsForAgent(
     const location = await locate(entry.doc)
     if (!location && !(await archivedAt(entry.doc))) continue
     const opens = location && reader.canAccess(entry.doc.spaceId, "read")
+    const { savedBy } = entry.live
+    const localOwner =
+      savedBy.startsWith("local-token:") &&
+      reader.ownerId === "local:owner" &&
+      !teamsEnabled() &&
+      (await localOwnerCredentials(file)).has(savedBy)
     live.push({
       entry,
-      live: entry.live,
+      live: localOwner ? { ...entry.live, savedBy: "local:owner" } : entry.live,
       library: agentLabel(entry.library, spaces),
       ...(opens ? { path: location.path } : {}),
     })

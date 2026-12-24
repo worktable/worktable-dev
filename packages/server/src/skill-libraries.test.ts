@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { PendingResult } from "@worktable/types"
 import { Hono } from "hono"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -52,7 +52,7 @@ import {
 } from "./team-policy.ts"
 import { getDocProvenance, writeDoc, writeSpace } from "./store.ts"
 import type { RequestPrincipal, TokenIdentity } from "./token-store.ts"
-import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
+import { ensureWorkspaceManifest, LIBRARY_FILE, setWorkspaceRootOverride } from "./workspace.ts"
 
 const helper: RequestPrincipal = {
   id: "local-token:helper",
@@ -250,6 +250,29 @@ describe("skill libraries", () => {
     expect(await draft()).toBe(true)
     await carrySkillHashAcrossConversion("ops", "release-checklist", before, after)
     expect(await draft()).toBe(false)
+  })
+
+  it("recognizes older saves by the local owner without trusting an agent credential", async () => {
+    const owner = await createToken({ scopes: ["*"] })
+    const agent = await createToken({ agent: "codex", scopes: ["*"] })
+    await addRelease()
+    await addRelease({ kind: "space" })
+    const path = join(root, LIBRARY_FILE)
+    const legacy = JSON.parse(await readFile(path, "utf8"))
+    for (const entry of legacy.entries) {
+      entry.live.savedBy = (entry.library.kind === "worktable" ? owner : agent).metadata.principal.id
+    }
+    await writeFile(path, JSON.stringify(legacy))
+    setSystemTime(new Date(Date.now() + 2000))
+    try {
+      const reader = skillReaderFor(helperIdentity)
+      const read = (library: "worktable" | "space") =>
+        readSkillForAgent(reader, { name: "release-checklist", library })
+      expect((await read("worktable")).note).toBe(SKILLS_NEVER_AUTHORIZE)
+      expect((await read("space")).note).toContain("approval before following")
+    } finally {
+      setSystemTime()
+    }
   })
 
   it("finds a skill in search by its name and when to use it, and opens it in the Library", async () => {
@@ -738,13 +761,19 @@ describe("skill libraries", () => {
   })
 
   it("tells an agent when a skill it saw stops applying to it", async () => {
-    await addRelease({ kind: "space" })
+    const entry = await addRelease({ kind: "space" })
     // An agent connected with its own credential, as setup makes one.
     const { token } = await createToken({ agent: "managed:codex", scopes: ["*"] })
     const identity = (await verifyToken(token))!
+    const brief = () => runWithTeamIdentity(identity, () => skillsBrief(skillReaderFor(identity)))
+    expect(await brief()).toContain("release-checklist")
+    await rest("PATCH", `/api/library/${entry.id}`, { description: "Use when tagging a new release." })
+    // Reconnecting before the first tool call must not discard the update.
+    expect(await brief()).toContain("Use when tagging a new release.")
     await resolveParticipant(identity)
     const reader = skillReaderFor(identity)
     const notice = () => runWithTeamIdentity(identity, () => skillChangeNotice(reader, "documents.read"))
+    expect(await notice()).toContain("updated release-checklist")
     expect(await notice()).toBeNull()
     // Its owner keeps it out of the skill's Space.
     const codex = (await listAgentConnections()).find((connection) => connection.target.kind === "mcp-client" && connection.target.clientId === "codex")!

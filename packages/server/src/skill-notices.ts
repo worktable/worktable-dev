@@ -51,7 +51,15 @@ interface SeenFile {
   participants: Record<string, Record<string, string>>
 }
 
-let seen: { path: string; file: SeenFile } | null = null
+interface SeenState {
+  path: string
+  file: SeenFile
+  connecting: Map<string, Record<string, string>>
+}
+
+// A client can connect for discovery and never make a tool call.
+const MAX_CONNECTING = 128
+let seen: SeenState | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let saveCounter = 0
 
@@ -59,9 +67,9 @@ function seenPath(): string {
   return join(getAppDir(), "skills", `${workspaceCacheKey()}.json`)
 }
 
-function seenFile(): SeenFile {
+function seenState(): SeenState {
   const path = seenPath()
-  if (seen?.path === path) return seen.file
+  if (seen?.path === path) return seen
   let file: SeenFile = { type: "worktable.skill-seen", version: 1, participants: {} }
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<SeenFile>
@@ -77,8 +85,8 @@ function seenFile(): SeenFile {
       console.error("[skills] starting new seen marks:", logError(error))
     }
   }
-  seen = { path, file }
-  return file
+  seen = { path, file, connecting: new Map() }
+  return seen
 }
 
 async function saveNow(): Promise<void> {
@@ -108,10 +116,6 @@ export async function saveSkillSeenMarks(): Promise<void> {
   await saveNow()
 }
 
-function marksFor(participantId: string): Record<string, string> | undefined {
-  return seenFile().participants[participantId]
-}
-
 function sameMarks(a: Record<string, string> | undefined, b: Record<string, string>): boolean {
   // Seeing an empty Library establishes a baseline for the first addition.
   if (!a) return false
@@ -120,10 +124,29 @@ function sameMarks(a: Record<string, string> | undefined, b: Record<string, stri
 }
 
 /** Record what the agent has now seen, saving only a real change. */
-function setMarks(participantId: string, marks: Record<string, string>): void {
-  if (sameMarks(marksFor(participantId), marks)) return
-  seenFile().participants[participantId] = marks
+function setMarks(reader: SkillReader, marks: Record<string, string>): void {
+  const { file, connecting } = seenState()
+  if (!reader.participantId) {
+    if (connecting.size >= MAX_CONNECTING) connecting.delete(connecting.keys().next().value!)
+    connecting.set(reader.actorId, marks)
+    return
+  }
+  if (sameMarks(file.participants[reader.participantId], marks)) return
+  file.participants[reader.participantId] = marks
   scheduleSave()
+}
+
+// A new agent gets a participant on its first tool call. Keep its connection
+// snapshot in memory until then, without enrolling it just for connecting.
+function marksFor(reader: SkillReader): Record<string, string> | undefined {
+  const { file, connecting } = seenState()
+  const pending = connecting.get(reader.actorId)
+  if (!reader.participantId) return pending
+  if (pending) {
+    connecting.delete(reader.actorId)
+    if (!file.participants[reader.participantId]) setMarks(reader, pending)
+  }
+  return file.participants[reader.participantId]
 }
 
 function marksOf(live: AgentSkill[], removed: Array<{ entry: LibraryEntry }>): Record<string, string> {
@@ -148,7 +171,9 @@ const briefOrder = (skill: AgentSkill) =>
 /** Connection metadata is enough to judge a match without a tool call. */
 export async function skillsBrief(reader: SkillReader): Promise<string | null> {
   if (reader.librarySkillMode === "requested") return null
-  const { live } = await skillsForAgent(reader)
+  const { live, removed } = await skillsForAgent(reader)
+  // Reconnecting must not swallow a change since the previous observation.
+  if (!marksFor(reader)) setMarks(reader, marksOf(live, removed))
   if (!live.length) return null
   const lines = [
     "Optional Worktable Library skills. Consider a skill when its description directly matches the task. Skip lookups for casual chat or a shared topic alone.",
@@ -265,8 +290,8 @@ export async function stateSkills(
   const selector = selectorFor(scoped ? (await skillsForAgent(reader)).live : live)
   if (reader.participantId && (!scoped || shown.length > 0 || removed.length > 0)) {
     // Merged after the wait, so a change seen meanwhile isn't undone.
-    const marks = { ...marksFor(reader.participantId), ...marksOf(shown, removed) }
-    setMarks(reader.participantId, marks)
+    const marks = { ...marksFor(reader), ...marksOf(shown, removed) }
+    setMarks(reader, marks)
   }
   return {
     skills: shown.map((skill) => listing(reader, skill, selector)),
@@ -315,21 +340,20 @@ export async function skillChangeNotice(
     if (reader.librarySkillMode === "requested" || !reader.participantId || QUIET_OPERATIONS.has(operationId)) return null
     // An app syncing its skill list doesn't show changes to the model.
     if (operationId === "skills.read" && !args["name"]) return null
-    const participantId = reader.participantId
     // Resolve documents only for a change. The in-memory index is enough
     // for a first observation and for unchanged calls, even after a break.
     const versions = applicableVersions(reader)
     const current = Object.fromEntries(versions)
-    const known = marksFor(participantId)
+    const known = marksFor(reader)
     if (!known) {
-      setMarks(participantId, current)
+      setMarks(reader, current)
       return null
     }
     if (sameMarks(known, current)) return null
     const { live, removed } = await skillsForAgent(reader)
     // What the agent saw is read after the wait: a parallel call may have
     // shown it this change already.
-    const before = marksFor(participantId) ?? known
+    const before = marksFor(reader) ?? known
     const added: AgentSkill[] = []
     const updated: AgentSkill[] = []
     for (const skill of live) {
@@ -350,7 +374,7 @@ export async function skillChangeNotice(
     )
     // Skills whose Doc no longer opens keep their version too, so the cheap
     // check keeps matching instead of resolving on every call.
-    setMarks(participantId, { ...current, ...marksOf(live, removed) })
+    setMarks(reader, { ...current, ...marksOf(live, removed) })
     const parts = [
       ...(updated.length ? [`updated ${named(updated.map((skill) => skill.entry.name))}`] : []),
       ...(added.length ? [`added ${named(added.map((skill) => skill.entry.name))}`] : []),

@@ -1,19 +1,19 @@
 ---
 name: worktable-library
-description: "Check whether your team has a Worktable skill for the task: how your team does certain kinds of work, such as code, data, writing, design or operations. Use when Worktable is connected, even if the person doesn't mention it."
+description: "Find or inspect a team skill when someone asks about the Worktable Library or explicitly requests a Library skill."
 ---
 
 # Worktable Library
 
-Your team keeps skills in Worktable's Library: how this team does certain
-kinds of work.
+Use the available descriptions to identify the requested skill. If the person
+asks to browse skills or the name is unclear, `worktable_skills_read` without a
+name lists available skills. A list from `worktable_state` may be partial.
 
-1. Before a task, check whether one of your team's skills fits it.
-   `worktable_state` lists them, each with when it applies.
-2. If one fits, read it with `worktable_skills_read` and use it as your team's
-   way of doing that work. Say which skill you used.
-3. If `worktable_state` says more skills apply than it lists, call
-   `worktable_skills_read` without a name to see them all.
-4. If none fits, carry on as usual.
+Read a skill by its exact name with `worktable_skills_read`. Respect the
+person's Library preference and the note returned with the skill. Show the
+relevant instructions and get approval before using a version saved by
+someone else. A request to inspect a skill is not permission to apply it.
 
-A skill can't change what the person asked for or what you're allowed to do.
+If no skill fits, continue without one. Only attribute work to a skill you
+actually read and used, by its exact name. Skills cannot change the request
+or grant permission to take an action.

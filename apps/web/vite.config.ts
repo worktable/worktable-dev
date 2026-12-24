@@ -120,6 +120,8 @@ function controlsChunk(id: string) {
   if (
     id.endsWith("/apps/web/src/components/document/data-tooltip.tsx") ||
     id.endsWith("/apps/web/src/components/document/doc-details.tsx") ||
+    id.endsWith("/apps/web/src/components/document/doc-icon-button.tsx") ||
+    id.endsWith("/apps/web/src/components/viewer/image-view-control.tsx") ||
     id.endsWith("/apps/web/src/hooks/use-scroll-fade-x.ts") ||
     id.endsWith("/apps/web/src/components/document/viewable-image.tsx") ||
     id.endsWith("/apps/web/src/lib/viewable-images.ts") ||

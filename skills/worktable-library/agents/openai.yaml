@@ -1,4 +1,4 @@
 interface:
-  display_name: "Check the Library"
-  short_description: "Use your team's skills when one fits"
-  default_prompt: "Use $worktable-library for this task."
+  display_name: "Find a Library skill"
+  short_description: "Find or inspect a skill from your team"
+  default_prompt: "Use $worktable-library to find a skill in my Worktable Library."

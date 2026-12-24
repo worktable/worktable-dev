@@ -37,8 +37,13 @@ export interface SetupEvidence {
   skipped?: boolean
 }
 
+/** How this person's agents discover and use skills in this Worktable. */
+export const LIBRARY_SKILL_MODES = ["relevant", "ask", "requested"] as const
+export type LibrarySkillMode = (typeof LIBRARY_SKILL_MODES)[number]
+
 export interface PersonalSetup {
   items: Partial<Record<SetupItemId, SetupEvidence>>
+  librarySkillMode?: LibrarySkillMode
   /** Getting Started is unpinned: no sidebar row and no line on Home. */
   hidden?: boolean
   /** A member has seen the welcome in the Space they joined. */

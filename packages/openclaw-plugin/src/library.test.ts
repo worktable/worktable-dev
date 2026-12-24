@@ -19,6 +19,7 @@ describe("the team's Library skills as OpenClaw skills", () => {
         skills: [
           { name: "release-checklist", description: "Use when shipping a release.", library: "Worktable" },
           { name: "Not A Name", description: "x" },
+          { name: "only-by-request", description: "On demand", use: "requested" },
           // A name two libraries share lists once per library, each read from its own.
           { name: "pay-guide", description: "Use when paying.", library: "Space: Ops", read: { library: "space", spaceId: "ops" } },
           { name: "pay-guide", description: "Use when paying.", library: "Yours", read: { library: "agent" } },

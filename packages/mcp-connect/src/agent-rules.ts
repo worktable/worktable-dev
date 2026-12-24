@@ -18,7 +18,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   AGENT_RULES_LINE,
+  CLAUDE_CODE_AGENT_RULES_LINE,
+  CODEX_AGENT_RULES_LINE,
   EARLIER_AGENT_RULES_LINES,
+  agentRulesLineFor,
   hasAgentRulesFile,
   type AgentRulesClientId,
 } from "@worktable/types/agent-rules";
@@ -40,8 +43,6 @@ import {
 
 export const AGENT_RULES_START = "<!-- worktable:start -->";
 export const AGENT_RULES_END = "<!-- worktable:end -->";
-
-const BLOCK = `${AGENT_RULES_START}\n${AGENT_RULES_LINE}\n${AGENT_RULES_END}`;
 
 /** Files that hold only Worktable's block, in agents that read a whole folder. */
 const OWN_FILES: ReadonlySet<AgentRulesClientId> = new Set(["cline", "kiro"]);
@@ -145,13 +146,23 @@ function findBlock(text: string): Found {
   return { block: { start, end: end + AGENT_RULES_END.length } };
 }
 
+const officialLines = new Set([
+  AGENT_RULES_LINE,
+  CLAUDE_CODE_AGENT_RULES_LINE,
+  CODEX_AGENT_RULES_LINE,
+  ...EARLIER_AGENT_RULES_LINES,
+]);
+
+function officialBlock(text: string, block: Block): boolean {
+  return officialLines.has(text.slice(block.start + AGENT_RULES_START.length, block.end - AGENT_RULES_END.length).trim());
+}
+
 /** An exact copy of a line Worktable offered, pasted before setup could add it. */
 function pastedLine(text: string): Block | null {
-  const official = new Set([AGENT_RULES_LINE, ...EARLIER_AGENT_RULES_LINES]);
   let offset = 0;
   for (const line of text.split("\n")) {
     const content = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (official.has(content.trim())) return { start: offset, end: offset + content.length };
+    if (officialLines.has(content.trim())) return { start: offset, end: offset + content.length };
     offset += line.length + 1;
   }
   return null;
@@ -201,24 +212,26 @@ export function hasAgentRules(id: ConnectorInstallableMcpClientId): boolean {
  * Put Worktable's line in an agent's rules file: update the block in place,
  * turn a pasted copy of an earlier line into the block, or add the block at
  * the end, creating the file when there is none. "left" means the person
- * changed a marker, so the file stays as it is.
+ * changed a marker or the instructions, so the file stays as it is.
  */
 export function addAgentRules(id: AgentRulesClientId): { path: string; change: AgentRulesChange } {
   const path = agentRulesPath(id)!;
   const text = readText(path) ?? "";
   const found = findBlock(text);
+  const block = `${AGENT_RULES_START}\n${agentRulesLineFor([id])}\n${AGENT_RULES_END}`;
   let next: string;
   if (found.block) {
-    next = text.slice(0, found.block.start) + BLOCK + text.slice(found.block.end);
+    if (!officialBlock(text, found.block)) return { path, change: "left" };
+    next = text.slice(0, found.block.start) + block + text.slice(found.block.end);
   } else if (found.broken) {
     return { path, change: "left" };
   } else {
     const pasted = pastedLine(text);
     if (pasted) {
-      next = text.slice(0, pasted.start) + BLOCK + text.slice(pasted.end);
+      next = text.slice(0, pasted.start) + block + text.slice(pasted.end);
     } else {
       const gap = text === "" || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
-      next = `${text}${gap}${BLOCK}\n`;
+      next = `${text}${gap}${block}\n`;
     }
   }
   if (next === text) return { path, change: "unchanged" };
@@ -235,7 +248,7 @@ export function removeAgentRules(id: ConnectorInstallableMcpClientId): boolean {
   if (!path) return false;
   const text = readText(path);
   const block = text === null ? null : findBlock(text).block;
-  if (text === null || !block) return false;
+  if (text === null || !block || !officialBlock(text, block)) return false;
   let before = text.slice(0, block.start);
   let after = text.slice(block.end);
   after = after.startsWith("\r\n") ? after.slice(2) : after.startsWith("\n") ? after.slice(1) : after;
@@ -310,7 +323,7 @@ export async function offerAgentRules(
   const ask = offer.ask ?? askOnTerminal;
   const withRules: AgentRulesClientId[] = [];
   const done = new Set<string>();
-  let shownLine = false;
+  let shownLine: string | undefined;
   for (const id of new Set(clients)) {
     if (!hasAgentRulesFile(id)) continue;
     const label = MCP_CLIENTS[id].label;
@@ -323,11 +336,12 @@ export async function offerAgentRules(
       }
       let yes = hasAgentRules(id) ? offer.choice !== false : offer.choice;
       if (yes === undefined) {
-        if (!shownLine) {
+        const line = agentRulesLineFor([id]);
+        if (shownLine !== line) {
           offer.log("");
-          offer.log("Agents follow their rules in every session. With this line, they save your work in Worktable without being asked:");
-          offer.log(`  ${AGENT_RULES_LINE}`);
-          shownLine = true;
+          offer.log("Agents follow their rules in every session. This line asks them to save work in Worktable and consider relevant Library skills.");
+          offer.log(`  ${line}`);
+          shownLine = line;
         }
         yes = (await ask(`Add Worktable to ${label}'s rules (${shownPath(path)})?`)) ?? false;
       }
@@ -335,7 +349,7 @@ export async function offerAgentRules(
       if (!yes) continue;
       const { change } = addAgentRules(id);
       if (change === "left") {
-        offer.log(`  ${label}: left your rules as they are, since a Worktable marker in ${shownPath(path)} was changed.`);
+        offer.log(`  ${label}: left your rules as they are, since the Worktable section in ${shownPath(path)} was changed.`);
         continue;
       }
       if (change === "added") offer.log(`  ${label}: added Worktable to its rules (${shownPath(path)})`);

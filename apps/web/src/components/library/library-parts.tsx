@@ -12,6 +12,7 @@ import {
   DocPicker,
   type DocChoice,
 } from "@/components/library/add-skill-dialog"
+import { LibraryPreferences } from "@/components/library/library-preferences"
 import { LibraryMark } from "@/components/library/library-mark"
 import { TipCard } from "@/components/help/help"
 import { libraryKey, skillTitle, type LibraryEntry } from "@/lib/library"
@@ -240,11 +241,13 @@ export const SkillRow = memo(function SkillRow({
 export function LibraryColumn({
   title,
   mark,
+  action,
   subtitle,
   children,
 }: {
   title: string
   mark?: ReactNode
+  action?: ReactNode
   /** One line under the title, as a Space's description sits under its name. */
   subtitle?: ReactNode
   children: ReactNode
@@ -258,6 +261,7 @@ export function LibraryColumn({
           <h1 className="min-w-0 truncate font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
             {title}
           </h1>
+          {action}
         </div>
         {subtitle && (
           <p className="mt-1.5 text-[0.9375rem] leading-6 text-muted-foreground">
@@ -344,9 +348,7 @@ function AddSkill({
             Add Skill
           </h2>
           <p className="text-[0.8125rem] leading-5 text-muted-foreground">
-            {skills.length === 0
-              ? "Add a skill and your agents use it."
-              : "Turn a Doc into an approved skill for agents to follow."}
+            Choose a Doc and describe when to use it.
           </p>
         </div>
       </div>
@@ -383,7 +385,8 @@ export function LibraryHome({
   return (
     <LibraryColumn
       title="Library"
-      subtitle="Your curated and approved knowledge that agents can rely on."
+      action={<LibraryPreferences />}
+      subtitle="Skills your team has approved for agents."
     >
       <AddSkill skills={skills} onPick={onPick} />
       {pending.length > 0 && (

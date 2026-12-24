@@ -272,7 +272,7 @@ const TOOLS: CatalogTool[] = [
     name: "worktable_state",
     title: "Read Worktable state",
     description:
-      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. With spaceId, set index for the Space's full document and Record index. It also lists the skills in your team's Library that apply to you: how your team does certain kinds of work, each with when it applies.",
+      "Orient to the workspace or a Space. Pinned docs can explain where to start. With spaceId, set index for the Space's full document and Record index. It can also list available Library skills and when each is useful.",
     annotations: READ,
     inputSchema: flatInput([], [state], {
       index: z
@@ -284,7 +284,7 @@ const TOOLS: CatalogTool[] = [
         .array(SkillListingSchema)
         .optional()
         .describe(
-          "The skills in your team's Library that apply to you, up to 50: how your team does certain kinds of work, each with when it applies. worktable_skills_read returns one in full."
+          "Up to 50 available Library skills with descriptions. worktable_skills_read returns one in full."
         ),
       moreSkills: z.number().int().positive().optional().describe("How many skills apply beyond those listed."),
       removedSkills: z
@@ -1066,7 +1066,7 @@ const TOOLS: CatalogTool[] = [
     name: "worktable_skills_read",
     title: "Read a Worktable skill",
     description:
-      "Read a skill from your team's Library by name: its live version, the one a person approved, as Markdown, with its description, library and version. Without a name, list the skills that apply to you, each with when it applies.",
+      "Read a Worktable Library skill by its exact name for a matching task or an explicit request. Returns the saved instructions, source, version and guidance on when to ask for approval. Without a name, lists available skills and descriptions.",
     annotations: READ,
     inputSchema: flatInput([], [skillsRead]),
     runs: [["worktable_skills", "read"]],
@@ -1134,7 +1134,7 @@ const PREVIEW_CHANGES: Record<string, (tool: CatalogTool) => CatalogTool> = {
   worktable_state: (tool) => ({
     ...tool,
     description:
-      "Orient to the workspace or a Space. Read its pinned docs first; they explain where to start. Without spaceId: your Worktables, each with its handle and Spaces; name a Space in one as spaceId@handle. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last; list the files themselves with worktable_files_read. It also lists the skills in your team's Library that apply to you: how your team does certain kinds of work, each with when it applies. When the Worktable is close to its storage limit, it says so.",
+      "Orient to the workspace or a Space. Pinned docs can explain where to start. Without spaceId: your Worktables, each with its handle and Spaces; name a Space in one as spaceId@handle. With spaceId: the Space's pins, its folders with how many files each holds, and what changed last. worktable_files_read lists the files themselves. It can also list available Library skills and when each is useful. When the Worktable is close to its storage limit, it says so.",
     inputSchema: z.strictObject(without(tool.inputSchema.shape, "index")),
     runs: [["worktable_discover", "state"]],
     route: (args) => step("worktable_discover", "state", without(args, "index")),

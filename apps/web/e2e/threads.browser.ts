@@ -967,13 +967,27 @@ test("links a Doc without asking an agent and opens an attached picture and diag
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL9WQAAAABJRU5ErkJggg==",
     "base64"
   )
-  await page.locator("[data-composer-layout] input[type=file]").setInputFiles({
-    name: "Screenshot @Atlas.png",
-    mimeType: "image/png",
-    buffer: png,
-  })
+  // A thumbnail can be clicked before the floating controls have loaded.
+  const controls = Promise.withResolvers<void>()
+  await page.route(
+    "**/thread-message-blocks.tsx*",
+    async (route) => {
+      await controls.promise
+      await route.continue()
+    },
+    { times: 1 }
+  )
   const dialog = page.getByRole("dialog")
-  await page.getByRole("img", { name: "Screenshot @Atlas.png" }).click()
+  try {
+    await page.locator("[data-composer-layout] input[type=file]").setInputFiles({
+      name: "Screenshot @Atlas.png",
+      mimeType: "image/png",
+      buffer: png,
+    })
+    await page.getByRole("img", { name: "Screenshot @Atlas.png" }).click()
+  } finally {
+    controls.resolve()
+  }
   await expect(dialog).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(dialog).toBeHidden()

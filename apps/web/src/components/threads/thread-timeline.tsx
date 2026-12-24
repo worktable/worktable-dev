@@ -95,6 +95,7 @@ import {
 } from "@/lib/thread-presentation"
 import { MessageReactions, ReactButton } from "@/components/reactions"
 import { useLoadedThreadBlocks } from "@/lib/thread-blocks"
+import { ImageViewControl } from "@/components/viewer/image-view-control"
 import type { GuestTimelineRow, GuestAnswer } from "./use-thread-guests"
 import type { AddComment } from "./thread-feedback"
 import { ThreadMarkdown, ThreadMarkdownProvider } from "./thread-markdown"
@@ -289,8 +290,8 @@ function openingStart(messages: ThreadMessage[]): number {
 }
 
 /**
- * Tooltips and image Full screen for a conversation, once a message with
- * code, a table or an image has brought them in.
+ * Images can be clicked as soon as they appear, before the controls' styles
+ * and tooltips have loaded.
  */
 function ThreadReadingControls({
   frameRef,
@@ -298,11 +299,10 @@ function ThreadReadingControls({
   frameRef: RefObject<HTMLElement | null>
 }) {
   const blocks = useLoadedThreadBlocks()
-  if (!blocks) return null
   return (
     <>
-      <blocks.DataTooltips rootRef={frameRef} />
-      <blocks.ImageViewControl frameRef={frameRef} openOnClick />
+      {blocks && <blocks.DataTooltips rootRef={frameRef} />}
+      <ImageViewControl frameRef={frameRef} openOnClick showButton={!!blocks} />
     </>
   )
 }

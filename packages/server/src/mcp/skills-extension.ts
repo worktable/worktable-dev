@@ -9,7 +9,8 @@
 //   skill://worktable/<name>/SKILL.md
 //   skill://space/<spaceId>/<name>/SKILL.md
 //   skill://yours/<name>/SKILL.md
-// The skills worktable_skills_read lists are the same ones, read the same way.
+// Native loaders can apply a skill without a preview step. Only expose
+// automatically usable versions here. The tool still supports explicit reads.
 //
 // Only a client that declares the extension is offered it when it connects:
 // Worktable's own stdio bridges, including ones installed long ago, accept a
@@ -22,7 +23,7 @@ import { z } from "zod"
 import { PANEL_RESOURCE, panelContents } from "@worktable/mcp-router/panel-page"
 import { logError } from "../debug-log.ts"
 import { isPanelUri } from "./panel/extension.ts"
-import { liveSkillText, skillsForAgent, type AgentSkill, type SkillReader } from "../skill-libraries.ts"
+import { liveSkillText, skillMode, skillsForAgent, type AgentSkill, type SkillReader } from "../skill-libraries.ts"
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
 
@@ -64,8 +65,14 @@ async function entryOf(skill: AgentSkill) {
   }
 }
 
-async function skillAt(reader: SkillReader, uri: unknown): Promise<AgentSkill> {
+async function nativeSkills(reader: SkillReader) {
+  if (reader.librarySkillMode !== "relevant") return []
   const { live } = await skillsForAgent(reader)
+  return live.filter((skill) => skillMode(reader, skill) === "relevant")
+}
+
+async function skillAt(reader: SkillReader, uri: unknown): Promise<AgentSkill> {
+  const live = await nativeSkills(reader)
   const skill = typeof uri === "string" ? live.find((candidate) => skillUri(candidate) === uri) : undefined
   if (!skill) throw new SkillsError(`No skill at ${String(uri)} applies to you.`)
   return skill
@@ -79,7 +86,7 @@ export class SkillsError extends Error {
 export function skillsMethods(reader: () => Promise<SkillReader>) {
   return {
     async list() {
-      const { live } = await skillsForAgent(await reader())
+      const live = await nativeSkills(await reader())
       // A skill whose saved version can't be read is left out, not the rest.
       const entries = await Promise.allSettled(live.map(entryOf))
       const skills = entries.flatMap((entry, index) => {
@@ -93,7 +100,7 @@ export function skillsMethods(reader: () => Promise<SkillReader>) {
       return { resultType: "complete", skill: await entryOf(await skillAt(await reader(), params?.uri)) }
     },
     async resources() {
-      const { live } = await skillsForAgent(await reader())
+      const live = await nativeSkills(await reader())
       return {
         resources: live.map((skill) => ({
           uri: skillUri(skill),

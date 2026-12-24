@@ -116,13 +116,13 @@ export function AddToLibraryDialog({
                 htmlFor="library-description"
                 className="block text-sm font-medium"
               >
-                Description
+                When to use
               </label>
               <Input
                 id="library-description"
                 value={description}
                 maxLength={280}
-                placeholder="When to use this"
+                placeholder="For release notes, except internal builds"
                 autoFocus={!isMobile}
                 onChange={(event) => {
                   setDescription(event.target.value)

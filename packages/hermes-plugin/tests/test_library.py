@@ -36,7 +36,9 @@ RELEASE = {"name": "release-checklist", "description": "Use when shipping a rele
 def test_lists_each_skill_by_when_to_use_it_and_reads_it_from_worktable(tmp_path: Path) -> None:
     hermes = FakeHermes(tmp_path)
     shadow = {"name": "worktable-create-or-update-docs", "description": "x", "library": "Worktable"}
-    assert library(hermes, [{"skills": [RELEASE, shadow]}]).refresh()
+    manual = {**RELEASE, "name": "manual", "use": "requested"}
+    assert library(hermes, [{"skills": [RELEASE, shadow, manual]}]).refresh()
+    assert "manual" not in hermes.listed
 
     listed = hermes.listed["release-checklist"]
     # Hermes picks a skill by the description it lists beside the name.
@@ -54,16 +56,20 @@ def test_a_restart_lists_the_kept_skills_before_worktable_answers(tmp_path: Path
     assert "release-checklist" in restarted.listed
 
 
-def test_a_removed_skill_says_so_until_hermes_restarts_and_a_failed_refresh_changes_nothing(tmp_path: Path) -> None:
+def test_a_failed_refresh_keeps_a_skill_but_disabling_suggestions_retires_it(tmp_path: Path) -> None:
     hermes = FakeHermes(tmp_path)
-    skills = library(hermes, [{"skills": [RELEASE]}, WorktableError("MCP_UNAVAILABLE", "down"), {"skills": []}, {}])
+    manual = {**RELEASE, "use": "requested"}
+    skills = library(hermes, [{"skills": [RELEASE]}, WorktableError("MCP_UNAVAILABLE", "down"), {"skills": [manual]}, {}])
     skills.refresh()
 
     assert not skills.refresh()
     assert "Use when shipping" in hermes.listed["release-checklist"]
 
     skills.refresh()
-    assert "Removed from your team's Worktable Library" in hermes.listed["release-checklist"]
+    assert "No longer suggested" in hermes.listed["release-checklist"]
+    restarted = FakeHermes(tmp_path)
+    library(restarted, []).register_kept()
+    assert "release-checklist" not in restarted.listed
     skills.refresh()
     assert not (tmp_path / "library" / "release-checklist").exists()
 

@@ -58,8 +58,14 @@ turned it off.
 ### Agent rules
 
 Setup then asks whether to add Worktable to each agent's own rules, the file
-it reads in every session. With the line there, the agent saves your work in
-Worktable without being asked. Yes is the default. Pass `--rules` to add it
+it reads in every session. The rule asks the agent to save work in Worktable
+and check for a matching [Library skill](/agents/skills/) when you ask it to
+create or change something. It skips this check for conversation and
+explanations. If no skill descriptions are visible, the Codex and general
+rules suggest checking the workspace summary once. The Claude Code rule
+uses the descriptions already in context.
+
+Yes is the default. Pass `--rules` to add it
 without the question, or `--no-rules` to skip it. When nobody can answer, such
 as when an agent runs the command, setup adds it only with `--rules`.
 The commands in **Settings → Agents** and onboarding include `--rules` while
@@ -84,11 +90,27 @@ The commands in **Settings → Agents** and onboarding include `--rules` while
 | Kiro | `~/.kiro/steering/worktable.md` |
 
 Setup keeps the line between `<!-- worktable:start -->` and
-`<!-- worktable:end -->` and changes nothing else in the file. Connecting again
-updates it there, and `worktable mcp remove` takes it out once the agent has no
-Worktable left. A copy of the line you pasted yourself becomes the marked one;
-a copy you edited stays as it is. Cursor and apps such as Claude and ChatGPT
-keep their rules in their settings, so Worktable shows the line to copy.
+`<!-- worktable:end -->`. Connecting again updates the original wording, and
+`worktable mcp remove` takes it out once the agent has no Worktable left.
+Setup leaves a section you edited in place. Cursor and apps such as Claude and
+ChatGPT keep their rules in their settings, so Worktable shows the line to copy.
+
+All versions of the rule ask agents to save work in Worktable when you
+don’t specify a destination. If you ask for a draft or plan in chat,
+agents should show it first, offer to save it in Worktable and wait for
+your approval. Say “chat only” or “don’t save” to skip the offer too.
+
+The Codex rule asks it to describe searches and saves in plain language and
+name a Library skill only after reading it. The Claude Code rule asks it to
+keep routine checks quiet, explain conflicts with your request and mention
+skills only when you ask or need to approve one.
+
+The connect command installs each agent's own rule. If you copy one rule
+for several different agents in Getting Started, you get the general wording.
+
+If you previously told an agent to always check the Library, it may still do
+that on every task. Edit that rule in the agent's settings or rules file. You
+can keep the part about saving work here.
 
 Agents an earlier version connected get the same when Worktable first starts
 after an update: their own key, and the account's Worktable turned off. Entries

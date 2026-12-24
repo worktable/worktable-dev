@@ -1768,7 +1768,7 @@ const SkillNameInput = z.string().min(1).max(64)
 
 export const ReadSkillInput = z.object({
   name: SkillNameInput.optional().describe(
-    "The skill's name, as worktable_state lists it. Omit to list the skills that apply to you, each with when it applies."
+    "The exact Library skill name. Omit to list available skills and descriptions."
   ),
   library: SkillLibraryInput.optional().describe(
     "When skills in more than one library share the name: worktable, space, or agent for your own."

@@ -103,3 +103,39 @@ test("a selected Cloud Worktable survives hydration, navigation and direct reloa
   // test ends would otherwise fail it.
   await page.unrouteAll({ behavior: "ignoreErrors" })
 })
+
+test("someone without access to a Worktable stays on a page that says so", async ({ page }) => {
+  const link = "/t/not-mine/spaces/plans?view=board"
+  let loads = 0
+  await page.route("**/t/not-mine/**", async (route) => {
+    const url = new URL(route.request().url())
+    url.pathname = url.pathname.slice("/t/not-mine".length) || "/"
+    if (url.pathname.startsWith("/api/"))
+      return route.fulfill({
+        status: 403,
+        json: { code: "MEMBERSHIP_REQUIRED", error: "You are not a member of this Worktable", email: "ana@example.test" },
+      })
+    if (route.request().isNavigationRequest()) loads++
+    await route.fulfill({ response: await route.fetch({ url: url.href, maxRetries: 1 }) })
+  })
+  let signIn = ""
+  await page.route("**/login?**", (route) => {
+    signIn = route.request().url()
+    return route.fulfill({ contentType: "text/html", body: "Sign in" })
+  })
+
+  await page.goto(`${harness.webUrl}${link}`, { waitUntil: "domcontentloaded" })
+  await expect(page.getByRole("heading", { name: "You don’t have access to this Worktable" })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText("Signed in as ana@example.test")).toBeVisible()
+  // It used to load again about once a second.
+  await page.waitForTimeout(3_000)
+  expect(loads).toBe(1)
+
+  await page.getByRole("button", { name: "Switch Account" }).click()
+  await expect(page.getByText("Sign in", { exact: true })).toBeVisible()
+  const asked = new URL(signIn)
+  expect(asked.pathname).toBe("/login")
+  expect(asked.searchParams.get("switch_account")).toBe("1")
+  expect(asked.searchParams.get("return_to")).toBe(link)
+  await page.unrouteAll({ behavior: "ignoreErrors" })
+})

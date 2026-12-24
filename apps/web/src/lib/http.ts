@@ -6,6 +6,7 @@ import {
   clearTeamBrowserData,
 } from "./team-context"
 import { noteServerBuild } from "./build-version"
+import { setNoAccess } from "./no-access"
 import {
   workspaceContentEpoch,
   workspaceContentChanged,
@@ -278,9 +279,8 @@ export async function authenticatedFetch(
     if (contentMutation && body?.code === "WORKSPACE_CHANGED") fenceChangedWorkspace()
     if (body?.code === "MEMBERSHIP_REQUIRED") {
       fenceChangedWorkspace()
-      void clearTeamBrowserData().finally(() =>
-        leavePage(runtimePath("/"), { replace: true })
-      )
+      void clearTeamBrowserData()
+      setNoAccess({ email: typeof body.email === "string" ? body.email : null })
     }
     if (body?.code === "MEMBER_CHANGED") {
       fenceChangedWorkspace()

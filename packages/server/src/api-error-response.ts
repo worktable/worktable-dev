@@ -13,7 +13,7 @@ import { DocumentAnnotationError } from "./document-annotation-service.ts"
 import { unexpectedErrorResponse } from "./request-timing.ts"
 import { StorageLimitError, storageLimitBody } from "./storage-limit.ts"
 import { TeamStateError } from "./team-database.ts"
-import { TeamAccessError } from "./team-policy.ts"
+import { MembershipRequiredError, TeamAccessError } from "./team-policy.ts"
 import { WorkspaceUnavailableError } from "./workspace-safety.ts"
 
 export function apiErrorResponse(err: Error, c: Context): Response {
@@ -25,6 +25,8 @@ export function apiErrorResponse(err: Error, c: Context): Response {
         headers: { "Content-Type": "application/json" },
       }
     )
+  if (err instanceof MembershipRequiredError)
+    return c.json({ error: err.message, code: err.code, email: err.email }, 403)
   if (err instanceof TeamAccessError)
     return c.json({ error: err.message, code: err.code }, 403)
   if (err instanceof TeamStateError)

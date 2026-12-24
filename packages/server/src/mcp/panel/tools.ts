@@ -256,7 +256,8 @@ export function registerPanelTools(
               href: target.href,
               // Where the same page opens in Worktable itself.
               open: mcpContentUrl(options.urlOrigin, OPEN_MARKER),
-              ...(target.answers ? { answers: target.answers } : {}),
+              // Chat apps keep this and open a panel with it again days later.
+              ...(target.answers ? { answers: target.answers, at: Date.now() } : {}),
             },
           },
         }

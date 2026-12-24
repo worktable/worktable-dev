@@ -17,9 +17,8 @@ import { getSpaceArchiveInfo } from "./spaces"
 export { GETTING_STARTED_SPACE_ID }
 
 export interface ChecklistItem {
-  id: SetupItemId
+  id: Exclude<SetupItemId, "join-space">
   title: string
-  description: string
   /** What a done row links to: the Doc, or the Space it is in. */
   evidence?: "space"
 }
@@ -35,7 +34,6 @@ export function canInvite(
 const FIRST_SPACE: ChecklistItem = {
   id: "first-task",
   title: "Set up your first Space",
-  description: "Choose a prompt to get started.",
   evidence: "space",
 }
 
@@ -48,7 +46,6 @@ const AGENT_INSTRUCTIONS_ADDED_AT = "2026-10-28T02:57:07.000Z"
 const AGENT_INSTRUCTIONS: ChecklistItem = {
   id: "agent-instructions",
   title: "Add Worktable to your agent's global rules",
-  description: "Choose what your agent saves here and when it looks for skills.",
 }
 
 /**
@@ -65,48 +62,26 @@ export function checklistFor(
   }
 ): ChecklistItem[] {
   const firstTask = options.items["first-task"]
-  const instructions =
-    firstTask &&
-    !options.items["agent-instructions"] &&
-    firstTask.at < AGENT_INSTRUCTIONS_ADDED_AT
-      ? []
-      : [AGENT_INSTRUCTIONS]
-  // Admins joined, like members; only the owner set the Worktable up.
-  if (role !== "owner") {
-    return [
-      {
-        id: "connect-agent",
-        title: "Connect your agent",
-        description: "So it can work here too.",
-      },
-      ...instructions,
-      options.joinedSpaceName
-        ? {
-            id: "first-task",
-            title: "Give your agent a task",
-            description: `Start with the work already in ${options.joinedSpaceName}.`,
-          }
-        : FIRST_SPACE,
-    ]
-  }
-  return [
-    {
-      id: "connect-agent",
-      title: "Connect your agent",
-      description: "So it can read and write here.",
-    },
-    ...instructions,
-    FIRST_SPACE,
-    ...(options.canInvite
-      ? [
-          {
-            id: "invite-team",
-            title: "Invite your team",
-            description: "They join the Spaces you share with them.",
-          } satisfies ChecklistItem,
-        ]
-      : []),
+  const steps: ChecklistItem[] = [
+    { id: "connect-agent", title: "Connect your agent" },
   ]
+  if (
+    !firstTask ||
+    options.items["agent-instructions"] ||
+    firstTask.at >= AGENT_INSTRUCTIONS_ADDED_AT
+  ) {
+    steps.push(AGENT_INSTRUCTIONS)
+  }
+  // Admins joined, like members; only the owner set the Worktable up.
+  steps.push(
+    role !== "owner" && options.joinedSpaceName
+      ? { id: "first-task", title: "Give your agent a task" }
+      : FIRST_SPACE
+  )
+  if (role === "owner" && options.canInvite) {
+    steps.push({ id: "invite-team", title: "Invite your team" })
+  }
+  return steps
 }
 
 export interface ChecklistProgress {

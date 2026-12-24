@@ -315,6 +315,7 @@ function Evidence({
 
 function StepRow({
   item,
+  description,
   number,
   evidence,
   evidenceSpaceName,
@@ -323,6 +324,7 @@ function StepRow({
   children,
 }: {
   item: ChecklistItem
+  description: string
   number: number
   evidence: SetupEvidence | undefined
   /** The Space a done row names, for steps about a Space. */
@@ -368,7 +370,7 @@ function StepRow({
           </span>
           {done ? null : (
             <span className="block text-xs text-muted-foreground">
-              {item.description}
+              {description}
             </span>
           )}
         </span>
@@ -430,6 +432,17 @@ export function GettingStartedHome() {
   const worktableName = workspace?.name ?? "this Worktable"
   const cloud = person?.signOut === "cloud"
 
+  // Home and the sidebar need checklist progress, but only this page shows the descriptions.
+  const descriptions: Record<ChecklistItem["id"], string> = {
+    "connect-agent": role === "owner" ? "So it can read and write here." : "So it can work here too.",
+    "agent-instructions": "Choose what your agent saves here and when it looks for skills.",
+    "first-task":
+      role !== "owner" && joinedSpaceName
+        ? `Start with the work already in ${joinedSpaceName}.`
+        : "Choose a prompt to get started.",
+    "invite-team": "They join the Spaces you share with them.",
+  }
+
   function body(id: SetupItemId) {
     switch (id) {
       case "connect-agent":
@@ -485,6 +498,7 @@ export function GettingStartedHome() {
             <StepRow
               key={item.id}
               item={item}
+              description={descriptions[item.id]}
               number={index + 1}
               evidence={setup.items[item.id]}
               evidenceSpaceName={

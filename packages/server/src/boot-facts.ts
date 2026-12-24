@@ -1,6 +1,7 @@
 import { Hono } from "hono"
 import { BOOT_FACTS_ID, inlineScriptJson } from "@worktable/ui/lib/page-json"
 import { trustedLocalIdentity } from "./auth.ts"
+import { MembershipRequiredError } from "./team-policy.ts"
 import { storageUpgradeStatus, workspaceSummary } from "./routes/workspace.ts"
 
 export const BOOT_FACTS_MARKER = `<script id="${BOOT_FACTS_ID}" type="application/json">null</script>`
@@ -23,7 +24,11 @@ boot.get("*", async (c) => {
       : {}),
   })
 })
-boot.onError(() => new Response(null, { status: 204 }))
+boot.onError((error) =>
+  new Response(null, {
+    status: error instanceof MembershipRequiredError ? 403 : 204,
+  })
+)
 
 type BootFacts = { build: string | null } & Record<string, unknown>
 
@@ -34,17 +39,19 @@ const BOOT_FACTS_BUDGET_MS = 250
 /**
  * The facts this navigation's shell should carry, or null when it gets the
  * plain shell. They are per person and per moment: a page carrying them must
- * never be stored or shared.
+ * never be stored or shared. "no-access" when the signed-in account is not a
+ * member: it gets the plain shell, which says so.
  */
 export async function readBootFacts(
   request: Request,
   shell: string,
   build: string | null
-): Promise<BootFacts | null> {
+): Promise<BootFacts | "no-access" | null> {
   if (request.method !== "GET" || !shell.includes(BOOT_FACTS_MARKER))
     return null
   const read = (async () => {
     const response = await boot.fetch(request)
+    if (response.status === 403) return "no-access" as const
     if (response.status !== 200) return null
     return { build, ...((await response.json()) as Record<string, unknown>) }
   })().catch(() => null)

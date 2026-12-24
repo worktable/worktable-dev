@@ -46,6 +46,7 @@ import * as decoding from "lib0/decoding"
 import { getServerEditor } from "./blocknote"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch"
 import { createRegisteredDocument } from "./document-write-service"
+import { BOOT_FACTS_MARKER, readBootFacts } from "./boot-facts"
 import { resolveCloudTeamAgentCredential, resolveVerifiedCloudMember } from "./team-cloud"
 
 const names = [
@@ -167,7 +168,8 @@ const cloudProof = {
 async function hostedHeaders(
   path: string,
   method = "GET",
-  analytics = true
+  analytics = true,
+  proof = cloudProof
 ): Promise<Record<string, string>> {
   const now = Math.floor(Date.now() / 1000)
   const digest = await crypto.subtle.digest(
@@ -179,14 +181,14 @@ async function hostedHeaders(
   const token = await new SignJWT({
     wt: {
       credential: "browser",
-      identity: cloudProof,
+      identity: proof,
       workspaceId: "worktable_test",
       requestHash: base64url.encode(new Uint8Array(digest)),
       scopes: [...HOSTED_BROWSER_SCOPES],
       principal: {
-        id: "workos:user_analytics",
+        id: `workos:${proof.subject}`,
         type: "human",
-        displayName: "Analytics tester",
+        displayName: proof.name,
       },
     },
   })
@@ -197,7 +199,7 @@ async function hostedHeaders(
     })
     .setIssuer(browserAssertionIssuer(publicOrigin))
     .setAudience(browserAssertionAudience("worktable_test"))
-    .setSubject("user_analytics")
+    .setSubject(proof.subject)
     .setIssuedAt(now)
     .setNotBefore(now - 5)
     .setExpirationTime(now + 60)
@@ -206,9 +208,9 @@ async function hostedHeaders(
   return {
     Authorization: `Bearer ${token}`,
     [GATEWAY_HEADER]: "gateway_test",
-    [ACTOR_HEADERS.ID]: "workos:user_analytics",
+    [ACTOR_HEADERS.ID]: `workos:${proof.subject}`,
     [ACTOR_HEADERS.TYPE]: "human",
-    [ACTOR_HEADERS.NAME]: "Analytics tester",
+    [ACTOR_HEADERS.NAME]: proof.name,
     ...(analytics ? { [ANALYTICS_HEADER]: JSON.stringify(grant()) } : {}),
   }
 }
@@ -982,4 +984,30 @@ test("hosted app pages leave counting the visit to the gateway", () => {
   expect(countedByGateway(Response.json({})).headers.has("x-worktable-product-opened")).toBe(false)
   process.env.WORKTABLE_HOSTED = "0"
   expect(countedByGateway(page()).headers.has("x-worktable-product-opened")).toBe(false)
+})
+
+test("someone who isn't a member is told which account was refused and isn't counted as opening the app", async () => {
+  process.env[ENV.OWNER_SUBJECT] = "user_analytics"
+  process.env[ENV.AUTH_SERVER_URL] = cloudProof.issuer
+  process.env[ENV.RESOURCE_URL] = `${publicOrigin}/api/mcp`
+  process.env[ENV.BROWSER_ASSERTION_KEYRING] = JSON.stringify([
+    { kid: "v1", secret: assertionSecret, state: "signing" },
+  ])
+  await resolveVerifiedCloudMember(publicOrigin, cloudProof)
+  const visitor = { ...cloudProof, subject: "user_visitor", email: "visitor@example.test", name: "Visitor" }
+  const facts = async (proof: typeof cloudProof) =>
+    readBootFacts(
+      new Request(`${publicOrigin}/`, { headers: await hostedHeaders("/", "GET", false, proof) }),
+      BOOT_FACTS_MARKER,
+      "build-1"
+    )
+  expect(await facts(cloudProof)).toMatchObject({ build: "build-1" })
+  expect(await facts(visitor)).toBe("no-access")
+
+  runtime = startServer(0, "127.0.0.1")
+  const refused = await fetch(`http://127.0.0.1:${runtime!.port}/api/workspace`, {
+    headers: await hostedHeaders("/api/workspace", "GET", false, visitor),
+  })
+  expect(refused.status).toBe(403)
+  expect(await refused.json()).toMatchObject({ code: "MEMBERSHIP_REQUIRED", email: "visitor@example.test" })
 })

@@ -6,6 +6,7 @@ import {
   clearTeamBrowserData,
 } from "./team-context"
 import { noteServerBuild } from "./build-version"
+import { setNoAccess } from "./no-access"
 import {
   workspaceContentEpoch,
   workspaceContentChanged,
@@ -276,15 +277,13 @@ export async function authenticatedFetch(
       .json()
       .catch(() => null)
     if (contentMutation && body?.code === "WORKSPACE_CHANGED") fenceChangedWorkspace()
-    if (body?.code === "MEMBERSHIP_REQUIRED") {
+    const refused = body?.code === "MEMBERSHIP_REQUIRED"
+    if (refused || body?.code === "MEMBER_CHANGED") {
       fenceChangedWorkspace()
-      void clearTeamBrowserData().finally(() =>
-        leavePage(runtimePath("/"), { replace: true })
-      )
-    }
-    if (body?.code === "MEMBER_CHANGED") {
-      fenceChangedWorkspace()
-      void clearTeamBrowserData().finally(() => leavePage(runtimePath("/"), { replace: true }))
+      const cleared = clearTeamBrowserData()
+      // Loading the page again would only be refused again.
+      if (refused) setNoAccess({ email: body.email })
+      else void cleared.finally(() => leavePage(runtimePath("/"), { replace: true }))
     }
   }
   acceptTeamResponse(response);

@@ -5,6 +5,7 @@ import type { DeploymentInfo } from "@/lib/system-api"
 import { WorkspaceOperationObserver } from "@/components/workspace-operation-observer"
 import { BrowserAnalyticsChoice } from "@/components/browser-analytics-choice"
 import { ScreenViews } from "@/components/screen-views"
+import { NoAccessGate } from "@/components/no-access-gate"
 import { WorkspaceStorageGate } from "@/components/workspace-storage-gate"
 import appStylesheet from "@/styles/app.css?url"
 import {
@@ -409,12 +410,14 @@ function RootLayoutWithProviders() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <WorkspaceTitle />
-      <ThemeProvider>
-        <WorkspaceStorageGate>
-          <RootLayout />
-        </WorkspaceStorageGate>
-      </ThemeProvider>
+      <NoAccessGate>
+        <WorkspaceTitle />
+        <ThemeProvider>
+          <WorkspaceStorageGate>
+            <RootLayout />
+          </WorkspaceStorageGate>
+        </ThemeProvider>
+      </NoAccessGate>
     </QueryClientProvider>
   )
 }

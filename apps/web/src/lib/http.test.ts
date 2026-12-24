@@ -8,6 +8,7 @@ import {
   prefetchBrowserCsrfToken,
   refusalReason,
 } from "./http.ts"
+import { noAccess, setNoAccess } from "./no-access"
 import { acceptWorkspaceContentEpoch } from "./workspace-content-epoch"
 
 const realFetch = globalThis.fetch
@@ -80,20 +81,25 @@ describe("authenticatedFetch", () => {
     expect(calls).toBe(2)
   })
 
-  it("recovers removed and switched members on ordinary reads", async () => {
+  it("stops a non-member and reloads for a switched member on ordinary reads", async () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window")
     const location = {pathname: "/spaces/private", replace: jest.fn()}
     Object.defineProperty(globalThis, "window", {configurable: true, value: {location, dispatchEvent: () => true}})
     try {
-      for (const [code, status] of [["MEMBERSHIP_REQUIRED", 403], ["MEMBER_CHANGED", 409]] as const) {
-        location.replace.mockClear()
-        globalThis.fetch = (async () => Response.json({code}, {status})) as typeof fetch
-        expect((await authenticatedFetch("https://app.worktable.cloud/api/spaces")).status).toBe(status)
-        await settle(() => location.replace.mock.calls.length > 0)
-        expect(location.replace).toHaveBeenCalledWith("/")
-        await acceptWorkspaceContentEpoch("recovery-test", "same-content")
-      }
+      // Loading the page again would be refused again.
+      globalThis.fetch = (async () => Response.json({code: "MEMBERSHIP_REQUIRED", email: "bob@example.test"}, {status: 403})) as typeof fetch
+      expect((await authenticatedFetch("https://app.worktable.cloud/api/spaces")).status).toBe(403)
+      expect(noAccess()).toEqual({email: "bob@example.test"})
+      await acceptWorkspaceContentEpoch("recovery-test", "same-content")
+
+      globalThis.fetch = (async () => Response.json({code: "MEMBER_CHANGED"}, {status: 409})) as typeof fetch
+      expect((await authenticatedFetch("https://app.worktable.cloud/api/spaces")).status).toBe(409)
+      await settle(() => location.replace.mock.calls.length > 0)
+      // Only the switched member's page was loaded again.
+      expect(location.replace.mock.calls).toEqual([["/"]])
+      await acceptWorkspaceContentEpoch("recovery-test", "same-content")
     } finally {
+      setNoAccess(null)
       if (descriptor) Object.defineProperty(globalThis, "window", descriptor)
       else Reflect.deleteProperty(globalThis, "window")
     }

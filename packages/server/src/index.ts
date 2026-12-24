@@ -723,6 +723,8 @@ if (HAS_STATIC) {
         release();
       }
     }
+    // Someone turned away has not opened the Worktable.
+    if (facts === "no-access") return shell.response(pathname, c.req.raw);
     const page = facts ? withBootFacts(opening ?? html, facts) : opening;
     if (page) {
       const compressed =

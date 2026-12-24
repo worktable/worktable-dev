@@ -69,6 +69,7 @@ import {
   createTeamAgent,
   updateTeamAgent,
   resolveTeamAgentCredential,
+  MembershipRequiredError,
   TeamAccessError,
 } from "./team-policy.ts"
 
@@ -248,16 +249,16 @@ export async function resolveVerifiedCloudMember(
     }
   }
   if (!binding)
-    throw new TeamAccessError(
+    throw new MembershipRequiredError(
       "You are not a member of this Worktable",
-      "MEMBERSHIP_REQUIRED"
+      proof.email
     )
   const member = findTeamMember(binding.user_id)
   if (member) return { ...identityForTeamMember(member), cloudIdentity: proof }
   if (!enrollment)
-    throw new TeamAccessError(
+    throw new MembershipRequiredError(
       "You are no longer a member of this Worktable",
-      "MEMBERSHIP_REQUIRED"
+      proof.email
     )
   return {
     user: binding.user_id,

@@ -43,6 +43,15 @@ export class TeamAccessError extends Error {
   }
 }
 
+/** The signed-in account is not a member. Its own email says which it is. */
+export class MembershipRequiredError extends TeamAccessError {
+  readonly email: string
+  constructor(message: string, email: string) {
+    super(message, "MEMBERSHIP_REQUIRED")
+    this.email = email
+  }
+}
+
 const requestIdentity = new AsyncLocalStorage<TokenIdentity>()
 const levels: Record<SpaceAccessLevel, number> = { read: 1, edit: 2, manage: 3 }
 

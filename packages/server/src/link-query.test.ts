@@ -219,7 +219,7 @@ const SCOPE_EXPORTS = {
   // reads a change, and isJoinPending, which only reads a flag that takes access
   // away.
   other: [
-    "TeamAccessError", "commentAccess", "teamScopeCeiling", "changesOnlyAccess", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
+    "TeamAccessError", "MembershipRequiredError", "commentAccess", "teamScopeCeiling", "changesOnlyAccess", "runAsLinkVisitor", "withLinkGrantRead", "runWithoutTeamIdentity", "noteVerifiedTeamSession",
     "isJoinPending",
     "resetTeamSpacePoliciesAfterContentReplacement", "prepareTeamSpacePolicyResetForMissingRootRecovery",
     "finalizePendingTeamSpacePolicyReset", "retireTeamSpacePolicy",

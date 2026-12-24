@@ -1,5 +1,9 @@
-import { Plugin, TextSelection } from "@tiptap/pm/state"
-import type { EditorView } from "@tiptap/pm/view"
+import {
+  Plugin,
+  TextSelection,
+  type EditorState,
+  type Transaction,
+} from "@tiptap/pm/state"
 import {
   redoCommand,
   relativePositionToAbsolutePosition,
@@ -7,6 +11,13 @@ import {
   ySyncPluginKey,
   yUndoPluginKey,
 } from "y-prosemirror"
+
+/** What is needed of a view, whichever copy of ProseMirror types it. */
+interface View {
+  isDestroyed: boolean
+  state: EditorState
+  dispatch: (transaction: Transaction) => void
+}
 
 /** Where the cursor was before an edit, as y-prosemirror keeps it. */
 type Cursor = Record<
@@ -67,7 +78,7 @@ export function undoPlugin(): Plugin {
  * Put the cursor back where it was. y-prosemirror hands it to the next change
  * instead, which may be someone else's.
  */
-function returnCursor(view: EditorView, meta: Map<unknown, unknown>): void {
+function returnCursor(view: View, meta: Map<unknown, unknown>): void {
   if (view.isDestroyed) return
   const binding = ySyncPluginKey.getState(view.state)?.binding
   if (!binding) return

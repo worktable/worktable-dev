@@ -128,7 +128,9 @@ test("someone without access to a Worktable stays on a page that says so", async
   await expect(page.getByRole("heading", { name: "You don’t have access to this Worktable" })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText("Signed in as ana@example.test")).toBeVisible()
   // It used to load again about once a second.
-  await page.waitForTimeout(3_000)
+  await expect(
+    page.waitForRequest((request) => request.isNavigationRequest(), { timeout: 3_000 })
+  ).rejects.toThrow()
   expect(loads).toBe(1)
 
   await page.getByRole("button", { name: "Switch Account" }).click()

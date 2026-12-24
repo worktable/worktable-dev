@@ -90,14 +90,13 @@ describe("authenticatedFetch", () => {
       globalThis.fetch = (async () => Response.json({code: "MEMBERSHIP_REQUIRED", email: "bob@example.test"}, {status: 403})) as typeof fetch
       expect((await authenticatedFetch("https://app.worktable.cloud/api/spaces")).status).toBe(403)
       expect(noAccess()).toEqual({email: "bob@example.test"})
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(location.replace).not.toHaveBeenCalled()
       await acceptWorkspaceContentEpoch("recovery-test", "same-content")
 
       globalThis.fetch = (async () => Response.json({code: "MEMBER_CHANGED"}, {status: 409})) as typeof fetch
       expect((await authenticatedFetch("https://app.worktable.cloud/api/spaces")).status).toBe(409)
       await settle(() => location.replace.mock.calls.length > 0)
-      expect(location.replace).toHaveBeenCalledWith("/")
+      // Only the switched member's page was loaded again.
+      expect(location.replace.mock.calls).toEqual([["/"]])
       await acceptWorkspaceContentEpoch("recovery-test", "same-content")
     } finally {
       setNoAccess(null)

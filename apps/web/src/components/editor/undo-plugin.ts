@@ -1,4 +1,5 @@
 import {
+  NodeSelection,
   Plugin,
   TextSelection,
   type EditorState,
@@ -20,10 +21,12 @@ interface View {
 }
 
 /** Where the cursor was before an edit, as y-prosemirror keeps it. */
-type Cursor = Record<
-  "anchor" | "head",
-  Parameters<typeof relativePositionToAbsolutePosition>[2] | null
->
+type Position = Parameters<typeof relativePositionToAbsolutePosition>[2] | null
+interface Cursor {
+  type: string
+  anchor: Position
+  head: Position
+}
 
 /**
  * Keeps undo working in a live Doc.
@@ -84,7 +87,7 @@ function returnCursor(view: View, meta: Map<unknown, unknown>): void {
   if (!binding) return
   binding.beforeTransactionSelection = null
   const cursor = meta.get(binding) as Cursor | null | undefined
-  const position = (at: Cursor["anchor"] | undefined) =>
+  const position = (at: Position | undefined) =>
     at
       ? relativePositionToAbsolutePosition(
           binding.doc,
@@ -97,10 +100,15 @@ function returnCursor(view: View, meta: Map<unknown, unknown>): void {
   const head = position(cursor?.head)
   if (anchor === null || head === null) return
   const { doc, tr } = view.state
+  const start = doc.resolve(anchor)
+  // A picture that was selected, rather than a place in the text.
+  const selected = cursor?.type === "node" && start.nodeAfter
   view.dispatch(
     tr
       .setSelection(
-        TextSelection.between(doc.resolve(anchor), doc.resolve(head))
+        selected && NodeSelection.isSelectable(selected)
+          ? new NodeSelection(start)
+          : TextSelection.between(start, doc.resolve(head))
       )
       .scrollIntoView()
   )

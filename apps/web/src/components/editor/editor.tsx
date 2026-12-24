@@ -57,6 +57,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
   type SyntheticEvent,
@@ -260,8 +261,9 @@ function followLink(event: MouseEvent, links: EditorLinks | undefined): void {
   if (!written) return
   const href = links?.href(written) ?? written
   const linked = links ? linkedDocument(href) : null
-  if (links && linked && !(event.metaKey || event.ctrlKey || event.shiftKey))
-    links.open(linked)
+  const newTab =
+    event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1
+  if (links && linked && !newTab) links.open(linked)
   else window.open(href, "_blank", "noopener,noreferrer")
 }
 
@@ -677,6 +679,14 @@ function EditorInner({
     [editor, onCreateAnnotation]
   )
 
+  // The editor follows links only while it can be edited.
+  const followReadOnlyLink = (event: ReactMouseEvent) => {
+    if (editable || event.defaultPrevented || event.button > 1) return
+    if (!(event.target as Element).closest(LINK)) return
+    event.preventDefault()
+    followLink(event.nativeEvent, links)
+  }
+
   const linkToolbar = useCallback(
     (props: LinkToolbarProps) => (
       <LinkToolbar {...props}>
@@ -745,13 +755,8 @@ function EditorInner({
       onPasteCapture={markGesture}
       onCutCapture={markGesture}
       onDropCapture={markGesture}
-      onClick={(event) => {
-        // The editor follows links only while it can be edited.
-        if (editable || event.defaultPrevented || event.button !== 0) return
-        if (!(event.target as Element).closest(LINK)) return
-        event.preventDefault()
-        followLink(event.nativeEvent, links)
-      }}
+      onClick={followReadOnlyLink}
+      onAuxClick={followReadOnlyLink}
     >
       <div
         ref={editorContainerRef}

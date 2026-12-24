@@ -5,7 +5,8 @@ import type { RequestPrincipal, TokenIdentity } from "../token-store.ts"
 import { SERVER_INSTRUCTIONS } from "./instructions.ts"
 import type { McpSurface } from "./surface.ts"
 import { registerTools } from "./tools.ts"
-import { registerSkillsExtension, SKILLS_EXTENSION } from "./skills-extension.ts"
+import { UI_EXTENSION } from "@worktable/mcp-router"
+import { registerResources, SKILLS_EXTENSION } from "./skills-extension.ts"
 import { DEFAULT_AGENT_PRINCIPAL } from "./helpers.ts"
 import { ensureParticipant } from "../participant-store.ts"
 import { skillReaderFor } from "../skill-libraries.ts"
@@ -28,6 +29,12 @@ export interface WorktableMcpServerOptions {
    * the extension, which then sees tools only.
    */
   skillsExtension?: boolean
+  /**
+   * Preview: open Worktable pages in a panel beside the conversation
+   * (panel/tools.ts), for an app that shows MCP Apps and an agent that works
+   * for a person.
+   */
+  panel?: boolean
   /** Internal: hold identity for a relayed MCP task wait read. */
   pendingWaitHold?: { holdId?: string; nonce?: string; includeReleased?: boolean }
   /** An agent waiting for an owner or admin to approve it here: every call says so. */
@@ -83,17 +90,20 @@ export function createWorktableMcpServer(
   const { info, instructions } = serverIdentity(options)
   // A waiting agent sees no skills until it may work here.
   const skills = options.skillsExtension === true && !options.joinPending
+  const panel = options.panel === true && !options.joinPending
   const server = new McpServer(info, {
     // The team's skills over MCP too, for apps that load them. Tools are not
     // declared here: McpServer installs its tool handlers when a capability
     // is declared up front, before registerTools can wrap them for earlier
     // calls and OpenAI's listing. The first registered tool declares them.
-    capabilities: skills
-      ? { resources: {}, extensions: { [SKILLS_EXTENSION]: {} } }
-      : {},
+    capabilities: resourceCapabilities({ skills, panel }),
     instructions,
   })
-  if (skills) registerSkillsExtension(server, () => skillReader(options))
+  if (skills || panel)
+    registerResources(server, {
+      ...(skills ? { skills: () => skillReader(options) } : {}),
+      panel,
+    })
   registerTools(server, {
     scopes: options.scopes,
     urlOrigin: options.urlOrigin,
@@ -104,8 +114,24 @@ export function createWorktableMcpServer(
     pendingWaitHold: options.pendingWaitHold,
     joinPending: options.joinPending ?? false,
     requestSignal: options.requestSignal,
+    panel,
   })
   return server
+}
+
+/** What a server that serves resources, for either extension, declares. */
+export function resourceCapabilities(serves: {
+  skills: boolean
+  panel: boolean
+}): { resources?: object; extensions?: Record<string, object> } {
+  if (!serves.skills && !serves.panel) return {}
+  return {
+    resources: {},
+    extensions: {
+      ...(serves.skills ? { [SKILLS_EXTENSION]: {} } : {}),
+      ...(serves.panel ? { [UI_EXTENSION]: {} } : {}),
+    },
+  }
 }
 
 /** The skills reader for the agent a connection's tools act as. */

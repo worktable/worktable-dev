@@ -46,7 +46,7 @@ import {
   removeWorkspaceLogoFiles,
   replaceWorkspaceLogo,
 } from "../workspace-logo.ts"
-import { canReadSpaceFor, personalPreferencesKey, personSummary } from "../personal-identity.ts"
+import { canReadSpaceFor, personalPreferencesKey, personSummary, readerKey } from "../personal-identity.ts"
 import { readPersonalNavigation } from "../personal-navigation-store.ts"
 import { cachedParticipantPresentations } from "../thread-service.ts"
 import { setupKeyForPerson, setupSummary } from "../personal-setup.ts"
@@ -163,8 +163,9 @@ export async function workspaceSummary(
   // The person's own groups and pins ride along, so the sidebar needs no
   // request of its own. null means they have not arranged anything yet.
   const person = personalPreferencesKey(c);
-  const presentations = person && hasScope(identity?.scopes ?? [], "threads:read")
-    ? await cachedParticipantPresentations(person, team?.policyRevision)
+  const reader = readerKey(c);
+  const presentations = reader && hasScope(identity?.scopes ?? [], "threads:read")
+    ? await cachedParticipantPresentations(reader, team?.policyRevision)
     : undefined;
   // The page carries each Space's content key, so the first render addresses
   // content once instead of again after the spaces list arrives. Later reads
@@ -175,7 +176,8 @@ export async function workspaceSummary(
     ...publicView(ensureWorkspaceManifest(), {
       includeRoot: canReadWorkspaceRoot(c),
     }),
-    ...(person ? { ...(presentations ? { presentations } : {}), person: personSummary(c), navigation: readPersonalNavigation(person, canReadSpaceFor(c)), setup: setupSummary(setupKeyForPerson(person)) } : {}),
+    ...(reader ? { ...(presentations ? { presentations } : {}), person: personSummary(c) } : {}),
+    ...(person ? { navigation: readPersonalNavigation(person, canReadSpaceFor(c)), setup: setupSummary(setupKeyForPerson(person)) } : {}),
     // On Cloud, the plan and its people, for banners and limits without a
     // request of their own.
     ...(person ? cloudPlanSummary(c) : {}),

@@ -16,3 +16,21 @@ export { isNoAnswerInTime, isWorktableRefused, NoAnswerInTime, WorktableRefused 
 export type { Tool, ToolContent, ToolResult } from "./tool.ts"
 export { createPendingTasks, TASK_POLL_MS, UnknownTaskError } from "./pending-tasks.ts"
 export type { PendingRound } from "./pending-tasks.ts"
+export {
+  declaresUi,
+  isPanelSession,
+  PANEL_LISTEN,
+  PANEL_LOAD,
+  PANEL_META,
+  PANEL_MIME,
+  PANEL_SAVE,
+  PANEL_SHOW,
+  PANEL_TOOLS,
+  PANEL_TYPE,
+  PANEL_URI,
+  SESSION_HEADER,
+  panelSessionId,
+  toolCallers,
+  UI_EXTENSION,
+  withToolCallers,
+} from "./panel.ts"

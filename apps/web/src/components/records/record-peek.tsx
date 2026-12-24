@@ -1,3 +1,4 @@
+import { canEditRecords } from "@/lib/api"
 import { useSpace } from "@/lib/queries"
 import { useCallback, useRef, useState } from "react"
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Hash, Info, Loader2, Maximize2, MoreVertical, ExternalLink, RotateCcw, SearchX, Trash, X } from "lucide-react"
@@ -608,7 +609,7 @@ function DetailFieldValue({
     if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus())
   }
   const { data: spaceDetail } = useSpace(spaceId)
-  const editable = Boolean(spaceDetail && spaceDetail.space.permissions?.edit !== false) && editingEnabled && PEEK_EDITABLE_TYPES.has(column.type)
+  const editable = canEditRecords(spaceDetail?.space) && editingEnabled && PEEK_EDITABLE_TYPES.has(column.type)
 
   const commitRaw = async (raw: unknown) => {
     const { value: next, error } = coerceFieldInput(column, raw)

@@ -60,6 +60,7 @@ import { isCanonicalId } from "@worktable/types/constants"
 import { useScrollFadeX } from "@/hooks/use-scroll-fade-x"
 import { useRecordFieldColumns } from "@/hooks/use-record-field-columns"
 import { useSetPageMeta } from "@/hooks/use-page-meta"
+import { canEditRecords } from "@/lib/api"
 import { queryKeys, recordCollectionsQueryOptions, useSpace, useRecordCollectionHealth, useRecordCollections, useRecordGroups, useRecordPages } from "@/lib/queries"
 import { documentReferencesQueryOptions } from "@/lib/docs-queries"
 import { readRecord } from "@/lib/records-api"
@@ -204,7 +205,7 @@ function RecordsPage() {
   // Records opens here next time.
   useEffect(() => rememberCollection(spaceId, collectionId), [spaceId, collectionId])
   const { data: spaceDetail } = useSpace(spaceId)
-  const canEdit = Boolean(spaceDetail && spaceDetail.space.permissions?.edit !== false)
+  const canEdit = canEditRecords(spaceDetail?.space)
   // Belt and braces on top of validateSearch: the id reaches a REST path, so
   // anything non-canonical is treated as absent no matter how it arrived.
   const routeSearch = Route.useSearch()
@@ -1384,7 +1385,7 @@ function RecordRowMenu({
   onDelete: () => void
 }) {
   const { data: spaceDetail } = useSpace(spaceId)
-  const canEdit = Boolean(spaceDetail && spaceDetail.space.permissions?.edit !== false)
+  const canEdit = canEditRecords(spaceDetail?.space)
   const archived = Boolean(record.archive)
   return (
     <span

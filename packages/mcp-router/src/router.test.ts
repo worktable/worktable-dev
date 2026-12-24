@@ -41,6 +41,7 @@ class FakeWorktable {
   /** How long an answer takes to arrive after its items were marked shown. */
   answerDelay = 0
   searchError = false
+  meta?: Record<string, unknown>
   revision = 0
   items: Item[] = []
   deliveries: string[] = []
@@ -89,7 +90,7 @@ class FakeWorktable {
       if (!messageId && args["waitSeconds"] !== 0) await sleep(2_000, signal)
       return ok({ delivery: messageId ? { messageId, leaseId: `lease-${messageId}` } : null, worktable })
     }
-    return ok({ answeredBy: this.entry.name, worktable })
+    return { ...ok({ answeredBy: this.entry.name, worktable }), ...(this.meta ? { _meta: this.meta } : {}) }
   }
 
   private async pending(args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
@@ -392,6 +393,31 @@ describe("a router across three Worktables", () => {
     const write = await call("worktable_docs_write", { worktable: "Acme", docPath: "plan" })
     expect(data(write)).toEqual({ answeredBy: "Acme" })
     expect(text(write)).toContain(`From the Worktable "Acme" (@${ACME}).`)
+  })
+
+  it("sends a panel's calls to the Worktable it shows and keeps what only the panel reads", async () => {
+    const { acme, call } = setup()
+    acme.meta = { "worktable/panel": { key: "k" } }
+    const shown = await call("worktable_show", { spaceId: `general@${ACME}`, path: "plan" })
+    expect(shown._meta).toEqual(acme.meta)
+    expect(data(shown)["worktable"]).toEqual({ handle: ACME, name: "Acme" })
+    await call("worktable_panel_save", { worktable: `@${ACME}`, key: "k" })
+    expect(acme.calls.at(-1)).toEqual({ name: "worktable_panel_save", args: { key: "k" } })
+  })
+
+  it("lets a panel call only the panel's tools, whatever the Default says", () => {
+    const { router } = setup()
+    const open = { ui: { visibility: ["model", "app"] }, kept: true }
+    const listed = router.listTools([
+      { name: "worktable_show", inputSchema: { type: "object" }, _meta: { ui: { ...open.ui, resourceUri: "ui://worktable/panel" } } },
+      { name: "worktable_docs_write", inputSchema: { type: "object" }, _meta: open },
+      { name: "worktable_panel_load", inputSchema: { type: "object" } },
+    ])
+    expect(listed.map((tool) => (tool as { _meta?: unknown })._meta)).toEqual([
+      { ui: { resourceUri: "ui://worktable/panel", visibility: ["model"] } },
+      { ui: { visibility: ["model"] }, kept: true },
+      { ui: { visibility: ["app"] } },
+    ])
   })
 
   it("hands back a pending answer that never reached the agent on its next wait", async () => {

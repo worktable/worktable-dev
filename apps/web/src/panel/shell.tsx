@@ -1,0 +1,227 @@
+import { useQuery } from "@tanstack/react-query"
+import {
+  Link,
+  Outlet,
+  useCanGoBack,
+  useParams,
+  useRouter,
+} from "@tanstack/react-router"
+import {
+  ArrowLeft,
+  ExternalLink,
+  Maximize2,
+  MessageCirclePlus,
+  type LucideIcon,
+} from "lucide-react"
+import { useEffect, useState } from "react"
+import { Button } from "@worktable/ui/components/button"
+import { Toaster, toast } from "@worktable/ui/components/sonner"
+import { PageHeaderActions } from "@/components/page-header-actions"
+import { useTheme } from "@/components/theme-provider"
+import { WorktableAppIcon } from "@/components/worktable-app-icon"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { useMobileVisualViewport } from "@/hooks/use-mobile-visual-viewport"
+import { usePageMeta } from "@/hooks/use-page-meta"
+import { useScrollFade } from "@/hooks/use-scroll-fade"
+import { documentPageQueryOptions } from "@/lib/documents-queries"
+import {
+  addToChat,
+  canAddToChat,
+  hostName,
+  loader,
+  openOutside,
+  worktableUrl,
+  type HostContext,
+} from "./host"
+import { current } from "./links"
+
+function useHostContext(): HostContext {
+  const [context, setContext] = useState(() => ({ ...loader.context() }))
+  useEffect(
+    () =>
+      loader.on("ui/notifications/host-context-changed", () =>
+        setContext({ ...loader.context() })
+      ),
+    []
+  )
+  return context
+}
+
+/** The page's name: its own, or its document's while it says none. */
+function usePageTitle(): string | undefined {
+  const named = usePageMeta()?.titleOverride
+  const { spaceId = "", _splat: path = "" } = useParams({ strict: false }) as {
+    spaceId?: string
+    _splat?: string
+  }
+  const { data } = useQuery({
+    ...documentPageQueryOptions(spaceId, path),
+    // Read by the page itself.
+    enabled: false,
+  })
+  return named ?? (data?.kind === "document" ? data.document.title : undefined)
+}
+
+function HeaderButton({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string
+  icon: LucideIcon
+  onClick: () => void
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={onClick}
+      // Pressing it keeps the text the person selected.
+      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
+      aria-label={label}
+      title={label}
+      className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+    >
+      <Icon className="size-4" />
+    </Button>
+  )
+}
+
+/**
+ * The comment box, before anyone asks for it. Through a chat app its parts
+ * take a second or two, and what the person typed meanwhile would replace
+ * the text they had selected.
+ */
+async function loadCommentBox(): Promise<void> {
+  try {
+    await import("@/components/annotations/annotation-composer")
+    await import("@/components/composer")
+    await import("@/components/annotations/annotation-panel-content")
+  } catch {
+    // Asked for again when it opens.
+  }
+}
+
+/** The app around a page in the panel: one row, then the page. */
+export function PanelShell() {
+  const router = useRouter()
+  const canGoBack = useCanGoBack()
+  const title = usePageTitle()
+  const isMobile = useIsMobile()
+  useMobileVisualViewport(isMobile)
+  const context = useHostContext()
+  const { theme, setTheme } = useTheme()
+  const hostTheme = context.theme === "dark" ? "dark" : "light"
+  useEffect(() => {
+    if (theme !== hostTheme) setTheme(hostTheme)
+  }, [theme, hostTheme, setTheme])
+  const mainRef = useScrollFade<HTMLElement>(8, { top: false })
+  useEffect(() => {
+    loader.ready()
+    const timer = setTimeout(() => void loadCommentBox(), 2_000)
+    return () => clearTimeout(timer)
+  }, [])
+
+  const add = async () => {
+    const quote = window.getSelection()?.toString().trim().slice(0, 8_000)
+    try {
+      await addToChat({
+        title: title ?? "a page",
+        path: current(router),
+        ...(quote ? { quote } : {}),
+      })
+      toast.success(quote ? "Selection added to chat" : "Page added to chat")
+    } catch {
+      toast.error(`${hostName()} couldn’t add this`)
+    }
+  }
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground antialiased">
+      <header
+        data-worktable-app-header
+        className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 px-2 select-none print:hidden"
+      >
+        {canGoBack ? (
+          <HeaderButton
+            label="Back"
+            icon={ArrowLeft}
+            onClick={() => router.history.back()}
+          />
+        ) : (
+          <Link
+            to="/"
+            aria-label="Recent pages"
+            className="flex size-8 shrink-0 items-center justify-center"
+          >
+            <WorktableAppIcon className="size-6" />
+          </Link>
+        )}
+        <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-medium">
+          {title}
+        </h1>
+        <PageHeaderActions isMobile={isMobile} inPanel />
+        {canAddToChat() ? (
+          <HeaderButton
+            label="Add to Chat"
+            icon={MessageCirclePlus}
+            onClick={() => void add()}
+          />
+        ) : null}
+        <HeaderButton
+          label="Open in Worktable"
+          icon={ExternalLink}
+          onClick={() => openOutside(worktableUrl(current(router)))}
+        />
+        {context.displayMode === "inline" &&
+        context.availableDisplayModes?.includes("fullscreen") ? (
+          <HeaderButton
+            label="Expand"
+            icon={Maximize2}
+            onClick={() =>
+              void loader
+                .request("ui/request-display-mode", { mode: "fullscreen" })
+                .catch(() => {})
+            }
+          />
+        ) : null}
+      </header>
+      <main
+        ref={mainRef}
+        className="scroll-fade min-h-0 min-w-0 flex-1 overflow-y-auto"
+      >
+        <Outlet />
+      </main>
+      <Toaster theme={hostTheme} />
+    </div>
+  )
+}
+
+/** A page that couldn't open, under the header that leads to the others. */
+export function PageFailed({ reset }: { reset: () => void }) {
+  const router = useRouter()
+  return (
+    <div className="flex flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
+      <p>Couldn’t open this page.</p>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void router.invalidate().finally(reset)}
+      >
+        Try Again
+      </Button>
+    </div>
+  )
+}
+
+/** Shown when this Worktable was replaced or updated, or access to it ended. */
+export function PanelEnded() {
+  // It can come before any page did, with the loader still covering this.
+  useEffect(() => loader.ready(), [])
+  return (
+    <p className="flex h-dvh items-center justify-center p-6 text-center text-sm text-muted-foreground">
+      This Worktable changed. Open the page again from the conversation.
+    </p>
+  )
+}

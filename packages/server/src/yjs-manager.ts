@@ -105,7 +105,7 @@ const PING_FRAME = (() => {
 // ── Types ────────────────────────────────────────────────────
 
 interface WsClient {
-  data?: { canAccess?: (spaceId?: string, edit?: boolean) => boolean; actorId?: string; actorName?: string };
+  data?: { canAccess?: (spaceId?: string, edit?: boolean) => boolean; actorId?: string; actorName?: string; actorApp?: string };
   send(data: string | ArrayBuffer | Uint8Array): void;
   close(): void;
 }
@@ -157,6 +157,8 @@ interface LiveDoc {
   lastPersistMs: number; // disk mtime (ms) the in-memory Y.Doc is based on
   protectedUntilMs: number; // briefly block browser persists over agent/filesystem versions
   humanActor?: RequestPrincipal;
+  // The app they typed in, when it wasn't Worktable (mcp/panel).
+  humanApp?: string;
   humanEdited: boolean; // a connected client has signaled a genuine local edit this session
   analyticsContributors: Map<WsClient, { generation: number; context: SaveAnalyticsContext | null }>;
   contentGeneration: number; // bumped by every applied Y.Doc content update
@@ -1011,8 +1013,10 @@ export class YjsDocManager {
       liveDoc.humanEdited = true;
       // The first person with unsaved edits is credited until that save; a
       // later editor does not take over earlier, unsaved work.
-      if (!liveDoc.humanActor && ws.data?.actorId)
+      if (!liveDoc.humanActor && ws.data?.actorId) {
+        liveDoc.humanApp = ws.data.actorApp;
         liveDoc.humanActor = { id: ws.data.actorId, type: "human", displayName: ws.data.actorName ?? "Member" };
+      }
       liveDoc.intentGeneration += 1;
     } else if (messageType === MESSAGE_AWARENESS) {
       // Single-user app; awareness not needed. Ignore.
@@ -1524,6 +1528,7 @@ export class YjsDocManager {
     ) {
       liveDoc.humanEdited = false;
       liveDoc.humanActor = undefined;
+      liveDoc.humanApp = undefined;
       this.sendIntentAck(liveDoc);
     }
     try {
@@ -2403,7 +2408,7 @@ export class YjsDocManager {
     // this snapshot and must neither attribute this write nor be cleared/acked
     // by it — the generation check below leaves it for the next persist.
     const hadIntent = liveDoc.humanEdited;
-    const humanActor = liveDoc.humanActor;
+    const { humanActor, humanApp } = liveDoc;
     const intentGen = liveDoc.intentGeneration;
     const analyticsGeneration = liveDoc.contentGeneration;
     const contributors = [...liveDoc.analyticsContributors.values()].flatMap((entry) => entry.context?.contributors ?? [null]);
@@ -2414,6 +2419,7 @@ export class YjsDocManager {
       if (hadIntent && liveDoc.intentGeneration === intentGen) {
         liveDoc.humanEdited = false;
         liveDoc.humanActor = undefined;
+        liveDoc.humanApp = undefined;
         this.sendIntentAck(liveDoc);
       }
     };
@@ -2560,6 +2566,7 @@ export class YjsDocManager {
       const writeResult = await withAnalyticsContext(hadIntent ? { contributors } : null, () => runAsActivityActor(hadIntent ? humanActor : undefined, () => writeDoc(spaceId, docPath, blocks, {
         updatedBy,
         source,
+        ...(hadIntent && humanApp ? { reason: `In ${humanApp}` } : {}),
         managedIdentity: true,
         canonical: mermaidNormalized,
         continueSession,

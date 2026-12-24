@@ -3,6 +3,7 @@ import { ArrowUpRight, Download, Play } from "lucide-react"
 import { filePolicy } from "@worktable/types"
 import { Button } from "@worktable/ui/components/button"
 import { documentHref } from "@/lib/document-views"
+import { leavePage } from "@/lib/leave-page"
 import { runtimePath } from "@/lib/runtime-path"
 import { fileSourceUrl } from "@/lib/file-source-url"
 import { mediaName, type MediaSource } from "@/lib/media-source"
@@ -17,7 +18,7 @@ export default function MediaCard({ source }: { source: MediaSource }) {
   const audio = filePolicy(name, "icon") === "audio"
   const file = "file" in source ? source.file : null
   const href = file ? runtimePath(documentHref(file.spaceId, file.path)) : null
-  const openLatest = href ? () => window.location.assign(href) : undefined
+  const openLatest = href ? () => leavePage(href) : undefined
   const download =
     "attachment" in source
       ? source.attachment + "?download=1"

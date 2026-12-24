@@ -90,6 +90,7 @@ export function ownerIdentity(): TokenIdentity {
 /** Whether the resolved request identity carries local owner authority. */
 export function isLocalOwner(c: Context): boolean {
   const identity = c.get("identity")
+  if (identity?.through) return false
   if (teamsEnabled()) return Boolean(identity && managesTeam(teamMemberForIdentity(identity)?.role))
   return Boolean(identity && identity.scopes.includes("*"))
 }
@@ -100,7 +101,7 @@ export function isLocalOwner(c: Context): boolean {
  * OAuth client, and the gateway deliberately classifies that path as an agent.
  */
 export function isHostedBrowserOwner(c: Context): boolean {
-  if (!isHosted()) return false
+  if (!isHosted() || c.get("identity")?.through) return false
   if (teamsEnabled()) return managesTeam(teamMemberForIdentity(c.get("identity"))?.role)
   const ownerSubject = getOwnerSubject()
   const principal = trustedGatewayPrincipal(c.req.raw)
@@ -121,6 +122,7 @@ export function canManageUserSettings(c: Context): boolean {
  * owner's alone; admins manage everything else.
  */
 export function canHoldWorktable(c: Context): boolean {
+  if (c.get("identity")?.through) return false
   if (teamsEnabled())
     return teamMemberForIdentity(c.get("identity"))?.role === "owner"
   return canManageUserSettings(c)
@@ -128,6 +130,7 @@ export function canHoldWorktable(c: Context): boolean {
 
 /** Host controls never follow a newly granted team-owner role. */
 export function canOperateHost(c: Context): boolean {
+  if (c.get("identity")?.through) return false
   if (!teamsEnabled()) return isLocalOwner(c) || isHostedBrowserOwner(c)
   const identity = c.get("identity")
   if (identity?.operatorVerification) return c.req.method === "GET"

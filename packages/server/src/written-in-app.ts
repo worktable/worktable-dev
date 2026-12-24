@@ -5,11 +5,15 @@ import type { TokenIdentity } from "./token-store.ts"
  * words Worktable quotes to an agent unasked.
  */
 export function writtenInAppByPerson(
-  identity: Pick<TokenIdentity, "agent" | "credentialClass" | "principal">
+  identity: Pick<
+    TokenIdentity,
+    "agent" | "credentialClass" | "principal" | "through"
+  >
 ): boolean {
   return (
     identity.principal.type === "human" &&
     !identity.agent &&
+    !identity.through &&
     identity.credentialClass !== "resource"
   )
 }

@@ -570,6 +570,11 @@
   box-shadow: var(--overlay-floating-shadow) !important;
 }
 
+/* Wider than a narrow page, it scrolls sideways without a bar over its buttons. */
+.bn-toolbar {
+  scrollbar-width: none;
+}
+
 .bn-toolbar button,
 .bn-editor [class*="toolbar"] button {
   background: transparent !important;

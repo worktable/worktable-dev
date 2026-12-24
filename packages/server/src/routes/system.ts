@@ -252,6 +252,7 @@ function humanSession(c: Context): boolean {
   return Boolean(
     identity &&
       identity.agent === null &&
+      !identity.through &&
       identity.principal.type === "human" &&
       !identity.operatorVerification
   );

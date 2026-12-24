@@ -371,7 +371,7 @@ function pageSharing(
   if (!getDocumentSharingConfig()) return null
   const identity = c.get("identity")
   const person = teamsEnabled()
-    ? identity.principal.type === "human"
+    ? identity.principal.type === "human" && !identity.through
     : isHumanWorkspaceOwner(c)
   if (!person) return null
   return pageShareAccess(identity, spaceId)

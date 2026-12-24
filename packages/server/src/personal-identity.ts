@@ -13,13 +13,27 @@ import { canAccessSpace, teamMemberForIdentity } from "./team-policy.ts"
  */
 export function personalPreferencesKey(c: Context): string | null {
   const identity = c.get("identity")
-  if (!identity || identity.agent || identity.principal.type !== "human") {
+  if (
+    !identity ||
+    identity.through ||
+    identity.agent ||
+    identity.principal.type !== "human"
+  ) {
     return null
   }
   if (teamsEnabled()) {
     return teamMemberForIdentity(identity) ? participantKey(identity) : null
   }
   return canManageUserSettings(c) ? participantKey(identity) : null
+}
+
+/** The person reading, also where a chat app's panel reads for them. */
+export function readerKey(c: Context): string | null {
+  const identity = c.get("identity")
+  if (!identity?.through) return personalPreferencesKey(c)
+  return !teamsEnabled() || teamMemberForIdentity(identity)
+    ? participantKey(identity)
+    : null
 }
 
 export function canReadSpaceFor(c: Context): (spaceId: string) => boolean {
@@ -42,8 +56,10 @@ export interface PersonSummary {
 
 /** Who is using this Worktable, for the sidebar. */
 export function personSummary(c: Context): PersonSummary | null {
-  if (!personalPreferencesKey(c)) return null
+  if (!readerKey(c)) return null
   const identity = c.get("identity")!
+  const signOut = <T extends PersonSummary["signOut"]>(how: T) =>
+    identity.through ? null : how
   const participant = cachedParticipantForKey(participantKey(identity))
   const member = teamsEnabled() ? teamMemberForIdentity(identity) : null
   const photo = participant ? participantPhotoHash(participant.id) : null
@@ -56,7 +72,7 @@ export function personSummary(c: Context): PersonSummary | null {
       name: member.name,
       role: member.role,
       activityId: identity.principal.id,
-      signOut: isHosted() ? "cloud" : "team",
+      signOut: signOut(isHosted() ? "cloud" : "team"),
     }
   }
   return {
@@ -65,6 +81,8 @@ export function personSummary(c: Context): PersonSummary | null {
     name: participant?.name ?? "Owner",
     role: "owner",
     activityId: identity.principal.id,
-    signOut: isHosted() ? "cloud" : authRequired() ? "password" : null,
+    signOut: signOut(
+      isHosted() ? "cloud" : authRequired() ? "password" : null
+    ),
   }
 }

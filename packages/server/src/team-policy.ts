@@ -140,6 +140,8 @@ export function teamMemberForIdentity(
     !identity.team.memberId
   )
     return null
+  // Working through an agent ends with the agent's own access.
+  if (identity.through && !teamAgentForIdentity(identity.through)) return null
   if (identity.sessionId) {
     const sessionId = identity.sessionId
     // Sign-out removes the row without moving the policy revision, so the
@@ -337,7 +339,7 @@ export function assertCurrentTeamIdentity(
 }
 
 export function requireTeamHuman(identity: TokenIdentity): TeamMember {
-  const member = teamMemberForIdentity(identity)
+  const member = identity.through ? null : teamMemberForIdentity(identity)
   if (!member)
     throw new TeamAccessError("A human member must perform this action")
   return member
@@ -385,6 +387,16 @@ export function canAccessSpace(
   const visitor = linkVisitor.getStore()
   if (visitor) return access === "read" && visitor.grantRead === spaceId
   if (!identity) return true
+  // A person working through an agent: both must have access, and managing a
+  // Space stays with the person alone.
+  if (identity.through) {
+    const { through, ...person } = identity
+    return (
+      access !== "manage" &&
+      canAccessSpace(spaceId, access, person) &&
+      canAccessSpace(spaceId, access, through)
+    )
+  }
   if (!currentTeamWorktable()) {
     // Without Teams, an agent its owner limited works only in its Spaces,
     // and never manages one.
@@ -438,6 +450,8 @@ export function canAccessWorktableThreads(
   if (linkVisitor.getStore()) return false
   if (!currentTeamWorktable() || !identity) return true
   if (identity.operatorVerification) return access === "read"
+  if (identity.through && !canAccessWorktableThreads(access, identity.through))
+    return false
   if (teamMemberForIdentity(identity)) return true
   const agent = teamAgentForIdentity(identity)
   if (!agent) return false
@@ -452,9 +466,13 @@ export function readableSpaceIds(
   if (linkVisitor.getStore()) return []
   if (!identity) return null
   if (!currentTeamWorktable()) {
-    const limit = localSpaceLimit(identity)
+    const limit = localSpaceLimit(identity.through ?? identity)
     return limit ? [...limit] : null
   }
+  if (identity.through)
+    return spaceInventory().ids.filter((spaceId) =>
+      canAccessSpace(spaceId, "read", identity)
+    )
   if (managesTeam(teamMemberForIdentity(identity)?.role)) return null
   return spaceInventory().ids.filter((spaceId) =>
     canAccessSpace(spaceId, "read", identity)
@@ -475,7 +493,9 @@ export function assertWorktableThreadAccess(
 export function commentAccess(
   identity = currentRequestIdentity()
 ): "read" | "edit" {
-  return identity && teamMemberForIdentity(identity) ? "read" : "edit"
+  return identity && !identity.through && teamMemberForIdentity(identity)
+    ? "read"
+    : "edit"
 }
 
 export function assertSpaceAccess(
@@ -495,7 +515,7 @@ export function canCreateTeamSpace(
 ): boolean {
   if (linkVisitor.getStore()) return false
   if (!currentTeamWorktable() || !identity) return true
-  if (!hasScope(identity.scopes, "docs:write")) return false
+  if (identity.through || !hasScope(identity.scopes, "docs:write")) return false
   if (teamMemberForIdentity(identity)) return true
   const agent = teamAgentForIdentity(identity)
   return Boolean(agent?.ownership === "personal" && agent.spaceIds === null)

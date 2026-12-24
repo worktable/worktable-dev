@@ -613,6 +613,7 @@ export function isPerson(identity: TokenIdentity): boolean {
   return (
     identity.principal.type === "human" &&
     identity.agent === null &&
+    !identity.through &&
     !identity.operatorVerification
   )
 }

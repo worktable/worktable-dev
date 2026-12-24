@@ -1,3 +1,4 @@
+import { leavePage } from "@/lib/leave-page"
 import { useEffect, useMemo, type ReactNode } from "react"
 import { Link } from "@tanstack/react-router"
 import { ChevronLeft, ChevronRight, Download } from "lucide-react"
@@ -149,7 +150,7 @@ function ImageBody({
               variant="ghost"
               size="icon-sm"
               onClick={() => {
-                window.location.href = file.download
+                leavePage(file.download)
               }}
               title="Download"
               aria-label="Download"

@@ -1,0 +1,175 @@
+// The pages' requests, made as tool calls. A panel has no address of its own
+// to ask Worktable from, only the agent's connection, so `fetch` to this
+// app's own paths goes through it. Any other address is left alone.
+
+import { callPanel, loader } from "./host"
+import { fromBase64, toBase64, TOOLS, type PanelResponse } from "./wire"
+
+/** Reads that carry a body; everything else that isn't a GET is a change. */
+const READ_BY_POST =
+  /\/(?:documents\/reference|docs\/resolve-references|records\/[^/]+\/(?:query|changes))$/
+
+const realFetch = window.fetch.bind(window)
+/** Changes still on their way, for when the app closes the panel. */
+const saving = new Set<Promise<unknown>>()
+
+/** A linked Worktable's device serves eight requests at once, for everyone. */
+const LOADS_AT_ONCE = 4
+const LOAD_AGAIN_MS = [600, 2000]
+let loads = 0
+const queued: (() => void)[] = []
+
+/** One read, in its turn, and asked again when it was turned away. */
+async function load(
+  request: object,
+  signal?: AbortSignal | null
+): Promise<PanelResponse> {
+  if (loads >= LOADS_AT_ONCE)
+    await new Promise<void>((resolve) => queued.push(resolve))
+  else loads++
+  try {
+    for (let tried = 0; ; tried++) {
+      // Nobody waits for it any more; the next one gets its turn.
+      signal?.throwIfAborted()
+      try {
+        return await callPanel<PanelResponse>(TOOLS.load, request)
+      } catch (error) {
+        const wait = LOAD_AGAIN_MS[tried]
+        if (wait === undefined) throw error
+        await new Promise((resolve) => setTimeout(resolve, wait))
+      }
+    }
+  } finally {
+    const next = queued.shift()
+    if (next) next()
+    else loads--
+  }
+}
+
+export function changesSaved(): Promise<unknown> {
+  return Promise.allSettled([...saving])
+}
+
+/** This app's own path in `input`, or null for any other address. */
+export function ownPath(input: string | URL): string | null {
+  try {
+    const url = new URL(input, window.location.href)
+    return url.origin === window.location.origin &&
+      /^\/(?:api|gateway|auth)\//.test(url.pathname)
+      ? url.pathname + url.search
+      : null
+  } catch {
+    return null
+  }
+}
+
+async function bodyOf(
+  body: BodyInit | null | undefined
+): Promise<{ body?: string; base64?: string }> {
+  if (body === null || body === undefined) return {}
+  if (typeof body === "string") return { body }
+  const bytes = new Uint8Array(await new Response(body).arrayBuffer())
+  return { base64: toBase64(bytes) }
+}
+
+function responseOf(answer: PanelResponse, bodies: PanelResponse[]): Response {
+  const empty = [101, 204, 205, 304].includes(answer.status)
+  const body = empty
+    ? null
+    : answer.text !== undefined
+      ? answer.text
+      : new Blob(bodies.map((part) => fromBase64(part.base64 ?? "")))
+  return new Response(body, {
+    // A panel has no sign-in page to go to; the pages treat it as refused.
+    status: answer.status === 401 ? 403 : answer.status,
+    headers: answer.headers,
+  })
+}
+
+/** What the first page needs came with the panel, for one use each. */
+function answered(path: string): PanelResponse | undefined {
+  const answers = loader.start().answers
+  const answer = answers?.[path]
+  if (answer) delete answers[path]
+  return answer
+}
+
+async function ask(
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body: BodyInit | null | undefined,
+  signal?: AbortSignal | null
+): Promise<Response> {
+  const read =
+    method === "GET" ||
+    (method === "POST" && READ_BY_POST.test(path.split("?")[0]!))
+  const request = { path, method, headers, ...(await bodyOf(body)) }
+  if (!read) {
+    const change = callPanel<PanelResponse>(TOOLS.save, request)
+    saving.add(change)
+    try {
+      const answer = await change
+      return responseOf(answer, [answer])
+    } finally {
+      saving.delete(change)
+    }
+  }
+  const first = answered(path) ?? (await load(request, signal))
+  const bodies = [first]
+  // A large file comes in parts, all of one version of it.
+  for (let part = 1; part < (first.parts ?? 1); part++) {
+    const next = await load({ ...request, part }, signal)
+    if (next.whole !== first.whole)
+      throw new TypeError("The file changed while it was loading")
+    bodies.push(next)
+  }
+  return responseOf(first, bodies)
+}
+
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return work
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    if (signal.aborted) return stop()
+    signal.addEventListener("abort", stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop))
+  })
+}
+
+export function installRequests(): void {
+  window.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : null
+    const path = ownPath(request ? request.url : (input as string | URL))
+    if (path === null) return realFetch(input, init)
+    if (!path.startsWith("/api/")) return new Response(null, { status: 404 })
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase()
+    const headers = Object.fromEntries(
+      new Headers(init?.headers ?? request?.headers).entries()
+    )
+    const body =
+      init?.body ?? (request && method !== "GET" ? await request.blob() : null)
+    const signal = init?.signal ?? request?.signal
+    const response = await untilAborted(
+      ask(path, method, headers, body, signal),
+      signal
+    )
+    return path === "/api/system/deployment" ? forPanel(response) : response
+  }
+}
+
+/** Tips, sharing and the viewers that need an address stay in Worktable. */
+async function forPanel(response: Response): Promise<Response> {
+  if (!response.ok) return response
+  const deployment = (await response.json()) as {
+    capabilities: Record<string, unknown>
+  }
+  Object.assign(deployment.capabilities, {
+    help: false,
+    pdfViewer: false,
+    mediaPlayer: false,
+    documentSharing: false,
+    shareLinks: false,
+  })
+  return Response.json(deployment)
+}

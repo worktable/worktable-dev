@@ -33,8 +33,22 @@ import { hasScope } from "../token-store.ts";
 export const spacesRouter = new Hono();
 
 function spaceView(space: SpaceFile) {
-  if (!teamsEnabled()) return space;
   const identity = currentRequestIdentity();
+  // Working through an agent, a person edits only what the agent may too.
+  // Each document says so itself; Records ask here.
+  if (identity?.through) {
+    const edit = canAccessSpace(space.id, "edit");
+    return {
+      ...space,
+      permissions: {
+        edit,
+        records: edit && hasScope(identity.scopes, "records:write"),
+        manage: false,
+        shared: false,
+      },
+    };
+  }
+  if (!teamsEnabled()) return space;
   const member = identity ? teamMemberForIdentity(identity) : null;
   // The browser keys cached content by this per-Space value, so a change to
   // one Space's access leaves every other Space's cache in place.

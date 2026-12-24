@@ -2,10 +2,10 @@
   "schema": 1,
   "channels": {
     "stable": {
-      "version": "0.1.62",
-      "tag": "v0.1.62",
-      "commit": "6cfd0060bb5599855bc030b0811005a52b5a06f6",
-      "publishedAt": "2026-12-24T04:39:36.955Z",
+      "version": "0.1.63",
+      "tag": "v0.1.63",
+      "commit": "9f541309173c32a6025c467ddb1a560b0dfe7302",
+      "publishedAt": "2026-12-24T13:46:38.438Z",
       "held": false
     },
     "beta": {

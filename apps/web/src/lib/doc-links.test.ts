@@ -27,6 +27,7 @@ describe("renderDocLinkHref", () => {
       "mailto:person@example.com",
       "#local-heading",
       "//cdn.example.com/file",
+      "/spaces/other/documents/plans/budget",
     ]) {
       expect(renderDocLinkHref("team", "notes/index", href)).toBe(href)
     }

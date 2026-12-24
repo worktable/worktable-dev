@@ -81,6 +81,7 @@ import { TemporaryDocTip } from "@/components/help/temporary-doc-tip"
 import { useBylineState, type BylineState } from "@/hooks/use-byline-state"
 import { useTemporaryArchiveLabel } from "@/hooks/use-document-organize"
 import { useEditorFiles } from "@/hooks/use-editor-files"
+import { useEditorLinks } from "@/hooks/use-editor-links"
 import {
   useDeploymentInfo,
   useSkillLibrariesEnabled,
@@ -129,6 +130,7 @@ type LoadedEditorProps = ComponentProps<
 type EditorHandle = import("@/components/editor/editor").EditorHandle
 type EditorPassages = import("@/components/editor/editor").EditorPassages
 type EditorFiles = import("@/components/editor/editor").EditorFiles
+type EditorLinks = import("@/components/editor/editor").EditorLinks
 
 /** The skills a Doc is now; its page also lists removed ones, for the Library. */
 const inLibrary = (
@@ -789,6 +791,7 @@ function ReadOnlyRichDoc({
   titlePlaceholder,
   afterTitle,
   files,
+  links,
   mediaPlayer,
   editorAllowed,
   largeDocument,
@@ -798,6 +801,7 @@ function ReadOnlyRichDoc({
   titlePlaceholder: string
   afterTitle: ReactNode
   files: EditorFiles | undefined
+  links: EditorLinks
   mediaPlayer: boolean
   /** The editor learns once what it can do with files, so it waits to know. */
   editorAllowed: boolean
@@ -893,6 +897,7 @@ function ReadOnlyRichDoc({
             title={title}
             afterTitle={afterTitle}
             files={files}
+            links={links}
             onReady={handleReady}
           />
         </div>
@@ -1040,6 +1045,7 @@ function MarkdownDocPage({
     previewVersionId
   )
   const previewVersion = versionQuery.data
+  const links = useEditorLinks(spaceId, docPath)
   // An old version shows its files as they were when it was saved.
   const readingFiles = useEditorFiles(spaceId, docPath, {
     upload: false,
@@ -1256,6 +1262,7 @@ function MarkdownDocPage({
                       editable={false}
                       afterTitle={byline}
                       files={readingFiles}
+                      links={links}
                     />
                   ) : previewVersion &&
                     typeof previewVersion.after.content === "string" ? (
@@ -1680,6 +1687,7 @@ function BlockNoteDocPage({
     previewVersionId
   )
   const previewVersion = versionQuery.data
+  const links = useEditorLinks(spaceId, docPath)
   // An old version shows its files as they were when it was saved.
   const readingFiles = useEditorFiles(spaceId, docPath, {
     upload: false,
@@ -2083,6 +2091,7 @@ function BlockNoteDocPage({
                 titlePlaceholder={docName}
                 afterTitle={byline}
                 files={editingFiles}
+                links={links}
                 editorAllowed={deploymentKnown}
                 mediaPlayer={mediaPlayer}
                 largeDocument={previewContent.length > 200}
@@ -2135,6 +2144,7 @@ function BlockNoteDocPage({
                     title={editorTitle}
                     afterTitle={editorByline}
                     files={editingFiles}
+                    links={links}
                     annotations={annotations}
                     activeAnnotationId={activeAnnotationId}
                     onSelectAnnotation={selectAnnotation}
@@ -2187,6 +2197,7 @@ function BlockNoteDocPage({
                       editable={false}
                       afterTitle={byline}
                       files={readingFiles}
+                      links={links}
                     />
                   ) : previewVersion &&
                     typeof previewVersion.after.content === "string" ? (

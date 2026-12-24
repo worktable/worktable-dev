@@ -37,7 +37,7 @@ import { EmbeddedMedia } from "@/components/viewer/media-preview"
 import { PdfCard } from "@/components/document/pdf-card"
 import { NumberedList } from "@worktable/ui/lib/numbered-list"
 import { markdownTitleLine } from "@worktable/ui/document-reading-preview"
-import { renderDocLinkHref } from "@/lib/doc-links"
+import { linkedDocument, renderDocLinkHref } from "@/lib/doc-links"
 import {
   embedSourceUrl,
   knownImageSize,
@@ -231,27 +231,16 @@ export function MarkdownViewer({
                 event.altKey
               )
                 return
-              if (renderedHref.startsWith("#")) return
               const anchor = event.currentTarget
               if (
                 anchor.hasAttribute("download") ||
                 (anchor.target && anchor.target !== "_self")
               )
                 return
-              const url = new URL(anchor.href)
-              // Only app document routes belong to the client router.
-              // Attachments, fragments and external URLs retain browser behavior.
-              if (
-                url.origin !== window.location.origin ||
-                !/^\/spaces\/[^/]+\/(?:documents|docs|widgets)\//.test(
-                  url.pathname
-                )
-              )
-                return
+              const linked = linkedDocument(renderedHref)
+              if (!linked) return
               event.preventDefault()
-              void router.navigate({
-                href: url.pathname + url.search + url.hash,
-              })
+              void router.navigate({ href: linked })
             }}
             {...externalLinkProps(renderedHref, worktableOrigins)}
           >

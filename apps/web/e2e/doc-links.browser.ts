@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { readFile, writeFile } from "node:fs/promises"
 import { startWebHarness, type WebHarness } from "./harness"
 
@@ -616,3 +616,96 @@ test("pasting nested blocks assigns new IDs and preserves existing identities", 
   expect(transactionResult.ids.every(Boolean)).toBe(true);
   expect(savedIds.every((id) => transactionResult.ids.includes(id!))).toBe(true);
 });
+
+test("a rich Doc's links open its pages and undo takes back only your own edits", async ({
+  page,
+  context,
+}) => {
+  const link = (href: string, text: string) => ({
+    type: "paragraph",
+    content: [{ type: "link", href, content: text }],
+  })
+  const response = await fetch(
+    `${harness.apiUrl}/api/spaces/link-regression/docs/notes/undo`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: [
+          { type: "paragraph", content: "First line." },
+          { type: "paragraph", content: "Shared line." },
+          link("/target", "From the Space"),
+          link("../target", "From this folder"),
+        ],
+      }),
+    }
+  )
+  expect(response.ok).toBe(true)
+  const url = appUrl("/spaces/link-regression/documents/notes/undo")
+  const open = async (tab: Page) => {
+    await tab.goto(url)
+    const editor = tab.locator('.bn-editor[contenteditable="true"]')
+    await expect(editor).toContainText("Shared line.", { timeout: 30_000 })
+    return editor
+  }
+  const caretAfter = (editor: Locator, text: string) =>
+    editor.evaluate((node, text) => {
+      const { editor } = node as HTMLElement & {
+        editor: import("@tiptap/core").Editor
+      }
+      let end = 0
+      editor.state.doc.descendants((child, position) => {
+        if (child.isText && child.text === text) end = position + text.length
+      })
+      editor.view.focus()
+      editor.commands.setTextSelection(end)
+    }, text)
+  const caretText = (editor: Locator) =>
+    editor.evaluate((node) => {
+      const { $head } = (
+        node as HTMLElement & { editor: import("@tiptap/core").Editor }
+      ).editor.state.selection
+      return $head.parent.textBetween(0, $head.parentOffset)
+    })
+
+  const mine = await open(page)
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(mine).toContainText("First line.")
+  await caretAfter(mine, "First line.")
+  await page.keyboard.type(" Mine.")
+  await expect(mine).toContainText("First line. Mine.")
+
+  const other = await context.newPage()
+  const theirs = await open(other)
+  await expect(theirs).toContainText("First line. Mine.")
+  await caretAfter(theirs, "Shared line.")
+  await other.keyboard.type(" Theirs.")
+  await expect(mine).toContainText("Shared line. Theirs.")
+
+  await page.bringToFront()
+  for (const [keys, line] of [
+    ["ControlOrMeta+z", "First line."],
+    ["ControlOrMeta+Shift+z", "First line. Mine."],
+    ["ControlOrMeta+z", "First line."],
+  ] as const) {
+    await page.keyboard.press(keys)
+    await expect(mine.getByText(line, { exact: true })).toBeVisible()
+    await expect.poll(() => caretText(mine)).toBe(line)
+  }
+  await expect(theirs).not.toContainText("Mine.")
+  await expect(mine).toContainText("Shared line. Theirs.")
+  // The other person's next change leaves the cursor alone.
+  await other.bringToFront()
+  await other.keyboard.type(" More.")
+  await expect(mine).toContainText("Theirs. More.")
+  expect(await caretText(mine)).toBe("First line.")
+  await other.close()
+
+  for (const name of ["From the Space", "From this folder"]) {
+    const editor = await open(page)
+    await editor.getByRole("link", { name }).click()
+    await expect(page).toHaveURL(/\/link-regression\/documents\/target$/)
+    await expect(page.locator(".bn-editor")).toContainText("Target document")
+  }
+  expect(context.pages()).toHaveLength(1)
+})

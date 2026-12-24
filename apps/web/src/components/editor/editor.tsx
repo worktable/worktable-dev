@@ -1,4 +1,8 @@
-import { BlockNoteEditor, BlockNoteSchema } from "@blocknote/core"
+import {
+  BlockNoteEditor,
+  BlockNoteSchema,
+  createExtension,
+} from "@blocknote/core"
 import { withCollaboration, yXmlFragmentToBlocks } from "@blocknote/core/yjs"
 import {
   useCreateBlockNote,
@@ -6,6 +10,11 @@ import {
   getDefaultReactSlashMenuItems,
   FormattingToolbarController,
   FormattingToolbar,
+  LinkToolbarController,
+  LinkToolbar,
+  EditLinkButton,
+  OpenLinkButton,
+  DeleteLinkButton,
   getFormattingToolbarItems,
   SideMenuController,
   SideMenu,
@@ -21,11 +30,13 @@ import {
 import type {
   DefaultReactSuggestionItem,
   FloatingUIOptions,
+  LinkToolbarProps,
 } from "@blocknote/react"
 import {
   filterSuggestionItems,
   SideMenuExtension,
 } from "@blocknote/core/extensions"
+import { linkedDocument } from "@/lib/doc-links"
 import { BlockNoteView } from "@blocknote/shadcn"
 // Editor-only styles load with this chunk, not the app's root stylesheet.
 import "@blocknote/shadcn/style.css"
@@ -75,6 +86,7 @@ import { useHeaderContextualAction } from "@/hooks/use-page-meta"
 import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { sideMenuFirstLine } from "./side-menu-position"
+import { undoPlugin } from "./undo-plugin"
 import { usePaneWidth } from "@/hooks/use-pane-width"
 import { DataTooltips } from "@/components/document/data-tooltip"
 import { MediaResolver, WorktableAudioBlock, WorktableVideoBlock } from "./rich-media-blocks"
@@ -96,6 +108,11 @@ import {
 const sideMenuFloatingOptions: Partial<FloatingUIOptions> = {
   useFloatingOptions: { middleware: [sideMenuFirstLine] },
 }
+
+const undoExtension = createExtension(() => ({
+  key: "worktableUndo",
+  prosemirrorPlugins: [undoPlugin()],
+}))
 
 // Upstream highlighting loads its parser on demand and supports both themes.
 // Ordinary documents no longer start a highlighter during module evaluation.
@@ -219,6 +236,33 @@ interface EditorProps {
    * pasted or dropped file is saved. Without it, media blocks take URLs only.
    */
   files?: EditorFiles
+  /** Where the Doc's links go. Without it, each opens as it is written. */
+  links?: EditorLinks
+}
+
+export interface EditorLinks {
+  /** The address a link opens, from the one written in the Doc. */
+  href: (written: string) => string
+  /** Open a document in this tab. */
+  open: (path: string) => void
+}
+
+const LINK = "a[data-inline-content-type='link']"
+
+/**
+ * Follow a link in the Doc: a document opens here, or in a new tab when asked,
+ * and anything else in a new tab.
+ */
+function followLink(event: MouseEvent, links: EditorLinks | undefined): void {
+  const written = (event.target as Element)
+    .closest(LINK)
+    ?.getAttribute("href")
+  if (!written) return
+  const href = links?.href(written) ?? written
+  const linked = links ? linkedDocument(href) : null
+  if (links && linked && !(event.metaKey || event.ctrlKey || event.shiftKey))
+    links.open(linked)
+  else window.open(href, "_blank")
 }
 
 export interface EditorPassages {
@@ -290,6 +334,7 @@ export function Editor({
   afterTitle,
   title,
   files,
+  links,
 }: EditorProps) {
   const { theme } = useTheme()
   const isMobile = useIsMobile()
@@ -321,6 +366,7 @@ export function Editor({
       afterTitle={afterTitle}
       title={title}
       files={files}
+      links={links}
       resolvedTheme={resolvedTheme}
       isMobile={isMobile}
       spellcheck={spellcheck}
@@ -343,6 +389,7 @@ function EditorInner({
   afterTitle,
   title,
   files,
+  links,
   resolvedTheme,
   isMobile,
   spellcheck,
@@ -363,9 +410,16 @@ function EditorInner({
   // versions that arrive with the Doc's page still reach its images.
   const [currentFiles] = useState(() => new LatestFiles(files))
   useEffect(() => currentFiles.set(files), [currentFiles, files])
+  const currentLinks = useRef(links)
+  useEffect(() => {
+    currentLinks.current = links
+  }, [links])
   const baseOptions = {
     schema,
-    extensions: [syntaxHighlighter],
+    extensions: [syntaxHighlighter, undoExtension()],
+    links: {
+      onClick: (event: MouseEvent) => followLink(event, currentLinks.current),
+    },
     ...(files
       ? {
           resolveFileUrl: async (url: string) => currentFiles.resolve(url),
@@ -475,7 +529,10 @@ function EditorInner({
 
     const handler = ({ transaction }: { transaction: PmTransactionLike }) => {
       if (!transaction.docChanged) return
-      if (transaction.getMeta(ySyncPluginKey)) return
+      // Undo arrives the way a remote update does, but is the person's own.
+      const synced = transaction.getMeta(ySyncPluginKey) as
+        { isUndoRedoOperation?: boolean } | undefined
+      if (synced && !synced.isUndoRedoOperation) return
       if (Date.now() - lastGestureAtRef.current > GESTURE_INTENT_WINDOW_MS)
         return
       onLocalEdit()
@@ -620,6 +677,17 @@ function EditorInner({
     [editor, onCreateAnnotation]
   )
 
+  const linkToolbar = useCallback(
+    (props: LinkToolbarProps) => (
+      <LinkToolbar {...props}>
+        <EditLinkButton {...props} />
+        <OpenLinkButton url={links?.href(props.url) ?? props.url} />
+        <DeleteLinkButton {...props} />
+      </LinkToolbar>
+    ),
+    [links]
+  )
+
   const scrollFadeRef = useScrollFade<HTMLDivElement>(8, { top: false })
   const editorScrollRef = useRef<HTMLDivElement>(null)
   const editorContainerRef = useRef<HTMLDivElement>(null)
@@ -677,6 +745,13 @@ function EditorInner({
       onPasteCapture={markGesture}
       onCutCapture={markGesture}
       onDropCapture={markGesture}
+      onClick={(event) => {
+        // The editor follows links only while it can be edited.
+        if (editable || event.defaultPrevented || event.button !== 0) return
+        if (!(event.target as Element).closest(LINK)) return
+        event.preventDefault()
+        followLink(event.nativeEvent, links)
+      }}
     >
       <div
         ref={editorContainerRef}
@@ -710,8 +785,10 @@ function EditorInner({
           theme={resolvedTheme}
           slashMenu={false}
           formattingToolbar={false}
+          linkToolbar={false}
           sideMenu={false}
         >
+          <LinkToolbarController linkToolbar={linkToolbar} />
           {editable && onCreateAnnotation && (
             <EditorHeaderSelectionComment
               onAnnotate={onCreateAnnotation}

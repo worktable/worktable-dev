@@ -535,7 +535,11 @@ function EditorInner({
       const synced = transaction.getMeta(ySyncPluginKey) as
         { isUndoRedoOperation?: boolean } | undefined
       if (synced && !synced.isUndoRedoOperation) return
-      if (Date.now() - lastGestureAtRef.current > GESTURE_INTENT_WINDOW_MS)
+      // A menu's undo leaves no gesture here to go by.
+      if (
+        !synced &&
+        Date.now() - lastGestureAtRef.current > GESTURE_INTENT_WINDOW_MS
+      )
         return
       onLocalEdit()
     }

@@ -25,14 +25,13 @@ export function renderDocLinkHref(
 }
 
 /**
- * The document a rendered link opens in this tab, as a path. Null for what the
+ * The page a rendered link opens in this tab, as a path. Null for what the
  * browser opens itself: attachments, fragments and other sites.
  */
 export function linkedDocument(href: string): string | null {
   if (href.startsWith("#")) return null
   const url = new URL(href, window.location.href)
-  return url.origin === window.location.origin &&
-    /^\/spaces\/[^/]+\/(?:documents|docs|widgets)\//.test(url.pathname)
+  return url.origin === window.location.origin && PAGE.test(url.pathname)
     ? url.pathname + url.search + url.hash
     : null
 }

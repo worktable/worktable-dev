@@ -15,10 +15,10 @@
       "publishedAt": "2026-12-23T23:16:08.262Z",
       "held": false,
       "desktop": {
-        "version": "0.1.62-dev.803+ae6c6a7",
-        "tag": "v0.1.62-dev.803",
-        "commit": "ae6c6a71ef60dc58d414181b7dede03a6f02b1aa",
-        "publishedAt": "2026-12-22T19:18:18.256Z",
+        "version": "0.1.62-dev.806+4355e6f",
+        "tag": "v0.1.62-dev.806",
+        "commit": "4355e6f28b993ce25176ee5dd17fec83a7e585b6",
+        "publishedAt": "2026-12-24T01:15:09.994Z",
         "cli": true
       }
     }

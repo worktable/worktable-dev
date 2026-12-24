@@ -262,7 +262,7 @@ function followLink(event: MouseEvent, links: EditorLinks | undefined): void {
   const linked = links ? linkedDocument(href) : null
   if (links && linked && !(event.metaKey || event.ctrlKey || event.shiftKey))
     links.open(linked)
-  else window.open(href, "_blank")
+  else window.open(href, "_blank", "noopener,noreferrer")
 }
 
 export interface EditorPassages {

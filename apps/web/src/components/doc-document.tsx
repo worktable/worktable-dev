@@ -1045,8 +1045,8 @@ function MarkdownDocPage({
     previewVersionId
   )
   const previewVersion = versionQuery.data
-  // An old version shows its files as they were when it was saved.
   const links = useEditorLinks(spaceId, docPath)
+  // An old version shows its files as they were when it was saved.
   const readingFiles = useEditorFiles(spaceId, docPath, {
     upload: false,
     ...(previewVersion ? { at: versionFilesAt(previewVersion) } : {}),
@@ -1687,8 +1687,8 @@ function BlockNoteDocPage({
     previewVersionId
   )
   const previewVersion = versionQuery.data
-  // An old version shows its files as they were when it was saved.
   const links = useEditorLinks(spaceId, docPath)
+  // An old version shows its files as they were when it was saved.
   const readingFiles = useEditorFiles(spaceId, docPath, {
     upload: false,
     ...(previewVersion ? { at: versionFilesAt(previewVersion) } : {}),

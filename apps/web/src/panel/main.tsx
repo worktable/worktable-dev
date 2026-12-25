@@ -17,13 +17,14 @@ import {
   type AnyRoute,
   type AnyRouter,
 } from "@tanstack/react-router"
+import { useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import { PageMetaProvider } from "@/components/page-meta-provider"
 import { ThemeProvider } from "@/components/theme-provider"
 import { startWorkspaceQueries } from "@/lib/boot-facts"
 import { saveOpenDrawing } from "@/lib/drawing-drafts"
 import { registerTeamQueryClient } from "@/lib/team-access"
-import { useSpaceSubscription } from "@/lib/ws"
+import { subscribeToSpaceEvents, useSpaceSubscription } from "@/lib/ws"
 import { Route as Documents } from "@/routes/spaces/$spaceId/documents/$"
 import { Route as Docs } from "@/routes/spaces/$spaceId/docs/$"
 import { Route as RecordPage } from "@/routes/spaces/$spaceId/records/$collectionId/$recordId"
@@ -35,7 +36,7 @@ import { followInsets, loader, type PanelStart } from "./host"
 import "./panel.css"
 import { installLinks, isPanelPage } from "./links"
 import { RecentPages } from "./recent"
-import { changesSaved, installRequests } from "./requests"
+import { changesSaved, installRequests, openedAhead } from "./requests"
 import { PageFailed, PanelEnded, PanelShell } from "./shell"
 import { installSockets, typingSent } from "./sockets"
 
@@ -68,9 +69,33 @@ const space = createRoute({
   component: function SpacePages() {
     const { spaceId } = space.useParams()
     useSpaceSubscription(spaceId, { reconcileRoute: () => router.invalidate() })
+    useEffect(() => followFromHere(spaceId), [spaceId])
     return <Outlet />
   },
 })
+/**
+ * What came ahead of the page is from before the panel heard of changes. Once
+ * it does, one check finds any that fell between.
+ */
+function followFromHere(spaceId: string): (() => void) | undefined {
+  if (!openedAhead()) return
+  let checked = false
+  return subscribeToSpaceEvents(
+    spaceId,
+    () => undefined,
+    (status) => {
+      if (checked || status !== "connected") return
+      checked = true
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "spaces" &&
+          queryKey[1] === spaceId &&
+          (queryKey[2] === "document-page" || queryKey.at(-1) === "health"),
+      })
+    },
+    queryClient
+  )
+}
 /** A Space's own page stays in Worktable; the panel's list stands in for it. */
 const spaceHome = createRoute({
   getParentRoute: () => space,

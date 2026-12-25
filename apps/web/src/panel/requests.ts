@@ -22,7 +22,7 @@ const queued: (() => void)[] = []
 /** One read, in its turn, and asked again when it was turned away. */
 async function load(
   request: object,
-  signal?: AbortSignal | null
+  ...signals: (AbortSignal | null | undefined)[]
 ): Promise<PanelResponse> {
   if (loads >= LOADS_AT_ONCE)
     await new Promise<void>((resolve) => queued.push(resolve))
@@ -30,7 +30,7 @@ async function load(
   try {
     for (let tried = 0; ; tried++) {
       // Nobody waits for it any more; the next one gets its turn.
-      signal?.throwIfAborted()
+      for (const signal of signals) signal?.throwIfAborted()
       try {
         return await callPanel<PanelResponse>(TOOLS.load, request)
       } catch (error) {
@@ -100,8 +100,17 @@ function answered(path: string): PanelResponse | undefined {
   // On a team the page adds who may read it; the agent's sign-in says that here.
   const asked = answers?.[path] ? path : path.replace(/&a=[^&]*$/, "")
   const answer = answers?.[asked]
-  if (answer) delete answers[asked]
+  if (answer) {
+    delete answers[asked]
+    ahead = true
+  }
   return answer
+}
+
+let ahead = false
+/** Whether a page opened with answers from before it was listening. */
+export function openedAhead(): boolean {
+  return ahead
 }
 
 async function ask(
@@ -126,17 +135,24 @@ async function ask(
     }
   }
   const first = answered(path) ?? (await load(request, signal))
-  const bodies = [first]
   // A large file comes in parts, all of one version of it.
-  const rest = Array.from({ length: (first.parts ?? 1) - 1 }, (_, at) =>
-    load({ ...request, part: at + 1 }, signal)
+  const stop = new AbortController()
+  const rest = Array.from(
+    { length: (first.parts ?? 1) - 1 },
+    async (_, at) => {
+      const next = await load({ ...request, part: at + 1 }, signal, stop.signal)
+      if (next.whole !== first.whole)
+        throw new TypeError("The file changed while it was loading")
+      return next
+    }
   )
-  for (const next of await Promise.all(rest)) {
-    if (next.whole !== first.whole)
-      throw new TypeError("The file changed while it was loading")
-    bodies.push(next)
+  try {
+    return responseOf(first, [first, ...(await Promise.all(rest))])
+  } catch (error) {
+    // The parts still waiting for their turn give it up.
+    stop.abort()
+    throw error
   }
-  return responseOf(first, bodies)
 }
 
 function untilAborted<T>(work: Promise<T>, signal?: AbortSignal | null): Promise<T> {

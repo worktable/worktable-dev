@@ -130,6 +130,8 @@ it("offers the panel only on the preview surface, to an app that shows one", asy
   const resourceUri = (await chat.tools()).find(({ name }) => name === "worktable_show")!._meta!.ui!.resourceUri!
   expect((await chat.request("resources/list")).resources.map(({ uri }: { uri: string }) => uri)).toContain(resourceUri)
   const page = async (uri: string) => (await chat.request("resources/read", { uri })).contents[0].text
+  // Apps keep what they read at an address, so it follows the page's contents.
+  expect(resourceUri).toMatch(/^ui:\/\/worktable\/panel\/[0-9a-f]{8}$/)
   expect(await page(resourceUri)).toBe(await page("ui://worktable/panel"))
   expect(await (await app(["*"], {})).panelTools()).toEqual([])
 

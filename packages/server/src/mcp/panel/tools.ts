@@ -397,6 +397,7 @@ async function answer(
     body?: string
     base64?: string
     part?: number
+    whole?: boolean
   },
   signal?: AbortSignal
 ): Promise<PanelResponse> {
@@ -453,17 +454,15 @@ async function answersTo(
 ): Promise<Record<string, PanelResponse>> {
   const answers = await Promise.all(
     addresses.map(async (address) => {
-      const response = await answer(person, "load", { path: address, method: "GET" })
+      const response = await answer(person, "load", { path: address, method: "GET", whole: true })
       return [address, response] as const
     })
   )
-  return Object.fromEntries(
-    answers.filter(
-      ([, { status, text }]) =>
-        status === 200 && text !== undefined && text.length <= AHEAD_BYTES
-    )
-  )
+  return Object.fromEntries(answers.filter(([, response]) => goesAhead(response)))
 }
+
+const goesAhead = ({ status, text }: PanelResponse) =>
+  status === 200 && text !== undefined && text.length <= AHEAD_BYTES
 
 /** What every page asks for, whichever it is. */
 function sharedAnswers(
@@ -491,7 +490,7 @@ async function findTarget(
   if (!spaceId) return { error: "Pass the page's spaceId too." }
   const space = `/api/spaces/${encodeURIComponent(spaceId)}`
   const read = async (address: string) => {
-    const response = await answer(person, "load", { path: address, method: "GET" })
+    const response = await answer(person, "load", { path: address, method: "GET", whole: true })
     return {
       response,
       data:
@@ -519,7 +518,7 @@ async function findTarget(
       path: document.path,
       ...(renderer ? { renderer } : {}),
       answers: {
-        [address]: response,
+        ...(goesAhead(response) ? { [address]: response } : {}),
         ...(renderer === "doc" && page?.revision
           ? await answersTo(person, [
               `${space}/documents/content?${new URLSearchParams({ path: document.path, rev: page.revision })}`,
@@ -538,7 +537,9 @@ async function findTarget(
     return {
       title: name,
       href: base,
-      answers: { [`${records}?includeRecords=false`]: response },
+      ...(goesAhead(response)
+        ? { answers: { [`${records}?includeRecords=false`]: response } }
+        : {}),
     }
   const one = await read(`${records}/${encodeURIComponent(recordId)}`)
   if (!one.data)

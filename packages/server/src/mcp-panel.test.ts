@@ -203,6 +203,14 @@ it("sends everything a page opens with at once, in answers a phone's app can car
   const content = Object.keys(start.answers).find((address) => address.includes("/documents/content?"))!
   expect(start.answers[content].text).toContain("Three weeks.")
   await writeDoc("launch", "plan", "# Plan\n\nFour weeks.", { lifetime: "durable" } as never)
+  // However long the page, it opens; its content then comes in parts.
+  await writeDoc("launch", "long", `# Long\n\n${"Many weeks. ".repeat(60_000)}`, { lifetime: "durable" } as never)
+  const long = await (await app()).call("worktable_show", { spaceId: "launch", path: "long" })
+  expect(long.structuredContent.title).toBe("Long")
+  expect(JSON.stringify(long).length).toBeLessThan(500_000)
+  const first = await panel.load(`${DOC.replace("plan", "long")}`)
+  expect(first.parts).toBeGreaterThan(1)
+
   const { answers } = await panel.load(start.again)
   expect(JSON.stringify(answers)).toContain("Four weeks.")
   expect(Object.keys(answers)).toContain("/api/workspace")

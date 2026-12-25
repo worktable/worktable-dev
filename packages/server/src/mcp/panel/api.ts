@@ -213,6 +213,8 @@ export async function answerPanelRequest(
     body?: string
     base64?: string
     part?: number
+    /** For the server's own reading, which no app has to carry. */
+    whole?: boolean
     signal?: AbortSignal
   }
 ): Promise<PanelResponse> {
@@ -247,7 +249,9 @@ export async function answerPanelRequest(
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   if (bytes.length > MAX_BYTES) return tooLarge()
-  const parts = Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
+  const parts = input.whole
+    ? 1
+    : Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
   const part = input.part ?? 0
   if (part >= parts) return { status: 416, headers: {} }
   const slice =

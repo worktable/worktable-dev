@@ -214,7 +214,8 @@ const LOADER = String.raw`
    */
   function fetchCode(name) {
     var build = "build=" + encodeURIComponent(start.build)
-    if (!start.code || !window.DecompressionStream) return ask("/panel/" + name + "?" + build)
+    var plain = function () { return ask("/panel/" + name + "?" + build) }
+    if (!start.code || !window.DecompressionStream) return plain()
     var part = function (n) { return ask("/panel/pack/" + name + "?part=" + n + "&" + build) }
     var some = function (from, to) {
       var asked = []
@@ -229,6 +230,10 @@ const LOADER = String.raw`
         return Uint8Array.from(atob(p.gzip), function (c) { return c.charCodeAt(0) })
       })
       return new Response(new Blob(bytes).stream().pipeThrough(new DecompressionStream("gzip"))).json()
+    }).catch(function (error) {
+      // Worktable may have gone back to a release from before the parts.
+      if (error.answered) return plain()
+      throw error
     })
   }
   // Asked for before the page needs it; the page then takes that answer.
@@ -256,12 +261,17 @@ const LOADER = String.raw`
       early[name].catch(function () {})
     }
     if (!start.again || Math.abs(Date.now() - start.at) < 4000) return Promise.resolve()
+    var late = false
     var asked = ask(start.again).then(function (found) {
+      // By then the person may have changed what it says.
+      if (late) return
       start.answers = found.answers
       start.at = Date.now()
     }).catch(function () {})
     // Without it the page only asks for itself, so it isn't held up for long.
-    return Promise.race([asked, new Promise(function (resolve) { setTimeout(resolve, 8000) })])
+    return Promise.race([asked, new Promise(function (resolve) {
+      setTimeout(function () { late = true; resolve() }, 8000)
+    })])
   }
 
   // ---- Modules ----

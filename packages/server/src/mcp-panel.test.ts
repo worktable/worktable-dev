@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { gunzipSync } from "node:zlib"
 import { Hono } from "hono"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
@@ -175,6 +176,44 @@ it("keeps the panel's key from the model and refuses calls without it", async ()
     expect(refused.isError).toBe(true)
     expect(refused._meta?.["worktable/panel"]).toBeUndefined()
   }
+})
+
+it("sends everything a page opens with at once, in answers a phone's app can carry", async () => {
+  // Too large for one answer even compressed.
+  const main = Array.from({ length: 10 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(50_000))).toString("base64")).join("")
+  await writeFile(join(root, "panel", "modules", "main.js"), main)
+  await writeFile(join(root, "panel", "modules", "doc.js"), "the Doc page")
+  await writeFile(join(root, "panel", "manifest.json"), JSON.stringify({ build: "b2", entry: "main.js", css: "main.css", modules: { "main.js": [], "doc.js": ["main.js"] }, renderers: { doc: "doc.js" } }))
+  resetPanelBuildForTests()
+  const panel = await (await app()).open()
+  const start = panel.shown._meta["worktable/panel"]
+  expect(start.code).toEqual({ app: 2, "chunk/doc.js": 1 })
+  const code = async (name: string) => {
+    const parts = await Promise.all(Array.from({ length: start.code[name] }, (_, part) => panel.load(`/panel/pack/${name}?part=${part}&build=b2`)))
+    for (const part of parts) {
+      expect(part).toMatchObject({ build: "b2", of: parts.length })
+      expect(part.gzip.length).toBeLessThan(500_000)
+    }
+    return JSON.parse(gunzipSync(Buffer.concat(parts.map(({ gzip }) => Buffer.from(gzip, "base64")))).toString())
+  }
+  expect((await code("app")).chunks.find(({ name }: { name: string }) => name === "main.js").code).toBe(main)
+  expect((await code("chunk/doc.js")).chunks).toEqual([{ name: "doc.js", code: "the Doc page" }])
+
+  // The page's own questions come answered, and again once those have aged.
+  const content = Object.keys(start.answers).find((address) => address.includes("/documents/content?"))!
+  expect(start.answers[content].text).toContain("Three weeks.")
+  await writeDoc("launch", "plan", "# Plan\n\nFour weeks.", { lifetime: "durable" } as never)
+  // However long the page, it opens; its content then comes in parts.
+  await writeDoc("launch", "long", `# Long\n\n${"Many weeks. ".repeat(60_000)}`, { lifetime: "durable" } as never)
+  const long = await (await app()).call("worktable_show", { spaceId: "launch", path: "long" })
+  expect(long.structuredContent.title).toBe("Long")
+  expect(JSON.stringify(long).length).toBeLessThan(500_000)
+  const first = await panel.load(`${DOC.replace("plan", "long")}`)
+  expect(first.parts).toBeGreaterThan(1)
+
+  const { answers } = await panel.load(start.again)
+  expect(JSON.stringify(answers)).toContain("Four weeks.")
+  expect(Object.keys(answers)).toContain("/api/workspace")
 })
 
 it("saves what the person does as theirs, and nothing the panel isn't for", async () => {

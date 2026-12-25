@@ -38,6 +38,7 @@ infrastructure and personal context out of release notes.
 
 ### Fixed
 
+- **Chat apps (preview):** A Worktable page now opens in Claude's app on Android, where it said it couldn't, and opens faster in every chat app. On a phone its buttons stay clear of the app's own bars.
 - **Worktable Cloud:** Opening a Worktable your account isn't a member of shows a page that says so, names the account you're signed in as and lets you switch. Before, the page reloaded about once a second.
 - **Docs:** Undo and redo work while you edit a rich text Doc.
 - **Docs:** A link to another page in a rich text Doc opens that page, in the same tab.

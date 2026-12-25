@@ -39,7 +39,7 @@ import {
   type PanelRequestKind,
   type PanelResponse,
 } from "./api.ts"
-import { panelBuild, panelCode } from "./page.ts"
+import { panelBuild, panelCode, panelCodeFor, panelCodePart } from "./page.ts"
 import { isPanelKey, panelKey, panelPerson, type PanelPerson } from "./person.ts"
 import { listenForPanel, typeFromPanel } from "./sockets.ts"
 
@@ -256,8 +256,12 @@ export function registerPanelTools(
               href: target.href,
               // Where the same page opens in Worktable itself.
               open: mcpContentUrl(options.urlOrigin, OPEN_MARKER),
-              // Chat apps keep this and open a panel with it again days later.
-              ...(target.answers ? { answers: target.answers, at: Date.now() } : {}),
+              code: await panelCodeFor(target.renderer),
+              // Chat apps keep this and open a panel with it again days later,
+              // or once the person taps it; `again` asks for them anew.
+              answers: { ...target.answers, ...(await sharedAnswers(person, spaceId)) },
+              at: Date.now(),
+              again: `/panel/answers?${pageQuery({ ...args, spaceId })}`,
             },
           },
         }
@@ -278,9 +282,9 @@ export function registerPanelTools(
     async (args, extra) => {
       const person = await personFor(args.key)
       if (!person) return REFUSED
-      const code = /^\/panel\/([^?]+)/.exec(args.path)?.[1]
-      if (code) {
-        const found = await panelCode(code)
+      const own = /^\/panel\/([^?]+)(?:\?(.*))?$/s.exec(args.path)
+      if (own) {
+        const found = await panelAnswer(person, own[1]!, new URLSearchParams(own[2]))
         return found ? forPanel(found) : mkErr("Worktable was updated. Try again.")
       }
       return forPanel({
@@ -351,6 +355,35 @@ export function registerPanelTools(
   )
 }
 
+/** What the panel's loader asks for itself, under `/panel/`. */
+async function panelAnswer(
+  person: PanelPerson,
+  what: string,
+  query: URLSearchParams
+): Promise<object | null> {
+  if (what === "answers") {
+    const page = Object.fromEntries(query) as PageArgs
+    const target = await findTarget(person, page)
+    return {
+      answers: {
+        ...("error" in target ? {} : target.answers),
+        ...(await sharedAnswers(person, page.spaceId)),
+      },
+    }
+  }
+  if (what === "failed") {
+    // Only the app knows why it refused a panel, and there it can't be seen.
+    const said = (name: string) =>
+      (query.get(name) ?? "").replace(/[^\x20-\x7e]+/g, " ").slice(0, 200)
+    console.error(`[panel] couldn't open in ${said("app")}: ${said("why")}`)
+    return {}
+  }
+  const packed = /^pack\/(.+)$/.exec(what)?.[1]
+  if (packed === undefined) return panelCode(what)
+  const part = Number(query.get("part") ?? 0)
+  return Number.isInteger(part) && part >= 0 ? panelCodePart(packed, part) : null
+}
+
 /** Stands for the page's own address in `open`, which the panel fills in. */
 const OPEN_MARKER = "/__page__"
 
@@ -364,6 +397,7 @@ async function answer(
     body?: string
     base64?: string
     part?: number
+    whole?: boolean
   },
   signal?: AbortSignal
 ): Promise<PanelResponse> {
@@ -388,14 +422,63 @@ type Target =
       title: string
       href: string
       path?: string
+      /** What kind of document it is. */
+      renderer?: string
       /** What the page asks for first, so it opens without asking again. */
       answers?: Record<string, PanelResponse>
     }
   | { error: string }
 
+interface PageArgs {
+  spaceId?: string | undefined
+  path?: string | undefined
+  collection?: string | undefined
+  recordId?: string | undefined
+}
+
+/** One page's arguments as a query string. */
+function pageQuery({ spaceId, path, collection, recordId }: PageArgs): string {
+  const given = Object.entries({ spaceId, path, collection, recordId }).filter(
+    (entry): entry is [string, string] => entry[1] !== undefined
+  )
+  return new URLSearchParams(given).toString()
+}
+
+/** The largest answer sent ahead; the page asks for a longer one itself. */
+const AHEAD_BYTES = 100_000
+
+/** Those of these addresses that answer, for a page about to ask for them. */
+async function answersTo(
+  person: PanelPerson,
+  addresses: string[]
+): Promise<Record<string, PanelResponse>> {
+  const answers = await Promise.all(
+    addresses.map(async (address) => {
+      const response = await answer(person, "load", { path: address, method: "GET", whole: true })
+      return [address, response] as const
+    })
+  )
+  return Object.fromEntries(answers.filter(([, response]) => goesAhead(response)))
+}
+
+const goesAhead = ({ status, text }: PanelResponse) =>
+  status === 200 && text !== undefined && text.length <= AHEAD_BYTES
+
+/** What every page asks for, whichever it is. */
+function sharedAnswers(
+  person: PanelPerson,
+  spaceId: string | undefined
+): Promise<Record<string, PanelResponse>> {
+  return answersTo(person, [
+    "/api/workspace",
+    "/api/system/deployment",
+    ...(spaceId ? [`/api/spaces/${encodeURIComponent(spaceId)}`] : []),
+  ])
+}
+
 async function findTarget(
   person: PanelPerson,
-  args: { spaceId?: string; path?: string; collection?: string; recordId?: string }
+  args: PageArgs
 ): Promise<Target> {
   const { spaceId, path, collection, recordId } = args
   if (path !== undefined && collection !== undefined)
@@ -407,7 +490,7 @@ async function findTarget(
   if (!spaceId) return { error: "Pass the page's spaceId too." }
   const space = `/api/spaces/${encodeURIComponent(spaceId)}`
   const read = async (address: string) => {
-    const response = await answer(person, "load", { path: address, method: "GET" })
+    const response = await answer(person, "load", { path: address, method: "GET", whole: true })
     return {
       response,
       data:
@@ -419,15 +502,29 @@ async function findTarget(
   if (path !== undefined) {
     const address = `${space}/documents/page?path=${encodeURIComponent(path)}`
     const { response, data } = await read(address)
-    const document = (
-      data?.page as { document?: { path?: string; title?: string } } | undefined
-    )?.document
+    const page = data?.page as
+      | {
+          document?: { path?: string; title?: string }
+          renderer?: { key?: string } | null
+          revision?: string
+        }
+      | undefined
+    const document = page?.document
+    const renderer = page?.renderer?.key
     if (!document?.path) return notFound(response, `No page at ${path} in ${spaceId}.`)
     return {
       title: document.title ?? document.path,
       href: documentReferenceHref(spaceId, document.path),
       path: document.path,
-      answers: { [address]: response },
+      ...(renderer ? { renderer } : {}),
+      answers: {
+        ...(goesAhead(response) ? { [address]: response } : {}),
+        ...(renderer === "doc" && page?.revision
+          ? await answersTo(person, [
+              `${space}/documents/content?${new URLSearchParams({ path: document.path, rev: page.revision })}`,
+            ])
+          : {}),
+      },
     }
   }
   const records = `${space}/records/${encodeURIComponent(collection!)}`
@@ -436,7 +533,14 @@ async function findTarget(
   const schema = data?.schema as RecordCollectionSchema | null | undefined
   if (!schema) return notFound(response, `No collection ${collection} in ${spaceId}.`)
   const { name } = schema
-  if (recordId === undefined) return { title: name, href: base }
+  if (recordId === undefined)
+    return {
+      title: name,
+      href: base,
+      ...(goesAhead(response)
+        ? { answers: { [`${records}?includeRecords=false`]: response } }
+        : {}),
+    }
   const one = await read(`${records}/${encodeURIComponent(recordId)}`)
   if (!one.data)
     return notFound(one.response, `No Record ${recordId} in ${name}.`)

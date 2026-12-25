@@ -17,10 +17,42 @@ export interface PanelStart {
   at?: number
 }
 
+interface Insets {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
 export interface HostContext {
   theme?: "light" | "dark"
   displayMode?: "inline" | "fullscreen" | "pip"
   availableDisplayModes?: string[]
+  /** How far the app's own bars and message box reach over the panel. */
+  safeAreaInsets?: Partial<Insets>
+}
+
+/** ChatGPT says some of it here, in its own way. */
+interface OpenAiGlobals {
+  safeArea?: { insets?: Partial<Insets> }
+}
+const SIDES = ["top", "right", "bottom", "left"] as const
+
+/** The edges the app covers, as the pages' styles read them. */
+function applyInsets(): void {
+  const { openai } = window as unknown as { openai?: OpenAiGlobals }
+  const said = loader.context().safeAreaInsets
+  const own = openai?.safeArea?.insets
+  for (const side of SIDES) {
+    const inset = Math.max(Number(said?.[side]) || 0, Number(own?.[side]) || 0)
+    document.documentElement.style.setProperty(`--host-inset-${side}`, `${inset}px`)
+  }
+}
+
+export function followInsets(): void {
+  applyInsets()
+  loader.on("ui/notifications/host-context-changed", applyInsets)
+  window.addEventListener("openai:set_globals", applyInsets)
 }
 
 interface Loader {

@@ -165,10 +165,14 @@ function routes(): Promise<Hono<PanelEnv>> {
   }))
 }
 
-/** Bytes answered at once; a larger file is read in parts. */
-export const PANEL_PART_BYTES = 2_700_000
-/** The most parts one file is read in. */
-const MAX_PARTS = 12
+/**
+ * Bytes answered at once; anything larger is read in parts. Chat apps don't
+ * say how much they carry: 1.7 MB in one answer is too much for Claude's on
+ * Android, and as base64 this is under half a million characters.
+ */
+export const PANEL_PART_BYTES = 360_000
+/** The largest file read at all. */
+const MAX_BYTES = 32_400_000
 
 /** Response headers the pages read. */
 const KEPT_HEADERS = [
@@ -209,6 +213,8 @@ export async function answerPanelRequest(
     body?: string
     base64?: string
     part?: number
+    /** For the server's own reading, which no app has to carry. */
+    whole?: boolean
     signal?: AbortSignal
   }
 ): Promise<PanelResponse> {
@@ -237,13 +243,15 @@ export async function answerPanelRequest(
   const answer = { status: response.status, headers: kept }
   if (response.status === 204 || response.status === 304) return answer
   const size = Number(response.headers.get("content-length") ?? 0)
-  if (size > PANEL_PART_BYTES * MAX_PARTS) {
+  if (size > MAX_BYTES) {
     await response.body?.cancel()
     return tooLarge()
   }
   const bytes = Buffer.from(await response.arrayBuffer())
-  if (bytes.length > PANEL_PART_BYTES * MAX_PARTS) return tooLarge()
-  const parts = Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
+  if (bytes.length > MAX_BYTES) return tooLarge()
+  const parts = input.whole
+    ? 1
+    : Math.max(1, Math.ceil(bytes.length / PANEL_PART_BYTES))
   const part = input.part ?? 0
   if (part >= parts) return { status: 416, headers: {} }
   const slice =

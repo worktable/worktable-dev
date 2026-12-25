@@ -62,8 +62,11 @@ async function fill(element: Loading, address: string, path: string) {
     )
   } catch {
     if (!current()) return
-    if (element instanceof HTMLIFrameElement) waiting.delete(element)
-    element.dispatchEvent(new Event("error"))
+    if (element instanceof HTMLIFrameElement) {
+      waiting.delete(element)
+      element.dispatchEvent(new Event("error"))
+      // No picture at all: the browser says so itself, and shows its text.
+    } else setAttribute.call(element, "src", "data:,")
   }
 }
 

@@ -89,7 +89,8 @@ function followFromHere(spaceId: string): (() => void) | undefined {
       if (checked || status !== "connected") return
       checked = true
       // The page the panel opened on, a document or a collection's table.
-      const { _splat: path = "" } = router.state.matches.at(-1)?.params ?? {}
+      const { _splat: path = "" }: { _splat?: string } =
+        router.state.matches.at(-1)?.params ?? {}
       for (const queryKey of [
         documentQueryKeys.page(spaceId, path),
         [...queryKeys.records(spaceId, path), "health"],

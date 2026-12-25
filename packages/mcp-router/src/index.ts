@@ -32,5 +32,5 @@ export {
   panelSessionId,
   toolCallers,
   UI_EXTENSION,
+  withToolCallers,
 } from "./panel.ts"
-export { withToolCallers } from "./panel-tools.ts"

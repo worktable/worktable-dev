@@ -102,7 +102,7 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
       )
     ).result
   const call = (name: string, args: object = {}) => request("tools/call", { name, arguments: args })
-  const tools = async () => (await request("tools/list")).tools as { name: string; _meta?: { ui?: { visibility?: string[] } } }[]
+  const tools = async () => (await request("tools/list")).tools as { name: string; _meta?: { ui?: { visibility?: string[]; resourceUri?: string } } }[]
   const panelTools = async () => (await tools()).map(({ name }) => name).filter((name) => PANEL_TOOLS.includes(name)).sort()
   /** The panel itself, opened on the plan: its calls carry the key it was given. */
   const open = async () => {
@@ -124,6 +124,13 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
 it("offers the panel only on the preview surface, to an app that shows one", async () => {
   expect(await (await app()).panelTools()).toEqual(PANEL_TOOLS)
   expect((await (await app()).request("resources/read", { uri: "ui://worktable/panel" })).contents[0].mimeType).toBe("text/html;profile=mcp-app")
+  // The tool, the list and the page itself name one address, and an address
+  // an app kept from before still opens it.
+  const chat = await app()
+  const resourceUri = (await chat.tools()).find(({ name }) => name === "worktable_show")!._meta!.ui!.resourceUri!
+  expect((await chat.request("resources/list")).resources.map(({ uri }: { uri: string }) => uri)).toContain(resourceUri)
+  const page = async (uri: string) => (await chat.request("resources/read", { uri })).contents[0].text
+  expect(await page(resourceUri)).toBe(await page("ui://worktable/panel"))
   expect(await (await app(["*"], {})).panelTools()).toEqual([])
 
   // An app of an earlier revision says so once, and its session remembers it.

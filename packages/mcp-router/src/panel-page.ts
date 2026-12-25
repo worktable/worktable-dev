@@ -17,15 +17,8 @@ const DISPLAY = {
   preferredDisplayMode: "fullscreen",
 }
 
-export const PANEL_RESOURCE = {
-  uri: PANEL_URI,
-  name: "Worktable",
-  description: "Shows a Worktable page beside the conversation.",
-  mimeType: PANEL_MIME,
-}
-
 /** What `resources/read` answers for the panel's page. */
-export function panelContents(uri: string = PANEL_URI) {
+export function panelContents(uri: string = PANEL_ADDRESS) {
   return {
     contents: [
       {
@@ -424,3 +417,24 @@ html,body,#root{height:100%;margin:0}
 </body>
 </html>
 `
+
+/** FNV-1a: only to tell one page from another. */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at++)
+    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, "0")
+}
+
+/**
+ * Where apps are told to find the page. They keep what they read there and
+ * don't ask again, so a changed page has another address.
+ */
+export const PANEL_ADDRESS = `${PANEL_URI}/${fingerprint(PANEL_PAGE)}`
+
+export const PANEL_RESOURCE = {
+  uri: PANEL_ADDRESS,
+  name: "Worktable",
+  description: "Shows a Worktable page beside the conversation.",
+  mimeType: PANEL_MIME,
+}

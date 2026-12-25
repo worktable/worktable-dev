@@ -3,6 +3,7 @@ import { decodeCursor, encodeCursor } from "./cursor.ts"
 import type { WorktableEntry } from "./directory.ts"
 import { createRouter, type RouterHost } from "./router.ts"
 import { NoAnswerInTime, WorktableRefused, type ToolResult } from "./tool.ts"
+import { panelContents } from "./panel-page.ts"
 
 // A result id as a released Worktable makes it: its target, without the Worktable.
 const SAME_ID = `wt1.${btoa(JSON.stringify({ kind: "doc", spaceId: "general", docPath: "plan" })).replace(/=+$/, "")}`
@@ -408,13 +409,15 @@ describe("a router across three Worktables", () => {
   it("lets a panel call only the panel's tools, whatever the Default says", () => {
     const { router } = setup()
     const open = { ui: { visibility: ["model", "app"] }, kept: true }
+    // And the app gets the router's own page, not one another release serves.
+    const { uri } = panelContents().contents[0]!
     const listed = router.listTools([
       { name: "worktable_show", inputSchema: { type: "object" }, _meta: { ui: { ...open.ui, resourceUri: "ui://worktable/panel" } } },
       { name: "worktable_docs_write", inputSchema: { type: "object" }, _meta: open },
       { name: "worktable_panel_load", inputSchema: { type: "object" } },
     ])
     expect(listed.map((tool) => (tool as { _meta?: unknown })._meta)).toEqual([
-      { ui: { resourceUri: "ui://worktable/panel", visibility: ["model"] } },
+      { ui: { resourceUri: uri, visibility: ["model"] }, "openai/outputTemplate": uri },
       { ui: { visibility: ["model"] }, kept: true },
       { ui: { visibility: ["app"] } },
     ])

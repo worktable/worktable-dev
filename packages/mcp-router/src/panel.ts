@@ -3,9 +3,8 @@
  * Worktable pages beside a conversation; the page itself is panel-page.ts.
  */
 
-import type { Tool } from "./tool.ts"
-
 export const UI_EXTENSION = "io.modelcontextprotocol/ui"
+/** Any address under this one is the panel's page (see PANEL_ADDRESS). */
 export const PANEL_URI = "ui://worktable/panel"
 export const PANEL_MIME = "text/html;profile=mcp-app"
 /** Where a result's `_meta` carries what only the panel reads. */
@@ -38,19 +37,6 @@ export function toolCallers(name: string): {
   visibility: ("model" | "app")[]
 } {
   return { visibility: PANEL_ONLY.has(name) ? ["app"] : ["model"] }
-}
-
-/**
- * A tool list for an agent with several Worktables, saying who may call each
- * tool where it offers the panel. One Worktable lists the tools for all of
- * them, so what it says of this itself doesn't count.
- */
-export function withToolCallers<T extends Tool>(tools: T[]): T[] {
-  if (!tools.some(({ name }) => name === PANEL_SHOW)) return tools
-  return tools.map((tool) => {
-    const meta = tool["_meta"] as { ui?: object } | undefined
-    return { ...tool, _meta: { ...meta, ui: { ...meta?.ui, ...toolCallers(tool.name) } } }
-  })
 }
 
 /** Whether a client's capabilities say it can show an MCP App. */

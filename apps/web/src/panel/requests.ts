@@ -97,8 +97,10 @@ const FRESH_MS = 10_000
 function answered(path: string): PanelResponse | undefined {
   const { answers, at = 0 } = loader.start()
   if (Math.abs(Date.now() - at) > FRESH_MS) return undefined
-  const answer = answers?.[path]
-  if (answer) delete answers[path]
+  // On a team the page adds who may read it; the agent's sign-in says that here.
+  const asked = answers?.[path] ? path : path.replace(/&a=[^&]*$/, "")
+  const answer = answers?.[asked]
+  if (answer) delete answers[asked]
   return answer
 }
 
@@ -126,8 +128,10 @@ async function ask(
   const first = answered(path) ?? (await load(request, signal))
   const bodies = [first]
   // A large file comes in parts, all of one version of it.
-  for (let part = 1; part < (first.parts ?? 1); part++) {
-    const next = await load({ ...request, part }, signal)
+  const rest = Array.from({ length: (first.parts ?? 1) - 1 }, (_, at) =>
+    load({ ...request, part: at + 1 }, signal)
+  )
+  for (const next of await Promise.all(rest)) {
     if (next.whole !== first.whole)
       throw new TypeError("The file changed while it was loading")
     bodies.push(next)

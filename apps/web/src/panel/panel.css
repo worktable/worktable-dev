@@ -1,0 +1,4 @@
+/* A picture whose bytes are still on their way would show as a broken one. */
+img:not([src]) {
+  visibility: hidden;
+}

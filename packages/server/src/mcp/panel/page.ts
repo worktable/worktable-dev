@@ -5,8 +5,11 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { promisify } from "node:util"
+import { gzip } from "node:zlib"
 import { fulfillProductFont, productFontAssets } from "../../product-fonts.ts"
 import { getStaticAssetsInfo } from "../../static-assets.ts"
+import { PANEL_PART_BYTES } from "./api.ts"
 
 interface PanelManifest {
   build: string
@@ -14,6 +17,8 @@ interface PanelManifest {
   css: string
   /** Every module, with the ones it can't run without. */
   modules: Record<string, string[]>
+  /** The module that shows each kind of document. */
+  renderers?: Record<string, string>
 }
 
 interface PanelCode {
@@ -53,6 +58,7 @@ export async function panelBuild(): Promise<{
 
 export function resetPanelBuildForTests(): void {
   found = undefined
+  packed.clear()
 }
 
 /** A module and everything it can't run without. */
@@ -113,4 +119,64 @@ export async function panelCode(what: string): Promise<PanelCode | null> {
       [...closure(manifest, name)].filter((module) => !start.has(module))
     ),
   }
+}
+
+const KEPT_PACKS = 8
+const packed = new Map<string, Promise<Buffer | null>>()
+
+/** What `panelCode` answers, compressed, kept for the panels opened next. */
+function pack(what: string): Promise<Buffer | null> {
+  const kept = packed.get(what)
+  if (kept) return kept
+  const packing = panelCode(what).then(
+    (code) => code && promisify(gzip)(JSON.stringify(code))
+  )
+  packing.then(
+    (bytes) => bytes ?? packed.delete(what),
+    () => packed.delete(what)
+  )
+  packed.set(what, packing)
+  if (packed.size > KEPT_PACKS) packed.delete(packed.keys().next().value!)
+  return packing
+}
+
+const partsOf = (bytes: Buffer) => Math.ceil(bytes.length / PANEL_PART_BYTES)
+
+/**
+ * One part of that code. Whole and as it is, it was more than some apps carry
+ * in one answer: Claude's on Android refused it.
+ */
+export async function panelCodePart(
+  what: string,
+  part: number
+): Promise<{ build: string; of: number; gzip: string } | null> {
+  const build = await panelBuild()
+  const bytes = build && (await pack(what))
+  if (!bytes) return null
+  return {
+    build: build.manifest.build,
+    of: partsOf(bytes),
+    gzip: bytes
+      .subarray(part * PANEL_PART_BYTES, (part + 1) * PANEL_PART_BYTES)
+      .toString("base64"),
+  }
+}
+
+/**
+ * The code a page needs and how many parts each piece comes in, so a panel
+ * asks for all of it at once.
+ */
+export async function panelCodeFor(
+  renderer: string | undefined
+): Promise<Record<string, number>> {
+  const build = await panelBuild()
+  const module = renderer && build?.manifest.renderers?.[renderer]
+  const pieces = ["app", ...(module ? [`chunk/${module}`] : [])]
+  const sizes = await Promise.all(
+    pieces.map(async (what) => {
+      const bytes = await pack(what)
+      return [what, bytes ? partsOf(bytes) : 0] as const
+    })
+  )
+  return Object.fromEntries(sizes.filter(([, parts]) => parts > 0))
 }

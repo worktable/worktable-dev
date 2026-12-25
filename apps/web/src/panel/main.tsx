@@ -31,7 +31,8 @@ import { Route as Records } from "@/routes/spaces/$spaceId/records/$"
 import { Route as Widgets } from "@/routes/spaces/$spaceId/widgets/$"
 import { installElements } from "./elements"
 import { installFonts } from "./fonts"
-import { loader, type PanelStart } from "./host"
+import { followInsets, loader, type PanelStart } from "./host"
+import "./panel.css"
 import { installLinks, isPanelPage } from "./links"
 import { RecentPages } from "./recent"
 import { changesSaved, installRequests } from "./requests"
@@ -44,6 +45,7 @@ installRequests()
 installSockets()
 installElements()
 installFonts()
+followInsets()
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },

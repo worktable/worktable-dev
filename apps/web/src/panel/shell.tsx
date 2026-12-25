@@ -138,7 +138,15 @@ export function PanelShell() {
   }
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground antialiased">
+    <div
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground antialiased"
+      style={{
+        paddingTop: "var(--host-inset-top, 0px)",
+        paddingRight: "var(--host-inset-right, 0px)",
+        paddingBottom: "var(--host-inset-bottom, 0px)",
+        paddingLeft: "var(--host-inset-left, 0px)",
+      }}
+    >
       <header
         data-worktable-app-header
         className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 px-2 select-none print:hidden"

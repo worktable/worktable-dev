@@ -29,6 +29,33 @@ function noFontFaces(): Plugin {
   }
 }
 
+/**
+ * The app's sheets and bars keep clear of the device's edges. Here the edges
+ * are the chat app's bars, which src/panel/host.ts measures.
+ */
+function hostInsets(): Plugin {
+  return {
+    name: "worktable-panel-host-insets",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type !== "asset" || !file.fileName.endsWith(".css")) continue
+        file.source = String(file.source).replace(
+          /env\(safe-area-inset-(top|right|bottom|left)(?:,\s*0(?:px)?)?\)/g,
+          "var(--host-inset-$1,0px)"
+        )
+      }
+    },
+  }
+}
+
+/** Which kind of document each of these shows (src/lib/document-renderers.tsx). */
+const RENDERERS: Record<string, string> = {
+  "doc-document": "doc",
+  "html-document": "html",
+  "drawing-document": "quickdraw",
+}
+
 /** What the server reads: the modules, what each needs, and one build id. */
 function panelManifest(): Plugin {
   return {
@@ -38,12 +65,15 @@ function panelManifest(): Plugin {
       order: "post",
       handler(_options, bundle) {
         const modules: Record<string, string[]> = {}
+        const renderers: Record<string, string> = {}
         let entry = ""
         const hash = createHash("sha256")
         for (const file of Object.values(bundle)) {
           if (file.type === "chunk") {
             modules[base(file.fileName)] = file.imports.map(base)
             if (file.isEntry) entry = base(file.fileName)
+            const shows = RENDERERS[file.name]
+            if (shows) renderers[shows] = base(file.fileName)
           }
           hash.update(file.type === "chunk" ? file.code : file.source)
         }
@@ -57,6 +87,7 @@ function panelManifest(): Plugin {
             entry,
             css: STYLES,
             modules,
+            renderers,
           }),
         })
       },
@@ -106,6 +137,7 @@ export default defineConfig({
     blocknoteHoverRule(),
     tailwindcss(),
     browserNotices(),
+    hostInsets(),
     panelManifest(),
   ],
   resolve: {

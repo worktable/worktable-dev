@@ -196,22 +196,72 @@ const LOADER = String.raw`
       s.delete(IDBKeyRange.bound(start.build + "/", start.build + "0"))
     }).catch(function () {})
   }
+  // A busy Worktable turns a request away; the next one gets through.
+  function ask(path) {
+    var once = function () {
+      return call(LOAD, args({ path: path })).then(function (r) {
+        if (!r.meta) throw new Error("The app left out the answer")
+        return r.meta
+      })
+    }
+    return once().catch(function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 1000) }).then(once)
+    })
+  }
+  /**
+   * Compressed and in parts, all asked for together. A Worktable from before
+   * that doesn't say how many there are, and answers with the code as it is.
+   */
+  function fetchCode(name) {
+    var build = "build=" + encodeURIComponent(start.build)
+    if (!start.code || !window.DecompressionStream) return ask("/panel/" + name + "?" + build)
+    var part = function (n) { return ask("/panel/pack/" + name + "?part=" + n + "&" + build) }
+    var some = function (from, to) {
+      var asked = []
+      for (var n = from; n < to; n++) asked.push(part(n))
+      return Promise.all(asked)
+    }
+    return some(0, start.code[name] || 1).then(function (parts) {
+      return some(parts.length, parts[0].of).then(function (rest) { return parts.concat(rest) })
+    }).then(function (parts) {
+      var bytes = parts.slice(0, parts[0].of).map(function (p) {
+        if (p.build !== parts[0].build) throw new Error("Worktable was updated while it opened")
+        return Uint8Array.from(atob(p.gzip), function (c) { return c.charCodeAt(0) })
+      })
+      return new Response(new Blob(bytes).stream().pipeThrough(new DecompressionStream("gzip"))).json()
+    })
+  }
+  // Asked for before the page needs it; the page then takes that answer.
+  var early = {}
   function code(name) {
+    var ready = early[name]
+    delete early[name]
+    if (ready) return ready
     var key = start.build + "/" + name
     return keep(key).then(function (kept) {
-      if (kept) return kept
-      var ask = function () {
-        return call(LOAD, args({ path: "/panel/" + name + "?build=" + encodeURIComponent(start.build) }))
-      }
-      // A busy Worktable turns a request away; the next one gets through.
-      return ask().catch(function () {
-        return new Promise(function (resolve) { setTimeout(resolve, 1000) }).then(ask)
+      return kept || fetchCode(name).then(function (made) {
+        store(key, made)
+        return made
       })
-        .then(function (r) {
-          store(key, r.meta)
-          return r.meta
-        })
     })
+  }
+  /**
+   * The rest of what this page needs, beside the code every page starts with:
+   * its own code, and its content when the answer that opened it has aged.
+   */
+  function prepare() {
+    for (var name in start.code || {}) {
+      if (name === "app" || modules[name.slice(6)]) continue
+      early[name] = code(name)
+      early[name].catch(function () {})
+    }
+    if (!start.again || Math.abs(Date.now() - start.at) < 4000) return Promise.resolve()
+    var asked = ask(start.again).then(function (found) {
+      start.answers = found.answers
+      start.at = Date.now()
+    }).catch(function () {})
+    // Without it the page only asks for itself, so it isn't held up for long.
+    return Promise.race([asked, new Promise(function (resolve) { setTimeout(resolve, 8000) })])
   }
 
   // ---- Modules ----
@@ -291,10 +341,17 @@ const LOADER = String.raw`
       boot.innerHTML = "<i></i>"
       modules = {}
       loading = {}
+      early = {}
       begin()
     }
     boot.append(text, again)
     if (window.console) console.error(error)
+    // Nobody can look inside a phone's app: Worktable's own log says why.
+    if (start && !(error && error.answered)) {
+      var why = encodeURIComponent(String((error && error.message) || error).slice(0, 200))
+      var app = encodeURIComponent(((host && host.hostInfo) || {}).name || "an app")
+      call(LOAD, args({ path: "/panel/failed?app=" + app + "&why=" + why })).catch(function () {})
+    }
   }
 
   var greeted = null
@@ -316,7 +373,8 @@ const LOADER = String.raw`
     greet().then(function () { return start || findStart() }).then(function (found) {
       if (!found) throw new Error("Nothing to show")
       start = found
-      return code("app")
+      var app = code("app"), page = prepare()
+      return app.then(function (made) { return page.then(function () { return made }) })
     }).then(function (app) {
       running = app.build
       var style = document.getElementById("app-style") || document.createElement("style")

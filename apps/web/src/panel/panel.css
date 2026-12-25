@@ -2,3 +2,24 @@
 img:not([src]) {
   visibility: hidden;
 }
+
+/*
+ * On a phone the chat app keeps its message box over the bottom of the page.
+ * Sheets reach down behind it with their buttons above it, and the editing
+ * toolbar sits on top of it until the keyboard lifts it higher.
+ */
+[data-vaul-drawer-direction="bottom"] {
+  padding-bottom: max(
+    0px,
+    var(--host-inset-bottom, 0px) - var(--app-keyboard-height, 0px)
+  );
+}
+[data-vaul-drawer-direction="bottom"] > * {
+  --host-inset-bottom: 0px;
+}
+.bn-mobile-formatting-toolbar {
+  --app-mobile-toolbar-bottom: max(
+    var(--app-keyboard-height, 0px),
+    var(--host-inset-bottom, 0px)
+  );
+}

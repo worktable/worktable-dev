@@ -39,9 +39,6 @@ infrastructure and personal context out of release notes.
 ### Fixed
 
 - **Chat apps (preview):** A Worktable page now opens in Claude's app on Android, where it said it couldn't, and opens faster in every chat app. On a phone its buttons stay clear of the app's own bars.
-- **Worktable Cloud:** Opening a Worktable your account isn't a member of shows a page that says so, names the account you're signed in as and lets you switch. Before, the page reloaded about once a second.
-- **Docs:** Undo and redo work while you edit a rich text Doc.
-- **Docs:** A link to another page in a rich text Doc opens that page, in the same tab.
 - **OpenClaw, Hermes and Grok Bot (preview):** With preview tools on, when you reply to one of their messages, they always answer, even to say what they can't do from where they are. OpenClaw needs its 0.0.29 plugin update and Hermes its 0.1.9.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, an agent that one of your Worktables doesn't accept is told that, instead of that the Worktable can't be reached.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, Codex and Claude Code signed in with `worktable login` reach your Cloud Team Worktables. Before, those Worktables turned them away.
@@ -49,6 +46,12 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on and you haven't chosen a Default Worktable, an agent asks which Worktable new things go in and links to the Agents page where you choose one, instead of saying your Worktables can't be reached.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
+
+## [0.1.64] - 2026-12-25
+
+### Fixed
+
+- **Worktable Cloud:** Opening a Worktable your account isn't a member of shows a page that says so, names the account you're signed in as and lets you switch. Before, the page reloaded about once a second.
 
 ## [0.1.63] - 2026-12-24
 

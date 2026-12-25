@@ -23,6 +23,8 @@ import { PageMetaProvider } from "@/components/page-meta-provider"
 import { ThemeProvider } from "@/components/theme-provider"
 import { startWorkspaceQueries } from "@/lib/boot-facts"
 import { saveOpenDrawing } from "@/lib/drawing-drafts"
+import { documentQueryKeys } from "@/lib/documents-queries"
+import { queryKeys } from "@/lib/queries"
 import { registerTeamQueryClient } from "@/lib/team-access"
 import { subscribeToSpaceEvents, useSpaceSubscription } from "@/lib/ws"
 import { Route as Documents } from "@/routes/spaces/$spaceId/documents/$"
@@ -86,12 +88,13 @@ function followFromHere(spaceId: string): (() => void) | undefined {
     (status) => {
       if (checked || status !== "connected") return
       checked = true
-      void queryClient.invalidateQueries({
-        predicate: ({ queryKey }) =>
-          queryKey[0] === "spaces" &&
-          queryKey[1] === spaceId &&
-          (queryKey[2] === "document-page" || queryKey.at(-1) === "health"),
-      })
+      // The page the panel opened on, a document or a collection's table.
+      const { _splat: path = "" } = router.state.matches.at(-1)?.params ?? {}
+      for (const queryKey of [
+        documentQueryKeys.page(spaceId, path),
+        [...queryKeys.records(spaceId, path), "health"],
+      ])
+        void queryClient.invalidateQueries({ queryKey, exact: true })
     },
     queryClient
   )

@@ -6,6 +6,7 @@
 import type { Tool } from "./tool.ts"
 
 export const UI_EXTENSION = "io.modelcontextprotocol/ui"
+/** Any address under this one is the panel's page (see PANEL_ADDRESS). */
 export const PANEL_URI = "ui://worktable/panel"
 export const PANEL_MIME = "text/html;profile=mcp-app"
 /** Where a result's `_meta` carries what only the panel reads. */
@@ -43,13 +44,22 @@ export function toolCallers(name: string): {
 /**
  * A tool list for an agent with several Worktables, saying who may call each
  * tool where it offers the panel. One Worktable lists the tools for all of
- * them, so what it says of this itself doesn't count.
+ * them, so what it says of this itself doesn't count. Whoever serves the page
+ * for all of them gives the page's own address too (PANEL_ADDRESS).
  */
-export function withToolCallers<T extends Tool>(tools: T[]): T[] {
+export function withToolCallers<T extends Tool>(tools: T[], page?: string): T[] {
   if (!tools.some(({ name }) => name === PANEL_SHOW)) return tools
   return tools.map((tool) => {
     const meta = tool["_meta"] as { ui?: object } | undefined
-    return { ...tool, _meta: { ...meta, ui: { ...meta?.ui, ...toolCallers(tool.name) } } }
+    const named = page !== undefined && tool.name === PANEL_SHOW
+    return {
+      ...tool,
+      _meta: {
+        ...meta,
+        ui: { ...meta?.ui, ...(named ? { resourceUri: page } : {}), ...toolCallers(tool.name) },
+        ...(named ? { "openai/outputTemplate": page } : {}),
+      },
+    }
   })
 }
 

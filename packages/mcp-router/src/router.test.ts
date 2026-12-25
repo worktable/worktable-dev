@@ -3,6 +3,8 @@ import { decodeCursor, encodeCursor } from "./cursor.ts"
 import type { WorktableEntry } from "./directory.ts"
 import { createRouter, type RouterHost } from "./router.ts"
 import { NoAnswerInTime, WorktableRefused, type ToolResult } from "./tool.ts"
+import { panelContents } from "./panel-page.ts"
+import { withToolCallers } from "./panel.ts"
 
 // A result id as a released Worktable makes it: its target, without the Worktable.
 const SAME_ID = `wt1.${btoa(JSON.stringify({ kind: "doc", spaceId: "general", docPath: "plan" })).replace(/=+$/, "")}`
@@ -418,6 +420,12 @@ describe("a router across three Worktables", () => {
       { ui: { visibility: ["model"] }, kept: true },
       { ui: { visibility: ["app"] } },
     ])
+    // A router that serves the page itself says where, whatever release answered.
+    const { uri } = panelContents().contents[0]!
+    expect(withToolCallers(listed, uri).map((tool) => (tool as { _meta?: unknown })._meta)[0]).toEqual({
+      ui: { resourceUri: uri, visibility: ["model"] },
+      "openai/outputTemplate": uri,
+    })
   })
 
   it("hands back a pending answer that never reached the agent on its next wait", async () => {

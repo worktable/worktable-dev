@@ -37,14 +37,18 @@ function hostInsets(): Plugin {
   return {
     name: "worktable-panel-host-insets",
     apply: "build",
-    generateBundle(_options, bundle) {
-      for (const file of Object.values(bundle)) {
-        if (file.type !== "asset" || !file.fileName.endsWith(".css")) continue
-        file.source = String(file.source).replace(
-          /env\(safe-area-inset-(top|right|bottom|left)(?:,\s*0(?:px)?)?\)/g,
-          "var(--host-inset-$1,0px)"
-        )
-      }
+    generateBundle: {
+      // Once the one style sheet is in the bundle, before it is hashed.
+      order: "post",
+      handler(_options, bundle) {
+        for (const file of Object.values(bundle)) {
+          if (file.type !== "asset" || !file.fileName.endsWith(".css")) continue
+          file.source = String(file.source).replace(
+            /env\(safe-area-inset-(top|right|bottom|left)(?:,\s*0(?:px)?)?\)/g,
+            "var(--host-inset-$1,0px)"
+          )
+        }
+      },
     },
   }
 }

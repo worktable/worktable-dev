@@ -20,6 +20,7 @@ export type BreadcrumbRole =
   | "recent"
   | "library"
   | "skill"
+  | "spaces"
   | "space"
   | "threads"
   | "thread"
@@ -131,6 +132,9 @@ export function buildBreadcrumbs({
   }
   if (pathname === "/recent") {
     return [{ kind: "text", role: "recent", label: "Recent" }]
+  }
+  if (/^\/spaces\/?$/.test(pathname)) {
+    return [{ kind: "text", role: "spaces", label: "Spaces" }]
   }
   const libraryMatch = pathname.match(
     /^\/library(?:\/([^/]+))?(?:\/([^/]+))?\/?$/

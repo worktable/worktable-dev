@@ -134,6 +134,9 @@ const SCREENS: Record<Exclude<keyof FileRoutesById, "__root__">, AppScreen | nul
   // Recent's list sits beside the page on a wide screen; until analytics
   // names it, its narrow-screen page goes unnamed.
   "/recent": null,
+  // The list of every Space, reached from Home on a phone; unnamed until
+  // analytics names it.
+  "/spaces/": null,
   "/spaces/$spaceId": "space",
   "/spaces/$spaceId/docs/$": "doc",
   "/spaces/$spaceId/documents/$": "document",

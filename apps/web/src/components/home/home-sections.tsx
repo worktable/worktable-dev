@@ -225,7 +225,13 @@ const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1)
 
 /** Shown when something is waiting on the reader, or when that is unknown. */
-export function PendingSection({ spaceId }: { spaceId?: string }) {
+export function PendingSection({
+  spaceId,
+  className,
+}: {
+  spaceId?: string
+  className?: string
+}) {
   const pending = usePending(spaceId)
   const markDone = useMarkPendingDone(spaceId)
   const done = (id: string) =>
@@ -243,7 +249,10 @@ export function PendingSection({ spaceId }: { spaceId?: string }) {
   if (items.length === 0 && !failed && !gettingStarted) return null
   const shown = showAll ? items : items.slice(0, PENDING_ROWS)
   return (
-    <section aria-labelledby="pending-heading" className="min-w-0">
+    <section
+      aria-labelledby="pending-heading"
+      className={cn("min-w-0", className)}
+    >
       <div className="mb-2.5 flex items-center gap-1.5">
         <h2
           id="pending-heading"

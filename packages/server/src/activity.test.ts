@@ -714,16 +714,32 @@ describe("workspace activity", () => {
     expect(home.places[0]!.days.at(-1)).toBeGreaterThanOrEqual(3)
     expect(home.places[0]!.actors.map((actor) => actor.kind)).toEqual(["person", "agent"])
 
-    // In one Space the places are its top-level folders, and a folder narrows the runs.
-    const inSpace = await request<HomeFeed>("/api/home?spaceId=company&folder=notes")
+    expect(home.places[0]!.runs.map((run) => run.docs.map((doc) => doc.path))).toEqual([
+      ["notes/c"],
+      ["plans/b", "plans/a"],
+      ["plans/old"],
+    ])
+    expect(home.editors).toBeUndefined()
+
+    // In one Space the places are its top-level folders, each with its own runs.
+    const runsOf = (feed: HomeFeed, folder: string) =>
+      feed.places.find((place) => place.id === folder)!.runs
+    const inSpace = await request<HomeFeed>("/api/home?spaceId=company")
     expect(inSpace.places.map((place) => place.id).sort()).toEqual(["notes", "plans"])
-    expect(inSpace.runs.map((run) => run.docs.map((doc) => doc.path))).toEqual([["notes/c"]])
+    expect(runsOf(inSpace, "notes").map((run) => run.docs.map((doc) => doc.path))).toEqual([["notes/c"]])
     expect(inSpace.pins).toBeUndefined()
+    // It says who last changed each doc it still has.
+    const editors = inSpace.editors!
+    expect(
+      Object.fromEntries(
+        Object.entries(editors.byPath).map(([path, index]) => [path, editors.actors[index]!.kind])
+      )
+    ).toEqual({ "notes/c": "person", "plans/a": "agent", "plans/b": "agent", "plans/old": "agent" })
     // Rows are ordered by the work they list: the owner's sitting is the
     // newest, but what it did in this folder came before the agent's work.
     recordActivity({ spaceId: "company", action: "doc.edited", actor: owner, target: { kind: "doc", path: "plans/old" }, at: ago(60) })
-    const plans = await request<HomeFeed>("/api/home?spaceId=company&folder=plans")
-    expect(plans.runs.map((run) => [run.actor.kind, run.docs.map((doc) => doc.path)])).toEqual([
+    const plans = await request<HomeFeed>("/api/home?spaceId=company")
+    expect(runsOf(plans, "plans").map((run) => [run.actor.kind, run.docs.map((doc) => doc.path)])).toEqual([
       ["agent", ["plans/b", "plans/a"]],
       ["person", ["plans/old"]],
     ])
@@ -740,8 +756,8 @@ describe("workspace activity", () => {
     await writeDocAt("beta/y")
     setSystemTime()
     await writeDocAt("alpha/z")
-    const alpha = await request<HomeFeed>("/api/home?spaceId=company&folder=alpha")
-    expect(alpha.runs.map((run) => run.docs.map((doc) => doc.path))).toEqual([["alpha/z", "alpha/x"]])
+    const alpha = await request<HomeFeed>("/api/home?spaceId=company")
+    expect(runsOf(alpha, "alpha").map((run) => run.docs.map((doc) => doc.path))).toEqual([["alpha/z", "alpha/x"]])
 
     // Work older than two weeks still fills Latest, as whole sittings, and
     // counts for no place.
@@ -751,14 +767,14 @@ describe("workspace activity", () => {
       await writeDocAt(`archive/${name}`)
     }
     setSystemTime()
-    const quiet = await request<HomeFeed>("/api/home?spaceId=company&folder=archive&limit=1")
-    expect(quiet.runs.map((run) => run.docs.map((doc) => doc.path))).toEqual([
-      ["archive/three", "archive/two", "archive/one"],
+    const quiet = await request<HomeFeed>("/api/home?spaceId=company&limit=30")
+    expect(quiet.runs.at(-1)!.docs.map((doc) => doc.path)).toEqual([
+      "archive/three", "archive/two", "archive/one",
     ])
     expect(quiet.places.map((place) => place.id)).not.toContain("archive")
 
     expect((await request<HomeFeed>("/api/home")).pins).toEqual([
-      { spaceId: "company", path: "plans/a", status: "active", title: "Pulse", formatId: "worktable.markdown", revision: expect.any(String) },
+      { spaceId: "company", path: "plans/a", status: "active", title: "Pulse", formatId: "worktable.markdown", revision: expect.any(String), updatedAt: expect.any(String) },
       { spaceId: "company", path: "gone", status: "missing" },
     ])
   })

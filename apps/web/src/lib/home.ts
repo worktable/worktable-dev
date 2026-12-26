@@ -11,29 +11,28 @@ import { pollUnlessLive } from "./space-observation.ts"
 export interface HomeFeedOptions {
   /** One Space: its runs, and its folders as places. */
   spaceId?: string
-  /** With `spaceId`: only runs in this top-level folder. */
-  folder?: string
 }
 
 // Under Activity's key, so whatever refreshes Activity after a change here
 // (a kept doc, a pin, an edit) refreshes this digest of it too.
 export const homeQueryKeys = {
   feed: (options: HomeFeedOptions = {}) =>
-    ["activity", "home", options.spaceId ?? null, options.folder ?? null] as const,
+    ["activity", "home", options.spaceId ?? null] as const,
 }
 
-/** Rows Latest shows, so the sections under it stay on a smaller screen. */
-const LATEST_ROWS = 6
+/** Sittings across Spaces, for Next Steps and a Worktable that has gone quiet. */
+const HOME_RUNS = 6
+/** Sittings in one Space: Latest's shelf, then its rows. */
+const SPACE_RUNS = 14
 
 export function homeFeedQueryOptions(options: HomeFeedOptions = {}) {
   return queryOptions({
     queryKey: homeQueryKeys.feed(options),
     queryFn: () => {
       const query = new URLSearchParams({
-        limit: String(LATEST_ROWS),
+        limit: String(options.spaceId ? SPACE_RUNS : HOME_RUNS),
         timezoneOffset: String(new Date().getTimezoneOffset()),
         ...(options.spaceId ? { spaceId: options.spaceId } : {}),
-        ...(options.folder ? { folder: options.folder } : {}),
       })
       return fetchJSON<HomeFeed>(`/api/home?${query}`)
     },

@@ -1,11 +1,23 @@
 import type { SpaceView } from "@/lib/api"
 import { SpaceIcon } from "@/components/spaces/space-icon"
-import { Link } from "@tanstack/react-router"
-import { useEffect, useMemo, useRef, useState } from "react"
-import { ArrowRight, Database, Folder, Plus } from "lucide-react"
+import { Link, useNavigate, useSearch } from "@tanstack/react-router"
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import { ArrowRight, ChevronRight, Folder, Plus } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import type {
+  ActivityActor,
   DocumentSummary,
+  HomeFeed,
+  HomeRun,
+  HomeRunDoc,
   ResolvedStartHerePin,
   WithContentRevision,
   WithPicture,
@@ -13,20 +25,33 @@ import type {
 import { recognitionColor } from "@worktable/types/recognition"
 import { Button } from "@worktable/ui/components/button"
 import { toast } from "@worktable/ui/components/sonner"
-import { cn } from "@worktable/ui/lib/utils"
 import {
-  ArchivingWeek,
-  pageColumns,
-  pinGrid,
-  PinTile,
-  PinTilesSkeleton,
-  PlaceCard,
-  sectionHeading,
-  sideColumn,
-} from "@/components/home/home-cards"
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@worktable/ui/components/tabs"
+import { cn } from "@worktable/ui/lib/utils"
+import { ArchivingLine, ArchivingSection } from "@/components/home/archiving"
+import {
+  CardByline,
+  DocCard,
+  DocCardsSkeleton,
+  PinChip,
+} from "@/components/home/doc-card"
+import { sectionHeading } from "@/components/home/home-cards"
 import { LatestRuns, LatestSkeleton } from "@/components/home/home-latest"
 import { PageWithActivity } from "@/components/home/page-with-activity"
 import { PendingSection } from "@/components/home/home-sections"
+import { DocumentFormatIcon } from "@/components/document-format-icon"
+import {
+  FileRow,
+  FileRows,
+  FileTable,
+  FindField,
+  RecordChips,
+} from "@/components/spaces/file-rows"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useHomeFeed } from "@/lib/home"
 import { recognitionChip } from "@/lib/recognition"
 import { SpaceNewMenu } from "@/components/spaces/space-new-menu"
@@ -34,14 +59,81 @@ import { activityQueryKeys } from "@/lib/activity"
 import { useDocuments } from "@/lib/documents-queries"
 import { setPins } from "@/lib/lifetime"
 import { spaceQueryOptions, useRecordCollections } from "@/lib/queries"
-import { humanizeSegment } from "@/lib/tree"
+import {
+  currentDocuments,
+  editorOf,
+  folderFacts,
+  folderLabel,
+  newestDocuments,
+  spaceFiles,
+  topFolder,
+} from "@/lib/space-files"
+import { spaceTab } from "@/lib/space-tab"
 import { MemberWelcome } from "@/components/getting-started/member-welcome"
 
 // Space Home's page. Documents open inside the same Space layout without it,
 // so it loads only when a Space's own page shows.
 
-/** Top-level folders shown as cards; the rest are chips. */
-const FOLDER_CARDS = 4
+const SpaceThreads = lazy(() => import("./space-threads"))
+
+/** Shelves above the file list. */
+const SHELVES = 2
+/** Cards on a shelf, as many as the widest page fits. */
+const SHELF_CARDS = 5
+/** Cards at the top of Latest on a phone. */
+const PHONE_CARDS = 4
+/** Docs a search on a phone lists. */
+const FOUND_ROWS = 50
+
+const shelfGrid =
+  "grid grid-cols-2 gap-3.5 @min-[34rem]/page:grid-cols-3 @min-[44rem]/page:grid-cols-4 @min-[54rem]/page:grid-cols-5 [&>:nth-child(5)]:hidden @min-[54rem]/page:[&>:nth-child(5)]:flex @max-[44rem]/page:@min-[34rem]/page:[&>:nth-child(4)]:hidden"
+
+/** A doc on a shelf: what one sitting made or changed, or a doc on its own. */
+interface ShelfCard {
+  doc: DocumentSummary | HomeRunDoc
+  actor?: ActivityActor
+  created: boolean
+  at?: string
+  more: HomeRunDoc[]
+  uncounted: number
+}
+
+/**
+ * The newest work as cards, one a sitting, then the newest docs until the
+ * shelf is full, so a place that has gone quiet still shows what it holds.
+ */
+function shelfCards(
+  runs: readonly HomeRun[],
+  documents: readonly DocumentSummary[],
+  feed: HomeFeed | undefined,
+  limit: number
+): ShelfCard[] {
+  const cards = runs.slice(0, limit).map((run): ShelfCard => ({
+    doc: run.docs[0]!,
+    actor: run.actor,
+    created: run.docs[0]!.created,
+    at: run.docs[0]!.at,
+    more: run.docs.slice(1),
+    uncounted: run.more,
+  }))
+  if (cards.length === limit) return cards
+  const listed = new Set(runs.flatMap((run) => run.docs.map((doc) => doc.path)))
+  for (const document of newestDocuments(documents)) {
+    if (cards.length === limit) break
+    if (listed.has(document.path)) continue
+    cards.push({
+      doc: document,
+      actor: editorOf(feed?.editors, document.path),
+      created:
+        document.createdAt !== undefined &&
+        document.createdAt === document.updatedAt,
+      at: document.updatedAt,
+      more: [],
+      uncounted: 0,
+    })
+  }
+  return cards
+}
 
 export function SpaceOverview({
   spaceId,
@@ -61,45 +153,48 @@ export function SpaceOverview({
   onRetryPins?: () => void
   canEdit: boolean
 }) {
-  const [folder, setFolder] = useState<string | null>(null)
   const queryClient = useQueryClient()
-  const { data: documentItems } = useDocuments(spaceId)
+  const isMobile = useIsMobile()
+  const { data: documentItems, isPending: documentsPending } =
+    useDocuments(spaceId)
   const { data: collections } = useRecordCollections(spaceId)
-  const feed = useHomeFeed({ spaceId, ...(folder ? { folder } : {}) })
+  const feed = useHomeFeed({ spaceId })
 
-  const documents = (documentItems ?? []).filter(
-    (item): item is DocumentSummary => item.kind === "document" && !item.archived
+  const documents = useMemo(
+    () => currentDocuments(documentItems),
+    [documentItems]
   )
-  const folderCounts = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const document of documents) {
-      const [top, ...rest] = document.path.split("/")
-      if (top && rest.length > 0) counts.set(top, (counts.get(top) ?? 0) + 1)
-    }
-    return counts
-  }, [documents])
-  // The busiest folders of the last two weeks are cards, most recent first;
-  // every other folder is a chip.
-  const places = (feed.data?.places ?? []).filter((place) =>
-    folderCounts.has(place.id)
+  const facts = useMemo(() => folderFacts(documents), [documents])
+  const revisions = useMemo(
+    () =>
+      new Map(
+        documents.map((document: WithContentRevision<DocumentSummary>) => [
+          document.path,
+          document.revision,
+        ])
+      ),
+    [documents]
   )
-  const cards = places.slice(0, FOLDER_CARDS)
-  const chips = [...folderCounts.keys()]
-    .filter((name) => !cards.some((place) => place.id === name))
-    .sort((a, b) => a.localeCompare(b))
+  const files = useMemo(
+    () => spaceFiles(documents, facts, feed.data),
+    [documents, facts, feed.data]
+  )
+  const runs = feed.data?.runs ?? []
+  const places = (feed.data?.places ?? []).filter(
+    (place) => facts.has(place.id) && place.runs.length > 0
+  )
   const temporary = documents
     .filter((document) => document.lifetime === "temporary")
     .map((document) => ({ spaceId, document }))
-  const runs = feed.data?.runs ?? []
   const shownPins = pins ?? []
-  // Pins make the side column; Archiving alone sits under the page.
-  const hasSide = shownPins.length > 0 || Boolean(onRetryPins)
   // The Space list already says how many pins to expect while they load.
   const savedPins: unknown = space?.settings?.["startHere"]
   const expectedPins = !pins && Array.isArray(savedPins) ? savedPins.length : 0
-  const tint = recognitionChip(recognitionColor(space?.settings?.color, spaceId))
-  const chooseFolder = (name: string) =>
-    setFolder((current) => (current === name ? null : name))
+  const tint = recognitionChip(
+    recognitionColor(space?.settings?.color, spaceId)
+  )
+  // A shelf mixes sittings with docs from the list, so it waits for both.
+  const loading = feed.isPending || documentsPending
 
   // A save sends the whole list, so saves run one at a time, and each sends
   // the pins last shown without any being removed: two quick unpins both hold.
@@ -124,7 +219,10 @@ export function SpaceOverview({
           spaceId,
           state.pins
             .filter((pin) => !state.paths.has(pin.path))
-            .map((pin) => ({ path: pin.path, ...(pin.note ? { note: pin.note } : {}) }))
+            .map((pin) => ({
+              path: pin.path,
+              ...(pin.note ? { note: pin.note } : {}),
+            }))
         )
         await Promise.all([
           queryClient.invalidateQueries({
@@ -141,10 +239,243 @@ export function SpaceOverview({
     })
     return state.saves
   }
-  const folderOf = (path: string) =>
-    path.includes("/") ? path.slice(0, path.indexOf("/")) : null
-  const chip =
-    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem] transition-colors"
+
+  const card = (
+    item: ShelfCard,
+    options: { named?: boolean; place?: boolean; className?: string } = {}
+  ) => {
+    const folder = options.place ? topFolder(item.doc.path) : null
+    return (
+      <DocCard
+        key={item.doc.path}
+        doc={{
+          spaceId,
+          path: item.doc.path,
+          title: item.doc.title,
+          formatId:
+            "format" in item.doc ? item.doc.format.id : item.doc.formatId,
+          revision: revisions.get(item.doc.path),
+        }}
+        tint={tint}
+        place={folder ? <FolderPlace folder={folder} /> : undefined}
+        byline={
+          item.at && (
+            <CardByline
+              actor={item.actor}
+              created={item.created}
+              at={item.at}
+              named={options.named}
+            />
+          )
+        }
+        more={item.more}
+        uncounted={item.uncounted}
+        className={options.className}
+      />
+    )
+  }
+
+  const header = (
+    <header className="flex items-start justify-between gap-4">
+      {spaceName === undefined ? (
+        <div className="h-[2.1rem] w-56 animate-pulse rounded-lg bg-muted sm:h-10" />
+      ) : (
+        <div className="flex min-w-0 items-center gap-3">
+          {space && <SpaceIcon space={space} size="lg" />}
+          <h1
+            data-perf="space-title"
+            className="min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]"
+          >
+            {spaceName}
+          </h1>
+        </div>
+      )}
+      {canEdit && (
+        <SpaceNewMenu
+          spaceId={spaceId}
+          trigger={
+            <Button size="sm" className="shrink-0">
+              <Plus className="size-4" />
+              New
+            </Button>
+          }
+        />
+      )}
+    </header>
+  )
+
+  const pinned =
+    expectedPins > 0 && !onRetryPins ? (
+      <div aria-hidden className="flex flex-wrap gap-2.5">
+        {Array.from({ length: expectedPins }).map((_, index) => (
+          <div
+            key={index}
+            className="h-[3.25rem] w-[11.5rem] animate-pulse rounded-xl bg-muted"
+          />
+        ))}
+      </div>
+    ) : shownPins.length > 0 || onRetryPins ? (
+      <section aria-label="Pinned" className="min-w-0">
+        {isMobile && <h2 className={cn(sectionHeading, "mb-2.5")}>Pinned</h2>}
+        {!pins && onRetryPins ? (
+          <p className="text-sm text-muted-foreground">
+            Couldn’t load pins.{" "}
+            <button
+              type="button"
+              className="text-primary-text hover:underline"
+              onClick={onRetryPins}
+            >
+              Try again
+            </button>
+          </p>
+        ) : (
+          <div
+            className={
+              isMobile
+                ? "-mx-4 no-scrollbar flex gap-2.5 overflow-x-auto px-4 pb-1"
+                : "flex flex-wrap gap-2.5"
+            }
+          >
+            {shownPins.map((pin) => (
+              <PinChip
+                key={pin.path}
+                doc={{
+                  spaceId,
+                  path: pin.path,
+                  title: pin.title ?? pin.path,
+                  formatId: pin.format?.id,
+                  revision: pin.revision,
+                  picture: pin.picture,
+                }}
+                tint={tint}
+                disabled={
+                  pin.status === "active"
+                    ? undefined
+                    : pin.status === "archived"
+                      ? "Archived"
+                      : "Missing"
+                }
+                onUnpin={canEdit ? () => void unpin(pin.path) : undefined}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    ) : null
+
+  const feedError = feed.isError && !feed.data && (
+    <p className="text-sm text-muted-foreground">
+      Couldn’t load the latest work.{" "}
+      <button
+        type="button"
+        className="text-primary-text hover:underline"
+        onClick={() => void feed.refetch()}
+      >
+        Try again
+      </button>
+    </p>
+  )
+  const nothing = <p className="text-sm text-muted-foreground">Nothing yet.</p>
+  const allActivity = (
+    <Link
+      to="/activity"
+      search={{ spaceId }}
+      className="inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground"
+    >
+      All Activity
+      <ArrowRight className="size-3.5" />
+    </Link>
+  )
+  const records = (collections?.length ?? 0) > 0 && (
+    <section aria-labelledby="records-heading" className="min-w-0 flex-1">
+      <h2 id="records-heading" className={cn(sectionHeading, "mb-2.5")}>
+        Records
+      </h2>
+      <RecordChips spaceId={spaceId} collections={collections ?? []} />
+    </section>
+  )
+
+  if (isMobile) {
+    return (
+      <PageWithActivity wide spaceId={spaceId}>
+        {header}
+        <MemberWelcome spaceId={spaceId} />
+        <PhoneTabs
+          latest={
+            <>
+              <PendingSection spaceId={spaceId} />
+              <section
+                aria-label="Latest"
+                data-perf="recent"
+                className="min-w-0"
+              >
+                {loading ? (
+                  <DocCardsSkeleton
+                    count={1}
+                    className="[&>*]:h-40 [&>*]:w-60"
+                  />
+                ) : (
+                  feedError ||
+                  (documents.length === 0 ? (
+                    nothing
+                  ) : (
+                    <div className="-mx-4 no-scrollbar flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1">
+                      {shelfCards(runs, documents, feed.data, PHONE_CARDS).map(
+                        (item) =>
+                          card(item, {
+                            named: true,
+                            place: true,
+                            className: "h-40 w-60 shrink-0 snap-start",
+                          })
+                      )}
+                    </div>
+                  ))
+                )}
+              </section>
+              {pinned}
+              {(runs.length > PHONE_CARDS || loading) && (
+                <div>
+                  {loading ? (
+                    <LatestSkeleton />
+                  ) : (
+                    <LatestRuns
+                      runs={runs.slice(PHONE_CARDS)}
+                      place={(run) => {
+                        const folder = topFolder(run.docs[0]?.path ?? "")
+                        return folder ? <FolderPlace folder={folder} /> : null
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              {runs.length > 0 && allActivity}
+              <ArchivingLine items={temporary} />
+            </>
+          }
+          files={
+            <>
+              <PhoneFiles
+                spaceId={spaceId}
+                spaceName={spaceName ?? ""}
+                documents={documents}
+                feed={feed.data}
+                loading={documentsPending}
+                list={<FileRows spaceId={spaceId} files={files} />}
+              />
+              {records}
+            </>
+          }
+          threads={<SpaceThreads spaceId={spaceId} />}
+        />
+      </PageWithActivity>
+    )
+  }
+
+  // Work at the top of the Space has no folder to sit under, so while it is
+  // the newest, or no folder is active, the first shelf is all of it.
+  const lead = runs[0]?.docs[0]
+  const latestShelf = places.length === 0 || (lead && !topFolder(lead.path))
+  const shelves = places.slice(0, latestShelf ? SHELVES - 1 : SHELVES)
 
   return (
     <PageWithActivity
@@ -152,277 +483,236 @@ export function SpaceOverview({
       spaceId={spaceId}
       className="xl:h-auto xl:min-h-0 xl:flex-1"
     >
-      <header className="flex items-start justify-between gap-4">
-        {spaceName === undefined ? (
-          <div className="h-[2.1rem] w-56 animate-pulse rounded-lg bg-muted sm:h-10" />
-        ) : (
-          <div className="flex min-w-0 items-center gap-3">
-            {space && <SpaceIcon space={space} size="lg" />}
-            <h1
-              data-perf="space-title"
-              className="min-w-0 font-display text-[1.65rem] leading-tight font-semibold tracking-tight text-foreground sm:text-[2rem]">
-              {spaceName}
-            </h1>
-          </div>
-        )}
-        {canEdit && (
-          <SpaceNewMenu
-            spaceId={spaceId}
-            trigger={
-              <Button size="sm" className="shrink-0">
-                <Plus className="size-4" />
-                New
-              </Button>
-            }
-          />
-        )}
-      </header>
-
+      {header}
       <MemberWelcome spaceId={spaceId} />
-
-      <div
-        className={cn(
-          "flex flex-col gap-9",
-          (hasSide || expectedPins > 0) && pageColumns
-        )}
+      {pinned}
+      <PendingSection spaceId={spaceId} />
+      <section
+        aria-label="Latest"
+        data-perf="recent"
+        className="min-w-0 space-y-9"
       >
-        <div className="order-1 flex min-w-0 flex-col gap-9">
-          <PendingSection spaceId={spaceId} />
-          <section
-            aria-labelledby="recent-heading"
-            data-perf="recent"
-            className="min-w-0"
-          >
-          <div className="mb-2.5 flex items-baseline gap-2">
-            <h2 id="recent-heading" className={sectionHeading}>
-              {folder ? humanizeSegment(folder) : "Latest"}
-            </h2>
-            {folder && (
-              <button
-                type="button"
-                onClick={() => setFolder(null)}
-                className="text-[0.8125rem] text-muted-foreground hover:text-foreground"
-              >
-                Clear
-              </button>
-            )}
-            <Link
-              to="/activity"
-              search={{ spaceId }}
-              className="ml-auto inline-flex items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground"
-            >
-              Activity
-              <ArrowRight className="size-3.5" />
-            </Link>
+        {loading ? (
+          <div>
+            <div className="mb-3 h-6 w-32 animate-pulse rounded-md bg-muted" />
+            <DocCardsSkeleton count={SHELF_CARDS} className={shelfGrid} />
           </div>
-          {feed.isPending || (feed.isPlaceholderData && runs.length === 0) ? (
-            <LatestSkeleton />
-          ) : feed.isError && !feed.data ? (
-            <p className="text-sm text-muted-foreground">
-              Couldn’t load the latest work.{" "}
-              <button
-                type="button"
-                className="text-primary-text hover:underline"
-                onClick={() => void feed.refetch()}
-              >
-                Try again
-              </button>
-            </p>
-          ) : runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {folder ? "Nothing here yet." : "Nothing yet."}
-            </p>
+        ) : (
+          feedError ||
+          (documents.length === 0 ? (
+            nothing
           ) : (
-            // Another folder's rows stay, dimmed, until this one's arrive.
-            <div
-              aria-busy={feed.isPlaceholderData}
-              className={cn(
-                "transition-opacity",
-                feed.isPlaceholderData && "opacity-50"
-              )}
-            >
-              <LatestRuns
-                runs={runs}
-                place={(run) => {
-                  const name = run.docs[0] ? folderOf(run.docs[0].path) : null
-                  return name ? (
-                    <>
-                      <Folder className="size-3.5 shrink-0" />
-                      <span className="min-w-0 truncate">
-                        {humanizeSegment(name)}
-                      </span>
-                    </>
-                  ) : null
-                }}
-              />
-            </div>
-          )}
-          </section>
-        </div>
-
-        <aside
-          className={cn(
-            "order-2 contents",
-            (hasSide || expectedPins > 0) && sideColumn
-          )}
-        >
-          {expectedPins > 0 && !onRetryPins && (
-            <section aria-hidden className="order-2 min-w-0">
-              <h2 className={cn(sectionHeading, "mb-2.5")}>Pinned</h2>
-              <PinTilesSkeleton count={expectedPins} />
-            </section>
-          )}
-          {(shownPins.length > 0 || onRetryPins) && (
-            <section aria-labelledby="pinned-heading" className="order-2 min-w-0">
-              <h2 id="pinned-heading" className={cn(sectionHeading, "mb-2.5")}>
-                Pinned
-              </h2>
-              {!pins && onRetryPins ? (
-                <p className="text-sm text-muted-foreground">
-                  Couldn’t load pins.{" "}
-                  <button
-                    type="button"
-                    className="text-primary-text hover:underline"
-                    onClick={onRetryPins}
-                  >
-                    Try again
-                  </button>
-                </p>
-              ) : (
-                <div className={pinGrid}>
-                  {shownPins.map((pin) => {
-                    const name = folderOf(pin.path)
-                    return (
-                      <PinTile
-                        key={pin.path}
-                        spaceId={spaceId}
-                        path={pin.path}
-                        title={pin.title ?? pin.path}
-                        formatId={pin.format?.id}
-                        revision={pin.revision}
-                        picture={pin.picture}
-                        tint={tint}
-                        disabled={
-                          pin.status === "active"
-                            ? undefined
-                            : pin.status === "archived"
-                              ? "Archived"
-                              : "Missing"
-                        }
-                        place={
-                          name ? (
-                            <>
-                              <Folder className="size-3.5 shrink-0" />
-                              <span className="min-w-0 truncate">
-                                {humanizeSegment(name)}
-                              </span>
-                            </>
-                          ) : undefined
-                        }
-                        onUnpin={canEdit ? () => void unpin(pin.path) : undefined}
-                      />
-                    )
-                  })}
+            <>
+              {latestShelf && (
+                <div>
+                  <h2 className="mb-3 text-base font-semibold text-foreground">
+                    Latest
+                  </h2>
+                  <div className={shelfGrid}>
+                    {shelfCards(runs, documents, feed.data, SHELF_CARDS).map(
+                      (item) => card(item, { place: true })
+                    )}
+                  </div>
                 </div>
               )}
-            </section>
-          )}
-          <div className="order-4 empty:hidden">
-            <ArchivingWeek items={temporary} side={hasSide || expectedPins > 0} />
-          </div>
-        </aside>
-
-        {folderCounts.size > 0 && (
-          <section
-            aria-labelledby="folders-heading"
-            className="order-3 min-w-0 @3xl/page:col-span-2"
-          >
-            <h2 id="folders-heading" className={cn(sectionHeading, "mb-2.5")}>
-              Folders
-            </h2>
-            {cards.length > 0 && (
-              <div className="mb-2.5 grid grid-cols-2 gap-3 @3xl/page:grid-cols-4">
-                {cards.map((place) => (
-                  <PlaceCard
-                    key={place.id}
-                    icon={<Folder className="size-4 shrink-0 text-muted-foreground" />}
-                    name={humanizeSegment(place.id)}
-                    count={folderCounts.get(place.id)}
-                    days={place.days}
-                    who={place.who}
-                    actors={place.actors}
-                    lastAt={place.lastAt}
-                    onOpen={() => chooseFolder(place.id)}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={folder === place.id}
-                      aria-label={humanizeSegment(place.id)}
-                      onClick={() => chooseFolder(place.id)}
-                      className="absolute inset-0 cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:ring-2 aria-pressed:ring-foreground/20"
-                    />
-                  </PlaceCard>
-                ))}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {chips.map((name) => {
-                const active = folder === name
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => chooseFolder(name)}
-                    className={cn(
-                      chip,
-                      active
-                        ? "border-foreground/20 bg-surface-selected text-foreground"
-                        : "border-border text-muted-foreground hover:border-foreground/15 hover:text-foreground"
-                    )}
-                  >
-                    <Folder className="size-3.5" />
-                    {humanizeSegment(name)}
-                    <span className="text-muted-foreground/60 tabular-nums">
-                      {folderCounts.get(name)}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-        )}
-
-        {(collections?.length ?? 0) > 0 && (
-          <section
-            aria-labelledby="records-heading"
-            className="order-3 min-w-0 @3xl/page:col-span-2"
-          >
-            <h2 id="records-heading" className={cn(sectionHeading, "mb-2.5")}>
-              Records
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {(collections ?? []).map((collection) => (
-                <Link
-                  key={collection.id}
-                  to="/spaces/$spaceId/records/$"
-                  params={{ spaceId, _splat: collection.id }}
-                  className={cn(
-                    chip,
-                    "border-border text-muted-foreground hover:border-foreground/15 hover:text-foreground"
-                  )}
-                >
-                  <Database className="size-3.5" />
-                  {collection.name}
-                  <span className="text-muted-foreground/60 tabular-nums">
-                    {collection.count}
-                  </span>
-                </Link>
+              {shelves.map((place) => (
+                <div key={place.id}>
+                  <h2 className="mb-3">
+                    <Link
+                      to="/spaces/$spaceId/folders/$"
+                      params={{ spaceId, _splat: place.id }}
+                      className="group inline-flex max-w-full items-center gap-2.5 rounded-md text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Folder className="size-[1.125rem] shrink-0 text-primary/60" />
+                      <span className="min-w-0 truncate group-hover:text-primary-text">
+                        {folderLabel(place.id)}
+                      </span>
+                      <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                        {facts.get(place.id)?.count}
+                      </span>
+                      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                    </Link>
+                  </h2>
+                  <div className={shelfGrid}>
+                    {shelfCards(
+                      place.runs,
+                      documents.filter((document) =>
+                        document.path.startsWith(`${place.id}/`)
+                      ),
+                      feed.data,
+                      SHELF_CARDS
+                    ).map((item) => card(item))}
+                  </div>
+                </div>
               ))}
-            </div>
-          </section>
+            </>
+          ))
         )}
+      </section>
+
+      {files.length > 0 && (
+        <section aria-labelledby="files-heading" className="min-w-0">
+          <h2 id="files-heading" className={cn(sectionHeading, "mb-1")}>
+            All Files
+          </h2>
+          <FileTable spaceId={spaceId} files={files} places={places} />
+        </section>
+      )}
+
+      <div className="flex flex-wrap items-start gap-x-9 gap-y-9 empty:hidden">
+        {records}
+        <ArchivingSection items={temporary} className="w-[19rem] max-w-full" />
       </div>
     </PageWithActivity>
+  )
+}
+
+/** The folder a doc is in, under its title. */
+function FolderPlace({ folder }: { folder: string }) {
+  return (
+    <>
+      <Folder className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{folderLabel(folder)}</span>
+    </>
+  )
+}
+
+const tabClass =
+  "h-11 rounded-none text-[0.9375rem] data-active:font-semibold after:bg-primary group-data-horizontal/tabs:after:bottom-[-1px]"
+
+/**
+ * On a phone, Space Home is three pages in one place. The address keeps
+ * which, so coming back from a doc returns to it.
+ */
+function PhoneTabs({
+  latest,
+  files,
+  threads,
+}: {
+  latest: ReactNode
+  files: ReactNode
+  threads: ReactNode
+}) {
+  const tab = useSearch({
+    from: "/spaces/$spaceId",
+    select: (search) => search.tab,
+  })
+  const navigate = useNavigate()
+  return (
+    <Tabs
+      value={tab ?? "latest"}
+      onValueChange={(value) =>
+        void navigate({
+          to: ".",
+          search: spaceTab(value),
+          replace: true,
+          resetScroll: false,
+        })
+      }
+      className="gap-7"
+    >
+      <TabsList
+        variant="line"
+        className="-mx-4 w-auto border-b border-border px-4 group-data-horizontal/tabs:h-11"
+      >
+        <TabsTrigger value="latest" className={tabClass}>
+          Latest
+        </TabsTrigger>
+        <TabsTrigger value="files" className={tabClass}>
+          Files
+        </TabsTrigger>
+        <TabsTrigger value="threads" className={tabClass}>
+          Threads
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="latest" className="min-w-0 space-y-8">
+        {latest}
+      </TabsContent>
+      <TabsContent value="files" className="min-w-0 space-y-8">
+        {files}
+      </TabsContent>
+      <TabsContent value="threads" className="min-w-0">
+        <Suspense fallback={null}>{threads}</Suspense>
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+/** Files on a phone: the Space's folders, or the docs someone looks for. */
+function PhoneFiles({
+  spaceId,
+  spaceName,
+  documents,
+  feed,
+  loading,
+  list,
+}: {
+  spaceId: string
+  spaceName: string
+  documents: DocumentSummary[]
+  feed: HomeFeed | undefined
+  loading: boolean
+  /** Everything at the top of the Space. */
+  list: ReactNode
+}) {
+  const [query, setQuery] = useState("")
+  const wanted = query.trim().toLowerCase()
+  const found = wanted
+    ? newestDocuments(
+        documents.filter((document) =>
+          document.title.toLowerCase().includes(wanted)
+        )
+      ).slice(0, FOUND_ROWS)
+    : null
+  if (loading) return <LatestSkeleton />
+  if (documents.length === 0) {
+    return <p className="text-sm text-muted-foreground">Nothing yet.</p>
+  }
+  return (
+    <div className="space-y-2">
+      <FindField
+        label={`Find in ${spaceName}`}
+        value={query}
+        onChange={setQuery}
+      />
+      {!found ? (
+        list
+      ) : found.length === 0 ? (
+        <p className="py-3 text-sm text-muted-foreground">Nothing found.</p>
+      ) : (
+        <ul className="divide-y divide-border/60">
+          {found.map((document) => {
+            const slash = document.path.lastIndexOf("/")
+            return (
+              <li key={document.path}>
+                <FileRow
+                  spaceId={spaceId}
+                  path={document.path}
+                  name={document.title}
+                  icon={
+                    <DocumentFormatIcon
+                      formatId={document.format.id}
+                      name={document.path}
+                      className="size-[1.125rem] shrink-0 text-muted-foreground"
+                    />
+                  }
+                  location={
+                    slash === -1
+                      ? undefined
+                      : document.path
+                          .slice(0, slash)
+                          .split("/")
+                          .map(folderLabel)
+                          .join(" / ")
+                  }
+                  actor={editorOf(feed?.editors, document.path)}
+                  at={document.updatedAt ? Date.parse(document.updatedAt) : 0}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }

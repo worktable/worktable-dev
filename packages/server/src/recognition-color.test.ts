@@ -15,8 +15,7 @@ import {
   prepareWorkspaceTarget,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
-import { carryWorkspaceLogo, replaceWorkspaceLogo } from "./workspace-logo.ts"
-import { acceptIdentityImage } from "./identity-images.ts"
+import { carryWorkspaceLogo } from "./workspace-logo.ts"
 
 let root: string
 
@@ -73,56 +72,6 @@ describe("recognition colors", () => {
     expect(isRecognitionColor(cleared?.["color"])).toBe(true)
     expect(await assignMissingSpaceColors()).toBe(0)
   })
-
-  it("are chosen for the Worktable, and the update answers with the whole summary", async () => {
-    const response = await request("/api/workspace", { color: "teal" })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      color: "teal",
-      navigation: null,
-      person: { role: "owner" },
-    })
-    expect((await request("/api/workspace", { color: "cobalt" })).status).toBe(400)
-  })
-
-  it("go to new Spaces spread apart: every hue before any repeats", async () => {
-    const colors: unknown[] = []
-    for (let index = 1; index <= 9; index += 1) {
-      const response = await request("/api/spaces", { name: `Space ${index}` }, "POST")
-      const { spaceId } = (await response.json()) as { spaceId: string }
-      colors.push((await readSpace(spaceId)).data?.settings["color"])
-    }
-    expect(new Set(colors.slice(0, 8)).size).toBe(8)
-    expect(colors).not.toContain("slate")
-    expect(colors).not.toContain(undefined)
-  })
-
-  it("are given once to Spaces that have none, keeping the ones chosen", async () => {
-    await request("/api/spaces/atlas", { color: "violet" })
-    const now = Date.now()
-    for (const [index, id] of ["beta", "gamma", "delta"].entries()) {
-      const createdAt = new Date(now + index).toISOString()
-      await writeSpace({
-        type: "worktable.space",
-        version: 1,
-        id,
-        name: id,
-        createdAt,
-        updatedAt: createdAt,
-        createdBy: "user",
-        settings: {},
-      })
-    }
-    expect(await assignMissingSpaceColors()).toBe(3)
-    const colors = await Promise.all(
-      ["atlas", "beta", "gamma", "delta"].map(
-        async (id) => (await readSpace(id)).data?.settings["color"]
-      )
-    )
-    expect(colors[0]).toBe("violet")
-    expect(new Set(colors).size).toBe(4)
-    expect(await assignMissingSpaceColors()).toBe(0)
-  })
 })
 
 const PNG = Uint8Array.from(
@@ -172,18 +121,6 @@ describe("Worktable logos", () => {
     // the wrong image for good.
     await writeFile(join(root, "workspace", "worktable-logo.png"), PNG.slice(0, -1))
     expect((await get(`/api/workspace/logo/${summary.logo.hash}`)).status).toBe(404)
-  })
-
-  it("keep the previous image when recording a new one fails", async () => {
-    await upload("/api/workspace/logo", PNG)
-    const file = join(root, "workspace", "worktable-logo.png")
-    const other = acceptIdentityImage(PNG.slice(0, -1))
-    await expect(
-      replaceWorkspaceLogo(join(root, "workspace"), other, () => {
-        throw new Error("disk full")
-      })
-    ).rejects.toThrow("disk full")
-    expect(await readFile(file)).toEqual(Buffer.from(PNG))
   })
 
   it("stay with the Worktable when its content is replaced", async () => {

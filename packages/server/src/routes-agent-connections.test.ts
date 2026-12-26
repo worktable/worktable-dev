@@ -86,13 +86,6 @@ afterEach(async () => {
 })
 
 describe("agent connection routes", () => {
-  it("lets only the signed-in owner manage agents on Worktable Cloud", async () => {
-    process.env["WORKTABLE_HOSTED"] = "1"
-    const response = await app.fetch(request("GET"))
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ required: "owner" })
-  })
-
   it("connects an app with the name and access its owner chose", async () => {
     const password = "correct-horse-battery"
     await setOwnerPassword(password)

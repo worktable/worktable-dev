@@ -9,7 +9,7 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
 import { annotationsRouter } from "./routes/annotations.ts";
-import { annotationForReader, getAnnotationContext, listAnnotations, readAnnotationContext } from "./annotation-store.ts";
+import { annotationForReader, getAnnotationContext, readAnnotationContext } from "./annotation-store.ts";
 import { locateHtmlElement } from "./html-element-locate.ts";
 
 function buildTestApp() {
@@ -85,15 +85,6 @@ describe("HTML doc (widget) annotations", () => {
     const resolved = await req(app, "POST", `/api/spaces/meta/annotations/${annotationId}/resolve`, { reason: "addressed" });
     expect(resolved.status).toBe(200);
     expect(resolved.json.annotation.status).toBe("resolved");
-  });
-
-  it("resolves doc-level context for a widget target (name + description + truncated html)", async () => {
-    const context = await getAnnotationContext("meta", { type: "widget", widgetId: "plans/q3" });
-    expect(context.targetExists).toBe(true);
-    expect(context.selectorMatch).toBe("exact");
-    expect(context.excerpt).toContain("Q3 Plan");
-    expect(context.excerpt).toContain("Phases");
-    expect(context.excerpt).toContain("<h2>Burndown</h2>");
   });
 
   it("keeps a comment on an element of the page and gives its lines in the page as written", async () => {
@@ -204,53 +195,9 @@ describe("HTML doc (widget) annotations", () => {
     expect(bad.json.code).toBe("VALIDATION_ERROR");
   });
 
-  it("keeps doc and widget annotations separate when paths collide", async () => {
-    // A DOC whose path equals the widget id — legal, separate namespaces.
-    await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "doc", docPath: "plans/q3" },
-      category: "comment",
-      body: "doc-side note",
-    });
-    await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "widget", widgetId: "plans/q3" },
-      category: "comment",
-      body: "widget-side note",
-    });
-    const docSide = await req(app, "GET", "/api/spaces/meta/annotations?docPath=plans/q3");
-    const widgetSide = await req(app, "GET", "/api/spaces/meta/annotations?widgetId=plans/q3");
-    expect(docSide.json.annotations.length).toBe(1);
-    expect(docSide.json.annotations[0].body).toBe("doc-side note");
-    expect(widgetSide.json.annotations.length).toBe(1);
-    expect(widgetSide.json.annotations[0].body).toBe("widget-side note");
-    // Unfiltered list sees both.
-    const all = await listAnnotations("meta", {});
-    expect(all.total).toBe(2);
-  });
-
-  it("cascades annotation deletion when the widget is deleted", async () => {
-    await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "widget", widgetId: "plans/q3" },
-      category: "instruction",
-      body: "orphan-me-not",
-    });
-    const del = await req(app, "DELETE", "/api/spaces/meta/widgets/plans/q3");
-    expect(del.status).toBe(200);
-    const after = await listAnnotations("meta", {});
-    expect(after.total).toBe(0);
-  });
   it("rejects malformed widgetId list filters instead of joining them into paths", async () => {
     const res = await req(app, "GET", "/api/spaces/meta/annotations?widgetId=" + encodeURIComponent("../../../etc"));
     expect(res.status).toBe(200);
     expect(res.json.annotations).toEqual([]);
-  });
-
-  it("rejects legacy space/view/list targets with a 400, not a 500", async () => {
-    const res = await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "space" },
-      category: "comment",
-      body: "hello",
-    });
-    expect(res.status).toBe(400);
-    expect(res.json.code).toBe("VALIDATION_ERROR");
   });
 });

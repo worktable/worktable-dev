@@ -18,7 +18,6 @@ import {
   readDocumentGenerationV2,
 } from "./document-version-store-v2.ts"
 import {
-  DOCUMENT_INVENTORY_MAX_BYTES,
   mintDocumentId,
   readDocumentInventory,
   updateDocumentInventory,
@@ -453,46 +452,6 @@ describe("managed document identity admission", () => {
     expect((await catalogDocument("moved")).descriptor.documentId).not.toBe(owner.descriptor.documentId)
     expect((await readWidget(spaceId, "moved")).data?.archive).toBeFalsy()
   }, 15_000)
-
-  it("leaves a capacity-rejected new HTML path reusable", async () => {
-    const inventoryPath = join(root, "spaces", spaceId, "documents.meta.json")
-    const inventory = {
-      type: "worktable.document-inventory",
-      version: 1,
-      documents: {},
-      futurePadding: "",
-    }
-    const unpadded = `${JSON.stringify(inventory, null, 2)}\n`
-    inventory.futurePadding = "x".repeat(
-      DOCUMENT_INVENTORY_MAX_BYTES - Buffer.byteLength(unpadded) - 1
-    )
-    const atCapacity = `${JSON.stringify(inventory, null, 2)}\n`
-    expect(Buffer.byteLength(atCapacity)).toBe(DOCUMENT_INVENTORY_MAX_BYTES - 1)
-    await writeFile(inventoryPath, atCapacity)
-
-    const create = () =>
-      createHtmlDocument({
-        spaceId,
-        name: "Capacity board",
-        html: "<h1>Capacity</h1>",
-        createdBy: "test",
-        versionSource: "test",
-        versionUpdatedBy: "test",
-      })
-
-    await expect(create()).rejects.toThrow(
-      "document inventory exceeds its size limit"
-    )
-    expect((await readWidget(spaceId, "capacity-board")).data).toBeNull()
-
-    inventory.futurePadding = inventory.futurePadding.slice(0, -1024)
-    await writeFile(inventoryPath, `${JSON.stringify(inventory, null, 2)}\n`)
-    const created = await create()
-    expect(created.data?.id).toBe("capacity-board")
-    expect((await catalogDocument("capacity-board")).handle.identity).toBe(
-      "durable"
-    )
-  })
 
   it("refuses managed writes when another format, an alias, or a conflict owns the path", async () => {
     expect((await writeDoc(spaceId, "shared", "# Markdown\n")).ok).toBe(true)

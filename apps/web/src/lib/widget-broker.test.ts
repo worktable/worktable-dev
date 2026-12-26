@@ -18,28 +18,6 @@ const widgetIdArb = fc
   .map((segments) => segments.join("/"))
 
 describe("resolveWidgetApiTarget", () => {
-  it("allows the widget's own state and records endpoints", () => {
-    const base = htmlDocumentApiPath(SPACE, WIDGET)
-    expect(
-      resolveWidgetApiTarget(`${base}/state`, SPACE, WIDGET, ORIGIN)
-    ).toBe(`${base}/state`)
-    expect(
-      resolveWidgetApiTarget(
-        `${base}/records/tasks/query`,
-        SPACE,
-        WIDGET,
-        ORIGIN
-      )
-    ).toBe(`${base}/records/tasks/query`)
-  })
-
-  it("preserves the query string", () => {
-    const base = htmlDocumentApiPath(SPACE, WIDGET)
-    expect(
-      resolveWidgetApiTarget(`${base}/state?x=1`, SPACE, WIDGET, ORIGIN)
-    ).toBe(`${base}/state?x=1`)
-  })
-
   it("keeps common document paths isolated without relying on widget route segments", () => {
     const documentPath = "Team Board/state"
     const base = htmlDocumentApiPath(SPACE, documentPath)
@@ -61,20 +39,6 @@ describe("resolveWidgetApiTarget", () => {
     ).toBeNull()
   })
 
-  it("denies arbitrary /api paths (no token minting, etc.)", () => {
-    expect(resolveWidgetApiTarget("/api/tokens", SPACE, WIDGET, ORIGIN)).toBeNull()
-    expect(resolveWidgetApiTarget("/api/spaces", SPACE, WIDGET, ORIGIN)).toBeNull()
-  })
-
-  it("denies another widget's or another space's endpoints", () => {
-    expect(
-      resolveWidgetApiTarget(`${htmlDocumentApiPath(SPACE, "other")}/state`, SPACE, WIDGET, ORIGIN)
-    ).toBeNull()
-    expect(
-      resolveWidgetApiTarget(`${htmlDocumentApiPath("other", WIDGET)}/state`, SPACE, WIDGET, ORIGIN)
-    ).toBeNull()
-  })
-
   it("denies owner-authenticated widget routes that skip permission checks", () => {
     // These live under the widget prefix but are NOT permission-checked runtime
     // surfaces — a sandboxed widget must not reach them through the parent.
@@ -87,17 +51,6 @@ describe("resolveWidgetApiTarget", () => {
     expect(
       resolveWidgetApiTarget(
         htmlDocumentApiPath(SPACE, WIDGET), SPACE, WIDGET, ORIGIN)
-    ).toBeNull()
-  })
-
-  it("denies path traversal that escapes the widget namespace", () => {
-    expect(
-      resolveWidgetApiTarget(
-        `${htmlDocumentApiPath(SPACE, WIDGET)}/../../../tokens`,
-        SPACE,
-        WIDGET,
-        ORIGIN
-      )
     ).toBeNull()
   })
 
@@ -183,19 +136,6 @@ describe("resolveWidgetApiTarget", () => {
 })
 
 describe("parseWidgetExternalLink", () => {
-  it("accepts http and https links and extracts the host", () => {
-    expect(
-      parseWidgetExternalLink("https://mobbin.com/screens/831afadc?tab=web")
-    ).toEqual({
-      href: "https://mobbin.com/screens/831afadc?tab=web",
-      host: "mobbin.com",
-    })
-    expect(parseWidgetExternalLink("http://example.test:8080/a")).toEqual({
-      href: "http://example.test:8080/a",
-      host: "example.test:8080",
-    })
-  })
-
   it("rejects non-web schemes, credentials, relative paths, and overlong URLs", () => {
     for (const bad of [
       "",

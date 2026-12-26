@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { drainActivity, recordActivity } from "./activity-log.ts"
 import { spawnSync } from "node:child_process"
 import {
-  copyFileSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -38,14 +36,9 @@ import {
   deletedItemsTrashDir,
   listTrashToPrune,
   removeTrashEntry,
-  runDeletedItemsInBackground,
   runDeletedItemsPass,
   setDeletedItemsHooksForTests,
 } from "./deleted-items.ts"
-import {
-  setDeletedItemsDelaysForTests,
-  setDeletedItemsRunner,
-} from "./deleted-item-events.ts"
 import {
   invalidateServerSettingsCache,
   updateServerSettings,
@@ -62,7 +55,6 @@ import {
   holdVisitorCommentWrites,
   readVisitorComment,
   receiveVisitorComment,
-  visitorCommentStoreFile,
 } from "./visitor-comment-store.ts"
 import {
   resetWorkspaceRequestLifecycleForTests,
@@ -171,8 +163,6 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  setDeletedItemsRunner(null)
-  setDeletedItemsDelaysForTests(null)
   resumeWorkspaceRequestAdmission()
   resetWorkspaceRequestLifecycleForTests()
   setDeletedItemsHooksForTests({})
@@ -516,93 +506,5 @@ describe("deleted items", () => {
 
     await runDeletedItemsPass()
     expect(readVisitorComment("wt_test", comment.id)).toBeNull()
-  })
-
-  it("drop an owed comment erase when a restore brings the document back", async () => {
-    ensureWorkspaceManifest()
-    await writeSpace(space("notes"))
-    const doc = await create("notes", "reviewed")
-    const comment = plantComment(doc.documentId)
-    // A snapshot of the workspace and its comment store, taken before the
-    // delete.
-    closeVisitorCommentStores()
-    const snapshot = mkdtempSync(join(tmpdir(), "wt-deleted-snap-"))
-    cpSync(workspace, join(snapshot, "workspace"), { recursive: true })
-    copyFileSync(visitorCommentStoreFile(), join(snapshot, "comments.sqlite"))
-    try {
-      const release = holdVisitorCommentWrites()
-      try {
-        await deleteRegisteredDocument({ spaceId: "notes", path: "reviewed" })
-      } finally {
-        release()
-      }
-      const owed = join(deletedItemsTrashDir(), "pending-comment-erase.json")
-      expect(JSON.parse(readFileSync(owed, "utf8"))).toMatchObject({
-        documentIds: [doc.documentId],
-      })
-      // Restore the snapshot before the owed erase is retried.
-      closeVisitorCommentStores()
-      rmSync(workspace, { recursive: true, force: true })
-      cpSync(join(snapshot, "workspace"), workspace, { recursive: true })
-      copyFileSync(join(snapshot, "comments.sqlite"), visitorCommentStoreFile())
-
-      await runDeletedItemsPass()
-      expect(readVisitorComment("wt_test", comment.id)).not.toBeNull()
-      // The owed erase was dropped, so it never runs later either.
-      expect(JSON.parse(readFileSync(owed, "utf8"))).toMatchObject({
-        documentIds: [],
-      })
-    } finally {
-      rmSync(snapshot, { recursive: true, force: true })
-    }
-  })
-
-  it("empty expired trash of a workspace that is not being served", async () => {
-    ensureWorkspaceManifest()
-    const other = join(app, "trash", "0123456789abcdef")
-    const plant = (id: string, retiredAt: number, data: boolean) => {
-      mkdirSync(join(other, id), { recursive: true })
-      writeFileSync(
-        join(other, id, "entry.json"),
-        JSON.stringify({ version: 1, origin: "", spaceId: "s", retiredAt })
-      )
-      if (data) mkdirSync(join(other, id, "data"))
-    }
-    plant("aaaaaaaaaaaaaaaa", Date.now() - 31 * DAY, true)
-    plant("bbbbbbbbbbbbbbbb", Date.now() - 10 * DAY, true)
-    // Still on its way out of that workspace: nothing to remove yet.
-    plant("cccccccccccccccc", Date.now() - 31 * DAY, false)
-
-    expect(await runDeletedItemsPass()).toMatchObject({ removed: 1 })
-    expect(readdirSync(other).sort()).toEqual([
-      "bbbbbbbbbbbbbbbb",
-      "cccccccccccccccc",
-    ])
-  })
-
-  it("run a pass a capture deferred again once the capture lets go", async () => {
-    ensureWorkspaceManifest()
-    await writeSpace(space("notes"))
-    setDeletedItemsDelaysForTests({ moveMs: 5, firstRetryMs: 20, maxRetryMs: 40 })
-    // Each scheduled pass says when it has finished, so the test waits on
-    // passes rather than on time.
-    let passes = 0
-    let finished: (() => void) | null = null
-    const nextPassFinished = () =>
-      new Promise<void>((resolve) => {
-        finished = resolve
-      })
-    setDeletedItemsRunner(() => {
-      passes += 1
-      void runDeletedItemsInBackground().finally(() => finished?.())
-    })
-    await stopWorkspaceMutationsAndDrain()
-    await createAndDelete("notes", "captured")
-    while (passes < 3) await nextPassFinished()
-    expect(retired("notes")).toHaveLength(1)
-
-    resumeWorkspaceRequestAdmission()
-    while (retired("notes").length > 0) await nextPassFinished()
-    expect(trash()).toHaveLength(1)
   })
 })

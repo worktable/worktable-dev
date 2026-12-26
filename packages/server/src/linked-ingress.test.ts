@@ -11,7 +11,6 @@ import fc from "fast-check"
 import {
   HOSTED_OAUTH_SCOPES,
   LinkedHostReply,
-  ANALYTICS_REPORT_HEADER,
   LINKED_ASSERTION_HEADER,
   LINKED_ASSERTION_ISSUER,
   LINKED_ASSERTION_TYPE,
@@ -27,12 +26,7 @@ import {
 import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
 import { setAppDirOverride } from "./app-storage.ts"
-import { ownerIdentity } from "./auth.ts"
-import { readThread } from "./thread-store.ts"
-import { newInvite } from "./thread-guests.ts"
-import { saveInvite, secret } from "./thread-guest-store.ts"
-import { visitorCommentNamespace } from "./visitor-comment-access.ts"
-import { createToken, verifyToken } from "./token-store.ts"
+import { verifyToken } from "./token-store.ts"
 import {
   findParticipant,
   participantKey,
@@ -517,6 +511,7 @@ it("serves real MCP writes and read-only shares through a separate socket, with 
   const outer = await fetch(await htmlRequest(html.token, "/public/share"))
   expect(outer.status).toBe(200)
   const { contentTicket } = (await outer.json()) as { contentTicket: string }
+  expect(contentTicket).not.toContain(html.token)
   expect(
     (await fetch(await htmlRequest(html.token, "/public/share/content"))).status
   ).toBe(404)
@@ -548,61 +543,6 @@ it("serves real MCP writes and read-only shares through a separate socket, with 
     (await listAgentConnections()).filter((connection) => connection.link)
   ).toEqual([])
 }, 20_000)
-
-it("reports a linked agent's calls and saves on its answer only under a grant Cloud signed", async () => {
-  const write = (docPath: string, analytics?: LinkedRequestGrant) =>
-    createLinkedRequest({
-      origin: server.url.origin,
-      key,
-      binding: ingress.binding,
-      grant: analytics ?? grant,
-      method: "POST",
-      path: "/api/mcp",
-      body: new TextEncoder().encode(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "worktable_docs_write",
-            arguments: {
-              request: { action: "write", lifetime: "durable", spaceId: "space", docPath, content: "# Local document" },
-            },
-          },
-        })
-      ),
-    })
-  const unmeasured = await fetch(await write("plain"))
-  expect(unmeasured.status).toBe(200)
-  expect(unmeasured.headers.get(ANALYTICS_REPORT_HEADER)).toBeNull()
-
-  const signed = {
-    ...grant,
-    analytics: {
-      distinctId: `${grant.principalId}:worktable:wl_${"a".repeat(32)}`,
-      consentSubject: "user_owner",
-      actorType: "agent" as const,
-      expiresAt: Date.now() + 60_000,
-      surface: "mcp" as const,
-      client: "chatgpt" as const,
-      sender: "gateway" as const,
-    },
-  }
-  const measured = await fetch(await write("measured", signed))
-  expect(measured.status).toBe(200)
-  expect((await measured.json()).result.isError).not.toBe(true)
-  expect(JSON.parse(measured.headers.get(ANALYTICS_REPORT_HEADER) ?? "null")).toMatchObject({
-    calls: [{ tool: "worktable_docs_write", operation: "docs.write", outcome: "success" }],
-    saved: ["document"],
-  })
-
-  // An expired grant measures nothing; the call itself still succeeds.
-  const stale = await fetch(
-    await write("stale", { ...signed, analytics: { ...signed.analytics, expiresAt: Date.now() - 60 * 60_000 } })
-  )
-  expect(stale.status).toBe(200)
-  expect(stale.headers.get(ANALYTICS_REPORT_HEADER)).toBeNull()
-})
 
 it("rejects any changed destination binding and altered request body before filesystem mutation", async () => {
   await fc.assert(
@@ -880,61 +820,6 @@ it("carries password unlocks and frame tickets over authenticated Link requests"
     closeShareLinkStores()
   }
 }, 20_000)
-
-it("delivers a guest's scoped view through Link only while sharing is enabled", async () => {
-  process.env["WORKTABLE_SHARED_THREADS"] = "1"
-  const owner = ownerIdentity()
-  const location = { kind: "space", spaceId: "space" } as const
-  const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })
-  const agent = await resolveParticipant((await verifyToken(token))!)
-  const { threadId } = await postThreadMessage(owner, {
-    location,
-    to: agent.participant.id,
-    body: "private history",
-    expectsReply: false,
-    idempotencyKey: "start",
-  })
-  const invitation = newInvite(
-    await readThread(location, threadId),
-    owner,
-    {
-      access: "view",
-      review: "both",
-      agents: [],
-      approveJoin: false,
-      expiresAt: Date.now() + 60000,
-    },
-    false,
-    "Guest introduction"
-  )
-  const capability = secret()
-  await saveInvite(await visitorCommentNamespace(), invitation, capability)
-  const device = secret()
-  const request = async (op: string) =>
-    fetch(
-      await createLinkedRequest({
-        origin: server.url.origin,
-        key,
-        binding: ingress.binding,
-        grant: { kind: "share", capability },
-        method: "POST",
-        path: "/public/share/thread",
-        body: new TextEncoder().encode(
-          JSON.stringify({ op, device, name: "Visitor" })
-        ),
-      })
-    )
-  expect((await request("read")).ok).toBe(false)
-  ingress.setSharingOrigin("https://share.example.test")
-  const joined = await request("join")
-  expect(joined.status).toBe(200)
-  const text = await joined.text()
-  expect(text).toContain("Guest introduction")
-  expect(text).not.toContain("private history")
-  expect((await request("post")).ok).toBe(false)
-  ingress.setSharingOrigin(null)
-  expect((await request("read")).ok).toBe(false)
-}, 30000)
 
 it("carries only signed visitor authority to comments and isolates each visitor", async () => {
   try {

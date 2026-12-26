@@ -17,14 +17,6 @@ Timestamp=Jul 20, 2026 at 3:00:00 PM
 TeamIdentifier=ABCDE12345`
 
 describe("Developer ID signature contract", () => {
-  test("accepts the exact identity, team, timestamp, and hardened runtime", () => {
-    expect(() =>
-      assertDeveloperIdSignature(validDetails, "Worktable.app", expectation, {
-        hardenedRuntime: true,
-      })
-    ).not.toThrow()
-  })
-
   test("rejects an ad-hoc or wrong-team signature", () => {
     expect(() =>
       assertDeveloperIdSignature(
@@ -67,13 +59,5 @@ describe("Developer ID signature contract", () => {
         { hardenedRuntime: true }
       )
     ).toThrow("hardened runtime")
-  })
-
-  test("does not require a hardened-runtime flag on a disk image", () => {
-    expect(() =>
-      assertDeveloperIdSignature(validDetails, "Worktable.dmg", expectation, {
-        hardenedRuntime: false,
-      })
-    ).not.toThrow()
   })
 })

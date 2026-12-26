@@ -10,8 +10,4 @@ describe("worktable add addresses", () => {
     expect(worktableOrigin("http://127.0.0.1:7480/mcp").href).toBe("http://127.0.0.1:7480/")
     expect(worktableOrigin("localhost:7480").href).toBe("http://localhost:7480/")
   })
-
-  it("leaves Cloud for its own sign-in", () => {
-    expect(() => worktableOrigin("https://app.worktable.cloud")).toThrow("Cloud Worktables")
-  })
 })

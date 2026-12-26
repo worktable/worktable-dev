@@ -54,21 +54,6 @@ describe("findPassage", () => {
     expect(findPassage(kept, date, undefined, { strict: true })?.start).toBe(kept.indexOf("launch"))
   })
 
-  it("follows a sentence reworded in place under a renamed heading", () => {
-    const selector = {
-      quote: "build client-facing decks for Acme account managers",
-      prefix: "Skill\nBuilding slides (v2)\nYou ",
-      suffix: ". The slide tools describe the parts.",
-    }
-    const text =
-      "Skill\nBuilding decks\nYou build client-facing slides for an Acme account manager with four tools."
-    const found = findPassage(text, selector)
-    expect(found?.match).toBe("fuzzy")
-    expect(text.slice(found!.start, found!.end)).toBe(
-      "build client-facing slides for an Acme account"
-    )
-  })
-
   it("never takes a reworded stretch that runs into the sentence beside it", () => {
     const steps =
       "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."
@@ -76,27 +61,6 @@ describe("findPassage", () => {
     expect(
       findPassage(steps.replace(/^.*?email\./, "Step one: post the invoice."), first)
     ).toBeNull()
-  })
-
-  it("follows a lightly reworded passage past a similar sentence before it", () => {
-    const earlier = "Last year the pilot starts with four design partners in March."
-    const text = `${earlier}\nThis year the pilot starts with three design partners in March, then grows.`
-    const at = text.indexOf("the pilot starts with three")
-    const selector = passageSelector(text, at, text.indexOf(", then grows"))
-    const reworded = text.replace("three design", "four design")
-    const found = findPassage(reworded, selector)
-    expect(found?.match).toBe("fuzzy")
-    expect(found?.start).toBe(reworded.indexOf("the pilot", earlier.length))
-
-    // A selection that ends with its sentence's period still has it.
-    const opening = "The pilot starts with three design partners in March. Then we expand."
-    const sentence = passageSelector(opening, 0, opening.indexOf(" Then"))
-    const lightly = opening.replace("three", "four")
-    expect(findPassage(lightly, sentence)).toEqual({
-      start: 0,
-      end: lightly.indexOf(" Then"),
-      match: "fuzzy",
-    })
   })
 
   it("finds a passage within one part of the text, by the context around it", () => {

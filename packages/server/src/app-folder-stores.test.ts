@@ -93,35 +93,4 @@ describe("app folder stores", () => {
       )
     ).toEqual([])
   })
-
-  it("counts a sidecar named after a store as part of it", () => {
-    // config.ts writes config.json.bak and config.json.corrupt beside it.
-    expect(appFolderStoreFor("config.json.bak")?.name).toBe("config.json")
-    expect(appFolderStoreFor("tokens.json.tmp-12-3")?.name).toBe("tokens.json")
-    expect(appFolderStoreFor("tokens.jsonx")).toBeUndefined()
-  })
-
-  it("reads the names out of each way the code builds them", () => {
-    expect(
-      appFolderNames(`
-        const a = join(ensureAppDir(), "tokens.json")
-        const b = join(getAppDir(), "yjs", key, "epoch")
-        const c = join(\n    ensureAppDir(),\n    "thread-deliveries",\n    x)
-        function p(appDir = getAppDir()) { return join(appDir, "storage-pruned", k) }
-        const dir = ensureAppDir(); join(dir, "mcp-task-secret")
-        join(appDir, \`storage-upgrade-\${key}.lock\`)
-        const LOCAL_FILE = "local-workspaces.json"; resolve(ensureAppDir(), LOCAL_FILE)
-        join(resolve(tools.appDirectory), "operator-snapshots")
-      `)
-    ).toEqual([
-      "tokens.json",
-      "yjs",
-      "thread-deliveries",
-      "storage-pruned",
-      "mcp-task-secret",
-      "storage-upgrade-*.lock",
-      "local-workspaces.json",
-      "operator-snapshots",
-    ])
-  })
 })

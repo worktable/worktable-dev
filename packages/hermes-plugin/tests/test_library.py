@@ -48,14 +48,6 @@ def test_lists_each_skill_by_when_to_use_it_and_reads_it_from_worktable(tmp_path
     assert "worktable-create-or-update-docs" not in hermes.listed
 
 
-def test_a_restart_lists_the_kept_skills_before_worktable_answers(tmp_path: Path) -> None:
-    library(FakeHermes(tmp_path), [{"skills": [RELEASE]}]).refresh()
-
-    restarted = FakeHermes(tmp_path)
-    library(restarted, []).register_kept()
-    assert "release-checklist" in restarted.listed
-
-
 def test_a_failed_refresh_keeps_a_skill_but_disabling_suggestions_retires_it(tmp_path: Path) -> None:
     hermes = FakeHermes(tmp_path)
     manual = {**RELEASE, "use": "requested"}

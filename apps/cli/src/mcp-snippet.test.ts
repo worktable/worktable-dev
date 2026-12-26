@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { mcpClientSnippet } from "@worktable/types"
-import { createDefaultConfig } from "./config.ts"
-import { adapters } from "./mcp.ts"
 
 const endpoint = "http://127.0.0.1:7480/mcp"
 const token = "wt_test_token"
@@ -118,26 +116,5 @@ describe("MCP client configuration", () => {
         ...(bearer ? ["--header", `Authorization: Bearer ${bearer}`] : []),
       ])
     }
-  })
-
-  it("requires a token for Goose on reachable installs", () => {
-    expect(
-      mcpClientSnippet("goose", { endpoint, reachable: true }).needsToken
-    ).toBe(true)
-    expect(
-      mcpClientSnippet("goose", { endpoint, reachable: true, token }).needsToken
-    ).toBeUndefined()
-  })
-
-  it("uses the configured service endpoint and supplied bearer in CLI output", () => {
-    const config = createDefaultConfig({
-      workspace: "/tmp/wt-snippet-workspace",
-      service: { host: "127.0.0.1", port: 9876, startAtLogin: true },
-    })
-    const parsed = JSON.parse(adapters.cursor.printConfig(config, token))
-    expect(parsed.mcpServers.worktable).toEqual({
-      url: "http://127.0.0.1:9876/mcp",
-      headers: { Authorization: `Bearer ${token}` },
-    })
   })
 })

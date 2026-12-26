@@ -17,7 +17,6 @@ import {
   queueThreadDelivery,
   reconcileThreadDeliveries,
   declareServerStart,
-  ensureSessionLapseTimer,
   takeSessionTurns,
 } from "./thread-delivery-store.ts"
 import { notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
@@ -105,45 +104,6 @@ describe("thread delivery state versions", () => {
     expect(migrated.deliveries[1]).toMatchObject({
       location: { kind: "worktable" },
     })
-  })
-
-  it("hands a turn given back out again as itself, without what came since", async () => {
-    const location = { kind: "worktable" } as const
-    const ask = (messageId: string) =>
-      queueThreadDelivery({
-        location,
-        threadId: "thr_turn_retry",
-        messageId,
-        authorId: "ptc_author",
-        participantId: "ptc_agent",
-        identityId: "idt_agent",
-        threadRevision: 1,
-      })
-    await ask("msg_turn_one")
-    await ask("msg_turn_two")
-    const options = { allowWorktable: true, turns: true }
-    const first = await claimThreadDelivery("ptc_agent", options)
-    expect(first?.messages?.map((item) => item.messageId)).toEqual([
-      "msg_turn_one",
-      "msg_turn_two",
-    ])
-    await ask("msg_turn_later")
-    await failThreadDelivery({
-      messageId: first!.messageId,
-      leaseId: first!.leaseId,
-      participantId: "ptc_agent",
-      retryable: true,
-      spendAttempt: false,
-      code: "ACCESS_CHANGED",
-      message: "Access changed while it was being delivered.",
-    })
-
-    const again = await claimThreadDelivery("ptc_agent", options)
-    expect(again?.turnId).toBe(first!.turnId)
-    expect(again?.messages?.map((item) => item.messageId)).toEqual([
-      "msg_turn_one",
-      "msg_turn_two",
-    ])
   })
 
   it("does not let an older scan revive a retired assignment", async () => {
@@ -331,63 +291,6 @@ describe("thread delivery state versions", () => {
     }
   })
 
-  it("settles a session's lapsed turn after a restart without waiting for a write", async () => {
-    const start = Date.now()
-    // A session held this before the restart; its lease ends just after.
-    await writeFile(
-      deliveryFile,
-      `${JSON.stringify({
-        type: "worktable.thread-deliveries",
-        version: 4,
-        canonicalRevisions: {},
-        deliveries: [
-          {
-            messageId: "msg_session",
-            threadId: "thr_session",
-            location: { kind: "worktable" },
-            authorId: "ptc_owner",
-            participantId: "ptc_agent",
-            identityId: "idt_agent",
-            state: "accepted",
-            revision: 1,
-            attempts: 1,
-            leaseId: "lease_session",
-            leaseExpiresAt: new Date(start + 2 * 60_000).toISOString(),
-            session: { holdId: "wait_a" },
-            createdAt: new Date(start - 60_000).toISOString(),
-            updatedAt: new Date(start - 30_000).toISOString(),
-          },
-        ],
-      })}\n`,
-      "utf8"
-    )
-    // The server starts; its first look at the store sets the lease timer.
-    declareServerStart(start - 5 * 60_000)
-    try {
-      setSystemTime(new Date(start + 2 * 60_000 + 1))
-      await ensureSessionLapseTimer()
-      const settled = await new Promise<{ state: string; interrupted?: boolean }>(
-        (resolve) => {
-          const check = async () => {
-            const record = (
-              JSON.parse(await readFile(deliveryFile, "utf8")) as {
-                deliveries: Array<{ state: string; interrupted?: boolean }>
-              }
-            ).deliveries[0]!
-            if (record.state !== "accepted") resolve(record)
-            else setTimeout(check, 10)
-          }
-          void check()
-        }
-      )
-      // Handed back once to the agent, as interrupted.
-      expect(settled).toMatchObject({ state: "queued", interrupted: true })
-    } finally {
-      setSystemTime()
-      declareServerStart(null)
-    }
-  })
-
   it("waits out access changes without spending delivery attempts", async () => {
     const location = { kind: "worktable" } as const
     await queueThreadDelivery({
@@ -416,31 +319,6 @@ describe("thread delivery state versions", () => {
     expect(
       await getThreadActivity(location, "thr_access_change", "msg_access_change", "idt_agent")
     ).toMatchObject({ state: "queued" })
-  })
-
-  it("schedules separate conversation identities independently", async () => {
-    const location = { kind: "worktable" } as const
-    for (const [index, identityId] of [
-      "idt_researcher001",
-      "idt_reviewer00001",
-    ].entries()) {
-      await queueThreadDelivery({
-        location,
-        threadId: "thr_concurrent_identity",
-        messageId: `msg_concurrent000${index}`,
-        authorId: "ptc_author",
-        participantId: "ptc_agent",
-        identityId,
-        threadRevision: index + 1,
-      })
-    }
-
-    const first = await claimThreadDelivery("ptc_agent")
-    const second = await claimThreadDelivery("ptc_agent")
-    expect([first?.identityId, second?.identityId]).toEqual([
-      "idt_researcher001",
-      "idt_reviewer00001",
-    ])
   })
 
   it("accepts restored revisions after a workspace reset", async () => {

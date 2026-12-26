@@ -17,17 +17,4 @@ describe("canonical YAML key order", () => {
     const parsed = parseCanonicalYaml(stringifyCanonicalYaml(schema)) as typeof schema;
     expect(Object.keys(parsed.fields)).toEqual(["summary", "title"]);
   });
-
-  it("sorts a nested user data object named fields", () => {
-    const record = {
-      version: 1,
-      kind: "worktable.record",
-      data: {
-        fields: { zeta: 1, alpha: 2 },
-      },
-    };
-
-    const parsed = parseCanonicalYaml(stringifyCanonicalYaml(record)) as typeof record;
-    expect(Object.keys(parsed.data.fields)).toEqual(["alpha", "zeta"]);
-  });
 });

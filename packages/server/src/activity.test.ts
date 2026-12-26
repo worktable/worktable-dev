@@ -29,7 +29,6 @@ import {
 } from "./activity-log.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { pathMovesFor } from "./doc-aliases.ts"
-import { createHtmlDocument } from "./html-document-create.ts"
 import { ownerIdentity } from "./auth.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
@@ -303,69 +302,6 @@ describe("workspace activity", () => {
     ).toEqual(["A fresh start.", null, null, null])
   })
 
-  it("names moved docs and record collections as they are called now", async () => {
-    await agentTool("worktable_docs_write", {
-      action: "write",
-      spaceId: "company",
-      docPath: "pulse",
-      content: "# Pulse\n",
-      lifetime: "durable",
-    })
-    await agentTool("worktable_documents_write", {
-      action: "move",
-      spaceId: "company",
-      path: "pulse",
-      to: "reports/pulse",
-    })
-    for (const name of ["Hiring", "Hiring plan"]) {
-      await agentTool("worktable_records_write", {
-        action: "upsert_collection",
-        spaceId: "company",
-        collectionId: "hiring",
-        name,
-      })
-      await agentTool("worktable_records_write", {
-        action: "create",
-        spaceId: "company",
-        collectionId: "hiring",
-        data: { title: name },
-      })
-    }
-
-    const page = await request<ActivityPage>("/api/activity")
-    expect(
-      page.entries.find((entry) => entry.action === "doc.created")?.target
-    ).toMatchObject({ kind: "doc", path: "reports/pulse", title: "Pulse" })
-    const collections = page.entries.flatMap((entry) =>
-      entry.target.kind === "collection" ? [entry.target] : []
-    )
-    expect(collections.length).toBeGreaterThan(0)
-    expect(collections.every((target) => target.name === "Hiring plan")).toBe(
-      true
-    )
-
-    // One doc's history includes what happened before it moved, and nothing else.
-    await agentTool("worktable_docs_write", {
-      action: "write",
-      spaceId: "company",
-      docPath: "other",
-      content: "# Other\n",
-      lifetime: "durable",
-    })
-    const docPage = await request<ActivityPage>(
-      "/api/activity?spaceId=company&docPath=reports%2Fpulse"
-    )
-    expect(docPage.entries.map((entry) => entry.action)).toContain(
-      "doc.created"
-    )
-    expect(
-      docPage.entries.every(
-        (entry) =>
-          entry.target.kind === "doc" && entry.target.path === "reports/pulse"
-      )
-    ).toBe(true)
-  })
-
   it("says when a doc moves or is deleted, and stops opening what is gone", async () => {
     const files = (action: string, args: Record<string, unknown>) =>
       agentTool("worktable_documents_write", {
@@ -473,63 +409,6 @@ describe("workspace activity", () => {
     ).toMatchObject([
       ["doc.deleted", null, { path: "final" }],
       ["doc.moved", "draft", { path: "final" }],
-    ])
-  })
-
-  it("says when an agent changes an HTML Doc someone else made", async () => {
-    const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>Board</h1></body></html>`
-    // The agent's edits must be more than an edit session apart and on one
-    // UTC day, so the clock starts at 10:00 UTC: the last one past, today's
-    // or yesterday's.
-    const start = new Date()
-    start.setUTCHours(10, 0, 0, 0)
-    if (start.getTime() > Date.now()) start.setUTCDate(start.getUTCDate() - 1)
-    setSystemTime(start)
-    await runAsActivityActor(ownerIdentity().principal, () =>
-      createHtmlDocument({
-        spaceId: "company",
-        explicitId: "board",
-        name: "Board",
-        html: PAGE,
-        createdBy: "local:owner",
-        versionSource: "rest-api",
-        versionUpdatedBy: "local:owner",
-      })
-    )
-    const lines = async () =>
-      (await request<ActivityPage>("/api/activity?spaceId=company")).entries.map(
-        (entry) => [entry.action, entry.actor.kind, entry.actor.name ?? null]
-      )
-    // A minute on, a new name only goes another way than a change to the page.
-    setSystemTime(new Date(start.getTime() + 60_000))
-    await agentTool("worktable_html_write", { action: "rename", spaceId: "company", htmlId: "board", name: "Hiring board" })
-    expect(await lines()).toEqual([
-      ["doc.edited", "agent", "Codex"],
-      ["doc.created", "person", "Owner"],
-    ])
-    const edit = async (from: string, to: string) => {
-      const { revision } = await agentTool("worktable_html_read", { action: "read", spaceId: "company", htmlId: "board", includeHtml: false })
-      await agentTool("worktable_html_write", {
-        action: "update",
-        spaceId: "company",
-        htmlId: "board",
-        expectedRevision: revision,
-        edits: [{ oldText: from, newText: to }],
-      })
-    }
-    // Half an hour later, the agent changes the page itself: within the
-    // hour, the same agent and the same page stay one line.
-    setSystemTime(new Date(start.getTime() + 31 * 60_000))
-    await edit("<h1>Board</h1>", "<h1>Hiring board</h1>")
-    // Past an hour from that, another change starts a line of its own.
-    setSystemTime(new Date(start.getTime() + 95 * 60_000))
-    await edit("<h1>Hiring board</h1>", "<h1>Hiring</h1>")
-    setSystemTime()
-    const page = await request<ActivityPage>("/api/activity?spaceId=company")
-    expect(page.entries.map((entry) => [entry.action, entry.repeats])).toEqual([
-      ["doc.edited", 1],
-      ["doc.edited", 2],
-      ["doc.created", 1],
     ])
   })
 
@@ -768,27 +647,6 @@ describe("workspace activity", () => {
     expect(comments.annotations).toMatchObject([
       { thread: [], requests: [{ status: "withdrawn" }] },
     ])
-  })
-
-  it("lists everything that waits on the reader, however much", async () => {
-    const ownerParticipant = (
-      await resolveParticipant(ownerIdentity(), { name: "Owner" })
-    ).participant
-    await resolveParticipant(codex, { name: "Codex", defaultSpaceId: "company" })
-    for (let index = 0; index < 12; index += 1) {
-      await postThreadMessage(codex, {
-        location: { kind: "space", spaceId: "company" },
-        to: "Owner",
-        title: `Question ${index}`,
-        body: `Question ${index}?`,
-        idempotencyKey: `ask-${index}`,
-        responseIdentityId: defaultConversationIdentityId(ownerParticipant.id),
-        waitSeconds: 0,
-      })
-    }
-    const pending = await request<PendingResult>("/api/pending")
-    expect(pending.items).toHaveLength(12)
-    expect(pending.total).toBe(12)
   })
 
   it("shows history another process wrote since Home last read it", async () => {

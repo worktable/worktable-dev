@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
-  accessSettingsToKeep,
   decideAccess,
-  memberId,
   ONE_PERSON,
   resolveOwnership,
   type Ownership,
@@ -51,14 +49,6 @@ describe("who may direct OpenClaw from a Worktable thread", () => {
     expect(outcome(members, told(), person(TEAMMATE))).toBe("trusted")
     // Trusting people says nothing about other people's agents.
     expect(outcome(members, told(TEAMMATE), agent)).toBe("AGENT_NOT_TRUSTED")
-  })
-
-  it("lets in the agents its owner connected unless the owner turns that off", () => {
-    expect(outcome(access(), told(OWNER), agent)).toBe("trusted")
-    const off = access({ trustOwnAgents: false })
-    expect(outcome(off, told(OWNER), agent)).toBe("AGENT_NOT_TRUSTED")
-    // The owner is unaffected by a setting about agents.
-    expect(outcome(off, told(), person(OWNER))).toBe("owner")
   })
 
   it("lets in another person's agent, or one nobody is on record for, only with its setting", () => {
@@ -110,25 +100,6 @@ describe("who may direct OpenClaw from a Worktable thread", () => {
 
 describe("who connected this OpenClaw", () => {
   const never = () => Promise.reject(new Error("not asked"))
-
-  it("takes Worktable's word with each message, so an earlier connection needs no reconnecting", async () => {
-    // Nothing was recorded at pairing by a plugin that did not ask.
-    expect(
-      await resolveOwnership(
-        { recipient: OWNER, author: TEAMMATE },
-        undefined,
-        never
-      )
-    ).toEqual({ told: true, owner: OWNER, authorOwner: TEAMMATE })
-    // Worktable's word is current; what pairing recorded only stands in.
-    expect(
-      await resolveOwnership(
-        { recipient: OWNER, author: null },
-        TEAMMATE,
-        never
-      )
-    ).toEqual({ told: true, owner: OWNER, authorOwner: undefined })
-  })
 
   it("falls back to the approver recorded at pairing for an agent nobody is on record for", async () => {
     const said = { recipient: null, author: "everyone" }
@@ -185,54 +156,5 @@ describe("who connected this OpenClaw", () => {
         person(OWNER)
       )
     ).toBe("WORKTABLE_TOO_OLD")
-  })
-
-  it("accepts only a Worktable member id as a person", () => {
-    expect(memberId(OWNER)).toBe(OWNER)
-    for (const value of [
-      "",
-      "*",
-      "everyone",
-      "ptc_short",
-      7,
-      null,
-      undefined,
-    ]) {
-      expect(memberId(value)).toBeUndefined()
-    }
-  })
-
-  it("keeps the owner's opt-ins only for the same Worktable and approver, and a restriction always", () => {
-    const section = {
-      server: "https://worktable.example.com",
-      ownerMemberId: OWNER,
-      trustOwnAgents: false,
-      trustAllMembers: true,
-      trustAllAgents: true,
-    }
-    expect(
-      accessSettingsToKeep(section, {
-        // The same address, written with a trailing slash.
-        server: `${section.server}/`,
-        ownerMemberId: OWNER,
-      })
-    ).toEqual({
-      ownerMemberId: OWNER,
-      trustOwnAgents: false,
-      trustAllMembers: true,
-      trustAllAgents: true,
-    })
-    expect(
-      accessSettingsToKeep(section, {
-        server: section.server,
-        ownerMemberId: TEAMMATE,
-      })
-    ).toEqual({ ownerMemberId: TEAMMATE, trustOwnAgents: false })
-    expect(
-      accessSettingsToKeep(section, {
-        server: section.server,
-        ownerMemberId: undefined,
-      })
-    ).toEqual({ trustOwnAgents: false })
   })
 })

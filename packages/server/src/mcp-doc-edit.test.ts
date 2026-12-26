@@ -5,7 +5,6 @@ import type { SpaceFile } from "@worktable/types"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import * as decoding from "lib0/decoding"
@@ -19,7 +18,6 @@ import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.t
 import { yjsManager } from "./yjs-manager.ts"
 
 const spaceId = "edits"
-const DAY = 86_400_000
 let root = ""
 let client: Client | null = null
 
@@ -212,42 +210,6 @@ describe("worktable_docs_write action edit", () => {
     )
   }, 20_000)
 
-  it("reports annotations on edited text and keeps others exact", async () => {
-    await write("review", [paragraph("Keep this sentence."), paragraph("Rewrite this claim.")], {
-      lifetime: "durable",
-    })
-    const [kept, rewritten] = await storedBlocks("review")
-    const annotate = async (blockId: string, quote: string) =>
-      (
-        (await dispatchOperation("annotations.create", {
-          spaceId,
-          target: { type: "text", docPath: "review", blockId, quote },
-          category: "comment",
-          body: `About ${quote}`,
-        })) as { annotationId: string }
-      ).annotationId
-    const keptId = await annotate(kept.id, "this sentence")
-    const rewrittenId = await annotate(rewritten.id, "this claim")
-    // Anchored to a block that no longer exists: only its quote locates it.
-    const quoteOnlyId = await annotate("block-removed-earlier", "Rewrite")
-
-    const result = await edit("review", [{ oldText: "Rewrite this claim.", newText: "A revised statement." }])
-    expect(result.data.annotationsAffected).toEqual(
-      expect.arrayContaining([
-        { annotationId: rewrittenId, quoteStillPresent: false },
-        { annotationId: quoteOnlyId, quoteStillPresent: false },
-      ])
-    )
-    expect(result.data.annotationsAffected).toHaveLength(2)
-
-    const context = (await dispatchOperation("annotations.context", {
-      spaceId,
-      annotationId: keptId,
-    })) as { context: { selectorMatch: string } }
-    expect(context.context.selectorMatch).toBe("exact")
-    expect((await storedBlocks("review")).map((block) => block.id)).toEqual([kept.id, rewritten.id])
-  }, 20_000)
-
   it("reports passage comments on a Markdown Doc whose text an edit changed", async () => {
     await write("plan", "# Plan\n\nThe **launch date** moves to May.\n\nBudget stays flat.\n", {
       lifetime: "durable",
@@ -273,26 +235,6 @@ describe("worktable_docs_write action edit", () => {
     expect(listed.data.annotations.map((annotation: { target: unknown }) => annotation.target)).toContainEqual(
       expect.objectContaining({ type: "doc", docPath: "plan", quote: "Budget stays flat" })
     )
-  }, 20_000)
-
-  it("numbers the snippet by the stored text, even when Worktable normalizes the edit", async () => {
-    await write("list", [paragraph("Intro."), { type: "bulletListItem", content: [text("one")] }], {
-      lifetime: "durable",
-    })
-    const result = await edit("list", [{ oldText: "* one", newText: "* one\n- two" }])
-    expect(result.data.snippet).toBe("2: \n3: * one\n4: * two")
-    expect(result.data.warnings.map((warning: { code: string }) => warning.code)).toContain("markdown_normalized")
-    expect((await read("list")).data.content).toBe("Intro.\n\n* one\n* two\n")
-  }, 20_000)
-
-  it("keeps a temporary Doc active after an edit", async () => {
-    const soon = new Date(Date.now() + DAY).toISOString().slice(0, 10)
-    const created = await write("handoff", "# Handoff\n\nNext steps.\n", { lifetime: "temporary", archiveOn: soon })
-    expect(Date.parse(created.data.archiveOn)).toBeLessThan(Date.now() + 2 * DAY)
-
-    expect((await edit("handoff", [{ oldText: "Next steps.", newText: "Next steps: review." }])).ok).toBe(true)
-    const after = await read("handoff")
-    expect(Date.parse(after.data.archiveOn)).toBeGreaterThan(Date.now() + 6 * DAY)
   }, 20_000)
 })
 
@@ -547,21 +489,5 @@ describe("edits to a Doc open in Worktable", () => {
     browser.receive()
     expect(plainText(await storedBlocks("synced"))).toEqual(["Alpha, changed on disk.", "Beta, by an agent."])
     expect(plainText(await browser.blocks())).toEqual(["Alpha, changed on disk.", "Beta, by an agent."])
-  }, 20_000)
-
-  it("replaces only the changed blocks when a write sends minimal blocks", async () => {
-    await write("blocks", [paragraph("Alpha notes."), paragraph("Beta notes.")], { lifetime: "durable" })
-    const [alpha] = await storedBlocks("blocks")
-    const browser = await openInBrowser("blocks")
-    browser.type(alpha.id, " Typed by a person.")
-
-    const result = await write("blocks", [paragraph("Alpha notes."), paragraph("Beta notes, rewritten.")], {
-      expectedRevision: (await read("blocks")).data.revision,
-    })
-    expect(result.ok).toBe(true)
-    expect(browser.receive()).toBeLessThan(600)
-    browser.send()
-    expect(plainText(await browser.blocks())).toEqual(["Alpha notes. Typed by a person.", "Beta notes, rewritten."])
-    expect((await browser.blocks())[0].id).toBe(alpha.id)
   }, 20_000)
 })

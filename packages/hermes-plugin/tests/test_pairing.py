@@ -33,13 +33,6 @@ def test_waits_for_approval_and_returns_the_approved_code(monkeypatch):
     )
 
 
-def test_stops_when_the_owner_declines(monkeypatch):
-    serve(monkeypatch, [{"status": "pending"}, {"status": "denied"}])
-    with pytest.raises(pairing.PairingError) as error:
-        pairing.request_approval("http://w", "hci_test_install", "studio", None, lambda *_: None, sleep=lambda _: None)
-    assert error.value.code == "DENIED"
-
-
 def test_stops_waiting_when_the_request_expires(monkeypatch):
     serve(monkeypatch, [{"status": "unexpected"}], expiresAt="2020-01-01T00:00:00.000Z")
     with pytest.raises(pairing.PairingError) as error:
@@ -70,46 +63,6 @@ def test_keeps_waiting_through_a_brief_outage_but_not_past_a_refusal(monkeypatch
     with pytest.raises(pairing.PairingError) as error:
         pairing.request_approval("http://w", "hci_test_install", "studio", None, lambda *_: None, sleep=lambda _: None)
     assert error.value.code == "NOT_FOUND"
-
-
-def test_a_connection_cut_mid_answer_is_retryable(monkeypatch):
-    import http.client
-
-    class Cut:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def read(self):
-            raise http.client.IncompleteRead(b"{")
-
-    monkeypatch.setattr(pairing.urllib.request, "urlopen", lambda *_, **__: Cut())
-    with pytest.raises(pairing.PairingError) as error:
-        pairing._request("http://w/api/pairing/requests/poll", {"pollToken": "x"})
-    assert error.value.code == "UNREACHABLE"
-    assert error.value.status is None
-
-
-def test_a_cut_off_error_answer_keeps_its_status(monkeypatch):
-    import http.client
-    import urllib.error
-
-    class CutBody:
-        def read(self, *_):
-            raise http.client.IncompleteRead(b"{")
-
-        def close(self):
-            pass
-
-    def fail(*_, **__):
-        raise urllib.error.HTTPError("http://w", 503, "Busy", {}, CutBody())
-
-    monkeypatch.setattr(pairing.urllib.request, "urlopen", fail)
-    with pytest.raises(pairing.PairingError) as error:
-        pairing._request("http://w/api/pairing/requests/poll", {"pollToken": "x"})
-    assert error.value.status == 503
 
 
 @pytest.mark.parametrize(

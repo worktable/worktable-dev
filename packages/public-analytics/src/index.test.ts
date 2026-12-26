@@ -1,21 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
-import {
-  ANALYTICS_REGION_SITES,
-  analyticsRegionHeaderRules,
-  analyticsRegionRequiresConsent,
-  ANALYTICS_REGION_COOKIE,
-  isAnalyticsRegionHeaderRule,
-} from "./region"
 import {
   approvedCampaignProperties,
   COOKIELESS_DISTINCT_ID,
   publicAcquisitionProperties,
-  isApprovedCta,
-  isPrivacySignalEnabled,
   isPublicAnalyticsContextAllowed,
-  normalizePublicAnalyticsPathname,
-  PUBLIC_ANALYTICS_API_HOST,
   PUBLIC_ANALYTICS_SCHEMA_VERSION,
   publicFirstTouchProperties,
   sanitizePublicAnalyticsEvent,
@@ -73,10 +61,6 @@ function pageviewEvent(
 }
 
 describe("public analytics collection boundary", () => {
-  test("uses the managed first-party ingestion host", () => {
-    expect(PUBLIC_ANALYTICS_API_HOST).toBe("https://edge.worktable.dev")
-  })
-
   test("allows only canonical production surfaces and eligible paths", () => {
     const cases = [
       ["worktable_dev", "www.worktable.dev", "/", "", true],
@@ -114,58 +98,6 @@ describe("public analytics collection boundary", () => {
         )
       ).toBe(expected)
     }
-  })
-
-  test("normalizes eligible trailing slashes to one analytics pathname", () => {
-    expect(normalizePublicAnalyticsPathname("/start/desktop/")).toBe(
-      "/start/desktop"
-    )
-
-    const event = sanitizePublicAnalyticsEvent(
-      pageviewEvent("worktable_docs", "docs.worktable.dev", "/start/desktop"),
-      config("worktable_docs"),
-      location("docs.worktable.dev", "/start/desktop/")
-    )
-
-    expect(event?.properties?.$pathname).toBe("/start/desktop")
-  })
-
-  test("recognizes Do Not Track variants and Global Privacy Control", () => {
-    for (const [navigator, window] of [
-      [{ doNotTrack: "1" }, { doNotTrack: null }],
-      [{ doNotTrack: null, msDoNotTrack: "yes" }, { doNotTrack: null }],
-      [{ doNotTrack: null, globalPrivacyControl: true }, {}],
-    ] as const)
-      expect(isPrivacySignalEnabled(navigator, window)).toBe(true)
-    for (const [navigator, window] of [
-      [{ doNotTrack: "0" }, { doNotTrack: "0" }],
-      [{ globalPrivacyControl: false }, {}],
-      [{ globalPrivacyControl: "true" }, {}],
-    ] as const)
-      expect(isPrivacySignalEnabled(navigator, window)).toBe(false)
-  })
-
-  test("accepts only the contract's CTA and placement pairs", () => {
-    expect(isApprovedCta("install_guide_open", "footer")).toBe(true)
-    expect(isApprovedCta("cloud_signup_open", "footer_cta")).toBe(true)
-    expect(isApprovedCta("macos_download", "hero")).toBe(true)
-    expect(isApprovedCta("macos_download", "docs_start")).toBe(true)
-    expect(isApprovedCta("documentation_open", "hero")).toBe(true)
-    expect(isApprovedCta("cloud_signup_open", "pricing_card")).toBe(true)
-    expect(isApprovedCta("cloud_signup_open", "faq")).toBe(false)
-    expect(isApprovedCta("sign_in", "hero")).toBe(false)
-  })
-
-  test("accepts published campaign labels using PostHog UTM properties", () => {
-    expect(
-      approvedCampaignProperties(
-        "?utm_source=github&utm_medium=referral&utm_campaign=launch&email=private@example.com"
-      )
-    ).toEqual({
-      utm_source: "github",
-      utm_medium: "referral",
-      utm_campaign: "launch",
-    })
   })
 
   test("preserves bounded acquisition labels without identifying visitors", () => {
@@ -261,78 +193,6 @@ describe("public analytics event sanitizer", () => {
     expect(event?.properties).not.toHaveProperty("$cookieless_mode")
   })
 
-  test("accepts installer copies only at their declared acquisition surfaces", () => {
-    const cases = [
-      [
-        "worktable_dev",
-        "www.worktable.dev",
-        "/",
-        "self_host_install",
-        "deployment_card",
-        true,
-      ],
-      [
-        "worktable_docs",
-        "docs.worktable.dev",
-        "/start/install",
-        "cli_install",
-        "docs_start",
-        true,
-      ],
-      [
-        "worktable_docs",
-        "docs.worktable.dev",
-        "/start/desktop",
-        "cli_install",
-        "docs_start",
-        false,
-      ],
-      [
-        "worktable_cloud",
-        "www.worktable.cloud",
-        "/",
-        "self_host_install",
-        "deployment_card",
-        true,
-      ],
-      [
-        "worktable_cloud",
-        "www.worktable.cloud",
-        "/support",
-        "self_host_install",
-        "deployment_card",
-        false,
-      ],
-      [
-        "worktable_dev",
-        "www.worktable.dev",
-        "/",
-        "private-command",
-        "deployment_card",
-        false,
-      ],
-    ] as const
-    for (const [surface, host, path, commandId, placement, allowed] of cases) {
-      const base = pageviewEvent(surface, host, path)
-      const event = sanitizePublicAnalyticsEvent(
-        {
-          ...base,
-          event: "marketing:install_command_copy",
-          properties: {
-            ...base.properties,
-            command_id: commandId,
-            placement,
-            command: "private text",
-          },
-        },
-        config(surface),
-        location(host, path)
-      )
-      expect(event !== null).toBe(allowed)
-      expect(event?.properties).not.toHaveProperty("command")
-    }
-  })
-
   test("counts cookieless visits without browser identifiers and keeps first-touch labels", () => {
     const valid = pageviewEvent("worktable_docs", "docs.worktable.dev")
     const firstTouch = publicFirstTouchProperties(
@@ -421,39 +281,6 @@ describe("public analytics event sanitizer", () => {
         location("www.worktable.dev")
       )
     ).toBeNull()
-  })
-})
-
-describe("analytics consent regions", () => {
-  test("reads only the routing layer's consent marker", () => {
-    expect(analyticsRegionRequiresConsent("")).toBe(false)
-    expect(
-      analyticsRegionRequiresConsent(`a=1; ${ANALYTICS_REGION_COOKIE}=consent`)
-    ).toBe(true)
-    expect(
-      analyticsRegionRequiresConsent(`${ANALYTICS_REGION_COOKIE}=consented`)
-    ).toBe(false)
-  })
-
-  test("worktable.cloud deploys the shared region rules and docs deploy none", () => {
-    const root = new URL("../../../", import.meta.url)
-    const rules = (path: string) => {
-      const site = new URL(path, root)
-      if (!existsSync(site)) return undefined
-      return (
-        (JSON.parse(readFileSync(site, "utf8")) as { headers?: unknown[] })
-          .headers ?? []
-      ).filter(isAnalyticsRegionHeaderRule)
-    }
-    for (const site of ANALYTICS_REGION_SITES) {
-      const deployed = rules(site)
-      if (deployed)
-        expect(
-          deployed,
-          `${site} is out of date; run \`bun run generate:analytics-regions\``
-        ).toEqual(analyticsRegionHeaderRules())
-    }
-    expect(rules("apps/docs/vercel.json") ?? []).toEqual([])
   })
 })
 

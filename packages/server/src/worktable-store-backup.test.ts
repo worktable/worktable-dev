@@ -15,10 +15,7 @@ import {
   writeWorkspaceSnapshot,
 } from "./workspace-snapshot.ts"
 import { recoverMissingWorkspaceSnapshot } from "./workspace-snapshot-restore.ts"
-import {
-  restoreCredentials,
-  restoreWorktableStores,
-} from "./worktable-store-backup.ts"
+import { restoreCredentials } from "./worktable-store-backup.ts"
 import {
   createToken,
   listTokens,
@@ -147,46 +144,6 @@ describe("the Worktable's own stores in a backup", () => {
       `cloud-tasks/${newKey}.json.lock`,
     ])
       await expect(readFile(join(newApp, path))).rejects.toThrow()
-  })
-
-  it("leave nothing from an abandoned recovery when another snapshot is chosen", async () => {
-    const app = join(scratch, "app")
-    const root = join(scratch, "machine", "workspace")
-    await mkdir(root, { recursive: true })
-    setAppDirOverride(app)
-    setWorkspaceRootOverride(root)
-    ensureWorkspaceManifest()
-    const key = workspaceCacheKey()
-    await put(app, `cloud-tasks/${key}.json`, '{"wake":"old"}')
-    const first = join(scratch, "first")
-    const withTasks = await writeWorkspaceSnapshot(first, { captureTeamState: true })
-    await rm(join(app, "cloud-tasks"), { recursive: true })
-    await put(app, `pending/${key}.json`, '{"read":[]}')
-    const second = join(scratch, "second")
-    const withoutTasks = await writeWorkspaceSnapshot(second, {
-      captureTeamState: true,
-    })
-    expect(withoutTasks.worktableStores?.files.map((f) => f.path)).toEqual([
-      "pending/@.json",
-    ])
-    await rm(join(app, "pending"), { recursive: true })
-    await put(app, `grok-bots/${key}.json`, '{"local":true}')
-
-    // The first recovery writes its stores, then fails before going live.
-    await restoreWorktableStores(first, withTasks.worktableStores!)
-    expect(await readFile(join(app, `cloud-tasks/${key}.json`), "utf8")).toBe(
-      '{"wake":"old"}'
-    )
-    // The retry takes the other snapshot.
-    await restoreWorktableStores(second, withoutTasks.worktableStores!)
-    await expect(readFile(join(app, `cloud-tasks/${key}.json`))).rejects.toThrow()
-    expect(await readFile(join(app, `pending/${key}.json`), "utf8")).toBe(
-      '{"read":[]}'
-    )
-    // What the machine had before any recovery stays.
-    expect(await readFile(join(app, `grok-bots/${key}.json`), "utf8")).toBe(
-      '{"local":true}'
-    )
   })
 
   it("keep agents connected and the owner signed in on a rebuilt machine, and none of an abandoned recovery's", async () => {

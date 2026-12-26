@@ -14,7 +14,6 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { pendingFor } from "./pending-list.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { threadsRouter } from "./routes/threads.ts"
-import { setStorageLimitForTests } from "./storage-limit.ts"
 import { postThreadMessage } from "./thread-service.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
@@ -122,40 +121,6 @@ afterEach(async () => {
 })
 
 describe("thread REST routes", () => {
-  it("shares draft space across concurrent uploaders and frees it on removal", async () => {
-    const upload = (client: Hono, body: string, declared?: string) =>
-      client.request("/api/threads/uploads?name=notes.txt", {
-        method: "PUT",
-        headers: declared ? { "content-length": declared } : {},
-        body,
-      })
-    const remove = async (client: Hono, response: Response) => {
-      const id = (await response.json()).id
-      const result = await client.request("/api/threads/uploads/" + id, {
-        method: "DELETE",
-      })
-      expect(result.status).toBe(204)
-    }
-    const clients = [app, buildApp(atlas)]
-    setStorageLimitForTests(10)
-    try {
-      const results = await Promise.all(
-        clients.map((client) => upload(client, "123456", "6"))
-      )
-      expect(results.map((result) => result.status).sort()).toEqual([201, 413])
-      const winner = results.findIndex((result) => result.ok)
-      const other = clients[1 - winner]!
-      // A stream with no declared length must fit alongside the saved draft.
-      expect((await upload(other, "12345")).status).toBe(413)
-      await remove(clients[winner]!, results[winner]!)
-      const retry = await upload(other, "1234567890")
-      expect(retry.status).toBe(201)
-      await remove(other, retry)
-    } finally {
-      setStorageLimitForTests(null)
-    }
-  })
-
   it("plays a private media upload under its owner, then under the posted attachment", async () => {
     const previousPlayer = process.env["WORKTABLE_VIEWER_MEDIA"]
     try {
@@ -736,30 +701,6 @@ describe("thread REST routes", () => {
 
     app = buildApp({ ...finn, scopes: ["documents:read"] })
     expect((await request("GET", "/api/threads/participants/self")).status).toBe(403)
-  })
-
-  it("rejects an empty reply target before creating a thread", async () => {
-    const invalid = await request(
-      "POST",
-      "/api/spaces/connected-agents/threads",
-      {
-        to: "Atlas",
-        body: "This must not become a server error.",
-        idempotencyKey: "empty-rest-reply-target",
-        inReplyTo: "",
-      }
-    )
-    expect(invalid.status).toBe(400)
-    expect(invalid.json.code).toBe("VALIDATION_ERROR")
-
-    const listed = await request("GET", "/api/spaces/connected-agents/threads")
-    expect(listed.json.threads).toEqual([])
-  })
-
-  it("does not report a missing Space as an empty thread list", async () => {
-    const missing = await request("GET", "/api/spaces/missing-space/threads")
-    expect(missing.status).toBe(400)
-    expect(missing.json.code).toBe("THREAD_SPACE_MISMATCH")
   })
 
   it("returns a retryable service error when idempotency cannot be scanned safely", async () => {

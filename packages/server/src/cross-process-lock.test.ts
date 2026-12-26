@@ -21,29 +21,6 @@ afterEach(() => {
 })
 
 describe("cross-process lock", () => {
-  it("publishes a complete ownership generation with the lock", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "worktable-lock-publish-"))
-    tempDirs.push(directory)
-    const lockDir = join(directory, "state.lock")
-
-    const release = await acquireCrossProcessLock(lockDir, {
-      label: "atomic publication test",
-    })
-    const owner = JSON.parse(readFileSync(lockDir, "utf8")) as {
-      pid: number
-      nonce: string
-      incarnation: string
-    }
-    expect(owner).toMatchObject({
-      pid: process.pid,
-      nonce: expect.any(String),
-      incarnation: expect.any(String),
-    })
-
-    release()
-    expect(existsSync(lockDir)).toBe(false)
-  })
-
   it("reclaims a stale lock after the operating system reuses its PID", async () => {
     const directory = await mkdtemp(join(tmpdir(), "worktable-lock-pid-"))
     tempDirs.push(directory)

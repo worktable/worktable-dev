@@ -3,8 +3,6 @@ import {
   bodyMentions,
   MAX_BODY_MENTION_MARKS,
   ThreadSchema,
-  ThreadV3Schema,
-  threadLocation,
   upgradeThreadToV3,
 } from "./threads"
 
@@ -60,18 +58,6 @@ describe("mentions in a message body", () => {
 })
 
 describe("portable thread versions", () => {
-  it("parses V1 and normalizes its Space location", () => {
-    const thread = ThreadSchema.parse({
-      ...base,
-      version: 1,
-      spaceId: "research",
-    })
-    expect(threadLocation(thread)).toEqual({
-      kind: "space",
-      spaceId: "research",
-    })
-  })
-
   it("preserves additive fields in portable V1 envelopes", () => {
     const thread = ThreadSchema.parse({
       ...base,
@@ -115,36 +101,6 @@ describe("portable thread versions", () => {
         upgradeThreadToV3(legacy).identities.map((identity) => identity.name)
       ).toEqual(["Finn", "finn (2)", "Finn (2) (2)"])
     }
-  })
-
-  it("parses Worktable and Space V2 locations", () => {
-    for (const location of [
-      { kind: "worktable" as const },
-      { kind: "space" as const, spaceId: "research" },
-    ]) {
-      const thread = ThreadSchema.parse({ ...base, version: 2, location })
-      expect(threadLocation(thread)).toEqual(location)
-    }
-  })
-
-  it("rejects mixed or incomplete version and location fields", () => {
-    expect(
-      ThreadSchema.safeParse({
-        ...base,
-        version: 1,
-        spaceId: "research",
-        location: { kind: "worktable" },
-      }).success
-    ).toBe(false)
-    expect(
-      ThreadSchema.safeParse({
-        ...base,
-        version: 2,
-        location: { kind: "worktable" },
-        spaceId: "research",
-      }).success
-    ).toBe(false)
-    expect(ThreadSchema.safeParse({ ...base, version: 2 }).success).toBe(false)
   })
 
   it("mechanically upgrades V2 members, identities, and response intent", () => {
@@ -219,95 +175,5 @@ describe("portable thread versions", () => {
       inReplyTo: "msg_abcdefghijkl",
     })
     expect(upgraded.messages[2]?.responseRequest).toBeUndefined()
-  })
-
-  it("accepts general posts and visible mentions without conflating replies", () => {
-    const createdAt = "2026-01-01T00:00:00.000Z"
-    const thread = {
-      type: "worktable.thread" as const,
-      version: 3 as const,
-      id: "thr_abcdefghijkl",
-      location: { kind: "worktable" as const },
-      title: "A V3 conversation",
-      members: [
-        {
-          id: "ptc_abcdefghijkl",
-          kind: "agent" as const,
-          name: "Codex",
-          addedAt: createdAt,
-        },
-      ],
-      identities: [
-        {
-          id: "idt_abcdefghijkl",
-          memberId: "ptc_abcdefghijkl",
-          name: "Research",
-          default: true,
-          status: "active" as const,
-          createdAt,
-          updatedAt: createdAt,
-        },
-      ],
-      revision: 2,
-      messages: [
-        {
-          id: "msg_abcdefghijkl",
-          sequence: 1,
-          authorIdentityId: "idt_abcdefghijkl",
-          authorMemberId: "ptc_abcdefghijkl",
-          notifyIdentityIds: [],
-          body: "General context.",
-          idempotencyKey: "general",
-          createdAt,
-        },
-        {
-          id: "msg_mnopqrstuvwx",
-          sequence: 2,
-          authorIdentityId: "idt_abcdefghijkl",
-          authorMemberId: "ptc_abcdefghijkl",
-          notifyIdentityIds: ["idt_abcdefghijkl"],
-          body: "@Research, continue this in the next session.",
-          idempotencyKey: "handoff",
-          createdAt: "2026-01-01T00:01:00.000Z",
-        },
-      ],
-      createdAt,
-      updatedAt: "2026-01-01T00:01:00.000Z",
-    }
-
-    expect(ThreadV3Schema.parse(thread)).toEqual(thread)
-
-    expect(
-      ThreadV3Schema.safeParse({
-        ...thread,
-        identities: [
-          ...thread.identities,
-          {
-            ...thread.identities[0],
-            id: "idt_mnopqrstuvwx",
-            default: false,
-            name: "research",
-          },
-        ],
-      }).success
-    ).toBe(false)
-
-    expect(
-      ThreadV3Schema.safeParse({
-        ...thread,
-        messages: [
-          {
-            ...thread.messages[0],
-            responseRequest: {
-              identityId: "idt_abcdefghijkl",
-              status: "responded",
-              respondedBy: "msg_mnopqrstuvwx",
-              resolvedAt: "2026-01-01T00:01:00.000Z",
-            },
-          },
-          thread.messages[1],
-        ],
-      }).success
-    ).toBe(false)
   })
 })

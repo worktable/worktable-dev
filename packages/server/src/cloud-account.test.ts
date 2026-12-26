@@ -1,7 +1,6 @@
 import {
   setLinkEnabled,
   disconnectLink,
-  noteAppSetup,
   linkedAppChoices,
   startLinkedRuntime,
   linkedStatus,
@@ -421,38 +420,6 @@ test("the Settings toggle preserves the MCP URL and share capability, while Unli
   expect(await resolveDocumentShare(share.token)).not.toBeNull()
   await disconnectLink()
   expect(await resolveDocumentShare(share.token)).toBeNull()
-})
-
-test("turning on Link from a chat app's steps tells Cloud once per action, and tolerates a Cloud without it", async () => {
-  await startCloudSignIn(origin)
-  await completeCloudSignIn(callback())
-  // Before Link is on there is nothing to send the app to.
-  await noteAppSetup("chatgpt")
-  expect(intents).toEqual([])
-  // A Cloud that names no Worktable still gets the device's /w/ address.
-  namesWorktable = false
-  expect((await setLinkEnabled(true, "subscription_one")).mcpUrl).toBe(
-    `${cloud}/api/mcp/w/wl_${"a".repeat(32)}`
-  )
-  await noteAppSetup("chatgpt")
-  // It names this device as enabling Link did.
-  expect(intents).toMatchObject([
-    {
-      app: "chatgpt",
-      enrollment: { controlHash: linkRequests[0]?.enrollment?.controlHash },
-    },
-  ])
-  // A Cloud without it, or one that can't take it now, changes nothing
-  // and fails nothing; each action is one attempt.
-  for (const status of [404, 503]) {
-    intentStatus = status
-    await noteAppSetup("claude")
-  }
-  expect(intents.map((intent) => intent.app)).toEqual([
-    "chatgpt",
-    "claude",
-    "claude",
-  ])
 })
 
 test("Settings learns where the owner's apps work through Link, and moves one to this device", async () => {

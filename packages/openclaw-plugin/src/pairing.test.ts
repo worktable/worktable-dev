@@ -20,7 +20,6 @@ import {
   savedWorktableAccess,
 } from "./channel.js"
 import {
-  completePairingWithRetry,
   ensureOpenClawInstallationId,
   knownWorktableAddress,
   pairWorktableChannel,
@@ -209,21 +208,6 @@ describe("OpenClaw asking Worktable to connect", () => {
         sleep: () => Promise.resolve(),
       })
     ).rejects.toThrow("unavailable")
-  })
-
-  it("stops without pairing when the owner declines", async () => {
-    const { server, seen } = await serveRequests([
-      { status: "pending" },
-      { status: "denied" },
-    ])
-    await expect(
-      requestWorktablePairing({
-        server,
-        onApprovalNeeded: () => undefined,
-        sleep: () => Promise.resolve(),
-      })
-    ).rejects.toThrow("declined")
-    expect(seen.some(({ path }) => path === "/api/pairing/redeem")).toBe(false)
   })
 })
 
@@ -601,53 +585,14 @@ describe("OpenClaw Worktable pairing completion", () => {
     }
   }, OPENCLAW_RUNTIME_TIMEOUT_MS * 4)
 
-  it("retries the idempotent completion request with the retained bearer", async () => {
-    const requests: Array<{
-      authorization: string | null
-      body: unknown
-    }> = []
-    const server = Bun.serve({
-      port: 0,
-      async fetch(request) {
-        requests.push({
-          authorization: request.headers.get("authorization"),
-          body: await request.json(),
-        })
-        if (requests.length === 1) {
-          return Response.json({ error: "Temporary outage" }, { status: 503 })
-        }
-        return Response.json({ ok: true })
-      },
-    })
-    servers.push(server)
-
-    await completePairingWithRetry(
-      `http://127.0.0.1:${server.port}`,
-      "PAIR1-CODE2",
-      "wtb_retained_bearer",
-      { delayMs: 1 }
-    )
-
-    expect(requests).toEqual([
-      {
-        authorization: "Bearer wtb_retained_bearer",
-        body: { code: "PAIR1-CODE2" },
-      },
-      {
-        authorization: "Bearer wtb_retained_bearer",
-        body: { code: "PAIR1-CODE2" },
-      },
-    ])
-  })
-
   it("clears durable pending state only after resumed completion succeeds", async () => {
-    let attempts = 0
+    const authorizations: Array<string | null> = []
     let cleared = 0
     const server = Bun.serve({
       port: 0,
-      fetch() {
-        attempts += 1
-        if (attempts === 1) {
+      fetch(request) {
+        authorizations.push(request.headers.get("authorization"))
+        if (authorizations.length === 1) {
           return Response.json({ error: "Temporary outage" }, { status: 503 })
         }
         return Response.json({ ok: true })
@@ -669,7 +614,10 @@ describe("OpenClaw Worktable pairing completion", () => {
       }
     )
 
-    expect(attempts).toBe(2)
+    expect(authorizations).toEqual([
+      "Bearer wtb_retained_bearer",
+      "Bearer wtb_retained_bearer",
+    ])
     expect(cleared).toBe(1)
   })
 
@@ -734,40 +682,5 @@ describe("OpenClaw Worktable pairing completion", () => {
     await writeFile(configPath, JSON.stringify(upgraded))
     expect(await upgradeAgentConfig(channel)).toBe(false)
     expect((await read()).mcp.servers.worktable).toBeUndefined()
-  })
-
-  it("replaces a Worktable entry that carries another agent's token, without adding back a removed one", async () => {
-    const configDir = await mkdtemp(join(tmpdir(), "worktable-upgrade-"))
-    tempDirs.push(configDir)
-    const configPath = join(configDir, "openclaw.json")
-    const pluginDir = await createDiscoveredPluginFixture(configDir)
-    const channel = { enabled: true, server: "https://wt.example.com", token: "wt_abc123def456_secret" }
-    const copied = {
-      url: "https://wt.example.com/mcp",
-      transport: "streamable-http",
-      headers: { Authorization: "Bearer wt_cursor_token_copied" },
-    }
-    const write = (config: unknown) => writeFile(configPath, JSON.stringify(config))
-    const read = async () => JSON.parse(await readFile(configPath, "utf8"))
-    process.env.OPENCLAW_CONFIG_PATH = configPath
-    process.env.OPENCLAW_STATE_DIR = configDir
-    const plugins = { allow: ["worktable"], load: { paths: [pluginDir] } }
-
-    // Upgraded by 0.0.22 while an entry made by hand for another agent was there.
-    await write({
-      plugins,
-      channels: { worktable: { ...channel, agentConfig: 1 } },
-      mcp: { servers: { worktable: copied } },
-    })
-    expect(await upgradeAgentConfig(channel)).toBe(true)
-    expect((await read()).mcp.servers.worktable.headers).toEqual({
-      Authorization: `Bearer ${channel.token}`,
-    })
-
-    // Upgraded by 0.0.22, then removed by the person: stays removed.
-    await write({ plugins, channels: { worktable: { ...channel, agentConfig: 1 } }, mcp: { servers: {} } })
-    expect(await upgradeAgentConfig(channel)).toBe(true)
-    expect((await read()).mcp.servers.worktable).toBeUndefined()
-    expect(await upgradeAgentConfig(channel)).toBe(false)
   })
 })

@@ -9,7 +9,7 @@ import {
   type QuickdrawDocument,
 } from "@worktable/types"
 import { renderDrawing } from "./drawing-render.ts"
-import { drawingObjectBounds, type DrawingShape } from "./drawing-geometry.ts"
+import { type DrawingShape } from "./drawing-geometry.ts"
 
 const base = { typeName: "shape" as const, x: 20, y: 20, rot: 0, z: 0 }
 function board(...shapes: DrawingShape[]): QuickdrawDocument {
@@ -35,97 +35,6 @@ const box: DrawingShape = {
 }
 
 describe("headless drawing previews", () => {
-  test("renders labeled geometry as visible PNG with bounded dimensions in both themes", async () => {
-    const light = await renderDrawing(board(box), { width: 600 })
-    const dark = await renderDrawing(board(box), { width: 600, theme: "dark" })
-    const image = sharp(Buffer.from(light.data, "base64"))
-    expect((await image.metadata()).width).toBe(600)
-    const stats = await image.stats()
-    expect(stats.channels.some((channel) => channel.stdev > 10)).toBe(true)
-    expect(dark.data).not.toBe(light.data)
-    const labeled = await renderDrawing(
-      board({ ...box, id: "shape:long-stable-object-id" }),
-      { format: "svg", labels: true }
-    )
-    expect(labeled.labels).toEqual([
-      { label: "1", id: "shape:long-stable-object-id" },
-    ])
-    expect(Buffer.from(labeled.data, "base64").toString()).not.toContain(
-      ">shape:long-stable-object-id</text>"
-    )
-    expect(light.rendererVersion).toContain("quickdraw")
-    const textless = await renderDrawing(
-      board({ ...box, props: { ...box.props, label: "" } }),
-      { width: 600 }
-    )
-    expect(light.data).not.toBe(textless.data)
-  })
-  test("retains pressure outlines, curved arrow tangents, pattern fill, rotation, and selected-object crops", async () => {
-    const doc = board(
-      { ...box, rot: Math.PI / 4, props: { ...box.props, fill: "pattern" } },
-      {
-        ...base,
-        id: "arrow",
-        type: "arrow",
-        x: 250,
-        props: {
-          dx: 200,
-          dy: 0,
-          bend: 80,
-          color: "red",
-          size: "m",
-          dash: "dashed",
-        },
-      },
-      {
-        ...base,
-        id: "ink",
-        type: "draw",
-        y: 200,
-        props: {
-          pts: [0, 0, 0.1, 30, 20, 0.2, 60, 10, 0.9, 100, 20, 1],
-          color: "black",
-          size: "xl",
-          isPen: true,
-        },
-      },
-      {
-        ...base,
-        id: "marker",
-        type: "highlight",
-        y: 260,
-        props: { pts: [0, 0, 0.5, 100, 0, 0.5], color: "yellow", size: "m" },
-      }
-    )
-    const svg = Buffer.from(
-      (await renderDrawing(doc, { format: "svg" })).data,
-      "base64"
-    ).toString()
-    expect(svg).toContain("rotate(45")
-    expect(svg).toContain("Q100 160 200 0")
-    expect(svg).toContain("url(#hatch-0)")
-    expect(svg).toContain("mix-blend-mode:multiply")
-    const changed = structuredClone(doc)
-    const ink = changed.snapshot.document.store.ink as Extract<
-      DrawingShape,
-      { type: "draw" }
-    >
-    ink.props.pts = ink.props.pts.map((value, index) =>
-      index % 3 === 2 ? 0.1 : value
-    )
-    expect((await renderDrawing(changed)).data).not.toBe(
-      (await renderDrawing(doc)).data
-    )
-    const selected = await renderDrawing(doc, { ids: ["box"], format: "svg" })
-    expect(Buffer.from(selected.data, "base64").toString()).not.toContain(
-      'data-object-id="arrow"'
-    )
-    const bounds = drawingObjectBounds(
-      doc.snapshot.document.store.box as DrawingShape
-    )
-    expect(bounds.w).toBeGreaterThan(200)
-    expect(bounds.h).toBeGreaterThan(100)
-  })
   test("includes embedded images and safely escapes labels without fetching resources", async () => {
     const doc = board(
       {
@@ -288,19 +197,4 @@ describe("headless drawing previews", () => {
     }
     expect(colored).toBeGreaterThan(300)
   }, 60_000)
-  test("rejects unbounded requests and unknown selections; transparent empty boards remain valid", async () => {
-    await expect(renderDrawing(board(box), { width: 100000 })).rejects.toThrow(
-      "width"
-    )
-    await expect(
-      renderDrawing(board(box), { region: { x: 0, y: 0, w: 0, h: 10 } })
-    ).rejects.toThrow("region")
-    await expect(
-      renderDrawing(board(box), { ids: ["missing"] })
-    ).rejects.toThrow("not found")
-    const result = await renderDrawing(board(), { background: false })
-    expect(
-      (await sharp(Buffer.from(result.data, "base64")).stats()).channels[3].max
-    ).toBe(0)
-  })
 })

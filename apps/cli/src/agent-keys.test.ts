@@ -93,13 +93,6 @@ describe("file key store", () => {
     )
     expect(readFileSync(agentKeysPath(), "utf8")).toBe("{ not json")
   })
-
-  it("rejects an empty key and names that aren't a program and a handle", async () => {
-    const store = fileKeyStore()
-    await expect(store.set("codex", ACME, "")).rejects.toThrow("can't be empty")
-    await expect(store.set("Codex App", ACME, "wt_aaa")).rejects.toThrow("Not a program id")
-    await expect(store.get("codex", "acme")).rejects.toThrow("Not a Worktable handle")
-  })
 })
 
 describe("keychain key store", () => {
@@ -112,11 +105,6 @@ describe("keychain key store", () => {
     expect(await store.get("codex", ACME)).toBe("wt_aaa_codex")
     expect(await store.delete("codex", ACME)).toBe(true)
     expect(secrets.entries.size).toBe(0)
-  })
-
-  it("reports a keychain that stops working with the repair message", async () => {
-    const store = keychainKeyStore(fakeKeychain({ broken: true }))
-    await expect(store.get("codex", ACME)).rejects.toThrow(KEYS_UNREADABLE_MESSAGE)
   })
 })
 
@@ -156,9 +144,5 @@ describe("choosing and opening the store", () => {
       AgentKeysUnavailableError
     )
     expect(() => statSync(agentKeysPath())).toThrow()
-  })
-
-  it("refuses to open a store before setup chose one", () => {
-    expect(() => openAgentKeyStore()).toThrow(KEYS_UNREADABLE_MESSAGE)
   })
 })

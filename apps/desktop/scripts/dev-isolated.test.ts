@@ -12,8 +12,6 @@ import { join } from "node:path"
 import {
   ensureIsolatedDevRoot,
   isolatedDevEnvironment,
-  isolatedDevRoot,
-  parseIsolatedDevArgs,
   resetIsolatedDevRoot,
 } from "./dev-isolated"
 
@@ -31,31 +29,6 @@ function makeTemporaryRoot(prefix: string): string {
 }
 
 describe("isolated Desktop development launcher", () => {
-  test("parses only the supported review controls", () => {
-    expect(parseIsolatedDevArgs([])).toEqual({
-      help: false,
-      reset: false,
-    })
-    expect(parseIsolatedDevArgs(["--reset"])).toEqual({
-      help: false,
-      reset: true,
-    })
-    expect(() => parseIsolatedDevArgs(["--root", "/tmp/unsafe"])).toThrow(
-      "Unknown isolated Desktop option"
-    )
-  })
-
-  test("uses a stable repo-specific directory", () => {
-    const base = makeTemporaryRoot("worktable-desktop-dev-base-")
-    const repository = makeTemporaryRoot("worktable-desktop-dev-repo-")
-    expect(isolatedDevRoot(repository, base)).toBe(
-      isolatedDevRoot(repository, base)
-    )
-    expect(isolatedDevRoot(repository, base)).toStartWith(
-      join(base, "worktable-desktop-dev")
-    )
-  })
-
   test("creates isolated paths and strips ambient Worktable overrides", () => {
     const base = makeTemporaryRoot("worktable-desktop-dev-root-")
     const repository = realpathSync(

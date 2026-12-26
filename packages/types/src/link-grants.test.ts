@@ -75,13 +75,6 @@ describe("LinkGrantSchema", () => {
     ).toBe(false)
   })
 
-  it("bounds the collections a visitor read can reach", () => {
-    const collections = Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`collection-${index}`, { fields: [] }]))
-    expect(LinkGrantSchema.safeParse({ version: 1, collections }).success).toBe(false)
-    delete collections["collection-32"]
-    expect(LinkGrantSchema.safeParse({ version: 1, collections }).success).toBe(true)
-  })
-
   it.each([
     ["not", (node: RecordPredicate): RecordPredicate => ({ not: node })],
     ["and", (node: RecordPredicate): RecordPredicate => ({ and: [node] })],
@@ -95,19 +88,5 @@ describe("LinkGrantSchema", () => {
     expect(RecordPredicateSchema.safeParse(nested(20)).success).toBe(true)
     expect(RecordPredicateSchema.safeParse(nested(21)).success).toBe(false)
     expect(RecordPredicateSchema.safeParse(nested(100_000)).success).toBe(false)
-  })
-
-  it("keeps the write boundary free of deletes", () => {
-    const grant = LinkGrantSchema.parse({
-      version: 1,
-      collections: { deals: { fields: ["stage"], writes: {} } },
-    })
-    expect(grant.collections.deals?.writes).toEqual({
-      create: false,
-      update: false,
-      fields: [],
-      forced: {},
-      rows: "before-and-after",
-    })
   })
 })

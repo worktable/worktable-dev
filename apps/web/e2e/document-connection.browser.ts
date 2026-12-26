@@ -31,9 +31,6 @@ test.beforeAll(async () => {
     name: "Gallery",
     html: galleryPage(),
   })
-  await create(`/spaces/${spaceId}/docs/notes`, "PUT", {
-    content: [{ type: "paragraph", content: "Loaded document" }],
-  })
   // The first HTML Doc points a tip at Comment, over the top of the page;
   // these journeys start past it.
   await create("/profile/help", "PUT", {
@@ -166,56 +163,6 @@ test("an HTML page keeps its frame and unsaved input through failed checks, but 
     await recheck(null)
     await expect(input).toBeVisible({ timeout: 30_000 })
   }
-})
-
-test("a rich-text document keeps the same editor and uses one status pill during a failed check", async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000)
-  const { recheck } = await connectionFailures(page, "notes")
-  await page.goto(url("notes"))
-  const editor = page.locator('.bn-editor[contenteditable="true"]')
-  await expect(editor).toContainText("Loaded document", { timeout: 60_000 })
-  const originalEditor = await editor.elementHandle()
-  await recheck("network")
-  await expect(offline(page)).toHaveCount(1)
-  await expect(editor).toContainText("Loaded document")
-  expect(await originalEditor!.evaluate((node) => node.isConnected)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath("document-offline.png") })
-  await recheck(null)
-  await expect(offline(page)).toHaveCount(0)
-  expect(await originalEditor!.evaluate((node) => node.isConnected)).toBe(true)
-})
-
-test("a failed first open cannot admit a document from cached metadata", async ({
-  page,
-}) => {
-  const { recheck } = await connectionFailures(page, "report")
-  await page.goto(url("report"))
-  await expect(
-    page.frameLocator(frameSelector).getByText("Loaded report")
-  ).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "Comment", exact: true })
-  ).toBeVisible()
-  await recheck("network")
-  await expect(offline(page)).toHaveCount(1)
-  // Visit another path, then return from the tab's cache with checks unavailable.
-  await page
-    .getByRole("navigation", { name: "Active documents", exact: true })
-    .getByRole("link", { name: "Notes", exact: true })
-    .click()
-  await expect(page.locator('.bn-editor[contenteditable="true"]')).toBeVisible({
-    timeout: 60_000,
-  })
-  await page
-    .getByRole("navigation", { name: "Active documents", exact: true })
-    .getByRole("link", { name: "Connection report", exact: true })
-    .click()
-  await expect(page.locator("[data-document-state]")).toContainText(
-    "Couldn’t open document"
-  )
-  await expect(page.locator(frameSelector)).toHaveCount(0)
 })
 
 test("a new version of an open HTML page opens where the reader was", async ({

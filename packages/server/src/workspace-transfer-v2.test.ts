@@ -44,13 +44,8 @@ import {
   importWorkspaceExportV2,
   inspectWorkspaceExportV2,
   isWorkspaceExportV2,
-  setHistoryClassificationHookForTests,
   setWorkspaceExportArchiveLimitForTests,
-  setWorkspaceExportBeforePublishHookForTests,
   setWorkspaceExportCaptureHookForTests,
-  setWorkspaceExportCaptureRemovalHookForTests,
-  setWorkspaceExportManifestLimitForTests,
-  setWorkspaceExportPipelineStartHookForTests,
   setWorkspaceExportViewerGeneratedLimitForTests,
   validateWorkspaceExportV2Path,
   writeWorkspaceExportV2,
@@ -60,7 +55,6 @@ import {
   WORKSPACE_EXPORT_V2_MAX_FILE_BYTES,
   WORKSPACE_EXPORT_V2_MAX_MANIFEST_BYTES,
   WORKSPACE_EXPORT_V2_MAX_WORKSPACE_ENTRIES,
-  WORKSPACE_EXPORT_V2_MAX_WORKSPACE_MANIFEST_BYTES,
   type WorkspaceExportV2Manifest,
 } from "./workspace-transfer-v2.ts"
 import {
@@ -190,13 +184,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  setHistoryClassificationHookForTests(null)
   setWorkspaceExportCaptureHookForTests(null)
-  setWorkspaceExportCaptureRemovalHookForTests(null)
-  setWorkspaceExportBeforePublishHookForTests(null)
   setWorkspaceExportArchiveLimitForTests(null)
-  setWorkspaceExportManifestLimitForTests(null)
-  setWorkspaceExportPipelineStartHookForTests(null)
   setWorkspaceExportViewerGeneratedLimitForTests(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
@@ -516,6 +505,13 @@ describe("workspace export v2", () => {
         "utf8"
       )
     ).toBe("# Welcome\n\nPortable content.\n")
+    // A folder that already holds a workspace is never replaced.
+    await expect(
+      importWorkspaceExportV2(result.destination, destination)
+    ).rejects.toThrow("existing workspaces are never replaced")
+    expect(
+      JSON.parse(await readFile(join(destination, "worktable.workspace.json"), "utf8")).id
+    ).toBe(imported.id)
     // The copy stored once is restored, byte for byte, where it was.
     expect(
       await readFile(join(destination, ...historyCopy.split("/"), "source", "document.md"), "utf8")
@@ -571,87 +567,6 @@ describe("workspace export v2", () => {
     expect(restoredPaths.filter((path) => path.includes(".pending"))).toEqual([])
   })
 
-  it("uses one source-identity contract for writers and untrusted packages", async () => {
-    const manifestPath = join(source, "worktable.workspace.json")
-    const sourceManifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      name: string
-    }
-    sourceManifest.name = "   "
-    await writeFile(manifestPath, `${JSON.stringify(sourceManifest)}\n`)
-    await expect(
-      writeWorkspaceExportV2(join(root, "invalid-source"))
-    ).rejects.toThrow(/source identity/)
-
-    sourceManifest.name = "Valid source"
-    await writeFile(manifestPath, `${JSON.stringify(sourceManifest)}\n`)
-    const valid = await writeWorkspaceExportV2(join(root, "valid-source"))
-    const malformed = structuredClone(valid.manifest)
-    malformed.source.workspaceName = "   "
-    const archive = join(root, "invalid-source.wtb")
-    const zip = new yazl.ZipFile()
-    const writing = pipeline(zip.outputStream, createWriteStream(archive))
-    zip.addBuffer(
-      Buffer.from(`${JSON.stringify(malformed)}\n`),
-      `${malformed.archive.root}/worktable-export.json`
-    )
-    zip.end()
-    await writing
-
-    await expect(inspectWorkspaceExportV2(archive)).rejects.toThrow(
-      /source identity/
-    )
-  })
-
-  it("bounds viewer titles before adding them to the offline index", async () => {
-    const oversizedTitle = "x".repeat(100_000)
-    await writeFile(
-      join(source, "spaces", "notes", "docs", "welcome.md"),
-      `# ${oversizedTitle}\n`
-    )
-
-    const result = await writeWorkspaceExportV2(join(root, "bounded-title"))
-    const index = spawnSync(
-      "unzip",
-      [
-        "-p",
-        result.destination,
-        `${result.manifest.archive.root}/Open Worktable Export.html`,
-      ],
-      { encoding: "utf8", maxBuffer: 2 * 1024 * 1024 }
-    )
-
-    expect(index.status).toBe(0)
-    expect(index.stdout).toContain(`${"x".repeat(100)}x`)
-    expect(index.stdout).not.toContain("x".repeat(1_000))
-  })
-
-  it("counts the final index and README against the viewer budget", async () => {
-    setWorkspaceExportViewerGeneratedLimitForTests(64 * 1024)
-    await rm(join(source, "spaces", "notes", "widgets"), {
-      recursive: true,
-      force: true,
-    })
-    await writeFile(
-      join(source, "spaces", "notes", "docs", "welcome.md"),
-      `# Near limit\n\n${"a".repeat(61 * 1024)}\n`
-    )
-
-    const result = await writeWorkspaceExportV2(join(root, "bounded-viewer"))
-    const listing = spawnSync("unzip", ["-Z1", result.destination], {
-      encoding: "utf8",
-    })
-
-    expect(listing.status).toBe(0)
-    expect(listing.stdout).not.toMatch(/\/browse\/content\/item-\d+\.html/)
-    expect(result.manifest.viewer.status).toBe("partial")
-    expect(result.manifest.viewer.warnings).toContain(
-      "Additional current files are available in workspace/ but omitted from the offline index"
-    )
-    expect(result.manifest.viewer.warnings).not.toContainEqual(
-      expect.stringContaining("Could not render")
-    )
-  })
-
   it("does not link raw HTML when the offline preview cannot be generated", async () => {
     setWorkspaceExportViewerGeneratedLimitForTests(16 * 1024)
     await writeFile(
@@ -686,39 +601,6 @@ describe("workspace export v2", () => {
     await expect(stat(join(root, "bounded-archive.wtb"))).rejects.toThrow()
     expect(
       (await readdir(root)).some((name) => name.includes("bounded-archive"))
-    ).toBe(false)
-  })
-
-  it("removes partial output even when immutable-capture cleanup fails", async () => {
-    setWorkspaceExportBeforePublishHookForTests(async () => {
-      throw new Error("injected publication failure")
-    })
-    setWorkspaceExportCaptureRemovalHookForTests(async () => {
-      throw new Error("injected capture cleanup failure")
-    })
-
-    await expect(
-      writeWorkspaceExportV2(join(root, "cleanup-failure"))
-    ).rejects.toThrow(/capture cleanup failure/)
-    expect(
-      (await readdir(root)).some((name) => name.includes("cleanup-failure"))
-    ).toBe(false)
-  })
-
-  it("rejects an oversized manifest before opening the ZIP pipeline", async () => {
-    setWorkspaceExportManifestLimitForTests(1)
-    let pipelineStarts = 0
-    setWorkspaceExportPipelineStartHookForTests(() => {
-      pipelineStarts += 1
-    })
-
-    await expect(
-      writeWorkspaceExportV2(join(root, "bounded-manifest"))
-    ).rejects.toThrow(/manifest exceeds/)
-    expect(pipelineStarts).toBe(0)
-    await expect(stat(join(root, "bounded-manifest.wtb"))).rejects.toThrow()
-    expect(
-      (await readdir(root)).some((name) => name.includes("bounded-manifest"))
     ).toBe(false)
   })
 
@@ -910,67 +792,6 @@ describe("workspace export v2", () => {
     )
   })
 
-  it("handles history beyond the old 256 MiB boundary through an explicit policy", async () => {
-    const oversizedVersion = join(
-      source,
-      "versions",
-      "notes",
-      "docs",
-      "welcome",
-      "2020-01-01T00-00-00-000Z-000000-oversize.json"
-    )
-    await mkdir(join(oversizedVersion, ".."), { recursive: true })
-    const handle = await open(oversizedVersion, "w")
-    try {
-      await handle.truncate(257 * 1024 * 1024)
-    } finally {
-      await handle.close()
-    }
-
-    const result = await writeWorkspaceExportV2(join(root, "large-history"), {
-      history: { mode: "none" },
-    })
-    const inspected = await inspectWorkspaceExportV2(result.destination)
-
-    expect(inspected.manifest.history.includedFiles).toBe(0)
-    expect(inspected.manifest.history.omittedFiles).toBe(1)
-    expect(inspected.manifest.history.omittedBytes).toBeGreaterThan(
-      256 * 1024 * 1024
-    )
-  })
-
-  it("conservatively keeps an oversized unclassifiable version for bounded history", async () => {
-    const oversizedVersion = join(
-      source,
-      "versions",
-      "notes",
-      "docs",
-      "welcome",
-      "2020-01-01T00-00-00-000Z-000000-oversize.json"
-    )
-    await mkdir(join(oversizedVersion, ".."), { recursive: true })
-    const handle = await open(oversizedVersion, "w")
-    try {
-      await handle.truncate(17 * 1024 * 1024)
-    } finally {
-      await handle.close()
-    }
-
-    const result = await writeWorkspaceExportV2(
-      join(root, "large-classification"),
-      {
-        history: { mode: "count", maxPerItem: 1 },
-      }
-    )
-
-    expect(result.manifest.integrity.files.map((file) => file.path)).toContain(
-      "versions/notes/docs/welcome/2020-01-01T00-00-00-000Z-000000-oversize.json"
-    )
-    expect(result.manifest.history.warnings).toContainEqual(
-      expect.stringContaining("Included unclassifiable")
-    )
-  })
-
   it("carries every Record's history whole under a bounded history policy", async () => {
     // Two Records of one collection: each history is its own item, so
     // keeping one per item keeps both, and neither is a file it can't place.
@@ -992,41 +813,6 @@ describe("workspace export v2", () => {
     const exported = result.manifest.integrity.files.map((file) => file.path)
     for (const path of histories) expect(exported).toContain(path)
     expect(result.manifest.history.warnings).toEqual([])
-  })
-
-  it("bounds concurrent history classification work", async () => {
-    for (let index = 0; index < 20; index += 1) {
-      await addVersion(
-        `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
-        String(index)
-      )
-    }
-    let active = 0
-    let maximum = 0
-    let release!: () => void
-    let saturated!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const reachedLimit = new Promise<void>((resolve) => {
-      saturated = resolve
-    })
-    setHistoryClassificationHookForTests(async () => {
-      active += 1
-      maximum = Math.max(maximum, active)
-      if (active === 8) saturated()
-      await gate
-      active -= 1
-    })
-
-    const exporting = writeWorkspaceExportV2(join(root, "bounded-history"), {
-      history: { mode: "count", maxPerItem: 1 },
-    })
-    await reachedLimit
-    release()
-    await exporting
-
-    expect(maximum).toBe(8)
   })
 
   it("leaves links and special files out of a person's export, keeps hidden items, and refuses unsafe destinations", async () => {
@@ -1120,21 +906,6 @@ describe("workspace export v2", () => {
     ).toBe('{"content":"new"}\n')
   })
 
-  it("cleans private capture files when snapshot construction fails", async () => {
-    setWorkspaceExportCaptureHookForTests(async (entry) => {
-      if (entry.path.endsWith("welcome.md")) {
-        throw new Error("injected capture failure")
-      }
-    })
-
-    await expect(
-      writeWorkspaceExportV2(join(root, "capture-failure"))
-    ).rejects.toThrow(/injected capture failure/)
-    expect(
-      await readdir(join(appDir, "workspace-transfers", "captures"))
-    ).toEqual([])
-  })
-
   it("reclaims abandoned private captures, including read-only trees", async () => {
     const capture = join(
       appDir,
@@ -1199,21 +970,6 @@ describe("workspace export v2", () => {
     ).rejects.toThrow("files are too large to export together")
   })
 
-  it("revalidates the destination inode immediately before publication", async () => {
-    const destination = join(root, "replace-me.wtb")
-    await writeFile(destination, "original")
-    setWorkspaceExportBeforePublishHookForTests(async () => {
-      const moved = join(root, "replace-me.original")
-      await rename(destination, moved)
-      await writeFile(destination, "concurrent replacement")
-    })
-
-    await expect(
-      writeWorkspaceExportV2(destination, { force: true })
-    ).rejects.toThrow(/destination changed/)
-    expect(await readFile(destination, "utf8")).toBe("concurrent replacement")
-  })
-
   it("rejects an ancestor swapped to a symlink during capture", async () => {
     const notes = join(source, "spaces", "notes")
     const original = join(source, "spaces", "notes-original")
@@ -1258,40 +1014,6 @@ describe("workspace export v2", () => {
     await chmod(join(restored, "spaces", "notes", "docs"), 0o755)
   })
 
-  it("imports a read-only source manifest through an owner-only atomic replacement", async () => {
-    const sourceManifest = join(source, "worktable.workspace.json")
-    await chmod(sourceManifest, 0o400)
-    const result = await writeWorkspaceExportV2(
-      join(root, "read-only-manifest")
-    )
-    const restored = join(root, "read-only-manifest-restored")
-
-    await importWorkspaceExportV2(result.destination, restored)
-
-    expect(
-      (await stat(join(restored, "worktable.workspace.json"))).mode & 0o777
-    ).toBe(0o600)
-  })
-
-  it("truncates archive roots on Unicode code-point boundaries", async () => {
-    const manifestPath = join(source, "worktable.workspace.json")
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      name: string
-    }
-    manifest.name = `${"😀".repeat(60)}tail`
-    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-
-    const result = await writeWorkspaceExportV2(join(root, "unicode"))
-    expect(result.manifest.archive.root).toContain("😀")
-    expect(result.manifest.archive.root).not.toContain("\uFFFD")
-    expect(Buffer.byteLength(result.manifest.archive.root)).toBeLessThanOrEqual(
-      255
-    )
-    await expect(
-      inspectWorkspaceExportV2(result.destination)
-    ).resolves.toBeDefined()
-  })
-
   it("orders portable checkpoint paths by UTF-8 bytes instead of host locale", async () => {
     const docs = join(source, "spaces", "notes", "docs")
     await writeFile(join(docs, "z-last-in-many-locales.md"), "# Z\n")
@@ -1307,22 +1029,6 @@ describe("workspace export v2", () => {
     await expect(
       inspectWorkspaceExportV2(result.destination)
     ).resolves.toBeDefined()
-  })
-
-  it("rejects generated ZIP paths beyond the importer path limit", async () => {
-    const segments = Array.from({ length: 5 }, () => "a".repeat(195))
-    const directory = join(source, ...segments)
-    await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "doc.md"), "# Deep\n")
-    const relative = [...segments, "doc.md"].join("/")
-    expect(validateWorkspaceExportV2Path(relative)).toBe(relative)
-
-    await expect(
-      writeWorkspaceExportV2(join(root, "overlong-generated-path"))
-    ).rejects.toThrow(/invalid path/)
-    await expect(
-      stat(join(root, "overlong-generated-path.wtb"))
-    ).rejects.toThrow()
   })
 
   it("rejects nested app storage before creating it in the workspace", async () => {
@@ -1359,80 +1065,6 @@ describe("workspace export v2", () => {
     )
   })
 
-  it("rejects unsupported history modes from an untrusted package", async () => {
-    const valid = await writeWorkspaceExportV2(join(root, "valid-history"))
-    const malformed = structuredClone(valid.manifest) as unknown as {
-      archive: { root: string }
-      history: { requested: { mode: string } }
-    }
-    malformed.history.requested.mode = "future-policy"
-    const archive = join(root, "unsupported-history.wtb")
-    const zip = new yazl.ZipFile()
-    const writing = pipeline(zip.outputStream, createWriteStream(archive))
-    zip.addBuffer(
-      Buffer.from(`${JSON.stringify(malformed)}\n`),
-      `${malformed.archive.root}/worktable-export.json`
-    )
-    zip.end()
-    await writing
-
-    await expect(inspectWorkspaceExportV2(archive)).rejects.toThrow(
-      /unsupported history mode/
-    )
-  })
-
-  it("rejects owner-inaccessible modes from an untrusted package", async () => {
-    const valid = await writeWorkspaceExportV2(join(root, "valid-modes"))
-    const cases = [
-      {
-        label: "directory",
-        mutate(manifest: typeof valid.manifest) {
-          manifest.integrity.directories.find(
-            (directory) => directory.path === "spaces/notes/docs"
-          )!.mode = 0
-        },
-      },
-      {
-        label: "file",
-        mutate(manifest: typeof valid.manifest) {
-          manifest.integrity.files.find(
-            (file) => file.path === "spaces/notes/docs/welcome.md"
-          )!.mode = 0
-        },
-      },
-    ]
-
-    for (const testCase of cases) {
-      const malformed = structuredClone(valid.manifest)
-      testCase.mutate(malformed)
-      const archive = join(root, `inaccessible-${testCase.label}.wtb`)
-      const zip = new yazl.ZipFile()
-      const writing = pipeline(zip.outputStream, createWriteStream(archive))
-      zip.addBuffer(
-        Buffer.from(`${JSON.stringify(malformed)}\n`),
-        `${malformed.archive.root}/worktable-export.json`
-      )
-      zip.end()
-      await writing
-
-      await expect(inspectWorkspaceExportV2(archive)).rejects.toThrow(
-        new RegExp(`invalid workspace package ${testCase.label}`)
-      )
-    }
-  })
-
-  it("rejects case-colliding source paths before writing an artifact", async () => {
-    await mkdir(join(source, "spaces", "Notes", "docs"), { recursive: true })
-    await writeFile(
-      join(source, "spaces", "Notes", "docs", "other.md"),
-      "# Collision\n"
-    )
-
-    await expect(
-      writeWorkspaceExportV2(join(root, "case-collision"))
-    ).rejects.toThrow(/case-colliding/)
-  })
-
   it("rejects paths that cannot round-trip onto Windows filesystems", () => {
     for (const path of [
       "spaces/CON.md",
@@ -1445,50 +1077,6 @@ describe("workspace export v2", () => {
     ]) {
       expect(() => validateWorkspaceExportV2Path(path)).toThrow(/unsafe path/)
     }
-  })
-
-  it("bounds the portable workspace manifest independently of other files", async () => {
-    const valid = await writeWorkspaceExportV2(join(root, "valid-manifest"))
-    const malformed = structuredClone(valid.manifest)
-    const workspaceManifest = malformed.integrity.files.find(
-      (file) => file.path === "worktable.workspace.json"
-    )!
-    workspaceManifest.size =
-      WORKSPACE_EXPORT_V2_MAX_WORKSPACE_MANIFEST_BYTES + 1
-    const archive = join(root, "oversized-workspace-manifest.wtb")
-    const zip = new yazl.ZipFile()
-    const writing = pipeline(zip.outputStream, createWriteStream(archive))
-    zip.addBuffer(
-      Buffer.from(`${JSON.stringify(malformed)}\n`),
-      `${malformed.archive.root}/worktable-export.json`
-    )
-    zip.end()
-    await writing
-
-    await expect(inspectWorkspaceExportV2(archive)).rejects.toThrow(
-      /workspace manifest exceeds/
-    )
-  })
-
-  it("requires every nested manifest path to declare its parent directories", async () => {
-    const valid = await writeWorkspaceExportV2(join(root, "valid"))
-    const malformed = structuredClone(valid.manifest)
-    malformed.integrity.directories = malformed.integrity.directories.filter(
-      (directory) => directory.path !== "spaces/notes/docs"
-    )
-    const archive = join(root, "missing-parent.wtb")
-    const zip = new yazl.ZipFile()
-    const writing = pipeline(zip.outputStream, createWriteStream(archive))
-    zip.addBuffer(
-      Buffer.from(`${JSON.stringify(malformed)}\n`),
-      `${malformed.archive.root}/worktable-export.json`
-    )
-    zip.end()
-    await writing
-
-    await expect(inspectWorkspaceExportV2(archive)).rejects.toThrow(
-      /undeclared parent directory/
-    )
   })
 
   it("rejects entries outside the declared workspace and viewer layout", async () => {

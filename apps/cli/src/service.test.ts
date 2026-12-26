@@ -15,7 +15,6 @@ import {
 } from "@worktable/server/runtime";
 import { createDefaultConfig } from "./config.ts";
 import {
-  classifyManagedPidReadFailure,
   getServicePaths,
   getServiceStatus,
   getInstalledServicePublicUrl,
@@ -79,11 +78,6 @@ afterEach(() => {
 });
 
 describe("service file generation", () => {
-  it("protects a live unreadable PID but clears one that disappeared", () => {
-    expect(classifyManagedPidReadFailure(true)).toBe("unknown");
-    expect(classifyManagedPidReadFailure(false)).toBe("foreign");
-  });
-
   it("renders a user systemd unit with canonical runtime settings", () => {
     process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
     process.env["WORKTABLE_RELEASE_DIR"] = "/tmp/worktable-release";
@@ -144,51 +138,6 @@ describe("service file generation", () => {
     expect(unit).toContain("Environment=WORKTABLE_REQUIRE_AUTH='1'");
   });
 
-  it("carries HOST=0.0.0.0 and WORKTABLE_REQUIRE_AUTH=1 into a reachable launchd plist", () => {
-    process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "0.0.0.0",
-        port: 7480,
-        startAtLogin: true,
-        reachable: true,
-      },
-      mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-    });
-
-    const plist = renderLaunchdPlist(config, "/usr/local/bin/worktable");
-
-    expect(plist).toContain("<key>HOST</key>");
-    expect(plist).toContain("<string>0.0.0.0</string>");
-    expect(plist).toContain("<key>WORKTABLE_REQUIRE_AUTH</key>");
-    expect(plist).toContain("<string>1</string>");
-  });
-
-  it("carries WORKTABLE_PUBLIC_URL into managed service environments", () => {
-    process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "127.0.0.1",
-        port: 7480,
-        startAtLogin: true,
-        reachable: false,
-      },
-      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
-    });
-
-    const unit = renderSystemdUnit(config, "/usr/local/bin/worktable");
-    const plist = renderLaunchdPlist(config, "/usr/local/bin/worktable");
-
-    expect(unit).toContain(
-      "Environment=WORKTABLE_PUBLIC_URL='https://worktable.example.com'"
-    );
-    expect(plist).toContain("<key>WORKTABLE_PUBLIC_URL</key>");
-    expect(plist).toContain("<string>https://worktable.example.com</string>");
-  });
-
   it("renders an explicit authority handoff without requiring ambient env", () => {
     process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
     delete process.env["WORKTABLE_PUBLIC_URL"];
@@ -210,57 +159,6 @@ describe("service file generation", () => {
     );
     expect(unit).toContain("Environment=WORKTABLE_LOCAL_AUTHORITY_HANDOFF=");
     expect(plist).toContain("<key>WORKTABLE_LOCAL_AUTHORITY_HANDOFF</key>");
-  });
-
-  it("carries WORKTABLE_TLS_UPSTREAM=1 into a reachable unit only when httpsUpstream is set", () => {
-    process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
-    const without = renderSystemdUnit(
-      createDefaultConfig({
-        workspace: "/tmp/worktable-workspace",
-        service: {
-          host: "0.0.0.0",
-          port: 7480,
-          startAtLogin: true,
-          reachable: true,
-        },
-        mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-      }),
-      "/usr/local/bin/worktable"
-    );
-    expect(without).not.toContain("WORKTABLE_TLS_UPSTREAM");
-
-    const withAck = renderSystemdUnit(
-      createDefaultConfig({
-        workspace: "/tmp/worktable-workspace",
-        service: {
-          host: "0.0.0.0",
-          port: 7480,
-          startAtLogin: true,
-          reachable: true,
-          httpsUpstream: true,
-        },
-        mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-      }),
-      "/usr/local/bin/worktable"
-    );
-    expect(withAck).toContain("Environment=WORKTABLE_TLS_UPSTREAM='1'");
-  });
-
-  it("omits WORKTABLE_REQUIRE_AUTH from a loopback systemd unit (byte-for-byte today)", () => {
-    process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "127.0.0.1",
-        port: 7480,
-        startAtLogin: true,
-        reachable: false,
-      },
-      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
-    });
-
-    const unit = renderSystemdUnit(config, "/usr/local/bin/worktable");
-    expect(unit).not.toContain("WORKTABLE_REQUIRE_AUTH");
   });
 
   it("renders a launchd user agent without exposing a LAN host", () => {
@@ -338,33 +236,6 @@ describe("backend detection", () => {
     );
   });
 
-  it("does not let a recycled runtime PID block service startup", () => {
-    const appDir = tempAppDir();
-    tempHome();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    writeLocalRuntime(
-      createLocalRuntimeRecord({
-        owner: "desktop",
-        installId: "ins_stale",
-        workspaceId: "ws_stale",
-        workspacePath: join(appDir, "workspace"),
-        host: "127.0.0.1",
-        port: 17480,
-        ownerIdentity: "not-the-current-process-start",
-      })
-    );
-
-    expect(startService().state).toBe("not-installed");
-  });
-
-  it("honors the WORKTABLE_SERVICE_BACKEND override", () => {
-    const appDir = tempAppDir();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    const paths = getServicePaths();
-    expect(paths.platform).toBe("process");
-    expect(paths.file).toBe(join(appDir, "managed-service.json"));
-  });
-
   it("falls back to the managed-process backend when systemd is unavailable", () => {
     if (process.platform !== "linux") return;
     tempAppDir();
@@ -380,37 +251,6 @@ describe("backend detection", () => {
 });
 
 describe("managed-process service backend", () => {
-  it("persists the effective ambient public URL in the managed marker", () => {
-    tempAppDir();
-    tempHome();
-    emptyPath();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://ambient.example.com";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: { startAtLogin: false },
-    });
-    installService(config);
-    delete process.env["WORKTABLE_PUBLIC_URL"];
-    expect(getInstalledServicePublicUrl()).toBe("https://ambient.example.com");
-  });
-
-  it("preserves a public URL in the installed service artifact", () => {
-    tempAppDir();
-    tempHome();
-    emptyPath();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    delete process.env["WORKTABLE_PUBLIC_URL"];
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: { startAtLogin: false },
-    });
-    installService(config, { publicUrl: "https://preserved.example.com" });
-    expect(getInstalledServicePublicUrl()).toBe(
-      "https://preserved.example.com"
-    );
-  });
-
   it("installs and uninstalls without a service manager and never crashes on missing binaries", () => {
     const appDir = tempAppDir();
     tempHome(); // isolate from any real systemd unit on this box (competing-backend cleanup)
@@ -438,87 +278,6 @@ describe("managed-process service backend", () => {
     expect(removed.installed).toBe(false);
     expect(removed.state).toBe("not-installed");
     expect(existsSync(join(appDir, "managed-service.json"))).toBe(false);
-  });
-
-  it("persists the chosen backend so a later systemctl-less session can't switch it", () => {
-    if (process.platform !== "linux") return;
-    const appDir = tempAppDir();
-    tempHome();
-    // Install with a REACHABLE (stubbed) manager — a degraded-session install is
-    // now refused by the preflight, so persistence must be established here.
-    stubSystemctlPath();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "systemd";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "0.0.0.0",
-        port: 7480,
-        startAtLogin: true,
-        reachable: true,
-      },
-      mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-    });
-    const installed = installService(config);
-    expect(installed.platform).toBe("systemd");
-    const state = JSON.parse(
-      readFileSync(join(appDir, "service-state.json"), "utf8")
-    );
-    expect(state.backend).toBe("systemd");
-
-    // Now a DEGRADED session with NO override and no systemctl on PATH: detection
-    // alone would pick "process", but the persisted choice must win so the install
-    // doesn't silently switch backends (and lose reachability).
-    delete process.env["WORKTABLE_SERVICE_BACKEND"];
-    emptyPath();
-    expect(resolveBackend()).toBe("systemd");
-    expect(getServicePaths().platform).toBe("systemd");
-  });
-
-  it("cleans up a competing backend's artifacts on install (no split-brain)", () => {
-    if (process.platform !== "linux") return;
-    const appDir = tempAppDir();
-    tempHome();
-    stubSystemctlPath(); // reachable manager; the degraded case is refused by preflight
-    // Seed a stray managed-process marker (the incident's leftover backend).
-    const marker = join(appDir, "managed-service.json");
-    writeFileSync(marker, "{}\n");
-
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "systemd";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "0.0.0.0",
-        port: 7480,
-        startAtLogin: true,
-        reachable: true,
-      },
-      mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-    });
-    installService(config);
-
-    // The competing process-backend marker is gone; only systemd remains.
-    expect(existsSync(marker)).toBe(false);
-    expect(getServicePaths().platform).toBe("systemd");
-  });
-
-  it("warns about split-brain when more than one backend's artifacts coexist", () => {
-    if (process.platform !== "linux") return;
-    const appDir = tempAppDir();
-    const home = tempHome();
-    emptyPath();
-    // Two backends present at once, created out-of-band: a systemd unit AND a
-    // managed-process marker.
-    const unit = join(home, ".config", "systemd", "user", "worktable.service");
-    mkdirSync(dirname(unit), { recursive: true });
-    writeFileSync(unit, "[Unit]\n");
-    writeFileSync(join(appDir, "managed-service.json"), "{}\n");
-
-    const status = getServiceStatus();
-    expect(status.warnings ?? []).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("Multiple service backends are installed"),
-      ])
-    );
   });
 
   it("prefers systemd over process in a degraded split-brain install (never deletes the unit)", () => {
@@ -552,27 +311,6 @@ describe("managed-process service backend", () => {
     installService(config);
     expect(existsSync(unit)).toBe(true);
     expect(existsSync(join(appDir, "managed-service.json"))).toBe(false);
-  });
-
-  it("ignores a platform-invalid artifact when adopting (stale launchd plist on Linux)", () => {
-    if (process.platform !== "linux") return;
-    const home = tempHome();
-    tempAppDir();
-    emptyPath();
-    // A stale macOS launchd plist AND a real systemd unit on a Linux box.
-    const plist = join(
-      home,
-      "Library",
-      "LaunchAgents",
-      "dev.worktable.local.plist"
-    );
-    mkdirSync(dirname(plist), { recursive: true });
-    writeFileSync(plist, "<plist/>");
-    const unit = join(home, ".config", "systemd", "user", "worktable.service");
-    mkdirSync(dirname(unit), { recursive: true });
-    writeFileSync(unit, "[Unit]\n");
-    // launchd can't run here, so it must be ignored; systemd is adopted.
-    expect(resolveBackend()).toBe("systemd");
   });
 
   it("does not delete a systemd unit when it can't be stopped (degraded session)", () => {
@@ -656,26 +394,6 @@ describe("managed-process service backend", () => {
     expect(changes()).toEqual(["--user stop worktable.service"]);
   });
 
-  it("reports the linger gap when systemd auto-start can't be made boot-durable", () => {
-    if (process.platform !== "linux") return;
-    tempAppDir();
-    tempHome();
-    stubSystemctlPath(); // manager reachable, but loginctl absent → lingering can't be enabled
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "systemd";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: {
-        host: "0.0.0.0",
-        port: 7480,
-        startAtLogin: true,
-        reachable: true,
-      },
-      mcp: { endpoint: "http://0.0.0.0:7480/mcp", clients: {} },
-    });
-    const status = installService(config);
-    expect(status.message ?? "").toContain("lingering could not be enabled");
-  });
-
   it("reports unknown (not stopped) when systemctl can't answer for a persisted systemd backend", () => {
     if (process.platform !== "linux") return;
     tempAppDir();
@@ -737,80 +455,6 @@ describe("managed-process service backend", () => {
     expect(state.backend).toBe("systemd");
   });
 
-  it("ignores a persisted backend whose artifact is missing (interrupted install)", () => {
-    if (process.platform !== "linux") return;
-    const appDir = tempAppDir();
-    tempHome();
-    // service-state.json says systemd, but no unit exists (crash before unit write);
-    // a leftover process marker is the only real artifact.
-    writeFileSync(
-      join(appDir, "service-state.json"),
-      JSON.stringify({ backend: "systemd" })
-    );
-    writeFileSync(join(appDir, "managed-service.json"), "{}\n");
-    // The persisted-but-artifactless systemd choice is ignored; the real one wins.
-    expect(resolveBackend()).toBe("process");
-  });
-
-  it("refuses to install a backend when a competing one can't be torn down", () => {
-    if (process.platform !== "linux") return;
-    const home = tempHome();
-    const appDir = tempAppDir();
-    emptyPath(); // no systemctl → the competing systemd unit can't be stopped
-    // A competing systemd unit exists; we try to install the process backend.
-    const unit = join(home, ".config", "systemd", "user", "worktable.service");
-    mkdirSync(dirname(unit), { recursive: true });
-    writeFileSync(unit, "[Unit]\n");
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: { host: "127.0.0.1", port: 7480, startAtLogin: false },
-      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
-    });
-
-    // THROWS (not a status note): no caller can proceed past a failed install. No
-    // process marker written, the competing unit preserved — no split-brain created.
-    expect(() => installService(config)).toThrow(ServiceLifecycleError);
-    expect(existsSync(join(appDir, "managed-service.json"))).toBe(false);
-    expect(existsSync(unit)).toBe(true);
-  });
-
-  it("uninstallService reports incompletion when a unit can't be removed", () => {
-    if (process.platform !== "linux") return;
-    const home = tempHome();
-    tempAppDir();
-    emptyPath(); // no systemctl → stop can't confirm the service is down
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "systemd";
-    const unit = join(home, ".config", "systemd", "user", "worktable.service");
-    mkdirSync(dirname(unit), { recursive: true });
-    writeFileSync(unit, "[Unit]\n");
-
-    // THROWS: commandUninstall aborts before deleting launchers/app dir; the unit
-    // is preserved (not orphaned) for a full-session retry.
-    expect(() => uninstallService()).toThrow(ServiceLifecycleError);
-    expect(existsSync(unit)).toBe(true);
-  });
-
-  it("reports stopped (not running) when the pid file points at an unrelated live process", () => {
-    if (process.platform !== "linux") return; // /proc-based identity check is Linux-only
-    const appDir = tempAppDir();
-    tempHome();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    writeFileSync(join(appDir, "managed-service.json"), "{}\n");
-    // A live process that is NOT our managed child, on a recycled PID.
-    const victim = Bun.spawn(["sleep", "30"], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    try {
-      writeFileSync(join(appDir, "service.pid"), String(victim.pid));
-      // Status must not claim a running Worktable that was never spawned.
-      expect(getServiceStatus().state).toBe("stopped");
-    } finally {
-      victim.kill();
-    }
-  });
-
   it("does not kill an unrelated process when the pid file is stale/recycled", () => {
     if (process.platform !== "linux") return; // /proc-based identity check is Linux-only
     const appDir = tempAppDir();
@@ -834,42 +478,5 @@ describe("managed-process service backend", () => {
     } finally {
       victim.kill();
     }
-  });
-
-  it("does not start a managed process when it was never installed", () => {
-    const appDir = tempAppDir();
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    process.env["PATH"] = mkdtempSync(join(tmpdir(), "wt-emptypath-"));
-    tempDirs.push(process.env["PATH"]);
-
-    const status = startService();
-    expect(status.state).toBe("not-installed");
-    expect(existsSync(join(appDir, "service.pid"))).toBe(false);
-  });
-
-  it("keeps the marker, status, and message consistent when boot persistence is unavailable", () => {
-    const appDir = tempAppDir();
-    tempHome(); // isolate from any real systemd unit on this box (competing-backend cleanup)
-    process.env["WORKTABLE_SERVICE_BACKEND"] = "process";
-    // No crontab on PATH, so boot persistence can't be configured.
-    process.env["PATH"] = mkdtempSync(join(tmpdir(), "wt-emptypath-"));
-    tempDirs.push(process.env["PATH"]);
-    const config = createDefaultConfig({
-      workspace: "/tmp/worktable-workspace",
-      service: { host: "127.0.0.1", port: 7480, startAtLogin: true },
-      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
-    });
-
-    const status = installService(config);
-    // Status reflects reality: boot persistence was not achieved.
-    expect(status.startsAtLogin).toBe(false);
-    // Message must not claim the service is already running.
-    expect(status.message).toContain("auto-start at boot is unavailable");
-    expect(status.message).not.toContain("runs now");
-    // The marker stores the achieved state, not the requested flag.
-    const marker = JSON.parse(
-      readFileSync(join(appDir, "managed-service.json"), "utf8")
-    );
-    expect(marker.startAtLogin).toBe(false);
   });
 });

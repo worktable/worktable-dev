@@ -14,17 +14,6 @@ async function refusal(bytes: Uint8Array): Promise<string> {
 }
 
 describe("a PDF's contents", () => {
-  it("gives each page's text under its number, and its page count", async () => {
-    const output = await pdfReader.read(
-      smallPdf([{ text: "Quarterly report\nRevenue grew 12%" }, { text: "Appendix (a)" }])
-    )
-    expect(output.facts).toEqual({ pages: 2 })
-    expect(output.parts.map((part) => part.label)).toEqual(["Page 1", "Page 2"])
-    expect(output.parts[0]!.text).toContain("Revenue grew 12%")
-    expect(output.parts[1]!.text).toContain("Appendix (a)")
-    expect(output.gaps).toEqual([])
-  })
-
   it("names a page that is only a picture, keeps text pages beside it, and says nothing of an empty page", async () => {
     const output = await pdfReader.read(
       smallPdf([

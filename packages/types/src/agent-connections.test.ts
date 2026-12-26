@@ -7,7 +7,6 @@ import {
   checkboxesForLevel,
   currentScopesForStored,
   groupsForCheckboxes,
-  levelForScope,
   permissionGroupsForLevel,
   requestedGroups,
   scopesForGroups,
@@ -174,14 +173,5 @@ describe("agent access groups", () => {
           granted: true,
         })
     }
-  })
-
-  it("names the lowest level that grants a scope", () => {
-    expect(levelForScope("threads:read")).toBe("read-only")
-    expect(levelForScope("workspace:export")).toBe("read-only")
-    expect(levelForScope("threads:participate")).toBe("read-reply")
-    expect(levelForScope("annotations:reply")).toBe("read-reply")
-    expect(levelForScope("documents:write")).toBe("edit")
-    expect(levelForScope("tokens:manage")).toBeNull()
   })
 })

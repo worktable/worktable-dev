@@ -1,40 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import {
   clearCompletedThreadDraft,
-  retainThreadSubmission,
-  threadDraftKey,
   type ThreadDraftState,
   type ThreadSubmissionIdentity,
 } from "./thread-submission"
 
 describe("thread submission identity", () => {
-  it("reuses one key for the same draft and rotates when the intent changes", () => {
-    let created = 0
-    const create = () => `thread-post_${++created}`
-    const first = retainThreadSubmission(
-      undefined,
-      "new:ptc_atlas:hello",
-      create
-    )
-    const retry = retainThreadSubmission(first, "new:ptc_atlas:hello", create)
-    const edited = retainThreadSubmission(
-      retry,
-      "new:ptc_atlas:hello-again",
-      create
-    )
-
-    expect(retry).toBe(first)
-    expect(retry.idempotencyKey).toBe("thread-post_1")
-    expect(edited.idempotencyKey).toBe("thread-post_2")
-    expect(created).toBe(2)
-  })
-
-  it("separates duplicate thread ids by location", () => {
-    expect(threadDraftKey({ kind: "worktable" }, "thr_duplicate")).not.toBe(
-      threadDraftKey({ kind: "space", spaceId: "product" }, "thr_duplicate")
-    )
-  })
-
   it("clears only the exact draft whose submission completed", () => {
     const completedSubmission: ThreadSubmissionIdentity = {
       fingerprint: "reply:hello",

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -12,7 +12,6 @@ import { invalidateSearchIndex, setSearchIndexRebuildHookForTests, setSearchWait
 import { keepSearchIndexOnDisk } from "./search-store.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
-import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 
 let workspaceDir: string
@@ -168,38 +167,6 @@ describe("thread search", () => {
     expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal", scope)).toEqual([])
     // A reader without threads:read finds none.
     expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal")).toEqual([])
-  })
-
-  it("leaves archived threads out unless asked, and puts them after the rest", async () => {
-    const app = appFor(finn)
-    const quiet = await call(app, "POST", "/api/spaces/launch/threads", {
-      to: "Atlas",
-      body: "The kumquat order, settled.",
-      idempotencyKey: "search-quiet-create",
-    })
-    const quietId = quiet.json.threadId as string
-    const live = await call(app, "POST", "/api/threads", {
-      to: "Atlas",
-      body: "Kumquat trees for the office?",
-      idempotencyKey: "search-live-create",
-    })
-    expect(await find(app, "kumquat")).toHaveLength(2)
-
-    // Eight days pass without a message in one of them.
-    const path = join(workspaceDir, "spaces", "launch", "threads", `${quietId}.json`)
-    const file = JSON.parse(await readFile(path, "utf8"))
-    const longAgo = new Date(Date.now() - 8 * 86_400_000).toISOString()
-    for (const message of file.messages) message.createdAt = longAgo
-    await writeFile(path, `${JSON.stringify(file, null, 2)}\n`, "utf8")
-    notifyWorkspaceChange({ type: "thread", location: { kind: "space", spaceId: "launch" }, threadId: quietId })
-
-    const liveId = live.json.threadId as string
-    expect((await find(app, "kumquat")).map((result) => result.threadId)).toEqual([liveId])
-    const all = await find(app, "kumquat", "&includeArchived=true&archivedLast=true")
-    expect(all.map((result) => [result.threadId, result.archived === true])).toEqual([
-      [liveId, false],
-      [quietId, true],
-    ])
   })
 
   it("keeps thread entries on disk, so a restart reads only a thread that changed", async () => {

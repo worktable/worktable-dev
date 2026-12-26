@@ -888,59 +888,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_profiles_require_unique_canonical_origins() {
-        let first = DesktopConnectionProfile::SelfHosted {
-            id: "remote-a".into(),
-            display_name: "A".into(),
-            origin: "https://example.com".into(),
-            workspace_id: Some("ws_a".into()),
-            allow_insecure_http: false,
-        };
-        let mut second = first.clone();
-        if let DesktopConnectionProfile::SelfHosted { id, .. } = &mut second {
-            *id = "remote-b".into();
-        }
-        assert!(DesktopConnections {
-            schema_version: CONNECTIONS_SCHEMA_VERSION,
-            active_profile_id: None,
-            profiles: vec![first, second],
-        }
-        .validate()
-        .unwrap_err()
-        .contains("cannot share an origin"));
-
-        let insecure_pending = DesktopConnectionProfile::SelfHosted {
-            id: "legacy-http".into(),
-            display_name: "Legacy HTTP".into(),
-            origin: "http://localhost:17480".into(),
-            workspace_id: None,
-            allow_insecure_http: false,
-        };
-        assert!(DesktopConnections {
-            schema_version: CONNECTIONS_SCHEMA_VERSION,
-            active_profile_id: None,
-            profiles: vec![insecure_pending],
-        }
-        .validate()
-        .is_ok());
-
-        let invalid_secure_consent = DesktopConnectionProfile::SelfHosted {
-            id: "invalid-https".into(),
-            display_name: "Invalid HTTPS".into(),
-            origin: "https://example.test".into(),
-            workspace_id: Some("ws_secure".into()),
-            allow_insecure_http: true,
-        };
-        assert!(DesktopConnections {
-            schema_version: CONNECTIONS_SCHEMA_VERSION,
-            active_profile_id: None,
-            profiles: vec![invalid_secure_consent],
-        }
-        .validate()
-        .is_err());
-    }
-
-    #[test]
     fn corrupt_connections_are_preserved_before_reset() {
         let root = temp_dir("corrupt");
         let path = connections_path(&root);

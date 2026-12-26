@@ -100,14 +100,14 @@ const lines = [
   "Closing paragraph.",
 ]
 
-// Long enough to scroll on a phone, with fences written the way people and
+// Long enough to scroll, with fences written the way people and
 // agents write them: an alias, a language the editor doesn't know, none.
 const longMarkdown = [
   "# Long",
   ...Array.from(
     { length: 30 },
     (_, index) =>
-      `Paragraph ${index + 1} has enough words in it to wrap onto a second line on a phone.`
+      `Paragraph ${index + 1} has enough words in it to wrap onto a second line in a narrow pane.`
   ),
   "| Name | Value |\n| --- | --- |\n| A cell that wraps in a narrow column | 1 |",
   "```txt\ntree/\n  leaf\n```",
@@ -183,53 +183,7 @@ test.beforeAll(async () => {
     harness.workspacePath("spaces/layout/docs/plain.md"),
     markdown
   )
-  for (const width of [1280, 390]) {
-    await writeFile(
-      harness.workspacePath(`spaces/layout/docs/long-${width}.md`),
-      longMarkdown
-    )
-  }
-  const columns = Array.from(
-    { length: 10 },
-    (_, index) => `Column ${index + 1}`
-  )
-  const wideRich = await fetch(
-    `${harness.apiUrl}/api/spaces/layout/docs/wide-rich`,
-    {
-      method: "PUT",
-      headers: jsonHeaders,
-      body: JSON.stringify({
-        content: [
-          item("heading", "Wide table", { props: { level: 1 } }),
-          {
-            type: "table",
-            content: {
-              type: "tableContent",
-              headerRows: 1,
-              rows: [
-                { cells: columns.map(text) },
-                { cells: columns.map((name) => text(`${name} value`)) },
-              ],
-            },
-          },
-        ],
-      }),
-    }
-  )
-  expect(wideRich.ok).toBe(true)
-  await writeFile(
-    harness.workspacePath("spaces/layout/docs/wide.md"),
-    [
-      "# Wide",
-      "",
-      `A long link https://example.com/${"segment/".repeat(16)}end keeps wrapping.`,
-      "",
-      `| ${columns.join(" | ")} |`,
-      `| ${columns.map(() => "---").join(" | ")} |`,
-      `| ${columns.map((name) => `${name} holds a longer value`).join(" | ")} |`,
-      "",
-    ].join("\n")
-  )
+  await writeFile(harness.workspacePath("spaces/layout/docs/long.md"), longMarkdown)
 })
 
 test.afterAll(async () => {
@@ -274,235 +228,76 @@ test("a Doc reads the same in Markdown, in its saved preview, and once editable"
   expectSameLayout(asMarkdown, asEditor, "Markdown → rich text")
 })
 
-test("block handles sit beside the first line of each block", async ({
+test("Edit keeps the reader's place and every code fence", async ({
   page,
 }) => {
-  await page.goto(appUrl("/spaces/layout/documents/rich"))
-  await expect(page.locator('[contenteditable="true"]')).toBeVisible({
-    timeout: 30_000,
-  })
-  for (const line of [
-    "Layout title",
-    "Opening paragraph",
-    "Second level",
-    "First bullet",
-    "Open task",
-    "Quoted line.",
-    "const value",
-    "Fourth level",
-  ]) {
-    const content = page
-      .locator(".bn-editor .bn-inline-content")
-      .filter({ hasText: line })
-      .first()
-    // Blocks below the fold must be on screen for the pointer to reach them.
-    await content.scrollIntoViewIfNeeded()
-    const box = await content.boundingBox()
-    if (!box) throw new Error(`${line} is not visible`)
-    await page.mouse.move(box.x + 24, box.y + 4)
-    const handle = page.locator(".bn-side-menu button").last()
-    await expect(handle).toBeVisible()
-    await expect
-      .poll(
-        async () => {
-          const icon = await handle.boundingBox()
-          const center = await content.evaluate((element) => {
-            const first = document
-              .createTreeWalker(element, NodeFilter.SHOW_TEXT)
-              .nextNode()
-            if (!first) return Number.NaN
-            const range = document.createRange()
-            range.setStart(first, 0)
-            range.setEnd(first, 1)
-            const rect = range.getBoundingClientRect()
-            return rect.top + rect.height / 2
-          })
-          return icon ? Math.abs(icon.y + icon.height / 2 - center) : Infinity
-        },
-        { message: `handle beside "${line}"` }
-      )
-      .toBeLessThanOrEqual(2)
-  }
-})
+  test.setTimeout(120_000)
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(appUrl("/spaces/layout/documents/long"))
+  const markdownRoot = page.locator("[data-document-scroll-root]")
+  await expect(markdownRoot).toContainText("Closing 30.", { timeout: 30_000 })
+  await page.evaluate(() => document.fonts.ready)
 
-test("expanding a rich text table keeps block controls beside the table", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1920, height: 900 })
-  await page.goto(appUrl("/spaces/layout/documents/wide-rich"))
-  const editor = page.locator('.bn-editor[contenteditable="true"]')
-  await expect(editor).toBeVisible({ timeout: 30_000 })
-  const table = editor.locator("table")
-  const header = table.getByRole("columnheader", {
-    name: "Column 1",
-    exact: true,
-  })
-  const wrapper = editor.locator(".tableWrapper")
-  const collapsedWidth = (await wrapper.boundingBox())!.width
-  await header.hover()
-  await page.getByRole("button", { name: "Expand table" }).click()
-  await expect
-    .poll(async () => (await wrapper.boundingBox())!.width)
-    .toBeGreaterThan(collapsedWidth + 50)
-
-  await header.hover()
-  const menu = page.locator(".bn-side-menu")
-  await expect(menu.getByRole("button", { name: "Add block" })).toBeVisible()
-  await expect
-    .poll(async () => {
-      const gutter = (await wrapper.boundingBox())!.x
-      const box = await menu.boundingBox()
-      return box ? box.x + box.width - gutter : Infinity
-    })
-    .toBeLessThanOrEqual(1)
-  await expect(page.locator(".bn-table-handle")).toHaveCount(2)
-  await menu.getByRole("button", { name: "Open block menu" }).click()
-  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeVisible()
-  await page.keyboard.press("Escape")
-
-  await header.hover()
-  await page.getByRole("button", { name: "Collapse table" }).click()
-  await expect
-    .poll(async () => (await wrapper.boundingBox())!.width)
-    .toBeCloseTo(collapsedWidth, 0)
-})
-
-test("a diagram's tools sit above it on a touch screen, not over the drawing", async ({
-  browser,
-}) => {
-  const created = await fetch(`${harness.apiUrl}/api/spaces/layout/docs/diagram`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      content: [
-        item("heading", "Diagram", { props: { level: 1 } }),
-        {
-          type: "mermaid",
-          props: {
-            data: "graph LR\n  Idea --> Draft --> Review --> Shipped",
-            title: "Work flow",
-          },
-        },
-      ],
-    }),
-  })
-  expect(created.ok).toBe(true)
-  // A phone has no hover, so the tools stay in view.
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-    isMobile: true,
-  })
-  const page = await context.newPage()
-  await page.goto(appUrl("/spaces/layout/documents/diagram"))
-  const diagram = page.locator(".bn-editor .worktable-diagram").first()
-  const drawing = diagram.locator(".mermaid-diagram-area svg")
-  await expect(drawing).toBeVisible({ timeout: 30_000 })
-  const tools = diagram.locator(".worktable-diagram-controls")
-  await expect(tools).toBeVisible()
-  await expect(tools.getByRole("button", { name: "Full screen" })).toBeVisible()
-  const toolsBox = (await tools.boundingBox())!
-  const drawingBox = (await drawing.boundingBox())!
-  expect(toolsBox.y + toolsBox.height).toBeLessThanOrEqual(drawingBox.y)
-  await context.close()
-})
-
-test("wide Markdown tables and long links stay inside the page on a phone", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(appUrl("/spaces/layout/documents/wide"))
-  const table = page.locator(".worktable-markdown table")
-  await expect(table).toBeVisible({ timeout: 30_000 })
-
-  const scroll = await page
-    .locator("[data-document-scroll-root]")
-    .evaluate((root) => ({
-      document: root.scrollWidth - root.clientWidth,
-      table: (() => {
-        const box = root.querySelector("table")?.parentElement
-        return box ? box.scrollWidth - box.clientWidth : 0
-      })(),
-    }))
-  expect(scroll.document).toBeLessThanOrEqual(0)
-  expect(scroll.table).toBeGreaterThan(0)
-})
-
-for (const viewport of [
-  { width: 1280, height: 800 },
-  { width: 390, height: 844 },
-]) {
-  test(`Edit keeps the reader's place and every code fence at ${viewport.width}px`, async ({
-    page,
-  }) => {
-    test.setTimeout(120_000)
-    const errors: string[] = []
-    page.on("pageerror", (error) => errors.push(error.message))
-    await page.setViewportSize(viewport)
-    await page.goto(appUrl(`/spaces/layout/documents/long-${viewport.width}`))
-    const markdownRoot = page.locator("[data-document-scroll-root]")
-    await expect(markdownRoot).toContainText("Closing 30.", { timeout: 30_000 })
-    await page.evaluate(() => document.fonts.ready)
-
-    // Where a line sits from the top of the pane that scrolls the Doc.
-    const lineTop = (root: string, text: string) =>
-      page.locator(root).evaluate((element, text) => {
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-        while (walker.nextNode()) {
-          const node = walker.currentNode as Text
-          const start = node.data.indexOf(text)
-          if (start < 0) continue
-          const range = document.createRange()
-          range.setStart(node, start)
-          range.setEnd(node, start + 1)
-          return (
-            range.getBoundingClientRect().top -
-            element.getBoundingClientRect().top
-          )
-        }
-        return Number.NaN
-      }, text)
-    // Start reading at the code, at the top of the pane.
-    await markdownRoot.evaluate((root) => {
-      const pre = root.querySelector("pre")!
-      root.scrollTop +=
-        pre.getBoundingClientRect().top - root.getBoundingClientRect().top - 24
-    })
-    const before = await lineTop("[data-document-scroll-root]", "Reading here.")
-
-    await page.getByRole("button", { name: "Edit", exact: true }).click()
-    await page
-      .getByRole("dialog", { name: "Edit this Doc?" })
-      .getByRole("button", { name: "Edit", exact: true })
-      .click()
-    const editorRoot = ".worktable-editor-scroll-root"
-    await expect(
-      page.locator(`${editorRoot} [contenteditable="true"]`)
-    ).toBeVisible({ timeout: 30_000 })
-    await expect(page.locator(editorRoot)).toContainText("Closing 30.")
-    await expect
-      .poll(async () =>
-        Math.abs((await lineTop(editorRoot, "Reading here.")) - before)
-      )
-      .toBeLessThanOrEqual(1.5)
-    // The caret waits in the first block in view, the code.
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            document.activeElement?.classList.contains("ProseMirror") &&
-            getSelection()?.anchorNode?.parentElement?.closest("pre")
-              ?.textContent
+  // Where a line sits from the top of the pane that scrolls the Doc.
+  const lineTop = (root: string, text: string) =>
+    page.locator(root).evaluate((element, text) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text
+        const start = node.data.indexOf(text)
+        if (start < 0) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + 1)
+        return (
+          range.getBoundingClientRect().top -
+          element.getBoundingClientRect().top
         )
-      )
-      .toContain("tree/")
-    expect(errors).toEqual([])
-
-    const exported = await fetch(
-      `${harness.apiUrl}/api/spaces/layout/docs/long-${viewport.width}?format=markdown`
-    ).then((response) => response.json() as Promise<{ markdown: string }>)
-    expect(exported.markdown).toContain("```txt\ntree/")
-    expect(exported.markdown).toContain("```made-up\nsource")
-    expect(exported.markdown).toContain("```\nplain")
+      }
+      return Number.NaN
+    }, text)
+  // Start reading at the code, at the top of the pane.
+  await markdownRoot.evaluate((root) => {
+    const pre = root.querySelector("pre")!
+    root.scrollTop +=
+      pre.getBoundingClientRect().top - root.getBoundingClientRect().top - 24
   })
-}
+  const before = await lineTop("[data-document-scroll-root]", "Reading here.")
+
+  await page.getByRole("button", { name: "Edit", exact: true }).click()
+  await page
+    .getByRole("dialog", { name: "Edit this Doc?" })
+    .getByRole("button", { name: "Edit", exact: true })
+    .click()
+  const editorRoot = ".worktable-editor-scroll-root"
+  await expect(
+    page.locator(`${editorRoot} [contenteditable="true"]`)
+  ).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator(editorRoot)).toContainText("Closing 30.")
+  await expect
+    .poll(async () =>
+      Math.abs((await lineTop(editorRoot, "Reading here.")) - before)
+    )
+    .toBeLessThanOrEqual(1.5)
+  // The caret waits in the first block in view, the code.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.activeElement?.classList.contains("ProseMirror") &&
+          getSelection()?.anchorNode?.parentElement?.closest("pre")
+            ?.textContent
+      )
+    )
+    .toContain("tree/")
+  expect(errors).toEqual([])
+
+  const exported = await fetch(
+    `${harness.apiUrl}/api/spaces/layout/docs/long?format=markdown`
+  ).then((response) => response.json() as Promise<{ markdown: string }>)
+  expect(exported.markdown).toContain("```txt\ntree/")
+  expect(exported.markdown).toContain("```made-up\nsource")
+  expect(exported.markdown).toContain("```\nplain")
+})

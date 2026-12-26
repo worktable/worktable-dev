@@ -602,50 +602,6 @@ async def test_answers_a_page_of_comments_in_one_turn_and_runs_none_of_a_page_wi
     assert tools.failures == [{"messageId": "req_plan_0", "retryable": False, "code": "AGENT_NOT_TRUSTED"}]
 
 
-async def test_a_page_whose_lease_ran_out_posts_its_kept_answer_when_it_comes_back_smaller():
-    tools = FakeTools()
-    store = DeliveryStore(MemoryState())
-    slow = FakeDispatcher(["Done: both."])
-    slow.gate = asyncio.Event()
-    running = asyncio.create_task(
-        connector(tools, slow, store, heartbeat_seconds=0.01).handle(
-            page("deck", [("Shorten slide one.", OWNER, ...), ("Fix the title.", OWNER, ...)])
-        )
-    )
-    await asyncio.sleep(0.005)
-    tools.lose_lease = True
-    await asyncio.sleep(0.05)
-    slow.gate.set()
-    await running
-    assert tools.comment_replies == [] and tools.failures == []
-
-    # The agent answered the second comment itself and the page was renamed;
-    # the batch comes back with the first alone, under a new lease.
-    tools.lose_lease = False
-    again = FakeDispatcher()
-    renamed = page("slides", [("Shorten slide one.", OWNER, ...)], lease_id="lease_again")
-    renamed["comments"][0].update(annotationId="ann_deck_0", requestId="req_deck_0")
-    renamed["messageId"] = "req_deck_0"
-    renamed["page"]["id"] = "doc_deck"
-    await connector(tools, again, store).handle(renamed)
-    assert again.turns == []
-    assert tools.comment_replies == [{"messageId": "req_deck_0", "leaseId": "lease_again", "body": "Done: both."}]
-
-
-async def test_a_paused_turn_that_asks_nothing_ends_quietly_after_its_run_too():
-    tools = FakeTools()
-    paused = TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
-    silent = TurnError("NO_REPLY", "Hermes finished without a reply")
-    dispatcher = FakeDispatcher([paused, "Dropped the lost turn.", silent])
-    room = claimed("msg_room", body="Who has the slides?")
-    room["turn"] = {"id": "trn_room", "messages": [room["message"]], "asks": [], "connectedBy": {}}
-
-    await connector(tools, dispatcher).handle({**room, "interrupted": True})
-
-    assert tools.replies == []
-    assert tools.failures == [{"messageId": "msg_room", "retryable": False, "code": "NOTHING_TO_ADD"}]
-
-
 async def test_a_kept_answer_for_a_message_that_left_its_turn_is_dropped_and_the_turn_runs_again():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())

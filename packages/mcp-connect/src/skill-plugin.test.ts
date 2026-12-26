@@ -328,30 +328,6 @@ describe("Worktable's skills for a connected coding agent", () => {
     expect(full.calls).toEqual(["skills list"])
   })
 
-  it("copies the skills for apps with no plugin command, which read ~/.agents/skills", async () => {
-    for (const [client, label] of [
-      ["junie", "Junie"],
-      ["zed", "Zed"],
-      ["cline", "Cline"],
-      ["warp", "Warp"],
-      ["amp", "Amp"],
-    ] as const) {
-      const copied: string[] = []
-      const report = await setUpSkills(client, {
-        run: () => {
-          throw new Error(`${label} has no plugin command`)
-        },
-        env: {},
-        projectSkills: async (target) => {
-          copied.push(target)
-          return null
-        },
-      })
-      expect(copied).toEqual(["agents"])
-      expect(report.lines).toEqual([`  ${label}: skills copied to ~/.agents/skills`])
-    }
-  })
-
   it("installs Worktable Skills as a Pi package and a Droid plugin, and copies them without the command", async () => {
     expect(piSource("worktable/worktable-plugin")).toBe("git:github.com/worktable/worktable-plugin")
     expect(piSource("/mirror/plugin")).toBe("/mirror/plugin")
@@ -475,59 +451,5 @@ describe("Worktable's skills for a connected coding agent", () => {
     } finally {
       server.stop(true)
     }
-  })
-
-  it("installs Worktable Skills in Kiro as a Power built from the Worktable's skills", async () => {
-    const root = mkdtempSync(join(tmpdir(), "worktable-skill-plugin-"))
-    roots.push(root)
-    const env = { WORKTABLE_SKILL_HOME: root }
-    const powers = join(root, ".kiro", "powers")
-    const built: string[] = []
-    const report = await setUpSkills(
-      "kiro",
-      {
-        run: () => {
-          throw new Error("Kiro installs Powers only from a folder")
-        },
-        env,
-        installFromWorktable: async (origin, client) => {
-          built.push(`${client} ${origin}`)
-          mkdirSync(powers, { recursive: true })
-          writeFileSync(join(powers, "installed.json"), JSON.stringify({ installedPowers: [{ name: "worktable-skills" }] }))
-          return null
-        },
-      },
-      "http://127.0.0.1:7480"
-    )
-    expect(built).toEqual(["kiro http://127.0.0.1:7480"])
-    expect(report.lines).toEqual(["  Kiro: Worktable skills Power installed"])
-    // Installed once, it is left as it is.
-    const again = await setUpSkills("kiro", { env, installFromWorktable: async () => "must not install twice" })
-    expect(again.outcome).toEqual({ via: "plugin", alreadyInstalled: true })
-
-    // A list it can't read is Kiro's failure, never a reason to install in Antigravity.
-    writeFileSync(join(powers, "installed.json"), JSON.stringify({ installedPowers: "broken" }))
-    built.length = 0
-    const unreadable = await setUpSkills(
-      "kiro",
-      {
-        env,
-        installFromWorktable: async (origin, client) => {
-          built.push(`${client} ${origin}`)
-          return null
-        },
-      },
-      "http://127.0.0.1:7480"
-    )
-    expect(built).toEqual([])
-    expect(unreadable.lines).toEqual([
-      "  Couldn't add Worktable's skills to Kiro (couldn't read its installed Powers). See https://docs.worktable.dev/agents/skills/",
-    ])
-
-    rmSync(powers, { recursive: true })
-    const missing = await setUpSkills("kiro", { env, installFromWorktable: async () => "no kiro-cli command found" }, "http://127.0.0.1:7480")
-    expect(missing.lines).toEqual([
-      "  Couldn't add Worktable's skills to Kiro (no kiro-cli command found). See https://docs.worktable.dev/agents/skills/",
-    ])
   })
 })

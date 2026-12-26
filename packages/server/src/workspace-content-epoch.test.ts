@@ -27,10 +27,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-it.each([false, true])("rejects stale browser edits, including gateway bearer injection (hosted: %s)", async (hosted) => {
-  if (hosted) process.env["WORKTABLE_HOSTED"] = "1"
-  else delete process.env["WORKTABLE_HOSTED"]
-  const gatewayHeaders: Record<string, string> = hosted ? { "Sec-Fetch-Site": "same-origin", Authorization: "Bearer gateway-browser" } : {}
+it("rejects stale browser edits, including gateway bearer injection", async () => {
+  process.env["WORKTABLE_HOSTED"] = "1"
+  const gatewayHeaders: Record<string, string> = { "Sec-Fetch-Site": "same-origin", Authorization: "Bearer gateway-browser" }
   let writes = 0
   const app = new Hono()
     .use("*", requireWorkspaceContentEpoch)

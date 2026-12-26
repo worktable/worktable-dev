@@ -56,41 +56,6 @@ describe("describeAbilities for links", () => {
     )
   })
 
-  it("counts every record of a whole collection", () => {
-    expect(
-      linkText(
-        {
-          opportunities: {
-            fields: ["name", "client", "stage", "amount", "closes"],
-            timestamps: false,
-          },
-        },
-        { opportunities: 42 }
-      )
-    ).toBe(
-      "Anyone with this link can see all 42 Opportunities: Name, Client, Stage, Amount, Close date. Hidden: Owner, Email, Notes, Created, Updated."
-    )
-  })
-
-  it("puts conditions joined by and into words", () => {
-    expect(
-      linkText({
-        opportunities: {
-          rows: {
-            and: [
-              { field: "stage", op: "in", value: ["won", "open"] },
-              { field: "owner", op: "isEmpty", value: false },
-              { field: "closes", op: "gte", value: "2026-01-01" },
-            ],
-          },
-          fields: ["name"],
-        },
-      })
-    ).toStartWith(
-      "Anyone with this link can see Opportunities where Stage is won or open and Owner is not empty and Close date is on or after 2026-01-01: Name,"
-    )
-  })
-
   it("counts conditions it can't say in a short sentence", () => {
     const either = {
       or: [

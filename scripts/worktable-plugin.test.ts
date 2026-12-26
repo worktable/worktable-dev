@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
 import { readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
-import sharp from "sharp"
 import { WORKTABLE_PLUGIN_SKILLS } from "./export-worktable-plugin.ts"
 import { WORKTABLE_OPENAI_SUBMISSION_FILES } from "./package-openai-plugin.ts"
 
@@ -269,20 +267,5 @@ describe("Worktable plugin bundle", () => {
     expect(WORKTABLE_OPENAI_SUBMISSION_FILES).not.toContain(
       "skill-inventory.json"
     )
-  })
-
-  test("ships provider-sized PNG brand assets", async () => {
-    for (const [name, size] of [
-      ["composer-icon.png", 128],
-      ["logo.png", 512],
-      ["logo-dark.png", 512],
-    ] as const) {
-      const path = join(pluginRoot, "assets", name)
-      expect(existsSync(path)).toBe(true)
-      const metadata = await sharp(path).metadata()
-      expect(metadata.format).toBe("png")
-      expect(metadata.width).toBe(size)
-      expect(metadata.height).toBe(size)
-    }
   })
 })

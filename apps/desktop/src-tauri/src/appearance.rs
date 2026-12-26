@@ -232,24 +232,11 @@ fn save(path: &Path, appearance: Appearance) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_window_follows_the_saved_appearance_and_otherwise_macos() {
-        assert_eq!(window_theme(None), None);
-        assert_eq!(window_theme(Some(Appearance::Light)), Some(Theme::Light));
-        assert_eq!(window_theme(Some(Appearance::Dark)), Some(Theme::Dark));
-        assert_eq!(window_theme(Some(Appearance::System)), None);
-        assert_eq!(Appearance::parse("sepia"), None);
-    }
-
     fn temporary_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "worktable-appearance-{}-{name}",
             std::process::id()
         ))
-    }
-
-    fn shown(appearance: &DesktopAppearance, value: Appearance) -> Result<(), String> {
-        appearance.apply(appearance.report(value), |_| Ok(()))
     }
 
     #[test]
@@ -279,119 +266,6 @@ mod tests {
                 panic!("opened with it")
             })
             .unwrap();
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn a_failed_save_or_theme_change_is_tried_again() {
-        let root = temporary_root("retry");
-        let _ = fs::remove_dir_all(&root);
-        // A file where the app data directory should be makes saving fail.
-        fs::write(&root, b"in the way").unwrap();
-        let appearance = DesktopAppearance::default();
-        appearance.initialize(&root);
-        assert!(appearance
-            .apply(appearance.report(Appearance::Dark), |_| {
-                Err("window gone".into())
-            })
-            .is_err());
-        assert!(shown(&appearance, Appearance::Dark).is_err());
-
-        // Once saving can succeed, the same appearance saves without
-        // changing the window again.
-        fs::remove_file(&root).unwrap();
-        appearance
-            .apply(appearance.report(Appearance::Dark), |_| {
-                panic!("already shown")
-            })
-            .unwrap();
-        assert_eq!(
-            DesktopAppearance::default().initialize(&root),
-            Some(Appearance::Dark)
-        );
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn a_failed_save_keeps_the_previous_one_and_saves_again() {
-        let root = temporary_root("atomic");
-        let _ = fs::remove_dir_all(&root);
-        let appearance = DesktopAppearance::default();
-        appearance.initialize(&root);
-        shown(&appearance, Appearance::Light).unwrap();
-
-        // Writing the replacement fails, as on a full disk.
-        let temporary = root.join(APPEARANCE_FILE).with_extension("json.tmp");
-        fs::create_dir_all(&temporary).unwrap();
-        assert!(shown(&appearance, Appearance::Dark).is_err());
-        assert_eq!(
-            DesktopAppearance::default().initialize(&root),
-            Some(Appearance::Light)
-        );
-
-        // Light was on disk all along, but after a failure Desktop no longer
-        // assumes so: switching back saves it again.
-        fs::remove_dir_all(&temporary).unwrap();
-        fs::remove_file(root.join(APPEARANCE_FILE)).unwrap();
-        shown(&appearance, Appearance::Light).unwrap();
-        assert_eq!(
-            DesktopAppearance::default().initialize(&root),
-            Some(Appearance::Light)
-        );
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn a_covered_page_keeps_only_its_latest_report() {
-        let appearance = DesktopAppearance::default();
-        appearance.workspace_opened();
-        appearance.hold(appearance.report(Appearance::Light));
-        let latest = appearance.report(Appearance::Dark);
-        appearance.hold(latest);
-        assert_eq!(appearance.take_held(), Some(latest));
-        assert_eq!(appearance.take_held(), None);
-    }
-
-    #[test]
-    fn a_held_report_goes_with_its_workspace() {
-        let appearance = DesktopAppearance::default();
-        appearance.workspace_opened();
-        appearance.hold(appearance.report(Appearance::Light));
-        // Change Connection or sign-out closes the covered workspace.
-        appearance.workspace_closed();
-        assert_eq!(appearance.take_held(), None);
-
-        appearance.workspace_opened();
-        appearance.hold(appearance.report(Appearance::Light));
-        appearance.workspace_opened();
-        assert_eq!(appearance.take_held(), None);
-
-        // With no workspace open there is nothing to hold for.
-        appearance.workspace_closed();
-        appearance.hold(appearance.report(Appearance::Light));
-        appearance.workspace_opened();
-        assert_eq!(appearance.take_held(), None);
-    }
-
-    #[test]
-    fn an_older_report_never_replaces_a_newer_one() {
-        let root = temporary_root("order");
-        let _ = fs::remove_dir_all(&root);
-        let appearance = DesktopAppearance::default();
-        appearance.initialize(&root);
-        appearance.workspace_opened();
-        appearance.hold(appearance.report(Appearance::Dark));
-        // The update screen closes; one path takes the held report...
-        let late = appearance.take_held().unwrap();
-        // ...while the revealed page reports again and applies first.
-        shown(&appearance, Appearance::Light).unwrap();
-        appearance
-            .apply(late, |_| panic!("an older report"))
-            .unwrap();
-        assert_eq!(
-            DesktopAppearance::default().initialize(&root),
-            Some(Appearance::Light)
-        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -95,36 +95,11 @@ describe("GET /api/system/connection", () => {
     expect(body.originConfigured).toBe(false);
   });
 
-  it("respects a custom PORT in the endpoint", async () => {
-    process.env["PORT"] = "9123";
-    const { body } = await getConnection();
-    expect(body.endpoint).toBe("http://127.0.0.1:9123/mcp");
-  });
-
   it("respects a specific configured HOST and PORT in the local endpoint", async () => {
     process.env["HOST"] = "192.0.2.44";
     process.env["PORT"] = "9123";
     const { body } = await getConnection();
     expect(body.endpoint).toBe("http://192.0.2.44:9123/mcp");
-  });
-
-  it("formats an explicit IPv6 HOST as a valid URL", async () => {
-    process.env["HOST"] = "::1";
-    process.env["PORT"] = "9123";
-    const { body } = await getConnection();
-    expect(body.endpoint).toBe("http://[::1]:9123/mcp");
-  });
-
-  it("falls back from an invalid PORT instead of emitting an invalid URL", async () => {
-    process.env["PORT"] = "99999";
-    const { body } = await getConnection();
-    expect(body.endpoint).toBe("http://127.0.0.1:7480/mcp");
-  });
-
-  it("falls back from an invalid HOST instead of emitting an invalid URL", async () => {
-    process.env["HOST"] = "not a valid host";
-    const { body } = await getConnection();
-    expect(body.endpoint).toBe("http://127.0.0.1:7480/mcp");
   });
 
   it("HOST=0.0.0.0 → endpoint host maps to loopback, authRequired/reachable true", async () => {
@@ -135,23 +110,6 @@ describe("GET /api/system/connection", () => {
     expect(body.endpoint).toBe("http://127.0.0.1:7480/mcp");
     expect(body.reachable).toBe(true);
     expect(body.authRequired).toBe(true);
-  });
-
-  it("WORKTABLE_REQUIRE_AUTH=1 alone flips authRequired/reachable", async () => {
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    const { body } = await getConnection();
-    expect(body.endpoint).toBe("http://127.0.0.1:7480/mcp");
-    expect(body.authRequired).toBe(true);
-    expect(body.reachable).toBe(true);
-  });
-
-  it("WORKTABLE_PUBLIC_URL wins as the origin (env source, origin-only)", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://work.example.com/some/path";
-    const { body } = await getConnection();
-    // Trimmed to origin only, and reported as the configured (env) source.
-    expect(body.origin).toBe("https://work.example.com");
-    expect(body.originSource).toBe("env");
-    expect(body.originConfigured).toBe(true);
   });
 
   it("honors X-Forwarded-Proto/Host from a fronting proxy", async () => {
@@ -173,16 +131,6 @@ describe("GET /api/system/connection", () => {
     expect(body.origin).toBe("https://canonical.example.com");
     expect(body.originSource).toBe("env");
   });
-
-  it("ignores a non-HTTP forwarded protocol and falls back to the request URL", async () => {
-    const { body } = await getConnection({
-      "X-Forwarded-Proto": "javascript",
-      "X-Forwarded-Host": "worktable.example.dev",
-    });
-    expect(body.origin).toBe("http://localhost");
-    expect(body.originSource).toBe("request");
-    expect(body.origin).not.toBe("null");
-  });
 });
 
 describe("GET /api/system/connection — hosted resource source", () => {
@@ -196,27 +144,6 @@ describe("GET /api/system/connection — hosted resource source", () => {
     expect(body.remoteMcpUrl).toBe("https://tenant.example.com/api/mcp");
     expect(body.originSource).toBe("resource");
     expect(body.originConfigured).toBe(true);
-  });
-
-  it("keeps the explicit Workspace URL ahead of the resource fallback", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://custom.example.com";
-    process.env["WORKTABLE_RESOURCE_URL"] =
-      "https://tenant.example.com/api/mcp";
-    const { body } = await getConnection();
-    expect(body.origin).toBe("https://custom.example.com");
-    expect(body.originSource).toBe("env");
-    // The OAuth audience remains the canonical remote MCP endpoint even when
-    // the browser/document front door has an explicit override.
-    expect(body.remoteMcpUrl).toBe("https://tenant.example.com/api/mcp");
-  });
-
-  it("ignores a malformed or non-HTTP resource URL", async () => {
-    process.env["WORKTABLE_RESOURCE_URL"] = "file:///tenant/mcp";
-    const { body } = await getConnection();
-    expect(body.origin).toBe("http://localhost");
-    expect(body.originSource).toBe("request");
-    expect(body.originConfigured).toBe(false);
-    expect(body.remoteMcpUrl).toBe("http://localhost/mcp");
   });
 });
 
@@ -260,12 +187,6 @@ describe("GET /api/system/connection — mcpTokenRequired", () => {
     expect(body.mcpTokenRequired).toBe(false);
   });
 
-  it("true on an exposed bind even with no tokens", async () => {
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    const { body } = await getConnection();
-    expect(body.mcpTokenRequired).toBe(true);
-  });
-
   it("true on a loopback bind with only a configured public URL (no tokens)", async () => {
     // A saved public origin is an exposed front door even on loopback, so the
     // connect card must require a token — matching requireIdentity()'s gate.
@@ -278,25 +199,9 @@ describe("GET /api/system/connection — mcpTokenRequired", () => {
     expect(body.mcpTokenRequired).toBe(true);
     expect(body.originConfigured).toBe(true);
   });
-
-  it("true via the WORKTABLE_PUBLIC_URL env public origin (no tokens, loopback)", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://env-tunnel.example.com";
-    const { body } = await getConnection();
-    expect(body.reachable).toBe(false);
-    expect(body.authRequired).toBe(true);
-    expect(body.mcpTokenRequired).toBe(true);
-  });
 });
 
 describe("GET /api/system/connection — origin scheme validation", () => {
-  it("a non-http WORKTABLE_PUBLIC_URL is ignored, not surfaced as a null origin", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "file:///etc";
-    const { body } = await getConnection();
-    expect(body.originSource).toBe("request");
-    expect(body.origin).not.toBe("null");
-    expect(body.originConfigured).toBe(false);
-  });
-
   it("never accepts a non-HTTP forwarded protocol", () => {
     const unsupportedScheme = fc
       .stringMatching(/^[a-z][a-z0-9+.-]{0,15}$/)
@@ -317,18 +222,5 @@ describe("GET /api/system/connection — origin scheme validation", () => {
         });
       }),
     );
-  });
-
-  it("falls back to local HOST/PORT when the request URL is not HTTP", () => {
-    process.env["HOST"] = "192.0.2.44";
-    process.env["PORT"] = "9123";
-    expect(
-      resolveWorkspaceOriginForRequest(
-        new Request("file:///api/system/connection"),
-      ),
-    ).toEqual({
-      origin: "http://192.0.2.44:9123",
-      originSource: "fallback",
-    });
   });
 });

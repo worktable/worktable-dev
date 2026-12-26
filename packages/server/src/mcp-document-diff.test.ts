@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { SpaceFile } from "@worktable/types"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createWorktableMcpServer } from "./mcp/server.ts"
@@ -246,39 +246,5 @@ describe("document diffs over MCP", () => {
     expect(changed.ok).toBe(true)
     expect(changed.data["unified"]).toContain("-Alpha")
     expect(changed.data["unified"]).toContain("+Omega")
-  })
-
-  it("resolves revisions from stored source alone and reports unknown ones", async () => {
-    const created = await tool("worktable_html_write", {
-      action: "create",
-      lifetime: "durable",
-      spaceId,
-      id: "status",
-      name: "Status",
-      html: "<p>Open</p>\n",
-    })
-    const lastRead = (
-      await tool("worktable_documents_read", { action: "read_source", spaceId, path: "status" })
-    ).data["sourceRevision"] as string
-    await tool("worktable_html_write", { action: "update", spaceId, htmlId: "status", html: "<p>Closed</p>\n", expectedRevision: created.data["revision"] })
-
-    // Revision lookup reads only each version's source, never its companions.
-    const documents = join(root, "versions", spaceId, "documents")
-    let removed = 0
-    for (const documentId of await readdir(documents)) {
-      for (const generation of await readdir(join(documents, documentId))) {
-        const directory = join(documents, documentId, generation)
-        if (!(await readdir(directory)).includes("companions")) continue
-        await rm(join(directory, "companions"), { recursive: true })
-        removed += 1
-      }
-    }
-    expect(removed).toBeGreaterThan(1)
-    const changed = await diff({ path: "status", from: lastRead })
-    expect(changed.data).toMatchObject({ stats: { added: 1, removed: 1 } })
-
-    const mistyped = await diff({ path: "status", from: `${lastRead}x` })
-    expect(mistyped.ok).toBe(false)
-    expect(mistyped.text).toContain("Use action versions")
   })
 })

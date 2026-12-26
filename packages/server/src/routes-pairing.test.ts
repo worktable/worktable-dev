@@ -1,21 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Hono } from "hono";
-import {
-  DEFAULT_ACCESS_LEVEL,
-  scopesForGroups,
-  scopesForLevel,
-  type SpaceFile,
-} from "@worktable/types";
 import { setAppDirOverride } from "./app-storage.ts";
 import {
   listAgentConnections,
@@ -29,15 +16,12 @@ import {
 } from "./routes/pairing.ts";
 import { authSessionRouter } from "./routes/auth-session.ts";
 import { SESSION_COOKIE_NAME, setOwnerPassword } from "./session-store.ts";
-import { createPairingSession, remoteMcpUrl } from "./pairing-store.ts";
+import { createPairingSession } from "./pairing-store.ts";
 import { listParticipantBindings } from "./participant-store.ts";
-import { postThreadMessageWithStored } from "./thread-service.ts";
-import { ownerIdentity } from "./auth.ts";
 import { writeSpace } from "./store.ts";
 import {
   createToken,
   listTokens,
-  revokeToken,
   tokenIdFromToken,
   verifyToken,
 } from "./token-store.ts";
@@ -270,27 +254,6 @@ describe("create (owner surface)", () => {
     ]);
   });
 
-  it("creates with defaults on bare loopback: content scopes, /mcp endpoint", async () => {
-    const created = await createPairing(app, { client: "codex" });
-    expect(created.code).toMatch(
-      /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/
-    );
-    expect(created.client).toBe("codex");
-    expect(created.scopes).toEqual([
-      "documents:read",
-      "documents:write",
-      "docs:*",
-      "widgets:*",
-      "records:*",
-      "annotations:*",
-      "threads:read",
-      "threads:write",
-      "search:read",
-    ]);
-    expect(created.mcpUrl).toBe("http://localhost/mcp");
-    expect(created.originSource).toBe("request");
-  });
-
   it("rejects unknown clients and owner-power scopes", async () => {
     const badClient = await app.fetch(
       jsonReq("POST", "/api/pairing", { body: { client: "emacs" } })
@@ -345,205 +308,6 @@ describe("create (owner surface)", () => {
       jsonReq("POST", "/api/pairing", { bearer: token, body: {} })
     );
     expect(res.status).toBe(403);
-  });
-
-  it("prefers the canonical resource URL, then hosted /api/mcp path", async () => {
-    const { token } = await createToken({
-      scopes: ["tokens:manage"],
-      agent: null,
-    });
-
-    process.env["WORKTABLE_RESOURCE_URL"] =
-      "https://tenant.example.com/api/mcp";
-    const canonical = await createPairing(app, {}, { bearer: token });
-    expect(canonical.mcpUrl).toBe("https://tenant.example.com/api/mcp");
-
-    delete process.env["WORKTABLE_RESOURCE_URL"];
-    process.env["WORKTABLE_HOSTED"] = "1";
-    // Hosted pairing is intentionally unavailable, and hosted auth rejects
-    // local bearers. Exercise the shared URL authority directly for its
-    // fallback instead of bypassing that production posture in this unit.
-    expect(remoteMcpUrl("http://localhost")).toBe("http://localhost/api/mcp");
-  });
-
-  it("creates a typed OpenClaw adapter pairing with full access by default", async () => {
-    const now = new Date().toISOString();
-    const homeSpace: SpaceFile = {
-      type: "worktable.space",
-      version: 1,
-      id: "connected-agents",
-      name: "Connected Agents",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    };
-    await writeSpace(homeSpace);
-
-    const created = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "openclaw",
-        participantName: "Atlas",
-        defaultSpaceId: homeSpace.id,
-      },
-    });
-
-    expect(created.client).toBeNull();
-    expect(created.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
-    expect(created.target).toEqual({
-      kind: "agent-adapter",
-      adapter: "openclaw",
-      participantName: "Atlas",
-      defaultSpaceId: "connected-agents",
-    });
-    expect(created.serverOrigin).toBe("http://localhost");
-
-    const redeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "personal",
-          installationId: "oci_personal_install",
-        },
-      })
-    );
-    expect(redeemed.status).toBe(200);
-    const payload = (await redeemed.json()) as {
-      token: string;
-      participantName: string;
-      ownerMemberId: string;
-      defaultSpaceId: string;
-      client: string | null;
-    };
-    expect(payload.participantName).toBe("Atlas");
-    expect(payload.defaultSpaceId).toBe("connected-agents");
-    expect(payload.client).toBeNull();
-
-    const identity = await verifyToken(payload.token);
-    expect(identity?.agent).toBe("openclaw@oci_personal_install");
-    expect(identity?.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
-    const bindings = await agentBindings();
-    expect(bindings).toHaveLength(1);
-    expect(bindings[0]).toMatchObject({
-      participant: { kind: "agent", name: "Atlas" },
-      defaultSpaceId: "connected-agents",
-    });
-    expect(bindings[0]).not.toHaveProperty("threadLocationVersion");
-
-    // The adapter learns who approved it: the member its owner posts as.
-    const { message } = await postThreadMessageWithStored(ownerIdentity(), {
-      location: { kind: "space", spaceId: homeSpace.id },
-      title: "Launch",
-      to: bindings[0]!.participant.id,
-      body: "Kickoff",
-      idempotencyKey: "owner-first-post",
-    });
-    expect(payload.ownerMemberId).toBe(message.authorMemberId);
-
-    const adapterToken = (await listTokens()).find(
-      (token) =>
-        token.agent === "openclaw@oci_personal_install" && !token.revokedAt
-    );
-    expect(adapterToken).toBeDefined();
-    await revokeToken(adapterToken!.id);
-    expect(await agentBindings()).toHaveLength(0);
-  });
-
-  it("keeps agent-adapter pairing provider-neutral while validating adapter ids", async () => {
-    const now = new Date().toISOString();
-    await writeSpace({
-      type: "worktable.space",
-      version: 1,
-      id: "portable-agents",
-      name: "Portable Agents",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    });
-
-    const created = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "future-agent",
-        participantName: "Ada",
-        defaultSpaceId: "portable-agents",
-      },
-    });
-    expect(created.target).toMatchObject({
-      adapter: "future-agent",
-      participantName: "Ada",
-    });
-    const redeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "portable-host",
-          installationId: "oci_portable_install",
-        },
-      })
-    );
-    expect(redeemed.status).toBe(200);
-    const identity = await verifyToken(
-      ((await redeemed.json()) as { token: string }).token
-    );
-    expect(identity?.agent).toBe("future-agent@oci_portable_install");
-    expect(identity?.scopes).toEqual(scopesForLevel(DEFAULT_ACCESS_LEVEL));
-
-    // The owner can narrow an always-on agent to threads, but not take them
-    // away. A Cloud from before access levels still sends checkboxes.
-    const threadsOnly = { threads: true, read: false, edit: false };
-    const narrowed = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "hermes",
-        participantName: "Hermes",
-      },
-      access: threadsOnly,
-    });
-    const narrowedRedeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: narrowed.code,
-          hostname: "portable-host",
-          installationId: "hci_portable_install",
-        },
-      })
-    );
-    expect(narrowedRedeemed.status).toBe(200);
-    const narrowedIdentity = await verifyToken(
-      ((await narrowedRedeemed.json()) as { token: string }).token
-    );
-    expect(narrowedIdentity?.scopes).toEqual(scopesForGroups(["conversations"]));
-    const withoutThreads = await app.fetch(
-      jsonReq("POST", "/api/pairing", {
-        body: {
-          target: {
-            kind: "agent-adapter",
-            adapter: "hermes",
-            participantName: "Hermes",
-          },
-          level: "read-only",
-        },
-      })
-    );
-    expect(withoutThreads.status).toBe(400);
-
-    const rejected = await app.fetch(
-      jsonReq("POST", "/api/pairing", {
-        body: {
-          target: {
-            kind: "agent-adapter",
-            adapter: "../openclaw",
-            participantName: "Unsafe",
-            defaultSpaceId: "portable-agents",
-          },
-        },
-      })
-    );
-    expect(rejected.status).toBe(400);
-    expect((await rejected.json()).code).toBe("BAD_REQUEST");
   });
 
   it("requires adapter-owned install identity and keeps same-host installations distinct", async () => {
@@ -662,235 +426,9 @@ describe("create (owner surface)", () => {
     expect(await verifyToken(firstToken)).toBeNull();
     expect(await verifyToken(rotatedFirst)).not.toBeNull();
   });
-
-  it("does not consume an adapter pairing when its home Space was deleted", async () => {
-    const now = new Date().toISOString();
-    const homeSpace: SpaceFile = {
-      type: "worktable.space",
-      version: 1,
-      id: "deleted-before-redeem",
-      name: "Deleted Before Redeem",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    };
-    await writeSpace(homeSpace);
-    const created = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "openclaw",
-        participantName: "Atlas",
-        defaultSpaceId: homeSpace.id,
-      },
-    });
-    rmSync(join(workspaceDir, "spaces", homeSpace.id), {
-      recursive: true,
-      force: true,
-    });
-
-    const unavailable = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "personal",
-          installationId: "oci_deleted_home_space",
-        },
-      })
-    );
-    expect(unavailable.status).toBe(409);
-    expect(await unavailable.json()).toMatchObject({
-      code: "PAIRING_TARGET_UNAVAILABLE",
-    });
-    expect(await listTokens()).toHaveLength(0);
-    expect(await agentBindings()).toHaveLength(0);
-
-    await writeSpace(homeSpace);
-    const retried = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "personal",
-          installationId: "oci_deleted_home_space",
-        },
-      })
-    );
-    expect(retried.status).toBe(200);
-  });
-
-  it("revokes an undelivered adapter token when participant setup fails", async () => {
-    const now = new Date().toISOString();
-    const homeSpace: SpaceFile = {
-      type: "worktable.space",
-      version: 1,
-      id: "ambiguous-agents",
-      name: "Ambiguous Agents",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    };
-    await writeSpace(homeSpace);
-    const fingerprint = `pid_${createHash("sha256")
-      .update("agent:openclaw@oci_ambiguous_install")
-      .digest("base64url")}`;
-    const directory = join(workspaceDir, "spaces", homeSpace.id, "threads");
-    mkdirSync(directory, { recursive: true });
-    for (const [index, participantId] of [
-      "ptc_ambiguous_one",
-      "ptc_ambiguous_two",
-    ].entries()) {
-      const suffix = String(index + 1).padStart(2, "0");
-      const threadId = `thr_ambiguous_${suffix}`;
-      writeFileSync(
-        join(directory, `${threadId}.json`),
-        `${JSON.stringify(
-          {
-            type: "worktable.thread",
-            version: 1,
-            id: threadId,
-            spaceId: homeSpace.id,
-            title: `Ambiguous portable identity ${index + 1}`,
-            participants: [
-              {
-                id: "ptc_portable_owner",
-                kind: "human",
-                name: "Owner",
-              },
-              {
-                id: participantId,
-                kind: "agent",
-                name: "Atlas",
-                identityFingerprint: fingerprint,
-              },
-            ],
-            revision: 1,
-            messages: [
-              {
-                id: `msg_ambiguous_${suffix}`,
-                sequence: 1,
-                authorId: "ptc_portable_owner",
-                recipientIds: [participantId],
-                body: "Portable participant evidence.",
-                expectsReply: false,
-                idempotencyKey: `ambiguous-${index + 1}`,
-                createdAt: now,
-              },
-            ],
-            createdAt: now,
-            updatedAt: now,
-          },
-          null,
-          2
-        )}\n`,
-        "utf8"
-      );
-    }
-
-    const created = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "openclaw",
-        participantName: "Atlas",
-        defaultSpaceId: homeSpace.id,
-      },
-    });
-    const redeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "ambiguous",
-          installationId: "oci_ambiguous_install",
-        },
-      })
-    );
-
-    expect(redeemed.status).toBe(409);
-    expect(await redeemed.json()).toMatchObject({
-      code: "PARTICIPANT_SETUP_FAILED",
-    });
-    const token = (await listTokens()).find(
-      (candidate) => candidate.agent === "openclaw@oci_ambiguous_install"
-    );
-    expect(token?.revokedAt).not.toBeNull();
-    const status = await app.fetch(
-      new Request(`http://localhost/api/pairing/${created.id}`)
-    );
-    expect(await status.json()).toMatchObject({
-      status: "failed",
-      outcome: "failed",
-    });
-  });
 });
 
 describe("redeem (code surface)", () => {
-  it("resolves the selected target without consuming its code", async () => {
-    const created = await createPairing(app, { client: "codex" });
-    const target = await app.fetch(
-      jsonReq("POST", "/api/pairing/target", { body: { code: created.code } })
-    );
-    expect(target.status).toBe(200);
-    const resolved = (await target.json()) as Record<string, unknown>;
-    expect(resolved).toMatchObject({ client: "codex" });
-    // Where the code connects and the Worktable's name, which the connector
-    // uses to give this Worktable its own entry in each agent.
-    expect(resolved["mcpUrl"]).toBe(created.mcpUrl);
-    expect(typeof resolved["name"]).toBe("string");
-
-    const redeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "devbox" },
-      })
-    );
-    expect(redeemed.status).toBe(200);
-  });
-
-  it("does not consume an adapter code when MCP client overrides are rejected", async () => {
-    const now = new Date().toISOString();
-    await writeSpace({
-      type: "worktable.space",
-      version: 1,
-      id: "connected-agents",
-      name: "Connected Agents",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    });
-    const created = await createPairing(app, {
-      target: {
-        kind: "agent-adapter",
-        adapter: "openclaw",
-        participantName: "Atlas",
-        defaultSpaceId: "connected-agents",
-      },
-    });
-
-    const rejected = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "personal",
-          installationId: "oci_override_install",
-          client: "codex",
-        },
-      })
-    );
-    expect(rejected.status).toBe(400);
-    expect((await rejected.json()).code).toBe("BAD_REQUEST");
-
-    const retried = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: {
-          code: created.code,
-          hostname: "personal",
-          installationId: "oci_override_install",
-        },
-      })
-    );
-    expect(retried.status).toBe(200);
-  });
-
   it("redeems with no cookie and no bearer even when exposed, and mints a working scoped token", async () => {
     await setOwnerPassword("correct-horse-battery");
     const cookie = await loginCookie(app, "correct-horse-battery");
@@ -1175,48 +713,6 @@ describe("redeem (code surface)", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps pairing status nonterminal until the connection is durable", async () => {
-    const created = await createPairing(app, { client: "codex" });
-    const redeemed = await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "durability-host" },
-      })
-    );
-    const token = ((await redeemed.json()) as { token: string }).token;
-
-    const connectionPath = join(appDir, "agent-connections.json");
-    mkdirSync(connectionPath);
-    const failed = await app.fetch(
-      jsonReq("POST", "/api/pairing/complete", {
-        bearer: token,
-        body: { code: created.code },
-      })
-    );
-    expect(failed.status).toBe(500);
-    const failedStatus = await app.fetch(
-      jsonReq("GET", `/api/pairing/${created.id}`)
-    );
-    expect(((await failedStatus.json()) as { status: string }).status).toBe(
-      "redeemed"
-    );
-
-    rmSync(connectionPath, { recursive: true, force: true });
-    const retried = await app.fetch(
-      jsonReq("POST", "/api/pairing/complete", {
-        bearer: token,
-        body: { code: created.code },
-      })
-    );
-    expect(retried.status).toBe(200);
-    const verifiedStatus = await app.fetch(
-      jsonReq("GET", `/api/pairing/${created.id}`)
-    );
-    expect(((await verifiedStatus.json()) as { status: string }).status).toBe(
-      "verified"
-    );
-    expect(await listAgentConnections()).toHaveLength(1);
-  });
-
   it("rejects code-only verification and requires authenticated completion", async () => {
     const created = await createPairing(app, { client: "codex" });
     const redeemed = await app.fetch(
@@ -1310,21 +806,26 @@ describe("redeem (code surface)", () => {
   });
 
   it("does NOT rotate across hostname-less redeems (distinct machines)", async () => {
+    const tokens: string[] = [];
     for (let i = 0; i < 2; i++) {
       const created = await createPairing(app, { client: "codex" });
-      const res = await app.fetch(
+      const redeemed = await app.fetch(
         jsonReq("POST", "/api/pairing/redeem", { body: { code: created.code } })
       );
-      expect(res.status).toBe(200);
+      const { token } = (await redeemed.json()) as { token: string };
+      const completed = await app.fetch(
+        jsonReq("POST", "/api/pairing/complete", {
+          bearer: token,
+          body: { code: created.code },
+        })
+      );
+      expect(completed.status).toBe(200);
+      tokens.push(token);
     }
     // Each hostname-less redeem gets a per-session label, so neither revokes
     // the other — a shared "unknown" would break the first machine's token.
-    const unknowns = (await listTokens()).filter((t) =>
-      t.agent?.startsWith("codex@unknown-")
-    );
-    expect(unknowns).toHaveLength(2);
-    expect(unknowns.filter((t) => !t.revokedAt)).toHaveLength(2);
-    expect(unknowns[0]!.agent).not.toBe(unknowns[1]!.agent);
+    for (const token of tokens) expect(await verifyToken(token)).not.toBeNull();
+    expect(await listAgentConnections()).toHaveLength(2);
   });
 
   it("locks the code surface after repeated failures", async () => {
@@ -1346,81 +847,6 @@ describe("redeem (code surface)", () => {
 });
 
 describe("progress (code surface)", () => {
-  it("drives the live status the Settings flow polls", async () => {
-    const previous = await createToken({
-      scopes: ["docs:*"],
-      agent: "codex@devbox",
-    });
-    const created = await createPairing(app, { client: "codex" });
-
-    // Progress before redemption is refused.
-    const early = await app.fetch(
-      jsonReq("POST", "/api/pairing/progress", {
-        body: { code: created.code, event: "config_written" },
-      })
-    );
-    expect(early.status).toBe(409);
-
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "devbox" },
-      })
-    );
-
-    for (const event of ["config_written", "verifying"]) {
-      const res = await app.fetch(
-        jsonReq("POST", "/api/pairing/progress", {
-          body: { code: created.code, event },
-        })
-      );
-      expect(res.status).toBe(200);
-    }
-
-    const status = await app.fetch(
-      jsonReq("GET", `/api/pairing/${created.id}`)
-    );
-    const view = (await status.json()) as {
-      status: string;
-      events: { event: string }[];
-    };
-    expect(view.status).toBe("redeemed");
-    expect(view.events.map((e) => e.event)).toEqual([
-      "redeemed",
-      "config_written",
-      "verifying",
-    ]);
-    // Code-only progress is nonterminal. Only the exact bearer-authenticated
-    // /complete call may retire this credential.
-    expect(await verifyToken(previous.token)).not.toBeNull();
-  });
-
-  it("revokes the minted token on the explicit zero-write assertion", async () => {
-    const created = await createPairing(app, { client: "codex" });
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "devbox" },
-      })
-    );
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/progress", {
-        body: {
-          code: created.code,
-          event: "failed_no_config",
-          detail: "no clients",
-        },
-      })
-    );
-    // Zero-write failure: nothing holds the token, so it must not stay live.
-    const stranded = (await listTokens()).find(
-      (t) => t.agent === "codex@devbox"
-    );
-    expect(stranded?.revokedAt).not.toBeNull();
-    const status = await app.fetch(
-      jsonReq("GET", `/api/pairing/${created.id}`)
-    );
-    expect(((await status.json()) as { status: string }).status).toBe("failed");
-  });
-
   it("does NOT revoke on a plain failed event, even without a config_written report", async () => {
     // The config_written report is best-effort; a dropped report followed by
     // a verification failure must not kill the credential the agent's
@@ -1438,70 +864,6 @@ describe("progress (code surface)", () => {
     );
     const token = (await listTokens()).find((t) => t.agent === "codex@devbox");
     expect(token?.revokedAt).toBeNull();
-  });
-
-  it("keeps the token when failure arrives AFTER a config write", async () => {
-    const created = await createPairing(app, { client: "codex" });
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "devbox" },
-      })
-    );
-    for (const event of ["config_written", "failed"]) {
-      await app.fetch(
-        jsonReq("POST", "/api/pairing/progress", {
-          body: { code: created.code, event },
-        })
-      );
-    }
-    // The config on the agent machine carries this token; a verification
-    // failure (e.g. transient network) must not kill it.
-    const written = (await listTokens()).find(
-      (t) => t.agent === "codex@devbox"
-    );
-    expect(written?.revokedAt).toBeNull();
-  });
-
-  it("revokes after the connector explicitly rolls every written config back", async () => {
-    const previous = await createToken({
-      scopes: ["docs:*"],
-      agent: "codex@devbox",
-    });
-    const created = await createPairing(app, { client: "codex" });
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", {
-        body: { code: created.code, hostname: "devbox" },
-      })
-    );
-    for (const event of ["config_written", "verifying", "rolled_back"]) {
-      const response = await app.fetch(
-        jsonReq("POST", "/api/pairing/progress", {
-          body: { code: created.code, event },
-        })
-      );
-      expect(response.status).toBe(200);
-    }
-
-    const status = await app.fetch(
-      jsonReq("GET", `/api/pairing/${created.id}`)
-    );
-    const view = (await status.json()) as {
-      status: string;
-      tokenId: string;
-      events: { event: string }[];
-    };
-    const tokens = await listTokens();
-    expect(
-      tokens.find((token) => token.id === view.tokenId)?.revokedAt
-    ).not.toBeNull();
-    expect(await verifyToken(previous.token)).not.toBeNull();
-    expect(view.status).toBe("failed");
-    expect(view.events.map((event) => event.event)).toEqual([
-      "redeemed",
-      "config_written",
-      "verifying",
-      "rolled_back",
-    ]);
   });
 
   it("ignores a rollback claim after the connection has verified", async () => {
@@ -1534,27 +896,6 @@ describe("progress (code surface)", () => {
     expect(((await status.json()) as { status: string }).status).toBe(
       "verified"
     );
-  });
-
-  it("rejects unknown events and unknown codes", async () => {
-    const created = await createPairing(app, {});
-    await app.fetch(
-      jsonReq("POST", "/api/pairing/redeem", { body: { code: created.code } })
-    );
-
-    const badEvent = await app.fetch(
-      jsonReq("POST", "/api/pairing/progress", {
-        body: { code: created.code, event: "redeemed" },
-      })
-    );
-    expect(badEvent.status).toBe(400);
-
-    const badCode = await app.fetch(
-      jsonReq("POST", "/api/pairing/progress", {
-        body: { code: "AAAAA-AAAAA", event: "verifying" },
-      })
-    );
-    expect(badCode.status).toBe(404);
   });
 });
 

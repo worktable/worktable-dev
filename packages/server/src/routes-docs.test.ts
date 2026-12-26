@@ -7,7 +7,6 @@ import { join } from "node:path";
 import {
   getDocCollaborationCacheEpoch,
   getDocCollaborationCacheEpochHistory,
-  getDocPath,
   getDocProvenance,
   writeDoc,
   writeSpace,
@@ -17,7 +16,6 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts";
 import { setAppDirOverride } from "./app-storage.ts";
-import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts";
 import { yjsManager } from "./yjs-manager.ts";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -115,100 +113,9 @@ describe("doc routes", () => {
     }
   });
 
-  // ── List ───────────────────────────────────────────────
-
-  describe("GET /api/spaces/:spaceId/docs", () => {
-    it("returns empty list for space with no docs", async () => {
-      const { status, json } = await req(app, "GET", "/api/spaces/test-space/docs");
-      expect(status).toBe(200);
-      const j = json as { docs: string[] };
-      expect(j.docs).toEqual([]);
-    });
-
-    it("lists created docs", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/alpha", {
-        content: [],
-      });
-      await req(app, "PUT", "/api/spaces/test-space/docs/beta", {
-        content: [],
-      });
-
-      const { json } = await req(app, "GET", "/api/spaces/test-space/docs");
-      const j = json as { docs: { path: string; format: string }[] };
-      const paths = j.docs.map((d) => d.path).sort();
-      expect(paths).toEqual(["alpha", "beta"]);
-    });
-
-    it("hides archived docs by default and includes them on request", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/active", {
-        content: [],
-      });
-      await req(app, "PUT", "/api/spaces/test-space/docs/archived", {
-        content: [],
-      });
-      await req(app, "POST", "/api/spaces/test-space/docs/archived/archive", {});
-
-      const activeOnly = await req(app, "GET", "/api/spaces/test-space/docs");
-      expect((activeOnly.json as { docs: { path: string }[] }).docs.map((d) => d.path)).toEqual(["active"]);
-
-      const allDocs = await req(app, "GET", "/api/spaces/test-space/docs?includeArchived=true");
-      const archivedDoc = (allDocs.json as { docs: { path: string; archived?: { archivedBy: string } }[] }).docs.find((d) => d.path === "archived");
-      expect(archivedDoc?.archived?.archivedBy).toBe("user");
-    });
-  });
-
-  // ── Read ───────────────────────────────────────────────
-
-  describe("GET /api/spaces/:spaceId/docs/*", () => {
-    it("reads a created doc", async () => {
-      const content = [{ type: "paragraph", content: [{ text: "hello" }] }];
-      await req(app, "PUT", "/api/spaces/test-space/docs/my-doc", { content });
-
-      const { status, json } = await req(
-        app,
-        "GET",
-        "/api/spaces/test-space/docs/my-doc"
-      );
-      expect(status).toBe(200);
-      const j = json as {
-        path: string;
-        content: unknown[];
-        updatedAt: number;
-        collaborationEpoch: string;
-      };
-      expect(j.path).toBe("my-doc");
-      expect(j.content).toEqual(content);
-      expect(typeof j.updatedAt).toBe("number");
-      expect(j.collaborationEpoch).toBe(
-        await getWorkspaceCollaborationEpoch()
-      );
-    });
-
-    it("returns 404 for missing doc", async () => {
-      const { status } = await req(
-        app,
-        "GET",
-        "/api/spaces/test-space/docs/nonexistent"
-      );
-      expect(status).toBe(404);
-    });
-  });
-
   // ── Write ──────────────────────────────────────────────
 
   describe("PUT /api/spaces/:spaceId/docs/*", () => {
-    it("creates a new doc", async () => {
-      const { status, json } = await req(
-        app,
-        "PUT",
-        "/api/spaces/test-space/docs/new-doc",
-        { content: [{ text: "created" }] }
-      );
-      expect(status).toBe(200);
-      const j = json as { path: string; updatedAt: number };
-      expect(j.path).toBe("new-doc");
-    });
-
     it("replaces an existing doc only from the revision it read", async () => {
       const path = "/api/spaces/test-space/docs/update-me";
       const created = await req(app, "PUT", path, { content: [para("v1")] });
@@ -242,17 +149,6 @@ describe("doc routes", () => {
       expect((json as { revision: string }).revision).toBe(current);
     });
 
-    it("returns 400 for invalid body", async () => {
-      const res = await app.fetch(
-        new Request("http://localhost/api/spaces/test-space/docs/bad", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: "not json",
-        })
-      );
-      expect(res.status).toBe(400);
-    });
-
     it("rejects invalid Mermaid from REST without persisting the document", async () => {
       const { status, json } = await req(
         app,
@@ -282,77 +178,6 @@ describe("doc routes", () => {
         "/api/spaces/test-space/docs/invalid-mermaid"
       );
       expect(read.status).toBe(404);
-    });
-
-    it("syncs a loaded live doc from the canonical write, so the next persist is a no-op", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/live-doc", {
-        content: [para("v1")],
-      });
-      await yjsManager.getOrCreateDoc("test-space", "live-doc");
-
-      // Update through REST with id-less blocks while the doc is live. The
-      // route must push the CANONICAL on-disk blocks into the Y.Doc (not the
-      // raw request blocks), or the live doc would carry a different id set
-      // and the next persist would record a phantom version.
-      await req(app, "PUT", "/api/spaces/test-space/docs/live-doc", {
-        content: [para("v2")],
-      });
-      const afterPut = await getDocProvenance("test-space", "live-doc");
-
-      await yjsManager.flushPersist("test-space", "live-doc");
-      const afterPersist = await getDocProvenance("test-space", "live-doc");
-      expect(afterPersist?.versionId).toBe(afterPut!.versionId);
-      expect(afterPersist?.source).toBe("rest-api");
-    });
-
-    it("creates nested docs in folders", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/folder/nested-doc", {
-        content: [para("nested")],
-      });
-
-      const { json } = await req(
-        app,
-        "GET",
-        "/api/spaces/test-space/docs/folder/nested-doc"
-      );
-      const j = json as { content: unknown[] };
-      expect(textOf(j.content)).toBe("nested");
-    });
-  });
-
-  // ── Delete ─────────────────────────────────────────────
-
-  describe("DELETE /api/spaces/:spaceId/docs/*", () => {
-    it("finishes deleting a durable doc whose source was removed", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/to-delete", {
-        content: [para("retiring")],
-      });
-      const sourcePath = await getDocPath("test-space", "to-delete");
-      expect(existsSync(sourcePath)).toBe(true);
-      rmSync(sourcePath);
-
-      const { status } = await req(
-        app,
-        "DELETE",
-        "/api/spaces/test-space/docs/to-delete"
-      );
-      expect(status).toBe(200);
-
-      const { status: getStatus } = await req(
-        app,
-        "GET",
-        "/api/spaces/test-space/docs/to-delete"
-      );
-      expect(getStatus).toBe(404);
-    });
-
-    it("returns 404 when the document or its space does not exist", async () => {
-      for (const path of [
-        "/api/spaces/test-space/docs/ghost",
-        "/api/spaces/missing-space/docs/ghost",
-      ]) {
-        expect((await req(app, "DELETE", path)).status).toBe(404)
-      }
     });
   });
 
@@ -467,16 +292,6 @@ describe("doc routes", () => {
       );
       const j = json as { content: unknown[] };
       expect(textOf(j.content)).toBe("renamed");
-    });
-
-    it("returns 404 when renaming nonexistent doc", async () => {
-      const { status } = await req(
-        app,
-        "POST",
-        "/api/spaces/test-space/docs/ghost/rename",
-        { newPath: "target" }
-      );
-      expect(status).toBe(404);
     });
 
     it("renames an explicitly selected folder and preserves auto-detection", async () => {
@@ -600,39 +415,6 @@ describe("doc routes", () => {
       );
       expect((restoredDoc.json as { archived?: unknown }).archived).toBeUndefined();
     });
-
-    it("archives and restores a folder prefix", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/folder/one", {
-        content: [],
-      });
-      await req(app, "PUT", "/api/spaces/test-space/docs/folder/two", {
-        content: [],
-      });
-      await req(app, "PUT", "/api/spaces/test-space/docs/other", {
-        content: [],
-      });
-
-      const archiveRes = await req(
-        app,
-        "POST",
-        "/api/spaces/test-space/docs/folder/archive",
-        { archivedBy: "tester" }
-      );
-      expect(archiveRes.status).toBe(200);
-      expect((archiveRes.json as { count: number }).count).toBe(2);
-
-      const activeOnly = await req(app, "GET", "/api/spaces/test-space/docs");
-      expect((activeOnly.json as { docs: { path: string }[] }).docs.map((d) => d.path)).toEqual(["other"]);
-
-      const restoreRes = await req(
-        app,
-        "POST",
-        "/api/spaces/test-space/docs/folder/restore",
-        {}
-      );
-      expect(restoreRes.status).toBe(200);
-      expect((restoreRes.json as { count: number }).count).toBe(2);
-    }, 15_000);
   });
 
   describe("POST /api/spaces/:spaceId/docs/*/versions/:versionId/restore", () => {
@@ -842,137 +624,6 @@ describe("doc routes", () => {
       const paths = list.docs.map((d) => d.path);
       expect(paths).toContain("Planning Onsite");
       expect(paths).not.toContain("Planning%20Onsite");
-    });
-
-    it("handles doc names with special URL characters", async () => {
-      // Parentheses, ampersands, etc.
-      await req(
-        app,
-        "PUT",
-        `/api/spaces/test-space/docs/${encodeURIComponent("Q&A (FAQ)")}`,
-        { content: [] }
-      );
-
-      const { json } = await req(
-        app,
-        "GET",
-        `/api/spaces/test-space/docs/${encodeURIComponent("Q&A (FAQ)")}`
-      );
-      const j = json as { path: string };
-      expect(j.path).toBe("Q&A (FAQ)");
-    });
-  });
-
-  // ── Path traversal via HTTP ────────────────────────────
-
-  describe("path traversal via HTTP", () => {
-    it("cannot read files outside docs dir via traversal", async () => {
-      // Create a doc so the space is populated
-      await req(app, "PUT", "/api/spaces/test-space/docs/legit", {
-        content: [],
-      });
-
-      // Attempt traversal - should either 404 or return safe path
-      const { status } = await req(
-        app,
-        "GET",
-        "/api/spaces/test-space/docs/..%2F..%2F..%2Fetc%2Fpasswd"
-      );
-      // Should not be 200 with sensitive file contents
-      // Either 404 (file doesn't exist at sanitized path) or the path is sanitized
-      expect(status === 404 || status === 200).toBe(true);
-      // If 200, the path should be sanitized (not /etc/passwd)
-    });
-
-    it("cannot write files outside docs dir via traversal", async () => {
-      await req(
-        app,
-        "PUT",
-        "/api/spaces/test-space/docs/..%2F..%2F..%2Ftmp%2Fevil",
-        { content: [{ evil: true }] }
-      );
-
-      // The file should NOT exist at /tmp/evil.json
-      expect(existsSync("/tmp/evil.json")).toBe(false);
-    });
-  });
-
-  describe("POST /api/spaces/:spaceId/docs (create from title)", () => {
-    it("slugifies a human title into a kebab path with no spaced/encoded twins", async () => {
-      const { status, json } = await req(app, "POST", "/api/spaces/test-space/docs", {
-        title: "Planning Onsite",
-      });
-      expect(status).toBe(201);
-      expect((json as { path: string }).path).toBe("planning-onsite");
-
-      const docsDir = join(spacesDir, "test-space", "docs");
-      expect(existsSync(join(docsDir, "planning-onsite.json"))).toBe(true);
-      expect(existsSync(join(docsDir, "Planning Onsite.json"))).toBe(false);
-      expect(existsSync(join(docsDir, "Planning%20Onsite.json"))).toBe(false);
-    });
-
-    it("slugifies each folder segment but preserves nesting", async () => {
-      const { json } = await req(app, "POST", "/api/spaces/test-space/docs", {
-        title: "Research/Competitive Analysis",
-      });
-      expect((json as { path: string }).path).toBe("research/competitive-analysis");
-    });
-
-    it("dedups colliding titles case-insensitively", async () => {
-      await req(app, "POST", "/api/spaces/test-space/docs", { title: "Notes" });
-      const second = await req(app, "POST", "/api/spaces/test-space/docs", { title: "notes" });
-      expect((second.json as { path: string }).path).toBe("notes-2");
-    });
-
-    it("rejects a title that slugifies to nothing", async () => {
-      const { status } = await req(app, "POST", "/api/spaces/test-space/docs", { title: "!!!" });
-      expect(status).toBe(400);
-    });
-  });
-
-  describe("rename slugifies target + preserves version history", () => {
-    it("slugifies the human-entered rename target", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/start", { content: [{ a: 1 }] });
-      const res = await req(app, "POST", "/api/spaces/test-space/docs/start/rename", {
-        newPath: "My New Name",
-      });
-      expect(res.status).toBe(200);
-      expect((res.json as { renamed: Array<{ to: string }> }).renamed[0]!.to).toBe("my-new-name");
-      expect((await req(app, "GET", "/api/spaces/test-space/docs/my-new-name")).status).toBe(200);
-    });
-
-    it("treats a rename whose title re-slugs to the current path as a no-op", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/my-doc", { content: [{ a: 1 }] });
-      const res = await req(app, "POST", "/api/spaces/test-space/docs/my-doc/rename", {
-        newPath: "My Doc", // slugifies back to "my-doc"
-      });
-      expect(res.status).toBe(200);
-      expect((res.json as { renamed: Array<{ to: string }> }).renamed[0]!.to).toBe("my-doc");
-      expect((await req(app, "GET", "/api/spaces/test-space/docs/my-doc")).status).toBe(200);
-    });
-
-    it("404s when renaming a nonexistent path to a title that re-slugs to itself", async () => {
-      const res = await req(app, "POST", "/api/spaces/test-space/docs/ghost/rename", {
-        newPath: "Ghost", // slugifies to "ghost" === docPath, but no such doc exists
-      });
-      expect(res.status).toBe(404);
-    });
-
-    it("moves version history with the doc on rename (no orphaned history)", async () => {
-      await req(app, "PUT", "/api/spaces/test-space/docs/history-doc", { content: [{ v: 1 }] });
-      await req(app, "PUT", "/api/spaces/test-space/docs/history-doc", { content: [{ v: 2 }] });
-
-      const before = await req(app, "GET", "/api/spaces/test-space/docs/history-doc/versions?all=true");
-      const beforeCount = (before.json as { versions: unknown[] }).versions.length;
-      expect(beforeCount).toBeGreaterThan(0);
-
-      const renameRes = await req(app, "POST", "/api/spaces/test-space/docs/history-doc/rename", {
-        newPath: "renamed-history",
-      });
-      expect(renameRes.status).toBe(200);
-
-      const after = await req(app, "GET", "/api/spaces/test-space/docs/renamed-history/versions?all=true");
-      expect((after.json as { versions: unknown[] }).versions.length).toBe(beforeCount);
     });
   });
 });

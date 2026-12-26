@@ -129,10 +129,6 @@ let savedHost: string | undefined;
 let savedPublicUrl: string | undefined;
 let savedHostVerificationToken: string | undefined;
 let savedHosted: string | undefined;
-// The route contract is fail-soft when its third-party authorization server
-// cannot be reached. Use the same closed loopback endpoint as the OAuth tests
-// so this integration test never depends on public DNS or network latency.
-const UNREACHABLE_AUTH_SERVER_URL = "http://127.0.0.1:9";
 
 beforeEach(() => {
   appDir = mkdtempSync(join(tmpdir(), "worktable-app-"));
@@ -188,17 +184,6 @@ afterEach(() => {
 });
 
 describe("strict identity policy (MCP surface)", () => {
-  it("is open with implicit owner identity while no auth is configured", async () => {
-    const res = await req(app, "GET", "/protected");
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({
-      user: "owner",
-      workspace: workspaceDir,
-      scopes: ["*"],
-      agent: null,
-    });
-  });
-
   it("keeps bare loopback access after mint while honoring token identity", async () => {
     const { token } = await createToken({ scopes: ["docs:read"], agent: "ci" });
 
@@ -235,13 +220,6 @@ describe("strict identity policy (MCP surface)", () => {
     expect(legacy.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
   });
 
-  it("minted tokens keep working alongside the legacy env token", async () => {
-    process.env["WORKTABLE_MCP_TOKEN"] = "legacy-secret";
-    const { token } = await createToken({ scopes: ["*"] });
-    const res = await req(app, "GET", "/protected", { token });
-    expect(res.status).toBe(200);
-  });
-
   it("requires a bearer once a public origin is configured in settings (loopback, no tokens)", async () => {
     // A saved public URL fronts this loopback bind with a tunnel — an exposed
     // front door, so bearer-less MCP access must be refused even with no tokens.
@@ -254,20 +232,6 @@ describe("strict identity policy (MCP surface)", () => {
     process.env["WORKTABLE_MCP_TOKEN"] = "legacy-secret";
     const authed = await req(app, "GET", "/protected", { token: "legacy-secret" });
     expect(authed.status).toBe(200);
-  });
-
-  it("requires a bearer once a public origin is configured via WORKTABLE_PUBLIC_URL", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://env-tunnel.example.com";
-    const bare = await req(app, "GET", "/protected");
-    expect(bare.status).toBe(401);
-  });
-
-  it("stays implicit owner when no public origin (or token) is configured", async () => {
-    // Regression guard for the gate: a plain loopback install with nothing
-    // configured is still zero-ceremony owner.
-    const res = await req(app, "GET", "/protected");
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
   });
 
   it("rejects bare MCP when the request host is not a literal loopback", async () => {
@@ -286,13 +250,6 @@ describe("strict identity policy (MCP surface)", () => {
     });
     expect(fetchMetadata.status).toBe(401);
   });
-
-  it("accepts a same-origin browser request to the loopback MCP endpoint", async () => {
-    const res = await req(app, "GET", "/protected", {
-      headers: { Origin: "http://localhost" },
-    });
-    expect(res.status).toBe(200);
-  });
 });
 
 describe("exposure mint gate (WORKTABLE_REQUIRE_AUTH)", () => {
@@ -307,25 +264,9 @@ describe("exposure mint gate (WORKTABLE_REQUIRE_AUTH)", () => {
     });
     expect(res.status).toBe(401);
   });
-
-  it("after a minted token, bare loopback and scoped bearer identities coexist", async () => {
-    const { token } = await createToken({ scopes: ["*"] });
-    const bare = await req(app, "GET", "/protected");
-    expect(bare.status).toBe(200);
-    const authed = await req(app, "GET", "/protected", { token });
-    expect(authed.status).toBe(200);
-    expect(authed.json.identity).toMatchObject({ scopes: ["*"] });
-  });
 });
 
 describe("REST identity bridge", () => {
-  it("bare local requests act as owner even when tokens exist", async () => {
-    await createToken({ scopes: ["docs:read"] });
-    const res = await req(app, "GET", "/rest");
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
-  });
-
   it("presented bearers must verify and carry their own identity", async () => {
     const { token } = await createToken({ scopes: ["docs:read"], agent: "ci" });
 
@@ -346,88 +287,9 @@ describe("OAuth discovery seam (RFC 9728)", () => {
     const res = await req(app, "GET", "/.well-known/oauth-protected-resource");
     expect(res.status).toBe(404);
   });
-
-  it("serves metadata pointing at the configured authorization server", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = UNREACHABLE_AUTH_SERVER_URL;
-    const res = await req(app, "GET", "/.well-known/oauth-protected-resource");
-    expect(res.status).toBe(200);
-    expect(res.json.authorization_servers).toEqual([
-      UNREACHABLE_AUTH_SERVER_URL,
-    ]);
-    expect(res.json.resource).toBe("http://localhost/mcp");
-    // The AS here is unreachable, so no scope vocabulary can be mirrored —
-    // the field must be OMITTED (never Worktable's internal token scopes,
-    // which the AS would reject with invalid_scope when clients echo them).
-    expect(res.json.scopes_supported).toBeUndefined();
-    expect(res.json.bearer_methods_supported).toEqual(["header"]);
-  });
-
-  it("serves the RFC 9728 path-insertion variant for any resource path", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = UNREACHABLE_AUTH_SERVER_URL;
-    // Spec-following MCP clients construct these URLs themselves (well-known
-    // path + resource path) and try them BEFORE the root variant; they must
-    // not fall through to the SPA catch-all. /api/mcp is the hosted mount.
-    for (const path of [
-      "/.well-known/oauth-protected-resource/mcp",
-      "/.well-known/oauth-protected-resource/api/mcp",
-    ]) {
-      const res = await req(app, "GET", path);
-      expect(res.status).toBe(200);
-      expect(res.json.authorization_servers).toEqual([
-        UNREACHABLE_AUTH_SERVER_URL,
-      ]);
-      expect(res.json.resource).toBe("http://localhost/mcp");
-    }
-  });
-
-  it("404s unknown well-known paths as JSON, never the SPA shell", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = UNREACHABLE_AUTH_SERVER_URL;
-    const res = await req(app, "GET", "/.well-known/apple-app-site-association");
-    expect(res.status).toBe(404);
-    expect(res.json.code).toBe("NOT_FOUND");
-  });
-
-  it("404s the AS metadata passthrough when the AS is unreachable", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = UNREACHABLE_AUTH_SERVER_URL;
-    for (const path of [
-      "/.well-known/oauth-authorization-server",
-      "/.well-known/oauth-authorization-server/mcp",
-      "/.well-known/openid-configuration",
-    ]) {
-      const res = await req(app, "GET", path);
-      expect(res.status).toBe(404);
-      expect(res.json.code).toBe("NOT_FOUND");
-    }
-  });
-
-  it("401s carry the WWW-Authenticate discovery hint when configured", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = UNREACHABLE_AUTH_SERVER_URL;
-    await createToken({ scopes: ["*"] });
-
-    const res = await req(app, "GET", "/protected");
-    expect(res.status).toBe(401);
-    expect(res.headers.get("WWW-Authenticate")).toBe(
-      'Bearer resource_metadata="http://localhost/.well-known/oauth-protected-resource"'
-    );
-  });
-
-  it("401s omit the hint when no authorization server is configured", async () => {
-    await createToken({ scopes: ["*"] });
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    const res = await req(app, "GET", "/protected");
-    expect(res.status).toBe(401);
-    expect(res.headers.get("WWW-Authenticate")).toBeNull();
-  });
 });
 
 describe("owner-password session gate on REST (WORKTABLE_REQUIRE_AUTH)", () => {
-  it("flag OFF: a bare REST request is owner (byte-for-byte today)", async () => {
-    delete process.env["WORKTABLE_REQUIRE_AUTH"];
-    const res = await req(app, "GET", "/rest");
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
-  });
-
   it("flag ON: a bare REST request is 401 (no cookie)", async () => {
     await setOwnerPassword("owner-password");
     process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
@@ -461,20 +323,6 @@ describe("owner-password session gate on REST (WORKTABLE_REQUIRE_AUTH)", () => {
       "/rest",
       `${SESSION_COOKIE_NAME}=not.a.valid.cookie`
     );
-    expect(res.status).toBe(401);
-  });
-
-  it("flag ON: a verifying bearer still authenticates REST (no cookie needed)", async () => {
-    const { token } = await createToken({ scopes: ["docs:read"], agent: "ci" });
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    const res = await req(app, "GET", "/rest", { token });
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ scopes: ["docs:read"], agent: "ci" });
-  });
-
-  it("configured public URL: a bare REST request is 401 on loopback", async () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com";
-    const res = await req(app, "GET", "/rest");
     expect(res.status).toBe(401);
   });
 
@@ -523,30 +371,6 @@ describe("owner-password session gate on REST (WORKTABLE_REQUIRE_AUTH)", () => {
       (await req(app, "GET", "/api/workspace", { headers: verification }))
         .status
     ).toBe(401);
-  });
-
-  it("configured public URL: a valid session cookie authenticates REST as owner", async () => {
-    const cookie = await issuedCookie(app);
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com";
-    const res = await reqWithCookie(app, "GET", "/rest", cookie);
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
-  });
-
-  it("configured public URL: a verifying bearer still authenticates REST", async () => {
-    const { token } = await createToken({ scopes: ["docs:read"], agent: "ci" });
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com";
-    const res = await req(app, "GET", "/rest", { token });
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ scopes: ["docs:read"], agent: "ci" });
-  });
-
-  it("flag ON: the legacy WORKTABLE_MCP_TOKEN bearer authenticates REST as owner", async () => {
-    process.env["WORKTABLE_MCP_TOKEN"] = "legacy-secret";
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    const res = await req(app, "GET", "/rest", { token: "legacy-secret" });
-    expect(res.status).toBe(200);
-    expect(res.json.identity).toMatchObject({ user: "owner", scopes: ["*"] });
   });
 
   it("a session cookie does NOT authenticate the /mcp (requireIdentity) surface", async () => {

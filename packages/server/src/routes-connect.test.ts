@@ -1,24 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { connectRouter } from "./routes/connect.ts";
-import { resetConnectorBundleCacheForTests } from "./connector-assets.ts";
 import { setAppDirOverride } from "./app-storage.ts";
 import { invalidateServerSettingsCache } from "./settings-store.ts";
 
-// /connect.sh and /connect.mjs are the unauthenticated delivery surface for
-// the remote-agent connector. Under test: origin templating (server-derived,
-// never request/user content beyond forwarded-host resolution), script
-// validity, and bundle resolution via the env override and the dev source
-// fallback.
+// /connect.sh is the unauthenticated delivery surface for the remote-agent
+// connector. Under test: origin templating from the configured public URL. The
+// scripts themselves run in connector-e2e.test.ts.
 
 let tempDir: string;
 let savedEnv: Record<string, string | undefined>;
 let app: Hono;
 
-const ENV_KEYS = ["WORKTABLE_CONNECTOR_BUNDLE", "WORKTABLE_PUBLIC_URL"] as const;
+const ENV_KEYS = ["WORKTABLE_PUBLIC_URL"] as const;
 
 beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), "worktable-connect-routes-"));
@@ -31,7 +28,6 @@ beforeEach(() => {
   // override. Keep this test off the developer's real Worktable installation.
   setAppDirOverride(join(tempDir, "app"));
   invalidateServerSettingsCache();
-  resetConnectorBundleCacheForTests();
   app = new Hono();
   app.route("/", connectRouter);
 });
@@ -43,7 +39,6 @@ afterEach(() => {
   }
   setAppDirOverride(null);
   invalidateServerSettingsCache();
-  resetConnectorBundleCacheForTests();
   if (existsSync(tempDir)) rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -58,32 +53,5 @@ describe("GET /connect.sh", () => {
     expect(body).toContain('ORIGIN="https://wt.example.com"');
     expect(body).toContain("/connect.mjs");
     expect(body).not.toContain("__");
-
-  });
-
-  it("falls back to the request origin when nothing is configured", async () => {
-    const res = await app.fetch(new Request("http://127.0.0.1:7480/connect.sh"));
-    const body = await res.text();
-    expect(body).toContain('ORIGIN="http://127.0.0.1:7480"');
-  });
-});
-
-describe("GET /connect.mjs", () => {
-  it("serves the bundle from the env override", async () => {
-    const bundle = join(tempDir, "bundle.mjs");
-    writeFileSync(bundle, "console.log('connector')\n");
-    process.env["WORKTABLE_CONNECTOR_BUNDLE"] = bundle;
-
-    const res = await app.fetch(new Request("http://localhost/connect.mjs"));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toContain("javascript");
-    expect(await res.text()).toBe("console.log('connector')\n");
-  });
-
-  it("resolves from the dev source tree when no override is set", async () => {
-    const res = await app.fetch(new Request("http://localhost/connect.mjs"));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toContain("javascript");
-    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
   });
 });

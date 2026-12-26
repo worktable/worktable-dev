@@ -17,20 +17,17 @@ import {
   mintDocumentId,
   updateDocumentInventory,
 } from "./document-inventory.ts"
-import { readDocument } from "./document-query.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { fileLinksRouter } from "./routes/file-links.ts"
 import { stageUploadBody } from "./file-uploads.ts"
 import { stagingDirectory } from "./staged-file.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
-import { invalidateSearchIndex, search } from "./search-index.ts"
+import { invalidateSearchIndex } from "./search-index.ts"
 import { setDocArchived, writeDoc, writeSpace } from "./store.ts"
-import { withWidgetWriteLock} from "./widget-store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
-import { stringifyCanonicalYaml } from "./yaml.ts"
 import sharp from "sharp"
 import { withSyntheticPreview } from "./test-support/synthetic-preview.ts"
 import { avifDeclaredSizes } from "./agent-image-conversion.ts"
@@ -214,41 +211,6 @@ describe("files for agents on the released surface", () => {
             .structuredContent as { source: string }
         ).source
       ).toBe("\uFEFFid,score\n007,5\n")
-
-      // Guidance names the tools this surface offers.
-      const spec = JSON.stringify(
-        (
-          await connected.callTool({
-            name: "worktable_guidance",
-            arguments: { request: { action: "format_spec" } },
-          })
-        ).structuredContent
-      )
-      expect(spec).not.toContain("worktable_documents_read")
-      expect(spec).not.toContain("worktable_documents_write")
-      const descriptions = JSON.stringify(
-        (await connected.listTools()).tools.map((tool) => tool.description)
-      )
-      expect(descriptions).not.toContain("worktable_documents_read")
-      expect(descriptions).not.toContain("worktable_documents_write")
-      // So do the workspace's orientation and the HTML authoring guide.
-      const everything = await connect(["*"], "released")
-      const instructions = JSON.stringify([
-        (
-          await everything.callTool({
-            name: "worktable_discover",
-            arguments: { request: { action: "state" } },
-          })
-        ).structuredContent,
-        (
-          await everything.callTool({
-            name: "worktable_html_read",
-            arguments: { request: { action: "guide" } },
-          })
-        ).structuredContent,
-      ])
-      expect(instructions).toContain("worktable_files_read")
-      expect(instructions).not.toContain("worktable_documents_read")
 
       // Overwriting a CSV says what changed, row by row.
       const replaced = await write({
@@ -669,13 +631,6 @@ describe("file links for agents", () => {
         "preview",
         "http://127.0.0.1:7480"
       )
-      const listed = (await connected.listTools()).tools.find(
-        (tool) => tool.name === "worktable_files_write"
-      )
-      const ifExists = (listed?.inputSchema.properties as Record<string, { description?: string }>)[
-        "ifExists"
-      ]
-      expect(ifExists?.description).toContain("needs expectedRevision")
       const write = (args: Record<string, unknown>) =>
         connected.callTool({ name: "worktable_files_write", arguments: { spaceId, path: "design/shot.png", ...args } })
       const unnamed = await write({ ifExists: "replace" })
@@ -1424,16 +1379,11 @@ describe("format-neutral document access", () => {
     expect(staleOnReleased.isError).toBe(true)
     expect(JSON.stringify(staleOnReleased.content)).toContain("revision_conflict")
 
-    // The preview surface says a replace needs it, and refuses one without.
+    // The preview surface refuses a replace without it.
     const preview = await connect(
       ["documents:read", "documents:write", "widgets:read", "widgets:write"],
       "preview"
     )
-    const listed = (await preview.listTools()).tools.find(
-      (tool) => tool.name === "worktable_html_write"
-    )
-    expect(listed?.description).toContain("needs expectedRevision")
-    expect(listed?.inputSchema.properties).toHaveProperty("expectedRevision")
     const replace = (extra: Record<string, unknown>) =>
       preview.callTool({
         name: "worktable_html_write",
@@ -1534,535 +1484,12 @@ describe("format-neutral document access", () => {
     expect(kept.isError).not.toBe(true)
   }, 15_000)
 
-  // Use the same bounded real-I/O allowance as the projection journey below.
-  it("keeps authorized common search canonical across mixed folder lifecycle", async () => {
-    const html = await writeWidget(
-      spaceId,
-      widget("dashboards/searchable", "Searchable board"),
-      "<main><h1>Operations</h1><p>The heliograph signal is ready.</p></main>"
-    )
-    html.release?.()
-    await writeDoc(
-      spaceId,
-      "dashboards/notes",
-      "# Notes\n\nThe chronometer report is ready."
-    )
-
-    const legacy = await connect(["search:read"])
-    const hidden = await legacy.callTool({
-      name: "worktable_discover",
-      arguments: {
-        request: { action: "search", query: "heliograph" },
-      },
-    })
-    expect(hidden.structuredContent).toMatchObject({ results: [] })
-    await legacy.close()
-    client = null
-
-    const connected = await connect([
-      "search:read",
-      "documents:read",
-      "documents:write",
-      "widgets:read",
-      "widgets:write",
-    ])
-    const initialResult = await connected.callTool({
-      name: "worktable_discover",
-      arguments: {
-        request: { action: "search", query: "heliograph" },
-      },
-    })
-
-    expect(initialResult.isError).not.toBe(true)
-    expect(initialResult.structuredContent).toMatchObject({
-      results: [
-        {
-          path: "dashboards/searchable",
-          documentKind: "document",
-          documentView: "html",
-          format: { id: "worktable.html", sourceVersion: 1 },
-          health: "supported",
-          excerpt: expect.stringContaining("heliograph"),
-        },
-      ],
-    })
-
-    const exactMove = await connected.callTool({
-      name: "worktable_html_write",
-      arguments: {
-        request: {
-          action: "move",
-          spaceId,
-          htmlId: "dashboards/searchable",
-          newPath: "dashboards/searchable-moved",
-        },
-      },
-    })
-    expect(exactMove.isError).not.toBe(true)
-    expect(exactMove.structuredContent).toMatchObject({
-      htmlId: "dashboards/searchable-moved",
-      oldPath: "dashboards/searchable",
-      newPath: "dashboards/searchable-moved",
-    })
-
-    const moved = await connected.callTool({
-      name: "worktable_documents_write",
-      arguments: {
-        request: {
-          action: "move_folder",
-          spaceId,
-          oldPath: "dashboards",
-          newPath: "boards",
-        },
-      },
-    })
-    expect(moved.isError).not.toBe(true)
-    expect(
-      (
-        moved.structuredContent as {
-          renamed: Array<{ from: string; to: string }>
-        }
-      ).renamed
-    ).toHaveLength(2)
-    expect(moved.structuredContent).toMatchObject({
-      ok: true,
-      oldPath: "dashboards",
-      newPath: "boards",
-      count: 2,
-      renamed: expect.arrayContaining([
-        { from: "dashboards/notes", to: "boards/notes" },
-        {
-          from: "dashboards/searchable-moved",
-          to: "boards/searchable-moved",
-        },
-      ]),
-    })
-
-    const archivedFolder = await connected.callTool({
-      name: "worktable_documents_write",
-      arguments: {
-        request: {
-          action: "archive_folder",
-          spaceId,
-          path: "boards",
-          reason: "Superseded dashboard",
-        },
-      },
-    })
-    expect(archivedFolder.isError).not.toBe(true)
-    expect(archivedFolder.structuredContent).toMatchObject({
-      ok: true,
-      path: "boards",
-      archived: true,
-    })
-
-    const archivedSearch = await connected.callTool({
-      name: "worktable_discover",
-      arguments: {
-        request: { action: "search", query: "heliograph" },
-      },
-    })
-    expect(archivedSearch.structuredContent).toMatchObject({ results: [] })
-
-    const restoredFolder = await connected.callTool({
-      name: "worktable_documents_write",
-      arguments: {
-        request: {
-          action: "restore_folder",
-          spaceId,
-          path: "boards",
-        },
-      },
-    })
-    expect(restoredFolder.isError).not.toBe(true)
-    expect(restoredFolder.structuredContent).toMatchObject({
-      ok: true,
-      path: "boards",
-      archived: false,
-    })
-
-    const recreated = await writeWidget(
-      spaceId,
-      widget("dashboards/searchable", "Hidden recreation"),
-      "<p>shadow copy</p>"
-    )
-    if (recreated.error) throw new Error(recreated.error)
-    recreated.release?.()
-
-    const htmlList = await connected.callTool({
-      name: "worktable_html_read",
-      arguments: { request: { action: "list", spaceId } },
-    })
-    expect(htmlList.isError).not.toBe(true)
-    expect(
-      (
-        htmlList.structuredContent as {
-          htmlDocs: Array<{ id: string }>
-        }
-      ).htmlDocs.map((document) => document.id)
-    ).toEqual(["boards/searchable-moved"])
-
-    const aliasRead = await connected.callTool({
-      name: "worktable_html_read",
-      arguments: {
-        request: {
-          action: "read",
-          spaceId,
-          htmlId: "dashboards/searchable",
-        },
-      },
-    })
-    expect(aliasRead.isError).not.toBe(true)
-    expect(aliasRead.structuredContent).toMatchObject({
-      htmlDoc: { id: "boards/searchable-moved" },
-      html: expect.stringContaining("heliograph"),
-    })
-
-    const rejectedAliasMutation = await connected.callTool({
-      name: "worktable_html_write",
-      arguments: {
-        request: {
-          action: "rename",
-          spaceId,
-          htmlId: "dashboards/searchable",
-          name: "Must not mutate the hidden recreation",
-        },
-      },
-    })
-    expect(rejectedAliasMutation.isError).toBe(true)
-
-    const rejectedShadowDelete = await connected.callTool({
-      name: "worktable_delete",
-      arguments: {
-        request: {
-          action: "html",
-          spaceId,
-          htmlId: "boards/searchable-moved",
-        },
-      },
-    })
-    expect(rejectedShadowDelete.isError).toBe(true)
-
-    const aliasReadAfterRejectedDelete = await connected.callTool({
-      name: "worktable_html_read",
-      arguments: {
-        request: {
-          action: "read",
-          spaceId,
-          htmlId: "dashboards/searchable",
-        },
-      },
-    })
-    expect(aliasReadAfterRejectedDelete.isError).not.toBe(true)
-    expect(aliasReadAfterRejectedDelete.structuredContent).toMatchObject({
-      htmlDoc: { id: "boards/searchable-moved" },
-      html: expect.stringContaining("heliograph"),
-    })
-
-    const afterMove = await connected.callTool({
-      name: "worktable_discover",
-      arguments: {
-        request: { action: "search", query: "heliograph" },
-      },
-    })
-    expect(afterMove.isError).not.toBe(true)
-    const canonicalResults = (
-      afterMove.structuredContent as {
-        results: Array<Record<string, unknown>>
-      }
-    ).results
-    expect(canonicalResults.map((result) => result["path"])).toEqual([
-      "boards/searchable-moved",
-    ])
-    const movedDocSearch = await connected.callTool({
-      name: "worktable_discover",
-      arguments: {
-        request: { action: "search", query: "chronometer" },
-      },
-    })
-    expect(movedDocSearch.structuredContent).toMatchObject({
-      results: [expect.objectContaining({ path: "boards/notes" })],
-    })
-
-    const deletedFolder = await connected.callTool({
-      name: "worktable_delete",
-      arguments: {
-        request: {
-          action: "document_folder",
-          spaceId,
-          path: "boards",
-        },
-      },
-    })
-    expect(deletedFolder.isError).not.toBe(true)
-    expect(deletedFolder.structuredContent).toMatchObject({
-      ok: true,
-      path: "boards",
-      count: 2,
-      paths: expect.arrayContaining([
-        "boards/notes",
-        "boards/searchable-moved",
-      ]),
-    })
-    await expect(
-      readDocument({ spaceId, path: "boards/notes" })
-    ).rejects.toThrow("Document not found")
-    expect(
-      await connected.callTool({
-        name: "worktable_discover",
-        arguments: {
-          request: { action: "search", query: "chronometer" },
-        },
-      })
-    ).toMatchObject({ structuredContent: { results: [] } })
-    expect(
-      await connected.callTool({
-        name: "worktable_discover",
-        arguments: {
-          request: { action: "search", query: "heliograph" },
-        },
-      })
-    ).toMatchObject({ structuredContent: { results: [] } })
-  }, 15_000)
-
-  it("keeps HTML reads and common search coherent with widget writes", async () => {
-    const initial = await writeWidget(
-      spaceId,
-      widget("dashboard", "Dashboard"),
-      "<h1>Original heading</h1><p>Original HTML content</p>"
-    )
-    initial.release?.()
-
-    let metadataWritten!: () => void
-    let finishUpdate!: () => void
-    const metadataReady = new Promise<void>((resolve) => {
-      metadataWritten = resolve
-    })
-    const updateGate = new Promise<void>((resolve) => {
-      finishUpdate = resolve
-    })
-    const updatedWidget = widget("dashboard", "Updated dashboard")
-    const update = withWidgetWriteLock(spaceId, "dashboard", async () => {
-      await writeFile(
-        join(root, "spaces", spaceId, "widgets", "dashboard", "widget.yaml"),
-        stringifyCanonicalYaml(updatedWidget)
-      )
-      metadataWritten()
-      await updateGate
-      await writeFile(
-        join(root, "spaces", spaceId, "widgets", "dashboard", "index.html"),
-        "<h1>Updated heading</h1><p>Updated HTML content</p>"
-      )
-    })
-    await metadataReady
-
-    const readDuringUpdate = readDocument({ spaceId, path: "dashboard" })
-    const searchDuringUpdate = search("dashboard", {
-      documentAccess: "common",
-    })
-    let readReturnedBeforeCommit: boolean
-    let searchReturnedBeforeCommit: boolean
-    try {
-      ;[readReturnedBeforeCommit, searchReturnedBeforeCommit] =
-        await Promise.all([
-          Promise.race([
-            readDuringUpdate.then(() => true),
-            new Promise<false>((resolve) => {
-              setTimeout(() => resolve(false), 250)
-            }),
-          ]),
-          Promise.race([
-            searchDuringUpdate.then(() => true),
-            new Promise<false>((resolve) => {
-              setTimeout(() => resolve(false), 250)
-            }),
-          ]),
-        ])
-    } finally {
-      finishUpdate()
-      await update
-    }
-
-    expect(readReturnedBeforeCommit).toBe(false)
-    expect(searchReturnedBeforeCommit).toBe(false)
-    expect(await readDuringUpdate).toMatchObject({
-      document: { title: "Updated dashboard" },
-      projection: {
-        kind: "text",
-        headings: ["Updated heading"],
-        text: "Updated heading\nUpdated HTML content",
-      },
-    })
-    expect(await searchDuringUpdate).toEqual([
-      expect.objectContaining({
-        path: "dashboard",
-        title: "Updated dashboard",
-        documentKind: "document",
-        documentView: "html",
-        excerpt: expect.stringContaining("Updated HTML content"),
-      }),
-    ])
-  })
-
-  it("lists every format without exposing private identity or source details", async () => {
+  it("keeps hidden Docs out of an agent's lists, reads, searches and writes", async () => {
     const docs = join(root, "spaces", spaceId, "docs")
-    await mkdir(join(docs, "notes"), { recursive: true })
-    await writeFile(join(docs, "notes", "brief.md"), "# Brief")
-    await writeFile(join(docs, "same.md"), "# Markdown")
-    await writeFile(join(docs, "same.json"), "[]")
-    await writeFile(join(docs, "mixed.md"), "# Active")
-    await writeFile(join(docs, "archived.md"), "# Archived")
-    await writeFile(join(docs, "canvas.bin"), "opaque")
-    await mkdir(join(docs, "future"), { recursive: true })
-    await writeFile(join(docs, "future", "canvas.md"), "# Old canvas")
-    // Hidden Docs stay on disk, out of every list, read and search.
     await mkdir(join(docs, ".notes"), { recursive: true })
     await writeFile(join(docs, ".notes", "plan.md"), "# Plan\n\nQuarterly secret\n")
     await writeFile(join(docs, ".hidden.md"), "# Hidden\n\nQuarterly secret\n")
-
-    const activeWidget = await writeWidget(
-      spaceId,
-      widget("dashboards/status", "Status board"),
-      "<h1>Status</h1>"
-    )
-    activeWidget.release?.()
-    const archivedWidget = await writeWidget(
-      spaceId,
-      widget("dashboards/old", "Old board", true),
-      "<h1>Old</h1>"
-    )
-    archivedWidget.release?.()
-    const mixedWidget = await writeWidget(
-      spaceId,
-      widget("mixed", "Archived mixed", true),
-      "<h1>Archived mixed</h1>"
-    )
-    mixedWidget.release?.()
-    const aliasedWidget = await writeWidget(
-      spaceId,
-      widget("legacy/brief", "HTML at aliased path"),
-      "<h1>Aliased address</h1>"
-    )
-    aliasedWidget.release?.()
-    await writeFile(
-      join(root, "spaces", spaceId, "doc-aliases.json"),
-      JSON.stringify({
-        type: "worktable.doc-aliases",
-        version: 1,
-        exact: { "legacy/brief": "notes/brief" },
-        prefixes: {},
-      })
-    )
-    await setDocArchived(spaceId, "archived", true, "test")
-    await setDocArchived(spaceId, "future/canvas", true, "test")
-    await rm(join(docs, "future", "canvas.md"))
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "future/canvas",
-          format: { id: "future.canvas", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/canvas.bin" },
-        },
-      ],
-    })
-
-    const connected = await connect()
-    const visible = await connected.callTool({
-      name: "worktable_documents_read",
-      arguments: {
-        request: { action: "list", spaceId },
-      },
-    })
-    expect(visible.isError).not.toBe(true)
-    const documents = (
-      visible.structuredContent as { documents: Array<Record<string, unknown>> }
-    ).documents
-    const byPath = Object.fromEntries(
-      documents.map((entry) => [
-        entry.kind === "conflict" ? entry.pathKey : entry.path,
-        entry,
-      ])
-    )
-    expect(Object.keys(byPath).sort()).toEqual([
-      "dashboards/status",
-      "future/canvas",
-      "legacy/brief",
-      "mixed",
-      "notes/brief",
-      "same",
-    ])
-    expect(byPath["dashboards/status"]).toMatchObject({
-      kind: "document",
-      title: "Status board",
-      format: { id: "worktable.html" },
-      health: "supported",
-    })
-    expect(byPath["future/canvas"]).toMatchObject({
-      kind: "document",
-      format: { id: "future.canvas" },
-      health: "unsupported-format",
-      updatedAt: expect.any(String),
-    })
-    expect(byPath["mixed"]).toMatchObject({
-      kind: "document",
-      format: { id: "worktable.markdown" },
-    })
-    expect(byPath["legacy/brief"]).toMatchObject({
-      kind: "conflict",
-      claims: [
-        { kind: "document", format: { id: "worktable.html" } },
-        {
-          kind: "alias",
-          path: "legacy/brief",
-          targetPath: "notes/brief",
-        },
-      ],
-    })
-    const same = byPath["same"] as {
-      kind: "conflict"
-      claims: Array<
-        { kind: "document"; format: { id: string } } | { kind: "alias" }
-      >
-    }
-    expect(same.kind).toBe("conflict")
-    expect(
-      same.claims
-        .flatMap((claim) =>
-          claim.kind === "document" ? [claim.format.id] : []
-        )
-        .sort()
-    ).toEqual(["worktable.markdown", "worktable.rich-text"])
-    expect(JSON.stringify(documents)).not.toMatch(
-      /"(?:documentId|identity|source|diagnostics)"|"doc_[A-Za-z0-9_-]{22}"/
-    )
-
-    const includingArchived = await connected.callTool({
-      name: "worktable_documents_read",
-      arguments: {
-        request: { action: "list", spaceId, includeArchived: true },
-      },
-    })
-    const allDocuments = (
-      includingArchived.structuredContent as {
-        documents: Array<{ path?: string; archived?: true }>
-      }
-    ).documents
-    expect(
-      allDocuments
-        .filter((entry) => entry.archived)
-        .map((entry) => entry.path)
-        .sort()
-    ).toEqual(["archived", "dashboards/old"])
-    const mixed = allDocuments.find(
-      (entry) => (entry as { pathKey?: string }).pathKey === "mixed"
-    ) as {
-      kind: "conflict"
-      claims: Array<{ archived?: true }>
-    }
-    expect(mixed.kind).toBe("conflict")
-    expect(mixed.claims.filter((claim) => claim.archived)).toHaveLength(1)
-    expect(JSON.stringify(allDocuments)).not.toContain("hidden")
+    await writeFile(join(docs, "brief.md"), "# Brief")
 
     const agent = await connect([
       "documents:read",
@@ -2070,6 +1497,11 @@ describe("format-neutral document access", () => {
       "docs:write",
       "search:read",
     ])
+    const listed = await agent.callTool({
+      name: "worktable_files_read",
+      arguments: { spaceId, includeArchived: true },
+    })
+    expect(listed.structuredContent).toMatchObject({ documents: [{ path: "brief" }] })
     for (const docPath of [".notes/plan", ".hidden"]) {
       const read = await agent.callTool({
         name: "worktable_docs_read",

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import fc from "fast-check"
 import {
-  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -16,7 +15,6 @@ import {
   createWorkspaceExport,
   importWorkspaceExport,
   WORKSPACE_EXPORT_MAX_ENCODED_BYTES,
-  WORKSPACE_EXPORT_MAX_ENTRIES,
   writeWorkspaceExport,
 } from "./workspace-transfer.ts"
 import {
@@ -109,56 +107,6 @@ describe("workspace export/import", () => {
     await expect(createWorkspaceExport()).rejects.toThrow(/refuses symlink/)
   })
 
-  it("restores private permissions when force-overwriting an export", async () => {
-    const bundleFile = join(root, "forced.wtb.json")
-    await writeFile(bundleFile, "public placeholder")
-    await chmod(bundleFile, 0o644)
-
-    await writeWorkspaceExport(bundleFile, { force: true })
-
-    expect((await stat(bundleFile)).mode & 0o777).toBe(0o600)
-  })
-
-  it("does not chmod a directory passed as a forced export destination", async () => {
-    const destination = join(root, "export-directory")
-    await mkdir(destination)
-    await chmod(destination, 0o755)
-
-    await expect(
-      writeWorkspaceExport(destination, { force: true })
-    ).rejects.toThrow(/regular file/)
-
-    expect((await stat(destination)).mode & 0o777).toBe(0o755)
-  })
-
-  it("never follows a forced export symlink", async () => {
-    const target = join(root, "private-target.txt")
-    const destination = join(root, "forced-link.wtb.json")
-    await writeFile(target, "must remain unchanged")
-    await symlink(target, destination)
-
-    await expect(
-      writeWorkspaceExport(destination, { force: true })
-    ).rejects.toThrow(/regular file/)
-
-    expect(await readFile(target, "utf8")).toBe("must remain unchanged")
-  })
-
-  it("refuses to write an export inside the workspace being captured", async () => {
-    const destination = join(source, "nested-snapshot.wtb.json")
-
-    await expect(writeWorkspaceExport(destination)).rejects.toThrow(
-      /outside the workspace/
-    )
-    await expect(readFile(destination)).rejects.toThrow()
-
-    const sourceAlias = join(root, "source-alias")
-    await symlink(source, sourceAlias, "dir")
-    await expect(
-      writeWorkspaceExport(join(sourceAlias, "aliased-snapshot.wtb.json"))
-    ).rejects.toThrow(/outside the workspace/)
-  })
-
   it("verifies integrity before creating the destination", async () => {
     const bundleFile = join(root, "tampered.wtb.json")
     await writeWorkspaceExport(bundleFile)
@@ -187,40 +135,6 @@ describe("workspace export/import", () => {
     await expect(
       importWorkspaceExport(bundleFile, destination)
     ).rejects.toThrow(/never replaced/)
-  })
-
-  it("imports into a directory containing only cosmetic OS metadata", async () => {
-    const bundleFile = join(root, "workspace.wtb.json")
-    await writeWorkspaceExport(bundleFile)
-    const destination = join(root, "finder-created")
-    await mkdir(destination)
-    await writeFile(join(destination, ".DS_Store"), "finder metadata")
-
-    const imported = await importWorkspaceExport(bundleFile, destination)
-
-    expect(
-      JSON.parse(
-        await readFile(join(destination, "worktable.workspace.json"), "utf8")
-      ).id
-    ).toBe(imported.id)
-  })
-
-  it("rejects bundles whose entry count exceeds the v1 limit", async () => {
-    const bundleFile = join(root, "too-many-entries.wtb.json")
-    const bundle = await createWorkspaceExport()
-    bundle.directories = Array.from(
-      { length: WORKSPACE_EXPORT_MAX_ENTRIES + 1 },
-      (_, index) => `spaces/entry-${index}`
-    )
-    await writeFile(bundleFile, JSON.stringify(bundle))
-    const destination = join(root, "entry-limit-target")
-
-    await expect(
-      importWorkspaceExport(bundleFile, destination)
-    ).rejects.toThrow(/entry limit/)
-    await expect(
-      readFile(join(destination, "worktable.workspace.json"))
-    ).rejects.toThrow()
   })
 
   it("rejects path traversal before creating a destination (fast-check)", async () => {

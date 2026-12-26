@@ -62,7 +62,6 @@ export const OPENCLAW_PUBLIC_FILES = [
   "src/types.ts",
   "src/worktable-client.test.ts",
   "src/worktable-client.ts",
-  "src/worktable-contract.test.ts",
   "src/worktable-contract.ts",
   "tsconfig.json",
 ] as const

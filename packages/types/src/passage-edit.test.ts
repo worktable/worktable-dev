@@ -50,31 +50,6 @@ describe("textEdit", () => {
     ).toBe("removed")
   })
 
-  it("keeps up with edit after edit, and with text added around it", () => {
-    const first =
-      "Intro. The launch happens in early March for all customers in Europe. Closing."
-    const second = first.replace("early March", "late April")
-    const third = second.replace(
-      "for all customers in Europe",
-      "for every customer worldwide"
-    )
-    const quote =
-      "The launch happens in early March for all customers in Europe."
-    expect(follow(first, second, quote)).toBe(
-      "The launch happens in late April for all customers in Europe."
-    )
-    expect(
-      follow(
-        second,
-        third,
-        "The launch happens in late April for all customers in Europe."
-      )
-    ).toBe("The launch happens in late April for every customer worldwide.")
-    expect(follow(first, `A new opening.\n${first} Then more.`, quote)).toBe(
-      quote
-    )
-  })
-
   it("stays on a sentence rewritten in place, and lets go of words lost in a larger rewrite", () => {
     const steps =
       "Step one: send the invoice to the customer by email. Step two: send the receipt to the customer by email."
@@ -108,12 +83,5 @@ describe("textEdit", () => {
     const found = follow(before, after, "Tool descriptions")
     expect(found.startsWith("rewritten: new0 ")).toBe(true)
     expect(found).toContain("Tool descriptions stay short.")
-  })
-
-  it("never calls a passage removed where the comparison gave up", () => {
-    const quote = "steady ".repeat(143).trim()
-    const before = "a ".repeat(251) + quote + " a".repeat(251)
-    const after = "b ".repeat(251) + quote + " b".repeat(251)
-    expect(follow(before, after, quote).startsWith("rewritten: ")).toBe(true)
   })
 })

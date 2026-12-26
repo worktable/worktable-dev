@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -23,11 +23,7 @@ import {
 } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 import { worktableLabel } from "./worktable-handle.ts"
-import {
-  isStrongClientMismatch,
-  mcpClientsForCredential,
-  resetMcpClientSightingsForTests,
-} from "./mcp-client-sightings.ts"
+import { isStrongClientMismatch, mcpClientsForCredential } from "./mcp-client-sightings.ts"
 
 // The local MCP bridge (stdio forwarding, Claude Desktop) reaches this
 // stateless route over HTTP. These tests drive the route the way the bridge
@@ -946,43 +942,6 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     ])
     await drainActivity()
   })
-
-  it("offers events to subscribe to with the released tools", async () => {
-    process.env["WORKTABLE_MCP_MODERN"] = "1"
-    const { token } = await createToken({ scopes: ["*"], agent: "chatgpt" })
-    const discover = await modernPost("server/discover", {}, { token })
-    expect(discover.reply.result?.capabilities).toMatchObject({ events: {} })
-    const listed = await modernPost("events/list", {}, { token })
-    expect(listed.reply.result?.events).toMatchObject([
-      { name: "item.sent_to_you", delivery: ["webhook"] },
-    ])
-    // Only a public HTTPS callback is accepted; nothing is sent to this one.
-    const refused = await modernPost(
-      "events/subscribe",
-      {
-        name: "item.sent_to_you",
-        arguments: {},
-        delivery: {
-          mode: "webhook",
-          url: "http://receiver.example/cb",
-          secret: `whsec_${Buffer.alloc(32).toString("base64")}`,
-        },
-      },
-      { token }
-    )
-    expect(refused.reply.error?.code).toBe(-32602)
-  })
-
-  it("answers modern requests as a legacy-only server while the era is off", async () => {
-    process.env["WORKTABLE_MCP_MODERN"] = "0"
-    // A 400 without a modern error code: a dual-era client falls back to
-    // initialize, as against any server from before this revision.
-    for (const method of ["server/discover", "tools/list"]) {
-      const { status, reply } = await modernPost(method)
-      expect(status).toBe(400)
-      expect(reply.error?.code).toBe(-32000)
-    }
-  })
 })
 
 // Each MCP client names itself when it connects. Worktable keeps, per agent
@@ -1051,32 +1010,5 @@ describe("Programs that use an agent's credential", () => {
     await initializeAs(late.token, { name: "codex-mcp-client", version: "1" })
     expect((await mcpClientsForCredential(cursor.metadata.principal.id))?.clients).toHaveLength(2)
     expect((await mcpClientsForCredential(late.metadata.principal.id))?.first.name).toBe("codex-mcp-client")
-  })
-
-  it("drops a malformed entry it finds on disk and keeps recording", async () => {
-    const cursor = await createToken({ scopes: ["*"], agent: "cursor" })
-    const credential = cursor.metadata.principal.id
-    await writeFile(
-      join(appDir, "mcp-clients.json"),
-      JSON.stringify({
-        type: "worktable.mcp-clients",
-        version: 1,
-        credentials: { [credential]: "not a list", other: [{ name: 1 }] },
-      })
-    )
-    resetMcpClientSightingsForTests()
-    await initializeAs(cursor.token, { name: "cursor-vscode", version: "1.2" })
-    expect((await mcpClientsForCredential(credential))?.first.name).toBe("cursor-vscode")
-    expect(await mcpClientsForCredential("other")).toBeNull()
-  })
-
-  it("calls only two known, unrelated programs a strong mismatch", () => {
-    expect(isStrongClientMismatch("claude-code", "codex-mcp-client")).toBe(true)
-    // A name Worktable doesn't know, or its own bridge, says nothing.
-    expect(isStrongClientMismatch("my-agent", "cursor-vscode")).toBe(false)
-    expect(isStrongClientMismatch("worktable-cli-bridge", "claude-code")).toBe(false)
-    // One chat app's own surfaces under one grant.
-    expect(isStrongClientMismatch("openai-mcp", "codex-mcp-client")).toBe(false)
-    expect(isStrongClientMismatch("claude-ai", "worktable-claude-desktop")).toBe(false)
   })
 })

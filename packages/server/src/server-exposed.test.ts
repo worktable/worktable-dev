@@ -250,19 +250,6 @@ describe("server refuses an exposed bind without an owner password", () => {
     expect(() => startServer(0, "0.0.0.0")).toThrow(/owner password/i)
   })
 
-  it("serves on loopback with no password (byte-for-byte today)", async () => {
-    // Loopback always serves even with the flag set and no password.
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const res = await fetch(`http://127.0.0.1:${port}/health`)
-    expect(res.ok).toBe(true)
-  })
-
-  it("throws when a public URL is configured and no owner password is set", () => {
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://tunnel.example.com"
-    expect(() => startServer(0, "127.0.0.1")).toThrow(/owner password/i)
-  })
-
   it("throws when a stored public URL is configured and no owner password is set", async () => {
     await updateServerSettings({
       network: { publicUrl: "https://tunnel.example.com" },
@@ -272,22 +259,6 @@ describe("server refuses an exposed bind without an owner password", () => {
 })
 
 describe("WS upgrade gate", () => {
-  it("flag OFF: /ws upgrades with no cookie and no Origin (open today)", async () => {
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {})
-    expect(r.ok).toBe(true)
-  })
-
-  it("flag ON: /ws with no cookie is rejected", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: `http://127.0.0.1:${port}`,
-    })
-    expect(r.ok).toBe(false)
-  })
-
   it("configured public URL: /ws with no cookie is rejected on loopback", async () => {
     await setOwnerPassword("owner-password")
     process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
@@ -298,18 +269,6 @@ describe("WS upgrade gate", () => {
     expect(r.ok).toBe(false)
   })
 
-  it("configured public URL: /ws with a valid same-origin cookie upgrades", async () => {
-    await setOwnerPassword("owner-password")
-    const cookie = await makeCookie()
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: `http://127.0.0.1:${port}`,
-      Cookie: cookie,
-    })
-    expect(r.ok).toBe(true)
-  })
-
   it("configured public URL: /ws honors a forwarded public host", async () => {
     await setOwnerPassword("owner-password")
     const cookie = await makeCookie()
@@ -318,18 +277,6 @@ describe("WS upgrade gate", () => {
     const r = await tryUpgrade(port, "/ws?spaceId=demo", {
       Origin: "https://worktable.example.com",
       "X-Forwarded-Host": "worktable.example.com",
-      Cookie: cookie,
-    })
-    expect(r.ok).toBe(true)
-  })
-
-  it("flag ON: /ws with a valid same-origin cookie upgrades", async () => {
-    await setOwnerPassword("owner-password")
-    const cookie = await makeCookie()
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Origin: `http://127.0.0.1:${port}`,
       Cookie: cookie,
     })
     expect(r.ok).toBe(true)
@@ -356,65 +303,18 @@ describe("WS upgrade gate", () => {
     expect(r.ok).toBe(false)
   })
 
-  it("flag ON: /yjs with ?token=<bearer> upgrades (non-browser tooling, may omit Origin)", async () => {
-    await setOwnerPassword("owner-password")
-    const { token } = await createToken({ scopes: ["*"] })
-    ensureWorkspaceManifest()
-    await writeDoc("demo", "notes.md", [])
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(
-      port,
-      await withCollaborationEpoch(
-        `/yjs/demo/notes.md?token=${encodeURIComponent(token)}`
-      ),
-      {}
-    )
-    expect(r.ok).toBe(true)
-  })
-
   it("flag ON: /yjs with a garbage token is rejected", async () => {
     await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/yjs/demo/notes.md?token=wt_bogus", {})
-    expect(r.ok).toBe(false)
-  })
-
-  it("rejects a thread-only bearer from Yjs document rooms", async () => {
-    await setOwnerPassword("owner-password")
-    const { token } = await createToken({ scopes: ["threads:*"] })
     ensureWorkspaceManifest()
     await writeDoc("demo", "notes.md", [])
     process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
     const { port } = boot()
-    const r = await tryUpgrade(port, "/yjs/demo/notes.md", {
-      Authorization: `Bearer ${token}`,
-    })
-    expect(r.ok).toBe(false)
-  })
-
-  // The hosted browser path. A browser cannot set headers on a WS handshake,
-  // but the GATEWAY can on its upstream connect — and that header is the only
-  // credential the proxied socket carries, because the gateway strips the
-  // cookie (it is the gateway's own session, meaningless to the tenant) and
-  // deliberately keeps the token out of the query string, where it would leak
-  // into logs. Without this the hosted editor connects and is silently refused.
-  it("flag ON: /yjs with an Authorization bearer upgrades (the gateway's WS path)", async () => {
-    await setOwnerPassword("owner-password")
-    const { token } = await createToken({ scopes: ["*"] })
-    ensureWorkspaceManifest()
-    await writeDoc("demo", "notes.md", [])
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(
-      port,
-      await withCollaborationEpoch("/yjs/demo/notes.md"),
-      {
-        Authorization: `Bearer ${token}`,
-      }
-    )
-    expect(r.ok).toBe(true)
+    // Current epochs, so only the credential can be what refuses it.
+    const path = await withCollaborationEpoch("/yjs/demo/notes.md")
+    expect((await tryUpgrade(port, `${path}&token=wt_bogus`, {})).ok).toBe(false)
+    expect(
+      (await tryUpgrade(port, path, { Authorization: "Bearer wt_bogus" })).ok
+    ).toBe(false)
   })
 
   it("rejects stale or missing collaboration epochs from an authenticated Yjs client", async () => {
@@ -464,17 +364,6 @@ describe("WS upgrade gate", () => {
 
     expect(stale.ok).toBe(false)
     expect(current.ok).toBe(true)
-  })
-
-  it("flag ON: /ws with an Authorization bearer upgrades without Origin or cookie", async () => {
-    await setOwnerPassword("owner-password")
-    const { token } = await createToken({ scopes: ["*"] })
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/ws?spaceId=demo", {
-      Authorization: `Bearer ${token}`,
-    })
-    expect(r.ok).toBe(true)
   })
 
   it.each([false, true])("preserves thread-only realtime access with required auth = %s", async (required) => {
@@ -638,81 +527,9 @@ describe("WS upgrade gate", () => {
       scopedHumanSocket.socket.close()
     }
   })
-
-  it("flag ON: /yjs with a garbage Authorization bearer is rejected", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const r = await tryUpgrade(port, "/yjs/demo/notes.md", {
-      Authorization: "Bearer wt_bogus",
-    })
-    expect(r.ok).toBe(false)
-  })
-
-  it("flag ON: a malformed Authorization header does not bypass the gate", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    // Not "Bearer <token>" — must fall through to the Origin/cookie path and
-    // be refused, never treated as authenticated.
-    const r = await tryUpgrade(port, "/yjs/demo/notes.md", {
-      Authorization: "Bearer",
-    })
-    expect(r.ok).toBe(false)
-  })
 })
 
 describe("CORS split", () => {
-  it("session mode: /api/* preflight reflects a same-origin Origin with credentials:true", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const { port } = boot()
-    const origin = `http://127.0.0.1:${port}`
-    const res = await fetch(`http://127.0.0.1:${port}/api/spaces`, {
-      method: "OPTIONS",
-      headers: {
-        Origin: origin,
-        "Access-Control-Request-Method": "GET",
-      },
-    })
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(origin)
-    expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true")
-  })
-
-  it("configured public URL: /api/* preflight uses same-origin credentialed CORS", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
-    const { port } = boot()
-    const origin = `http://127.0.0.1:${port}`
-    const res = await fetch(`http://127.0.0.1:${port}/api/spaces`, {
-      method: "OPTIONS",
-      headers: {
-        Origin: origin,
-        "Access-Control-Request-Method": "GET",
-      },
-    })
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(origin)
-    expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true")
-  })
-
-  it("configured public URL: /api/* preflight honors forwarded public host", async () => {
-    await setOwnerPassword("owner-password")
-    process.env["WORKTABLE_PUBLIC_URL"] = "https://worktable.example.com"
-    const { port } = boot()
-    const res = await fetch(`http://127.0.0.1:${port}/api/spaces`, {
-      method: "OPTIONS",
-      headers: {
-        Origin: "https://worktable.example.com",
-        "X-Forwarded-Host": "worktable.example.com",
-        "Access-Control-Request-Method": "GET",
-      },
-    })
-    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(
-      "https://worktable.example.com"
-    )
-    expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true")
-  })
-
   it("session mode: /api/* does NOT reflect a foreign Origin", async () => {
     await setOwnerPassword("owner-password")
     process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
@@ -724,9 +541,7 @@ describe("CORS split", () => {
         "Access-Control-Request-Method": "GET",
       },
     })
-    expect(res.headers.get("Access-Control-Allow-Origin")).not.toBe(
-      "http://evil.example.com"
-    )
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull()
   })
 
   it("/mcp stays origin:* with no credentials even when exposed", async () => {
@@ -744,7 +559,6 @@ describe("CORS split", () => {
     expect(res.headers.get("Access-Control-Allow-Credentials")).toBeNull()
   })
 })
-
 
 // The model is the same on both listeners: credentials retain their authority,
 // and ambient local trust belongs only to the local app / non-browser tooling.

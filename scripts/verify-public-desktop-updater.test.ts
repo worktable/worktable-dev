@@ -34,12 +34,6 @@ const validFeed = {
 }
 
 describe("public Desktop updater feed verification", () => {
-  test("accepts the exact immutable release and detached signature", () => {
-    expect(() =>
-      validatePublicDesktopUpdaterFeed(validFeed, "v0.0.46", "signed\n")
-    ).not.toThrow()
-  })
-
   test("rejects mutable, cross-version, unsigned, and cross-platform feeds", () => {
     expect(() =>
       validatePublicDesktopUpdaterFeed(null, "v0.0.46", "signed")

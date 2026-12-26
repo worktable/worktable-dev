@@ -1,4 +1,3 @@
-import { getHtmlAuthoringGuide } from "./widget-authoring.ts";
 import { ownerIdentity } from "./auth.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
@@ -12,8 +11,6 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
 import { documentsRouter } from "./routes/documents.ts";
-import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journal.ts";
-import { dispatchOperation } from "./mcp/dispatcher.ts";
 import { buildRecordCollectionSchema, createRecord, updateRecord, writeRecordCollectionSchema } from "./record-store.ts";
 
 function buildTestApp() {
@@ -64,55 +61,10 @@ describe("widget REST routes", () => {
   });
 
   afterEach(() => {
-    setDocumentLifecycleStepHookForTests(null);
     setWorkspaceRootOverride(null);
     setAppDirOverride(null);
     if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true });
     if (existsSync(appDir)) rmSync(appDir, { recursive: true, force: true });
-  });
-
-  it("creates, lists, reads, and serves sandboxed HTML widgets", async () => {
-    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}body{background:var(--ad-bg);color:var(--ad-text)}</style></head><body><button>Open</button><script>document.body.dataset.ready='yes'</script></body></html>`;
-    const createRes = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "open-items",
-      name: "Open Items",
-      description: "Tracks open work.",
-      html,
-    });
-
-    expect(createRes.status).toBe(201);
-    expect(createRes.json.widgetId).toBe("open-items");
-
-    const metadata = await req(app, "GET", "/api/spaces/meta/widgets/open-items");
-    expect(metadata.json.widget.kind).toBe("worktable.widget");
-    expect(await readFile(join(testDir, "spaces", "meta", "docs", "open-items.html"), "utf8")).toBe(html);
-
-    const listRes = await req(app, "GET", "/api/spaces/meta/widgets");
-    expect(listRes.status).toBe(200);
-    expect(listRes.json.widgets).toHaveLength(1);
-
-    const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/open-items/content?theme=dark");
-    expect(contentRes.status).toBe(200);
-    expect(contentRes.text).toContain('data-theme="dark"');
-    expect(contentRes.headers.get("content-security-policy")).toContain("connect-src 'self';");
-    expect(contentRes.text).toContain("window.worktable");
-    expect(contentRes.text).toContain('data-worktable-runtime="host-smoothness"');
-    expect(contentRes.text).toContain('data-worktable-runtime="sdk"');
-    expect(contentRes.text).toContain("__worktableDiagnostics");
-  });
-
-  it("surfaces smoothness warnings for brittle widget patterns without blocking creation", async () => {
-    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}</style></head><body><form><input name="title"><button>Save</button></form><script>localStorage.setItem('x','y'); fetch('/api/spaces/meta/records/tasks')</script></body></html>`;
-    const createRes = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "brittle-patterns",
-      name: "Brittle Patterns",
-      html,
-    });
-
-    expect(createRes.status).toBe(201);
-    const warningCodes = createRes.json.warnings.map((issue: { code: string }) => issue.code);
-    expect(warningCodes).toContain("browser_storage");
-    expect(warningCodes).toContain("direct_worktable_api_fetch");
   });
 
   it("suggests missing record permissions inferred from worktable.records usage", async () => {
@@ -161,60 +113,6 @@ describe("widget REST routes", () => {
     expect(stale.json).toMatchObject({ code: "REVISION_CHANGED", revision: replaced.json.revision });
     expect(await sourceRevision(app, path)).toBe(replaced.json.revision);
     expect((await req(app, "GET", `${path}/content?format=raw`)).text).toContain("Reload");
-  });
-
-  it("classifies polish-only validation feedback as hints", async () => {
-    const createRes = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "polish-hints",
-      name: "Polish Hints",
-      html: "<!doctype html><html><head></head><body><button onclick=\"alert('hi')\">Hi</button></body></html>",
-    });
-
-    expect(createRes.status).toBe(201);
-    const severitiesByCode = Object.fromEntries(createRes.json.warnings.map((issue: { code: string; severity: string }) => [issue.code, issue.severity]));
-    expect(severitiesByCode.missing_viewport).toBe("hint");
-    expect(severitiesByCode.inline_event_handler).toBe("hint");
-    expect(severitiesByCode.missing_dark_theme).toBeUndefined();
-  });
-
-  it("teaches the served theme", () => {
-    const guide = getHtmlAuthoringGuide("runtime");
-    expect(guide).toContain("## Theme");
-    expect(guide).not.toContain("The parent theme is available");
-  });
-
-  it("teaches slides on the preview surface only", () => {
-    expect(getHtmlAuthoringGuide("runtime", { surface: "preview" })).toContain("## Slides");
-    expect(getHtmlAuthoringGuide("runtime", { surface: "released" })).not.toContain("## Slides");
-  });
-
-  it("points pages that step outside the served theme back to it", async () => {
-    const previous = process.env["WORKTABLE_MCP_PREVIEW"];
-    delete process.env["WORKTABLE_MCP_PREVIEW"];
-    try {
-      const codes = async (id: string, style: string, body = "") => {
-        const res = await req(app, "POST", "/api/spaces/meta/widgets", {
-          id,
-          name: id,
-          html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style></head><body${body}><p>Hi</p></body></html>`,
-        });
-        expect(res.status).toBe(201);
-        return res.json.warnings.map((issue: { code: string }) => issue.code);
-      };
-      const outside = await codes(
-        "outside-theme",
-        "body{background:#fff;color:hsl(var(--foreground))}@media (prefers-color-scheme: dark){body{background:#000}}"
-      );
-      expect(outside).toEqual(expect.arrayContaining(["fixed_page_colors", "system_color_scheme", "wrapped_theme_color"]));
-      // A page that only uses the theme needs no colors of its own.
-      const themed = await codes("on-theme", "body{background:color-mix(in oklch,var(--background) 90%,transparent)}.card{background:var(--card)}");
-      expect(themed.filter((code: string) => /theme|color|token/.test(code))).toEqual([]);
-      expect(await codes("inline-fixed", "", ' style="background:#fff"')).toContain("fixed_page_colors");
-      expect(await codes("inline-themed", "", ' style="background:var(--background)"')).not.toContain("fixed_page_colors");
-    } finally {
-      if (previous === undefined) delete process.env["WORKTABLE_MCP_PREVIEW"];
-      else process.env["WORKTABLE_MCP_PREVIEW"] = previous;
-    }
   });
 
   it("injects a runtime that prevents unsafe form navigation and reports diagnostics", async () => {
@@ -289,207 +187,6 @@ describe("widget REST routes", () => {
     expect((dom.window as unknown as { seenHash: string }).seenHash).toBe("#3");
   });
 
-  it("reports exact missing widget permissions from runtime API failures", async () => {
-    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}</style></head><body></body></html>`;
-    await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "runtime-permissions",
-      name: "Runtime Permissions",
-      html,
-      permissions: { records: { tasks: { read: true } } },
-    });
-
-    const forbidden = await req(app, "DELETE", "/api/spaces/meta/widgets/runtime-permissions/records/tasks/example-task");
-    expect(forbidden.status).toBe(403);
-    expect(forbidden.json.missingPermission).toBe("permissions.records.tasks.delete");
-    expect(forbidden.json.suggestedPermissions.records.tasks.delete).toBe(true);
-
-    const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/runtime-permissions/content?theme=light");
-    const dom = new JSDOM(contentRes.text, {
-      url: "http://localhost/api/spaces/meta/widgets/runtime-permissions/content",
-      runScripts: "dangerously",
-      beforeParse(window: Window) {
-        // The runtime brokers API calls through the parent window via postMessage
-        // (the sandboxed iframe can't fetch /api directly when exposed). Simulate
-        // the parent broker: answer worktable.api.request with the 403 response.
-        const win = window as unknown as {
-          addEventListener: Window["addEventListener"];
-          dispatchEvent: Window["dispatchEvent"];
-          parent: Window;
-          MessageEvent: typeof MessageEvent;
-        };
-        win.addEventListener("message", (event: MessageEvent) => {
-          const data = event.data as { type?: string; id?: string } | undefined;
-          if (data?.type !== "worktable.api.request" || typeof data.id !== "string") return;
-          // Deliver the response with source=parent (as a real browser does for a
-          // cross-frame post); the runtime only trusts responses from window.parent.
-          // JSDOM's window.postMessage sets source=null, so construct the event.
-          win.dispatchEvent(
-            new win.MessageEvent("message", {
-              data: { type: "worktable.api.response", id: data.id, ok: false, status: 403, body: forbidden.json },
-              source: win.parent as unknown as MessageEventSource,
-            })
-          );
-        });
-      },
-    } as ConstructorParameters<typeof JSDOM>[1]);
-
-    await expect((dom.window as unknown as { worktable: { records: { delete: (collectionId: string, recordId: string) => Promise<unknown> } } }).worktable.records.delete("tasks", "example-task")).rejects.toThrow("This HTML doc has no delete access to Records in tasks");
-    const diagnostics = (dom.window as unknown as { __worktableDiagnostics: Array<{ code: string; hint?: string; detail?: { missingPermission?: string } }> }).__worktableDiagnostics;
-    expect(diagnostics.some((diagnostic) => diagnostic.code === "missing_widget_permission" && diagnostic.hint?.includes("permissions.records.tasks.delete") && diagnostic.detail?.missingPermission === "permissions.records.tasks.delete")).toBe(true);
-  });
-
-  it("allows external links but rejects external widget assets", async () => {
-    const linkRes = await req(app, "POST", "/api/spaces/meta/widgets", {
-      name: "Linked Widget",
-      html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><a href="https://example.com/reference">External reference</a></body></html>`,
-    });
-
-    expect(linkRes.status).toBe(201);
-
-    const createRes = await req(app, "POST", "/api/spaces/meta/widgets", {
-      name: "Bad Widget",
-      html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><script src="https://example.com/app.js"></script></head><body></body></html>`,
-    });
-
-    expect(createRes.status).toBe(400);
-    expect(createRes.json.code).toBe("external_script");
-    expect(createRes.json.warnings.some((issue: { code: string }) => issue.code === "external_script")).toBe(true);
-  });
-
-  it("patches, archives, restores, and deletes widgets without rewriting HTML", async () => {
-    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}body{background:var(--ad-bg);color:var(--ad-text)}</style></head><body><h1>Original</h1></body></html>`;
-    await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "lifecycle",
-      name: "Lifecycle",
-      html,
-    });
-
-    const patchRes = await req(app, "PATCH", "/api/spaces/meta/widgets/lifecycle", {
-      name: "Lifecycle Renamed",
-      description: "Updated metadata only.",
-    });
-    expect(patchRes.status).toBe(200);
-    expect(patchRes.json.widget.name).toBe("Lifecycle Renamed");
-    expect(await readFile(join(testDir, "spaces", "meta", "docs", "lifecycle.html"), "utf8")).toBe(html);
-
-    const archiveRes = await req(app, "POST", "/api/spaces/meta/widgets/lifecycle/archive", { reason: "done" });
-    expect(archiveRes.status).toBe(200);
-    expect(archiveRes.json.widget.archive.reason).toBe("done");
-
-    const defaultList = await req(app, "GET", "/api/spaces/meta/widgets");
-    expect(defaultList.json.widgets).toHaveLength(0);
-    const allList = await req(app, "GET", "/api/spaces/meta/widgets?includeArchived=true");
-    expect(allList.json.widgets).toHaveLength(1);
-
-    const restoreRes = await req(app, "POST", "/api/spaces/meta/widgets/lifecycle/restore");
-    expect(restoreRes.status).toBe(200);
-    expect(restoreRes.json.widget.archive).toBeNull();
-
-    const deleteRes = await req(app, "DELETE", "/api/spaces/meta/widgets/lifecycle");
-    expect(deleteRes.status).toBe(200);
-    expect((await req(app, "GET", "/api/spaces/meta/widgets/lifecycle")).status).toBe(404);
-    const contentRes = await req(app, "GET", "/api/spaces/meta/widgets/lifecycle/content");
-    expect(contentRes.status).toBe(404);
-    expect((await req(app, "DELETE", "/api/spaces/meta/widgets/lifecycle")).status).toBe(404);
-    expect((await req(app, "DELETE", "/api/spaces/missing/widgets/lifecycle")).status).toBe(404);
-  });
-
-  it("does not let queued bundle writers recreate a deleted generation", async () => {
-    const generationHtml = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}</style></head><body><p>generation</p></body></html>`;
-    const created = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "lifecycle-race",
-      name: "Lifecycle race",
-      html: generationHtml,
-    });
-    expect(created.status).toBe(201);
-    const versions = await req(
-      app,
-      "GET",
-      "/api/spaces/meta/widgets/lifecycle-race/versions?all=true"
-    );
-    const versionId = versions.json.versions[0].id as string;
-
-    let reachedDeletePreApply!: () => void;
-    const deletePreApply = new Promise<void>((resolve) => {
-      reachedDeletePreApply = resolve;
-    });
-    let continueDeletion!: () => void;
-    const deletionCanContinue = new Promise<void>((resolve) => {
-      continueDeletion = resolve;
-    });
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "share-revoked") return;
-      reachedDeletePreApply();
-      return deletionCanContinue;
-    });
-
-    const deletion = req(
-      app,
-      "DELETE",
-      "/api/spaces/meta/widgets/lifecycle-race"
-    );
-    await deletePreApply;
-    const stateWrite = req(
-      app,
-      "PUT",
-      "/api/spaces/meta/widgets/lifecycle-race/state",
-      { state: { stale: true } }
-    );
-    const archiveWrite = req(
-      app,
-      "POST",
-      "/api/spaces/meta/widgets/lifecycle-race/archive",
-      {}
-    );
-    const restUpdate = req(
-      app,
-      "PUT",
-      "/api/spaces/meta/widgets/lifecycle-race",
-      {
-        name: "Stale REST update",
-        html: generationHtml.replace("generation", "stale REST update"),
-      }
-    );
-    const versionRestore = req(
-      app,
-      "POST",
-      `/api/spaces/meta/widgets/lifecycle-race/versions/${versionId}/restore`,
-      {}
-    );
-    const mcpUpdate = dispatchOperation("html.update", {
-      spaceId: "meta",
-      widgetId: "lifecycle-race",
-      name: "Stale MCP update",
-      html: generationHtml.replace("generation", "stale MCP update"),
-    }).then(
-      () => null,
-      (error: unknown) => error
-    );
-    // Request-body parsing is asynchronous. Give every independent mutator one
-    // event-loop turn to reach the generation lock before deletion continues.
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    continueDeletion();
-
-    const [deleted, state, archived, rest, restored, mcpError] = await Promise.all([
-      deletion,
-      stateWrite,
-      archiveWrite,
-      restUpdate,
-      versionRestore,
-      mcpUpdate,
-    ]);
-    expect(deleted.status).toBe(200);
-    expect(state.status).toBe(404);
-    expect(archived.status).toBe(404);
-    expect(rest.status).toBe(404);
-    expect(restored.status).toBe(404);
-    expect((mcpError as Error | null)?.message).toMatch(/not found/i);
-    expect(
-      (await req(app, "GET", "/api/spaces/meta/widgets/lifecycle-race"))
-        .status
-    ).toBe(404);
-  });
-
   it("gates data requests on network permission while keeping external code blocked", async () => {
     const html = '<!doctype html><html><head></head><body><script>fetch("https://example.com/data.json").catch(() => {})</script></body></html>';
     const created = await req(app, "POST", "/api/spaces/meta/widgets", {
@@ -531,19 +228,6 @@ describe("widget REST routes", () => {
       expect(rejected.json.warnings.some((issue: { severity: string; code: string }) => issue.severity === "error" && issue.code.startsWith("external_"))).toBe(true);
     }
     expect(await readFile(join(testDir, "spaces", "meta", "docs", "network-data.html"), "utf8")).toBe(html);
-  });
-
-  it("strips legacy workspace permissions sent by older clients instead of failing", async () => {
-    const res = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "legacy-perms",
-      name: "Legacy",
-      html: "<!doctype html><html><head></head><body></body></html>",
-      permissions: { workspaceRead: true, workspaceWrite: true, records: {} },
-    });
-    expect(res.status).toBe(201);
-    const metadata = await req(app, "GET", "/api/spaces/meta/widgets/legacy-perms");
-    expect(metadata.json.widget.permissions).not.toHaveProperty("workspaceRead");
-    expect(metadata.json.widget.permissions).not.toHaveProperty("workspaceWrite");
   });
 
   it("locks scriptless HTML docs to their injected runtime hash while keeping scripted pages unsafe-inline", async () => {

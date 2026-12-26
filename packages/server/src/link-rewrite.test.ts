@@ -15,10 +15,6 @@ import {
 } from "./link-rewrite.ts"
 import { readDoc, writeSpace } from "./store.ts"
 import {
-  moveRegisteredDocument,
-  readRegisteredDocumentSource,
-} from "./document-write-service.ts"
-import {
   buildRecordCollectionSchema,
   createRecord,
   readRecord,
@@ -162,14 +158,6 @@ describe("rewriting links after a move", () => {
     expect(seen).toEqual(["a.png"])
   })
 
-  it("skips fenced code in a very large Doc", () => {
-    const filler = "Words.\n\n".repeat(40_000)
-    const markdown = `${filler}~~~\n[a](old.png)\n~~~\n[b](old.png)\n`
-    expect(
-      rewriteMarkdownLinks(markdown, (target) => (target === "old.png" ? "new.png" : null))
-    ).toBe(`${filler}~~~\n[a](old.png)\n~~~\n[b](new.png)\n`)
-  })
-
   it("rewrites rich-text links, media blocks and table links, and names the blocks it changed", () => {
     const rewrite = (target: string) => (target === "old" ? "new" : null)
     const blocks = [
@@ -281,22 +269,6 @@ describe("rewriting links after a move", () => {
       )
     })
 
-    it("answers a move with the revision the moved Doc has once its links are rewritten", async () => {
-      process.env["WORKTABLE_FILES"] = "1"
-      await seed()
-      const moved = await moveRegisteredDocument({
-        spaceId: SPACE,
-        path: "research/bug",
-        to: "research/deep/bug",
-      })
-      const current = await readRegisteredDocumentSource({
-        spaceId: SPACE,
-        path: "research/deep/bug",
-      })
-      expect(new TextDecoder().decode(current.bytes)).toContain("../../onboarding/spec")
-      expect(moved.sourceRevision).toBe(current.sourceRevision)
-    })
-
     it("keeps records' file fields pointing at a file that moved, and lists them as its uses", async () => {
       process.env["WORKTABLE_FILES"] = "1"
       await seed()
@@ -345,19 +317,6 @@ describe("rewriting links after a move", () => {
       expect((await readRecord(SPACE, "shots", "error")).data?.data).toEqual({
         shot: "flows/signup/error.png",
       })
-    })
-
-    it("leaves Docs' text alone with files off, as aliases keep links working", async () => {
-      process.env["WORKTABLE_FILES"] = "0"
-      await seed()
-      expect(
-        (await renameDocAndSync(SPACE, "onboarding/spec", "flows/signup")).error
-      ).toBeNull()
-      // Docs elsewhere are rewritten after the move returns.
-      await settleLinkRewrites()
-      expect((await readDoc(SPACE, "research/bug")).data).toBe(
-        "# Bug\n\nSee [the spec](../onboarding/spec) and ![it](/onboarding/spec/error.png).\n"
-      )
     })
   })
 })

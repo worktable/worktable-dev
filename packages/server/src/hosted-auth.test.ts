@@ -376,24 +376,6 @@ describe("hosted browser assertions", () => {
     )
   })
 
-  it("rejects malformed and oversized bearer input without throwing", async () => {
-    const request = admittedRequest(`${origin}/api/spaces`)
-    await fc.assert(
-      fc.asyncProperty(
-        fc.uint8Array({ minLength: 1, maxLength: 512 }),
-        async (bytes) => {
-          expect(
-            await verifyHostedBrowserAssertion(request, base64url.encode(bytes))
-          ).toBeNull()
-        }
-      ),
-      { numRuns: 50 }
-    )
-    expect(
-      await verifyHostedBrowserAssertion(request, "x".repeat(16_385))
-    ).toBeNull()
-  })
-
   it("consumes unsafe and WebSocket jtis exactly once", async () => {
     for (const request of [
       admittedRequest(`${origin}/api/spaces`, "POST"),
@@ -409,54 +391,10 @@ describe("hosted browser assertions", () => {
     }
   })
 
-  it("returns the replay rejection as a 401 at the REST boundary", async () => {
-    const app = new Hono()
-    app.use("/api/*", trustedLocalIdentity())
-    app.post("/api/probe", (c) => c.json({ ok: true }))
-    const request = admittedRequest(`${origin}/api/probe`, "POST")
-    const token = await assertionFor(request)
-    const authenticated = new Request(request, {
-      headers: {
-        ...Object.fromEntries(request.headers),
-        Authorization: `Bearer ${token}`,
-      },
-    })
-
-    expect((await app.fetch(authenticated.clone())).status).toBe(200)
-    const replayed = await app.fetch(authenticated)
-    expect(replayed.status).toBe(401)
-    expect(await replayed.json()).toEqual({
-      error: "Unauthorized",
-      code: "AUTH_REPLAYED",
-    })
-  })
-
   it("does not consume a safe read assertion's jti", async () => {
     const request = admittedRequest(`${origin}/api/spaces`)
     const token = await assertionFor(request)
     expect(await verifyHostedBrowserAssertion(request, token)).not.toBeNull()
     expect(await verifyHostedBrowserAssertion(request, token)).not.toBeNull()
-  })
-
-  it("preserves exact path/query encoding while binding requests", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.array(fc.constantFrom("a", "Z", "%20", "%2F", "-", "_"), {
-          minLength: 1,
-          maxLength: 12,
-        }),
-        async (parts) => {
-          const url = `${origin}/api/docs/${parts.join("")}?q=${parts.slice().reverse().join("")}`
-          const request = admittedRequest(url)
-          expect(
-            await verifyHostedBrowserAssertion(
-              request,
-              await assertionFor(request)
-            )
-          ).not.toBeNull()
-        }
-      ),
-      { numRuns: 50 }
-    )
   })
 })

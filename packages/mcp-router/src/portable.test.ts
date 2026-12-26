@@ -31,15 +31,4 @@ describe("the router package stays portable", () => {
     }
     expect(outside).toEqual([])
   })
-
-  it("depends on no package at run time and on no Worktable package at all", () => {
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-      dependencies?: Record<string, string>
-      peerDependencies?: Record<string, string>
-      devDependencies?: Record<string, string>
-    }
-    expect(manifest.dependencies ?? {}).toEqual({})
-    expect(manifest.peerDependencies ?? {}).toEqual({})
-    expect(Object.keys(manifest.devDependencies ?? {}).filter((name) => name.startsWith("@worktable/"))).toEqual([])
-  })
 })

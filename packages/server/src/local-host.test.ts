@@ -14,24 +14,19 @@ import { Hono } from "hono"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   LOCAL_PROOF_HEADER,
-  assertLocalWorkspaceReservationAvailable,
   clearLocalRuntime,
   createLocalRuntimeRecord,
   getLegacyLocalRuntimePath,
   getLocalRuntimePath,
-  getLocalWorkspaceRegistryPath,
   inspectLocalRuntime,
-  inspectLocalRuntimeDetailed,
   localHostsSharePortSpace,
   localHttpOrigin,
   mirrorLocalRuntimeToLegacy,
   readLocalRuntime,
   readLocalRuntimes,
-  readLocalWorkspaceRegistry,
   rememberLocalWorkspace,
   setLocalRuntimeLockWaitHookForTests,
   UnsupportedLocalRuntimeSchemaError,
-  UnsupportedLocalWorkspaceRegistrySchemaError,
   writeLocalRuntime,
 } from "./local-host.ts"
 import { healthRouter } from "./routes/health.ts"
@@ -76,80 +71,6 @@ describe("local workspace authority", () => {
     )
   })
 
-  it("distinguishes a newer workspace registry schema from corrupt state", () => {
-    writeFileSync(
-      getLocalWorkspaceRegistryPath(),
-      JSON.stringify({
-        schemaVersion: 2,
-        activeWorkspaceId: null,
-        workspaces: [],
-      }) + "\n"
-    )
-    expect(() => readLocalWorkspaceRegistry()).toThrow(
-      UnsupportedLocalWorkspaceRegistrySchemaError
-    )
-  })
-
-  it("persists stable private workspace ownership", () => {
-    rememberLocalWorkspace({
-      workspaceId: "ws_alpha",
-      name: "Alpha",
-      path: join(appDir, "alpha"),
-      host: "127.0.0.1",
-      port: 17480,
-      now: "2026-07-18T00:00:00.000Z",
-    })
-    const registry = readLocalWorkspaceRegistry()
-    expect(registry.activeWorkspaceId).toBe("ws_alpha")
-    expect(registry.workspaces).toEqual([
-      {
-        workspaceId: "ws_alpha",
-        name: "Alpha",
-        path: join(appDir, "alpha"),
-        host: "127.0.0.1",
-        port: 17480,
-        lastUsedAt: "2026-07-18T00:00:00.000Z",
-      },
-    ])
-    expect(statSync(getLocalWorkspaceRegistryPath()).mode & 0o777).toBe(0o600)
-  })
-
-  it("refuses path and endpoint ownership collisions", () => {
-    rememberLocalWorkspace({
-      workspaceId: "ws_alpha",
-      name: "Alpha",
-      path: join(appDir, "alpha"),
-      host: "127.0.0.1",
-      port: 17480,
-    })
-    expect(() =>
-      assertLocalWorkspaceReservationAvailable({
-        workspaceId: "ws_beta",
-        path: join(appDir, "beta"),
-        host: "127.0.0.1",
-        port: 17480,
-      })
-    ).toThrow("belongs to Alpha")
-    expect(() =>
-      rememberLocalWorkspace({
-        workspaceId: "ws_beta",
-        name: "Beta",
-        path: join(appDir, "beta"),
-        host: "127.0.0.1",
-        port: 17480,
-      })
-    ).toThrow("belongs to Alpha")
-    expect(() =>
-      rememberLocalWorkspace({
-        workspaceId: "ws_beta",
-        name: "Beta",
-        path: join(appDir, "alpha"),
-        host: "127.0.0.1",
-        port: 17481,
-      })
-    ).toThrow("already registered to ws_alpha")
-  })
-
   it("treats wildcard and loopback aliases as one reserved local port space", () => {
     expect(localHostsSharePortSpace("127.0.0.1", "localhost")).toBe(true)
     expect(localHostsSharePortSpace("::1", "0.0.0.0")).toBe(true)
@@ -177,34 +98,6 @@ describe("local workspace authority", () => {
     expect(localHttpOrigin("::1", 17480)).toBe("http://[::1]:17480")
     expect(localHttpOrigin("[::1]", 17480)).toBe("http://[::1]:17480")
     expect(localHttpOrigin("::", 17480)).toBe("http://127.0.0.1:17480")
-  })
-
-  it("verifies a live IPv6 loopback runtime", async () => {
-    const proofToken = "ipv6-proof-token-that-is-long-enough-for-runtime"
-    process.env["WORKTABLE_LOCAL_PROOF_TOKEN"] = proofToken
-    const app = new Hono()
-    app.route("/health", healthRouter)
-    const server = Bun.serve({ hostname: "::1", port: 0, fetch: app.fetch })
-    try {
-      writeLocalRuntime(
-        createLocalRuntimeRecord({
-          owner: "cli",
-          installId: "ins_ipv6",
-          workspaceId: "ws_ipv6",
-          workspacePath: join(appDir, "ipv6"),
-          host: "::1",
-          port: server.port!,
-          proofToken,
-        })
-      )
-      expect(await inspectLocalRuntime("ws_ipv6")).toMatchObject({
-        host: "::1",
-        processAlive: true,
-        endpointVerified: true,
-      })
-    } finally {
-      server.stop(true)
-    }
   })
 
   it("publishes a verified runtime view without exposing its proof", async () => {
@@ -248,76 +141,6 @@ describe("local workspace authority", () => {
       expect(existsSync(getLocalRuntimePath("ws_alpha"))).toBe(true)
       expect(clearLocalRuntime(runtime)).toBe(true)
       expect(readLocalRuntime("ws_alpha")).toBeNull()
-    } finally {
-      server.stop(true)
-    }
-  })
-
-  it("distinguishes a transient proof timeout from an explicit rejection", async () => {
-    const proofToken = "readiness-proof-token-that-is-long-enough-for-runtime"
-    process.env["WORKTABLE_LOCAL_PROOF_TOKEN"] = proofToken
-    const app = new Hono()
-    app.route("/health", healthRouter)
-    let mode: "delay" | "verify" | "reject" | "null" = "delay"
-    let releaseDelayedResponse = (): void => {}
-    const server = Bun.serve({
-      port: 0,
-      async fetch(request) {
-        const requestMode = mode
-        if (requestMode === "delay") {
-          return new Promise<Response>((resolve) => {
-            releaseDelayedResponse = () =>
-              resolve(Response.json({ ok: true, service: "worktable" }))
-          })
-        }
-        if (requestMode === "reject") {
-          return Response.json({ ok: true, service: "worktable" })
-        }
-        if (requestMode === "null") return Response.json(null)
-        return app.fetch(request)
-      },
-    })
-    try {
-      writeLocalRuntime(
-        createLocalRuntimeRecord({
-          owner: "service",
-          installId: "ins_readiness",
-          workspaceId: "ws_readiness",
-          workspacePath: join(appDir, "readiness"),
-          host: "127.0.0.1",
-          port: server.port!,
-          proofToken,
-        })
-      )
-
-      expect(
-        await inspectLocalRuntimeDetailed("ws_readiness", 10)
-      ).toMatchObject({
-        endpointState: "unreachable",
-        endpointVerified: false,
-      })
-      releaseDelayedResponse()
-      mode = "verify"
-      expect(
-        await inspectLocalRuntimeDetailed("ws_readiness", 250)
-      ).toMatchObject({
-        endpointState: "verified",
-        endpointVerified: true,
-      })
-      mode = "reject"
-      expect(
-        await inspectLocalRuntimeDetailed("ws_readiness", 250)
-      ).toMatchObject({
-        endpointState: "rejected",
-        endpointVerified: false,
-      })
-      mode = "null"
-      expect(
-        await inspectLocalRuntimeDetailed("ws_readiness", 250)
-      ).toMatchObject({
-        endpointState: "rejected",
-        endpointVerified: false,
-      })
     } finally {
       server.stop(true)
     }

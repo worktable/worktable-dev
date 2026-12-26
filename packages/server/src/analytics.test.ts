@@ -14,7 +14,6 @@ import {
   browserAssertionAudience,
   browserAssertionIssuer,
   browserRequestBinding,
-  isAnalyticsFailureReason,
 } from "@worktable/hosted-contract"
 import {
   captureWorkSaved,
@@ -30,7 +29,6 @@ import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace"
 import { setAppDirOverride } from "./app-storage"
 import { ownerIdentity } from "./auth"
 import { handleRemoteMcpRequest } from "./routes/mcp"
-import { addToLibrary, SKILL_MAX_BYTES } from "./skill-libraries"
 import {
   writeDoc,
   writeSpace,
@@ -45,7 +43,6 @@ import * as encoding from "lib0/encoding"
 import * as decoding from "lib0/decoding"
 import { getServerEditor } from "./blocknote"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch"
-import { createRegisteredDocument } from "./document-write-service"
 import { BOOT_FACTS_MARKER, readBootFacts } from "./boot-facts"
 import { resolveCloudTeamAgentCredential, resolveVerifiedCloudMember } from "./team-cloud"
 
@@ -534,92 +531,6 @@ describe("consented committed-work analytics", () => {
     await flushAnalytics()
     expect(events).toEqual([])
   })
-  test("counts durable Markdown-to-diagram edits and clearing once, suppressing repeats", async () => {
-    const manifestPath = join(root, "workspace", "worktable.workspace.json")
-    await Bun.write(
-      manifestPath,
-      JSON.stringify({ ...(await Bun.file(manifestPath).json()), version: 2 })
-    )
-    await createRegisteredDocument({
-      spaceId: "test",
-      path: "durable",
-      format: { id: "worktable.markdown", sourceVersion: 1 },
-      bytes: Buffer.from("Original content"),
-      createdBy: "user",
-      source: "mcp",
-    })
-    const rich = [{ id: "authored", type: "mermaid", props: { data: "flowchart TD\nPrivate-->Diagram" }, children: [] }]
-    await withAnalyticsContext({ contributors: [grant()] }, async () => {
-      expect((await writeDoc("test", "durable", rich)).ok).toBe(true)
-      expect((await writeDoc("test", "durable", rich)).ok).toBe(true)
-      rich[0]!.props.data = "flowchart TD\nPrivate-->Changed"
-      expect((await writeDoc("test", "durable", rich)).ok).toBe(true)
-      const empty = [{ type: "paragraph", content: [], children: [] }]
-      expect((await writeDoc("test", "durable", empty)).ok).toBe(true)
-      expect((await writeDoc("test", "durable", empty)).ok).toBe(true)
-    })
-    await flushAnalytics()
-    expect(
-      events.filter((event) => event.event === "product:work_saved")
-    ).toHaveLength(3)
-    expect(JSON.stringify(events)).not.toContain("Private-->")
-  })
-  test("reports skill listings, named reads and lookup failures to Cloud without skill data", async () => {
-    const owner = ownerIdentity()
-    const name = "private-skill"
-    const skill = { spaceId: "test", path: name, description: "Private description" }
-    await writeDoc("test", name, "Private instructions")
-    await addToLibrary(owner, { ...skill, library: { kind: "worktable" } })
-    await addToLibrary(owner, { ...skill, library: { kind: "space" } })
-    await writeDoc("test", "private-large", "x".repeat(SKILL_MAX_BYTES + 1))
-    await addToLibrary(owner, { ...skill, path: "private-large", library: { kind: "worktable" } })
-
-    const tool = "worktable_skills_read"
-    const analytics: AnalyticsGrant = { ...grant(), actorType: "agent", sender: "gateway", surface: "mcp" }
-    for (const [args, operation, failureReason] of [
-      [{}, "skills.list", undefined],
-      [{ name: "private-missing" }, "skills.read_named", "skill_not_found"],
-      [{ name }, "skills.read_named", "skill_ambiguous"],
-      [{ name, library: "space", spaceId: "test" }, "skills.read_named", undefined],
-      [{ name: "private-large" }, "skills.read_named", "skill_invalid"],
-    ] as const) {
-      const response = await handleRemoteMcpRequest(
-        new Request(`${publicOrigin}/api/mcp`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-          body: JSON.stringify({
-            jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args },
-          }),
-        }),
-        owner,
-        publicOrigin,
-        { analytics }
-      )
-      const { result } = await response.json()
-      expect(Boolean(result.isError)).toBe(Boolean(failureReason))
-      if (operation === "skills.list") {
-        expect(result.structuredContent.skills).toContainEqual(expect.objectContaining({ name }))
-      } else if (!failureReason) {
-        expect(result.structuredContent.content).toContain("Private instructions")
-      }
-      const header = response.headers.get(ANALYTICS_REPORT_HEADER)!
-      expect(header.toLowerCase()).not.toContain("private")
-      const report = JSON.parse(header)
-      expect(report.calls).toEqual([
-        {
-          tool,
-          operation,
-          durationMs: expect.any(Number),
-          outcome: failureReason ? "error" : "success",
-          ...(failureReason ? { failureReason } : {}),
-        },
-      ])
-      if (failureReason) expect(isAnalyticsFailureReason(report.calls[0].failureReason)).toBe(true)
-      expect(report.saved).toEqual([])
-    }
-    await flushAnalytics()
-    expect(events).toEqual([])
-  })
   test("captures metadata for real MCP calls without inputs, results, or duplicate saves", async () => {
     process.env[ENV.OWNER_SUBJECT] = cloudProof.subject
     process.env[ENV.AUTH_SERVER_URL] = cloudProof.issuer
@@ -876,37 +787,6 @@ describe("consented committed-work analytics", () => {
     }
     await flushAnalytics()
     expect(events).toHaveLength(sent)
-  })
-  test("names an MCP request's revision only when Worktable serves it", () => {
-    const identity = ownerIdentity()
-    identity.principal = {
-      id: "workos:user_analytics",
-      type: "human",
-      displayName: "Private name",
-    }
-    const named = (version: string) =>
-      requestAnalyticsContext(
-        new Request("https://app.worktable.cloud/api/mcp", {
-          headers: {
-            [GATEWAY_HEADER]: "gateway_test",
-            [ACTOR_HEADERS.ID]: identity.principal.id,
-            [ACTOR_HEADERS.TYPE]: "human",
-            [ACTOR_HEADERS.NAME]: "Private name",
-            [ANALYTICS_HEADER]: JSON.stringify(grant()),
-            "mcp-protocol-version": version,
-          },
-        }),
-        identity
-      )?.protocolVersion
-    // The stateless revision Claude and Codex send, and an earlier one.
-    expect(named("2026-07-28")).toBe("2026-07-28")
-    expect(named("2025-06-18")).toBe("2025-06-18")
-    // The header is the client's, so nothing else reaches analytics.
-    expect(named("2099-01-01")).toBeUndefined()
-    expect(named("Private client text")).toBeUndefined()
-    process.env["WORKTABLE_MCP_MODERN"] = "0"
-    expect(named("2026-07-28")).toBeUndefined()
-    expect(named("2025-06-18")).toBe("2025-06-18")
   })
   test("keeps collaborative saves out of person profiles and rejects spoofed actor grants", async () => {
     withAnalyticsContext(

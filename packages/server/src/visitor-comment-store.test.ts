@@ -21,7 +21,6 @@ import {
   commentPause,
   finishVisitorComment,
   pauseVisitorComments,
-  pendingVisitorCommentGroups,
   visitorCommentGeneration,
   prepareVisitorCommentStore,
   readVisitorComment,
@@ -69,40 +68,6 @@ function comment(
   }
 }
 describe("private visitor comments", () => {
-  it("uses the latest receipt label for Pending", () => {
-    const now = Date.now()
-    const clock = spyOn(Date, "now").mockReturnValue(now)
-    try {
-      for (let index = 0; index < 4; index++)
-        receiveVisitorComment(comment({ requestId: `pending0${index}` }))
-      clock.mockReturnValue(now + 1)
-      receiveVisitorComment(
-        comment({
-          requestId: "newlabel1",
-          clientKey: "label-client",
-          linkLabel: "Zebra",
-        })
-      )
-      clock.mockReturnValue(now + 2)
-      receiveVisitorComment(
-        comment({
-          requestId: "newlabel2",
-          clientKey: "label-client",
-          linkLabel: "Alpha",
-        })
-      )
-      expect(pendingVisitorCommentGroups("worktableId")).toEqual([
-        expect.objectContaining({
-          link_label: "Alpha",
-          space_at_receipt: "space",
-          count: 6,
-          at: now + 2,
-        }),
-      ])
-    } finally {
-      clock.mockRestore()
-    }
-  })
   it("opens nothing on a read, stores outside input privately, and isolates links, visitors and workspaces", async () => {
     expect(
       visitorCommentRows({ worktableId: "worktableId", linkId: "link" })

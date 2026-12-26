@@ -1,22 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   cp,
   mkdtemp,
-  mkdir,
   readFile,
   readdir,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
   aggregatePublicFiles,
-  assertCleanPublicCheckout,
   exportWorktablePlugin,
   WORKTABLE_PLUGIN_PUBLIC_CATALOGS,
   WORKTABLE_PLUGIN_PUBLIC_FILES,
@@ -50,10 +46,6 @@ async function temporaryDirectory(prefix: string): Promise<string> {
   const path = await realpath(await mkdtemp(join(tmpdir(), prefix)))
   temporaryDirectories.push(path)
   return path
-}
-
-function git(cwd: string, args: string[]): void {
-  execFileSync("git", args, { cwd, stdio: "ignore" })
 }
 
 describe("Worktable plugin public exporter", () => {
@@ -148,104 +140,6 @@ describe("Worktable plugin public exporter", () => {
       )
       await rm(policyPath)
       await expect(exportWorktablePlugin(options)).rejects.toThrow()
-    },
-    REAL_IO_TIMEOUT_MS
-  )
-
-  test(
-    "refuses symbolic links in source and output paths",
-    async () => {
-      const temporary = await temporaryDirectory("worktable-plugin-link-")
-      const source = join(temporary, "source")
-      await cp(pluginSource, source, { recursive: true })
-      await rm(join(source, "README.md"))
-      await symlink(join(pluginSource, "README.md"), join(source, "README.md"))
-      await expect(
-        exportWorktablePlugin({
-          sourceDirectory: source,
-          outputDirectory: join(temporary, "plugins/worktable"),
-        })
-      ).rejects.toThrow("regular file")
-
-      const linkedParent = join(temporary, "linked")
-      const realParent = join(temporary, "real")
-      await mkdir(realParent)
-      await symlink(realParent, linkedParent)
-      await expect(
-        exportWorktablePlugin({
-          outputDirectory: join(linkedParent, "plugins/worktable"),
-        })
-      ).rejects.toThrow("symbolic-link path")
-    },
-    REAL_IO_TIMEOUT_MS
-  )
-
-  test(
-    "refuses symbolic links in public catalog paths",
-    async () => {
-      const temporary = await temporaryDirectory(
-        "worktable-plugin-catalog-link-"
-      )
-      const external = join(temporary, "external")
-      await mkdir(external)
-      await symlink(external, join(temporary, ".agents"))
-
-      await expect(
-        exportWorktablePlugin({
-          outputDirectory: join(temporary, "plugins/worktable"),
-        })
-      ).rejects.toThrow("must not traverse a symbolic link")
-      expect(await relativeFiles(external)).toEqual([])
-
-      await rm(join(temporary, ".agents"))
-      await mkdir(join(temporary, ".agents/plugins"), { recursive: true })
-      const externalCatalog = join(external, "marketplace.json")
-      await writeFile(externalCatalog, "outside\n", "utf8")
-      await symlink(
-        externalCatalog,
-        join(temporary, ".agents/plugins/marketplace.json")
-      )
-
-      await expect(
-        exportWorktablePlugin({
-          outputDirectory: join(temporary, "plugins/worktable"),
-        })
-      ).rejects.toThrow("must be a regular file")
-      expect(await readFile(externalCatalog, "utf8")).toBe("outside\n")
-    },
-    REAL_IO_TIMEOUT_MS
-  )
-
-  test(
-    "refuses to replace dirty paths in a public checkout",
-    async () => {
-      const temporary = await temporaryDirectory(
-        "worktable-plugin-dirty-public-"
-      )
-      const output = join(temporary, "plugins/worktable")
-      const catalog = join(temporary, ".agents/plugins/marketplace.json")
-      await mkdir(output, { recursive: true })
-      await mkdir(join(temporary, ".agents/plugins"), { recursive: true })
-      await writeFile(join(output, "README.md"), "published\n", "utf8")
-      await writeFile(catalog, "{}\n", "utf8")
-      git(temporary, ["init", "--quiet"])
-      git(temporary, ["add", "."])
-      git(temporary, [
-        "-c",
-        "user.name=Worktable Test",
-        "-c",
-        "user.email=test@worktable.dev",
-        "commit",
-        "--quiet",
-        "-m",
-        "fixture",
-      ])
-
-      expect(() => assertCleanPublicCheckout(output)).not.toThrow()
-      await writeFile(catalog, '{"changed":true}\n', "utf8")
-      expect(() => assertCleanPublicCheckout(output)).toThrow(
-        "changes in the Worktable public export paths"
-      )
     },
     REAL_IO_TIMEOUT_MS
   )

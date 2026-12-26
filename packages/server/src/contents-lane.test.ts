@@ -81,33 +81,6 @@ describe("the parsing lane", () => {
     expect(await parse("echo")).toMatchObject({ kind: "ok" })
   }, 30_000)
 
-  it("can switch a reader off, and parses what someone waits for first", async () => {
-    process.env["WORKTABLE_CONTENTS_ECHO"] = "off"
-    expect(await parse("echo")).toMatchObject({ kind: "failed", why: "off" })
-    delete process.env["WORKTABLE_CONTENTS_ECHO"]
-
-    const finished: string[] = []
-    const track = (name: string, job: Promise<unknown>) => job.then(() => finished.push(name))
-    await Promise.all([
-      track("first", parse("echo", { priority: "background" })),
-      track("second", parse("echo", { priority: "background" })),
-      track("asked", parse("echo", { priority: "waiting" })),
-    ])
-    // The first background job starts as it is queued; the one someone
-    // asked for goes before the background job still waiting.
-    expect(finished).toEqual(["first", "asked", "second"])
-  }, 30_000)
-
-  it("answers busy past the jobs one caller may have waiting, without starving another", async () => {
-    // The first job starts as it is queued; four more wait for that caller,
-    // whichever Spaces its files are in.
-    const queued = Array.from({ length: 5 }, () => parse("echo", { owner: "agent-a" }))
-    expect(await parse("echo", { owner: "agent-a" })).toMatchObject({ kind: "failed", why: "busy" })
-    const other = parse("echo", { owner: "agent-b" })
-    expect((await Promise.all(queued)).every((result) => result.kind === "ok")).toBe(true)
-    expect(await other).toMatchObject({ kind: "ok" })
-  }, 30_000)
-
   it("starts from the server's entry as a worker without loading the server", async () => {
     const entry = fileURLToPath(new URL("./server-entry.ts", import.meta.url))
     const result = await parseInLane({

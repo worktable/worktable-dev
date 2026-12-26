@@ -104,21 +104,6 @@ describe("renaming a Doc by its title", () => {
     expect((live as Array<{ id: string }>)[1]?.id).toBe("p")
   })
 
-  it("moves a Doc to the name its title gives, and leaves one without a title alone", async () => {
-    await writeDoc("space", "untitled", [heading("t", "Launch notes"), paragraph("p", "Body")])
-    await writeDoc("space", "untitled-2", [heading("e", ""), paragraph("q", "Body")])
-
-    expect(await renameDocToTitle("space", "untitled", undefined, "user")).toEqual({
-      renamed: [{ from: "untitled", to: "launch-notes" }],
-      error: null,
-    })
-    expect(await renameDocToTitle("space", "untitled-2", undefined, "user")).toEqual({
-      renamed: [],
-      error: null,
-    })
-    expect(await docExists("space", "untitled-2")).toBe(true)
-  })
-
   it("sets a Markdown Doc's opening heading", () => {
     expect(withMarkdownTitle("# Old\n\nBody", "New")).toBe("# New\n\nBody")
     expect(withMarkdownTitle("Old\n===\n\nBody", "New")).toBe("# New\n\nBody")

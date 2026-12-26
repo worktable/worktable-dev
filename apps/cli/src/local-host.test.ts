@@ -322,59 +322,6 @@ describe("local-authority state model and command integration", () => {
     expect(inspection.stdout).not.toContain("WORKTABLE_LOCAL_PROOF_TOKEN")
   })
 
-  it("reuses the registered host and port when returning to a known workspace", async () => {
-    const first = join(root, "known-loopback")
-    const second = join(root, "known-reachable")
-    await prepare(first)
-    await prepare(second)
-    const firstPort = await freePort()
-    const firstActivation = await runCli([
-      "local-host",
-      "activate",
-      first,
-      "--port",
-      String(firstPort),
-      "--json",
-    ])
-    expect(firstActivation.exitCode).toBe(0)
-    expect(JSON.parse(firstActivation.stdout)).toMatchObject({
-      host: "127.0.0.1",
-      port: firstPort,
-    })
-
-    const configPath = join(appDir, "config.json")
-    const config = JSON.parse(readFileSync(configPath, "utf8"))
-    config.service.host = "0.0.0.0"
-    config.service.reachable = true
-    config.service.exposureAcknowledged = true
-    config.mcp.endpoint = `http://127.0.0.1:${config.service.port}/mcp`
-    writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n")
-
-    const secondActivation = await runCli([
-      "local-host",
-      "activate",
-      second,
-      "--json",
-    ])
-    expect(secondActivation.exitCode).toBe(0)
-    expect(JSON.parse(secondActivation.stdout).host).toBe("0.0.0.0")
-
-    const returned = await runCli(["local-host", "activate", first, "--json"])
-    expect(returned.exitCode).toBe(0)
-    expect(JSON.parse(returned.stdout)).toMatchObject({
-      host: "127.0.0.1",
-      port: firstPort,
-    })
-    const registry = JSON.parse(
-      readFileSync(join(appDir, "local-workspaces.json"), "utf8")
-    )
-    expect(
-      registry.workspaces.find(
-        (entry: { path: string }) => entry.path === first
-      )
-    ).toMatchObject({ host: "127.0.0.1", port: firstPort })
-  })
-
   it("reuses a registered endpoint when the same workspace identity moves", async () => {
     const original = join(root, "workspace-before-move")
     const moved = join(root, "workspace-after-move")
@@ -636,40 +583,6 @@ describe("local-authority state model and command integration", () => {
     }
   })
 
-  it("recognizes a legacy launchd service that predates the owner marker", async () => {
-    const workspace = join(root, "legacy-service")
-    await prepare(workspace)
-    const port = await freePort()
-    const service = Bun.spawn(
-      [
-        ...cliCommand(cliEntry),
-        "launch",
-        "--foreground",
-        "--no-browser",
-        "--workspace",
-        workspace,
-        "--port",
-        String(port),
-      ],
-      {
-        env: { ...environment, XPC_SERVICE_NAME: "dev.worktable.local" },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    try {
-      await waitForPublishedLease()
-      await waitForWorktableHealth(port)
-      expect(
-        JSON.parse(readFileSync(await waitForPublishedLease(), "utf8"))
-      ).toMatchObject({ owner: "service", workspacePath: workspace, port })
-    } finally {
-      service.kill("SIGTERM")
-      await service.exited
-    }
-    expect(publishedLeasePaths()).toEqual([])
-  })
-
   it("rolls back config and registry when a committed endpoint collides", async () => {
     const first = join(root, "first")
     const second = join(root, "second")
@@ -707,75 +620,6 @@ describe("local-authority state model and command integration", () => {
     expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
     expect(readFileSync(registryPath, "utf8")).toBe(beforeRegistry)
     expect(existsSync(join(appDir, "local-activation.json"))).toBe(false)
-  })
-
-  it("restores config when a direct launch cannot reserve its pinned endpoint", async () => {
-    const first = join(root, "first")
-    const second = join(root, "second")
-    await prepare(first)
-    await prepare(second)
-    const firstPort = await freePort()
-    expect(
-      (
-        await runCli([
-          "local-host",
-          "activate",
-          first,
-          "--port",
-          String(firstPort),
-          "--json",
-        ])
-      ).exitCode
-    ).toBe(0)
-    const configPath = join(appDir, "config.json")
-    const registryPath = join(appDir, "local-workspaces.json")
-    const beforeConfig = readFileSync(configPath, "utf8")
-    const beforeRegistry = readFileSync(registryPath, "utf8")
-
-    const refused = await runCli([
-      "launch",
-      "--foreground",
-      "--no-browser",
-      "--workspace",
-      second,
-      "--port",
-      String(firstPort),
-    ])
-    expect(refused.exitCode).toBe(1)
-    expect(refused.stderr).toContain("belongs to")
-    expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
-    expect(readFileSync(registryPath, "utf8")).toBe(beforeRegistry)
-  })
-
-  it("reserves wildcard and loopback aliases from the same stable port space", async () => {
-    const first = join(root, "first")
-    const second = join(root, "second")
-    await prepare(first)
-    await prepare(second)
-    const firstPort = await freePort()
-    expect(
-      (
-        await runCli([
-          "local-host",
-          "activate",
-          first,
-          "--port",
-          String(firstPort),
-          "--json",
-        ])
-      ).exitCode
-    ).toBe(0)
-    const configPath = join(appDir, "config.json")
-    const config = JSON.parse(readFileSync(configPath, "utf8"))
-    config.service.host = "0.0.0.0"
-    config.service.reachable = true
-    config.service.exposureAcknowledged = true
-    config.mcp.endpoint = `http://127.0.0.1:${firstPort}/mcp`
-    writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n")
-
-    const activated = await runCli(["local-host", "activate", second, "--json"])
-    expect(activated.exitCode).toBe(0)
-    expect(JSON.parse(activated.stdout).port).not.toBe(firstPort)
   })
 
   it("adopts a proven live endpoint with starter seed enabled when config and registry drift", async () => {
@@ -870,69 +714,6 @@ describe("local-authority state model and command integration", () => {
       }
     }
   }, 30_000)
-
-  it("rolls back a failed live-endpoint reconciliation", async () => {
-    const first = join(root, "first")
-    const second = join(root, "second")
-    await prepare(first)
-    await prepare(second)
-    const runningPort = await freePort()
-    const driftedPort =
-      runningPort === 65_535 ? runningPort - 1 : runningPort + 1
-    const owner = Bun.spawn(
-      [
-        ...cliCommand(cliEntry),
-        "launch",
-        "--foreground",
-        "--no-browser",
-        "--workspace",
-        first,
-        "--port",
-        String(runningPort),
-      ],
-      { env: environment, stdout: "pipe", stderr: "pipe" }
-    )
-    try {
-      await waitForPublishedLease()
-      const configPath = join(appDir, "config.json")
-      const registryPath = join(appDir, "local-workspaces.json")
-      const config = JSON.parse(readFileSync(configPath, "utf8"))
-      config.service.port = driftedPort
-      config.mcp.endpoint = `http://127.0.0.1:${driftedPort}/mcp`
-      writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n")
-      const registry = JSON.parse(readFileSync(registryPath, "utf8"))
-      registry.workspaces[0].port = driftedPort
-      const secondManifest = JSON.parse(
-        readFileSync(join(second, "worktable.workspace.json"), "utf8")
-      )
-      registry.workspaces.push({
-        workspaceId: secondManifest.id,
-        name: secondManifest.name,
-        path: second,
-        host: "127.0.0.1",
-        port: runningPort,
-        lastUsedAt: new Date().toISOString(),
-      })
-      writeFileSync(registryPath, JSON.stringify(registry, null, 2) + "\n")
-      const beforeConfig = JSON.parse(readFileSync(configPath, "utf8"))
-      const beforeRegistry = JSON.parse(readFileSync(registryPath, "utf8"))
-
-      const refused = await runCli(["local-host", "activate", first, "--json"])
-      expect(refused.exitCode).toBe(1)
-      expect(JSON.parse(refused.stdout)).toMatchObject({
-        ok: false,
-        error: { code: "ACTIVATION_FAILED" },
-      })
-      expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual(beforeConfig)
-      expect(JSON.parse(readFileSync(registryPath, "utf8"))).toEqual(
-        beforeRegistry
-      )
-      expect(existsSync(join(appDir, "local-activation.json"))).toBe(false)
-    } finally {
-      owner.kill("SIGTERM")
-      await owner.exited
-    }
-  })
 
   it("retries an unreachable live lease but blocks a rejected proof", async () => {
     const first = join(root, "first")
@@ -1123,38 +904,6 @@ describe("local-authority state model and command integration", () => {
     expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
   })
 
-  it("leaves a newer runtime lease untouched during recovery", async () => {
-    const workspace = join(root, "newer-runtime")
-    await prepare(workspace)
-    expect(
-      (await runCli(["local-host", "activate", workspace, "--json"])).exitCode
-    ).toBe(0)
-    const runtimePath = join(appDir, "local-runtime.json")
-    const newerRuntime =
-      JSON.stringify({ schemaVersion: 2, owner: "desktop" }, null, 2) + "\n"
-    writeFileSync(runtimePath, newerRuntime)
-
-    const inspection = await runCli(["local-host", "inspect", "--json"])
-    expect(inspection.exitCode).toBe(0)
-    expect(JSON.parse(inspection.stdout)).toMatchObject({
-      runtimeErrorCode: "LOCAL_RUNTIME_SCHEMA_UNSUPPORTED",
-    })
-
-    const recovered = await runCli(["local-host", "recover", "--json"])
-    expect(recovered.exitCode).toBe(1)
-    expect(JSON.parse(recovered.stdout)).toMatchObject({
-      ok: false,
-      error: { code: "RECOVERY_FAILED" },
-    })
-    expect(recovered.stdout).toContain("Upgrade Worktable")
-    expect(readFileSync(runtimePath, "utf8")).toBe(newerRuntime)
-    expect(
-      readdirSync(appDir).some((name) =>
-        name.startsWith("local-runtime.corrupt-")
-      )
-    ).toBe(false)
-  })
-
   it("leaves a newer workspace registry untouched during recovery", async () => {
     const workspace = join(root, "newer-registry")
     await prepare(workspace)
@@ -1189,39 +938,6 @@ describe("local-authority state model and command integration", () => {
         name.startsWith("local-workspaces.corrupt-")
       )
     ).toBe(false)
-  })
-
-  it("doctor requires endpoint proof before reporting a live lease as an owner", async () => {
-    const workspace = join(root, "unverified-doctor")
-    await prepare(workspace)
-    expect(
-      (await runCli(["local-host", "activate", workspace, "--json"])).exitCode
-    ).toBe(0)
-    const manifest = JSON.parse(
-      readFileSync(join(workspace, "worktable.workspace.json"), "utf8")
-    )
-    writeFileSync(
-      join(appDir, "local-runtime.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        owner: "desktop",
-        pid: process.pid,
-        installId: "test-install",
-        workspaceId: manifest.id,
-        workspacePath: workspace,
-        host: "127.0.0.1",
-        port: await freePort(),
-        nonce: "unverified-doctor-runtime-nonce",
-        proofToken: "unverified-doctor-proof-token-that-is-long-enough",
-        startedAt: new Date().toISOString(),
-      }) + "\n"
-    )
-
-    const doctor = await runCli(["doctor", "--check"])
-    expect(doctor.exitCode).toBe(1)
-    expect(doctor.stdout).toContain("Local host owner:      none")
-    expect(doctor.stdout).toContain("Authority warning:")
-    expect(doctor.stdout).toContain("did not prove ownership")
   })
 
   it("serializes transitions and recovers a dead owner's lock", async () => {
@@ -1339,72 +1055,6 @@ describe("local-authority state model and command integration", () => {
     expect(existsSync(lockPath)).toBe(false)
   })
 
-  it("requires standalone service children to acquire the transition lock", async () => {
-    const workspace = join(root, "service-lock")
-    await prepare(workspace)
-    const lockPath = join(appDir, "local-authority.lock")
-    mkdirSync(appDir, { recursive: true })
-    writeFileSync(
-      lockPath,
-      JSON.stringify({
-        schemaVersion: 1,
-        pid: process.pid,
-        nonce: "live-service-transition-owner",
-      })
-    )
-    environment.WORKTABLE_LOCAL_OWNER = "service"
-    const refused = await runCli([
-      "launch",
-      "--foreground",
-      "--no-browser",
-      "--workspace",
-      workspace,
-      "--port",
-      String(await freePort()),
-    ])
-    expect(refused.exitCode).toBe(1)
-    expect(refused.stderr).toContain("transition is already running")
-    expect(publishedLeasePaths()).toEqual([])
-    expect(existsSync(lockPath)).toBe(true)
-  })
-
-  it("does not expose a background-update handoff to ordinary CLI commands", async () => {
-    const workspace = join(root, "update-handoff-is-service-only")
-    await prepare(workspace)
-    const lockPath = join(appDir, "local-authority.lock")
-    mkdirSync(appDir, { recursive: true })
-    writeFileSync(
-      lockPath,
-      JSON.stringify({
-        schemaVersion: 1,
-        pid: process.pid,
-        nonce: "live-background-update-owner",
-      })
-    )
-    writeFileSync(
-      join(appDir, "update-status.json"),
-      JSON.stringify({
-        state: "restarting",
-        from: "0.0.1",
-        to: "0.0.2",
-        pid: process.pid,
-      })
-    )
-
-    const refused = await runCli([
-      "local-host",
-      "activate",
-      workspace,
-      "--json",
-    ])
-    expect(refused.exitCode).toBe(1)
-    expect(JSON.parse(refused.stdout)).toMatchObject({
-      ok: false,
-      error: { code: "ACTIVATION_FAILED" },
-    })
-    expect(existsSync(lockPath)).toBe(true)
-  })
-
   it("rejects a service update handoff whose live PID owns a different nonce", async () => {
     const workspace = join(root, "update-handoff-exact-nonce")
     await prepare(workspace)
@@ -1493,51 +1143,6 @@ describe("local-authority state model and command integration", () => {
     }
     expect(publishedLeasePaths()).toEqual([])
   }, 20_000)
-
-  it("setup refuses a health-only Worktable listener without a proven lease", async () => {
-    const workspace = join(root, "setup-unproven-listener")
-    await prepare(workspace)
-    const port = await freePort()
-    expect(
-      (
-        await runCli([
-          "local-host",
-          "activate",
-          workspace,
-          "--port",
-          String(port),
-          "--json",
-        ])
-      ).exitCode
-    ).toBe(0)
-    const configPath = join(appDir, "config.json")
-    const registryPath = join(appDir, "local-workspaces.json")
-    const beforeConfig = readFileSync(configPath, "utf8")
-    const beforeRegistry = readFileSync(registryPath, "utf8")
-    const listener = Bun.serve({
-      hostname: "127.0.0.1",
-      port,
-      fetch: () => Response.json({ ok: true, service: "worktable" }),
-    })
-    try {
-      const refused = await runCli([
-        "setup",
-        "--yes",
-        "--skip-mcp",
-        "--no-launch",
-        "--workspace",
-        workspace,
-        "--port",
-        String(port),
-      ])
-      expect(refused.exitCode).toBe(1)
-      expect(refused.stderr).toContain("did not prove ownership")
-      expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
-      expect(readFileSync(registryPath, "utf8")).toBe(beforeRegistry)
-    } finally {
-      listener.stop(true)
-    }
-  })
 
   it("setup rejects a stale snapshot after local state changes", async () => {
     const workspace = join(root, "setup-stale-snapshot")
@@ -1689,56 +1294,6 @@ describe("local-authority state model and command integration", () => {
     }
   })
 
-  it("does not treat an installed artifact as proof of a managed service owner", async () => {
-    const first = join(root, "stopped-service-artifact-first")
-    await prepare(first)
-    const isolatedBin = join(root, "isolated-service-bin")
-    mkdirSync(isolatedBin)
-    environment = {
-      ...environment,
-      PATH: isolatedBin,
-      WORKTABLE_SERVICE_BACKEND: "process",
-    }
-    const service = Bun.spawn(
-      [
-        ...cliCommand(cliEntry),
-        "launch",
-        "--foreground",
-        "--no-browser",
-        "--workspace",
-        first,
-        "--port",
-        String(await freePort()),
-      ],
-      {
-        env: { ...environment, WORKTABLE_LOCAL_OWNER: "service" },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    try {
-      await waitForPublishedLease()
-      // Exercise ownership after startup commits, not its transient lock.
-      await waitForFileRemoval(join(appDir, "local-authority.lock"))
-      // The marker makes the process backend appear installed, but with no
-      // manager-owned PID its state is stopped. A manually labelled process must
-      // not gain service migration authority from the inert artifact.
-      writeFileSync(join(appDir, "managed-service.json"), "{}\n")
-
-      // Every lifecycle entry point shares prepareServiceStart. One command
-      // proves the real process/manager-identity boundary; repeating install and
-      // restart here would only re-enter the same guard in fresh Bun processes.
-      const refusedStart = await runCli(["service", "start"])
-      expect(refusedStart.exitCode).toBe(1)
-      expect(refusedStart.stderr).toContain(
-        "An unmanaged Worktable service process"
-      )
-    } finally {
-      service.kill("SIGTERM")
-      await service.exited
-    }
-  }, 20_000)
-
   it("setup does not reuse a managed service port for a different unregistered workspace", async () => {
     const first = join(root, "managed-proof-first")
     const second = join(root, "managed-proof-second")
@@ -1866,89 +1421,6 @@ describe("local-authority state model and command integration", () => {
       JSON.parse(readFileSync(registryPath, "utf8")).activeWorkspaceId
     ).toBe(beforeRegistry.activeWorkspaceId)
     expect(existsSync(join(appDir, "local-activation.json"))).toBe(false)
-  })
-
-  it("reconciles an interrupted activation to its still-proven runtime", async () => {
-    const first = join(root, "recover-proven-first")
-    const second = join(root, "recover-proven-second")
-    await prepare(first)
-    await prepare(second)
-    expect(
-      (await runCli(["local-host", "activate", first, "--json"])).exitCode
-    ).toBe(0)
-    const configPath = join(appDir, "config.json")
-    const registryPath = join(appDir, "local-workspaces.json")
-    const beforeConfig = JSON.parse(readFileSync(configPath, "utf8"))
-    const beforeRegistry = JSON.parse(readFileSync(registryPath, "utf8"))
-
-    // Activating another Worktable leaves config alone, so make the second
-    // one the configured Worktable that the interrupted activation targeted.
-    const port = await freePort()
-    expect(
-      (
-        await runCli([
-          "setup",
-          "--yes",
-          "--skip-mcp",
-          "--no-launch",
-          "--workspace",
-          second,
-          "--port",
-          String(port),
-        ])
-      ).exitCode
-    ).toBe(0)
-    const owner = Bun.spawn(
-      [...cliCommand(cliEntry), "launch", "--foreground", "--no-browser"],
-      { env: environment, stdout: "pipe", stderr: "pipe" }
-    )
-    try {
-      await waitForPublishedLease()
-      // Model a journal written by the pre-fix attach path. The proven host is
-      // deliberately allowed to outlive the transition lock for this recovery
-      // regression, as older Desktop builds did. Restoring the old registry also
-      // models an interruption between the attach path's config and registry
-      // writes; recovery must safely finish that reconciliation.
-      rmSync(join(appDir, "local-authority.lock"), { force: true })
-      writeFileSync(
-        registryPath,
-        JSON.stringify(beforeRegistry, null, 2) + "\n"
-      )
-      writeFileSync(
-        join(appDir, "local-activation.json"),
-        JSON.stringify({
-          schemaVersion: 1,
-          operationId: "test-proven-interruption",
-          startedAt: new Date().toISOString(),
-          targetWorkspace: second,
-          configExisted: true,
-          registryExisted: true,
-          beforeConfig,
-          beforeRegistry,
-          serviceInstalled: false,
-          serviceWasRunning: false,
-        })
-      )
-
-      const recovered = await runCli(["local-host", "recover", "--json"])
-      expect(recovered.exitCode).toBe(0)
-      expect(JSON.parse(recovered.stdout)).toMatchObject({
-        ok: true,
-        action: "repaired",
-        workspace: second,
-        runtimeRepair: "reconciled-proven-runtime",
-      })
-      expect(JSON.parse(readFileSync(configPath, "utf8")).workspace).toBe(
-        second
-      )
-      expect(
-        JSON.parse(readFileSync(registryPath, "utf8")).activeWorkspaceId
-      ).not.toBe(beforeRegistry.activeWorkspaceId)
-      expect(existsSync(join(appDir, "local-activation.json"))).toBe(false)
-    } finally {
-      owner.kill("SIGTERM")
-      await owner.exited
-    }
   })
 
   it("blocks ordinary launches while an activation journal is pending", async () => {

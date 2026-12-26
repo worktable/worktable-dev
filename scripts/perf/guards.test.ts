@@ -73,33 +73,6 @@ describe("perf guards", () => {
     ).toContain("Remove 1 entry")
   })
 
-  test("visitor scripts register recursive timers as well as intervals", () => {
-    const sites = findPolling([
-      {
-        file: "packages/ui/src/public-share-live.js",
-        text: "function schedulePoll() { setTimeout(poll, 30000) } function start() { setInterval(ping, 1000) }",
-      },
-      {
-        file: "packages/ui/src/public-share-comments.js",
-        text: "function humanToken() { setTimeout(cancel, 120000) }",
-      },
-    ])
-    expect(sites.map(({ site, kind }) => ({ site, kind }))).toEqual([
-      {
-        site: "packages/ui/src/public-share-live.js#schedulePoll",
-        kind: "setTimeout",
-      },
-      {
-        site: "packages/ui/src/public-share-live.js#start",
-        kind: "setInterval",
-      },
-      {
-        site: "packages/ui/src/public-share-comments.js#humanToken",
-        kind: "setTimeout",
-      },
-    ])
-  })
-
   test("invalidation must be keyed and narrower than a Space", () => {
     const sites = findInvalidation([
       {

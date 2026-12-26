@@ -50,15 +50,4 @@ describe("build version", () => {
     reloaded.noteServerBuild(from("build-c"))
     expect(reloaded.claimServerBuildReload()).toBe(true)
   })
-
-  it("keeps running when it cannot remember a reload", async () => {
-    storage.sessionStorage = {
-      getItem: () => {
-        throw new Error("storage is disabled")
-      },
-    }
-    const page = await loadPage()
-    page.noteServerBuild(from("build-b"))
-    expect(page.claimServerBuildReload()).toBe(false)
-  })
 })

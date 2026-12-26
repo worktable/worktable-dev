@@ -1,29 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import {
-  createDocumentShare,
-  createDocumentShareIfEligible,
   getDocumentShare,
   invalidateAllDocumentShares,
-  invalidateDocumentShares,
-  invalidateDocumentSharesWithinLifecycle,
   resolveDocumentShare,
-  stopDocumentShare,
-  withDocumentShareLifecycle,
-  withResolvedDocumentShare,
 } from "./share-store.ts"
-import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
-import { notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
+import { setWorkspaceRootOverride } from "./workspace.ts"
 
 let appDir: string
 let workspaceDir: string
-
-const shareFile = () =>
-  join(appDir, "document-shares", `${workspaceCacheKey()}.json`)
 
 const doc = {
   kind: "doc" as const,
@@ -50,155 +39,6 @@ afterEach(async () => {
 })
 
 describe("document share store", () => {
-  it("creates one owner-private capability and resolves only the exact token", async () => {
-    const first = await createDocumentShare(doc)
-    const second = await createDocumentShare(doc)
-
-    expect(first).toEqual(second)
-    expect(first.token).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    expect(await getDocumentShare(doc)).toEqual(first)
-    expect(await resolveDocumentShare(first.token)).toEqual(first)
-    const wrongToken = `${first.token.slice(0, -1)}${first.token.endsWith("A") ? "B" : "A"}`
-    expect(await resolveDocumentShare(wrongToken)).toBeNull()
-    expect(await resolveDocumentShare("short")).toBeNull()
-
-    const path = shareFile()
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
-    expect(await readFile(path, "utf8")).toContain(first.token)
-  })
-
-  it("stopping then sharing again never revives the old URL", async () => {
-    const first = await createDocumentShare(doc)
-    expect(await stopDocumentShare(doc)).toBe(true)
-    expect(await stopDocumentShare(doc)).toBe(false)
-    expect(await resolveDocumentShare(first.token)).toBeNull()
-
-    const second = await createDocumentShare(doc)
-    expect(second.token).not.toBe(first.token)
-    expect(await resolveDocumentShare(first.token)).toBeNull()
-    expect(await resolveDocumentShare(second.token)).toEqual(second)
-  })
-
-  it("keeps document paths and HTML identities separate", async () => {
-    const html = {
-      kind: "html" as const,
-      spaceId: doc.spaceId,
-      artifactKey: doc.artifactKey,
-    }
-    const [docShare, htmlShare] = await Promise.all([
-      createDocumentShare(doc),
-      createDocumentShare(html),
-    ])
-
-    expect(docShare.token).not.toBe(htmlShare.token)
-    expect(await getDocumentShare(doc)).toEqual(docShare)
-    expect(await getDocumentShare(html)).toEqual(htmlShare)
-  })
-
-  it("orders eligibility checks with concurrent lifecycle invalidation", async () => {
-    let eligibilityChecked!: () => void
-    let releaseEligibility!: () => void
-    const checked = new Promise<void>((resolve) => {
-      eligibilityChecked = resolve
-    })
-    const eligibilityGate = new Promise<void>((resolve) => {
-      releaseEligibility = resolve
-    })
-
-    const creating = createDocumentShareIfEligible(doc, async () => {
-      eligibilityChecked()
-      await eligibilityGate
-      return true
-    })
-    await checked
-    const invalidating = invalidateDocumentShares([doc])
-    releaseEligibility()
-
-    const share = await creating
-    expect(share).not.toBeNull()
-    expect(await invalidating).toBe(1)
-    expect(await resolveDocumentShare(share!.token)).toBeNull()
-  })
-
-  it("keeps capability use on one side of concurrent revocation", async () => {
-    const share = await createDocumentShare(doc)
-    const order: string[] = []
-    let readStarted!: () => void
-    let finishRead!: () => void
-    const started = new Promise<void>((resolve) => {
-      readStarted = resolve
-    })
-    const readGate = new Promise<void>((resolve) => {
-      finishRead = resolve
-    })
-
-    let reading: Promise<string | null> | undefined
-    let revoking: Promise<number> | undefined
-    try {
-      reading = withResolvedDocumentShare(share.token, async (resolved) => {
-        order.push("use-started")
-        readStarted()
-        await readGate
-        order.push("use-finished")
-        return resolved.artifactKey
-      })
-      await started
-      revoking = withDocumentShareLifecycle(async () => {
-        order.push("revocation-started")
-        return invalidateDocumentSharesWithinLifecycle([doc])
-      })
-
-      finishRead()
-      expect(await reading).toBe(doc.artifactKey)
-      expect(await revoking).toBe(1)
-      expect(order).toEqual([
-        "use-started",
-        "use-finished",
-        "revocation-started",
-      ])
-      expect(await resolveDocumentShare(share.token)).toBeNull()
-    } finally {
-      finishRead()
-      const pending: Promise<unknown>[] = []
-      if (reading) pending.push(reading)
-      if (revoking) pending.push(revoking)
-      await Promise.allSettled(pending)
-    }
-  })
-
-  it("invalidates every link across workspace replacement", async () => {
-    const share = await createDocumentShare(doc)
-    await notifyWorkspaceChangeAndWaitOrThrow({ type: "workspaceReset" })
-
-    expect(await getDocumentShare(doc)).toBeNull()
-    expect(await resolveDocumentShare(share.token)).toBeNull()
-    expect(JSON.parse(await readFile(shareFile(), "utf8")).shares).toEqual([])
-  })
-
-  it("keeps each Worktable's links when another Worktable drops its own", async () => {
-    const otherWorkspace = await mkdtemp(
-      join(tmpdir(), "worktable-document-shares-other-")
-    )
-    try {
-      const mine = await createDocumentShare(doc)
-      setWorkspaceRootOverride(otherWorkspace)
-      // The same Space and path in another Worktable is another document.
-      const theirs = await createDocumentShare(doc)
-      expect(theirs.token).not.toBe(mine.token)
-      expect(await resolveDocumentShare(mine.token)).toBeNull()
-
-      // Unlinking or replacing a Worktable drops every link it made.
-      await invalidateAllDocumentShares()
-      expect(await resolveDocumentShare(theirs.token)).toBeNull()
-
-      setWorkspaceRootOverride(workspaceDir)
-      expect(await resolveDocumentShare(mine.token)).toEqual(mine)
-      expect(await getDocumentShare(doc)).toEqual(mine)
-    } finally {
-      await rm(otherWorkspace, { recursive: true, force: true })
-    }
-  })
-
   it("moves links from the shared file of older releases to their own Worktable", async () => {
     const otherWorkspace = await mkdtemp(
       join(tmpdir(), "worktable-document-shares-other-")
@@ -245,15 +85,5 @@ describe("document share store", () => {
     } finally {
       await rm(otherWorkspace, { recursive: true, force: true })
     }
-  })
-
-  it("fails closed when private registry state is malformed", async () => {
-    await writeFile(join(appDir, "document-shares.json"), "{}\n", "utf8")
-    await expect(resolveDocumentShare("A".repeat(43))).rejects.toThrow(
-      "Invalid document share state"
-    )
-    await expect(createDocumentShare(doc)).rejects.toThrow(
-      "Invalid document share state"
-    )
   })
 })

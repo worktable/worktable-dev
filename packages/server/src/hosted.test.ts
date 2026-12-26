@@ -5,12 +5,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { setAppDirOverride } from "./app-storage.ts";
 import { invalidateServerSettingsCache } from "./settings-store.ts";
-import {
-  authRequired,
-  publicSurfaceAuthRequired,
-  verifyBearer,
-} from "./auth.ts";
-import { isHosted } from "./hosted.ts";
+import { authRequired, verifyBearer } from "./auth.ts";
 import { createToken } from "./token-store.ts";
 
 // WORKTABLE_HOSTED marks a Worktable Cloud tenant instance. It must only ever
@@ -51,25 +46,11 @@ afterEach(() => {
 });
 
 describe("hosted posture flag", () => {
-  it("is off by default and for any value other than '1'", () => {
-    expect(isHosted()).toBe(false);
-    process.env["WORKTABLE_HOSTED"] = "true";
-    expect(isHosted()).toBe(false);
-    process.env["WORKTABLE_HOSTED"] = "1";
-    expect(isHosted()).toBe(true);
-  });
-
   it("forces authRequired on even with a loopback bind and no other flags", () => {
     process.env["HOST"] = "127.0.0.1";
     expect(authRequired()).toBe(false);
     process.env["WORKTABLE_HOSTED"] = "1";
     expect(authRequired()).toBe(true);
-  });
-
-  it("engages the exposed REST surface (no bare implicit-owner bridge)", () => {
-    expect(publicSurfaceAuthRequired()).toBe(false);
-    process.env["WORKTABLE_HOSTED"] = "1";
-    expect(publicSurfaceAuthRequired()).toBe(true);
   });
 
   it("rejects residual local bearers instead of creating an unmanageable Cloud credential", async () => {

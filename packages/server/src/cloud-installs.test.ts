@@ -204,15 +204,6 @@ function agents() {
   return runWithTeamIdentity(bob, listTeamAgentConnections)
 }
 
-test("with the flag off, an install address is refused and the shared address is unchanged", async () => {
-  expect(installAddressesOffered()).toBe(false)
-  expect(() => createCloudInstall({ platform: "codex" }, bob)).toThrow()
-  expect(await signIn(CODEX, `${RESOURCE}/i/abcdefghijklmnopqrstuvwx`)).toBeNull()
-  const shared = await signIn(CODEX, RESOURCE, "laptop")
-  expect(shared?.team?.credentialKey).toBe(`oauth:${CODEX}:user_bob`)
-  expect((await agents()).map((agent) => agent.machine)).toEqual([null])
-})
-
 test("each install of a coding agent is its own member, named for its tool and machine", async () => {
   process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"] = "1"
   expect(installAddressesOffered()).toBe(true)

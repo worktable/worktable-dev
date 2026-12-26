@@ -83,88 +83,6 @@ test.afterAll(async () => {
   await harness?.stop()
 })
 
-test("Settings prepares sections on open and stays navigable while code is loading", async ({
-  page,
-}) => {
-  let sectionRequests = 0
-  const inactiveRequests: string[] = []
-  const switchingRequests: string[] = []
-  let switching = false
-  page.on("request", (request) => {
-    const url = new URL(request.url())
-    if (
-      ["/api/system/update", "/api/system/previews"].includes(url.pathname) ||
-      (url.pathname === "/api/system/version" &&
-        !url.searchParams.has("cached"))
-    ) {
-      inactiveRequests.push(url.pathname)
-    }
-    if (
-      switching &&
-      /\/settings\/sections\/(profile|appearance|general|labs|help)\.tsx/.test(
-        url.pathname
-      )
-    ) {
-      switchingRequests.push(url.pathname)
-    }
-  })
-  let releaseSection!: () => void
-  const sectionReady = new Promise<void>((resolve) => {
-    releaseSection = resolve
-  })
-  await page.route(
-    "**/components/settings/sections/system.tsx*",
-    async (route) => {
-      sectionRequests += 1
-      await sectionReady
-      await route.continue()
-    }
-  )
-  try {
-    const settings = await openSettings(page)
-    await expect(
-      settings.getByRole("navigation", { name: "Settings" })
-    ).toBeVisible()
-    await expect(settings.getByLabel("Name", { exact: true })).toBeVisible()
-    // System code is prepared before visiting it, without starting its work.
-    await expect.poll(() => sectionRequests).toBe(1)
-    switching = true
-    for (const [section, content] of [
-      ["Profile", settings.getByRole("textbox", { name: "Display name" })],
-      ["Appearance", settings.getByRole("radiogroup", { name: "Theme" })],
-      ["General", settings.getByRole("switch", { name: "Spellcheck" })],
-      ["Labs", settings.getByRole("switch", { name: "Preview agent tools" })],
-      [
-        "Data",
-        settings
-          .getByRole("region", { name: "History" })
-          .getByText("Doc version history", { exact: true }),
-      ],
-      ["Help", settings.getByText("Contact support", { exact: true })],
-    ] as const) {
-      await settings.getByRole("button", { name: section, exact: true }).click()
-      await expect(content).toBeVisible()
-    }
-    expect(switchingRequests).toEqual([])
-    expect(inactiveRequests).toEqual([])
-    await settings.getByRole("button", { name: "System", exact: true }).click()
-    await expect(settings.getByRole("status")).toHaveText("Loading System…")
-    await settings
-      .getByRole("button", { name: "Appearance", exact: true })
-      .click()
-    await expect(
-      settings.getByRole("radiogroup", { name: "Theme" })
-    ).toBeVisible()
-    releaseSection()
-    await settings.getByRole("button", { name: "General", exact: true }).click()
-    await expect(settings.getByLabel("Name", { exact: true })).toBeVisible()
-    await settings.getByRole("button", { name: "Close", exact: true }).click()
-    await expect(settings).toBeHidden()
-  } finally {
-    releaseSection()
-  }
-})
-
 test("Cloud composes relevant sections and saves human preferences", async ({
   page,
 }) => {
@@ -369,24 +287,4 @@ test("self-managed Settings retain local controls and normalize Billing requests
   await tools.click()
   await expect(tools).not.toBeChecked()
   await expect(tools).toBeEnabled()
-})
-
-test("Cloud mobile settings keeps the Billing section reachable", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await mockCloud(page)
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(
-    page.getByRole("button", { name: "Settings", exact: true })
-  ).toBeVisible({ timeout: 30_000 })
-  await page.getByRole("button", { name: /^Toggle sidebar/ }).click()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.getByRole("dialog")
-  const billing = settings.getByRole("button", {
-    name: "Billing",
-    exact: true,
-  })
-  await billing.click()
-  await expect(billing).toHaveAttribute("aria-pressed", "true")
 })

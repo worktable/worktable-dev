@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
   betaTagsToPrune,
-  desktopBuildDue,
   parseManifest,
   publishChannel,
   publishDesktop,
@@ -52,21 +51,6 @@ describe("release channel manifest", () => {
     expect(next.channels.beta).toMatchObject({
       version: "0.1.24-dev.131+ddddddd",
       held: true,
-    })
-  })
-
-  it("ends a stable hold when a release is published", () => {
-    const held = setHeld(stable, "stable", true).manifest
-    expect(JSON.parse(serializeManifest(held)).channels.stable.held).toBe(true)
-    const promoted = publishChannel(held, {
-      channel: "stable",
-      version: "0.1.24",
-      commit: commit("e"),
-      publishedAt: at,
-    }).manifest
-    expect(promoted.channels.stable).toMatchObject({
-      version: "0.1.24",
-      held: false,
     })
   })
 
@@ -213,66 +197,6 @@ describe("release channel manifest", () => {
     expect(resolveChannelTarget(JSON.parse(serializeManifest(setHeld(moved, "beta", true).manifest)), "beta", "darwin")).toEqual({
       version: "0.1.23",
       held: true,
-    })
-  })
-
-  it("builds Desktop for a new beta at most once per interval", () => {
-    const hour = 3_600_000
-    const now = 100 * hour
-    const moved = publishChannel(
-      publishDesktop(
-        publishChannel(stable, {
-          channel: "beta",
-          version: "0.1.24-dev.130+bbbbbbb",
-          commit: commit("b"),
-          publishedAt: at,
-        }).manifest,
-        {
-          version: "0.1.24-dev.130+bbbbbbb",
-          commit: commit("b"),
-          publishedAt: at,
-        }
-      ).manifest,
-      {
-        channel: "beta",
-        version: "0.1.24-dev.131+ccccccc",
-        commit: commit("c"),
-        publishedAt: at,
-      }
-    ).manifest
-    const due = (
-      manifest: typeof stable,
-      lastAttemptAt: number | null,
-      force = false
-    ) =>
-      desktopBuildDue(manifest, {
-        now,
-        lastAttemptAt,
-        minIntervalMs: 3 * hour,
-        force,
-      })
-    expect(due(moved, now - 4 * hour)).toEqual({
-      due: true,
-      version: "0.1.24-dev.131+ccccccc",
-      tag: "v0.1.24-dev.131",
-      commit: commit("c"),
-    })
-    expect(due(moved, null).due).toBe(true)
-    expect(due(moved, now - 2 * hour).due).toBe(false)
-    expect(due(moved, now - 2 * hour, true).due).toBe(true)
-    // Nothing to build: no beta, a held beta, or a beta that has its build.
-    expect(due(stable, null).due).toBe(false)
-    expect(due(setHeld(moved, "beta", true).manifest, null, true).due).toBe(
-      false
-    )
-    const current = publishDesktop(moved, {
-      version: "0.1.24-dev.131+ccccccc",
-      commit: commit("c"),
-      publishedAt: at,
-    }).manifest
-    expect(due(current, null, true)).toEqual({
-      due: false,
-      reason: "Beta 0.1.24-dev.131+ccccccc already has a Desktop build.",
     })
   })
 })

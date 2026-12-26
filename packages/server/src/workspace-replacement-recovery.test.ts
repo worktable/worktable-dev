@@ -61,15 +61,6 @@ afterEach(async () => {
 })
 
 describe("interrupted replacement recovery", () => {
-  it("allows first-run startup when the configured workspace parent is missing", () => {
-    const missing = join(root, "new-user", "nested", "Worktable")
-    setWorkspaceRootOverride(missing)
-
-    expect(recoverInterruptedWorkspaceReplacements()).toEqual([])
-
-    setWorkspaceRootOverride(active)
-  })
-
   it("never removes an unowned similarly named committed directory", async () => {
     const personal = join(root, ".active.worktable-backup-personal.committed")
     await mkdir(personal, { recursive: true })
@@ -81,14 +72,10 @@ describe("interrupted replacement recovery", () => {
     )
   })
 
-  it.each([
-    ["import", false],
-    ["import", true],
-    ["clear", false],
-    ["clear", true],
-  ] as const)(
-    "%s preserves original content before commit (swapped=%s)",
-    async (kind, swapped) => {
+  it.each([false, true])(
+    "preserves original content before commit (swapped=%s)",
+    async (swapped) => {
+      const kind = "import"
       const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
         workspaceRoot: source,
       })

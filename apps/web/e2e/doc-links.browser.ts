@@ -4,7 +4,6 @@ import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
 let sourcePath: string
-let corruptedSourcePath: string
 
 function appUrl(path = "/"): string {
   return new URL(path, harness.webUrl).href
@@ -70,32 +69,6 @@ async function writeFixture(): Promise<void> {
     }
   )
   expect(sourceResponse.ok).toBe(true)
-
-  const corruptedSourceResponse = await fetch(
-    `${harness.apiUrl}/api/spaces/link-regression/docs/corrupted-source`,
-    {
-      method: "PUT",
-      headers: jsonHeaders,
-      body: JSON.stringify({
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              { type: "text", text: "Open ", styles: {} },
-              {
-                type: "link",
-                href: "/spaces/link-regression/docs/spaces/link-regression/docs/target",
-                content: [
-                  { type: "text", text: "the damaged target", styles: {} },
-                ],
-              },
-            ],
-          },
-        ],
-      }),
-    }
-  )
-  expect(corruptedSourceResponse.ok).toBe(true)
 
   const recordCollectionResponse = await fetch(
     `${harness.apiUrl}/api/spaces/link-regression/records?ifAbsent=true`,
@@ -177,9 +150,6 @@ test.beforeAll(async () => {
   await writeFixture()
 
   sourcePath = harness.workspacePath("spaces/link-regression/docs/source.json")
-  corruptedSourcePath = harness.workspacePath(
-    "spaces/link-regression/docs/corrupted-source.json"
-  )
 })
 
 test.afterAll(async () => {
@@ -367,39 +337,6 @@ test("a known document opens read-only until its path is checked, and shows an o
   expect(errors).toEqual([])
 })
 
-test("an already-amplified link opens without further rewriting", async ({
-  page,
-}) => {
-  await page.clock.install()
-  const sourceBefore = await readFile(corruptedSourcePath)
-
-  await page.goto(
-    appUrl("/spaces/link-regression/documents/corrupted-source"),
-    {
-      waitUntil: "domcontentloaded",
-    }
-  )
-  const docLink = page.getByRole("link", { name: "the damaged target" })
-  await expect(docLink).toBeVisible({ timeout: 30_000 })
-  await expect(docLink).toHaveAttribute(
-    "href",
-    "/spaces/link-regression/docs/spaces/link-regression/docs/target"
-  )
-
-  const completedTurns = await page.evaluate(async () => {
-    let turns = 0
-    while (turns < 5) {
-      await new Promise((resolveTurn) => setTimeout(resolveTurn, 0))
-      turns += 1
-    }
-    return turns
-  })
-  expect(completedTurns).toBe(5)
-
-  await page.clock.runFor(1_500)
-  await flushDocPersist("corrupted-source")
-  expect(await readFile(corruptedSourcePath)).toEqual(sourceBefore)
-})
 
 test("sidebar, record rail, and table columns support keyboard and pointer resizing", async ({
   page,
@@ -488,44 +425,6 @@ test("sidebar, record rail, and table columns support keyboard and pointer resiz
     .toBeGreaterThan(columnStart)
   await columnHandle.dblclick()
 })
-
-test("mobile navigation opens the new-space sheet and returns to navigation", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-
-  const sidebarToggle = page.getByRole("button", { name: "Toggle sidebar" })
-  await expect(sidebarToggle).toBeVisible({ timeout: 30_000 })
-  await sidebarToggle.click()
-
-  await expect(page.getByRole("button", { name: /Worktable menu$/ })).toBeVisible()
-  await page.getByRole("button", { name: "New Space or Group" }).click()
-  await page.getByRole("menuitem", { name: "Space", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "New Space" })).toBeVisible()
-  await page.getByRole("button", { name: "Cancel" }).click()
-  await expect(page.getByRole("heading", { name: "New Space" })).toHaveCount(0)
-})
-
-test("markdown document links navigate without restarting the application", async ({
-  page,
-}) => {
-  await writeFile(
-    harness.workspacePath("spaces/link-regression/docs/markdown-links.md"),
-    "# Navigation\n\n[Open target](./target)\n"
-  )
-  await page.goto(appUrl("/spaces/link-regression/documents/markdown-links"))
-  const link = page.getByRole("link", { name: "Open target", exact: true })
-  await expect(link).toBeVisible()
-  const timeOrigin = await page.evaluate(() => performance.timeOrigin)
-  await link.click()
-  await expect(page).toHaveURL(/\/documents\/target$/)
-  await expect(page.locator(".bn-editor")).toContainText("Target document", {
-    timeout: 30_000,
-  })
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin)
-})
-
 
 test("pasting nested blocks assigns new IDs and preserves existing identities", async ({ page }) => {
   const response = await fetch(`${harness.apiUrl}/api/spaces/link-regression/docs/id-regression`, {

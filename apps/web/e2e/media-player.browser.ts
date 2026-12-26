@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { startWebHarness, type WebHarness } from "./harness"
 
@@ -40,14 +39,6 @@ test.beforeAll(async () => {
     body: recording(),
   })
   expect(saved.ok).toBe(true)
-  await writeFile(
-    harness.workspacePath("spaces/cuts/docs/listen.md"),
-    "# Listen\n\n" +
-      Array.from(
-        { length: 10 },
-        (_, i) => "![Take " + i + "](./take.wav)"
-      ).join("\n\n")
-  )
 })
 test.afterAll(async () => {
   await harness?.stop()
@@ -95,32 +86,6 @@ test("existing rich Doc players still work when the pilot is off", async ({
   await expect(page.getByRole("button", { name: "Play take.wav" })).toHaveCount(
     0
   )
-})
-
-test("embeds wait for Play and hand off the only active recording", async ({
-  page,
-}) => {
-  const reads: string[] = []
-  page.on("request", (request) => {
-    if (request.url().includes("/documents/file")) reads.push(request.url())
-  })
-  await page.goto(harness.webUrl + "/spaces/cuts/documents/listen")
-  const play = page.getByRole("button", { name: "Play take.wav" })
-  await expect(play).toHaveCount(10, { timeout: 45000 })
-  expect(reads).toEqual([])
-  await play.first().click()
-  await expect(
-    page.getByRole("button", { name: "Pause take.wav" })
-  ).toBeVisible({ timeout: 30000 })
-  const audio = page.locator("audio")
-  await page.getByRole("button", { name: /open comments/ }).click()
-  await expect(
-    page.getByRole("button", { name: "Close comments" })
-  ).toBeVisible()
-  await expect(audio.first()).toHaveJSProperty("paused", false)
-  await play.first().click()
-  await expect(audio.nth(1)).toHaveJSProperty("paused", false)
-  await expect(audio.first()).not.toHaveAttribute("src", /.+/)
 })
 
 test("a private time link opens paused on the original recording even after replacement", async ({

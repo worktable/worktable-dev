@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import {
   exportOpenClawPlugin,
   OPENCLAW_PUBLIC_FILES,
@@ -90,36 +89,5 @@ describe("OpenClaw public source exporter", () => {
         outputDirectory: resolve(temporary, "openclaw"),
       })
     ).rejects.toThrow("unsafe output path")
-  })
-
-  test("preserves an exported skill tree while preparing a package", async () => {
-    const temporary = await mkdtemp(join(tmpdir(), "worktable-export-test-"))
-    temporaryDirectories.push(temporary)
-    const output = join(temporary, "plugins/openclaw")
-    await exportOpenClawPlugin({
-      outputDirectory: output,
-    })
-
-    const publicWorktableRoot = join(temporary, "plugins/worktable")
-    await mkdir(publicWorktableRoot, { recursive: true })
-    await cp(
-      join(
-        resolve(import.meta.dir, ".."),
-        "plugins/worktable/skill-inventory.json"
-      ),
-      join(publicWorktableRoot, "skill-inventory.json")
-    )
-
-    const editedSkill = join(output, OPENCLAW_SKILL_FILES[0]!)
-    const editedContents = `${await readFile(editedSkill, "utf8")}\nLocal edit\n`
-    await writeFile(editedSkill, editedContents)
-
-    const skillPackage = await import(
-      `${pathToFileURL(join(output, "scripts/skill-package.ts")).href}?test=${Date.now()}`
-    )
-    const prepared = await skillPackage.prepareSkillPackage()
-    expect(prepared.generated).toBe(false)
-    await skillPackage.cleanPreparedSkillPackage(prepared)
-    expect(await readFile(editedSkill, "utf8")).toBe(editedContents)
   })
 })

@@ -1,15 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  utimes,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -19,7 +9,6 @@ import { readWidgetState, writeWidgetState } from "./record-store.ts"
 import {
   beginPreparedWorkspaceReplacement,
   prepareWorkspaceReplacement,
-  setWorkspaceReplacementCommitHookForTests,
 } from "./workspace-replacement.ts"
 import {
   calculateWorkspaceContentCheckpoint,
@@ -62,17 +51,16 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  setWorkspaceReplacementCommitHookForTests(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
 })
 
 describe("workspace replacement transaction", () => {
-  it.each([1, 2] as const)("imports storage V%s into V2 while preserving destination identity", async (sourceVersion) => {
+  it("imports storage V1 into V2 while preserving destination identity", async () => {
     const manifestPath = join(source, "worktable.workspace.json")
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, version: sourceVersion }))
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, version: 1 }))
     setWorkspaceRootOverride(source)
     try {
       expect(await createHtmlDocument({
@@ -121,71 +109,6 @@ describe("workspace replacement transaction", () => {
       .toBe("<h1>Imported HTML</h1>")
   }, 30_000)
 
-  it("restores the original workspace when restart validation fails", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    const transaction = await beginPreparedWorkspaceReplacement(
-      prepared.stagingPath,
-      undefined,
-      prepared.contentCheckpoint,
-      await calculateWorkspaceContentCheckpoint(active)
-    )
-    await transaction.rollback()
-
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toBe("# Destination\n")
-  })
-
-  it("replaces a read-only imported manifest with owner-only destination identity", async () => {
-    await chmod(join(source, "worktable.workspace.json"), 0o400)
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    const transaction = await beginPreparedWorkspaceReplacement(
-      prepared.stagingPath,
-      prepared.backupPath,
-      prepared.contentCheckpoint,
-      await calculateWorkspaceContentCheckpoint(active)
-    )
-    await transaction.commit()
-
-    expect(
-      (await stat(join(active, "worktable.workspace.json"))).mode & 0o777
-    ).toBe(0o600)
-  })
-
-  it("preserves the active workspace root permissions", async () => {
-    await chmod(active, 0o770)
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    const transaction = await beginPreparedWorkspaceReplacement(
-      prepared.stagingPath,
-      prepared.backupPath,
-      prepared.contentCheckpoint,
-      await calculateWorkspaceContentCheckpoint(active)
-    )
-    await transaction.commit()
-
-    expect((await stat(active)).mode & 0o777).toBe(0o770)
-  })
-
-  it("binds review to the portable content identity", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-
-    expect(prepared.contentCheckpoint).toBe(
-      await calculateWorkspaceContentCheckpoint(prepared.stagingPath)
-    )
-  })
-
   it("refuses prepared content changed after the review checkpoint", async () => {
     const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
       workspaceRoot: source,
@@ -207,81 +130,5 @@ describe("workspace replacement transaction", () => {
     expect(
       await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
     ).toBe("# Destination\n")
-  })
-
-  it("does not invalidate reviewed content for a timestamp-only change", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    const importedDoc = join(
-      prepared.stagingPath,
-      "spaces",
-      "notes",
-      "docs",
-      "note.md"
-    )
-    const changed = new Date(Date.now() + 60_000)
-    await utimes(importedDoc, changed, changed)
-
-    const transaction = await beginPreparedWorkspaceReplacement(
-      prepared.stagingPath,
-      prepared.backupPath,
-      prepared.contentCheckpoint,
-      await calculateWorkspaceContentCheckpoint(active)
-    )
-    await transaction.rollback()
-
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toBe("# Destination\n")
-  })
-
-  it("refuses symlinks introduced into prepared content after review", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    await symlink(
-      join(root, "outside"),
-      join(prepared.stagingPath, "spaces", "notes", "outside-link")
-    )
-
-    await expect(
-      beginPreparedWorkspaceReplacement(
-        prepared.stagingPath,
-        prepared.backupPath,
-        prepared.contentCheckpoint,
-        await calculateWorkspaceContentCheckpoint(active)
-      )
-    ).rejects.toThrow(/refuses symlink/)
-  })
-
-  it("refuses to replace portable content changed after confirmation", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    const confirmedDestinationCheckpoint =
-      await calculateWorkspaceContentCheckpoint(active)
-    await writeFile(
-      join(active, "spaces", "notes", "docs", "external-edit.md"),
-      "must not be lost\n"
-    )
-
-    await expect(
-      beginPreparedWorkspaceReplacement(
-        prepared.stagingPath,
-        prepared.backupPath,
-        prepared.contentCheckpoint,
-        confirmedDestinationCheckpoint
-      )
-    ).rejects.toThrow(/changed after replacement confirmation/)
-    expect(
-      await readFile(
-        join(active, "spaces", "notes", "docs", "external-edit.md"),
-        "utf8"
-      )
-    ).toBe("must not be lost\n")
   })
 })

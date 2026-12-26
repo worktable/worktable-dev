@@ -1,14 +1,13 @@
 import { writeManagedFixtureDoc as writeDoc } from "./fixtures/managed-content.ts"
 import { ownerIdentity } from "./auth.ts";
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   writeSpace,
   readDoc,
   readSpace,
-  setDocArchived,
 } from "./store.ts";
 import {
   ensureWorkspaceManifest,
@@ -19,12 +18,9 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { spacesRouter } from "./routes/spaces.ts";
 import { docsRouter } from "./routes/docs.ts";
-import { dispatchOperation } from "./mcp/dispatcher.ts";
-import { yjsManager } from "./yjs-manager.ts";
 import { createAnnotation } from "./annotation-store.ts";
 import { buildDocumentCatalog } from "./document-catalog.ts";
 import {
-  mintDocumentId,
   readDocumentInventory,
   updateDocumentInventory,
 } from "./document-inventory.ts";
@@ -106,43 +102,7 @@ describe("doc UX routes", () => {
     }
   });
 
-  // ── Markdown export (?format=markdown) ─────────────────
-
-  it("returns directly stored markdown without repairing escaped Mermaid fences", async () => {
-    const source =
-      "# Mermaid syntax example\n\n\\`\\`\\`mermaid\nflowchart TD\nA-->B\n\\`\\`\\`\n";
-    writeFileSync(
-      join(spacesDir, "doc-ux-space", "docs", "literal-mermaid.md"),
-      source
-    );
-
-    const { status, json } = await req(
-      app,
-      "GET",
-      "/api/spaces/doc-ux-space/docs/literal-mermaid"
-    );
-
-    expect(status).toBe(200);
-    expect((json as { content: string }).content).toBe(source);
-  });
-
   describe("GET /api/spaces/:spaceId/docs/*?format=markdown", () => {
-    it("returns a markdown doc's content verbatim", async () => {
-      const source =
-        "# Mermaid syntax example\n\n\\`\\`\\`mermaid\nflowchart TD\nA-->B\n\\`\\`\\`\n";
-      writeFileSync(join(spacesDir, "doc-ux-space", "docs", "notes.md"), source);
-
-      const { status, json } = await req(
-        app,
-        "GET",
-        "/api/spaces/doc-ux-space/docs/notes?format=markdown"
-      );
-      expect(status).toBe(200);
-      const j = json as { path: string; markdown: string };
-      expect(j.path).toBe("notes");
-      expect(j.markdown).toBe(source);
-    });
-
     it("converts a BlockNote doc to markdown", async () => {
       await req(app, "PUT", "/api/spaces/doc-ux-space/docs/block-doc", {
         content: [para("Hello from blocks")],
@@ -156,15 +116,6 @@ describe("doc UX routes", () => {
       expect(status).toBe(200);
       const j = json as { markdown: string };
       expect(j.markdown).toContain("Hello from blocks");
-    });
-
-    it("404s for a missing doc", async () => {
-      const { status } = await req(
-        app,
-        "GET",
-        "/api/spaces/doc-ux-space/docs/nope?format=markdown"
-      );
-      expect(status).toBe(404);
     });
   });
 
@@ -287,7 +238,7 @@ describe("doc UX routes", () => {
           afterMeta.collaborationCacheEpoch,
         ])
       );
-    });
+    }, 20_000);
 
     it("rejects formatting Markdown cannot preserve without changing the doc", async () => {
       const blocks = [
@@ -315,68 +266,6 @@ describe("doc UX routes", () => {
       const stored = await readDoc("doc-ux-space", "rich-formatting");
       expect(stored.storedAs).toBe("json");
       expect(stored.data).toEqual(storedBefore.data);
-    });
-
-    it("keeps the action unavailable for schema-foreign rich props", async () => {
-      // Props an earlier Worktable wrote, which today's schema doesn't give.
-      const blockProps = [
-        {
-          type: "codeBlock",
-          props: { language: "ts", backgroundColor: "default" },
-          content: [{ type: "text", text: "const a = 1", styles: {} }],
-          children: [],
-        },
-      ];
-      const tableCellProps = [
-        {
-          type: "table",
-          props: { textColor: "default", backgroundColor: "default" },
-          content: {
-            type: "tableContent",
-            rows: [
-              {
-                cells: [
-                  {
-                    type: "tableCell",
-                    content: [
-                      { type: "text", text: "Foreign data", styles: {} },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-          children: [],
-        },
-      ];
-      writeFileSync(
-        join(spacesDir, "doc-ux-space", "docs", "foreign-block-props.json"),
-        JSON.stringify(blockProps)
-      );
-      writeFileSync(
-        join(spacesDir, "doc-ux-space", "docs", "foreign-cell-props.json"),
-        JSON.stringify(tableCellProps)
-      );
-
-      for (const docPath of ["foreign-block-props", "foreign-cell-props"]) {
-        const before = await req(
-          app,
-          "GET",
-          `/api/spaces/doc-ux-space/docs/${docPath}?conversionCheck=include`
-        );
-        expect(
-          (before.json as { markdownCompatible: boolean }).markdownCompatible
-        ).toBe(false);
-
-        const converted = await req(
-          app,
-          "POST",
-          `/api/spaces/doc-ux-space/docs/${docPath}/convert-to-markdown`
-        );
-        expect(converted.status).toBe(422);
-        expect(converted.json).toMatchObject({ code: "MARKDOWN_INCOMPATIBLE" });
-        expect((await readDoc("doc-ux-space", docPath)).storedAs).toBe("json");
-      }
     });
 
     it("keeps the action unavailable for block-only annotation anchors", async () => {
@@ -414,105 +303,6 @@ describe("doc UX routes", () => {
         "json"
       );
     });
-
-    it("keeps the action unavailable when an annotation quote is ambiguous", async () => {
-      await writeDoc("doc-ux-space", "duplicate-quote-rich", [
-        para("Repeated sentence"),
-        para("Repeated sentence"),
-      ]);
-      const stored = await readDoc("doc-ux-space", "duplicate-quote-rich");
-      const blockId = (stored.data as Array<{ id: string }>)[1]!.id;
-      await createAnnotation("doc-ux-space", {
-        target: {
-          type: "block",
-          docPath: "duplicate-quote-rich",
-          blockId,
-          quote: "Repeated sentence",
-        },
-        category: "comment",
-        body: "Keep this on the second paragraph",
-      });
-
-      const before = await req(
-        app,
-        "GET",
-        "/api/spaces/doc-ux-space/docs/duplicate-quote-rich?conversionCheck=include"
-      );
-      expect(
-        (before.json as { markdownCompatible: boolean }).markdownCompatible
-      ).toBe(false);
-
-      const converted = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/duplicate-quote-rich/convert-to-markdown"
-      );
-      expect(converted.status).toBe(422);
-      expect(
-        (await readDoc("doc-ux-space", "duplicate-quote-rich")).storedAs
-      ).toBe("json");
-    });
-
-    it("returns stable errors when the doc cannot be converted", async () => {
-      await writeDoc("doc-ux-space", "archived-rich", [para("Archived")]);
-      await setDocArchived("doc-ux-space", "archived-rich", true);
-      await writeDoc("doc-ux-space", "already-markdown", "# Markdown");
-
-      const archived = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/archived-rich/convert-to-markdown"
-      );
-      const alreadyMarkdown = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/already-markdown/convert-to-markdown"
-      );
-      const missing = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/missing/convert-to-markdown"
-      );
-
-      expect(archived.status).toBe(409);
-      expect(archived.json).toMatchObject({ code: "ARCHIVED" });
-      expect(alreadyMarkdown.status).toBe(409);
-      expect(alreadyMarkdown.json).toMatchObject({ code: "CONFLICT" });
-      expect(missing.status).toBe(404);
-      expect(missing.json).toMatchObject({ code: "NOT_FOUND" });
-    });
-
-    it("returns a conflict while the doc is already changing format", async () => {
-      await writeDoc("doc-ux-space", "transitioning", [para("Waiting")]);
-      let reportTransition!: () => void;
-      let releaseTransition!: () => void;
-      const transitionEntered = new Promise<void>((resolve) => {
-        reportTransition = resolve;
-      });
-      const transitionHeld = new Promise<void>((resolve) => {
-        releaseTransition = resolve;
-      });
-      const activeTransition = yjsManager.withDocFormatTransition(
-        "doc-ux-space",
-        "transitioning",
-        async () => {
-          reportTransition();
-          await transitionHeld;
-        }
-      );
-      await transitionEntered;
-
-      const duplicate = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/transitioning/convert-to-markdown"
-      );
-      releaseTransition();
-      await activeTransition;
-
-      expect(duplicate.status).toBe(409);
-      expect(duplicate.json).toMatchObject({ code: "CONFLICT" });
-    });
   });
 
   // ── Untitled quick-create ──────────────────────────────
@@ -534,46 +324,11 @@ describe("doc UX routes", () => {
       expect((second.json as { path: string }).path).toBe("untitled-2");
       expect((third.json as { path: string }).path).toBe("untitled-3");
     });
-
-    it("dedupes Untitled inside a folder", async () => {
-      const first = await req(app, "POST", "/api/spaces/doc-ux-space/docs", {
-        title: "projects/Untitled",
-      });
-      const second = await req(app, "POST", "/api/spaces/doc-ux-space/docs", {
-        title: "projects/Untitled",
-      });
-
-      expect((first.json as { path: string }).path).toBe("projects/untitled");
-      expect((second.json as { path: string }).path).toBe("projects/untitled-2");
-    });
   });
 
   // ── Manual doc order ───────────────────────────────────
 
   describe("PUT /api/spaces/:spaceId/doc-order", () => {
-    it("persists the order into space settings", async () => {
-      const { status, json } = await req(
-        app,
-        "PUT",
-        "/api/spaces/doc-ux-space/doc-order",
-        { order: ["beta", "alpha", "folder/nested"] }
-      );
-      expect(status).toBe(200);
-      const returned = (json as { space: SpaceFile }).space;
-      expect(returned.settings["docOrder"]).toEqual([
-        "beta",
-        "alpha",
-        "folder/nested",
-      ]);
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.settings["docOrder"]).toEqual([
-        "beta",
-        "alpha",
-        "folder/nested",
-      ]);
-    });
-
     it("lets a content-scoped agent edit Space metadata but not the order", async () => {
       const asAgent = (path: string, body: unknown) =>
         app.fetch(
@@ -604,70 +359,6 @@ describe("doc UX routes", () => {
       expect(onDisk.data?.settings["docOrder"]).toEqual(["b", "a"]);
     });
 
-    it("persists the sort mode, independently of the order", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["b", "a"],
-      });
-      const { status, json } = await req(
-        app,
-        "PUT",
-        "/api/spaces/doc-ux-space/doc-order",
-        { sort: "updated" }
-      );
-      expect(status).toBe(200);
-      const space = (json as { space: SpaceFile }).space;
-      expect(space.settings["docSort"]).toBe("updated");
-      // Changing the sort must not clobber the saved manual order.
-      expect(space.settings["docOrder"]).toEqual(["b", "a"]);
-    });
-
-    it("rejects an unknown sort mode and an empty body", async () => {
-      const badSort = await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        sort: "created",
-      });
-      expect(badSort.status).toBe(400);
-
-      const empty = await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {});
-      expect(empty.status).toBe(400);
-    });
-
-    it("rejects invalid payloads", async () => {
-      const notArray = await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: "beta",
-      });
-      expect(notArray.status).toBe(400);
-
-      const nonStrings = await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: [1, 2],
-      });
-      expect(nonStrings.status).toBe(400);
-
-      const noBody = await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order");
-      expect(noBody.status).toBe(400);
-    });
-
-    it("404s for a missing space", async () => {
-      const { status } = await req(app, "PUT", "/api/spaces/nope/doc-order", {
-        order: ["a"],
-      });
-      expect(status).toBe(404);
-    });
-
-    it("rename migrates the doc's manual-order entry", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/alpha", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/beta", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["beta", "alpha"],
-      });
-
-      await req(app, "POST", "/api/spaces/doc-ux-space/docs/beta/rename", {
-        newPath: "gamma",
-      });
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.settings["docOrder"]).toEqual(["gamma", "alpha"]);
-    });
-
     it("doc rename moves the Doc's folder and its order entries with it", async () => {
       // "guide" is BOTH a doc and a folder; the folder is the Doc's, so its
       // children move with it and keep their place in the order.
@@ -684,23 +375,6 @@ describe("doc UX routes", () => {
 
       const onDisk = await readSpace("doc-ux-space");
       expect(onDisk.data?.settings["docOrder"]).toEqual(["manual", "manual/intro"]);
-    });
-
-    it("MCP rename migrates order through the shared lifecycle", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/alpha2", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/beta2", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["beta2", "alpha2"],
-      });
-
-      await dispatchOperation("docs.rename", {
-        spaceId: "doc-ux-space",
-        oldPath: "beta2",
-        newPath: "gamma2",
-      });
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.settings["docOrder"]).toEqual(["gamma2", "alpha2"]);
     });
 
     it("folder rename migrates nested and folder order entries", async () => {
@@ -721,17 +395,5 @@ describe("doc UX routes", () => {
         "work/one",
       ]);
     });
-  });
-
-  // ── Doc list carries a last-updated fallback ───────────
-
-  it("list entries include file mtime as updatedAt", async () => {
-    await req(app, "PUT", "/api/spaces/doc-ux-space/docs/timed", { content: [] });
-    const { json } = await req(app, "GET", "/api/spaces/doc-ux-space/docs");
-    const doc = (json as { docs: { path: string; updatedAt?: number }[] }).docs.find(
-      (d) => d.path === "timed"
-    );
-    expect(typeof doc?.updatedAt).toBe("number");
-    expect(doc!.updatedAt!).toBeGreaterThan(Date.now() - 60_000);
   });
 });

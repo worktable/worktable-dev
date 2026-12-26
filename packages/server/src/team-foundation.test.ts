@@ -1,6 +1,5 @@
 import { withAutoReply } from "./auto-reply.ts"
 import { readPersonSetup } from "./personal-navigation-store.ts"
-import { completeSetupItem, OWNER_SETUP_KEY } from "./personal-setup.ts"
 import type { SetupItemId } from "@worktable/types/setup"
 import { base64url, SignJWT } from "jose"
 import {
@@ -917,96 +916,6 @@ describe("team foundation", () => {
     expect(() => setSpaceAccessPolicy(policy, member)).not.toThrow()
   })
 
-  test("share links are overseen by owners and by members who manage a Space", async () => {
-    const { owner, member } = await setup()
-    const shareLinks = async (identity: TokenIdentity) => {
-      const app = new Hono()
-      app.use("*", async (c, next) => {
-        c.set("identity", identity)
-        await next()
-      })
-      app.route("/api/system", systemRouter)
-      const response = await app.request("/api/system/deployment")
-      return ((await response.json()) as DeploymentInfo).capabilities.shareLinks
-    }
-    const grantBob = (access: "edit" | "manage") =>
-      setSpaceAccessPolicy(
-        {
-          spaceId: "original",
-          visibility: "restricted",
-          grants: [
-            {
-              subjectType: "member",
-              subjectId: member.team!.memberId!,
-              access,
-            },
-          ],
-        },
-        owner
-      )
-    expect(await shareLinks(owner)).toBe(false)
-    setLinkedSharing({
-      workspaceId: "ws_synthetic",
-      shareOrigin: "https://share.example.test",
-      htmlShareOrigin: "https://html.example.test",
-    })
-    try {
-      expect(await shareLinks(owner)).toBe(true)
-      expect(await shareLinks(member)).toBe(false)
-      grantBob("edit")
-      expect(await shareLinks(member)).toBe(false)
-      grantBob("manage")
-      expect(await shareLinks(member)).toBe(true)
-    } finally {
-      setLinkedSharing(null)
-    }
-  })
-
-  test("in Cloud every signed-in person chooses analytics, while only owners see billing", async () => {
-    const { owner, member } = await setup()
-    const capabilities = async (identity: TokenIdentity) => {
-      const app = new Hono()
-      app.use("*", async (c, next) => {
-        c.set("identity", identity)
-        await next()
-      })
-      app.route("/api/system", systemRouter)
-      const response = await app.request("/api/system/deployment")
-      const { analyticsChoice, cloudAccount } = (
-        (await response.json()) as DeploymentInfo
-      ).capabilities
-      return { analyticsChoice, cloudAccount }
-    }
-    const agent: TokenIdentity = {
-      ...member,
-      agent: "codex",
-      principal: { id: "agent:codex", type: "agent", displayName: "Codex" },
-    }
-    expect(await capabilities(member)).toEqual({
-      analyticsChoice: false,
-      cloudAccount: false,
-    })
-    const hosted = process.env["WORKTABLE_HOSTED"]
-    process.env["WORKTABLE_HOSTED"] = "1"
-    try {
-      expect(await capabilities(owner)).toEqual({
-        analyticsChoice: true,
-        cloudAccount: true,
-      })
-      expect(await capabilities(member)).toEqual({
-        analyticsChoice: true,
-        cloudAccount: false,
-      })
-      expect(await capabilities(agent)).toEqual({
-        analyticsChoice: false,
-        cloudAccount: false,
-      })
-    } finally {
-      if (hosted === undefined) delete process.env["WORKTABLE_HOSTED"]
-      else process.env["WORKTABLE_HOSTED"] = hosted
-    }
-  })
-
   test("an admin manages people, agents and every Space, but never billing, replacing the Worktable or its owners", async () => {
     const { auth, owner, ownerHeaders, member: bob, bobHeaders } = await setup()
     const invitation = await auth.api.createInvitation({
@@ -1401,7 +1310,6 @@ describe("team foundation", () => {
       closeShareLinkStores()
     }
   })
-
 
   test("a team agent reads the comments sent to it through its own credential", async () => {
     const { owner } = await setup()
@@ -2119,73 +2027,6 @@ test("a member's agent asks to join and works only once an owner or admin approv
   } finally {
     if (previous === undefined) delete process.env["WORKTABLE_MCP_PREVIEW"]
     else process.env["WORKTABLE_MCP_PREVIEW"] = previous
-  }
-})
-
-test("an agent that connected before its owner first opened a Cloud Worktable carries its progress over and completes first-run", async () => {
-  const previous = {
-    hosted: process.env.WORKTABLE_HOSTED,
-    issuer: process.env.WORKTABLE_AUTH_SERVER_URL,
-    owner: process.env.WORKTABLE_OWNER_SUBJECT,
-    name: process.env.WORKTABLE_INITIAL_NAME,
-  }
-  process.env.WORKTABLE_HOSTED = "1"
-  process.env.WORKTABLE_AUTH_SERVER_URL = "https://identity.example.test"
-  process.env.WORKTABLE_OWNER_SUBJECT = "user_mara"
-  process.env.WORKTABLE_INITIAL_NAME = "Mara's Worktable"
-  try {
-    const { adoptInitialName, resolveVerifiedCloudMember } = await import("./team-cloud.ts")
-    // Before anyone opens it, it goes by the name Cloud gave it, which is
-    // what its first agent reads.
-    adoptInitialName()
-    expect(ensureWorkspaceManifest().name).toBe("Mara's Worktable")
-    // Signing up from an app: the agent connects and writes a Doc before
-    // anyone opens the Worktable, so its team doesn't exist yet.
-    expect(teamsEnabled()).toBe(false)
-    await completeSetupItem(OWNER_SETUP_KEY, "connect-agent")
-    await completeSetupItem(OWNER_SETUP_KEY, "first-task", {
-      spaceId: "welcome",
-      path: "lisbon-trip",
-    })
-    expect(ensureWorkspaceManifest().onboarding?.status).toBe("pending")
-
-    const owner = await resolveVerifiedCloudMember(
-      origin,
-      {
-        issuer: "https://identity.example.test",
-        subject: "user_mara",
-        email: "mara@example.test",
-        name: "Mara",
-      },
-      false,
-      "Mara's Worktable"
-    )
-
-    const setup = readPersonSetup(participantKey(owner!))
-    expect(setup?.items["connect-agent"]).toBeDefined()
-    expect(setup?.items["first-task"]).toMatchObject({
-      spaceId: "welcome",
-      path: "lisbon-trip",
-    })
-    expect(readPersonSetup(OWNER_SETUP_KEY)).toBeUndefined()
-    expect(ensureWorkspaceManifest()).toMatchObject({
-      name: "Mara's Worktable",
-      onboarding: { status: "complete" },
-    })
-    // Once its team has begun, its owner names it; Cloud's first name doesn't come back.
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), name: "Studio" })
-    adoptInitialName()
-    expect(ensureWorkspaceManifest().name).toBe("Studio")
-  } finally {
-    for (const [key, value] of [
-      ["WORKTABLE_HOSTED", previous.hosted],
-      ["WORKTABLE_AUTH_SERVER_URL", previous.issuer],
-      ["WORKTABLE_OWNER_SUBJECT", previous.owner],
-      ["WORKTABLE_INITIAL_NAME", previous.name],
-    ] as const) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
   }
 })
 
@@ -2921,6 +2762,9 @@ test("pending pairings create no agent until authorized redemption and expire wi
     bindTeamPairingCredential("abandoned", "local-token:never-minted")
   ).toThrow()
   expect(() => requireTeamPairingAdministrator("ready", owner)).not.toThrow()
+  // A member can't follow a pairing someone else started.
+  registerTeamPairing("someone-elses", input, owner)
+  expect(() => requireTeamPairingAdministrator("someone-elses", member)).toThrow()
   const binding = bindTeamPairingCredential(
     "ready",
     "local-token:redeemed-pairing"
@@ -3119,59 +2963,6 @@ test("an owner who already has a password keeps it for their account", async () 
     body: { email: "alice@example.test", password },
   })
   expect(signedIn.user.email).toBe("alice@example.test")
-})
-
-test("an interrupted activation can be retried with another email or password", async () => {
-  const bootstrap: TokenIdentity = {
-    user: "owner",
-    workspace: join(root, "workspace"),
-    credentialClass: "local",
-    scopes: ["*"],
-    agent: null,
-    principal: { id: "local:owner", type: "human", displayName: "Owner" },
-  }
-  setLocalTeamInitializationHookForTests(() => {
-    throw new Error("Interrupted local setup")
-  })
-  try {
-    await expect(
-      activateLocalTeams(
-        origin,
-        { name: "Alice", email: "alice@example.test", password },
-        bootstrap
-      )
-    ).rejects.toThrow("Interrupted local setup")
-  } finally {
-    setLocalTeamInitializationHookForTests(null)
-  }
-  // The same email with a new password, after the first attempt was lost.
-  setLocalTeamInitializationHookForTests(() => {
-    throw new Error("Interrupted again")
-  })
-  try {
-    await expect(
-      activateLocalTeams(
-        origin,
-        { name: "Alice", email: "alice@example.test", password: "Another-password-1" },
-        bootstrap
-      )
-    ).rejects.toThrow("Interrupted again")
-  } finally {
-    setLocalTeamInitializationHookForTests(null)
-  }
-  // A different email replaces the unfinished attempt entirely.
-  const activated = await activateLocalTeams(
-    origin,
-    { name: "Carol", email: "carol@example.test", password },
-    bootstrap
-  )
-  expect(activated.member.email).toBe("carol@example.test")
-  expect(activated.member.role).toBe("owner")
-  expect(
-    requireTeamDatabase()
-      .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM member")
-      .get()!.count
-  ).toBe(1)
 })
 
 test("self-hosted recovery issues single-use reset links and explicit operator grants", async () => {

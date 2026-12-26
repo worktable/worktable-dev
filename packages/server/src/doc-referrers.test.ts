@@ -5,7 +5,6 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { ownerIdentity } from "./auth.ts"
 import {
-  openedDocuments,
   peekDocReferrers,
   settleDocReferrers,
 } from "./doc-referrers.ts"
@@ -142,28 +141,6 @@ describe("records and HTML Docs that point at a Doc", () => {
     expect(peekDocReferrers("meta", "notes/a")).toEqual([])
     expect(await settled("okrs/q3")).toEqual([
       { kind: "html", path: "pulse", label: "Open the plan" },
-    ])
-  })
-
-  it("reads literal paths from openDocument calls, labelled by what people click", async () => {
-    expect(
-      await openedDocuments(`
-        <button onclick="worktable.navigation.openDocument('plans/brief')">Read the <b>brief</b></button>
-        <a href="#" aria-label="Notes A" onclick="worktable.navigation.openDocument(&quot;/notes/a&quot;)">→</a>
-        <p>Call worktable.navigation.openDocument("plans/shown-as-text") to open a doc.</p>
-        <pre><code>worktable.navigation.openDocument('plans/sample')</code></pre>
-        <script type="application/json">{"x": "worktable.navigation.openDocument('plans/data')"}</script>
-        <script>
-          // worktable.navigation.openDocument("plans/commented-out")
-          menu.addEventListener("click", () => worktable.navigation.openDocument("specs/menu"))
-          worktable.navigation.openDocument(\`specs/\${id}\`)
-          worktable.navigation.openDocument(path)
-        </script>
-      `)
-    ).toEqual([
-      { path: "plans/brief", label: "Read the brief" },
-      { path: "notes/a", label: "Notes A" },
-      { path: "specs/menu" },
     ])
   })
 

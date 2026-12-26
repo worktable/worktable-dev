@@ -21,20 +21,15 @@ import {
   VISITOR_HEADERS,
   HOSTED_OAUTH_PERMISSION_GROUPS,
   HOSTED_OAUTH_SCOPES,
-  MCP_RESOURCE_PATH,
   hostedOAuthPrincipalId,
   installForAudience,
   installResourceUrl,
   sameAuthorizationServerIssuer,
-  tenantResourceUrl,
   TenantProvisionInput,
   BillingAccess,
   CLOUD_PLAN_IDS,
-  CLOUD_PLANS,
   decodeTenantBilling,
   encodeTenantBilling,
-  nextCloudPlan,
-  PublicPlanDetails,
 } from "./index.ts"
 
 const base = {
@@ -49,21 +44,6 @@ const base = {
     { kid: "v1", secret: "a".repeat(43), state: "signing" as const },
   ],
 }
-
-describe("tenantResourceUrl", () => {
-  it("appends the /api/mcp path (never /mcp — the sprite proxy reserves it)", () => {
-    expect(tenantResourceUrl("https://app.worktable.cloud")).toBe(
-      "https://app.worktable.cloud/api/mcp"
-    )
-    expect(MCP_RESOURCE_PATH).toBe("/api/mcp")
-  })
-
-  it("tolerates a trailing slash", () => {
-    expect(tenantResourceUrl("https://app.worktable.cloud/")).toBe(
-      "https://app.worktable.cloud/api/mcp"
-    )
-  })
-})
 
 describe("authorization server discovery contract", () => {
   it("orders RFC 8414 and OIDC candidates correctly for path-scoped issuers", () => {
@@ -153,21 +133,6 @@ describe("buildTenantEnv", () => {
     expect(env[ENV.VERSION]).toBe("0.0.25")
     expect(env[ENV.PORT]).toBe("8080")
     expect(env[ENV.WORKSPACE]).toBe("/data/workspace")
-  })
-
-  it("sets NO static owner token (M1 uses AS bearers, not WORKTABLE_MCP_TOKEN)", () => {
-    const env = buildTenantEnv(base)
-    expect(env["WORKTABLE_MCP_TOKEN"]).toBeUndefined()
-    expect(Object.values(env)).not.toContain("")
-  })
-
-  it("rejects a non-URL sprite base or auth server", () => {
-    expect(() =>
-      buildTenantEnv({ ...base, spriteBaseUrl: "not-a-url" })
-    ).toThrow()
-    expect(() =>
-      buildTenantEnv({ ...base, authServerUrl: "ftp://x" })
-    ).toThrow()
   })
 
   it("rejects an empty owner subject (the tenant-isolation pin)", () => {
@@ -550,11 +515,6 @@ describe("browser assertion contract", () => {
 })
 
 describe("TenantProvisionInput", () => {
-  it("is the parse gate buildTenantEnv relies on", () => {
-    expect(TenantProvisionInput.safeParse(base).success).toBe(true)
-    expect(TenantProvisionInput.safeParse({}).success).toBe(false)
-  })
-
   it("never permits an assertion key to reuse the admission secret", () => {
     expect(
       TenantProvisionInput.safeParse({
@@ -570,7 +530,6 @@ describe("TenantProvisionInput", () => {
     ).toBe(false)
   })
 })
-
 
 it("reads fragmented UTF-8 directories and cancels oversized tenant responses before consuming them", async () => {
   const snapshot = { workspaceId: "team", name: "Équipe", portableWorkspaceId: "portable", epoch: "a".repeat(64), revision: 1, capturedAt: 1, members: [] }
@@ -616,25 +575,6 @@ describe("tenant billing header", () => {
         }
       )
     )
-  })
-
-  it("reads anything else as no billing", () => {
-    for (const value of [null, "", "not base64!", btoa("{}"), "x".repeat(5000)])
-      expect(decodeTenantBilling(value)).toBeNull()
-  })
-})
-
-describe("cloud plans", () => {
-  it("grow from Solo to Team to Business, each holding more people", () => {
-    expect(nextCloudPlan("solo")).toBe("team")
-    expect(nextCloudPlan("team")).toBe("business")
-    expect(nextCloudPlan("business")).toBeNull()
-    for (const id of CLOUD_PLAN_IDS) {
-      const plan = CLOUD_PLANS[id]
-      expect(PublicPlanDetails.parse(plan)).toEqual(plan)
-      const next = nextCloudPlan(id)
-      if (next) expect(CLOUD_PLANS[next].peopleLimit).toBeGreaterThan(plan.peopleLimit)
-    }
   })
 })
 

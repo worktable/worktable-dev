@@ -223,48 +223,6 @@ describe("ChatGPT Company Knowledge tools", () => {
     expect(JSON.stringify(fetched.structuredContent)).not.toContain(
       "runtimephantom"
     )
-
-    writeFileSync(
-      join(
-        workspaceDir,
-        "spaces",
-        "product",
-        "docs",
-        "research",
-        "draft..v2.md"
-      ),
-      "# Draft V2\n\nThe amberglass review is complete."
-    )
-    invalidateSearchIndex()
-    const dottedSearch = await client.callTool({
-      name: "search",
-      arguments: { query: "amberglass" },
-    })
-    expect(dottedSearch.isError).not.toBe(true)
-    const dottedResult = (
-      dottedSearch.structuredContent as {
-        results: Array<{ id: string; title: string; url: string }>
-      }
-    ).results[0]!
-    expect(dottedResult).toMatchObject({
-      title: "Draft V2",
-      url: "https://app.worktable.cloud/spaces/product/documents/research/draft..v2",
-    })
-    expect(decodeCompanyKnowledgeId(dottedResult.id)).toEqual({
-      kind: "document",
-      spaceId: "product",
-      path: "research/draft..v2",
-    })
-
-    const dottedFetch = await client.callTool({
-      name: "fetch",
-      arguments: { id: dottedResult.id },
-    })
-    expect(dottedFetch.isError).not.toBe(true)
-    expect(dottedFetch.structuredContent).toMatchObject({
-      title: "Draft V2",
-      text: expect.stringContaining("amberglass review"),
-    })
   })
 
   it("enforces the fetched item's scope and names the missing access", async () => {

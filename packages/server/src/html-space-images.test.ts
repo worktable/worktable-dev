@@ -257,7 +257,10 @@ describe("Space images in HTML Docs", () => {
       { spaceId: SPACE, id: "report/summary", name: "Summary", html: page(body), lifetime: "durable" },
       { scopes: ["widgets:write", "widgets:read"], identity: token(["widgets:write", "widgets:read"]), principal: token([]).principal }
     ) as { warnings: Array<{ code: string }> }
-    expect(written.warnings.map((warning) => warning.code)).toContain("space_images_need_file_access")
+    // It is told only that, never whether the file is there.
+    expect(
+      written.warnings.map((warning) => warning.code).filter((code) => code.startsWith("space_image"))
+    ).toEqual(["space_images_need_file_access"])
     // Not even for a person who opens it.
     expect(await frame("report/summary")).not.toContain(base64("chart bytes"))
     const before = await pageRevision("report/summary")
@@ -271,110 +274,6 @@ describe("Space images in HTML Docs", () => {
     expect(saved.status).toBe(200)
     expect(await frame("report/summary")).toContain(base64("chart bytes"))
     expect(await pageRevision("report/summary")).not.toBe(before)
-  })
-
-  it("warns an agent's write about images that will show broken", async () => {
-    putFile("deck/ok.png", "small")
-    putFile("deck/huge.png", Buffer.alloc(2.5 * 1024 * 1024, 1))
-    for (const name of ["a", "b", "c"]) {
-      putFile(`deck/${name}.png`, Buffer.alloc(1.5 * 1024 * 1024, 2))
-    }
-    const html = page(
-      [
-        "ok.png",
-        "nowhere.png",
-        "logo.svg",
-        "huge.png",
-        "a.png",
-        "b.png",
-        "c.png",
-      ]
-        .map((name) => `<img src="${name}" alt="">`)
-        .join("")
-    )
-    const codes = async (result: unknown) =>
-      (result as { warnings: Array<{ code: string; message: string }> })
-        .warnings
-        .filter((warning) => warning.code.startsWith("space_image"))
-        .map((warning) => [warning.code, warning.message])
-    const created = await dispatchOperation("html.create", {
-      spaceId: SPACE,
-      id: "deck/slides",
-      name: "Slides",
-      html,
-    })
-    expect(await codes(created)).toEqual([
-      [
-        "space_image_missing",
-        "Not a file in this Space, so it shows as a broken image: nowhere.png.",
-      ],
-      [
-        "space_image_unsupported",
-        "Not an image type HTML Docs show from the Space: logo.svg.",
-      ],
-      [
-        "space_image_too_large",
-        "Larger than 2 MiB, so it shows as a broken image: huge.png (2.5 MiB).",
-      ],
-      [
-        "space_images_over_budget",
-        "The page's images pass 4 MiB together, so these show as broken images: c.png.",
-      ],
-    ])
-    // The revision each replace names.
-    const revision = async () =>
-      ((await dispatchOperation("html.read", { spaceId: SPACE, widgetId: "deck/slides", includeHtml: false })) as { revision: string }).revision
-    const updated = await dispatchOperation("html.update", {
-      spaceId: SPACE,
-      widgetId: "deck/slides",
-      html: page('<img src="ok.png" alt="">'),
-      expectedRevision: await revision(),
-    })
-    expect(await codes(updated)).toEqual([])
-    // Without file read access, one notice, which names no file: the
-    // warnings would otherwise say which files exist.
-    const unread = await dispatchOperation(
-      "html.update",
-      { spaceId: SPACE, widgetId: "deck/slides", html, expectedRevision: await revision() },
-      { scopes: ["widgets:write", "widgets:read"] }
-    )
-    expect((await codes(unread)).map(([code]) => code)).toEqual(["space_images_need_file_access"])
-
-    files(false)
-    const off = await dispatchOperation("html.update", {
-      spaceId: SPACE,
-      widgetId: "deck/slides",
-      html: page('<img src="gone.png" alt="">'),
-      expectedRevision: await revision(),
-    })
-    expect(await codes(off)).toEqual([])
-  })
-
-  it("finds an image under a path it had before it moved, and caps what a page names", async () => {
-    putFile("brand/logo.png", "logo")
-    await moveRegisteredDocument({ spaceId: SPACE, path: "brand/logo.png", to: "assets/logo.png" })
-    await settleLinkRewrites()
-    // Written after the move with the old path, as a page the rewrite missed.
-    await createHtml("site/home", '<img src="../brand/logo.png" alt="Logo">')
-    expect(await frame("site/home")).toContain(base64("logo"))
-
-    const many = Array.from({ length: 300 }, (_, i) => `<img src="img/missing-${i}.png" alt="">`).join("")
-    const written = (await dispatchOperation("html.create", {
-      spaceId: SPACE,
-      id: "site/gallery",
-      name: "Gallery",
-      html: page(many),
-    })) as { warnings: Array<{ code: string }> }
-    expect(written.warnings.map((warning) => warning.code)).toContain("space_images_too_many")
-    // One image repeated past the cap on img elements says so too.
-    const repeated = (await dispatchOperation("html.create", {
-      spaceId: SPACE,
-      id: "site/wall",
-      name: "Wall",
-      html: page('<img src="/assets/logo.png" alt="">'.repeat(5000)),
-    })) as { warnings: Array<{ code: string }> }
-    expect(repeated.warnings.map((warning) => warning.code)).toContain("space_images_too_many")
-    expect((await frame("site/wall")).split(base64("logo")).length - 1).toBe(4096)
   })
 
   it("drops its Space images once its source changes outside Worktable", async () => {

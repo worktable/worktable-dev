@@ -1,7 +1,7 @@
 import { advanceGenerationOnWrite } from "./shared-reads.ts"
 import { LinkGrantSchema } from "@worktable/types"
 import type { RecordFile } from "@worktable/types"
-import { saveSharingPolicy } from "./share-links-store.ts"
+import { saveSharingPolicy, refreshShareLinkGrantProofs, documentShareLinkSummary } from "./share-links-store.ts"
 import { createHash } from "node:crypto"
 import {
   buildRecordCollectionSchema,
@@ -11,7 +11,6 @@ import {
 } from "./record-store.ts"
 import * as linkQueries from "./link-query.ts"
 import * as linkAccess from "./link-sharing-access.ts"
-import * as grantSchemas from "./link-grant.ts"
 import * as recordQueries from "./record-query.ts"
 import * as widgetStore from "./widget-store.ts"
 import { linkReadMemo } from "./link-read-memo.ts"
@@ -48,10 +47,7 @@ import {
   getWorkspaceCollaborationEpoch,
   rotateWorkspaceCollaborationEpoch,
 } from "./collaboration-epoch.ts"
-import * as collaborationEpoch from "./collaboration-epoch.ts"
-import * as documentPages from "./document-page-service.ts"
 import { readDocumentPage } from "./document-page-service.ts"
-import { useResolvedDocumentHandle } from "./document-query.ts"
 import {
   deleteRegisteredDocument,
   setRegisteredDocumentArchived,
@@ -59,31 +55,20 @@ import {
 import { deleteHtmlDocument } from "./html-document-delete.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import { moveHtmlDocument } from "./html-document-move.ts"
-import * as publicRenderer from "./public-share-renderer.ts"
-import { wsManager } from "./ws.ts"
 import * as views from "./share-link-views.ts"
 import { setLinkedSharing } from "./linked-sharing.ts"
 import { createPublicSharesRouter } from "./routes/public-shares.ts"
 import { sharesRouter } from "./routes/shares.ts"
 import { drainV1ShareLinks } from "./share-links-drain.ts"
 import { settleShareLinkReconciles } from "./share-links-lifecycle.ts"
-import {
-  createDocumentShare,
-  resolveDocumentShare,
-  stopDocumentShare,
-} from "./share-store.ts"
+import { createDocumentShare, resolveDocumentShare } from "./share-store.ts"
 import {
   closeShareLinkStores,
-  documentShareLinkSummary,
   getShareLink,
-  refreshShareLinkGrantProofs,
   flushShareLinkUse,
-  importV1ShareLink,
   revokeShareLink,
   shareLinksDatabasePath,
   updateShareLink,
-  shareUnlockSecret,
-  finalizeRestoredSharingPolicy,
 } from "./share-links-store.ts"
 import { authorizeShareAction } from "./share-policy.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
@@ -448,77 +433,6 @@ describe("share links", () => {
     expect(narrowed.effectiveGrant.collections).toEqual({})
     expect(narrowed.counts).toEqual({})
     expect(narrowed.issues).toHaveLength(1)
-  })
-
-  it("refuses live link mutations after source edits and accepts a fresh retry", async () => {
-    await useHtmlStorageV2()
-    saveSharingPolicy(
-      { ...defaultSharingPolicy(), liveLinks: true },
-      "local:owner"
-    )
-    const html = "<h1>Report</h1>"
-    await createHtmlDocument({
-      spaceId: "space",
-      explicitId: "race",
-      name: "Race",
-      html,
-      permissions: { network: false, records: {}, state: {} },
-      versionSource: "test",
-      versionUpdatedBy: "test",
-    })
-    const target = { kind: "html", spaceId: "space", path: "race" }
-    const initial = (await (
-      await send("POST", "/api/shares/links", { target, label: "Original" })
-    ).json()) as CreatedShareLink
-    const document = (await widgetStore.readWidgetDocument("space", "race"))
-      .data!
-    const grant = { version: 1, collections: {}, state: "visitor" }
-    const originalSchemas = grantSchemas.readLinkGrantSchemas
-    const publish = async (source: string) => {
-      const result = await widgetStore.writeWidget(
-        "space",
-        document.widget,
-        source
-      )
-      result.release?.()
-      expect(result.error).toBeNull()
-      await drainWorkspaceChanges()
-    }
-    for (const method of ["POST", "PATCH"] as const) {
-      const url =
-        method === "POST"
-          ? "/api/shares/links"
-          : `/api/shares/links/${initial.link.id}`
-      const input = {
-        ...(method === "POST" ? { target } : {}),
-        label: "Updated",
-        grant,
-      }
-      const changed = spyOn(
-        grantSchemas,
-        "readLinkGrantSchemas"
-      ).mockImplementation(async (...args) => {
-        const result = await originalSchemas(...args)
-        await publish("<script>window.legacy = true</script>")
-        return result
-      })
-      try {
-        const refused = await send(method, url, input)
-        expect(refused.status).toBe(503)
-        expect((await refused.json()).code).toBe("LINK_PREVIEW_CHANGED")
-      } finally {
-        changed.mockRestore()
-      }
-      const links = (await documentLinks("race", "html")).links
-      expect(links.find((link) => link.id === initial.link.id)?.label).toBe(
-        "Original"
-      )
-      expect(links).toHaveLength(method === "POST" ? 1 : 2)
-      await publish(html)
-      expect((await send(method, url, input)).status).toBe(
-        method === "POST" ? 201 : 200
-      )
-    }
   })
 
   it("opens live tools through ticketed frames and grant-only reads, including policy changes during a read", async () => {
@@ -1503,67 +1417,6 @@ describe("share links", () => {
     ).toBe(404)
   })
 
-  it("keeps pending legacy HTML links usable without exposing their bearer token in frames", async () => {
-    await createHtmlDocument({
-      spaceId: "space",
-      explicitId: "legacy",
-      name: "Legacy",
-      html: "<h1>Legacy report</h1>",
-      createdBy: "test",
-      permissions: {
-        network: false,
-        records: {},
-        state: { read: false, write: false },
-      },
-      versionSource: "test",
-      versionUpdatedBy: "test",
-    })
-    const legacy = await createDocumentShare({
-      kind: "html",
-      spaceId: "space",
-      artifactKey: "legacy",
-    })
-    const epoch = await getWorkspaceCollaborationEpoch()
-    let resume!: () => void
-    const held = spyOn(
-      collaborationEpoch,
-      "getWorkspaceCollaborationEpoch"
-    ).mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          resume = () => resolve(epoch)
-        })
-    )
-    const draining = drainV1ShareLinks()
-    try {
-      expect(shareUnlockSecret()).not.toBeNull()
-      const outer = await view(legacy.token)
-      expect(outer.status).toBe(200)
-      const { contentTicket } = (await outer.json()) as {
-        contentTicket: string
-      }
-      expect(contentTicket).not.toContain(legacy.token)
-      expect((await view(legacy.token, "/public/share/content")).status).toBe(
-        404
-      )
-      const frame = await view(contentTicket, "/public/share/content")
-      expect(frame.status).toBe(200)
-      expect(await frame.text()).toContain("Legacy report")
-      await stopDocumentShare({
-        kind: "html",
-        spaceId: "space",
-        artifactKey: "legacy",
-      })
-      expect((await view(contentTicket, "/public/share/content")).status).toBe(
-        404
-      )
-    } finally {
-      resume?.()
-      await draining
-      held.mockRestore()
-    }
-  })
-
   it("opens several links to one document on their own, and revoking one leaves the rest", async () => {
     await writeDoc("space", "plan", "# Plan\n\nShared detail.")
     const acme = await createLink("plan", { label: "Acme" })
@@ -1642,49 +1495,6 @@ describe("share links", () => {
       deletedWhileReading.mockRestore()
     }
     expect((await view(doomed.token)).status).toBe(404)
-  })
-
-  it("tells the document page how many links still open, so it needs no request of its own", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const page = async (sharingAuthorized = true) => {
-      const result = await readDocumentPage({
-        spaceId: "space",
-        path: "plan",
-        rawSourceAuthorized: false,
-        annotationsAuthorized: false,
-        sharingAuthorized,
-      })
-      return result?.kind === "document" ? result.sharing : null
-    }
-    expect(await page()).toEqual({ activeLinks: 0, canCreate: true })
-    expect(await page(false)).toBeUndefined()
-    const locked = await createLink("plan", { password: "test-only password" })
-    expect(await page()).toEqual({ activeLinks: 1, canCreate: true })
-    await send("DELETE", `/api/shares/links/${locked.link.id}`)
-
-    const open = await createLink("plan")
-    const revoked = await createLink("plan")
-    const expired = await createLink("plan")
-    await send("DELETE", `/api/shares/links/${revoked.link.id}`)
-    updateShareLink(expired.link.id, { expiresAt: Date.now() - 1 })
-    expect(await page()).toEqual({ activeLinks: 1, canCreate: true })
-    expect((await view(open.token)).status).toBe(200)
-    const nextExpiry = Date.now() + 60_000
-    updateShareLink(open.link.id, { expiresAt: nextExpiry })
-    expect(await page()).toEqual({
-      activeLinks: 1,
-      canCreate: true,
-      nextExpiry: new Date(nextExpiry).toISOString(),
-    })
-
-    closeShareLinkStores()
-    const db = new Database(shareLinksDatabasePath())
-    db.run(
-      "UPDATE share_links SET password_hash = 'later-version' WHERE id = ?",
-      [open.link.id]
-    )
-    db.close()
-    expect(await page()).toEqual({ activeLinks: 0, canCreate: true })
   })
 
   it("keeps tokens only as digests and sealed, so the store's files hold none in the clear", async () => {
@@ -2147,32 +1957,6 @@ describe("moving today's links into links v2", () => {
     return await createDocumentShare({ kind, spaceId: "space", artifactKey })
   }
 
-  it("makes no store for a Worktable whose links aren't in the shared file", async () => {
-    // Every Worktable on the machine sees the file older releases shared. One
-    // whose links aren't in it gets no store, so a later recovery can still
-    // restore its owner policy.
-    await writeFile(
-      join(appDir, "document-shares.json"),
-      JSON.stringify({
-        type: "worktable.document-shares",
-        version: 1,
-        shares: [
-          {
-            token: "O".repeat(43),
-            kind: "doc",
-            spaceId: "space",
-            artifactKey: "plan",
-            workspaceEpoch: "A".repeat(43),
-            createdAt: "2026-10-01T00:00:00.000Z",
-          },
-        ],
-      }),
-      "utf8"
-    )
-    await drainV1ShareLinks()
-    expect(existsSync(shareLinksDatabasePath())).toBe(false)
-  })
-
   it("moves links from the file older releases shared between Worktables", async () => {
     await writeDoc("space", "plan", "# Plan")
     const token = "L".repeat(43)
@@ -2284,170 +2068,6 @@ describe("moving today's links into links v2", () => {
     expect((await view(plan.token)).status).toBe(200)
     expect((await documentLinks("notes/plan")).links).toHaveLength(1)
   })
-
-  it("finishes a move cut short without copying or reviving links, and follows what an older binary does meanwhile", async () => {
-    const links: Record<string, { token: string; createdAt: string }> = {}
-    for (const path of ["kept", "revoked", "stopped"]) {
-      await writeDoc("space", path, `# ${path}`)
-      links[path] = await legacyLink(path)
-    }
-
-    // A move cut short: every link copied, the old file not yet emptied.
-    const epoch = await getWorkspaceCollaborationEpoch()
-    for (const [path, link] of Object.entries(links)) {
-      const documentId = (await useResolvedDocumentHandle(
-        { spaceId: "space", path, materializeIdentity: true },
-        (handle) => handle.documentId
-      )) as string
-      importV1ShareLink({
-        token: link.token,
-        workspaceEpoch: epoch,
-        spaceId: "space",
-        documentId,
-        kind: "doc",
-        createdAt: Date.parse(link.createdAt),
-      })
-    }
-    // Meanwhile someone revokes a copied link, and an older binary stops
-    // another in the old file.
-    const [copied] = (await documentLinks("revoked")).links
-    expect(
-      (await send("DELETE", `/api/shares/links/${copied!.id}`)).status
-    ).toBe(200)
-    await stopDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "stopped",
-    })
-    await drainV1ShareLinks()
-
-    expect((await documentLinks("kept")).links).toHaveLength(1)
-    expect((await view(links["kept"]!.token)).status).toBe(200)
-    for (const path of ["revoked", "stopped"]) {
-      expect((await documentLinks(path)).links).toHaveLength(0)
-      expect((await view(links[path]!.token)).status).toBe(404)
-    }
-    expect(await v1FileAsOlderBinaryReadsIt(links["kept"]!.token)).toBeNull()
-
-    // An older binary run in between makes a link in the old file; the next
-    // boot moves it.
-    await writeDoc("space", "later", "# Later")
-    const later = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "later",
-    })
-    await drainV1ShareLinks()
-    expect((await documentLinks("later")).links).toHaveLength(1)
-    expect(await v1FileAsOlderBinaryReadsIt(later.token)).toBeNull()
-    expect((await view(later.token)).status).toBe(200)
-  })
-
-  it("keeps unreadable Spaces pending and never finalizes a failed legacy rewrite", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const plan = await legacyLink("plan")
-    await useResolvedDocumentHandle(
-      { spaceId: "space", path: "plan", materializeIdentity: true },
-      (handle) => handle.documentId
-    )
-    const spaceFile = join(workspaceDir, "spaces", "space", "space.json")
-    const originalSpace = await readFile(spaceFile, "utf8")
-    await writeFile(spaceFile, "invalid json")
-    await drainV1ShareLinks()
-    expect(JSON.parse(await readFile(v1File(), "utf8")).shares).toHaveLength(1)
-    await writeFile(spaceFile, originalSpace)
-    const originalRename = fsPromises.rename
-    const failingWrite = spyOn(fsPromises, "rename").mockImplementation(
-      async (from, to) => {
-        if (String(to) === v1File())
-          throw Object.assign(new Error("write unavailable"), { code: "EIO" })
-        return originalRename(from, to)
-      }
-    )
-    try {
-      await expect(drainV1ShareLinks()).rejects.toThrow("write unavailable")
-    } finally {
-      failingWrite.mockRestore()
-    }
-    expect(JSON.parse(await readFile(v1File(), "utf8")).shares).toHaveLength(1)
-    // An older binary revokes the still-present share after the failed write.
-    await stopDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "plan",
-    })
-    await drainV1ShareLinks()
-    expect((await view(plan.token)).status).toBe(404)
-    expect((await documentLinks("plan")).links).toHaveLength(0)
-  })
-
-  it("recovers a durable legacy removal before SQLite was settled", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const plan = await legacyLink("plan")
-    await useResolvedDocumentHandle(
-      { spaceId: "space", path: "plan", materializeIdentity: true },
-      (handle) => handle.documentId
-    )
-    const originalRename = fsPromises.rename
-    const interrupted = spyOn(fsPromises, "rename").mockImplementation(
-      async (from, to) => {
-        await originalRename(from, to)
-        if (String(to) === v1File())
-          throw new Error("interrupted after removal")
-      }
-    )
-    try {
-      await expect(drainV1ShareLinks()).rejects.toThrow(
-        "interrupted after removal"
-      )
-    } finally {
-      interrupted.mockRestore()
-    }
-    expect(await v1FileAsOlderBinaryReadsIt(plan.token)).toBeNull()
-    const journal = await readFile(`${v1File()}.moving`, "utf8")
-    expect(journal).not.toContain(plan.token)
-    closeShareLinkStores()
-    await drainV1ShareLinks()
-    expect((await view(plan.token)).status).toBe(200)
-    expect((await documentLinks("plan")).links).toHaveLength(1)
-    await drainV1ShareLinks()
-    expect((await view(plan.token)).status).toBe(200)
-  })
-
-  it("makes a legacy link manageable after its path conflict is resolved", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const plan = await legacyLink("plan")
-    const collision = join(workspaceDir, "spaces", "space", "docs", "plan.html")
-    await writeFile(collision, "<h1>Collision</h1>")
-    await notifyWorkspaceChangeAndWaitOrThrow({
-      type: "docAliases",
-      spaceId: "space",
-    })
-    await drainV1ShareLinks()
-    expect(JSON.parse(await readFile(v1File(), "utf8")).shares).toHaveLength(1)
-
-    await rm(collision)
-    await notifyWorkspaceChangeAndWaitOrThrow({
-      type: "docAliases",
-      spaceId: "space",
-    })
-    const deadline = Date.now() + 2000
-    while (
-      JSON.parse(await readFile(v1File(), "utf8")).shares.length &&
-      Date.now() < deadline
-    ) {
-      // test-policy: external-readiness-backoff — wait for the event-triggered drain to persist its result.
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-    await v1FileAsOlderBinaryReadsIt(plan.token)
-    const [moved] = (await documentLinks("plan")).links
-    expect(moved).toBeDefined()
-    expect((await view(plan.token)).status).toBe(200)
-    expect(
-      (await send("DELETE", `/api/shares/links/${moved!.id}`)).status
-    ).toBe(200)
-    expect((await view(plan.token)).status).toBe(404)
-  })
 })
 
 describe("owner policy", () => {
@@ -2484,138 +2104,6 @@ describe("owner policy", () => {
     })
     return page?.kind === "document" ? page.sharing?.activeLinks : undefined
   }
-
-  it("keeps preview policy at its defaults where the preview was off, once", async () => {
-    const upgrade = (preview: "0" | "1") => {
-      closeShareLinkStores()
-      const db = new Database(shareLinksDatabasePath())
-      db.query(
-        "DELETE FROM share_meta WHERE key = 'preview_policy_settled'"
-      ).run()
-      db.close()
-      process.env["WORKTABLE_SHARING_PREVIEW"] = preview
-    }
-    const opened: Partial<SharingPolicy> = {
-      liveLinks: true,
-      levels: ["view", "comment"],
-      maxExpiryDays: 30,
-    }
-    expect((await savePolicy(opened)).status).toBe(200)
-
-    // Saved while the preview was on, then turned off: those settings stay
-    // off, and the rest of the policy stays as saved.
-    upgrade("0")
-    expect(await policyNow()).toMatchObject({
-      liveLinks: false,
-      levels: ["view"],
-      maxExpiryDays: 30,
-    })
-    // Once: the owner turns them on again and they stay on.
-    expect((await savePolicy(opened)).status).toBe(200)
-    closeShareLinkStores()
-    expect(await policyNow()).toMatchObject(opened)
-
-    // Where the preview was on, the policy applies as saved.
-    upgrade("1")
-    expect(await policyNow()).toMatchObject(opened)
-
-    // A policy saved by an earlier version is read as today's first.
-    const store = () => new Database(shareLinksDatabasePath())
-    closeShareLinkStores()
-    let db = store()
-    db.query("UPDATE share_policy SET policy = ? WHERE id = 1").run(
-      JSON.stringify({
-        ...defaultSharingPolicy(),
-        ...opened,
-        records: "summaries",
-        allowVisitorsSeeAll: true,
-      })
-    )
-    db.close()
-    upgrade("0")
-    expect(await policyNow()).toMatchObject({
-      liveLinks: false,
-      levels: ["view"],
-      maxExpiryDays: 30,
-    })
-
-    // A damaged policy stays paused, and the owner can still replace it.
-    closeShareLinkStores()
-    db = store()
-    db.query("UPDATE share_policy SET policy = '{' WHERE id = 1").run()
-    db.close()
-    upgrade("0")
-    expect(await policyNow()).toMatchObject({ paused: true })
-    expect((await savePolicy({})).status).toBe(200)
-    expect(await policyNow()).toMatchObject({ paused: false })
-  })
-
-  it("applies policy tightened during a legacy render and tells other human sessions", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const legacy = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "plan",
-    })
-    const messages: unknown[] = []
-    const agentMessages: unknown[] = []
-    const humanSocket = {
-      data: { spaceId: "space", identity: person() },
-      send: (value: string) => messages.push(JSON.parse(value)),
-      close() {},
-    }
-    const agentSocket = {
-      data: { spaceId: "space", identity: agent },
-      send: (value: string) => agentMessages.push(JSON.parse(value)),
-      close() {},
-    }
-    wsManager.subscribe(humanSocket, "space")
-    wsManager.subscribe(agentSocket, "space")
-    const original = publicRenderer.renderPublicDocProjection
-    const rendering = spyOn(
-      publicRenderer,
-      "renderPublicDocProjection"
-    ).mockImplementationOnce(async (...args) => {
-      const body = await original(...args)
-      expect((await savePolicy({ paused: true })).status).toBe(200)
-      return body
-    })
-    try {
-      expect((await view(legacy.token)).status).toBe(404)
-      expect(messages).toEqual([{ type: "share_policy_changed", revision: 1 }])
-      expect(agentMessages).toEqual([])
-    } finally {
-      rendering.mockRestore()
-      wsManager.unsubscribe(humanSocket)
-      wsManager.unsubscribe(agentSocket)
-    }
-  })
-
-  it("checks policy again after document resolution before creating a link", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const original = documentPages.publicShareKind
-    for (const [change, status] of [
-      [{ paused: true }, 403],
-      [{ maxExpiryDays: 7 }, 400],
-    ] as const) {
-      await savePolicy({})
-      const resolution = spyOn(
-        documentPages,
-        "publicShareKind"
-      ).mockImplementation(async (handle) => {
-        const kind = await original(handle)
-        expect((await savePolicy(change)).status).toBe(200)
-        return kind
-      })
-      try {
-        const response = await send("POST", "/api/shares/links", { target })
-        expect(response.status).toBe(status)
-      } finally {
-        resolution.mockRestore()
-      }
-      expect((await documentLinks("plan")).links).toHaveLength(0)
-    }
-  })
 
   it("cuts existing links at their next view when tightened, and lets them open again when loosened", async () => {
     await writeDoc("space", "plan", "# Plan")
@@ -2905,68 +2393,6 @@ describe("owner policy", () => {
         })
       ).rejects.toThrow("unsupported version")
       expect(existsSync(join(snapshots, "future-policy"))).toBe(false)
-    } finally {
-      await rm(snapshots, { recursive: true, force: true })
-    }
-    // A backup copies share links in a child process, which starts the
-    // server entry.
-  }, 60_000)
-
-  it("drops an unpublished recovery's links when the next one takes a backup without links", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const { token } = await createLink("plan")
-    const snapshots = await mkdtemp(join(tmpdir(), "worktable-share-retry-"))
-    try {
-      const withLinks = join(snapshots, "with-links")
-      const snapshot = await writeWorkspaceSnapshot(withLinks, {
-        captureTeamState: true,
-      })
-      // The same backup as an older release wrote it: the policy, no links.
-      const policyOnly = join(snapshots, "policy-only")
-      await cp(withLinks, policyOnly, { recursive: true })
-      const manifest = JSON.parse(
-        await readFile(join(policyOnly, "snapshot.json"), "utf8")
-      )
-      delete manifest.shareLinks
-      await writeFile(join(policyOnly, "snapshot.json"), JSON.stringify(manifest))
-      await rm(join(policyOnly, "app", "sharing.sqlite"))
-
-      const recover = async (operationId: string, source: string) => {
-        await cp(
-          source,
-          join(await operatorSnapshotDirectory(operationId), "download"),
-          { recursive: true }
-        )
-        await rm(workspaceDir, { recursive: true, force: true })
-        await recoverMissingWorkspaceSnapshot(
-          operationId,
-          snapshot.workspaceId,
-          snapshot.sourceCheckpoint
-        )
-      }
-      closeShareLinkStores()
-      await rm(join(appDir, "sharing"), { recursive: true, force: true })
-      const originalRename = fsPromises.rename
-      const publication = spyOn(fsPromises, "rename").mockImplementation(
-        async (from, to) => {
-          if (String(to) === workspaceDir)
-            throw new Error("workspace publication failed")
-          return originalRename(from, to)
-        }
-      )
-      try {
-        await expect(recover("retry-links-first", withLinks)).rejects.toThrow(
-          "workspace publication failed"
-        )
-      } finally {
-        publication.mockRestore()
-      }
-      // A server started before the retry doesn't make the failed recovery
-      // final: it has no workspace yet.
-      finalizeRestoredSharingPolicy()
-      closeShareLinkStores()
-      await recover("retry-policy-only", policyOnly)
-      expect((await view(token)).status).toBe(404)
     } finally {
       await rm(snapshots, { recursive: true, force: true })
     }

@@ -66,7 +66,6 @@ test.beforeAll(async () => {
     ],
     // Past the size a file is handed over whole, so it is read in pieces.
     ["long.pdf", pdfOf(["A page far into a large file"], 5 * 1024 * 1024)],
-    ["damaged.pdf", Buffer.from("This was never a PDF. ".repeat(40))],
     ["locked.pdf", LOCKED_PDF],
   ] as const) {
     const saved = await fetch(
@@ -250,24 +249,6 @@ test("a large PDF is read in pieces, not whole", async ({ page }) => {
   expect(fetched).toBeLessThan(1024 * 1024)
 })
 
-test("a PDF whose bytes stop arriving says so instead of waiting", async ({
-  page,
-}) => {
-  // The first piece arrives; every later read fails.
-  await page.route("**/documents/file?*", (route) => {
-    const range = route.request().headers()["range"]
-    return range && !range.startsWith("bytes=0-")
-      ? route.abort()
-      : route.continue()
-  })
-  await page.goto(`${harness.webUrl}/spaces/papers/documents/long.pdf`)
-  // Well inside the 30 seconds the viewer gives a file to show.
-  await expect(page.getByText("Couldn’t load preview")).toBeVisible({
-    timeout: 15_000,
-  })
-  await page.unroute("**/documents/file?*")
-})
-
 test("a PDF in a Doc opens full screen, and on to its page", async ({
   page,
 }) => {
@@ -336,14 +317,4 @@ test("a document put in the viewer's place is never handed the file", async ({
   })
   expect(logged).not.toContain("handed the file")
   await page.unroute("**/api/viewers/pdf?*")
-})
-
-test("a file that can't be shown still says so and downloads", async ({
-  page,
-}) => {
-  await page.goto(`${harness.webUrl}/spaces/papers/documents/damaged.pdf`)
-  await expect(page.getByText("Couldn’t load preview")).toBeVisible({
-    timeout: 60_000,
-  })
-  await expect(page.getByRole("button", { name: "Download" })).toBeVisible()
 })

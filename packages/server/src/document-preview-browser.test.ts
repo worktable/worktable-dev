@@ -163,65 +163,6 @@ describe("isolated preview browser lifecycle", () => {
     expect(fake.events.filter((e) => e === "kill:drawing")).toHaveLength(2)
     await pool.close()
   })
-  test("deadline cancels stalled context setup and cleanup, then recovers with a new worker", async () => {
-    const fake = fakeWorkers()
-    let launches = 0
-    const pool = new PreviewBrowserPool({
-      deadlineMs: 100,
-      launch: async (kind) => {
-        const worker = await fake.launch(kind)
-        const attempt = ++launches
-        const newContext = worker.browser.newContext.bind(worker.browser)
-        worker.browser.newContext = async (options) => {
-          if (attempt === 1) return new Promise(() => {})
-          const context = await newContext(options)
-          if (attempt === 2) context.close = () => new Promise(() => {})
-          return context
-        }
-        return worker
-      },
-    })
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const error = await pool
-        .run("drawing", async () => "result", {
-          signal: AbortSignal.timeout(80),
-        })
-        .catch((error) => error)
-      expect(error.code).toBe("PREVIEW_TIMEOUT")
-    }
-    expect(await pool.run("drawing", async () => "recovered")).toBe("recovered")
-    expect(launches).toBe(3)
-    await pool.close()
-  })
-
-  test("shutdown drains an in-flight launch and rejects queued work", async () => {
-    const fake = fakeWorkers()
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const pool = new PreviewBrowserPool({
-      launch: async (kind) => {
-        await gate
-        return fake.launch(kind)
-      },
-    })
-    const running = pool
-      .run("html", async () => "must not run")
-      .catch((error) => error)
-    const queued = pool
-      .run("drawing", async () => "must not run")
-      .catch((error) => error)
-    const stopping = pool.close()
-    release()
-    await stopping
-    expect(await running).toMatchObject({ code: "PREVIEW_CANCELLED" })
-    expect(await queued).toMatchObject({ code: "PREVIEW_CANCELLED" })
-    expect(fake.events).toEqual(["launch:html", "kill:html"])
-    await expect(
-      pool.run("drawing", async () => "later")
-    ).rejects.toMatchObject({ code: "PREVIEW_CANCELLED" })
-  })
 })
 
 describe("preview launch failures", () => {

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,14 +10,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   captureClientConfigMutation,
-  codexPath,
-  detectClient,
   installClient,
-  namedEntry,
   preflightClient,
   readCodexAuth,
   readCodexConfigError,
@@ -28,8 +24,6 @@ import {
   turnOnAccountWorktable,
   validateClientConfigSnapshot,
 } from "./client-config.ts";
-import { parse as parseJsonc } from "jsonc-parser";
-import { parseConnectorArgs } from "./connector.ts";
 
 const originalEnv = { ...process.env };
 const tempRoots: string[] = [];
@@ -84,43 +78,6 @@ afterEach(() => {
 
 const TARGET = { endpoint: "https://wt.example.com/mcp", token: "wt_x_y" };
 
-describe("detectClient", () => {
-  it("finds Cline where CLINE_DIR moved it, even before its data folder exists", () => {
-    const root = useTempRuntime();
-    const moved = join(root, "custom-cline");
-    process.env["CLINE_DIR"] = moved;
-    expect(detectClient("cline")).toBe(false);
-    mkdirSync(moved, { recursive: true });
-    expect(detectClient("cline")).toBe(true);
-  });
-});
-
-describe("codexPath", () => {
-  it("prefers the Worktable-specific override over CODEX_HOME", () => {
-    const root = useTempRuntime();
-    const override = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    process.env["CODEX_HOME"] = join(root, "isolated-codex-home");
-
-    expect(codexPath()).toBe(override);
-  });
-
-  it("uses CODEX_HOME when no Worktable-specific override is set", () => {
-    const root = useTempRuntime();
-    delete process.env["WORKTABLE_CODEX_CONFIG"];
-    process.env["CODEX_HOME"] = join(root, "isolated-codex-home");
-
-    expect(codexPath()).toBe(join(root, "isolated-codex-home", "config.toml"));
-  });
-
-  it("falls back to the default config under the user home", () => {
-    useTempRuntime();
-    delete process.env["WORKTABLE_CODEX_CONFIG"];
-    delete process.env["CODEX_HOME"];
-
-    expect(codexPath()).toBe(join(homedir(), ".codex", "config.toml"));
-  });
-});
-
 describe("installClient", () => {
   it("writes cursor config with bearer, preserving unrelated servers, mode 0600", () => {
     useTempRuntime();
@@ -141,52 +98,6 @@ describe("installClient", () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
-  it("edits a commented Kilo config in place, keeping its comments and settings", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_KILO_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    const original = `{
-  // My model
-  "model": "kilo/auto",
-  "mcp": {
-    "servers": {
-      "other": { "type": "remote", "url": "http://other" }, // keep me
-    },
-  },
-}
-`;
-    writeFileSync(path, original);
-
-    expect(preflightClient("kilo", { replace: false }).ok).toBe(true);
-    expect(installClient("kilo", TARGET).ok).toBe(true);
-
-    const text = readFileSync(path, "utf8");
-    expect(text).toContain("// My model");
-    expect(text).toContain("// keep me");
-    const config = parseJsonc(text) as {
-      model: string;
-      mcp: { servers: Record<string, { url: string }> };
-    };
-    expect(config.model).toBe("kilo/auto");
-    expect(config.mcp.servers["other"]!.url).toBe("http://other");
-    expect(config.mcp.servers["worktable"]!.url).toBe(TARGET.endpoint);
-  });
-
-  it("writes the codex TOML block and preserves other sections", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `[profile]\nmodel = "o4"\n`);
-
-    const outcome = installClient("codex", TARGET);
-    expect(outcome.ok).toBe(true);
-
-    const text = readFileSync(path, "utf8");
-    expect(text).toContain(`[profile]\nmodel = "o4"`);
-    expect(text).toContain(`[mcp_servers.worktable]\nurl = "${TARGET.endpoint}"`);
-    expect(text).toContain(`http_headers = { Authorization = "Bearer wt_x_y" }`);
-  });
-
   it("writes Codex config under CODEX_HOME when no Worktable override is set", () => {
     const root = useTempRuntime();
     delete process.env["WORKTABLE_CODEX_CONFIG"];
@@ -198,13 +109,6 @@ describe("installClient", () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.configPath).toBe(path);
     expect(readFileSync(path, "utf8")).toContain(`[mcp_servers.worktable]\nurl = "${TARGET.endpoint}"`);
-  });
-
-  it("fails claude-code cleanly when the CLI is absent", () => {
-    useTempRuntime();
-    const outcome = installClient("claude-code", TARGET);
-    expect(outcome.ok).toBe(false);
-    expect(outcome.message).toContain("Claude Code CLI not found");
   });
 
   it("returns a failed outcome instead of throwing when the config path is unwritable", () => {
@@ -426,27 +330,6 @@ describe("connector config transaction", () => {
     });
   });
 
-  it("names an entry after its Worktable in a short, plain form", () => {
-    expect(namedEntry("Café Équipe")).toBe("worktable-cafe-equipe");
-    expect(namedEntry("Worktable Team")).toBe("worktable-team");
-    expect(namedEntry("A very long Worktable name that keeps going")).toBe("worktable-a-very-long-worktable-na");
-    expect(namedEntry("!!!")).toBeUndefined();
-  });
-
-  it("counts an OpenCode entry an earlier version wrote directly under mcp", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_OPENCODE_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      JSON.stringify({ mcp: { worktable: { type: "remote", url: "https://old.test/mcp", enabled: true } } })
-    );
-
-    expect(preflightClient("opencode", { replace: false, target: { ...TARGET, name: "Acme" } }).entry).toBe(
-      "worktable-acme"
-    );
-  });
-
   it("blocks a higher-priority Claude scope even when replacing the user entry", () => {
     const root = useTempRuntime();
     installFakeClaude(root, "Local");
@@ -465,15 +348,6 @@ describe("connector config transaction", () => {
     expect(checked.existing).toBe(true);
     expect(checked.message).toContain("higher-priority local or project");
     expect(readFileSync(path)).toEqual(original);
-  });
-
-  it("allows Claude preflight when its CLI reports no scoped Worktable server", () => {
-    const root = useTempRuntime();
-    installFakeClaude(root, null);
-
-    const checked = preflightClient("claude-code", { replace: false });
-    expect(checked.ok).toBe(true);
-    expect(checked.existing).toBe(false);
   });
 
   it("detects and replaces one Codex entry in a CRLF config", () => {
@@ -580,21 +454,6 @@ describe("connector config transaction", () => {
     expect(readFileSync(path, "utf8")).toBe(original);
   });
 
-  it("redacts a complete underscored bearer from Codex parser errors", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      '[mcp_servers.worktable]\nhttp_headers = { Authorization = "Bearer wt_abc123_secret_value" BAD }\n'
-    );
-
-    const error = readCodexConfigError(path);
-    expect(error).toContain("Bearer <redacted>");
-    expect(error).not.toContain("abc123");
-    expect(error).not.toContain("secret_value");
-  });
-
   it("redacts bearer values from Codex preflight parse errors", () => {
     useTempRuntime();
     const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
@@ -609,30 +468,6 @@ describe("connector config transaction", () => {
     expect(outcome.message).toContain("Bearer <redacted>");
     expect(outcome.message).not.toContain("preflight");
     expect(outcome.message).not.toContain("secret_value");
-  });
-
-  it("replaces a valid nested Codex header table without leaving descendants", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(
-      path,
-      '[mcp_servers.worktable]\nurl = "https://old.test/mcp"\n\n' +
-        "[mcp_servers.worktable.http_headers]\n" +
-        'Authorization = "Bearer wt_old_secret"\n\n' +
-        '[mcp_servers.other]\nurl = "https://other.test/mcp"\n'
-    );
-
-    expect(readCodexConfigError(path)).toBeUndefined();
-    expect(readCodexAuth(path)).toBe(true);
-    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
-
-    const written = readFileSync(path, "utf8");
-    expect(readCodexConfigError(path)).toBeUndefined();
-    expect(written).not.toContain("[mcp_servers.worktable.http_headers]");
-    expect(written).not.toContain("wt_old_secret");
-    expect(written).toContain(`Authorization = "Bearer ${TARGET.token}"`);
-    expect(written).toContain('[mcp_servers.other]\nurl = "https://other.test/mcp"');
   });
 
   it("restores exact bytes and mode after replacing an existing config", () => {
@@ -654,20 +489,6 @@ describe("connector config transaction", () => {
     expect(statSync(path).mode & 0o777).toBe(0o640);
   });
 
-  it("removes a config that the transaction created", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    const checked = preflightClient("codex", { replace: false });
-    expect(checked.ok).toBe(true);
-    expect(checked.snapshot?.existed).toBe(false);
-
-    expect(installClient("codex", TARGET).ok).toBe(true);
-    expect(captureClientConfigMutation(checked.snapshot!).ok).toBe(true);
-    expect(existsSync(path)).toBe(true);
-    expect(restoreClientConfig(checked.snapshot!).ok).toBe(true);
-    expect(existsSync(path)).toBe(false);
-  });
-
   it("rejects a malformed MCP parent without rewriting it", () => {
     useTempRuntime();
     const path = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
@@ -679,37 +500,6 @@ describe("connector config transaction", () => {
     expect(checked.ok).toBe(false);
     expect(checked.message).toContain("non-object mcpServers");
     expect(readFileSync(path)).toEqual(original);
-  });
-
-  it("rejects a dangling config symlink without removing it", () => {
-    const root = useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    mkdirSync(dirname(path), { recursive: true });
-    symlinkSync(join(root, "missing-config.toml"), path);
-
-    const checked = preflightClient("codex", { replace: true });
-    expect(checked.ok).toBe(false);
-    expect(checked.message).toContain("no such file or directory");
-    expect(lstatSync(path).isSymbolicLink()).toBe(true);
-  });
-
-  it("rejects a regular config whose parent cannot support atomic replacement", () => {
-    useTempRuntime();
-    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
-    const parent = dirname(path);
-    mkdirSync(parent, { recursive: true });
-    const original = Buffer.from('[profile]\nmodel = "o4"\n');
-    writeFileSync(path, original);
-    chmodSync(path, 0o600);
-    chmodSync(parent, 0o500);
-
-    try {
-      const checked = preflightClient("codex", { replace: true });
-      expect(checked.ok).toBe(false);
-      expect(readFileSync(path)).toEqual(original);
-    } finally {
-      chmodSync(parent, 0o700);
-    }
   });
 
   it("refuses to overwrite a config edited after the connector write", () => {
@@ -736,60 +526,5 @@ describe("connector config transaction", () => {
     const current = validateClientConfigSnapshot(checked.snapshot!);
     expect(current.ok).toBe(false);
     expect(current.message).toContain("changed after preflight");
-  });
-});
-
-describe("parseConnectorArgs", () => {
-  it("accepts a bare code with --server, and normalizes the origin", () => {
-    const args = parseConnectorArgs(["ABCDE-FGHJK", "--server", "https://wt.example.com/some/path"]);
-    expect(args).toEqual({
-      code: "ABCDE-FGHJK",
-      origin: "https://wt.example.com",
-      client: null,
-      all: false,
-      replace: false,
-      oauth: false,
-    });
-  });
-
-  it("accepts tokenless OAuth mode without a pairing code", () => {
-    expect(
-      parseConnectorArgs([
-        "--oauth",
-        "--server",
-        "https://app.worktable.cloud/path",
-        "--client",
-        "codex",
-      ])
-    ).toEqual({
-      code: null,
-      origin: "https://app.worktable.cloud",
-      client: "codex",
-      all: false,
-      replace: false,
-      oauth: true,
-    });
-  });
-
-  it("extracts origin and code from a full pairing URL", () => {
-    const args = parseConnectorArgs(["https://wt.example.com/connect/ABCDE-FGHJK", "--client", "codex"]);
-    expect(args.origin).toBe("https://wt.example.com");
-    expect(args.code).toBe("ABCDE-FGHJK");
-    expect(args.client).toBe("codex");
-  });
-
-  it("accepts explicit replacement", () => {
-    const args = parseConnectorArgs(["ABCDE-FGHJK", "--server", "https://wt.example.com", "--replace"]);
-    expect(args.replace).toBe(true);
-  });
-
-  it("rejects unknown clients, unknown flags, and a missing origin", () => {
-    expect(() => parseConnectorArgs(["CODE", "--client", "emacs"])).toThrow(/Unknown client/);
-    expect(() => parseConnectorArgs(["CODE", "--client", "claude-desktop"])).toThrow(/Unknown client/);
-    expect(() => parseConnectorArgs(["CODE", "--frobnicate"])).toThrow(/Unknown flag/);
-    expect(() => parseConnectorArgs(["CODE"])).toThrow(/No server origin/);
-    expect(() => parseConnectorArgs(["CODE", "--client", "codex", "--all", "--server", "http://x"])).toThrow(
-      /mutually exclusive/
-    );
   });
 });

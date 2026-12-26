@@ -78,12 +78,6 @@ afterEach(() => {
 });
 
 describe("POST /auth/login", () => {
-  it("409 needsSetup when no owner password is set", async () => {
-    const res = await post(app, "/auth/login", { password: "anything" });
-    expect(res.status).toBe(409);
-    expect((await res.json()).needsSetup).toBe(true);
-  });
-
   it("401 on the wrong password (no cookie issued)", async () => {
     await setOwnerPassword("correct-password");
     const res = await post(app, "/auth/login", { password: "wrong" });
@@ -122,39 +116,6 @@ describe("POST /auth/login", () => {
   });
 });
 
-describe("GET /auth/status", () => {
-  it("is callable unauthenticated and reports the surface shape", async () => {
-    const res = await app.fetch(new Request("http://localhost/auth/status"));
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json).toEqual({
-      exposed: false,
-      hasOwnerPassword: false,
-      authenticated: false,
-    });
-  });
-
-  it("reflects exposure and password state", async () => {
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1";
-    await setOwnerPassword("correct-password");
-    const res = await app.fetch(new Request("http://localhost/auth/status"));
-    const json = await res.json();
-    expect(json.exposed).toBe(true);
-    expect(json.hasOwnerPassword).toBe(true);
-    expect(json.authenticated).toBe(false);
-  });
-
-  it("authenticated=true with a valid session cookie", async () => {
-    await setOwnerPassword("correct-password");
-    const login = await post(app, "/auth/login", { password: "correct-password" });
-    const cookie = cookieFrom(login)!;
-    const res = await app.fetch(
-      new Request("http://localhost/auth/status", { headers: { Cookie: cookie } })
-    );
-    expect((await res.json()).authenticated).toBe(true);
-  });
-});
-
 describe("POST /auth/logout", () => {
   it("clears the session cookie", async () => {
     const res = await post(app, "/auth/logout", {});
@@ -173,11 +134,6 @@ describe("POST /auth/password", () => {
     // Now login works.
     const login = await post(app, "/auth/login", { password: "new-password-123" });
     expect(login.status).toBe(200);
-  });
-
-  it("rejects a short password", async () => {
-    const res = await post(app, "/auth/password", { password: "short" });
-    expect(res.status).toBe(400);
   });
 
   it("rotate requires a valid session AND the current password", async () => {

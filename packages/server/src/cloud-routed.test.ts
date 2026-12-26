@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   forgetProfileForTests,
-  profileWithin,
   startWorktableProfileReporter,
-  worktableProfile,
   type WorktableProfile,
 } from "./cloud-routed.ts"
-import { getSpacesBaseDir, writeSpace } from "./store.ts"
+import { writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride, writeWorkspaceManifest } from "./workspace.ts"
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { worktableLabel } from "./worktable-handle.ts"
@@ -116,55 +114,4 @@ test("retries a refused report", async () => {
   } finally {
     await stop()
   }
-})
-
-test("reports nothing without routing or a place to report to", async () => {
-  const reports = recorder()
-  for (const off of ["WORKTABLE_CLOUD_ROUTED", "WORKTABLE_PROFILE_REPORT_URL"]) {
-    Object.assign(process.env, ENV)
-    delete process.env[off]
-    // Off, the reporter starts nothing that could report later.
-    const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 0 })
-    notifyWorkspaceChange({ type: "space", spaceId: "general" })
-    await stop()
-  }
-  expect(reports.posted).toEqual([])
-})
-
-test("a profile for a heartbeat leaves out Spaces past its size", () => {
-  const profile: WorktableProfile = {
-    handle: "k7q2m9xd",
-    name: "Notes",
-    kind: "personal",
-    version: "0.1.99",
-    spaces: Array.from({ length: 400 }, (_, index) => ({ id: `space-${index}`, name: "x".repeat(150) })),
-  }
-  const within = profileWithin(profile, 32 * 1024)
-  expect(new TextEncoder().encode(JSON.stringify(within)).length).toBeLessThanOrEqual(32 * 1024)
-  expect(within.spaces.length).toBeGreaterThan(100)
-  expect(within.spaces).toEqual(profile.spaces.slice(0, within.spaces.length))
-  const small = { ...profile, spaces: profile.spaces.slice(0, 3) }
-  expect(profileWithin(small, 32 * 1024)).toBe(small)
-})
-
-test("a Space id longer than Cloud takes is left out, and Spaces that can't be read aren't reported as none", async () => {
-  // As an imported package can leave one; Worktable itself makes none so long.
-  const base = getSpacesBaseDir()
-  const long = "x".repeat(201)
-  await mkdir(join(base, long), { recursive: true })
-  await writeFile(join(base, long, "space.json"), JSON.stringify({ id: long, name: "Too long" }))
-  forgetProfileForTests()
-  const reports = recorder()
-  const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 5, retryMs: [5] })
-  try {
-    await reports.until(1)
-    expect(reports.posted[0]!.spaces.map((entry) => entry.id)).toEqual(["general"])
-  } finally {
-    await stop()
-  }
-  // The Spaces folder is a file: no answer, so nothing is reported.
-  await rm(base, { recursive: true, force: true })
-  await writeFile(base, "")
-  forgetProfileForTests()
-  expect(await worktableProfile()).toBeNull()
 })

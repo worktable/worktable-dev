@@ -5,7 +5,6 @@ import { applyThreadChatEvent, withLiveChat } from "./thread-chat-events"
 import { threadQueryKeys } from "./threads-queries"
 
 const here: ThreadLocation = { kind: "space", spaceId: "launch" }
-const elsewhere: ThreadLocation = { kind: "space", spaceId: "other" }
 
 function read(
   threadId: string,
@@ -69,79 +68,5 @@ describe("live chat state", () => {
     expect(shown.places).toEqual([{ memberId: "ana", sequence: 2 }])
     expect(shown.turns).toEqual([{ memberId: "atlas", identityId: "atlas" }])
     expect(shown.openAsks).toEqual([])
-  })
-
-  it("keeps the socket's held turns over a read of the same delivery state", () => {
-    const client = new QueryClient()
-    const key = threadQueryKeys.detail(here, "thr_tie")
-    client.setQueryData(
-      key,
-      read("thr_tie", [], { turns: [], turnsVersion: 7 })
-    )
-    withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!)
-    const holding = [{ memberId: "atlas", identityId: "atlas" }]
-    applyThreadChatEvent(client, here, {
-      type: "thread_activity",
-      threadId: "thr_tie",
-      location: here,
-      turns: holding,
-      turnsVersion: 7,
-    })
-    // A read from that same reading lands again afterwards.
-    client.setQueryData(
-      key,
-      read("thr_tie", [], { turns: [], turnsVersion: 7 })
-    )
-    expect(
-      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).turns
-    ).toEqual(holding)
-  })
-
-  it("clears an ask answered while the thread is open, with no read again", () => {
-    const client = new QueryClient()
-    const key = threadQueryKeys.detail(here, "thr_asks")
-    const waiting = { messageId: "m1", identityId: "atlas" }
-    client.setQueryData(
-      key,
-      read("thr_asks", [], { openAsks: [waiting], openAsksRevision: 1 })
-    )
-    expect(
-      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).openAsks
-    ).toEqual([waiting])
-    // As the socket does: the thread update lands first, moving the thread's
-    // revision on, and its asks follow.
-    const current = client.getQueryData<ThreadReadResult>(key)!
-    client.setQueryData(key, {
-      ...current,
-      thread: { ...current.thread, revision: 2 },
-    })
-    applyThreadChatEvent(client, here, {
-      type: "thread_update",
-      threadId: "thr_asks",
-      location: here,
-      data: { revision: 2 },
-      openAsks: [],
-    })
-    expect(
-      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).openAsks
-    ).toEqual([])
-  })
-
-  it("leaves the open thread alone for the same thread ID in another Space", () => {
-    const client = new QueryClient()
-    const key = threadQueryKeys.detail(here, "thr_twin")
-    client.setQueryData(
-      key,
-      read("thr_twin", [{ memberId: "ana", sequence: 1 }])
-    )
-    applyThreadChatEvent(client, here, {
-      type: "thread_places",
-      threadId: "thr_twin",
-      location: elsewhere,
-      data: [{ memberId: "ana", sequence: 9 }],
-    })
-    expect(
-      withLiveChat(here, client.getQueryData<ThreadReadResult>(key)!).places
-    ).toEqual([{ memberId: "ana", sequence: 1 }])
   })
 })

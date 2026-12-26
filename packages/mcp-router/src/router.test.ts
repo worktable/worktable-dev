@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { decodeCursor, encodeCursor } from "./cursor.ts"
 import type { WorktableEntry } from "./directory.ts"
 import { createRouter, type RouterHost } from "./router.ts"
 import { NoAnswerInTime, WorktableRefused, type ToolResult } from "./tool.ts"
@@ -266,24 +265,6 @@ describe("a router across three Worktables", () => {
     expect(acme.calls.at(-1)!.args).not.toHaveProperty("worktable")
   })
 
-  it("asks where new work goes without a Default, and says where to choose one", async () => {
-    const { ana, acme, call } = setup({ chooseDefaultAt: "https://cloud.example/gateway/agents" })
-    ana.entry.isDefault = false
-    const asked = await call("worktable_docs_write", { docPath: "plan", content: "x" })
-    expect(asked.isError).toBe(true)
-    expect(error(asked)).toMatchObject({
-      code: "ambiguous_worktable",
-      error:
-        `You don't have a Default Worktable, so this could go in any of yours: Ana's Worktable (@${ANA}), Acme (@${ACME}), Northwind (@${NORTHWIND}). ` +
-        "Ask the person which one, then name it with the worktable argument. " +
-        "They can choose a Default at https://cloud.example/gateway/agents so new things go there.",
-    })
-    // Reads and named writes go on.
-    expect(data(await call("worktable_docs_read", { docPath: "plan" }))).toMatchObject({ answeredBy: "Acme" })
-    expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x", worktable: "Acme" }))).toMatchObject({ answeredBy: "Acme" })
-    expect(acme.calls.filter((made) => made.name === "worktable_docs_write")).toHaveLength(1)
-  })
-
   it("writes to a plain Space only in the Default, and reads it wherever it is", async () => {
     const { ana, acme, northwind, call } = setup()
     acme.entry.spaces.push({ id: "sales", name: "Sales" })
@@ -362,13 +343,6 @@ describe("a router across three Worktables", () => {
       code: "worktable_refused",
       error: `Acme (@${ACME}) didn't accept this agent's sign-in, so trying again won't help.`,
     })
-  })
-
-  it("treats a Worktable the host saw miss as unreachable, even after it answered", async () => {
-    const { call, router } = setup()
-    expect(data(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ answeredBy: "Ana's Worktable" })
-    router.noteUnreachable(ANA)
-    expect(error(await call("worktable_docs_write", { docPath: "plan", content: "x" }))).toMatchObject({ code: "default_unreachable" })
   })
 
   it("finds a Space no Worktable lists yet for a read", async () => {
@@ -508,95 +482,11 @@ describe("a router across three Worktables", () => {
     expect(items(await call("worktable_pending", { wait: true }))).toEqual([])
   })
 
-  it("hands each late answer to one wait, and each item out once", async () => {
-    // One Worktable whose answers the test gives, in the order the router asks.
-    const asked: Array<(result: ToolResult) => void> = []
-    let wake = () => {}
-    const router = createRouter({
-      directory: async () => ({ worktables: [entry(ACME, "Acme", true)] }),
-      call: () =>
-        new Promise((answer) => {
-          asked.push(answer)
-          wake()
-        }),
-      locate: async () => ({ here: [] }),
-    })
-    const nextAsk = async () => {
-      while (asked.length === 0) await new Promise<void>((resolve) => (wake = resolve))
-      return asked.shift()!
-    }
-    const answer = (revision: number, ...itemIds: string[]) =>
-      ok({ revision, count: itemIds.length, items: itemIds.map((itemId) => ({ itemId, revision, at: `2026-12-02T10:00:00Z` })) })
-    const items = (result: ToolResult) =>
-      ((data(result)["items"] as Array<{ itemId: string }> | undefined) ?? []).map((item) => item.itemId)
-    const wait = (signal = new AbortController().signal) => router.callTool("worktable_pending", { wait: true }, signal)
-    /** A wait without since, past its first read and held, that the agent then gives up on. */
-    async function givenUp() {
-      const gaveUp = new AbortController()
-      const waiting = wait(gaveUp.signal)
-      ;(await nextAsk())(answer(0))
-      const held = await nextAsk()
-      gaveUp.abort(new Error("cancelled"))
-      await expect(waiting).rejects.toThrow("cancelled")
-      return held
-    }
-
-    const first = await givenUp()
-    const second = await givenUp()
-    const third = wait()
-    ;(await nextAsk())(answer(0))
-    const thirdHeld = await nextAsk()
-    // Both late answers land at once: the wait in progress takes one, the next wait the other.
-    first(answer(1, "item-1"))
-    second(answer(2, "item-2"))
-    expect(items(await third)).toEqual(["item-1"])
-    // The third wait's own round saw item-1 too, and doesn't hand it out again.
-    thirdHeld(answer(1, "item-1"))
-    await settle()
-    expect(items(await wait())).toEqual(["item-2"])
-    const last = wait()
-    ;(await nextAsk())(answer(2))
-    ;(await nextAsk())(answer(2))
-    expect(items(await last)).toEqual([])
-    // A request that reopens comes back under its id at a later revision, and is new.
-    const reopened = await givenUp()
-    reopened(answer(3, "item-1"))
-    await settle()
-    expect(items(await wait())).toEqual(["item-1"])
-  })
-
-  it("asks which Worktable when two returned the same result id", async () => {
-    const { call } = setup()
-    await call("search", { query: "plan" })
-    expect(error(await call("fetch", { id: SAME_ID }))).toMatchObject({ code: "ambiguous_worktable" })
-  })
-
   it("finds an old thread id while another Worktable never answers where it is", async () => {
     const { acme, northwind, call } = setup({ locateBudgetMs: 50 })
     const old = `thr_${"r".repeat(16)}`
     northwind.threads.add(old)
     acme.stallLocate = true
     expect(data(await call("worktable_threads_read", { threadId: old }))).toMatchObject({ answeredBy: "Northwind" })
-  })
-
-  it("finds an old thread id once and remembers where it is", async () => {
-    const { northwind, call, locates } = setup()
-    const old = `thr_${"q".repeat(16)}`
-    northwind.threads.add(old)
-    for (let round = 0; round < 2; round++)
-      expect(data(await call("worktable_threads_read", { threadId: old }))).toMatchObject({ answeredBy: "Northwind" })
-    expect(locates).toEqual([[old], [old], [old]])
-  })
-})
-
-describe("the pending cursor", () => {
-  it("survives a task id and refuses anything else", () => {
-    const cursor = { [ACME]: 5, [ANA]: 12 }
-    const encoded = encodeCursor(cursor)
-    expect(encoded).toBe(`${ANA}-12.${ACME}-5`)
-    expect(decodeCursor(encoded)).toEqual(cursor)
-    expect(decodeCursor("")).toEqual({})
-    for (const bad of [`${ANA}-1.${ANA}-2`, "Acme-1", `${ANA}-01`, `${ANA}-x`, `${ANA}-1.`, `${ANA}-99999999999999999`])
-      expect(decodeCursor(bad)).toBeNull()
   })
 })

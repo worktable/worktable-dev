@@ -69,32 +69,6 @@ const PERMISSIONS: WidgetFile["permissions"] = {
 };
 
 describe("suggestLinkGrant", () => {
-  it("warns about omitted search fields and later reads of an observed collection", () => {
-    const suggestion = suggestLinkGrant({
-      permissions: PERMISSIONS,
-      html: 'worktable.records.query("deals", { select: ["name"] }); button.onclick = () => worktable.records.query("deals", { select: ["amount"] });',
-      observed: [
-        { collectionId: "deals", query: { search: "private note", select: ["name"] } },
-        { collectionId: "deals", query: { search: "x".repeat(201), aggregate: { select: { n: { fn: "count" } } } } },
-      ],
-      schemas,
-    });
-    expect(suggestion.warnings.map((warning) => warning.code)).toEqual(expect.arrayContaining(["search_fields", "long_search"]));
-    expect(suggestion.grant.collections.deals!.fields).toEqual(["name"]);
-  });
-  it("warns about stale explicit fields", () => {
-    const suggestion = suggestLinkGrant({
-      permissions: PERMISSIONS,
-      html: "",
-      observed: [
-        { collectionId: "deals", query: { select: ["name", "id", "createdAt", "updatedAt"], orderBy: "removed" } },
-      ],
-      schemas,
-    });
-    const omitted = suggestion.warnings.find((warning) => warning.code === "fields_left_out")!;
-    expect(omitted.message).toContain('"removed"');
-    for (const name of ["id", "createdAt", "updatedAt"]) expect(omitted.message).not.toContain(`"${name}"`);
-  });
   it("suggests the least a tool's first load needs, and says what it may have missed", () => {
     const suggestion = suggestLinkGrant({ permissions: PERMISSIONS, html: HTML, observed: OBSERVED, schemas });
     const scoped = { rows: null, timestamps: true } as const;

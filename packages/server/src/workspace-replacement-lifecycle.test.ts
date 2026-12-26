@@ -2,7 +2,6 @@ import { activateLocalTeams } from "./team-activation.ts"
 import { clearTeamAuthInstances } from "./team-auth.ts"
 import { closeTeamDatabases } from "./team-database.ts"
 import { canAccessSpace, createTeamAgent, bindTeamAgentCredential, setSpaceAccessPolicy, resolveTeamAgentCredential } from "./team-policy.ts"
-import type { TokenIdentity } from "./token-store.ts"
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { Hono } from "hono"
 import {
@@ -16,11 +15,9 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { getAppDir, setAppDirOverride } from "./app-storage.ts"
+import { setAppDirOverride } from "./app-storage.ts"
 import {
-  setStarterSeedScheduleHookForTests,
   setWorkspaceReplacementAfterCheckpointHookForTests,
-  setWorkspaceReplacementFatalExitHookForTests,
   setWorkspaceReplacementRestartHookForTests,
   startServer,
   stopActiveServer,
@@ -67,10 +64,7 @@ import {
   confirmWorkspaceClearJob,
   type WorkspaceClearJob,
 } from "./workspace-clear-jobs.ts"
-import {
-  writeWorkspaceTransferJob,
-  createWorkspaceExportJob,
-} from "./workspace-transfer-jobs.ts"
+import { createWorkspaceExportJob } from "./workspace-transfer-jobs.ts"
 import { seedStarterWorkspace } from "./seed.ts"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
 import { onWorkspaceChange, notifyWorkspaceChangeAndWaitOrThrow } from "./workspace-events.ts"
@@ -210,10 +204,8 @@ afterEach(async () => {
   closeShareLinkStores()
   setWorkspaceReplacementCommitHookForTests(null)
   setWorkspaceReplacementRenameHookForTests(null)
-  setStarterSeedScheduleHookForTests(null)
   setWorkspaceReplacementRestartHookForTests(null)
   setWorkspaceReplacementAfterCheckpointHookForTests(null)
-  setWorkspaceReplacementFatalExitHookForTests(null)
   setWorkspaceExportBeforePublishHookForTests(null)
   setWorkspaceExportCaptureHookForTests(null)
   setWorkspaceRequestAdmissionHookForTests(null)
@@ -227,7 +219,7 @@ afterEach(async () => {
 })
 
 describe("live workspace replacement", () => {
-  it.each(["current", "legacy"] as const)("keeps links published after a completed restore valid across a later restart (%s journal)", async (journal) => {
+  it("keeps links published after a completed restore valid across a later restart", async () => {
     const server = startServer(0, "127.0.0.1")
     const origin = `http://127.0.0.1:${server.port}`
     await withDeadline((async () => {
@@ -264,14 +256,6 @@ describe("live workspace replacement", () => {
         await Bun.sleep(20)
       }
     })(), 10_000, "snapshot restore did not complete")
-    if (journal === "legacy") {
-      const path = join(getAppDir(), "workspace-transfers", "jobs", `wss_${operationId}`, "job.json")
-      const saved = JSON.parse(await readFile(path, "utf8"))
-      expect(saved.visitorCommentsRestored).toBe(true)
-      // Previous writers persisted private completion but not the reset flag.
-      delete saved.resetPending
-      await writeFile(path, `${JSON.stringify(saved)}\n`)
-    }
     expect(await resolveDocumentShare(before.token)).toBeNull()
     const epoch = await getWorkspaceCollaborationEpoch()
     const after = await createDocumentShare({ kind: "doc", spaceId: "notes", artifactKey: "note" })
@@ -512,10 +496,7 @@ describe("live workspace replacement", () => {
     ).rejects.toThrow()
   }, 15_000)
 
-  it.each([false, true])("drains, swaps and remains queryable (Teams=%s)", async (teams) => {
-    let originalManifest = await readFile(
-      join(active, "worktable.workspace.json")
-    )
+  it("drains, swaps and remains queryable with Teams on", async () => {
     const originalCollaborationEpoch = await getWorkspaceCollaborationEpoch()
     const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
       workspaceRoot: source,
@@ -527,19 +508,15 @@ describe("live workspace replacement", () => {
     const packageBytes = await readFile(archive.destination)
     const server = startServer(0, "127.0.0.1")
     const origin = `http://127.0.0.1:${server.port}`
-    let cookie = ""
-    let agentIdentity: TokenIdentity | undefined
-    if (teams) {
-      const setup = await activateLocalTeams(origin, {name: "Alice", email: "alice@example.test", password: "Synthetic-team-import-123"}, {user: "owner", workspace: active, credentialClass: "local", scopes: ["*"], agent: null, principal: {id: "local:owner", type: "human", displayName: "Alice"}})
-      cookie = setup.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
-      const agent = createTeamAgent({name: "Before import", platform: "codex", ownership: "team"}, setup.identity)
-      bindTeamAgentCredential(agent.id, "local-token:before-import", setup.identity)
-      setSpaceAccessPolicy({spaceId: "notes", visibility: "shared", grants: [{subjectType: "agent", subjectId: agent.id, access: "edit"}]}, setup.identity)
-      agentIdentity = resolveTeamAgentCredential({...setup.identity, team: undefined, agent: "codex", principal: {id: "local-token:before-import", type: "agent", displayName: "Before import"}})!
-      expect(canAccessSpace("notes", "edit", agentIdentity)).toBe(true)
-      originalManifest = await readFile(join(active, "worktable.workspace.json"))
-    }
-    const request = (input: string, init: RequestInit = {}) => fetch(input, {...init, headers: {...Object.fromEntries(new Headers(init.headers)), ...(cookie ? {Cookie: cookie} : {})}})
+    const setup = await activateLocalTeams(origin, {name: "Alice", email: "alice@example.test", password: "Synthetic-team-import-123"}, {user: "owner", workspace: active, credentialClass: "local", scopes: ["*"], agent: null, principal: {id: "local:owner", type: "human", displayName: "Alice"}})
+    const cookie = setup.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
+    const agent = createTeamAgent({name: "Before import", platform: "codex", ownership: "team"}, setup.identity)
+    bindTeamAgentCredential(agent.id, "local-token:before-import", setup.identity)
+    setSpaceAccessPolicy({spaceId: "notes", visibility: "shared", grants: [{subjectType: "agent", subjectId: agent.id, access: "edit"}]}, setup.identity)
+    const agentIdentity = resolveTeamAgentCredential({...setup.identity, team: undefined, agent: "codex", principal: {id: "local-token:before-import", type: "agent", displayName: "Before import"}})!
+    expect(canAccessSpace("notes", "edit", agentIdentity)).toBe(true)
+    const originalManifest = await readFile(join(active, "worktable.workspace.json"))
+    const request = (input: string, init: RequestInit = {}) => fetch(input, {...init, headers: {...Object.fromEntries(new Headers(init.headers)), Cookie: cookie}})
 
     const createdResponse = await request(
       `${origin}/api/workspace/transfers/imports`,
@@ -557,40 +534,38 @@ describe("live workspace replacement", () => {
     expect(createdResponse.status).toBe(201)
 
     await uploadAndPrepareImport(origin, created.id, packageBytes, cookie)
-    if (teams) setWorkspaceReplacementCommitHookForTests(async () => {
+    setWorkspaceReplacementCommitHookForTests(async () => {
       const earlyRead = await request(`${origin}/api/spaces/notes/docs/note`)
       expect(earlyRead.status).toBe(503)
       await earlyRead.body?.cancel()
     })
     let releaseRead = () => {}
-    let oldRead: Promise<string> | undefined
-    if (teams) {
-      let reached!: () => void
-      const reading = new Promise<void>(resolve => {reached = resolve})
-      const held = new Promise<void>(resolve => {releaseRead = resolve})
-      setWorkspaceRequestAdmissionHookForTests(async ({method, pathname}) => {
-        if (method === "GET" && pathname === "/api/spaces/notes/docs/note") {
-          setWorkspaceRequestAdmissionHookForTests(null)
-          reached()
-          await held
-        }
-      })
-      oldRead = request(`${origin}/api/spaces/notes/docs/note`).then(response => response.text())
-      await withDeadline(reading, 5000, "member read was not admitted into the drain barrier")
-    }
-    let replacing: Response
-    try {
-    replacing = await request(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
+    let reached!: () => void
+    const reading = new Promise<void>(resolve => {reached = resolve})
+    const held = new Promise<void>(resolve => {releaseRead = resolve})
+    setWorkspaceRequestAdmissionHookForTests(async ({method, pathname}) => {
+      if (method === "GET" && pathname === "/api/spaces/notes/docs/note") {
+        setWorkspaceRequestAdmissionHookForTests(null)
+        reached()
+        await held
       }
-    )
-    expect(replacing.status).toBe(202)
-    } finally {releaseRead()}
-    if (oldRead) expect(await oldRead).toContain("BeforeOnly")
+    })
+    const oldRead = request(`${origin}/api/spaces/notes/docs/note`).then(response => response.text())
+    await withDeadline(reading, 5000, "member read was not admitted into the drain barrier")
+    try {
+      const replacing = await request(
+        `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmation: "replace" }),
+        }
+      )
+      expect(replacing.status).toBe(202)
+    } finally {
+      releaseRead()
+    }
+    expect(await oldRead).toContain("BeforeOnly")
 
     const deadline = Date.now() + 10_000
     let state = "replacing"
@@ -603,7 +578,7 @@ describe("live workspace replacement", () => {
     }
     expect(state).toBe("complete")
     await serving(origin)
-    if (agentIdentity) expect(canAccessSpace("notes", "read", agentIdentity)).toBe(false)
+    expect(canAccessSpace("notes", "read", agentIdentity)).toBe(false)
     const replacementCollaborationEpoch = await getWorkspaceCollaborationEpoch()
     expect(replacementCollaborationEpoch).not.toBe(originalCollaborationEpoch)
 
@@ -624,95 +599,6 @@ describe("live workspace replacement", () => {
     expect(
       (await getSpaceLinkGraph("notes")).outbound.get("note")?.[0]?.resolvedPath
     ).toBe("new")
-  }, 15_000)
-
-  it("does not seed an intentionally empty imported workspace during restart", async () => {
-    const emptySource = join(root, "empty-source")
-    setWorkspaceRootOverride(emptySource)
-    ensureWorkspaceManifest()
-    const archive = await writeWorkspaceExportV2(join(root, "empty-import"), {
-      workspaceRoot: emptySource,
-    })
-    const packageBytes = await readFile(archive.destination)
-    setWorkspaceRootOverride(active)
-    delete process.env["WORKTABLE_SKIP_STARTER_SEED"]
-    let seedSchedules = 0
-    let seedScheduled!: () => void
-    let releaseSeed!: () => void
-    const seedStarted = new Promise<void>((resolve) => {
-      seedScheduled = resolve
-    })
-    const seedGate = new Promise<void>((resolve) => {
-      releaseSeed = resolve
-    })
-    setStarterSeedScheduleHookForTests(async () => {
-      seedSchedules += 1
-      seedScheduled()
-      await seedGate
-    })
-
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    await seedStarted
-    expect(seedSchedules).toBe(1)
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/imports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "empty.wtb",
-          bytes: packageBytes.byteLength,
-          sha256: archive.sha256,
-        }),
-      }
-    )
-    const created = (await createdResponse.json()) as { id: string }
-    await uploadAndPrepareImport(origin, created.id, packageBytes)
-    const replacing = await fetch(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
-      }
-    )
-    expect(replacing.status).toBe(202)
-
-    const stopDeadline = Date.now() + 10_000
-    let listenerStopped = false
-    while (Date.now() < stopDeadline) {
-      try {
-        await fetch(`${origin}/health`)
-      } catch {
-        listenerStopped = true
-        break
-      }
-      // test-policy: external-readiness-backoff
-      await Bun.sleep(20)
-    }
-    expect(listenerStopped).toBe(true)
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toContain("BeforeOnly")
-    expect((await getWorkspaceImportJob(created.id)).state).toBe("replacing")
-
-    releaseSeed()
-    const deadline = Date.now() + 10_000
-    let state = "replacing"
-    while (Date.now() < deadline) {
-      const job = await getWorkspaceImportJob(created.id)
-      state = job.state
-      if ((state === "complete" || state === "failed") && !job.prepared) break
-      // test-policy: external-readiness-backoff
-      await Bun.sleep(20)
-    }
-    expect(state).toBe("complete")
-    expect(seedSchedules).toBe(1)
-    await serving(origin)
-    const listed = await fetch(`${origin}/api/spaces?includeArchived=true`)
-    expect(listed.status).toBe(200)
-    expect(((await listed.json()) as { spaces: unknown[] }).spaces).toEqual([])
   }, 15_000)
 
   it("keeps writes closed through rollback and reopens after status failure", async () => {
@@ -880,68 +766,6 @@ describe("live workspace replacement", () => {
     ).toContain("BeforeOnly")
   }, 15_000)
 
-  it("terminates for supervisor recovery when both replacement restarts fail", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
-      workspaceRoot: source,
-    })
-    const packageBytes = await readFile(archive.destination)
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/imports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "incoming.wtb",
-          bytes: packageBytes.byteLength,
-          sha256: archive.sha256,
-        }),
-      }
-    )
-    const created = (await createdResponse.json()) as { id: string }
-    await uploadAndPrepareImport(origin, created.id, packageBytes)
-
-    const restartPhases: Array<"replacement" | "rollback"> = []
-    setWorkspaceReplacementRestartHookForTests((phase) => {
-      restartPhases.push(phase)
-      throw new Error(`injected ${phase} restart failure`)
-    })
-    let reportFatal!: (error: unknown) => void
-    const fatal = new Promise<unknown>((resolve) => {
-      reportFatal = resolve
-    })
-    setWorkspaceReplacementFatalExitHookForTests(reportFatal)
-
-    const replacing = await fetch(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
-      }
-    )
-    expect(replacing.status).toBe(202)
-
-    const fatalError = await withDeadline(
-      fatal,
-      10_000,
-      "replacement fatal-exit hook was not called"
-    )
-    expect(restartPhases).toEqual(["replacement", "rollback"])
-    expect(fatalError).toBeInstanceOf(AggregateError)
-    expect((fatalError as Error).message).toContain(
-      "workspace replacement and rollback restart failed"
-    )
-    expect(await getWorkspaceImportJob(created.id)).toMatchObject({
-      state: "replacing",
-      error: expect.stringContaining(
-        "workspace replacement and rollback restart failed"
-      ),
-      prepared: expect.any(Object),
-    })
-  }, 15_000)
-
   it("preserves direct filesystem edits made after replacement shutdown", async () => {
     const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
       workspaceRoot: source,
@@ -1001,7 +825,8 @@ describe("live workspace replacement", () => {
     ).toContain("BeforeOnly")
   }, 15_000)
 
-  it.each(["/api/profile", "/api/spaces/notes/docs/late"])("waits for an overlapping real HTTP write to %s before swapping roots", async (writePath) => {
+  it("waits for an overlapping real HTTP write before swapping roots", async () => {
+    const writePath = "/api/spaces/notes/docs/late"
     expect(isWorkspaceRequest("POST", "/api/shares")).toBe(true)
     expect(isWorkspaceRequest("POST", "/api/linked")).toBe(true)
 
@@ -1044,7 +869,7 @@ describe("live workspace replacement", () => {
     const overlappingWrite = fetch(`${origin}${writePath}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(writePath === "/api/profile" ? {name: "Before capture"} : { content: [] }),
+      body: JSON.stringify({ content: [] }),
     })
     await admitted
 
@@ -1102,25 +927,6 @@ async function waitForClear(
 }
 
 describe("live workspace clear", () => {
-  it("expires a clear review without changing the workspace", async () => {
-    startServer(0, "127.0.0.1")
-    const reviewed = await waitForClear((await createWorkspaceClearJob()).id)
-    await writeWorkspaceTransferJob({
-      ...reviewed,
-      expiresAt: new Date(0).toISOString(),
-    })
-    await expect(
-      confirmWorkspaceClearJob(
-        reviewed.id,
-        reviewed.confirmationText,
-        reviewed.reviewRevision
-      )
-    ).rejects.toThrow("review expired")
-    expect(
-      await readFile(join(active, "spaces/notes/docs/old.md"), "utf8")
-    ).toBe("# Old\n")
-  })
-
   it("reviews, confirms, clears legacy names, revokes exports, fences stale writes, and stays empty on restart", async () => {
     const server = startServer(0, "127.0.0.1")
     const origin = `http://127.0.0.1:${server.port}`

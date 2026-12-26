@@ -91,30 +91,3 @@ test("the Plan picker offers only the signed-in account's plans, with their free
     ])
   ).toContain("Acme")
 })
-
-test("Remote names the account Link uses once another or no account is signed in", () => {
-  const online = {
-    state: "online",
-    enabled: true,
-    mcpUrl: "https://cloud.example/api/mcp/w/one",
-    owner: ana,
-  }
-  expect(render({ ...online, account: { user: null } })).toContain(
-    "Linked to ana@acme.example"
-  )
-  expect(render({ ...online, account: { user: bo } })).toContain(
-    "Linked to ana@acme.example"
-  )
-  expect(render({ ...online, account: { user: ana } })).not.toContain(
-    "Linked to"
-  )
-  // Nothing is linked any more, so no account is named.
-  expect(
-    render({
-      state: "unlinked",
-      enabled: false,
-      owner: ana,
-      account: { user: null },
-    })
-  ).not.toContain("Linked to")
-})

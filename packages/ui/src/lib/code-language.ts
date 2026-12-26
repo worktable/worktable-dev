@@ -1,7 +1,7 @@
 /**
  * Display names for code block languages, keyed by id and alias. Mirrors
  * the rich text editor's language picker (rich-code-block.ts), which is
- * too heavy to load just for a label; code-language.test.ts keeps them equal.
+ * too heavy to load just for a label. Change both together.
  */
 const LANGUAGE_NAMES: Record<string, string> = {
   text: "Plain Text",

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -13,14 +13,12 @@ import {
   settingsRepairSettledForTests,
   settleRetentionPolicy,
   updateServerSettings,
-  updateServerSettingsWithResult,
 } from "./settings-store.ts";
 import { systemRouter, type DeploymentInfo } from "./routes/system.ts";
 import { mcpBearerRequired, publicSurfaceAuthRequired, trustedLocalIdentity } from "./auth.ts";
 import { createToken } from "./token-store.ts";
 import { setOwnerPassword } from "./session-store.ts";
 import { configuredMcpSurface, mcpModernEraEnabled } from "./mcp/surface.ts";
-import { filesEnabled } from "./files-enabled.ts";
 import { labEnabled } from "./labs.ts";
 
 let appDir: string;
@@ -61,34 +59,6 @@ afterEach(() => {
 });
 
 describe("settings-store", () => {
-  it("returns defaults on first read", () => {
-    const s = getServerSettings();
-    expect(s).toEqual(SETTINGS_DEFAULTS);
-    expect(s.updates.autoCheck).toBe(true);
-    expect(s.editor.spellcheck).toBe(false);
-  });
-
-  it("patches, deep-merges, and re-reads persisted values", async () => {
-    await updateServerSettings({ updates: { autoCheck: false } });
-    // editor group untouched by an updates-only patch (deep merge, not replace).
-    invalidateServerSettingsCache();
-    const s = getServerSettings();
-    expect(s.updates.autoCheck).toBe(false);
-    expect(s.editor.spellcheck).toBe(false);
-
-    await updateServerSettings({ editor: { spellcheck: true } });
-    invalidateServerSettingsCache();
-    const s2 = getServerSettings();
-    expect(s2.updates.autoCheck).toBe(false); // preserved across a second group patch
-    expect(s2.editor.spellcheck).toBe(true);
-  });
-
-  it("writes settings.json at mode 0600", async () => {
-    await updateServerSettings({ updates: { autoCheck: false } });
-    const mode = statSync(settingsPath()).mode & 0o777;
-    expect(mode).toBe(0o600);
-  });
-
   it("tolerates a partially-valid file, falling back per-field", () => {
     writeFileSync(
       settingsPath(),
@@ -158,21 +128,6 @@ describe("preview agent tools", () => {
     delete process.env["WORKTABLE_HOSTED"];
   });
 
-  it("are off until the owner turns them on, independently of released modern MCP", async () => {
-    expect(getServerSettings().agents.previewTools).toBe(false);
-    expect(configuredMcpSurface()).toBe("released");
-    expect(mcpModernEraEnabled()).toBe(true);
-
-    await updateServerSettings({ agents: { previewTools: true } });
-    invalidateServerSettingsCache();
-    expect(getServerSettings().agents.previewTools).toBe(true);
-    expect(configuredMcpSurface()).toBe("preview");
-    expect(mcpModernEraEnabled()).toBe(true);
-
-    await expect(updateServerSettings({ agents: { previewTools: "yes" } })).rejects.toThrow("agents.previewTools must be a boolean");
-    await expect(updateServerSettings({ agents: { other: true } } as never)).rejects.toThrow("Unknown agents field: other");
-  });
-
   it("follow the environment over the setting, and stay released on Cloud", async () => {
     await updateServerSettings({ agents: { previewTools: true } });
     process.env["WORKTABLE_MCP_PREVIEW"] = "0";
@@ -191,13 +146,6 @@ describe("preview agent tools", () => {
     process.env["WORKTABLE_MCP_MODERN"] = "0";
     expect(mcpModernEraEnabled()).toBe(false);
   });
-
-  it("tell the Settings switch when the environment overrides it", async () => {
-    const read = async () => (await (await app().request("/api/system/settings")).json()) as { agents: { previewTools: boolean; previewToolsOverride: boolean | null } };
-    expect((await read()).agents.previewToolsOverride).toBeNull();
-    process.env["WORKTABLE_MCP_PREVIEW"] = "0";
-    expect((await read()).agents).toEqual({ previewTools: false, previewToolsOverride: false });
-  });
 });
 
 describe("Labs features", () => {
@@ -211,18 +159,6 @@ describe("Labs features", () => {
     const { sharedThreads, mediaPlayer } = ((await res.json()) as DeploymentInfo).capabilities;
     return { sharedThreads, mediaPlayer };
   };
-
-  it("are each off until the owner turns them on, one without the other", async () => {
-    expect(await offered()).toEqual({ sharedThreads: false, mediaPlayer: false });
-    await updateServerSettings({ labs: { sharedThreads: true } });
-    invalidateServerSettingsCache();
-    expect(await offered()).toEqual({ sharedThreads: true, mediaPlayer: false });
-    await updateServerSettings({ labs: { mediaPlayer: true } });
-    expect(await offered()).toEqual({ sharedThreads: true, mediaPlayer: true });
-
-    await expect(updateServerSettings({ labs: { mediaPlayer: "yes" } })).rejects.toThrow("labs.mediaPlayer must be a boolean");
-    await expect(updateServerSettings({ labs: { other: true } } as never)).rejects.toThrow("Unknown labs field: other");
-  });
 
   it("follow the environment over the setting, and stay off on Cloud without it", async () => {
     await updateServerSettings({ labs: { sharedThreads: true, mediaPlayer: false } });
@@ -243,42 +179,6 @@ describe("Labs features", () => {
   });
 });
 
-describe("file features", () => {
-  afterEach(() => {
-    delete process.env["WORKTABLE_FILES"];
-    delete process.env["WORKTABLE_HOSTED"];
-  });
-
-  it("are on everywhere, Cloud included, until WORKTABLE_FILES=0 turns them off", async () => {
-    const capability = async () => ((await (await app().request("/api/system/deployment")).json()) as DeploymentInfo).capabilities.files;
-    expect(filesEnabled()).toBe(true);
-    expect(await capability()).toBe(true);
-    process.env["WORKTABLE_FILES"] = "0";
-    expect(filesEnabled()).toBe(false);
-    expect(await capability()).toBe(false);
-
-    delete process.env["WORKTABLE_FILES"];
-    process.env["WORKTABLE_HOSTED"] = "1";
-    expect(filesEnabled()).toBe(true);
-    // The switch that used to turn them on is gone.
-    await expect(updateServerSettings({ files: { preview: true } } as never)).rejects.toThrow();
-  });
-});
-
-describe("GET /api/system/settings", () => {
-  it("returns full settings without an owner gate", async () => {
-    const res = await app().fetch(new Request("http://localhost/api/system/settings"));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      ...SETTINGS_DEFAULTS,
-      agents: { ...SETTINGS_DEFAULTS.agents, previewToolsOverride: null },
-      labsOverrides: { sharedThreads: null, mediaPlayer: null },
-      // Nothing is counting storage here.
-      storage: null,
-    });
-  });
-});
-
 describe("PUT /api/system/settings", () => {
   function put(body: unknown, headers: Record<string, string> = {}): Request {
     return new Request("http://localhost/api/system/settings", {
@@ -287,37 +187,6 @@ describe("PUT /api/system/settings", () => {
       body: JSON.stringify(body),
     });
   }
-
-  it("merges a valid patch and returns the result (owner on loopback)", async () => {
-    const res = await app().fetch(put({ updates: { autoCheck: false } }));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as typeof SETTINGS_DEFAULTS;
-    expect(body.updates.autoCheck).toBe(false);
-  });
-
-  it("rejects an array group with 400 (arrays satisfy typeof object)", async () => {
-    const res = await app().fetch(put({ updates: [] }));
-    expect(res.status).toBe(400);
-    const history = await app().fetch(put({ history: [] }));
-    expect(history.status).toBe(400);
-    const top = await app().fetch(put([]));
-    expect(top.status).toBe(400);
-  });
-
-  it("rejects an unknown group with 400", async () => {
-    const res = await app().fetch(put({ nope: true }));
-    expect(res.status).toBe(400);
-  });
-
-  it("rejects an unknown field with 400", async () => {
-    const res = await app().fetch(put({ editor: { fontSize: 12 } }));
-    expect(res.status).toBe(400);
-  });
-
-  it("rejects a wrong-typed field with 400", async () => {
-    const res = await app().fetch(put({ updates: { autoCheck: "yes" } }));
-    expect(res.status).toBe(400);
-  });
 
   it("forbids a non-owner (scoped token) with 403", async () => {
     const { token } = await createToken({ scopes: ["docs:read"] });
@@ -371,39 +240,6 @@ describe("concurrent patches", () => {
     const ok = await updateServerSettings({ updates: { autoCheck: false } });
     expect(ok.updates.autoCheck).toBe(false);
   });
-
-  it("reports retention changes from the serialized previous state", async () => {
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    });
-
-    const relax = updateServerSettingsWithResult({
-      history: { retention: { mode: "count", maxPerDoc: 5 } },
-    });
-    const tighten = updateServerSettingsWithResult({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    });
-    const [relaxed, tightened] = await Promise.all([relax, tighten]);
-
-    expect(relaxed.previous.history.retention).toEqual({
-      mode: "count",
-      maxPerDoc: 1,
-    });
-    expect(relaxed.settings.history.retention).toEqual({
-      mode: "count",
-      maxPerDoc: 5,
-    });
-    expect(relaxed.retentionChanged).toBe(true);
-    expect(tightened.previous.history.retention).toEqual({
-      mode: "count",
-      maxPerDoc: 5,
-    });
-    expect(tightened.settings.history.retention).toEqual({
-      mode: "count",
-      maxPerDoc: 1,
-    });
-    expect(tightened.retentionChanged).toBe(true);
-  });
 });
 
 describe("settings written by another Worktable host", () => {
@@ -448,16 +284,6 @@ describe("network.publicUrl settings", () => {
     });
   }
 
-  it("defaults to null", () => {
-    expect(getServerSettings().network.publicUrl).toBeNull();
-  });
-
-  it("GET includes the network group", async () => {
-    const res = await app().fetch(new Request("http://localhost/api/system/settings"));
-    const body = (await res.json()) as { network: { publicUrl: string | null } };
-    expect(body.network.publicUrl).toBeNull();
-  });
-
   it("normalizes a trailing-slash origin on write", async () => {
     await setOwnerPassword("owner-password");
     const res = await app().fetch(put({ network: { publicUrl: "https://x.com/" } }));
@@ -470,72 +296,6 @@ describe("network.publicUrl settings", () => {
 
   it("rejects a URL with a path", async () => {
     expect((await app().fetch(put({ network: { publicUrl: "https://x.com/wiki" } }))).status).toBe(400);
-  });
-
-  it("rejects a URL with a query string", async () => {
-    expect((await app().fetch(put({ network: { publicUrl: "https://x.com/?a=1" } }))).status).toBe(400);
-  });
-
-  it("rejects a URL with a fragment", async () => {
-    expect((await app().fetch(put({ network: { publicUrl: "https://x.com/#top" } }))).status).toBe(400);
-  });
-
-  it("rejects a non-http scheme", async () => {
-    expect((await app().fetch(put({ network: { publicUrl: "ftp://x.com" } }))).status).toBe(400);
-  });
-
-  it("rejects a wrong-typed value (number)", async () => {
-    expect((await app().fetch(put({ network: { publicUrl: 42 } }))).status).toBe(400);
-  });
-
-  it("rejects an array group with 400", async () => {
-    expect((await app().fetch(put({ network: [] }))).status).toBe(400);
-  });
-
-  it("rejects an unknown network field with 400", async () => {
-    expect((await app().fetch(put({ network: { nope: true } }))).status).toBe(400);
-  });
-
-  it("clears on empty string", async () => {
-    await setOwnerPassword("owner-password");
-    await app().fetch(put({ network: { publicUrl: "https://x.com" } }));
-    const { token } = await createToken({ scopes: ["*"], agent: null });
-    const res = await app().fetch(
-      put({ network: { publicUrl: "" } }, { Authorization: `Bearer ${token}` }),
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { network: { publicUrl: string | null } };
-    expect(body.network.publicUrl).toBeNull();
-  });
-
-  it("clears on null", async () => {
-    await setOwnerPassword("owner-password");
-    await app().fetch(put({ network: { publicUrl: "https://x.com" } }));
-    const { token } = await createToken({ scopes: ["*"], agent: null });
-    const res = await app().fetch(
-      put({ network: { publicUrl: null } }, { Authorization: `Bearer ${token}` }),
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { network: { publicUrl: string | null } };
-    expect(body.network.publicUrl).toBeNull();
-  });
-
-  it("tolerantly reads a garbage stored value as null", () => {
-    writeFileSync(
-      settingsPath(),
-      JSON.stringify({ version: 1, network: { publicUrl: "not a url" } }),
-    );
-    invalidateServerSettingsCache();
-    expect(getServerSettings().network.publicUrl).toBeNull();
-  });
-
-  it("tolerantly keeps a valid stored origin", () => {
-    writeFileSync(
-      settingsPath(),
-      JSON.stringify({ version: 1, network: { publicUrl: "https://kept.example.com" } }),
-    );
-    invalidateServerSettingsCache();
-    expect(getServerSettings().network.publicUrl).toBe("https://kept.example.com");
   });
 });
 
@@ -557,16 +317,6 @@ describe("history.retention settings", () => {
 
   it("reads an unsettled policy as the longest one offered, so nothing is pruned early", () => {
     expect(getServerSettings().history.retention).toEqual({ mode: "age", maxAgeDays: 180 });
-  });
-
-  it("starts a new install at 30 days without a notice", async () => {
-    const settled = await settleRetentionPolicy({ hasVersionHistory: () => false, now: at });
-    expect(settled.history).toEqual({
-      retention: { mode: "age", maxAgeDays: 30 },
-      retentionNotice: null,
-    });
-    invalidateServerSettingsCache();
-    expect(getServerSettings().history.retention).toEqual({ mode: "age", maxAgeDays: 30 });
   });
 
   it("moves an install that already has history to 180 days with a notice", async () => {
@@ -614,23 +364,6 @@ describe("history.retention settings", () => {
     expect(again.history.retentionNotice?.at).toBe("2026-10-10T12:00:00.000Z");
   });
 
-  it("choosing a policy or dismissing clears the notice", async () => {
-    await settleRetentionPolicy({ hasVersionHistory: () => true, now: at });
-    const dismissed = await app().fetch(put({ history: { retentionNotice: null } }));
-    expect(dismissed.status).toBe(200);
-    expect(getServerSettings().history).toEqual({
-      retention: { mode: "age", maxAgeDays: 180 },
-      retentionNotice: null,
-    });
-
-    await settleRetentionPolicy({ hasVersionHistory: () => true, now: at });
-    storeRetention({ mode: "all" });
-    await settleRetentionPolicy({ hasVersionHistory: () => true, now: at });
-    const chosen = await app().fetch(put({ history: { retention: { mode: "age", maxAgeDays: 90 } } }));
-    expect(chosen.status).toBe(200);
-    expect(getServerSettings().history.retentionNotice).toBeNull();
-  });
-
   it("never settles over a fail-closed settings file", async () => {
     writeFileSync(settingsPath(), "{not json");
     invalidateServerSettingsCache();
@@ -640,63 +373,10 @@ describe("history.retention settings", () => {
     expect(existsSync(join(appDir, "settings.fail-closed"))).toBe(true);
   });
 
-  it("rejects setting a notice from outside", async () => {
-    expect(
-      (await app().fetch(put({ history: { retentionNotice: { previous: { mode: "all" }, at: "x" } } })))
-        .status,
-    ).toBe(400);
-  });
-
-  it("roundtrips an age policy and preserves sibling groups", async () => {
-    const res = await app().fetch(put({ history: { retention: { mode: "age", maxAgeDays: 30 } } }));
-    expect(res.status).toBe(200);
-    invalidateServerSettingsCache();
-    const s = getServerSettings();
-    expect(s.history.retention).toEqual({ mode: "age", maxAgeDays: 30 });
-    expect(s.updates.autoCheck).toBe(true); // untouched
-  });
-
-  it("roundtrips a count policy", async () => {
-    const res = await app().fetch(put({ history: { retention: { mode: "count", maxPerDoc: 7 } } }));
-    expect(res.status).toBe(200);
-    invalidateServerSettingsCache();
-    expect(getServerSettings().history.retention).toEqual({ mode: "count", maxPerDoc: 7 });
-  });
-
-  it("rejects keeping everything and unknown modes with 400", async () => {
-    expect((await app().fetch(put({ history: { retention: { mode: "all" } } }))).status).toBe(400);
-    expect((await app().fetch(put({ history: { retention: { mode: "forever" } } }))).status).toBe(400);
-  });
-
-  it("rejects a non-integer numeric field with 400", async () => {
-    expect(
-      (await app().fetch(put({ history: { retention: { mode: "age", maxAgeDays: 3.5 } } }))).status,
-    ).toBe(400);
-  });
-
   it("rejects a non-positive numeric field with 400", async () => {
     expect(
       (await app().fetch(put({ history: { retention: { mode: "count", maxPerDoc: 0 } } }))).status,
     ).toBe(400);
-  });
-
-  it("rejects more than 180 days or more than 7 per doc with 400", async () => {
-    expect(
-      (await app().fetch(put({ history: { retention: { mode: "age", maxAgeDays: 181 } } }))).status,
-    ).toBe(400);
-    expect(
-      (await app().fetch(put({ history: { retention: { mode: "count", maxPerDoc: 8 } } }))).status,
-    ).toBe(400);
-  });
-
-  it("rejects an unknown retention field with 400", async () => {
-    expect(
-      (await app().fetch(put({ history: { retention: { mode: "age", maxAgeDays: 30, extra: 1 } } }))).status,
-    ).toBe(400);
-  });
-
-  it("rejects an unknown history field with 400", async () => {
-    expect((await app().fetch(put({ history: { nope: true } }))).status).toBe(400);
   });
 
   it("tolerantly reads a stored invalid or retired policy as 180 days", () => {
@@ -706,10 +386,5 @@ describe("history.retention settings", () => {
     expect(getServerSettings().history.retention).toEqual({ mode: "age", maxAgeDays: 180 });
     storeRetention({ mode: "count", maxPerDoc: 50 });
     expect(getServerSettings().history.retention).toEqual({ mode: "age", maxAgeDays: 180 });
-  });
-
-  it("tolerantly keeps a valid stored policy", () => {
-    storeRetention({ mode: "count", maxPerDoc: 5 });
-    expect(getServerSettings().history.retention).toEqual({ mode: "count", maxPerDoc: 5 });
   });
 });

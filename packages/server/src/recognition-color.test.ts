@@ -143,4 +143,14 @@ describe("Worktable logos", () => {
     expect((await get("/api/workspace")).status).toBe(200)
     expect(((await (await get("/api/workspace")).json()) as { logo: unknown }).logo).toBeNull()
   })
+
+  it("become an icon or go back to the initial, removing the image", async () => {
+    await upload("/api/workspace/logo", PNG)
+    const icon = await request("/api/workspace", { logo: { kind: "icon", icon: "leaf" } })
+    expect(((await icon.json()) as { logo: unknown }).logo).toEqual({ kind: "icon", icon: "leaf" })
+    expect(existsSync(join(root, "workspace", "worktable-logo.png"))).toBe(false)
+    expect((await request("/api/workspace", { logo: { kind: "icon", icon: "../x" } })).status).toBe(400)
+    const cleared = await request("/api/workspace", { logo: null })
+    expect(((await cleared.json()) as { logo: unknown }).logo).toBeNull()
+  })
 })

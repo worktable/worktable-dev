@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { TIPS } from "../src/lib/help/registry"
 import { startWebHarness, type WebHarness } from "./harness"
 
 let harness: WebHarness
@@ -41,6 +42,13 @@ test.beforeAll(async () => {
   })
   await request(base, "POST", { data: { title: "Review editing" } })
   await request(base, "POST", { data: { title: "Follow up" } })
+  // The first sort points a tip at the view, over the column headings; these
+  // journeys start past it.
+  await request("/api/profile/help", "PUT", {
+    id: TIPS.recordsView.id,
+    event: "closed",
+    version: TIPS.recordsView.version,
+  })
 })
 
 test.afterAll(async () => {

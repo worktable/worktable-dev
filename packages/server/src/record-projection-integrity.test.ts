@@ -16,7 +16,10 @@ import {
 import { setAppDirOverride } from "./app-storage.ts"
 import { startServer } from "./index.ts"
 import { recordIndex } from "./record-index.ts"
+import { buildRecordFile } from "./record-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import { wsManager } from "./ws.ts"
+import { stringifyCanonicalYaml } from "./yaml.ts"
 
 const repoRoot = join(import.meta.dir, "../../..")
 
@@ -290,4 +293,78 @@ describe("record projection integrity", () => {
       await client.close()
     }
   }, 30_000)
+
+  it("broadcasts an external record edit even when projection maintenance fails", async () => {
+    server = startServer(0, "127.0.0.1")
+    const origin = `http://127.0.0.1:${server.port}`
+    const createdSpace = await jsonRequest(origin, "POST", "/api/spaces", {
+      name: "Meta",
+    })
+    const spaceId = String(createdSpace.json.spaceId)
+    await jsonRequest(origin, "POST", `/api/spaces/${spaceId}/records`, {
+      id: "tasks",
+      name: "Tasks",
+    })
+    await jsonRequest(origin, "POST", `/api/spaces/${spaceId}/records/tasks`, {
+      id: "external",
+      data: { title: "Before" },
+    })
+    await recordIndex.whenReady()
+
+    const originalIngest = recordIndex.ingestFile.bind(recordIndex)
+    const broadcasts: Array<{
+      type: string
+      recordId?: string
+      data?: { data?: Record<string, unknown> }
+    }> = []
+    const client = {
+      data: { spaceId, canReadRecords: true },
+      send(message: string) {
+        broadcasts.push(
+          JSON.parse(message) as {
+            type: string
+            recordId?: string
+            data?: { data?: Record<string, unknown> }
+          }
+        )
+      },
+      close() {},
+    }
+    wsManager.subscribe(client, spaceId)
+    recordIndex.ingestFile = async () => {
+      throw new Error("simulated projection failure")
+    }
+    try {
+      const changed = buildRecordFile({
+        id: "external",
+        collectionId: "tasks",
+        data: { title: "Changed on disk" },
+        createdBy: "external",
+      })
+      writeFileSync(
+        join(
+          workspaceDir,
+          "spaces",
+          spaceId,
+          "records",
+          "tasks",
+          "external.yaml"
+        ),
+        stringifyCanonicalYaml(changed)
+      )
+      const broadcast = await waitFor(
+        async () =>
+          broadcasts.find(
+            (message) =>
+              message.type === "record_update" &&
+              message.recordId === "external"
+          ),
+        (message) => message?.data?.data?.["title"] === "Changed on disk"
+      )
+      expect(broadcast?.data?.data?.["title"]).toBe("Changed on disk")
+    } finally {
+      recordIndex.ingestFile = originalIngest
+      wsManager.unsubscribe(client)
+    }
+  }, 10_000)
 })

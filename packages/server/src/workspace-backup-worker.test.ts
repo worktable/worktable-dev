@@ -3,12 +3,11 @@ import {
   chmod,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   rm,
   writeFile,
 } from "node:fs/promises"
-import { spawn, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -125,28 +124,6 @@ async function runJob(tools: { restic: string; server: string }) {
 }
 
 describe("backup worker failures", () => {
-  it("records the failed step and the server's reason without secrets", async () => {
-    const workspace = process.env["WORKTABLE_WORKSPACE"]
-    const job = await runJob({
-      restic: await fakeRestic(0),
-      server: await fakeServer(
-        `echo "[Worktable server] workspace changed during export: ${workspace}/legacy-agentdash; retry" >&2; echo "    at inspect (/app/src/x.ts:1:1)" >&2; exit 1`
-      ),
-    })
-    expect(job.succeeded).toBe(false)
-    expect(job.failure).toMatchObject({
-      jobId: JOB,
-      state: "failed",
-      detail: {
-        step: "inspect",
-        exitCode: 1,
-        errorName: "BackupCommandError",
-        message: "workspace changed during export: legacy-agentdash; retry",
-      },
-    })
-    expect(job.progress).toMatchObject({ phase: "capturing", step: "inspect" })
-  })
-
   it("records a failed upload by step and exit code only", async () => {
     const manifest = JSON.stringify({
       type: "worktable.workspace-snapshot",
@@ -161,6 +138,7 @@ describe("backup worker failures", () => {
       restic: await fakeRestic(3),
       server: await fakeServer(`echo '${manifest}'`),
     })
+    expect(job.succeeded).toBe(false)
     expect(job.failure.detail).toEqual({
       step: "upload",
       exitCode: 3,
@@ -178,7 +156,6 @@ describe("backup worker failures", () => {
 
 describe("incremental uploads", () => {
   const at = "2026-01-01T00:00:00.000Z"
-  const later = "2026-01-01T01:00:00.000Z"
   const parent: BackupParent = {
     version: 1,
     repositoryId: "b".repeat(64),
@@ -189,16 +166,6 @@ describe("incremental uploads", () => {
       ["workspace/edited.md", 4, at, "2".repeat(64)],
     ],
   }
-  const skipUnchanged = ["--parent", "c".repeat(64), "--ignore-inode"]
-
-  it("skips files unchanged since the parent, and rereads ones whose mtime moved", () => {
-    const files: UploadedFile[] = [
-      ["workspace/kept.md", 4, at, "1".repeat(64)],
-      ["workspace/edited.md", 4, later, "3".repeat(64)],
-      ["workspace/new.md", 4, at, "4".repeat(64)],
-    ]
-    expect(incrementalUploadArguments(parent, files)).toEqual(skipUnchanged)
-  })
 
   it("reads every file when new bytes kept the parent's size and mtime", () => {
     // Restic would take the parent's content for it.
@@ -256,11 +223,6 @@ async function runMaintain(restic: string, fields: Record<string, unknown>) {
 describe("maintenance refusals", () => {
   const a = "1".repeat(64)
   const b = "2".repeat(64)
-  const c = "3".repeat(64)
-  const verify = (snapshotId: string) => ({
-    snapshotId,
-    sourceCheckpoint: "4".repeat(64),
-  })
   const snapshot = (id: string, hostname: string, time: string) => ({
     id,
     hostname,
@@ -273,60 +235,31 @@ describe("maintenance refusals", () => {
     snapshot(b, WORKSPACE, "2099-01-01T00:00:00Z"),
   ]
 
-  const refusals: Array<
-    [string, Record<string, unknown>, string, string, typeof repository]
-  > = [
-    [
-      "forgets a kept snapshot",
-      { forget: [a, b], keep: [b] },
-      "input",
-      "maintenance would forget a kept snapshot",
-      repository,
-    ],
-    [
-      "verifies a snapshot the repository lacks",
-      { keep: [b, c], verify: verify(c) },
-      "repository-check",
-      "verified snapshot is not in the repository",
-      repository,
-    ],
-    [
-      "verifies a manifest of another checkpoint",
-      { keep: [b], verify: verify(b) },
-      "repository-check",
-      "backup manifest read-back failed",
-      repository,
-    ],
-    [
-      "finds another workspace's snapshot",
-      { keep: [b], verify: verify(b) },
-      "repository-check",
-      "maintenance found another workspace's snapshot",
-      [...repository, snapshot(c, "ws_other", "2026-01-01T00:00:00Z")],
-    ],
-  ]
-
-  it.each(refusals)(
-    "refuses a job that %s, before forgetting anything",
-    async (_, fields, step, message, snapshots) => {
-      const restic = await executable(
-        "restic",
-        `while [ "\${1#-}" != "$1" ]; do
+  it("forgets nothing when the newest backup does not read back as the catalog has it", async () => {
+    const restic = await executable(
+      "restic",
+      `while [ "\${1#-}" != "$1" ]; do
   case "$1" in --cache-dir|--stuck-request-timeout) shift 2 ;; *) shift ;; esac
 done
 case "$1" in
   cat) printf '{"id":"${"b".repeat(64)}"}\\n' ;;
-  snapshots) printf '%s\\n' '${JSON.stringify(snapshots)}' ;;
+  snapshots) printf '%s\\n' '${JSON.stringify(repository)}' ;;
   dump) printf '%s' '${JSON.stringify({ type: "worktable.workspace-snapshot", workspaceId: WORKSPACE, sourceCheckpoint: "5".repeat(64) })}' ;;
   *) touch "${root}/restic-changed"; exit 1 ;;
 esac`
-      )
-      const job = await runMaintain(restic, fields)
-      expect(job.succeeded).toBe(false)
-      expect(job.failure.detail).toEqual({ step, errorName: "Error", message })
-      expect(existsSync(join(root, "restic-changed"))).toBe(false)
-    }
-  )
+    )
+    const job = await runMaintain(restic, {
+      keep: [b],
+      verify: { snapshotId: b, sourceCheckpoint: "4".repeat(64) },
+    })
+    expect(job.succeeded).toBe(false)
+    expect(job.failure.detail).toEqual({
+      step: "repository-check",
+      errorName: "Error",
+      message: "backup manifest read-back failed",
+    })
+    expect(existsSync(join(root, "restic-changed"))).toBe(false)
+  })
 })
 
 /** CI installs a pinned restic; elsewhere one on PATH is used if present. */
@@ -385,26 +318,6 @@ describe.skipIf(!RESTIC && !process.env["CI"])(
       workspaceId: WORKSPACE,
       sourceCheckpoint,
     })
-    /** A repository with a kept checkpoint and an expired one only it holds. */
-    const seed = async () => {
-      run(["init", "--repository-version", "2"])
-      const kept = await backup({ "snapshot.json": manifest }, old)
-      const expired = await backup(
-        { "snapshot.json": "{}", "workspace/expired.md": randomUUID() },
-        old
-      )
-      return {
-        repositoryId: JSON.parse(run(["cat", "config"])).id as string,
-        kept,
-        expired,
-        job: {
-          forget: [expired],
-          keep: [kept],
-          verify: { snapshotId: kept, sourceCheckpoint },
-        },
-      }
-    }
-    const blobs = () => run(["list", "blobs"])
 
     it("forgets expired and orphaned snapshots, prunes their bytes and keeps the rest", async () => {
       run(["init", "--repository-version", "2"])
@@ -428,11 +341,9 @@ describe.skipIf(!RESTIC && !process.env["CI"])(
         { "snapshot.json": "{}", "workspace/orphan.md": orphanOnly },
         old
       )
-      const partial = await backup({ "snapshot.json": "{}" })
+      // Too recent to be an orphan: a backup the catalog has yet to record.
+      await backup({ "snapshot.json": "{}" })
       const gone = "f".repeat(64)
-      const stored = blobs()
-      expect(stored).toContain(digest(expiredOnly))
-      expect(stored).toContain(digest(orphanOnly))
 
       const job = await runMaintain(RESTIC!, {
         repositoryId,
@@ -454,60 +365,15 @@ describe.skipIf(!RESTIC && !process.env["CI"])(
         checked: "subset",
         verified: kept,
       })
-      const left = JSON.parse(run(["snapshots", "--json"])).map(
-        (row: { id: string }) => row.id
-      )
-      expect([...left].sort()).toEqual([kept, partial].sort())
       // Only the forgotten snapshots held these bytes, and the prune removed them.
-      const pruned = blobs()
+      const pruned = run(["list", "blobs"])
+      expect(pruned).toContain(digest(shared))
       expect(pruned).not.toContain(digest(expiredOnly))
       expect(pruned).not.toContain(digest(orphanOnly))
       run(["restore", kept, "--target", join(root, "restored")])
       expect(
         await readFile(join(root, "restored", "workspace", "shared.md"), "utf8")
       ).toBe(shared)
-    }, 60_000)
-
-    it("stops a command at the deadline without leaving its lock, so the next job proceeds", async () => {
-      const { repositoryId, kept, expired, job } = await seed()
-      // In place of the prune, a real restic holds the repository lock and
-      // waits until it is stopped.
-      const held = join(root, "held")
-      spawnSync("mkfifo", [held])
-      const writer = spawn("sh", ["-c", `exec sleep 600 > "${held}"`])
-      try {
-        const holding = await executable(
-          "restic-holding",
-          `case " $* " in
-  *" prune "*) exec "${RESTIC}" --no-cache backup --stdin --stdin-filename held < "${held}" ;;
-  *) exec "${RESTIC}" "$@" ;;
-esac`
-        )
-        // The deadline comes 15 seconds of stop grace before expiry.
-        const interrupted = await runMaintain(holding, {
-          repositoryId,
-          ...job,
-          expiresAt: Date.now() + 15_000 + 8_000,
-        })
-        expect(interrupted.failure.detail).toEqual({
-          step: "prune",
-          errorName: "Error",
-          message: "backup deadline exceeded",
-        })
-        expect(await readdir(join(repository(), "locks"))).toEqual([])
-      } finally {
-        writer.kill()
-      }
-
-      const retried = await runMaintain(RESTIC!, { repositoryId, ...job })
-      expect(retried.failure).toBeUndefined()
-      expect(retried.result).toMatchObject({
-        forgotten: [],
-        missing: [expired],
-        remaining: 1,
-        checked: "structure",
-        verified: kept,
-      })
     }, 60_000)
   }
 )

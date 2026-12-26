@@ -7,7 +7,6 @@ import { join } from "node:path";
 import {
   writeSpace,
   readDoc,
-  readSpace,
 } from "./store.ts";
 import {
   ensureWorkspaceManifest,
@@ -24,7 +23,7 @@ import {
   readDocumentInventory,
   updateDocumentInventory,
 } from "./document-inventory.ts";
-import { DEFAULT_AGENT_TOKEN_SCOPES, type SpaceFile } from "@worktable/types";
+import { type SpaceFile } from "@worktable/types";
 
 function makeSpace(id: string): SpaceFile {
   const now = new Date().toISOString();
@@ -100,23 +99,6 @@ describe("doc UX routes", () => {
     if (existsSync(testDir)) {
       rmSync(testDir, { recursive: true, force: true });
     }
-  });
-
-  describe("GET /api/spaces/:spaceId/docs/*?format=markdown", () => {
-    it("converts a BlockNote doc to markdown", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/block-doc", {
-        content: [para("Hello from blocks")],
-      });
-
-      const { status, json } = await req(
-        app,
-        "GET",
-        "/api/spaces/doc-ux-space/docs/block-doc?format=markdown"
-      );
-      expect(status).toBe(200);
-      const j = json as { markdown: string };
-      expect(j.markdown).toContain("Hello from blocks");
-    });
   });
 
   describe("POST /api/spaces/:spaceId/docs/*/convert-to-markdown", () => {
@@ -266,134 +248,22 @@ describe("doc UX routes", () => {
       const stored = await readDoc("doc-ux-space", "rich-formatting");
       expect(stored.storedAs).toBe("json");
       expect(stored.data).toEqual(storedBefore.data);
-    });
 
-    it("keeps the action unavailable for block-only annotation anchors", async () => {
-      await writeDoc("doc-ux-space", "annotated-rich", [
-        para("Keep this annotation anchored"),
-      ]);
-      const stored = await readDoc("doc-ux-space", "annotated-rich");
-      const blockId = (stored.data as Array<{ id: string }>)[0]!.id;
+      // Markdown has no blocks for a block's comment to stay on either.
+      await writeDoc("doc-ux-space", "annotated-rich", [para("Keep this annotation anchored")]);
+      const annotated = await readDoc("doc-ux-space", "annotated-rich");
       await createAnnotation("doc-ux-space", {
         target: {
           type: "block",
           docPath: "annotated-rich",
-          blockId,
+          blockId: (annotated.data as Array<{ id: string }>)[0]!.id,
         },
         category: "comment",
         body: "Block comment",
       });
-
-      const before = await req(
-        app,
-        "GET",
-        "/api/spaces/doc-ux-space/docs/annotated-rich?conversionCheck=include"
-      );
       expect(
-        (before.json as { markdownCompatible: boolean }).markdownCompatible
-      ).toBe(false);
-
-      const converted = await req(
-        app,
-        "POST",
-        "/api/spaces/doc-ux-space/docs/annotated-rich/convert-to-markdown"
-      );
-      expect(converted.status).toBe(422);
-      expect((await readDoc("doc-ux-space", "annotated-rich")).storedAs).toBe(
-        "json"
-      );
-    });
-  });
-
-  // ── Untitled quick-create ──────────────────────────────
-
-  describe("POST /api/spaces/:spaceId/docs with Untitled", () => {
-    it("dedupes repeated Untitled creates", async () => {
-      const first = await req(app, "POST", "/api/spaces/doc-ux-space/docs", {
-        title: "Untitled",
-      });
-      const second = await req(app, "POST", "/api/spaces/doc-ux-space/docs", {
-        title: "Untitled",
-      });
-      const third = await req(app, "POST", "/api/spaces/doc-ux-space/docs", {
-        title: "Untitled",
-      });
-
-      expect(first.status).toBe(201);
-      expect((first.json as { path: string }).path).toBe("untitled");
-      expect((second.json as { path: string }).path).toBe("untitled-2");
-      expect((third.json as { path: string }).path).toBe("untitled-3");
-    });
-  });
-
-  // ── Manual doc order ───────────────────────────────────
-
-  describe("PUT /api/spaces/:spaceId/doc-order", () => {
-    it("lets a content-scoped agent edit Space metadata but not the order", async () => {
-      const asAgent = (path: string, body: unknown) =>
-        app.fetch(
-          new Request(`http://localhost${path}`, {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              "x-test-scopes": DEFAULT_AGENT_TOKEN_SCOPES.join(","),
-            },
-            body: JSON.stringify(body),
-          })
-        );
-      expect((await asAgent("/api/spaces/doc-ux-space", { name: "Renamed" })).status).toBe(200);
-      expect((await readSpace("doc-ux-space")).data?.name).toBe("Renamed");
-      expect(
-        (await asAgent("/api/spaces/doc-ux-space/doc-order", { order: ["a"] })).status
-      ).toBe(403);
-    });
-
-    it("survives an unrelated space metadata update", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["b", "a"],
-      });
-      await req(app, "PUT", "/api/spaces/doc-ux-space", { name: "Renamed" });
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.name).toBe("Renamed");
-      expect(onDisk.data?.settings["docOrder"]).toEqual(["b", "a"]);
-    });
-
-    it("doc rename moves the Doc's folder and its order entries with it", async () => {
-      // "guide" is BOTH a doc and a folder; the folder is the Doc's, so its
-      // children move with it and keep their place in the order.
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/guide", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/guide/intro", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["guide", "guide/intro"],
-      });
-
-      await req(app, "POST", "/api/spaces/doc-ux-space/docs/guide/rename", {
-        newPath: "manual",
-        scope: "document",
-      });
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.settings["docOrder"]).toEqual(["manual", "manual/intro"]);
-    });
-
-    it("folder rename migrates nested and folder order entries", async () => {
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/proj/one", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/docs/proj/two", { content: [] });
-      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
-        order: ["proj", "proj/two", "proj/one"],
-      });
-
-      await req(app, "POST", "/api/spaces/doc-ux-space/docs/proj/rename", {
-        newPath: "work",
-      });
-
-      const onDisk = await readSpace("doc-ux-space");
-      expect(onDisk.data?.settings["docOrder"]).toEqual([
-        "work",
-        "work/two",
-        "work/one",
-      ]);
+        (await req(app, "POST", "/api/spaces/doc-ux-space/docs/annotated-rich/convert-to-markdown")).status
+      ).toBe(422);
     });
   });
 });

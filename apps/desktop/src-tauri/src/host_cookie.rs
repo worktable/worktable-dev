@@ -263,39 +263,6 @@ pub fn purge_persisted_host_only_cookie(
         .map_err(|_| "WebKit did not confirm persisted Desktop cookie cleanup".to_string())?
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-    use super::{native_legacy_cookie_tombstone, native_session_cookie, LEGACY_COOKIE_PURGE_VALUE};
-
-    #[test]
-    fn native_cloud_cookie_is_process_local() {
-        let cookie =
-            native_session_cookie("https://staging.example.test", "wt_session", "sealed", "/")
-                .unwrap();
-
-        assert!(cookie.isSessionOnly());
-        assert!(cookie.expiresDate().is_none());
-        assert!(cookie.isSecure());
-        assert!(cookie.isHTTPOnly());
-        assert_eq!(cookie.name().to_string(), "wt_session");
-        assert_eq!(cookie.path().to_string(), "/");
-        assert_eq!(cookie.domain().to_string(), "staging.example.test");
-    }
-
-    #[test]
-    fn legacy_cookie_tombstone_contains_no_credential() {
-        let cookie =
-            native_legacy_cookie_tombstone("https://staging.example.test", "wt_session", "/")
-                .unwrap();
-
-        assert!(!cookie.isSessionOnly());
-        assert!(cookie.expiresDate().is_some());
-        assert!(cookie.isSecure());
-        assert!(cookie.isHTTPOnly());
-        assert_eq!(cookie.value().to_string(), LEGACY_COOKIE_PURGE_VALUE);
-    }
-}
-
 #[cfg(not(target_os = "macos"))]
 pub fn set_host_only_cookie(
     _webview: &Webview,

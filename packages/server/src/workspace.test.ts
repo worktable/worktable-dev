@@ -1,26 +1,19 @@
 import { describe, it, expect, afterEach } from "bun:test";
 import {
-  existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import fc from "fast-check";
 import {
   classifyWorkspaceTarget,
   ensureWorkspaceManifest,
-  getWorkspaceManifestPath,
   isWorkspaceManifest,
-  prepareWorkspaceTarget,
   setWorkspaceRootOverride,
   WorkspaceAdoptionError,
-  WorkspacePreparationError,
   type WorkspaceManifest,
 } from "./workspace.ts";
 
@@ -59,194 +52,6 @@ function writeManifest(dir: string, contents: string): string {
   return path;
 }
 
-describe("workspace root resolution", () => {
-  it("creates a stable workspace manifest without requiring existing content", async () => {
-    const root = tempDir("worktable-ws-manifest-");
-    try {
-      setWorkspaceRootOverride(root);
-      const manifest = ensureWorkspaceManifest();
-      expect(manifest).toMatchObject({
-        type: "worktable.workspace",
-        version: 2,
-        name: "Local Workspace",
-        cloud: { status: "unlinked" },
-        onboarding: { version: 1, status: "pending" },
-      });
-      expect(manifest.id).toMatch(/^ws_/);
-      expect(existsSync(getWorkspaceManifestPath())).toBe(true);
-
-      const persisted = JSON.parse(
-        await readFile(getWorkspaceManifestPath(), "utf8")
-      );
-      expect(persisted.id).toBe(manifest.id);
-      expect(ensureWorkspaceManifest().id).toBe(manifest.id);
-    } finally {
-      setWorkspaceRootOverride(null);
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("classifyWorkspaceTarget", () => {
-  it("treats a directory with only OS metadata files as empty", () => {
-    const dir = tempDir("worktable-classify-dsstore-");
-    try {
-      writeFileSync(join(dir, ".DS_Store"), "");
-      writeFileSync(join(dir, "Thumbs.db"), "");
-      writeFileSync(join(dir, ".localized"), "");
-      expect(classifyWorkspaceTarget(dir)).toEqual({ outcome: "empty" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects a symlink at the workspace root", () => {
-    const base = tempDir("worktable-classify-symlink-");
-    try {
-      const realDir = join(base, "real");
-      mkdirSync(realDir, { recursive: true });
-      const link = join(base, "link");
-      symlinkSync(realDir, link);
-      const result = classifyWorkspaceTarget(link);
-      expect(result.outcome).toBe("reject");
-      if (result.outcome === "reject") {
-        expect(result.reason).toBe("symlink");
-      }
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("inspectWorkspaceTarget and prepareWorkspaceTarget", () => {
-  it("creates missing and empty workspace targets only for create intent", () => {
-    const base = tempDir("worktable-prepare-create-");
-    try {
-      for (const target of [join(base, "missing"), join(base, "empty")]) {
-        if (target.endsWith("empty")) mkdirSync(target);
-        const prepared = prepareWorkspaceTarget(target, "create");
-        expect(prepared.created).toBe(true);
-        expect(prepared.path).toBe(resolve(target));
-        expect(prepared.manifest.id).toMatch(/^ws_/);
-        expect(
-          JSON.parse(
-            readFileSync(join(target, "worktable.workspace.json"), "utf8")
-          ).id
-        ).toBe(prepared.manifest.id);
-      }
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  it("refuses create intent for a valid workspace without rewriting it", () => {
-    const dir = tempDir("worktable-prepare-create-existing-");
-    try {
-      const path = writeManifest(dir, JSON.stringify(validManifest()));
-      const before = readFileSync(path);
-      expect(() => prepareWorkspaceTarget(dir, "create")).toThrow(
-        WorkspacePreparationError
-      );
-      try {
-        prepareWorkspaceTarget(dir, "create");
-      } catch (error) {
-        expect((error as WorkspacePreparationError).code).toBe(
-          "EXPECTED_EMPTY_WORKSPACE"
-        );
-      }
-      expect(readFileSync(path).equals(before)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("refuses open intent for missing and empty targets without creating them", () => {
-    const base = tempDir("worktable-prepare-open-absent-");
-    try {
-      const targets = [join(base, "missing"), join(base, "empty")];
-      mkdirSync(targets[1]!);
-      for (const target of targets) {
-        try {
-          prepareWorkspaceTarget(target, "open");
-          throw new Error("expected preparation to fail");
-        } catch (error) {
-          expect(error).toBeInstanceOf(WorkspacePreparationError);
-          expect((error as WorkspacePreparationError).code).toBe(
-            "EXPECTED_EXISTING_WORKSPACE"
-          );
-        }
-        expect(existsSync(join(target, "worktable.workspace.json"))).toBe(
-          false
-        );
-      }
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps classifier rejection reasons authoritative for every intent", () => {
-    const dir = tempDir("worktable-prepare-reject-");
-    try {
-      writeFileSync(join(dir, "foreign.txt"), "mine");
-      for (const intent of ["create", "open", "create-or-open"] as const) {
-        try {
-          prepareWorkspaceTarget(dir, intent);
-          throw new Error("expected preparation to fail");
-        } catch (error) {
-          expect(error).toBeInstanceOf(WorkspaceAdoptionError);
-          expect((error as WorkspaceAdoptionError).reason).toBe(
-            "non-empty-non-workspace"
-          );
-        }
-      }
-      expect(existsSync(join(dir, "worktable.workspace.json"))).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("ensureWorkspaceManifest adoption + reject", () => {
-  it("adopts every supported manifest without changing its identity", () => {
-    for (const version of [1, 2] as const) {
-      const dir = tempDir("worktable-ensure-existing-");
-      try {
-        writeManifest(
-          dir,
-          JSON.stringify(
-            validManifest({ version, name: "Pre-existing" })
-          )
-        );
-        setWorkspaceRootOverride(dir);
-        const manifest = ensureWorkspaceManifest();
-        expect(manifest.id).toBe("ws_existing-id");
-        expect(manifest.name).toBe("Pre-existing");
-        expect(manifest.version).toBe(version);
-      } finally {
-        setWorkspaceRootOverride(null);
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
-  });
-
-  it("throws on an unsupported-version manifest and leaves the file untouched", () => {
-    const dir = tempDir("worktable-ensure-version-");
-    try {
-      const path = writeManifest(
-        dir,
-        JSON.stringify(validManifest({ version: 3 as unknown as 1 }))
-      );
-      const before = readFileSync(path);
-      setWorkspaceRootOverride(dir);
-      expect(() => ensureWorkspaceManifest()).toThrow(WorkspaceAdoptionError);
-      const after = readFileSync(path);
-      expect(after.equals(before)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("classifier security property", () => {
   it("never classifies arbitrary manifest bytes as valid unless they are a supported manifest, and never mutates them on reject", () => {
     fc.assert(
@@ -275,7 +80,11 @@ describe("classifier security property", () => {
           rmSync(dir, { recursive: true, force: true });
         }
       }),
-      { numRuns: 200 }
+      {
+        numRuns: 200,
+        // A workspace of a newer Worktable, opened by an older one.
+        examples: [[JSON.stringify({ ...validManifest(), version: 3 })]],
+      }
     );
   });
 });

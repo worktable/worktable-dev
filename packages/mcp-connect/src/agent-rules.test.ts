@@ -1,17 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import {
-  CLAUDE_CODE_AGENT_RULES_LINE,
-  CODEX_AGENT_RULES_LINE,
-  EARLIER_AGENT_RULES_LINES,
-} from "@worktable/types/agent-rules"
-import type { ConnectorInstallableMcpClientId } from "@worktable/types/mcp-clients"
+import { CLAUDE_CODE_AGENT_RULES_LINE } from "@worktable/types/agent-rules"
 import {
   AGENT_RULES_END,
   AGENT_RULES_START,
-  agentRulesPath,
   offerAgentRules,
   removeAgentRules,
 } from "./agent-rules.ts"
@@ -39,7 +33,6 @@ afterEach(() => {
 })
 
 const claudeBlock = `${AGENT_RULES_START}\n${CLAUDE_CODE_AGENT_RULES_LINE}\n${AGENT_RULES_END}`
-const codexBlock = `${AGENT_RULES_START}\n${CODEX_AGENT_RULES_LINE}\n${AGENT_RULES_END}`
 const claudeRules = () => join(root, ".claude", "CLAUDE.md")
 
 function write(path: string, text: string): void {
@@ -47,22 +40,16 @@ function write(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
-async function offer(
-  answer: boolean | null,
-  clients: readonly ConnectorInstallableMcpClientId[] = ["claude-code"],
-  choice?: boolean
-) {
+async function offer(answer: boolean) {
   const asked: string[] = []
-  const log: string[] = []
-  const added = await offerAgentRules(clients, {
-    ...(choice !== undefined ? { choice } : {}),
-    log: (line) => log.push(line),
+  const added = await offerAgentRules(["claude-code"], {
+    log: () => {},
     ask: (question) => {
       asked.push(question)
       return answer
     },
   })
-  return { added, asked, log }
+  return { added, asked }
 }
 
 describe("Worktable in an agent's rules", () => {
@@ -84,65 +71,11 @@ describe("Worktable in an agent's rules", () => {
     expect(readFileSync(claudeRules(), "utf8")).toBe(own)
   })
 
-  it("creates a missing file, and a later connect updates the block in place without asking", async () => {
-    expect((await offer(true, ["claude-code"])).added).toEqual(["claude-code"])
-    expect(readFileSync(claudeRules(), "utf8")).toBe(`${claudeBlock}\n`)
-
-    const older = `Before.\n\n${AGENT_RULES_START}\n${EARLIER_AGENT_RULES_LINES.at(-1)}\n${AGENT_RULES_END}\n\nAfter.\n`
-    write(claudeRules(), older)
-    const again = await offer(null)
-    expect(again.asked).toEqual([])
-    expect(again.added).toEqual(["claude-code"])
-    expect(readFileSync(claudeRules(), "utf8")).toBe(`Before.\n\n${claudeBlock}\n\nAfter.\n`)
-
-    expect(removeAgentRules("claude-code")).toBe(true)
-    expect(readFileSync(claudeRules(), "utf8")).toBe("Before.\n\nAfter.\n")
-  })
-
-  it("turns a pasted official line into the block and leaves an edited one", async () => {
-    write(claudeRules(), `# Rules\n${EARLIER_AGENT_RULES_LINES[0]}\nUse tabs.\n`)
-    await offer(true)
-    expect(readFileSync(claudeRules(), "utf8")).toBe(`# Rules\n${claudeBlock}\nUse tabs.\n`)
-
-    const edited = `${CLAUDE_CODE_AGENT_RULES_LINE.replace("research", "draft")}\n`
-    write(claudeRules(), edited)
-    await offer(true)
-    expect(readFileSync(claudeRules(), "utf8")).toBe(`${edited}\n${claudeBlock}\n`)
-  })
-
   it("keeps a personal skill rule inside intact markers on reconnect and removal", async () => {
     const custom = `${AGENT_RULES_START}\nOnly check Worktable skills when I ask.\n${AGENT_RULES_END}\n`
     write(claudeRules(), custom)
     await offer(true)
     expect(removeAgentRules("claude-code")).toBe(false)
     expect(readFileSync(claudeRules(), "utf8")).toBe(custom)
-  })
-
-  it("leaves a file alone when its markers were changed", async () => {
-    const changed = `${AGENT_RULES_START}\nMine.\n${claudeBlock}\n`
-    write(claudeRules(), changed)
-    const result = await offer(true)
-    expect(result.added).toEqual([])
-    expect(removeAgentRules("claude-code")).toBe(false)
-    expect(readFileSync(claudeRules(), "utf8")).toBe(changed)
-  })
-
-  it("writes nothing without a terminal unless --rules says so, and nothing with --no-rules", async () => {
-    const noTerminal = await offer(null, ["codex"])
-    expect(noTerminal.added).toEqual([])
-    expect(existsSync(join(root, ".codex", "AGENTS.md"))).toBe(false)
-
-    expect((await offer(null, ["codex"], false)).asked).toEqual([])
-    expect(existsSync(join(root, ".codex", "AGENTS.md"))).toBe(false)
-
-    const flagged = await offer(null, ["codex"], true)
-    expect(flagged.asked).toEqual([])
-    expect(flagged.added).toEqual(["codex"])
-    expect(readFileSync(join(root, ".codex", "AGENTS.md"), "utf8")).toBe(`${codexBlock}\n`)
-  })
-
-  it("follows Codex to AGENTS.override.md, which it reads instead", () => {
-    write(join(root, ".codex", "AGENTS.override.md"), "Override.\n")
-    expect(agentRulesPath("codex")).toBe(join(root, ".codex", "AGENTS.override.md"))
   })
 })

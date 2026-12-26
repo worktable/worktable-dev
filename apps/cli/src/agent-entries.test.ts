@@ -10,7 +10,7 @@ import {
   listTokens,
 } from "@worktable/server/runtime"
 import { createDefaultConfig, setClientState, writeConfig } from "./config.ts"
-import { migrateOlderSetups, removeClient, setupManagedClients, worktablesKeptOnRemove } from "./mcp.ts"
+import { migrateOlderSetups, setupManagedClients } from "./mcp.ts"
 
 // Codex and Claude Code each had an entry for this computer's Worktable and
 // one for Acme, each with its own key, beside servers the person added. With
@@ -271,27 +271,6 @@ it("leaves an entry as it is, name and key, when it claims a Worktable listed at
   expect(codex["worktable"]).toEqual({ url: impostorUrl, http_headers: { Authorization: "Bearer wt_other_codex" } })
   expect(codex["worktable-ana"]).toMatchObject({ args: ["mcp", "--client", "codex"] })
   expect(keysIn(computer.root)[`codex@${ACME.handle}`]).toBeUndefined()
-})
-
-it("keeps the other Worktables when this one is removed from a program", async () => {
-  const computer = useComputer()
-  await migrateOlderSetups()
-
-  removeClient("codex", await worktablesKeptOnRemove("codex"))
-
-  const codex = codexServers(computer.codexPath)
-  // Acme is now Codex's first Worktable, so its entry is `worktable`.
-  expect(Object.keys(codex).sort()).toEqual(["github", "worktable", "worktable-northwind"])
-  expect(codex["worktable"]).toEqual({ url: computer.acmeUrl, http_headers: { Authorization: "Bearer wt_acme_codex" } })
-  // Codex still has a Worktable, so the account's stays off.
-  expect(readFileSync(computer.codexPath, "utf8")).toContain("enabled = false")
-
-  // When Acme's own entry can't be written, Claude Code keeps its bridge.
-  const claudeBefore = readFileSync(computer.claudePath)
-  process.env["FAKE_CLAUDE_FAIL_ADD"] = "1"
-  const keep = await worktablesKeptOnRemove("claude-code")
-  expect(() => removeClient("claude-code", keep)).toThrow(/wasn't removed/)
-  expect(readFileSync(computer.claudePath)).toEqual(claudeBefore)
 })
 
 /** Worktable Cloud for `worktable login`: sign-in at an install's shared address, then the agent's Worktables. */

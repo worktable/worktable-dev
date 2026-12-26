@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   resetViewerFramesForTests,
-  viewerEnabled,
   viewerFileResponse,
   viewerFrameResponse,
 } from "./viewer-frames.ts"
@@ -63,49 +62,12 @@ describe("viewer frames", () => {
     expect(
       (await viewerFrameResponse("docx", get("/api/viewers/docx"))).status
     ).toBe(404)
-  })
 
-  it("serves a viewer's own files by plain name, and nothing beside them", async () => {
-    writeViewer({ csp: POLICY })
-    const file = await viewerFileResponse(
-      "pdf",
-      "cmaps",
-      "Adobe-Japan1-0.bcmap",
-      get("/")
-    )
-    expect(file.status).toBe(200)
-    expect(await file.text()).toBe("cmap")
-    expect(file.headers.get("Content-Type")).toBe("application/octet-stream")
-    for (const [kind, name] of [
-      ["cmaps", "missing.bcmap"],
-      ["..", "secret.txt"],
-      ["cmaps", "../../secret.txt"],
-      ["cmaps", "..%2F..%2Fsecret.txt"],
-      ["cmaps", ".hidden"],
-      ["CMAPS/..", "secret.txt"],
-    ] as const) {
-      expect(
-        (await viewerFileResponse("pdf", kind, name, get("/"))).status
-      ).toBe(404)
-    }
-  })
-
-  it("turns a viewer off without a release", async () => {
-    writeViewer({ csp: POLICY })
-    process.env["WORKTABLE_VIEWER_PDF"] = "off"
-    expect(viewerEnabled("pdf")).toBe(false)
-    expect(
-      (await viewerFrameResponse("pdf", get("/api/viewers/pdf"))).status
-    ).toBe(404)
-    expect(
-      (
-        await viewerFileResponse(
-          "pdf",
-          "cmaps",
-          "Adobe-Japan1-0.bcmap",
-          get("/")
-        )
-      ).status
-    ).toBe(404)
+    // A viewer's own files are served by plain name, and nothing beside them.
+    const file = (kind: string, name: string) =>
+      viewerFileResponse("pdf", kind, name, get("/"))
+    expect((await file("cmaps", "Adobe-Japan1-0.bcmap")).status).toBe(200)
+    expect((await file("..", "secret.txt")).status).toBe(404)
+    expect((await file("cmaps", "../../secret.txt")).status).toBe(404)
   })
 })

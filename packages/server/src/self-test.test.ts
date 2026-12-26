@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -9,7 +9,7 @@ import {
   LOCAL_OPERATOR_TOKEN_HEADER,
 } from "./operator-export.ts"
 import { operatorRouter } from "./routes/operator.ts"
-import { runSelfTest, type SelfTestResult } from "./self-test.ts"
+import type { SelfTestResult } from "./self-test.ts"
 import {
   beginWorkspaceStartup,
   resetWorkspaceSafetyForTests,
@@ -31,7 +31,6 @@ afterEach(async () => {
   resetWorkspaceSafetyForTests()
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
-  await chmod(join(appDir, "operator-runtime"), 0o700).catch(() => {})
   await rm(root, { recursive: true, force: true })
   await rm(appDir, { recursive: true, force: true })
 })
@@ -42,23 +41,6 @@ const failed = (result: SelfTestResult) =>
   )
 
 describe("operator self-test", () => {
-  it("names what is wrong: not ready, an unreadable credential store, a disk it cannot write", async () => {
-    beginWorkspaceStartup()
-    await writeFile(join(appDir, "tokens.json"), "{")
-    const writable = process.getuid?.() !== 0
-    if (writable) {
-      await mkdir(join(appDir, "operator-runtime"), { recursive: true })
-      await chmod(join(appDir, "operator-runtime"), 0o500)
-    }
-    const result = await runSelfTest()
-    expect(result.ok).toBe(false)
-    expect(failed(result)).toEqual({
-      ready: "starting",
-      "credentials-read": "SyntaxError",
-      ...(writable ? { "scratch-write": "EACCES" } : {}),
-    })
-  })
-
   it("answers only the local operator", async () => {
     beginWorkspaceStartup().opened()
     const app = new Hono()

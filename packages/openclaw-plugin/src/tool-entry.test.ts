@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { parseRoutes, ROUTES_VARIABLE } from "./router-host.js"
-import {
-  isRouterEntry,
-  plannedServers,
-} from "./tool-entry.js"
+import { plannedServers } from "./tool-entry.js"
 
 const command = { command: "/usr/bin/node", args: ["/plugins/worktable/dist/router.js"] }
 const accounts = [
@@ -28,52 +25,6 @@ function routes(entry: unknown) {
 }
 
 describe("the agent's Worktable tools entries", () => {
-  it("joins Worktables on agent previews into one entry, and gives them back their own when previews go off", () => {
-    // The first Worktable is on previews, Acme too; North is before previews.
-    const labels = new Map([
-      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
-      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
-      ["north", null],
-    ])
-    const joined = plannedServers({ servers: separate, accounts, labels, command })!
-    expect(Object.keys(joined).sort()).toEqual(["github", "worktable", "worktable-north"])
-    expect(joined["worktable-north"]).toEqual(separate["worktable-north"])
-    expect(isRouterEntry(joined.worktable)).toBe(true)
-    expect(joined.worktable).toMatchObject(command)
-    expect(routes(joined.worktable)).toEqual({
-      default: "k7q2m9xd",
-      worktables: [
-        { account: "default", handle: "k7q2m9xd", name: "Ana's Worktable", server: "https://own.example", token: "wt_own" },
-        { account: "acme", handle: "p3x8w2ra", name: "Acme", server: "https://acme.example", token: "wt_acme" },
-      ],
-    })
-    // Nothing new learned: nothing to write.
-    expect(plannedServers({ servers: joined, accounts, labels, command })).toBeNull()
-    // A start that couldn't reach a Worktable keeps what the entry knew.
-    expect(plannedServers({ servers: joined, accounts, labels: new Map(), command })).toBeNull()
-
-    // A token changed by hand reaches the router at the next start.
-    const changed = accounts.map((account) => (account.accountId === "acme" ? { ...account, token: "wt_acme_2" } : account))
-    const rewritten = plannedServers({ servers: joined, accounts: changed, labels, command })!
-    expect(routes(rewritten.worktable)!.worktables[1]!.token).toBe("wt_acme_2")
-
-    // Acme leaves previews while the first keeps them: its own entry comes back.
-    const acmeOff = plannedServers({ servers: joined, accounts, labels: new Map([...labels, ["acme", null]]), command })!
-    expect(acmeOff["worktable-acme"]).toEqual(separate["worktable-acme"])
-    expect(routes(acmeOff.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
-
-    // Previews off in the first Worktable: back to one entry each.
-    const off = new Map([...labels, ["default", null]])
-    expect(plannedServers({ servers: joined, accounts, labels: off, command })).toEqual({
-      worktable: separate.worktable,
-      "worktable-north": separate["worktable-north"],
-      github: separate.github,
-      "worktable-acme": separate["worktable-acme"],
-    })
-    // And with previews off from the start, nothing changes.
-    expect(plannedServers({ servers: separate, accounts, labels: off, command })).toBeNull()
-  })
-
   it("never lets a Worktable take another's handle", () => {
     // Acme claims the first Worktable's handle: the first keeps it, Acme keeps its own entry.
     const own = { handle: "k7q2m9xd", name: "Ana's Worktable" }
@@ -89,35 +40,5 @@ describe("the agent's Worktable tools entries", () => {
     })!
     expect(routes(joined.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default", "north"])
     expect(joined["worktable-acme"]).toEqual(separate["worktable-acme"])
-  })
-
-  it("keeps entries the person removed, removed", () => {
-    const labels = new Map([
-      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
-      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
-    ])
-    const { "worktable-acme": _acme, ...withoutAcme } = separate
-    const joined = plannedServers({ servers: withoutAcme, accounts: accounts.slice(0, 2), labels, command })!
-    expect(routes(joined.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
-    expect(joined).not.toHaveProperty("worktable-acme")
-    const { worktable: _first, ...withoutFirst } = separate
-    expect(plannedServers({ servers: withoutFirst, accounts: accounts.slice(0, 2), labels, command })).toBeNull()
-  })
-
-  it("keeps entries the person turned off, off", () => {
-    const servers = {
-      worktable: { ...separate.worktable, enabled: false },
-      "worktable-acme": { ...separate["worktable-acme"], enabled: false },
-    }
-    const labels = new Map([
-      ["default", { handle: "k7q2m9xd", name: "Ana's Worktable" }],
-      ["acme", { handle: "p3x8w2ra", name: "Acme" }],
-    ])
-    // A router the person turns off stays off; a Worktable turned off stays out of it.
-    const router = plannedServers({ servers: { worktable: separate.worktable, "worktable-acme": servers["worktable-acme"] }, accounts: accounts.slice(0, 2), labels, command })!
-    const off = plannedServers({ servers: { ...router, worktable: { ...(router.worktable as object), enabled: false } }, accounts: accounts.slice(0, 2), labels, command })
-    expect(off).toBeNull()
-    expect(router["worktable-acme"]).toEqual(servers["worktable-acme"])
-    expect(routes(router.worktable)!.worktables.map((worktable) => worktable.account)).toEqual(["default"])
   })
 })

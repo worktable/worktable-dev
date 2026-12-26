@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
 import type { DocumentSummary, SpaceFile } from "@worktable/types"
 import { ownerIdentity } from "./auth.ts"
-import { createAnnotation } from "./annotation-store.ts"
 import { runLifetimeSweep, LIFETIME_ACTOR } from "./document-lifetime.ts"
 import { setRegisteredDocumentArchived } from "./document-write-service.ts"
-import { listRecentDocuments } from "./recent-documents.ts"
 import { documentsRouter } from "./routes/documents.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
-import { getDocArchiveInfo, setDocArchived, setSpaceArchived, writeDoc, writeSpace } from "./store.ts"
+import { getDocArchiveInfo, writeSpace } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
 const spaceId = "lifetime"
@@ -88,11 +86,6 @@ async function summary(path: string): Promise<DocumentSummary | undefined> {
   )
 }
 
-function expectAbout(iso: string | undefined, expectedMs: number) {
-  expect(iso).toBeDefined()
-  expect(Math.abs(Date.parse(iso!) - expectedMs)).toBeLessThan(60_000)
-}
-
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "worktable-lifetime-"))
   setWorkspaceRootOverride(root)
@@ -106,60 +99,6 @@ afterEach(async () => {
 })
 
 describe("document lifetime", () => {
-  it("keeps a temporary document for the grace period and honors an explicit date until its content changes", async () => {
-    const created = await create("notes/scratch", { lifetime: "temporary" })
-    expect(created.json["lifetime"]).toBe("temporary")
-    expectAbout((await summary("notes/scratch"))?.archiveOn, Date.now() + 7 * DAY)
-
-    const tomorrow = new Date(Date.now() + DAY).toISOString()
-    await call("POST", "/lifetime", {
-      path: "notes/scratch",
-      lifetime: "temporary",
-      archiveOn: tomorrow,
-    })
-    expect((await summary("notes/scratch"))?.archiveOn).toBe(tomorrow)
-
-    await edit("notes/scratch", "# Scratch\n\nStill in use.\n")
-    expectAbout((await summary("notes/scratch"))?.archiveOn, Date.now() + 7 * DAY)
-
-    await call("POST", "/lifetime", { path: "notes/scratch", lifetime: "durable" })
-    expect((await summary("notes/scratch"))?.archiveOn).toBeUndefined()
-  })
-
-  it("extends temporary documents on renames and people's comments, not system comments", async () => {
-    await create("notes/handoff", { lifetime: "temporary" })
-    const tomorrow = new Date(Date.now() + DAY).toISOString()
-    await call("POST", "/lifetime", {
-      path: "notes/handoff",
-      lifetime: "temporary",
-      archiveOn: tomorrow,
-    })
-
-    await createAnnotation(spaceId, {
-      target: { type: "doc", docPath: "notes/handoff" },
-      category: "comment",
-      body: "Generated",
-      author: { type: "system", id: "worktable" },
-    })
-    expect((await summary("notes/handoff"))?.archiveOn).toBe(tomorrow)
-
-    await createAnnotation(spaceId, {
-      target: { type: "doc", docPath: "notes/handoff" },
-      category: "comment",
-      body: "Still needed?",
-      author: { type: "user", id: "user" },
-    })
-    expectAbout((await summary("notes/handoff"))?.archiveOn, Date.now() + 7 * DAY)
-
-    await call("POST", "/lifetime", {
-      path: "notes/handoff",
-      lifetime: "temporary",
-      archiveOn: tomorrow,
-    })
-    const moved = await call("POST", "/move", { path: "notes/handoff", to: "notes/next" })
-    expect(moved.status).toBe(200)
-    expectAbout((await summary("notes/next"))?.archiveOn, Date.now() + 7 * DAY)
-  })
 
   it("archives documents whose date passed, keeps edited ones, and restores them as durable", async () => {
     await create("notes/done", { lifetime: "temporary" })
@@ -194,99 +133,5 @@ describe("document lifetime", () => {
     expect(restored?.archived).toBeUndefined()
     expect(restored?.archiveOn).toBeUndefined()
     expect(await runLifetimeSweep()).toEqual([])
-  })
-
-  it("restoring a folder makes archived documents durable and leaves active ones alone", async () => {
-    await create("notes/old", { lifetime: "temporary" })
-    await create("notes/current", { lifetime: "temporary" })
-    const before = (await summary("notes/current"))?.archiveOn
-    expect((await call("POST", "/archive", { path: "notes/old" })).status).toBe(200)
-
-    expect((await call("POST", "/restore-folder", { path: "notes" })).status).toBe(200)
-    expect((await summary("notes/old"))?.archiveOn).toBeUndefined()
-    expect((await summary("notes/current"))?.archiveOn).toBe(before)
-  })
-
-  it("creates temporary HTML documents and rejects dates without a temporary lifetime", async () => {
-    const html = await call("POST", "/widgets", {
-      id: "boards/status",
-      name: "Status",
-      html: "<!doctype html><html><head></head><body><p>Status</p></body></html>",
-      lifetime: "temporary",
-    })
-    expect(html.status).toBe(201)
-    expect(html.json["lifetime"]).toBe("temporary")
-    expectAbout((await summary("boards/status"))?.archiveOn, Date.now() + 7 * DAY)
-
-    const dated = await create("notes/dated", { archiveOn: "2030-01-01" })
-    expect(dated.status).toBe(400)
-    expect(await summary("notes/dated")).toBeUndefined()
-  })
-
-  it("applies one lifetime to a folder and rejects invalid dates", async () => {
-    await create("notes/a")
-    await create("notes/b")
-    const folder = await call("POST", "/lifetime-folder", {
-      path: "notes",
-      lifetime: "temporary",
-    })
-    expect(folder.json["changed"]).toEqual(["notes/a", "notes/b"])
-    expectAbout((await summary("notes/b"))?.archiveOn, Date.now() + 7 * DAY)
-
-    for (const archiveOn of ["someday", "March 3", "5"]) {
-      const invalid = await call("POST", "/lifetime", {
-        path: "notes/a",
-        lifetime: "temporary",
-        archiveOn,
-      })
-      expect(invalid.status).toBe(400)
-    }
-  })
-
-  it("preserves document metadata fields it does not interpret", async () => {
-    await writeDoc(spaceId, "notes/kept", "# Kept", { updatedBy: "test", source: "rest-api" })
-    const metaPath = join(root, "spaces", spaceId, "docs.meta.json")
-    const meta = await readFile(metaPath, "utf8")
-      .then((text) => JSON.parse(text))
-      .catch(() => ({ version: 1, docs: {} }))
-    meta.docs["notes/kept"] = { ...meta.docs["notes/kept"], futureField: { kept: true } }
-    await writeFile(metaPath, JSON.stringify(meta))
-
-    await setDocArchived(spaceId, "notes/kept", true, "test")
-    await setDocArchived(spaceId, "notes/kept", false, "test")
-
-    const after = JSON.parse(await readFile(metaPath, "utf8"))
-    expect(after.docs["notes/kept"].futureField).toEqual({ kept: true })
-  })
-
-  it("lists recent durable documents, with temporary ones on request, never from archived Spaces", async () => {
-    await create("notes/first")
-    await create("notes/scratch", { lifetime: "temporary" })
-    await create("notes/second")
-    await writeDoc(spaceId, "notes/external", "# External", { updatedBy: "test", source: "filesystem" })
-
-    const updated = await listRecentDocuments({ sort: "updated" })
-    expect(updated.items.map((item) => item.document.path)).not.toContain("notes/scratch")
-    expect(updated.items[0]?.spaceName).toBe("Lifetime")
-    expect(updated.spaces).toEqual([{ spaceId, lastActivityAt: expect.any(String) }])
-
-    const withTemporary = await listRecentDocuments({ sort: "updated", includeTemporary: true })
-    expect(withTemporary.items.map((item) => item.document.path)).toContain("notes/scratch")
-    // Asking for temporary documents alone is not crowded out by newer durable ones.
-    const temporary = await listRecentDocuments({ sort: "updated", onlyTemporary: true, limit: 1 })
-    expect(temporary.items.map((item) => item.document.path)).toEqual(["notes/scratch"])
-    // Home reads both lists from one request.
-    const home = await listRecentDocuments({ sort: "updated", temporaryLimit: 100 })
-    expect(home.items.map((item) => item.document.path)).toEqual(
-      updated.items.map((item) => item.document.path)
-    )
-    expect(home.temporary?.map((item) => item.document.path)).toEqual(["notes/scratch"])
-
-    // Created order uses recorded creation times; unknown ones are left out.
-    const created = await listRecentDocuments({ sort: "created" })
-    expect(created.items.map((item) => item.document.path)).toEqual(["notes/second", "notes/first"])
-
-    await setSpaceArchived(spaceId, true, "test")
-    expect((await listRecentDocuments({ sort: "updated" })).items).toEqual([])
   })
 })

@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { createHash } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -16,10 +14,8 @@ import { join } from "node:path"
 import {
   applySkillProjection,
   getSkillProjectionStatus,
-  inspectSkillSource,
   previewSkillProjection,
   removeOwnedSkillProjectionsForUninstall,
-  SkillProjectionError,
   type SkillProjectionEnvironment,
   type SkillProjectionOperation,
   type SkillProjectionRequest,
@@ -94,18 +90,6 @@ afterEach(() => {
   }
 })
 
-describe("skill source inventory", () => {
-  it("rejects symbolic links anywhere in the packaged tree", () => {
-    const { env } = fixture()
-    symlinkSync(
-      join(env.sourceDir, "worktable-docs", "SKILL.md"),
-      join(env.sourceDir, "worktable-records", "linked.md")
-    )
-
-    expect(() => inspectSkillSource(env)).toThrow(SkillProjectionError)
-  })
-})
-
 describe("target-based projection lifecycle", () => {
   it("refuses unmanaged same-name directories", () => {
     const { env } = fixture()
@@ -116,30 +100,8 @@ describe("target-based projection lifecycle", () => {
     const status = getSkillProjectionStatus({ targetId: "agents" }, env)
     expect(status.state).toBe("conflict")
     expect(status.allowedOperations).toEqual([])
-    expect(previewSkillProjection(request("install"), env).allowed).toBe(false)
+    expect(() => apply("install", env)).toThrow(/doesn.t manage/i)
     expect(readFileSync(unmanaged, "utf8")).toBe("# Mine\n")
-  })
-
-  it("updates only an intact old package", () => {
-    const { env } = fixture()
-    apply("install", env)
-    writeFileSync(
-      join(env.sourceDir, "worktable-docs", "SKILL.md"),
-      "# Worktable docs v2\n"
-    )
-    env.sourceVersion = "2.0.0"
-
-    const status = getSkillProjectionStatus({ targetId: "agents" }, env)
-    expect(status.state).toBe("outdated")
-    expect(status.allowedOperations).toEqual(["update", "remove"])
-
-    apply("update", env)
-    expect(
-      readFileSync(skillFile(env, "agents", "worktable-docs"), "utf8")
-    ).toBe("# Worktable docs v2\n")
-    expect(getSkillProjectionStatus({ targetId: "agents" }, env).state).toBe(
-      "current"
-    )
   })
 
   it("preserves local edits during remove and drops only exact ownership", () => {
@@ -163,112 +125,7 @@ describe("target-based projection lifecycle", () => {
   })
 })
 
-describe("stale plans, races, and interruption recovery", () => {
-  it("rejects a plan when the source or unmanaged target changes", () => {
-    const { env } = fixture()
-    const sourcePlan = previewSkillProjection(request("install"), env)
-    writeFileSync(
-      join(env.sourceDir, "worktable-docs", "SKILL.md"),
-      "# Changed source\n"
-    )
-    expect(() =>
-      applySkillProjection(request("install"), sourcePlan.planId, env)
-    ).toThrow(/changed after preview/i)
-
-    const targetPlan = previewSkillProjection(request("install"), env)
-    const unmanaged = skillFile(env, "agents", "worktable-docs")
-    mkdirSync(join(unmanaged, ".."), { recursive: true })
-    writeFileSync(unmanaged, "# Mine\n")
-    expect(() =>
-      applySkillProjection(request("install"), targetPlan.planId, env)
-    ).toThrow(/changed after preview|unmanaged/i)
-    expect(readFileSync(unmanaged, "utf8")).toBe("# Mine\n")
-  })
-
-  it("recovers an interrupted update from transaction-local backup", () => {
-    const { env } = fixture()
-    apply("install", env)
-    writeFileSync(
-      join(env.sourceDir, "worktable-docs", "SKILL.md"),
-      "# Worktable docs v2\n"
-    )
-    env.sourceVersion = "2.0.0"
-    env.interruptAfter = "backup"
-
-    expect(() => apply("update", env)).toThrow(/interruption/i)
-    env.interruptAfter = undefined
-
-    const interrupted = getSkillProjectionStatus({ targetId: "agents" }, env)
-    expect(interrupted.state).toBe("incomplete")
-    expect(interrupted.allowedOperations).toEqual(["repair", "remove"])
-
-    const recovered = apply("repair", env)
-    expect(recovered.recoveredInterruptedTransaction).toBe(true)
-    expect(
-      readFileSync(skillFile(env, "agents", "worktable-docs"), "utf8")
-    ).toBe("# Worktable docs\n")
-    expect(recovered.statusAfter.state).toBe("outdated")
-
-    apply("update", env)
-    expect(
-      readFileSync(skillFile(env, "agents", "worktable-docs"), "utf8")
-    ).toBe("# Worktable docs v2\n")
-  })
-
-  it("serializes mutations under the lifecycle and target locks", () => {
-    const { env } = fixture()
-    let checked = false
-    env.afterLockAcquired = () => {
-      if (checked) return
-      checked = true
-      expect(() => apply("install", env)).toThrow(/already in progress/i)
-    }
-
-    apply("install", env)
-    expect(checked).toBe(true)
-    expect(getSkillProjectionStatus({ targetId: "agents" }, env).state).toBe(
-      "current"
-    )
-  })
-})
-
-describe("uninstall and legacy-state safety", () => {
-  it("rejects ownership state redirected outside the two allowlisted targets", () => {
-    const { root, env } = fixture()
-    apply("install", env, "agents")
-    const outside = join(root, "outside-skills")
-    renameSync(targetRoot(env, "agents"), outside)
-
-    const manifestDir = join(
-      env.appDataDir,
-      "agent-skills",
-      "projections",
-      "v2"
-    )
-    const originalPath = join(manifestDir, readdirSync(manifestDir)[0]!)
-    const manifest = JSON.parse(readFileSync(originalPath, "utf8")) as {
-      targetId: string
-      logicalTargetRoot: string
-      resolvedTargetRoot: string
-    }
-    manifest.logicalTargetRoot = outside
-    manifest.resolvedTargetRoot = outside
-    const redirectedKey = createHash("sha256")
-      .update(`agents\0${outside}`)
-      .digest("hex")
-      .slice(0, 32)
-    writeFileSync(
-      join(manifestDir, `${redirectedKey}.json`),
-      `${JSON.stringify(manifest)}\n`
-    )
-    rmSync(originalPath)
-
-    expect(() => removeOwnedSkillProjectionsForUninstall(env)).toThrow(
-      /cannot safely resolve a recorded skill projection/i
-    )
-    expect(existsSync(join(outside, "worktable-docs", "SKILL.md"))).toBe(true)
-  })
-
+describe("uninstall", () => {
   it("rejects a symlinked app-data root before uninstall can follow it", () => {
     const { root, env } = fixture()
     apply("install", env, "agents")

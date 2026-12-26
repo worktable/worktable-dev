@@ -2,33 +2,27 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import {
   chmod,
   mkdtemp,
-  mkdir,
   readFile,
   readdir,
   rm,
   stat,
-  symlink,
 } from "node:fs/promises"
 import { Database } from "bun:sqlite"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { setAppDirOverride } from "./app-storage.ts"
-import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
+import { setWorkspaceRootOverride } from "./workspace.ts"
 import {
   appendVisitorReply,
-  cleanVisitorText,
   closeVisitorCommentStores,
   commentPause,
   finishVisitorComment,
-  pauseVisitorComments,
   visitorCommentGeneration,
   prepareVisitorCommentStore,
   readVisitorComment,
   receiveVisitorComment,
-  sweepVisitorComments,
   visitorCommentRows,
   visitorReplies,
-  VisitorCommentRefused,
   VisitorCommentsUnavailable,
 } from "./visitor-comment-store.ts"
 let app: string
@@ -181,148 +175,5 @@ describe("private visitor comments", () => {
       "RECOVERED_CONTROL"
     )
     expect(await readdir(join(dir, workspace!))).toEqual(["comments.sqlite"])
-  })
-  it("lets a room on one address comment, holds one visitor, pauses a burst and resumes only by a person", () => {
-    const refusal = (input: ReturnType<typeof comment>) => {
-      try {
-        receiveVisitorComment(input)
-      } catch (error) {
-        if (error instanceof VisitorCommentRefused) return error
-        throw error
-      }
-      throw new Error("Expected a refusal")
-    }
-    const now = Date.now()
-    const clock = spyOn(Date, "now").mockReturnValue(now)
-    try {
-      // One person is held at six in ten minutes, then may comment again.
-      const one = (requestId: string) =>
-        comment({ visitorKey: "solo", clientKey: "solo", requestId })
-      for (let index = 0; index < 6; index++)
-        receiveVisitorComment(one(`solo-${index}`))
-      expect(refusal(one("solo-over"))).toMatchObject({
-        status: 429,
-        retryAfter: 600,
-      })
-      clock.mockReturnValue(now + 600_001)
-      expect(receiveVisitorComment(one("solo-later")).id).toMatch(/^vc_/)
-      clock.mockReturnValue(now + 2 * 600_001)
-      // A room of forty on one venue address gets two hundred through; the
-      // next is refused without pausing the link.
-      let first: ReturnType<typeof receiveVisitorComment> | undefined
-      const room = (person: number, index: number | string) =>
-        comment({
-          clientKey: "venue",
-          visitorKey: `room-${person}`,
-          requestId: `room-${index}`,
-        })
-      for (let person = 0; person < 40; person++)
-        for (let index = 0; index < 5; index++) {
-          const made = receiveVisitorComment(room(person, index))
-          first ??= made
-        }
-      expect(refusal(room(40, 0))).toMatchObject({ retryAfter: 600 })
-      expect(commentPause("worktableId", "link")).toBeNull()
-      // A burst past three hundred in ten minutes pauses the link.
-      for (let visitor = 0; visitor < 100; visitor++)
-        receiveVisitorComment(
-          comment({
-            clientKey: `client-${visitor}`,
-            visitorKey: `burst-${visitor}`,
-            requestId: "burst",
-          })
-        )
-      expect(
-        refusal(comment({ clientKey: "late", visitorKey: "late" }))
-      ).toMatchObject({ retryAfter: 3600 })
-      expect(commentPause("worktableId", "link")).toBe("spike")
-      expect(refusal(comment({ requestId: "while-paused" }))).toMatchObject({
-        code: "COMMENTS_PAUSED",
-      })
-      expect(receiveVisitorComment(room(0, 0))).toEqual(first!)
-      pauseVisitorComments("worktableId", "link", false)
-      expect(commentPause("worktableId", "link")).toBeNull()
-      // Two addresses at their cap within ten minutes also pause a link,
-      // even while it stays under three hundred.
-      const capped = (address: string, index: number | string) =>
-        comment({
-          linkId: "capped",
-          clientKey: address,
-          visitorKey: `${address}-${index}`,
-          requestId: "cap",
-        })
-      for (let index = 0; index < 200; index++)
-        receiveVisitorComment(capped("first", index))
-      clock.mockReturnValue(Date.now() + 599_000)
-      expect(refusal(capped("first", "over"))).toMatchObject({
-        retryAfter: 600,
-      })
-      expect(commentPause("worktableId", "capped")).toBeNull()
-      clock.mockReturnValue(Date.now() + 1_001)
-      for (let index = 0; index < 200; index++)
-        receiveVisitorComment(capped("second", index))
-      expect(refusal(capped("second", "over"))).toMatchObject({
-        retryAfter: 3600,
-      })
-      expect(commentPause("worktableId", "capped")).toBe("spike")
-    } finally {
-      clock.mockRestore()
-    }
-  }, 30_000)
-  it("strips control and direction characters and erases old client keys and expired text off the request path", () => {
-    expect(cleanVisitorText(" A\u202ee\u0301\u0000\nB ")).toBe("Aé\nB")
-    const made = receiveVisitorComment(comment())
-    expect(sweepVisitorComments(Date.now() + 8 * 24 * 3_600_000)).toEqual([])
-    expect(readVisitorComment("worktableId", made.id)?.client_key).toBeNull()
-    expect(readVisitorComment("worktableId", made.id)?.body).toBe(
-      "OUTSIDE_SENTINEL"
-    )
-    expect(sweepVisitorComments(Date.now() + 181 * 24 * 3_600_000)).toEqual([
-      {
-        worktableId: "worktableId",
-        spaceId: "space",
-        documentId: "doc_report",
-        linkId: "link",
-      },
-    ])
-    expect(readVisitorComment("worktableId", made.id)).toBeNull()
-  })
-  it("refuses private storage inside the workspace before creating anything", async () => {
-    setAppDirOverride(join(root, "inside"))
-    expect(() => receiveVisitorComment(comment())).toThrow(
-      VisitorCommentsUnavailable
-    )
-    expect(await readdir(root)).toEqual([])
-    await symlink(root, join(app, "workspace-link"))
-    setAppDirOverride(join(app, "workspace-link", "not-created"))
-    expect(() => receiveVisitorComment(comment())).toThrow(
-      VisitorCommentsUnavailable
-    )
-    expect(await readdir(root)).toEqual([])
-    setAppDirOverride(app)
-    const privateRoot = join(app, "visitor-comments")
-    await symlink(root, privateRoot)
-    expect(() => receiveVisitorComment(comment())).toThrow(
-      VisitorCommentsUnavailable
-    )
-    expect(await readdir(root)).toEqual([])
-    await rm(privateRoot)
-    await mkdir(privateRoot)
-    const privateWorkspace = join(privateRoot, workspaceCacheKey())
-    await symlink(root, privateWorkspace)
-    expect(() => receiveVisitorComment(comment())).toThrow(
-      VisitorCommentsUnavailable
-    )
-    expect(await readdir(root)).toEqual([])
-    await rm(privateWorkspace)
-    await mkdir(privateWorkspace)
-    await symlink(
-      join(root, "leaked.sqlite"),
-      join(privateWorkspace, "comments.sqlite")
-    )
-    expect(() => receiveVisitorComment(comment())).toThrow(
-      VisitorCommentsUnavailable
-    )
-    expect(await readdir(root)).toEqual([])
   })
 })

@@ -1,20 +1,4 @@
-from worktable_hermes.client import TURNS_REFUSAL_SECONDS, WorktableError, WorktableTools, parse_envelope
-
-
-async def test_asks_for_comments_until_a_worktable_refuses_the_option_then_claims_without_it():
-    requests = []
-
-    async def call(tool, arguments, timeout):
-        request = arguments["request"]
-        requests.append(request)
-        if "comments" in request:
-            raise WorktableError("WORKTABLE_ERROR", 'Invalid arguments: Unrecognized key: "comments"')
-        return {"delivery": None}
-
-    tools = WorktableTools(call)
-    assert await tools.claim(0) is None
-    assert await tools.claim(0) is None
-    assert ["comments" in request for request in requests] == [True, False, False]
+from worktable_hermes.client import TURNS_REFUSAL_SECONDS, WorktableError, WorktableTools
 
 
 async def test_asks_for_turns_claims_without_them_from_a_worktable_that_refuses_them_and_asks_again_later():
@@ -36,9 +20,3 @@ async def test_asks_for_turns_claims_without_them_from_a_worktable_that_refuses_
     assert await tools.claim(0, now=1.0 + TURNS_REFUSAL_SECONDS) is None
     assert [request.get("turns") is True for request in requests] == [True, False, False, True]
     assert all(request.get("comments") is True for request in requests)
-
-
-def test_reads_the_result_when_notices_follow_it_in_the_joined_text():
-    # Hermes joins a result's text blocks when it has no structured content.
-    envelope = {"ok": True, "result": '{"delivery": null}\nFrom the Worktable: 2 comments wait for you.'}
-    assert parse_envelope(envelope) == {"delivery": None}

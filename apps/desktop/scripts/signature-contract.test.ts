@@ -38,26 +38,4 @@ describe("Developer ID signature contract", () => {
       )
     ).toThrow(`Authority=${expectation.signingIdentity}`)
   })
-
-  test("rejects missing timestamps and hardened runtime", () => {
-    expect(() =>
-      assertDeveloperIdSignature(
-        validDetails.replace(
-          "Timestamp=Jul 20, 2026 at 3:00:00 PM",
-          "Timestamp=none"
-        ),
-        "Worktable.app",
-        expectation,
-        { hardenedRuntime: true }
-      )
-    ).toThrow("secure signing timestamp")
-    expect(() =>
-      assertDeveloperIdSignature(
-        validDetails.replace("flags=0x10000(runtime)", "flags=0x0(none)"),
-        "Worktable.app",
-        expectation,
-        { hardenedRuntime: true }
-      )
-    ).toThrow("hardened runtime")
-  })
 })

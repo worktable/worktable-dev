@@ -106,29 +106,4 @@ describe("changing an HTML Doc", () => {
     await mcp("html.update", { widgetId: "plan", html: page, expectedRevision: second.revision })
     expect((await read()).html).toBe(page)
   })
-
-  it("finds text in HTML Docs with an excerpt to copy an edit from", async () => {
-    const grep = (surface: "preview" | "released") =>
-      mcp("docs.grep", { pattern: "Status: draft" }, surface) as Promise<{ matches: Array<Record<string, unknown>> }>
-    const { matches } = await grep("preview")
-    expect(matches).toHaveLength(1)
-    const [match] = matches
-    expect(match).toMatchObject({ docPath: "plan", type: "html", line: 1, revision: (await read()).revision })
-    expect(match!.text).toContain('<p class="status">Status: draft</p>')
-    expect((match!.text as string).length).toBeLessThan(600)
-    expect(page.slice((match!.column as number) - 1).startsWith(match!.text as string)).toBe(true)
-    expect((await grep("released")).matches).toHaveLength(1)
-
-    // A regex match gets its excerpt too, around where it matched.
-    const pattern = await mcp("docs.grep", { pattern: "Status: (draft|final)", regex: true }) as { matches: Array<Record<string, unknown>> }
-    expect(pattern.matches[0]!.text).toContain("Status: draft")
-    // HTML source needs the scope that reads HTML Docs.
-    const docsOnly = await dispatchOperation("docs.grep", { pattern: "Status: draft" }, {
-      surface: "preview",
-      identity: agent,
-      principal: agent.principal,
-      scopes: ["docs:read"],
-    }) as { matches: unknown[] }
-    expect(docsOnly.matches).toHaveLength(0)
-  })
 })

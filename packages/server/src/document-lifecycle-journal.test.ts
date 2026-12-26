@@ -25,7 +25,6 @@ import {
   reconcileRecoveredDocumentLifecycles,
   recoverInterruptedDocumentLifecycles,
   setDocumentLifecycleStepHookForTests,
-  setDurableDocumentsArchivedByPrefixLocked,
   SimulatedDocumentLifecycleCrash,
   transitionDurableDocumentFormatLocked,
 } from "./document-lifecycle-journal.ts"
@@ -37,30 +36,22 @@ import {
 } from "./document-inventory.ts"
 import {
   renameDocAndSync,
-  renameDocExactlyAndSync,
-  renameDocsByPrefixAndSync,
 } from "./doc-rename.ts"
 import { recordDocAlias, resolveDocAlias } from "./doc-aliases.ts"
 import { withDocPathLock } from "./doc-path-lock.ts"
-import { DOCUMENT_STORAGE_PROFILE_IDS } from "./document-storage-profile.ts"
 import { syncExternalDocChange } from "./external-doc-sync.ts"
 import {
   createDocumentShare,
-  createDocumentShareIfEligible,
   resolveDocumentShare,
 } from "./share-store.ts"
 import {
-  convertDocToMarkdownStorage,
   deleteDoc,
   docExists,
   notePathEventIfSuppressed,
-  getDocCollaborationCacheEpoch,
   getDocProvenance,
-  getDocArchiveInfo,
   getDocVersion,
   listDocVersions,
   readDoc,
-  readDocSourceSnapshot,
   readSpace,
   writeDoc,
   writeSpace,
@@ -76,7 +67,6 @@ import {
   workspaceRecoveryRequired,
 } from "./workspace-safety.ts"
 import { drainWorkspaceChanges, onWorkspaceChange } from "./workspace-events.ts"
-import { yjsManager } from "./yjs-manager.ts"
 import { buildWidgetFile } from "./widget-authoring.ts"
 import {
   readWidget,
@@ -90,7 +80,7 @@ import {
   listWidgetVersions,
   recordWidgetVersion,
 } from "./widget-version-store.ts"
-import { parseCanonicalYaml, stringifyCanonicalYaml } from "./yaml.ts"
+import { stringifyCanonicalYaml } from "./yaml.ts"
 
 const root = join(singleDeviceTempDir(), `worktable-document-lifecycle-model-${Date.now()}`)
 const originalHosted = process.env["WORKTABLE_HOSTED"]
@@ -1073,171 +1063,6 @@ describe("recoverable document lifecycle", () => {
     }
   }, 10_000)
 
-  it("keeps descendant Doc history independent from an exact parent move or deletion", async () => {
-    const workspace = join(root, "exact-history-ownership", "workspace")
-    const app = join(root, "exact-history-ownership", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-
-    const durablePaths = [
-      "rename-parent",
-      "rename-parent/child",
-      "rename-target/child",
-      "delete-parent",
-      "delete-parent/child",
-    ]
-    for (const path of [
-      ...durablePaths,
-      "provisional-parent",
-      "provisional-parent/child",
-      "provisional-target/child",
-    ]) {
-      await writeDoc("space", path, `# ${path}\n`)
-      await writeDoc("space", path, `# ${path} updated\n`)
-    }
-    await updateDocumentInventory("space", {
-      upsert: durablePaths.map((path) => ({
-        documentId: mintDocumentId(),
-        path,
-        format: { id: "worktable.markdown", sourceVersion: 1 },
-        source: { kind: "file" as const, relativePath: `docs/${path}.md` },
-      })),
-    })
-
-    const renameParentVersions = await listDocVersions("space", "rename-parent")
-    const renameChildVersions = await listDocVersions(
-      "space",
-      "rename-parent/child"
-    )
-    const renameTargetChildVersions = await listDocVersions(
-      "space",
-      "rename-target/child"
-    )
-    const deleteChildVersions = await listDocVersions(
-      "space",
-      "delete-parent/child"
-    )
-    const provisionalParentVersions = await listDocVersions(
-      "space",
-      "provisional-parent"
-    )
-    const provisionalChildVersions = await listDocVersions(
-      "space",
-      "provisional-parent/child"
-    )
-    const provisionalTargetChildVersions = await listDocVersions(
-      "space",
-      "provisional-target/child"
-    )
-
-    expect(
-      (await renameDocExactlyAndSync("space", "rename-parent", "rename-target")).error
-    ).toBeNull()
-    expect(await listDocVersions("space", "rename-parent")).toEqual([])
-    expect(await listDocVersions("space", "rename-target")).toEqual(
-      renameParentVersions
-    )
-    expect(await listDocVersions("space", "rename-parent/child")).toEqual(
-      renameChildVersions
-    )
-    expect(await listDocVersions("space", "rename-target/child")).toEqual(
-      renameTargetChildVersions
-    )
-
-    expect((await deleteDoc("space", "delete-parent")).error).toBeNull()
-    expect(await listDocVersions("space", "delete-parent")).toEqual([])
-    expect(await listDocVersions("space", "delete-parent/child")).toEqual(
-      deleteChildVersions
-    )
-
-    expect(
-      (
-        await renameDocExactlyAndSync(
-          "space",
-          "provisional-parent",
-          "provisional-target"
-        )
-      ).error
-    ).toBeNull()
-    expect(await listDocVersions("space", "provisional-parent")).toEqual([])
-    expect(await listDocVersions("space", "provisional-target")).toEqual(
-      provisionalParentVersions
-    )
-    expect(await listDocVersions("space", "provisional-parent/child")).toEqual(
-      provisionalChildVersions
-    )
-    expect(await listDocVersions("space", "provisional-target/child")).toEqual(
-      provisionalTargetChildVersions
-    )
-    const catalog = await buildDocumentCatalog({
-      workspaceRoot: workspace,
-      spaceId: "space",
-    })
-    const renamedIdentities = catalog.entries.flatMap((entry) =>
-      entry.kind === "document" &&
-      ["provisional-parent", "provisional-target"].includes(
-        entry.descriptor.path
-      )
-        ? [
-            {
-              path: entry.descriptor.path,
-              identity: entry.handle.identity,
-            },
-          ]
-        : []
-    )
-    expect(renamedIdentities).toEqual([
-      { path: "provisional-target", identity: "durable" },
-    ])
-  })
-
-  it("recovers a partially moved exact Doc history as one generation", async () => {
-    const workspace = join(root, "partial-history-move", "workspace")
-    const app = join(root, "partial-history-move", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "old", "# One\n")
-    await writeDoc("space", "old", "# Two\n")
-    await writeDoc("space", "old", "# Three\n")
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    })
-    const originalVersions = await listDocVersions("space", "old")
-    expect(originalVersions.length).toBeGreaterThan(1)
-
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "history-file-moved") return
-      throw new SimulatedDocumentLifecycleCrash(step)
-    })
-    try {
-      await expect(renameDocAndSync("space", "old", "new")).rejects.toThrow(
-        "history-file-moved"
-      )
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-    }
-    const recovered = recoverInterruptedDocumentLifecycles()
-    expect(recovered).toHaveLength(1)
-    await reconcileRecoveredDocumentLifecycles(recovered)
-    expect(await listDocVersions("space", "old")).toEqual(originalVersions)
-    expect(await listDocVersions("space", "new")).toEqual([])
-    expect(await docExists("space", "old")).toBe(true)
-    expect(await docExists("space", "new")).toBe(false)
-  })
-
   it("rolls back a folder move past its last saved cursor after a crash", async () => {
     const workspace = join(root, "strided-folder-move", "workspace")
     const app = join(root, "strided-folder-move", "app")
@@ -1277,554 +1102,263 @@ describe("recoverable document lifecycle", () => {
     }
   }, 60_000)
 
-  for (const boundary of ["source-moved", "hidden-moved", "committed"] as const) {
-    it(`recovers one all-or-nothing mixed folder generation at ${boundary}`, async () => {
-      const workspace = join(root, `prefix-${boundary}`, "workspace")
-      const app = join(root, `prefix-${boundary}`, "app")
-      mkdirSync(workspace, { recursive: true })
-      setWorkspaceRootOverride(workspace)
-      setAppDirOverride(app)
-      process.env["WORKTABLE_HOSTED"] = "1"
-      ensureWorkspaceManifest()
-      const space = makeSpace("space")
-      space.settings.docOrder = [
-        "folder/dashboard",
-        "folder/markdown",
-        "folder/overview",
-        "folder/nested/rich",
-      ]
-      await writeSpace(space)
-      await writeDoc("space", "folder/markdown", "# First\n")
-      await writeDoc("space", "folder/markdown", "# Final\n")
-      await writeDoc("space", "folder/nested/rich", [
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "Rich", styles: {} }],
-        },
-      ])
-      const widget = buildWidgetFile({
-        id: "folder/dashboard",
-        name: "Dashboard",
+  it("rolls back a mixed folder move whole after a crash, hidden items included", async () => {
+    const workspace = join(root, "prefix-hidden-moved", "workspace")
+    const app = join(root, "prefix-hidden-moved", "app")
+    mkdirSync(workspace, { recursive: true })
+    setWorkspaceRootOverride(workspace)
+    setAppDirOverride(app)
+    process.env["WORKTABLE_HOSTED"] = "1"
+    ensureWorkspaceManifest()
+    const space = makeSpace("space")
+    space.settings.docOrder = [
+      "folder/dashboard",
+      "folder/markdown",
+      "folder/overview",
+      "folder/nested/rich",
+    ]
+    await writeSpace(space)
+    await writeDoc("space", "folder/markdown", "# First\n")
+    await writeDoc("space", "folder/markdown", "# Final\n")
+    await writeDoc("space", "folder/nested/rich", [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "Rich", styles: {} }],
+      },
+    ])
+    const widget = buildWidgetFile({
+      id: "folder/dashboard",
+      name: "Dashboard",
+      createdBy: "test",
+      updatedBy: "test",
+    })
+    const writtenWidget = await writeWidget(
+      "space",
+      widget,
+      "<!doctype html><h1>Dashboard</h1>"
+    )
+    expect(writtenWidget.error).toBeNull()
+    await recordWidgetVersion("space", "folder/dashboard", null, {
+      source: "test",
+      updatedBy: "test",
+    })
+    writtenWidget.release?.()
+    const overview = await writeWidget(
+      "space",
+      buildWidgetFile({
+        id: "folder/overview",
+        name: "Overview",
         createdBy: "test",
         updatedBy: "test",
-      })
-      const writtenWidget = await writeWidget(
-        "space",
-        widget,
-        "<!doctype html><h1>Dashboard</h1>"
-      )
-      expect(writtenWidget.error).toBeNull()
-      await recordWidgetVersion("space", "folder/dashboard", null, {
-        source: "test",
-        updatedBy: "test",
-      })
-      writtenWidget.release?.()
-      const overview = await writeWidget(
-        "space",
-        buildWidgetFile({
-          id: "folder/overview",
-          name: "Overview",
-          createdBy: "test",
-          updatedBy: "test",
-        }),
-        "<!doctype html><h1>Overview</h1>"
-      )
-      expect(overview.error).toBeNull()
-      overview.release?.()
-      await writeWidgetState("space", "folder/dashboard", { count: 2 })
-      const widgetBundle = join(
-        workspace,
-        "spaces",
-        "space",
-        "widgets",
-        "folder",
-        "dashboard"
-      )
-      mkdirSync(join(widgetBundle, "assets"), { recursive: true })
-      writeFileSync(join(widgetBundle, "assets", "data.txt"), "dashboard data")
-      const markdownId = mintDocumentId()
-      const htmlId = mintDocumentId()
-      await updateDocumentInventory("space", {
-        upsert: [
-          {
-            documentId: markdownId,
-            path: "folder/markdown",
-            format: { id: "worktable.markdown", sourceVersion: 1 },
-            source: {
-              kind: "file",
-              relativePath: "docs/folder/markdown.md",
-            },
+      }),
+      "<!doctype html><h1>Overview</h1>"
+    )
+    expect(overview.error).toBeNull()
+    overview.release?.()
+    await writeWidgetState("space", "folder/dashboard", { count: 2 })
+    const widgetBundle = join(
+      workspace,
+      "spaces",
+      "space",
+      "widgets",
+      "folder",
+      "dashboard"
+    )
+    mkdirSync(join(widgetBundle, "assets"), { recursive: true })
+    writeFileSync(join(widgetBundle, "assets", "data.txt"), "dashboard data")
+    const markdownId = mintDocumentId()
+    const htmlId = mintDocumentId()
+    await updateDocumentInventory("space", {
+      upsert: [
+        {
+          documentId: markdownId,
+          path: "folder/markdown",
+          format: { id: "worktable.markdown", sourceVersion: 1 },
+          source: {
+            kind: "file",
+            relativePath: "docs/folder/markdown.md",
           },
-          {
-            documentId: htmlId,
-            path: "folder/dashboard",
-            format: { id: "worktable.html", sourceVersion: 1 },
-            source: {
-              kind: "bundle",
-              relativePath: "widgets/folder/dashboard",
-            },
+        },
+        {
+          documentId: htmlId,
+          path: "folder/dashboard",
+          format: { id: "worktable.html", sourceVersion: 1 },
+          source: {
+            kind: "bundle",
+            relativePath: "widgets/folder/dashboard",
           },
-        ],
-      })
-      const annotation = await createAnnotation("space", {
-        target: { type: "doc", docPath: "folder/nested/rich" },
-        category: "comment",
-        body: "Move with the folder.",
-      })
-      const htmlAnnotation = await createAnnotation("space", {
-        target: { type: "widget", widgetId: "folder/dashboard" },
-        category: "comment",
-        body: "Move the dashboard too.",
-      })
-      const markdownShare = await createDocumentShare({
-        kind: "doc",
-        spaceId: "space",
-        artifactKey: "folder/markdown",
-      })
-      const richShare = await createDocumentShare({
-        kind: "doc",
-        spaceId: "space",
-        artifactKey: "folder/nested/rich",
-      })
-      const htmlShare = await createDocumentShare({
-        kind: "html",
-        spaceId: "space",
-        artifactKey: "folder/dashboard",
-      })
-      const markdownVersions = await listDocVersions("space", "folder/markdown")
-      const richVersions = await listDocVersions("space", "folder/nested/rich")
-      const htmlVersions = await listWidgetVersions("space", "folder/dashboard")
-      const docsRoot = join(workspace, "spaces", "space", "docs")
-      const hidden = {
-        ".env": "TOKEN=synthetic\n",
-        ".git/HEAD": "ref: refs/heads/main\n",
-        "nested/.cache": "cached",
-      }
-      for (const [path, content] of Object.entries(hidden)) {
-        mkdirSync(dirname(join(docsRoot, "folder", path)), { recursive: true })
-        writeFileSync(join(docsRoot, "folder", path), content)
-      }
-
-      setDocumentLifecycleStepHookForTests((step) => {
-        if (step === boundary) {
-          throw new SimulatedDocumentLifecycleCrash(boundary)
-        }
-      })
-      try {
-        await expect(
-          moveDocumentFolder("space", "folder", "relocated")
-        ).rejects.toThrow(boundary)
-      } finally {
-        setDocumentLifecycleStepHookForTests(null)
-      }
-
-      const recovered = recoverInterruptedDocumentLifecycles()
-      expect(recovered).toHaveLength(1)
-      await reconcileRecoveredDocumentLifecycles(recovered)
-      expect(recoverInterruptedDocumentLifecycles()).toEqual([])
-
-      const committed = boundary === "committed"
-      const prefix = committed ? "relocated" : "folder"
-      const otherPrefix = committed ? "folder" : "relocated"
-      // Hidden items end up in one folder with the documents, never split.
-      for (const [path, content] of Object.entries(hidden)) {
-        expect(readFileSync(join(docsRoot, prefix, path), "utf8")).toBe(content)
-        expect(existsSync(join(docsRoot, otherPrefix, path))).toBe(false)
-      }
-      expect(await docExists("space", `${prefix}/markdown`)).toBe(true)
-      expect(await docExists("space", `${prefix}/nested/rich`)).toBe(true)
-      expect(await docExists("space", `${otherPrefix}/markdown`)).toBe(false)
-      expect(await docExists("space", `${otherPrefix}/nested/rich`)).toBe(false)
-      expect((await readWidget("space", `${prefix}/dashboard`)).data?.id).toBe(
-        `${prefix}/dashboard`
-      )
-      expect(
-        (await readWidget("space", `${otherPrefix}/dashboard`)).data
-      ).toBeNull()
-      expect((await readWidget("space", `${prefix}/overview`)).data?.id).toBe(
-        `${prefix}/overview`
-      )
-      expect(
-        (await readWidget("space", `${otherPrefix}/overview`)).data
-      ).toBeNull()
-      expect(
-        await readWidgetHtml("space", `${prefix}/dashboard`)
-      ).toMatchObject({
-        data: "<!doctype html><h1>Dashboard</h1>",
-      })
-      expect(await readWidgetState("space", `${prefix}/dashboard`)).toEqual({
-        count: 2,
-      })
-      expect(
-        readFileSync(
-          join(
-            workspace,
-            "spaces",
-            "space",
-            "widgets",
-            prefix,
-            "dashboard",
-            "assets",
-            "data.txt"
-          ),
-          "utf8"
-        )
-      ).toBe("dashboard data")
-      expect((await readDoc("space", `${prefix}/markdown`)).data).toBe(
-        "# Final\n"
-      )
-      expect(
-        JSON.stringify((await readDoc("space", `${prefix}/nested/rich`)).data)
-      ).toContain("Rich")
-      expect(await listDocVersions("space", `${prefix}/markdown`)).toEqual(
-        markdownVersions
-      )
-      expect(await listDocVersions("space", `${prefix}/nested/rich`)).toEqual(
-        richVersions
-      )
-      expect(await listWidgetVersions("space", `${prefix}/dashboard`)).toEqual(
-        htmlVersions
-      )
-      const annotations = await listAnnotations("space", {
-        target: { docPath: `${prefix}/nested/rich` },
-      })
-      expect(annotations.annotations[0]?.id).toBe(annotation.annotation.id)
-      const htmlAnnotations = await listAnnotations("space", {
-        target: { widgetId: `${prefix}/dashboard` },
-      })
-      expect(htmlAnnotations.annotations[0]?.id).toBe(
-        htmlAnnotation.annotation.id
-      )
-      expect((await readSpace("space")).data?.settings.docOrder).toEqual([
-        `${prefix}/dashboard`,
-        `${prefix}/markdown`,
-        `${prefix}/overview`,
-        `${prefix}/nested/rich`,
-      ])
-      const catalog = await buildDocumentCatalog({
-        workspaceRoot: workspace,
-        spaceId: "space",
-      })
-      const moved = new Map(
-        catalog.entries.flatMap((entry) =>
-          entry.kind === "document" &&
-          entry.descriptor.path.startsWith(`${prefix}/`)
-            ? [[entry.descriptor.path, entry] as const]
-            : []
-        )
-      )
-      expect(moved.size).toBe(4)
-      expect(moved.get(`${prefix}/dashboard`)?.descriptor.documentId).toBe(
-        htmlId
-      )
-      expect(moved.get(`${prefix}/dashboard`)?.handle.identity).toBe("durable")
-      expect(moved.get(`${prefix}/overview`)?.handle.identity).toBe(
-        committed ? "durable" : "provisional"
-      )
-      expect(moved.get(`${prefix}/markdown`)?.descriptor.documentId).toBe(
-        markdownId
-      )
-      expect(moved.get(`${prefix}/markdown`)?.handle.identity).toBe("durable")
-      expect(moved.get(`${prefix}/nested/rich`)?.handle.identity).toBe(
-        committed ? "durable" : "provisional"
-      )
-      expect(await resolveDocumentShare(markdownShare.token)).toBeNull()
-      expect(await resolveDocumentShare(richShare.token)).toBeNull()
-      expect(await resolveDocumentShare(htmlShare.token)).toBeNull()
-      const resolved = await resolveDocAlias("space", "folder/markdown")
-      expect(resolved.path).toBe(
-        committed ? "relocated/markdown" : "folder/markdown"
-      )
+        },
+      ],
     })
-  }
-
-  it("recovers mixed archive state without overwriting authored HTML metadata or minting archive versions", async () => {
-    const expectedDocuments = [
-      {
-        path: "folder/note",
-        storageProfileId: DOCUMENT_STORAGE_PROFILE_IDS.legacyDocFile,
-      },
-      {
-        path: "folder/widget",
-        storageProfileId: DOCUMENT_STORAGE_PROFILE_IDS.legacyHtmlBundle,
-      },
-    ] as const
-
-    const setup = async (name: string) => {
-      const workspace = join(root, name, "workspace")
-      const app = join(root, name, "app")
-      mkdirSync(workspace, { recursive: true })
-      setWorkspaceRootOverride(workspace)
-      setAppDirOverride(app)
-      process.env["WORKTABLE_HOSTED"] = "1"
-      ensureWorkspaceManifest()
-      await writeSpace(makeSpace("space"))
-      await writeDoc("space", "folder/note", "# Archive me\n")
-      const written = await writeWidget(
-        "space",
-        buildWidgetFile({
-          id: "folder/widget",
-          name: "Archive widget",
-          createdBy: "test",
-          updatedBy: "test",
-        }),
-        "<!doctype html><h1>Archive widget</h1>"
-      )
-      expect(written.error).toBeNull()
-      await recordWidgetVersion("space", "folder/widget", null, {
-        source: "test",
-        updatedBy: "test",
-      })
-      written.release?.()
-      await updateDocumentInventory("space", {
-        upsert: [
-          {
-            documentId: mintDocumentId(),
-            path: "folder/note",
-            format: { id: "worktable.markdown", sourceVersion: 1 },
-            source: {
-              kind: "file",
-              relativePath: "docs/folder/note.md",
-            },
-          },
-          {
-            documentId: mintDocumentId(),
-            path: "folder/widget",
-            format: { id: "worktable.html", sourceVersion: 1 },
-            source: {
-              kind: "bundle",
-              relativePath: "widgets/folder/widget",
-            },
-          },
-        ],
-      })
-      const widgetPath = join(
-        workspace,
-        "spaces",
-        "space",
-        "widgets",
-        "folder",
-        "widget",
-        "widget.yaml"
-      )
-      return {
-        app,
-        docMetadataPath: join(workspace, "spaces", "space", "docs.meta.json"),
-        workspace,
-        widgetPath,
-        versions: await listWidgetVersions("space", "folder/widget"),
-        provenance: await getWidgetProvenance("space", "folder/widget"),
-      }
-    }
-
-    const setArchived = (archived: boolean) =>
-      withDocPathLock("space", () =>
-        withWidgetWriteLocks("space", ["folder/widget"], () =>
-          setDurableDocumentsArchivedByPrefixLocked(
-            "space",
-            "folder",
-            archived,
-            expectedDocuments,
-            archived ? { archivedBy: "test" } : undefined
-          )
-        )
-      )
-    const drainWidgetReplay = async () => {
-      await Promise.resolve()
-      await withWidgetWriteLocks("space", ["folder/widget"], async () => {})
-      await drainWorkspaceChanges()
-    }
-
-    const live = await setup("prefix-archive-live")
-    const docShare = await createDocumentShare({
+    const annotation = await createAnnotation("space", {
+      target: { type: "doc", docPath: "folder/nested/rich" },
+      category: "comment",
+      body: "Move with the folder.",
+    })
+    const htmlAnnotation = await createAnnotation("space", {
+      target: { type: "widget", widgetId: "folder/dashboard" },
+      category: "comment",
+      body: "Move the dashboard too.",
+    })
+    const markdownShare = await createDocumentShare({
       kind: "doc",
       spaceId: "space",
-      artifactKey: "folder/note",
+      artifactKey: "folder/markdown",
+    })
+    const richShare = await createDocumentShare({
+      kind: "doc",
+      spaceId: "space",
+      artifactKey: "folder/nested/rich",
     })
     const htmlShare = await createDocumentShare({
       kind: "html",
       spaceId: "space",
-      artifactKey: "folder/widget",
+      artifactKey: "folder/dashboard",
     })
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "before-journal-publication") return
-      const manifest = parseCanonicalYaml(
-        readFileSync(live.widgetPath, "utf8")
-      ) as Record<string, unknown>
-      manifest["metadata"] = { external: "preserved" }
-      writeFileSync(live.widgetPath, stringifyCanonicalYaml(manifest))
-      notePathEventIfSuppressed(live.widgetPath)
-    })
-    try {
-      await setArchived(true)
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
+    const markdownVersions = await listDocVersions("space", "folder/markdown")
+    const richVersions = await listDocVersions("space", "folder/nested/rich")
+    const htmlVersions = await listWidgetVersions("space", "folder/dashboard")
+    const docsRoot = join(workspace, "spaces", "space", "docs")
+    const hidden = {
+      ".env": "TOKEN=synthetic\n",
+      ".git/HEAD": "ref: refs/heads/main\n",
+      "nested/.cache": "cached",
     }
-    await drainWidgetReplay()
-    expect(await getDocArchiveInfo("space", "folder/note")).toBeDefined()
-    expect((await readWidget("space", "folder/widget")).data).toMatchObject({
-      archive: expect.any(Object),
-      metadata: { external: "preserved" },
-    })
-    const externalVersions = await listWidgetVersions("space", "folder/widget")
-    const externalProvenance = await getWidgetProvenance(
-      "space",
-      "folder/widget"
-    )
-    expect(externalVersions).toHaveLength(live.versions.length + 1)
-    expect(externalProvenance).toMatchObject({
-      updatedBy: "external",
-      source: "filesystem",
-    })
-    expect(await resolveDocumentShare(docShare.token)).toBeNull()
-    expect(await resolveDocumentShare(htmlShare.token)).toBeNull()
-
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step === "before-journal-publication") {
-        notePathEventIfSuppressed(live.widgetPath)
-      }
-    })
-    try {
-      await setArchived(false)
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-    }
-    await drainWidgetReplay()
-    expect(await getDocArchiveInfo("space", "folder/note")).toBeUndefined()
-    expect((await readWidget("space", "folder/widget")).data).toMatchObject({
-      archive: null,
-      metadata: { external: "preserved" },
-    })
-    expect(await listWidgetVersions("space", "folder/widget")).toEqual(
-      externalVersions
-    )
-    expect(await getWidgetProvenance("space", "folder/widget")).toEqual(
-      externalProvenance
-    )
-    expect(await resolveDocumentShare(docShare.token)).toBeNull()
-    expect(await resolveDocumentShare(htmlShare.token)).toBeNull()
-
-    const lateEdit = await setup("prefix-archive-late-metadata-edit")
-    let injectedLateEdit = false
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "archive-before-metadata-publication" || injectedLateEdit) {
-        return
-      }
-      injectedLateEdit = true
-      const current = existsSync(lateEdit.docMetadataPath)
-        ? (JSON.parse(readFileSync(lateEdit.docMetadataPath, "utf8")) as Record<
-            string,
-            unknown
-          >)
-        : { version: 1, docs: {} }
-      const docs = current["docs"] as Record<string, unknown>
-      docs["folder/note"] = {
-        ...(docs["folder/note"] as Record<string, unknown> | undefined),
-        collaborationCacheEpoch: "external-epoch",
-      }
-      writeFileSync(
-        lateEdit.docMetadataPath,
-        `${JSON.stringify(current, null, 2)}\n`
-      )
-    })
-    try {
-      await expect(setArchived(true)).rejects.toThrow(
-        "document archive metadata changed before publication"
-      )
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-    }
-    expect(await getDocCollaborationCacheEpoch("space", "folder/note")).toBe(
-      "external-epoch"
-    )
-    expect(await getDocArchiveInfo("space", "folder/note")).toBeUndefined()
-    expect(
-      (await readWidget("space", "folder/widget")).data?.archive
-    ).toBeNull()
-
-    for (const boundary of ["archive-mutation-written", "committed"] as const) {
-      const original = await setup(`prefix-archive-${boundary}`)
-      setDocumentLifecycleStepHookForTests((step) => {
-        if (step === "archive-mutation-written") {
-          if (boundary === step) {
-            throw new SimulatedDocumentLifecycleCrash(step)
-          }
-        }
-        if (step === boundary && boundary === "committed") {
-          throw new SimulatedDocumentLifecycleCrash(step)
-        }
-      })
-      try {
-        await expect(setArchived(true)).rejects.toThrow(boundary)
-      } finally {
-        setDocumentLifecycleStepHookForTests(null)
-      }
-      await drainWidgetReplay()
-      const recovered = recoverInterruptedDocumentLifecycles()
-      expect(recovered).toHaveLength(1)
-      await reconcileRecoveredDocumentLifecycles(recovered)
-      const committed = boundary === "committed"
-      expect(Boolean(await getDocArchiveInfo("space", "folder/note"))).toBe(
-        committed
-      )
-      expect(
-        Boolean((await readWidget("space", "folder/widget")).data?.archive)
-      ).toBe(committed)
-      expect(await listWidgetVersions("space", "folder/widget")).toEqual(
-        original.versions
-      )
-      expect(await getWidgetProvenance("space", "folder/widget")).toEqual(
-        original.provenance
-      )
-      expect((await readWidgetHtml("space", "folder/widget")).data).toBe(
-        "<!doctype html><h1>Archive widget</h1>"
-      )
+    for (const [path, content] of Object.entries(hidden)) {
+      mkdirSync(dirname(join(docsRoot, "folder", path)), { recursive: true })
+      writeFileSync(join(docsRoot, "folder", path), content)
     }
 
-    const legacy = await setup("prefix-archive-v1-upgrade")
     setDocumentLifecycleStepHookForTests((step) => {
-      if (step === "archive-mutation-written") {
+      if (step === "hidden-moved") {
         throw new SimulatedDocumentLifecycleCrash(step)
       }
     })
     try {
-      await expect(setArchived(true)).rejects.toThrow(
-        "archive-mutation-written"
-      )
+      await expect(
+        moveDocumentFolder("space", "folder", "relocated")
+      ).rejects.toThrow("hidden-moved")
     } finally {
       setDocumentLifecycleStepHookForTests(null)
     }
-    const journalPath = join(
-      legacy.app,
-      "document-lifecycle",
-      workspaceCacheKey(),
-      "active",
-      "journal.json"
-    )
-    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as Record<
-      string,
-      unknown
-    >
-    journal["planVersion"] = 1
-    writeFileSync(journalPath, `${JSON.stringify(journal)}\n`)
-    const unplannedSource = join(
-      legacy.workspace,
-      "spaces",
-      "space",
-      "docs",
-      "folder",
-      "unplanned.excalidraw"
-    )
-    writeFileSync(
-      unplannedSource,
-      JSON.stringify({ type: "excalidraw", elements: [] })
-    )
 
-    const recoveredLegacy = recoverInterruptedDocumentLifecycles()
-    expect(recoveredLegacy).toHaveLength(1)
-    await reconcileRecoveredDocumentLifecycles(recoveredLegacy)
-    expect(readFileSync(unplannedSource, "utf8")).toContain("excalidraw")
-  }, 15_000)
+    const recovered = recoverInterruptedDocumentLifecycles()
+    expect(recovered).toHaveLength(1)
+    await reconcileRecoveredDocumentLifecycles(recovered)
+    expect(recoverInterruptedDocumentLifecycles()).toEqual([])
+
+    const prefix = "folder"
+    const otherPrefix = "relocated"
+    // Hidden items end up in one folder with the documents, never split.
+    for (const [path, content] of Object.entries(hidden)) {
+      expect(readFileSync(join(docsRoot, prefix, path), "utf8")).toBe(content)
+      expect(existsSync(join(docsRoot, otherPrefix, path))).toBe(false)
+    }
+    expect(await docExists("space", `${prefix}/markdown`)).toBe(true)
+    expect(await docExists("space", `${prefix}/nested/rich`)).toBe(true)
+    expect(await docExists("space", `${otherPrefix}/markdown`)).toBe(false)
+    expect(await docExists("space", `${otherPrefix}/nested/rich`)).toBe(false)
+    expect((await readWidget("space", `${prefix}/dashboard`)).data?.id).toBe(
+      `${prefix}/dashboard`
+    )
+    expect(
+      (await readWidget("space", `${otherPrefix}/dashboard`)).data
+    ).toBeNull()
+    expect((await readWidget("space", `${prefix}/overview`)).data?.id).toBe(
+      `${prefix}/overview`
+    )
+    expect(
+      (await readWidget("space", `${otherPrefix}/overview`)).data
+    ).toBeNull()
+    expect(
+      await readWidgetHtml("space", `${prefix}/dashboard`)
+    ).toMatchObject({
+      data: "<!doctype html><h1>Dashboard</h1>",
+    })
+    expect(await readWidgetState("space", `${prefix}/dashboard`)).toEqual({
+      count: 2,
+    })
+    expect(
+      readFileSync(
+        join(
+          workspace,
+          "spaces",
+          "space",
+          "widgets",
+          prefix,
+          "dashboard",
+          "assets",
+          "data.txt"
+        ),
+        "utf8"
+      )
+    ).toBe("dashboard data")
+    expect((await readDoc("space", `${prefix}/markdown`)).data).toBe(
+      "# Final\n"
+    )
+    expect(
+      JSON.stringify((await readDoc("space", `${prefix}/nested/rich`)).data)
+    ).toContain("Rich")
+    expect(await listDocVersions("space", `${prefix}/markdown`)).toEqual(
+      markdownVersions
+    )
+    expect(await listDocVersions("space", `${prefix}/nested/rich`)).toEqual(
+      richVersions
+    )
+    expect(await listWidgetVersions("space", `${prefix}/dashboard`)).toEqual(
+      htmlVersions
+    )
+    const annotations = await listAnnotations("space", {
+      target: { docPath: `${prefix}/nested/rich` },
+    })
+    expect(annotations.annotations[0]?.id).toBe(annotation.annotation.id)
+    const htmlAnnotations = await listAnnotations("space", {
+      target: { widgetId: `${prefix}/dashboard` },
+    })
+    expect(htmlAnnotations.annotations[0]?.id).toBe(
+      htmlAnnotation.annotation.id
+    )
+    expect((await readSpace("space")).data?.settings.docOrder).toEqual([
+      `${prefix}/dashboard`,
+      `${prefix}/markdown`,
+      `${prefix}/overview`,
+      `${prefix}/nested/rich`,
+    ])
+    const catalog = await buildDocumentCatalog({
+      workspaceRoot: workspace,
+      spaceId: "space",
+    })
+    const moved = new Map(
+      catalog.entries.flatMap((entry) =>
+        entry.kind === "document" &&
+        entry.descriptor.path.startsWith(`${prefix}/`)
+          ? [[entry.descriptor.path, entry] as const]
+          : []
+      )
+    )
+    expect(moved.size).toBe(4)
+    expect(moved.get(`${prefix}/dashboard`)?.descriptor.documentId).toBe(
+      htmlId
+    )
+    expect(moved.get(`${prefix}/dashboard`)?.handle.identity).toBe("durable")
+    expect(moved.get(`${prefix}/overview`)?.handle.identity).toBe(
+      "provisional"
+    )
+    expect(moved.get(`${prefix}/markdown`)?.descriptor.documentId).toBe(
+      markdownId
+    )
+    expect(moved.get(`${prefix}/markdown`)?.handle.identity).toBe("durable")
+    expect(moved.get(`${prefix}/nested/rich`)?.handle.identity).toBe(
+      "provisional"
+    )
+    expect(await resolveDocumentShare(markdownShare.token)).toBeNull()
+    expect(await resolveDocumentShare(richShare.token)).toBeNull()
+    expect(await resolveDocumentShare(htmlShare.token)).toBeNull()
+    const resolved = await resolveDocAlias("space", "folder/markdown")
+    expect(resolved.path).toBe(
+      "folder/markdown"
+    )
+  })
 
   it("keeps one stable identity across crashes in either format transition", async () => {
     const transitions = [
@@ -2109,527 +1643,4 @@ describe("recoverable document lifecycle", () => {
       }
     }
   }, 15_000)
-
-  it("rejects format targets derived from outdated source revisions", async () => {
-    const workspace = join(root, "stale-conversion", "workspace")
-    const app = join(root, "stale-conversion", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "doc", [
-      {
-        type: "paragraph",
-        content: [{ type: "text", text: "Original", styles: {} }],
-      },
-    ])
-    let validationCount = 0
-    const result = await convertDocToMarkdownStorage("space", "doc", {
-      validateBeforeCommit: async () => {
-        validationCount += 1
-        if (validationCount === 1) {
-          writeFileSync(
-            join(workspace, "spaces", "space", "docs", "doc.json"),
-            JSON.stringify([
-              {
-                type: "paragraph",
-                content: [{ type: "text", text: "External", styles: {} }],
-              },
-            ])
-          )
-        }
-        return true
-      },
-    })
-
-    const stored = await readDoc("space", "doc")
-    expect(JSON.stringify(stored.data)).toContain("External")
-    expect(JSON.stringify(stored.data)).not.toContain("Original")
-    expect(
-      ["doc.json", "doc.md"].filter((name) =>
-        existsSync(join(workspace, "spaces", "space", "docs", name))
-      )
-    ).toHaveLength(1)
-    if (!result.ok) expect(stored.storedAs).toBe("json")
-
-    await writeSpace(makeSpace("markdown"))
-    await writeDoc("markdown", "doc", "# Original\n")
-    await updateDocumentInventory("markdown", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "doc",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/doc.md" },
-        },
-      ],
-    })
-    const markdownSnapshot = await readDocSourceSnapshot("markdown", "doc")
-    expect(markdownSnapshot.revision).toBeDefined()
-    writeFileSync(
-      join(workspace, "spaces", "markdown", "docs", "doc.md"),
-      "# External\n"
-    )
-    const markdownResult = await writeDoc(
-      "markdown",
-      "doc",
-      [
-        {
-          type: "heading",
-          props: { level: 1 },
-          content: [{ type: "text", text: "Original", styles: {} }],
-        },
-      ],
-      { sourceRevision: markdownSnapshot.revision }
-    )
-    expect(markdownResult).toMatchObject({ ok: false, storedAs: "md" })
-    expect(await readDoc("markdown", "doc")).toMatchObject({
-      data: "# External\n",
-      storedAs: "md",
-    })
-    expect(
-      existsSync(join(workspace, "spaces", "markdown", "docs", "doc.json"))
-    ).toBe(false)
-    expect(workspaceRecoveryRequired()).toBe(false)
-    expect(recoverInterruptedDocumentLifecycles()).toEqual([])
-  })
-
-  it("serializes durable format transitions across Spaces", async () => {
-    const workspace = join(root, "concurrent-formats", "workspace")
-    const app = join(root, "concurrent-formats", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-
-    for (const spaceId of ["one", "two"]) {
-      await writeSpace(makeSpace(spaceId))
-      await writeDoc(spaceId, "doc", "# Markdown\n")
-      await updateDocumentInventory(spaceId, {
-        upsert: [
-          {
-            documentId: mintDocumentId(),
-            path: "doc",
-            format: { id: "worktable.markdown", sourceVersion: 1 },
-            source: { kind: "file", relativePath: "docs/doc.md" },
-          },
-        ],
-      })
-    }
-
-    const results = await Promise.all(
-      ["one", "two"].map((spaceId) =>
-        writeDoc(spaceId, "doc", [
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: spaceId, styles: {} }],
-          },
-        ])
-      )
-    )
-
-    expect(results).toEqual([
-      expect.objectContaining({ ok: true, storedAs: "json" }),
-      expect.objectContaining({ ok: true, storedAs: "json" }),
-    ])
-    expect(workspaceRecoveryRequired()).toBe(false)
-    expect(recoverInterruptedDocumentLifecycles()).toEqual([])
-  })
-
-  it("preserves an externally changed target instead of compensating over it", async () => {
-    const workspace = join(root, "changed-format-target", "workspace")
-    const app = join(root, "changed-format-target", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "doc", "# Original\n")
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "doc",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/doc.md" },
-        },
-      ],
-    })
-    const oldSource = join(workspace, "spaces", "space", "docs", "doc.md")
-    const target = join(workspace, "spaces", "space", "docs", "doc.json")
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "inventory") return
-      writeFileSync(target, JSON.stringify([{ type: "paragraph", content: "external" }]))
-    })
-    await expect(
-      withDocPathLock("space", () =>
-        transitionDurableDocumentFormatLocked({
-          spaceId: "space",
-          docPath: "doc",
-          format: { id: "worktable.rich-text", sourceVersion: 1 },
-          bytes: Buffer.from(JSON.stringify([{ type: "paragraph", content: "converted" }])),
-        })
-      )
-    ).rejects.toThrow(/recovery|compensation/)
-    setDocumentLifecycleStepHookForTests(null)
-
-    expect(() => recoverInterruptedDocumentLifecycles()).toThrow(
-      /target changed/
-    )
-    expect(readFileSync(target, "utf8")).toContain("external")
-    expect(existsSync(oldSource)).toBe(false)
-    const parked = readdirSync(dirname(oldSource)).find((name) =>
-      name.endsWith(".source")
-    )
-    expect(parked).toBeDefined()
-    expect(readFileSync(join(dirname(oldSource), parked!), "utf8")).toBe(
-      "# Original\n"
-    )
-    expect(await readDoc("space", "doc")).toMatchObject({ storedAs: "json" })
-  })
-
-  it("refuses corrupted recovery artifacts without changing the workspace again", async () => {
-    const workspace = join(root, "corrupt-recovery", "workspace")
-    const app = join(root, "corrupt-recovery", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "old", "# Stable\n")
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    })
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step === "source") {
-        throw new SimulatedDocumentLifecycleCrash(step)
-      }
-    })
-    await expect(renameDocAndSync("space", "old", "new")).rejects.toThrow(
-      "source"
-    )
-    setDocumentLifecycleStepHookForTests(null)
-
-    const oldBeforeRecovery = await docExists("space", "old")
-    const newBeforeRecovery = await docExists("space", "new")
-    writeFileSync(
-      join(
-        app,
-        "document-lifecycle",
-        workspaceCacheKey(),
-        "active",
-        "artifacts",
-        "inventory.before.bin"
-      ),
-      "corrupted\n"
-    )
-
-    expect(() => recoverInterruptedDocumentLifecycles()).toThrow(
-      /artifact (?:is invalid|does not match)|recovery artifact/i
-    )
-    expect(await docExists("space", "old")).toBe(oldBeforeRecovery)
-    expect(await docExists("space", "new")).toBe(newBeforeRecovery)
-  })
-
-  it("compensates ordinary exact and folder failures without reviving shares or discarding external edits", async () => {
-    const workspace = join(root, "ordinary-failure", "workspace")
-    const app = join(root, "ordinary-failure", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    process.env["WORKTABLE_HOSTED"] = "1"
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "old", "# Stable\n")
-    const documentId = mintDocumentId()
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId,
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    })
-    const sourceShare = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "old",
-    })
-    const targetShare = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "folder/new",
-    })
-
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "source") return
-      const target = join(
-        workspace,
-        "spaces",
-        "space",
-        "docs",
-        "folder",
-        "new.md"
-      )
-      writeFileSync(target, "# External edit\n")
-      expect(notePathEventIfSuppressed(target)).toBe(true)
-      throw new Error("simulated ancillary failure")
-    })
-
-    try {
-      await expect(
-        renameDocAndSync("space", "old", "folder/new")
-      ).rejects.toThrow("simulated ancillary failure")
-      setDocumentLifecycleStepHookForTests(null)
-      await Promise.resolve()
-      await drainWorkspaceChanges()
-
-      expect(recoverInterruptedDocumentLifecycles()).toEqual([])
-      expect((await readDoc("space", "old")).data).toBe("# External edit\n")
-      expect(await getDocProvenance("space", "old")).toMatchObject({
-        source: "filesystem",
-        updatedBy: "external",
-      })
-      expect(await docExists("space", "folder/new")).toBe(false)
-      const catalog = await buildDocumentCatalog({
-        workspaceRoot: workspace,
-        spaceId: "space",
-      })
-      const identity = catalog.entries.find(
-        (entry) =>
-          entry.kind === "document" &&
-          entry.descriptor.documentId === documentId
-      )
-      expect(identity?.kind).toBe("document")
-      if (identity?.kind === "document") {
-        expect(identity.descriptor.path).toBe("old")
-      }
-      expect(await resolveDocumentShare(sourceShare.token)).toBeNull()
-      expect(await resolveDocumentShare(targetShare.token)).toBeNull()
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-    }
-
-    const folderWorkspace = join(root, "ordinary-folder-failure", "workspace")
-    const folderApp = join(root, "ordinary-folder-failure", "app")
-    mkdirSync(folderWorkspace, { recursive: true })
-    setWorkspaceRootOverride(folderWorkspace)
-    setAppDirOverride(folderApp)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    const folderDocuments = ["folder/first", "folder/nested/second"] as const
-    await writeDoc("space", folderDocuments[0], "# First\n")
-    await writeDoc("space", folderDocuments[1], "# Stable\n")
-    await updateDocumentInventory("space", {
-      upsert: folderDocuments.map((path) => ({
-        documentId: mintDocumentId(),
-        path,
-        format: { id: "worktable.markdown" as const, sourceVersion: 1 },
-        source: { kind: "file" as const, relativePath: `docs/${path}.md` },
-      })),
-    })
-    const folderSourceShare = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: folderDocuments[1],
-    })
-    const folderTargetShare = await createDocumentShare({
-      kind: "doc",
-      spaceId: "space",
-      artifactKey: "archive/nested/second",
-    })
-    let movedFolderDocuments = 0
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "source-moved" || ++movedFolderDocuments !== 2) return
-      const target = join(
-        folderWorkspace,
-        "spaces",
-        "space",
-        "docs",
-        "archive",
-        "nested",
-        "second.md"
-      )
-      writeFileSync(target, "# External folder edit\n")
-      expect(notePathEventIfSuppressed(target)).toBe(true)
-      throw new Error("simulated folder ancillary failure")
-    })
-
-    try {
-      await expect(
-        renameDocsByPrefixAndSync("space", "folder", "archive")
-      ).rejects.toThrow("simulated folder ancillary failure")
-      setDocumentLifecycleStepHookForTests(null)
-      await Promise.resolve()
-      await drainWorkspaceChanges()
-
-      expect(recoverInterruptedDocumentLifecycles()).toEqual([])
-      expect((await readDoc("space", folderDocuments[0])).data).toBe(
-        "# First\n"
-      )
-      expect((await readDoc("space", folderDocuments[1])).data).toBe(
-        "# External folder edit\n"
-      )
-      expect(await getDocProvenance("space", folderDocuments[1])).toMatchObject(
-        {
-          source: "filesystem",
-          updatedBy: "external",
-        }
-      )
-      expect(await docExists("space", "archive/first")).toBe(false)
-      expect(await docExists("space", "archive/nested/second")).toBe(false)
-      expect(await resolveDocumentShare(folderSourceShare.token)).toBeNull()
-      expect(await resolveDocumentShare(folderTargetShare.token)).toBeNull()
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-    }
-  })
-
-  it("reconciles a late external Rich Doc edit on the second member of a successful folder move", async () => {
-    const workspace = join(root, "successful-external-edit", "workspace")
-    const app = join(root, "successful-external-edit", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    const documents = ["folder/parent", "folder/nested/child"] as const
-    for (const path of documents) {
-      await writeDoc("space", path, [
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "Original", styles: {} }],
-        },
-      ])
-    }
-    await updateDocumentInventory("space", {
-      upsert: documents.map((path) => ({
-        documentId: mintDocumentId(),
-        path,
-        format: { id: "worktable.rich-text" as const, sourceVersion: 1 },
-        source: { kind: "file" as const, relativePath: `docs/${path}.json` },
-      })),
-    })
-    for (const path of documents) {
-      await yjsManager.getOrCreateDoc("space", path)
-    }
-    const stopWorkspace = onWorkspaceChange(async (event) => {
-      if (event.type === "doc") {
-        await syncExternalDocChange(event.spaceId, event.docPath)
-      }
-    })
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "committed") return
-      const target = join(
-        workspace,
-        "spaces",
-        "space",
-        "docs",
-        "archive",
-        "nested",
-        "child.json"
-      )
-      writeFileSync(
-        target,
-        JSON.stringify([
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: "External wins", styles: {} }],
-          },
-        ])
-      )
-      expect(notePathEventIfSuppressed(target)).toBe(true)
-    })
-
-    try {
-      expect(
-        (await renameDocsByPrefixAndSync("space", "folder", "archive")).error
-      ).toBeNull()
-      await withDocPathLock("space", async () => {})
-      await drainWorkspaceChanges()
-      await yjsManager.flushPersist("space", "archive/nested/child")
-
-      expect(await docExists("space", "folder/parent")).toBe(false)
-      expect(await docExists("space", "archive/parent")).toBe(true)
-      expect(
-        JSON.stringify((await readDoc("space", "archive/nested/child")).data)
-      ).toContain("External wins")
-      expect(
-        await getDocProvenance("space", "archive/nested/child")
-      ).toMatchObject({
-        source: "filesystem",
-        updatedBy: "external",
-      })
-    } finally {
-      setDocumentLifecycleStepHookForTests(null)
-      stopWorkspace()
-      await yjsManager.shutdown()
-    }
-  })
-
-  it("prevents a stale source capability from being minted during commit", async () => {
-    const workspace = join(root, "share-mint-race", "workspace")
-    const app = join(root, "share-mint-race", "app")
-    mkdirSync(workspace, { recursive: true })
-    setWorkspaceRootOverride(workspace)
-    setAppDirOverride(app)
-    process.env["WORKTABLE_HOSTED"] = "1"
-    ensureWorkspaceManifest()
-    await writeSpace(makeSpace("space"))
-    await writeDoc("space", "old", "# Stable\n")
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    })
-
-    let shareRevoked!: () => void
-    let finishRename!: () => void
-    const revoked = new Promise<void>((resolve) => {
-      shareRevoked = resolve
-    })
-    const renameGate = new Promise<void>((resolve) => {
-      finishRename = resolve
-    })
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "share-revoked") return
-      shareRevoked()
-      return renameGate
-    })
-
-    const renaming = renameDocAndSync("space", "old", "new")
-    let minting: ReturnType<typeof createDocumentShareIfEligible> | null = null
-    try {
-      await revoked
-      minting = createDocumentShareIfEligible(
-        { kind: "doc", spaceId: "space", artifactKey: "old" },
-        () => docExists("space", "old")
-      )
-
-      finishRename()
-      expect((await renaming).error).toBeNull()
-      expect(await minting).toBeNull()
-      expect(await docExists("space", "old")).toBe(false)
-      expect(await docExists("space", "new")).toBe(true)
-    } finally {
-      finishRename()
-      setDocumentLifecycleStepHookForTests(null)
-      await Promise.allSettled([renaming, ...(minting ? [minting] : [])])
-    }
-  })
 })

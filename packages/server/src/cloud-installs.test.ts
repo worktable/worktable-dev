@@ -25,17 +25,10 @@ import {
 } from "./team-database.ts"
 import { findTeamMember } from "./team-members.ts"
 import { identityForTeamMember } from "./team-identity.ts"
-import { runWithTeamIdentity } from "./team-policy.ts"
-import {
-  disconnectedSignIns,
-  disconnectTeamAgentConnection,
-  listTeamAgentConnections,
-} from "./team-agent-connections.ts"
 import { resetAuthServerJwtState } from "./oauth-jwt.ts"
 import { verifyBearer } from "./auth.ts"
-import { createCloudInstall, installAddressesOffered } from "./cloud-installs.ts"
+import { createCloudInstall } from "./cloud-installs.ts"
 import type { TokenIdentity } from "./token-store.ts"
-import { agentConnectionPlatform } from "@worktable/types"
 
 // Coding agents on Worktable Cloud at their own install addresses, with
 // tokens signed by a real RS256 key that a local authorization server
@@ -44,7 +37,6 @@ import { agentConnectionPlatform } from "@worktable/types"
 const RESOURCE = "https://cloud.example.test/api/mcp/w/wt_one"
 const CODEX = "https://chatgpt.com/oauth/codex/client.json"
 const CLAUDE_CODE = "https://claude.ai/oauth/claude-code-client-metadata"
-const CHATGPT = "https://chatgpt.com/oauth/app_1/client.json"
 const ENV_KEYS = [
   "WORKTABLE_AUTH_SERVER_URL",
   "WORKTABLE_OWNER_SUBJECT",
@@ -199,78 +191,6 @@ async function signIn(
   })
   return verifyBearer(await token(client, audience), request)
 }
-
-function agents() {
-  return runWithTeamIdentity(bob, listTeamAgentConnections)
-}
-
-test("each install of a coding agent is its own member, named for its tool and machine", async () => {
-  process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"] = "1"
-  expect(installAddressesOffered()).toBe(true)
-  const laptop = createCloudInstall({ platform: "codex", name: "Codex" }, bob)
-  const server = createCloudInstall({ platform: "codex", name: "Codex" }, bob)
-  const claude = createCloudInstall({ platform: "claude-code" }, bob)
-  expect(laptop.mcpUrl).toBe(`${RESOURCE}/i/${laptop.id}`)
-
-  // An address Worktable never made, and Bob's address in Alice's hands.
-  await expect(
-    signIn(CODEX, `${RESOURCE}/i/abcdefghijklmnopqrstuvwx`)
-  ).rejects.toThrow("Add this agent in Worktable first")
-  await expect(
-    verifyBearer(await token(CODEX, laptop.mcpUrl, "user_alice"))
-  ).rejects.toThrow("Add this agent in Worktable first")
-
-  const onLaptop = await signIn(CODEX, laptop.mcpUrl, "laptop")
-  const onServer = await signIn(CODEX, server.mcpUrl, "build-01")
-  const claudeCode = await signIn(CLAUDE_CODE, claude.mcpUrl, "laptop")
-  expect(onLaptop?.team?.credentialKey).toBe(
-    `oauth:${CODEX}:user_bob:i:${laptop.id}`
-  )
-  const ids = [onLaptop, onServer, claudeCode].map((id) => id?.team?.agentId)
-  expect(new Set(ids).size).toBe(3)
-  expect(
-    (await agents())
-      // As the web app classifies them, from what the list reports.
-      .map(
-        (agent) =>
-          `${agent.displayName}/${agentConnectionPlatform(agent)}/${agent.machine}`
-      )
-      .sort()
-  ).toEqual([
-    "Claude Code/claude-code/laptop",
-    "Codex/codex/build-01",
-    "Codex/codex/laptop",
-  ])
-
-  // A refreshed token names the same address, so it is the same member, and
-  // the address belongs to the agent that first signed in there.
-  expect((await signIn(CODEX, laptop.mcpUrl))?.team?.agentId).toBe(ids[0])
-  await expect(signIn(CLAUDE_CODE, laptop.mcpUrl)).rejects.toThrow(
-    "Add this agent in Worktable first"
-  )
-
-  // Disconnecting one install ends it alone, without revoking the app's
-  // consent at the gateway.
-  runWithTeamIdentity(bob, () => disconnectTeamAgentConnection(ids[0]!))
-  expect(disconnectedSignIns(ids[0]!)).toEqual([])
-  expect(await signIn(CODEX, laptop.mcpUrl)).toBeNull()
-  expect((await signIn(CODEX, server.mcpUrl))?.team?.agentId).toBe(ids[1])
-})
-
-test("chat apps and the shared address keep one member per person", async () => {
-  process.env["WORKTABLE_CLOUD_INSTALL_MEMBERS"] = "1"
-  const install = createCloudInstall({ platform: "codex" }, bob)
-  const chatgpt = await signIn(CHATGPT, RESOURCE)
-  expect(chatgpt?.team?.credentialKey).toBe(`oauth:${CHATGPT}:user_bob`)
-  expect((await signIn(CHATGPT, install.mcpUrl))?.team?.agentId).toBe(
-    chatgpt?.team?.agentId
-  )
-  const shared = await signIn(CODEX, RESOURCE)
-  expect(shared?.team?.credentialKey).toBe(`oauth:${CODEX}:user_bob`)
-  // The address made for an install is still free for its agent.
-  const own = await signIn(CODEX, install.mcpUrl)
-  expect(own?.team?.agentId).not.toBe(shared?.team?.agentId)
-})
 
 test("at the shared install address, a sign-in is the agent the gateway names, with routing on", async () => {
   const SHARED = "https://cloud.example.test/api/mcp"

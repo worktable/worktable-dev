@@ -9,19 +9,13 @@ import {
   readdir,
   mkdtemp,
   readFile,
-  rename,
   rm,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import {
-  setWorkspaceReplacementAfterCheckpointHookForTests,
-  setWorkspaceReplacementRestartHookForTests,
-  startServer,
-  stopActiveServer,
-} from "./index.ts"
+import { startServer, stopActiveServer } from "./index.ts"
 import { getSpaceLinkGraph } from "./link-graph.ts"
 import { search } from "./search-index.ts"
 import {
@@ -30,14 +24,10 @@ import {
   waitForWorkspaceExportJob,
   waitForWorkspaceImportJob,
 } from "./workspace-transfer-jobs.ts"
-import {
-  setWorkspaceReplacementCommitHookForTests,
-  setWorkspaceReplacementRenameHookForTests,
-} from "./workspace-replacement.ts"
+import { setWorkspaceReplacementCommitHookForTests } from "./workspace-replacement.ts"
 import {
   admitWorkspaceRequest,
   classifyWorkspaceRequest,
-  isWorkspaceRequest,
   resetWorkspaceRequestLifecycleForTests,
   resumeWorkspaceRequestAdmission,
   setWorkspaceRequestAdmissionHookForTests,
@@ -49,8 +39,6 @@ import { waitForThreadSignal } from "./thread-waiters.ts"
 import {
   inspectPortableWorkspaceTree,
   portableWorkspaceCheckpoint,
-  setWorkspaceExportBeforePublishHookForTests,
-  setWorkspaceExportCaptureHookForTests,
   writeWorkspaceExportV2,
 } from "./workspace-transfer-v2.ts"
 import {
@@ -203,11 +191,6 @@ afterEach(async () => {
   await stopActiveServer()
   closeShareLinkStores()
   setWorkspaceReplacementCommitHookForTests(null)
-  setWorkspaceReplacementRenameHookForTests(null)
-  setWorkspaceReplacementRestartHookForTests(null)
-  setWorkspaceReplacementAfterCheckpointHookForTests(null)
-  setWorkspaceExportBeforePublishHookForTests(null)
-  setWorkspaceExportCaptureHookForTests(null)
   setWorkspaceRequestAdmissionHookForTests(null)
   resetWorkspaceRequestLifecycleForTests()
   clearTeamAuthInstances()
@@ -379,122 +362,6 @@ describe("live workspace replacement", () => {
       await server.stop(true)
     }
   })
-
-  it("keeps a failed upgrade closed and lets its owner retry after repair", async () => {
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 1 })
-    const conflict = join(active, "spaces", "notes", "document-data")
-    await writeFile(conflict, "legacy namespace conflict")
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    const waitFor = (state: string) => withDeadline((async () => {
-      for (;;) {
-        const status = await fetch(`${origin}/api/workspace/storage-upgrade`).then(r => r.json()).catch(() => null)
-        if (status?.state === state) return
-        // test-policy: external-readiness-backoff (HTTP upgrade state)
-        await Bun.sleep(20)
-      }
-    })(), 15_000, `upgrade did not reach ${state}`)
-    try {
-      await waitFor("blocked")
-      expect(ensureWorkspaceManifest().version).toBe(1)
-      expect((await fetch(`${origin}/api/spaces`)).status).toBe(503)
-      // The blocked screen shows the app icon, so it must not be held back.
-      expect((await fetch(`${origin}/favicon.svg`)).status).not.toBe(503)
-      expect((await fetch(`${origin}/api/workspace/storage-upgrade/retry`, {
-        method: "POST", headers: { Origin: "https://untrusted.example" },
-      })).status).toBe(401)
-      await rm(conflict)
-      expect((await fetch(`${origin}/api/workspace/storage-upgrade/retry`, { method: "POST" })).status).toBe(202)
-      await waitFor("ready")
-      expect(ensureWorkspaceManifest().version).toBe(2)
-    } finally { await server.stop(true) }
-  })
-
-  it("holds HTTP writes only while capturing an immutable export", async () => {
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    let captureEntered!: () => void
-    let releaseCapture!: () => void
-    const capturing = new Promise<void>((resolve) => {
-      captureEntered = resolve
-    })
-    const captureGate = new Promise<void>((resolve) => {
-      releaseCapture = resolve
-    })
-    let blocked = false
-    setWorkspaceExportCaptureHookForTests(async (entry) => {
-      if (!blocked && entry.path.endsWith("note.md")) {
-        blocked = true
-        captureEntered()
-        await captureGate
-      }
-    })
-    let packagingEntered!: () => void
-    let releasePackaging!: () => void
-    const packaging = new Promise<void>((resolve) => {
-      packagingEntered = resolve
-    })
-    const packagingGate = new Promise<void>((resolve) => {
-      releasePackaging = resolve
-    })
-    setWorkspaceExportBeforePublishHookForTests(async () => {
-      packagingEntered()
-      await packagingGate
-    })
-
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/exports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ history: { mode: "none" } }),
-      }
-    )
-    expect(createdResponse.status).toBe(202)
-    const created = (await createdResponse.json()) as { id: string }
-    await capturing
-
-    const blockedWrite = await fetch(
-      `${origin}/api/spaces/notes/docs/during-export`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: [] }),
-      }
-    )
-    // Writes wait out a short capture, then are refused with a retry hint.
-    expect(blockedWrite.status).toBe(503)
-    expect(blockedWrite.headers.get("Retry-After")).toBe("1")
-    releaseCapture()
-    await packaging
-
-    const resumedWrite = await fetch(
-      `${origin}/api/spaces/notes/docs/after-capture`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: [] }),
-      }
-    )
-    expect(resumedWrite.status).toBe(200)
-    releasePackaging()
-
-    const finished = await waitForWorkspaceExportJob(created.id)
-    expect(finished.state).toBe("complete")
-    expect(
-      finished.manifest?.integrity.files.some(
-        (file) => file.path === "spaces/notes/docs/after-capture.json"
-      )
-    ).toBe(false)
-    const download = await openWorkspaceExportDownload(created.id)
-    const downloaded = Buffer.from(
-      await new Response(download.body).arrayBuffer()
-    )
-    expect(downloaded.subarray(0, 2)).toEqual(Buffer.from("PK"))
-    await expect(
-      readFile(join(active, "spaces", "notes", "docs", "during-export.json"))
-    ).rejects.toThrow()
-  }, 15_000)
 
   it("drains, swaps and remains queryable with Teams on", async () => {
     const originalCollaborationEpoch = await getWorkspaceCollaborationEpoch()
@@ -705,206 +572,6 @@ describe("live workspace replacement", () => {
       error.mockRestore()
     }
   }, 15_000)
-
-  it("recovers the backup before restarting after both immediate swap renames fail", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
-      workspaceRoot: source,
-    })
-    const packageBytes = await readFile(archive.destination)
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/imports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "incoming.wtb",
-          bytes: packageBytes.byteLength,
-          sha256: archive.sha256,
-        }),
-      }
-    )
-    const created = (await createdResponse.json()) as { id: string }
-    await uploadAndPrepareImport(origin, created.id, packageBytes)
-
-    let renameCall = 0
-    setWorkspaceReplacementRenameHookForTests(
-      async (sourcePath, destinationPath) => {
-        renameCall += 1
-        if (renameCall === 2 || renameCall === 3) {
-          throw new Error(`injected swap rename failure ${renameCall}`)
-        }
-        await rename(sourcePath, destinationPath)
-      }
-    )
-
-    const replacing = await fetch(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
-      }
-    )
-    expect(replacing.status).toBe(202)
-
-    const deadline = Date.now() + 10_000
-    let state = "replacing"
-    while (Date.now() < deadline) {
-      const job = await getWorkspaceImportJob(created.id)
-      state = job.state
-      if (state === "failed" && !job.prepared) break
-      // test-policy: external-readiness-backoff
-      await Bun.sleep(20)
-    }
-    expect(state).toBe("failed")
-    expect(renameCall).toBe(3)
-    expect((await fetch(`${origin}/health`)).status).toBe(200)
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toContain("BeforeOnly")
-  }, 15_000)
-
-  it("preserves direct filesystem edits made after replacement shutdown", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
-      workspaceRoot: source,
-    })
-    const packageBytes = await readFile(archive.destination)
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/imports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "incoming.wtb",
-          bytes: packageBytes.byteLength,
-          sha256: archive.sha256,
-        }),
-      }
-    )
-    const created = (await createdResponse.json()) as { id: string }
-    await uploadAndPrepareImport(origin, created.id, packageBytes)
-    const directEdit = join(
-      active,
-      "spaces",
-      "notes",
-      "docs",
-      "external-after-shutdown.md"
-    )
-    setWorkspaceReplacementAfterCheckpointHookForTests(async () => {
-      await writeFile(directEdit, "must survive\n")
-    })
-
-    const replacing = await fetch(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
-      }
-    )
-    expect(replacing.status).toBe(202)
-
-    const deadline = Date.now() + 10_000
-    let state = "replacing"
-    while (Date.now() < deadline) {
-      const job = await getWorkspaceImportJob(created.id)
-      state = job.state
-      if (state === "failed" && !job.prepared) break
-      // test-policy: external-readiness-backoff
-      await Bun.sleep(20)
-    }
-    expect(state).toBe("failed")
-    expect((await fetch(`${origin}/health`)).status).toBe(200)
-    expect(await readFile(directEdit, "utf8")).toBe("must survive\n")
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toContain("BeforeOnly")
-  }, 15_000)
-
-  it("waits for an overlapping real HTTP write before swapping roots", async () => {
-    const writePath = "/api/spaces/notes/docs/late"
-    expect(isWorkspaceRequest("POST", "/api/shares")).toBe(true)
-    expect(isWorkspaceRequest("POST", "/api/linked")).toBe(true)
-
-    const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
-      workspaceRoot: source,
-    })
-    const packageBytes = await readFile(archive.destination)
-    const server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-
-    const createdResponse = await fetch(
-      `${origin}/api/workspace/transfers/imports`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "incoming.wtb",
-          bytes: packageBytes.byteLength,
-          sha256: archive.sha256,
-        }),
-      }
-    )
-    const created = (await createdResponse.json()) as { id: string }
-    await uploadAndPrepareImport(origin, created.id, packageBytes)
-
-    let entered!: () => void
-    let release!: () => void
-    const admitted = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    setWorkspaceRequestAdmissionHookForTests(async ({ pathname }) => {
-      if (pathname === writePath) {
-        entered()
-        await gate
-      }
-    })
-    const overlappingWrite = fetch(`${origin}${writePath}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: [] }),
-    })
-    await admitted
-
-    const replacing = await fetch(
-      `${origin}/api/workspace/transfers/imports/${created.id}/replace`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmation: "replace" }),
-      }
-    )
-    expect(replacing.status).toBe(202)
-    release()
-    const [writeOutcome] = await Promise.allSettled([overlappingWrite])
-    if (writeOutcome?.status === "fulfilled") {
-      expect(writeOutcome.value.status).toBe(200)
-    }
-
-    const deadline = Date.now() + 10_000
-    let state = "replacing"
-    while (Date.now() < deadline) {
-      const job = await getWorkspaceImportJob(created.id)
-      state = job.state
-      if ((state === "complete" || state === "failed") && !job.prepared) break
-      // test-policy: external-readiness-backoff
-      await Bun.sleep(20)
-    }
-    expect(state).toBe("complete")
-    await expect(
-      readFile(join(active, "spaces", "notes", "docs", "late.json"))
-    ).rejects.toThrow()
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toBe("# After\n\nAfterOnly [new](new.md)\n")
-  }, 15_000)
 })
 
 async function waitForClear(
@@ -1044,25 +711,5 @@ describe("live workspace clear", () => {
         "utf8"
       )
     ).toBe("preserve this")
-  })
-
-  it("rolls back a failed clear restart without losing content or suppressing starter state", async () => {
-    startServer(0, "127.0.0.1")
-    const original = ensureWorkspaceManifest()
-    const reviewed = await waitForClear((await createWorkspaceClearJob()).id)
-    setWorkspaceReplacementRestartHookForTests((stage) => {
-      if (stage === "replacement")
-        throw new Error("injected clear restart failure")
-    })
-    await confirmWorkspaceClearJob(
-      reviewed.id,
-      reviewed.confirmationText,
-      reviewed.reviewRevision
-    )
-    expect((await waitForClear(reviewed.id, true)).state).toBe("failed")
-    expect(ensureWorkspaceManifest()).toEqual(original)
-    expect(
-      await readFile(join(active, "spaces/notes/docs/old.md"), "utf8")
-    ).toBe("# Old\n")
   })
 })

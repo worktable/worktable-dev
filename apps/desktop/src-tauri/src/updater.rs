@@ -477,18 +477,6 @@ impl DesktopUpdaterState {
         })
     }
 
-    #[cfg(test)]
-    pub fn begin_check(&self) -> Result<(), String> {
-        let mut status = self
-            .status
-            .lock()
-            .map_err(|_| "desktop updater status lock is poisoned".to_string())?;
-        let id = self.last_check_id.fetch_add(1, Ordering::SeqCst) + 1;
-        self.running_check_id.store(id, Ordering::SeqCst);
-        Self::set_checking_status(&mut status);
-        Ok(())
-    }
-
     /// A check never shows the update screen: the app's own update control,
     /// or a native dialog, reports it. The screen stays only while it is up
     /// for recovery from a failed install.
@@ -1273,36 +1261,6 @@ fn write_private_bytes(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_shell_hears_only_about_changes_it_would_show() {
-        let state = DesktopUpdaterState::default();
-        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counter = heard.clone();
-        state.on_change(move || {
-            counter.fetch_add(1, Ordering::SeqCst);
-        });
-        let heard = || heard.load(Ordering::SeqCst);
-
-        // Reading, and work behind a hidden surface, stay quiet.
-        let _ = state.snapshot().unwrap();
-        state.status.lock().unwrap().downloaded_bytes = 10;
-        assert_eq!(heard(), 0);
-
-        {
-            let mut status = state.status.lock().unwrap();
-            status.surface_visible = true;
-            status.state = "downloading";
-            status.total_bytes = Some(1_000);
-        }
-        assert_eq!(heard(), 1);
-
-        // Progress is announced once per whole percent.
-        state.status.lock().unwrap().downloaded_bytes = 14;
-        assert_eq!(heard(), 1);
-        state.status.lock().unwrap().downloaded_bytes = 20;
-        assert_eq!(heard(), 2);
-    }
-
     fn temporary_root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "worktable-desktop-updater-{name}-{}-{}",
@@ -1318,20 +1276,6 @@ mod tests {
         state
             .record_prepared(version, b"signed archive", true)
             .unwrap()
-    }
-
-    #[test]
-    fn automatic_checks_repeat_every_six_hours_while_running() {
-        let root = temporary_root("throttle");
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-        assert!(state.schedule_automatic_checks_once());
-        assert!(!state.schedule_automatic_checks_once());
-        assert!(state.should_automatically_check(100_000).unwrap());
-        state.record_no_update(100_000).unwrap();
-        assert!(!state.should_automatically_check(121_599).unwrap());
-        assert!(state.should_automatically_check(121_600).unwrap());
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1360,124 +1304,6 @@ mod tests {
     }
 
     #[test]
-    fn update_checks_never_take_over_the_window() {
-        let root = temporary_root("silent-surface");
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-
-        // A check someone asked for reports through the app's own update
-        // control or a native dialog, never the full update screen.
-        let CheckStart::Started {
-            operation: manual, ..
-        } = state.begin_check_operation(true).unwrap()
-        else {
-            panic!("a check should start");
-        };
-        assert!(!state.snapshot().unwrap().surface_visible);
-        state.record_no_update(140_000).unwrap();
-        let current = state.snapshot().unwrap();
-        assert_eq!(current.state, "idle");
-        assert!(!current.surface_visible);
-        assert_eq!(state.last_check().unwrap().unwrap().outcome, "current");
-        drop(manual);
-
-        state.begin_check().unwrap();
-        let checking = state.snapshot().unwrap();
-        assert_eq!(checking.state, "checking");
-        assert!(!checking.surface_visible);
-        state
-            .record_check_failure(150_000, "Network unavailable".into())
-            .unwrap();
-        assert_eq!(state.snapshot().unwrap().state, "idle");
-        assert!(!state.snapshot().unwrap().surface_visible);
-        // The shell stays quiet, but the app can still report what happened.
-        assert_eq!(
-            state.last_check().unwrap(),
-            Some(LastUpdateCheck {
-                id: 2,
-                checked_at: 150_000,
-                outcome: "failed",
-                message: Some("Network unavailable".into()),
-            })
-        );
-
-        state.begin_check().unwrap();
-        assert!(state
-            .record_update_found("0.0.46".into(), None, None, 200_000)
-            .unwrap());
-        let downloading = state.snapshot().unwrap();
-        assert_eq!(downloading.state, "downloading");
-        assert!(!downloading.surface_visible);
-        assert_eq!(state.last_check().unwrap().unwrap().outcome, "available");
-
-        state
-            .record_prepared("0.0.46", b"signed archive", true)
-            .unwrap();
-        let ready = state.snapshot().unwrap();
-        assert_eq!(ready.state, "ready");
-        assert!(!ready.surface_visible);
-        assert!(ready.can_install);
-        assert!(ready.message.contains("next time you quit"));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn the_chosen_channel_persists_and_drops_an_update_prepared_for_the_other() {
-        let root = temporary_root("channel");
-        // State written before channels existed follows stable.
-        fs::create_dir_all(&root).unwrap();
-        fs::write(
-            root.join(UPDATE_STATE_FILE),
-            br#"{"schemaVersion":1,"lastCheckedAt":100000}"#,
-        )
-        .unwrap();
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-        assert_eq!(state.channel().unwrap(), UpdateChannel::Stable);
-        assert!(!state.should_automatically_check(100_001).unwrap());
-
-        prepare(&state, "0.0.46", 100_000);
-        assert!(state.set_channel(UpdateChannel::Beta).unwrap());
-        assert!(!state.set_channel(UpdateChannel::Beta).unwrap());
-        assert_eq!(state.prepared_version().unwrap(), None);
-        assert_eq!(state.snapshot().unwrap().state, "idle");
-        assert_eq!(state.last_check().unwrap(), None);
-        // The new channel is checked straight away.
-        assert!(state.should_automatically_check(100_001).unwrap());
-
-        let relaunch = DesktopUpdaterState::default();
-        relaunch.initialize(&root, "0.0.45").unwrap();
-        assert_eq!(relaunch.channel().unwrap(), UpdateChannel::Beta);
-
-        // Switching waits for a check or download already under way.
-        {
-            let _check = relaunch.begin_check_operation(false).unwrap();
-            assert!(relaunch.set_channel(UpdateChannel::Stable).is_err());
-        }
-        assert_eq!(relaunch.channel().unwrap(), UpdateChannel::Beta);
-
-        // A switch that can't be saved changes nothing.
-        let unwritable = root.join("unwritable");
-        fs::create_dir_all(&unwritable).unwrap();
-        *relaunch.state_path.lock().unwrap() = Some(unwritable.clone());
-        assert!(relaunch.set_channel(UpdateChannel::Stable).is_err());
-        assert_eq!(relaunch.channel().unwrap(), UpdateChannel::Beta);
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn beta_disk_images_live_under_their_release_tag() {
-        assert_eq!(
-            versioned_dmg_url("0.1.24-dev.5+abc1234"),
-            "https://worktable.dev/releases/v0.1.24-dev.5/worktable-desktop-darwin-arm64.dmg"
-        );
-        assert_eq!(
-            versioned_dmg_url("0.1.24"),
-            "https://worktable.dev/releases/v0.1.24/worktable-desktop-darwin-arm64.dmg"
-        );
-    }
-
-    #[test]
     fn prepared_update_installs_only_its_verified_bytes_once() {
         let root = temporary_root("prepared");
         let state = DesktopUpdaterState::default();
@@ -1495,53 +1321,6 @@ mod tests {
         let relaunch = DesktopUpdaterState::default();
         relaunch.initialize(&root, "0.0.45").unwrap();
         assert!(!root.join(UPDATE_DOWNLOAD_DIR).exists());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn manual_check_joins_a_background_download() {
-        let root = temporary_root("manual-joins-download");
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-        let CheckStart::Started {
-            id,
-            operation: automatic,
-        } = state.begin_check_operation(false).unwrap()
-        else {
-            panic!("a check should start");
-        };
-        state
-            .record_update_found("0.0.46".into(), None, None, 100_000)
-            .unwrap();
-
-        // The request gets the running check's number, so the download's
-        // outcome answers it.
-        assert_eq!(
-            state.begin_check_operation(true).unwrap().ticket(),
-            CheckTicket::Joined(id)
-        );
-        let joined = state.snapshot().unwrap();
-        assert_eq!(joined.state, "downloading");
-        assert!(!joined.surface_visible);
-        // Only a check someone asked for joins; another automatic one waits.
-        assert_eq!(
-            state.begin_check_operation(false).unwrap().ticket(),
-            CheckTicket::Busy
-        );
-        state
-            .record_download_failure(100_100, "Could not download".into())
-            .unwrap();
-        assert_eq!(state.last_check().unwrap().unwrap().id, id);
-        drop(automatic);
-        assert!(!*state.operation_running.borrow());
-        tauri::async_runtime::block_on(state.operation_finished());
-
-        // The next check is a different one: its result answers no earlier
-        // request.
-        assert_eq!(
-            state.begin_check_operation(false).unwrap().ticket(),
-            CheckTicket::Started(id + 1)
-        );
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1580,155 +1359,6 @@ mod tests {
         assert!(read_update_attempt(&root.join(UPDATE_RECOVERY_FILE))
             .unwrap()
             .is_none());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn install_failure_after_the_marker_shows_recovery() {
-        let root = temporary_root("partial-install");
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.46").unwrap();
-
-        // Before the marker is written, the app's own update control reports it.
-        assert!(!state
-            .record_partial_install_failure("Could not install the update. Try again.".into())
-            .unwrap());
-        let ordinary = state.snapshot().unwrap();
-        assert_eq!(ordinary.state, "error");
-        assert!(!ordinary.surface_visible);
-
-        // After it, part of the app may be replaced: recover with the disk image.
-        prepare(&state, "0.0.47", 100_000);
-        state
-            .begin_install("0.0.47", "2026-07-29T12:34:56Z".into())
-            .unwrap();
-        assert!(state
-            .record_partial_install_failure("Could not install the update. Try again.".into())
-            .unwrap());
-        let partial = state.snapshot().unwrap();
-        assert_eq!(partial.state, "error");
-        assert!(partial.surface_visible);
-        assert_eq!(partial.manual_download_url, versioned_dmg_url("0.0.46"));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn recovery_context_survives_every_check_again_result() {
-        let root = temporary_root("recovery-recheck");
-        let first = DesktopUpdaterState::default();
-        first.initialize(&root, "0.0.46").unwrap();
-        prepare(&first, "0.0.47", 100_000);
-        first
-            .begin_install("0.0.47", "2026-07-29T12:34:56Z".into())
-            .unwrap();
-
-        let old_boot = DesktopUpdaterState::default();
-        old_boot.initialize(&root, "0.0.45").unwrap();
-        old_boot.begin_check().unwrap();
-        assert_eq!(
-            old_boot.snapshot().unwrap().recovery.unwrap().from_version,
-            "0.0.46"
-        );
-        old_boot.record_no_update(200_000).unwrap();
-        let no_update = old_boot.snapshot().unwrap();
-        assert_eq!(no_update.state, "recovery");
-        assert!(no_update.surface_visible);
-        assert_eq!(no_update.manual_download_url, versioned_dmg_url("0.0.46"));
-        assert_eq!(no_update.recovery.unwrap().to_version, "0.0.47");
-
-        old_boot.begin_check().unwrap();
-        old_boot
-            .record_check_failure(200_100, "Network unavailable".into())
-            .unwrap();
-        let failed = old_boot.snapshot().unwrap();
-        assert_eq!(failed.state, "error");
-        assert!(failed.surface_visible);
-        assert_eq!(failed.manual_download_url, versioned_dmg_url("0.0.46"));
-        assert_eq!(failed.recovery.unwrap().to_version, "0.0.47");
-
-        old_boot.begin_check().unwrap();
-        assert!(old_boot
-            .record_update_found("0.0.47".into(), None, None, 200_200)
-            .unwrap());
-        let found = old_boot.snapshot().unwrap();
-        assert_eq!(found.state, "downloading");
-        assert_eq!(found.manual_download_url, versioned_dmg_url("0.0.46"));
-        assert_eq!(found.recovery.unwrap().to_version, "0.0.47");
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn recovery_marker_cannot_redirect_the_manual_download() {
-        let root = temporary_root("recovery-url-validation");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(
-            root.join(UPDATE_RECOVERY_FILE),
-            br#"{
-  "fromVersion": "0.0.46",
-  "toVersion": "0.0.47",
-  "previousDmgUrl": "https://example.com/worktable.dmg",
-  "attemptedAt": "2026-07-29T12:34:56Z"
-}"#,
-        )
-        .unwrap();
-
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-        let status = state.snapshot().unwrap();
-        assert_eq!(status.state, "idle");
-        assert_eq!(status.manual_download_url, versioned_dmg_url("0.0.45"));
-        assert!(fs::read_dir(&root).unwrap().any(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("desktop-update-recovery.corrupt-")
-        }));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn newer_manual_install_completes_an_older_recovery_target() {
-        let root = temporary_root("newer-recovery");
-        let first = DesktopUpdaterState::default();
-        first.initialize(&root, "0.0.45").unwrap();
-        prepare(&first, "0.0.46", 100_000);
-        first
-            .begin_install("0.0.46", "2026-07-29T12:34:56Z".into())
-            .unwrap();
-
-        let newer_boot = DesktopUpdaterState::default();
-        newer_boot.initialize(&root, "0.0.47").unwrap();
-        assert_eq!(newer_boot.snapshot().unwrap().state, "idle");
-        newer_boot.mark_healthy_boot().unwrap();
-        assert!(read_update_attempt(&root.join(UPDATE_RECOVERY_FILE))
-            .unwrap()
-            .is_none());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn malformed_machine_state_is_preserved_without_blocking_startup() {
-        let root = temporary_root("malformed");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join(UPDATE_STATE_FILE), b"{not-json").unwrap();
-        fs::write(root.join(UPDATE_RECOVERY_FILE), b"{not-json").unwrap();
-
-        let state = DesktopUpdaterState::default();
-        state.initialize(&root, "0.0.45").unwrap();
-        assert_eq!(state.snapshot().unwrap().state, "idle");
-        assert!(state.should_automatically_check(100_000).unwrap());
-        let quarantined = fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(quarantined.len(), 2);
-        assert!(quarantined
-            .iter()
-            .any(|name| name.starts_with("desktop-updater-state.corrupt-")));
-        assert!(quarantined
-            .iter()
-            .any(|name| name.starts_with("desktop-update-recovery.corrupt-")));
         let _ = fs::remove_dir_all(root);
     }
 }

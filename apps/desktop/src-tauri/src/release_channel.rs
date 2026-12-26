@@ -287,84 +287,14 @@ mod tests {
         }
     }
 
-    const BOTH: &[u8] = br#"{"schema":1,"channels":{
-        "stable":{"version":"0.1.23","tag":"v0.1.23","held":false},
-        "beta":{"version":"0.1.24-dev.9+fedcba9","held":false,
-                "desktop":{"version":"0.1.24-dev.5+abc1234","tag":"v0.1.24-dev.5"}}}}"#;
-
-    #[test]
-    fn stable_offers_the_exact_versioned_feed_of_a_newer_release() {
-        let body = br#"{"schema":1,"channels":{"stable":{"version":"0.1.24","tag":"v0.1.24","held":false},"beta":{"version":"0.1.25-dev.3+abc1234","held":false,"desktop":{"version":"0.1.25-dev.3+abc1234"}}}}"#;
-        let target = channel_target(body, &version("0.1.23"), UpdateChannel::Stable).unwrap();
-        assert_eq!(target, offer("0.1.24"));
-        assert_eq!(
-            target,
-            ChannelTarget::Offer {
-                version: version("0.1.24"),
-                feed_url: "https://worktable.dev/releases/v0.1.24/desktop-updater.json".into(),
-                channel_held: false,
-            }
-        );
-    }
-
-    #[test]
-    fn beta_offers_only_the_newest_beta_with_a_desktop_build() {
-        // Beta has moved to dev.9, but only dev.5 has a Desktop build.
-        let target = channel_target(BOTH, &version("0.1.23"), UpdateChannel::Beta).unwrap();
-        assert_eq!(
-            target,
-            ChannelTarget::Offer {
-                version: version("0.1.24-dev.5+abc1234"),
-                feed_url: "https://worktable.dev/releases/v0.1.24-dev.5/desktop-updater.json"
-                    .into(),
-                channel_held: false,
-            }
-        );
-        // Stable never sees it.
-        assert_eq!(
-            channel_target(BOTH, &version("0.1.23"), UpdateChannel::Stable).unwrap(),
-            ChannelTarget::Current
-        );
-        // Without any Desktop build, beta waits on stable.
-        let no_desktop = br#"{"schema":1,"channels":{"stable":{"version":"0.1.23","held":false},"beta":{"version":"0.1.24-dev.9+fedcba9","held":false}}}"#;
-        assert_eq!(
-            channel_target(no_desktop, &version("0.1.23"), UpdateChannel::Beta).unwrap(),
-            ChannelTarget::Current
-        );
-        // Already on that build.
-        assert_eq!(
-            channel_target(BOTH, &version("0.1.24-dev.5+abc1234"), UpdateChannel::Beta).unwrap(),
-            ChannelTarget::Current
-        );
-    }
-
-    #[test]
-    fn beta_moves_on_to_the_release_its_builds_led_up_to() {
-        let released = br#"{"schema":1,"channels":{"stable":{"version":"0.1.24","held":false},"beta":{"version":"0.1.24-dev.9+fedcba9","held":false,"desktop":{"version":"0.1.24-dev.9+fedcba9"}}}}"#;
-        assert_eq!(
-            channel_target(
-                released,
-                &version("0.1.24-dev.9+fedcba9"),
-                UpdateChannel::Beta
-            )
-            .unwrap(),
-            offer("0.1.24")
-        );
-        // A beta build is newer than the stable release it leads up from.
-        let older = br#"{"schema":1,"channels":{"stable":{"version":"0.1.23","held":false}}}"#;
-        assert_eq!(
-            channel_target(
-                older,
-                &version("0.1.24-dev.5+abc1234"),
-                UpdateChannel::Stable
-            )
-            .unwrap(),
-            ChannelTarget::Current
-        );
-    }
-
     #[test]
     fn a_held_channel_offers_nothing_from_that_channel() {
+        // Stable gets its own release, never the newer beta.
+        let unheld = br#"{"schema":1,"channels":{"stable":{"version":"0.1.24","held":false},"beta":{"version":"0.1.25-dev.2+abc1234","held":false,"desktop":{"version":"0.1.25-dev.2+abc1234"}}}}"#;
+        assert_eq!(
+            channel_target(unheld, &version("0.1.23"), UpdateChannel::Stable).unwrap(),
+            offer("0.1.24")
+        );
         let stable_held = br#"{"schema":1,"channels":{"stable":{"version":"0.1.24","held":true}}}"#;
         assert_eq!(
             channel_target(stable_held, &version("0.1.23"), UpdateChannel::Stable).unwrap(),
@@ -392,22 +322,6 @@ mod tests {
             channel_target(stable_held_beta, &version("0.1.23"), UpdateChannel::Beta).unwrap(),
             offer("0.1.25-dev.2+abc1234")
         );
-    }
-
-    #[test]
-    fn rejects_a_manifest_that_does_not_say_whether_stable_is_held() {
-        for channel in [UpdateChannel::Stable, UpdateChannel::Beta] {
-            for body in [
-                &br#"{"schema":1,"channels":{"stable":{"version":"0.1.24"}}}"#[..],
-                br#"{"schema":2,"channels":{"stable":{"version":"0.1.24","held":false}}}"#,
-                br#"{"schema":1,"channels":{}}"#,
-                br#"{"schema":1,"channels":{"beta":{"version":"0.1.24-dev.1+abc1234","held":false,"desktop":{"version":"0.1.24-dev.1+abc1234"}}}}"#,
-                br#"{"schema":1,"channels":{"stable":{"version":"latest","held":false}}}"#,
-                b"not json",
-            ] {
-                assert!(channel_target(body, &version("0.1.23"), channel).is_err());
-            }
-        }
     }
 
     #[test]

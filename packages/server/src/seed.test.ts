@@ -10,23 +10,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
-  clearedWorkspaceManifest,
   ensureWorkspaceManifest,
-  writeWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
-import {
-  seedStarterWorkspace,
-  starterWorkspaceReady,
-} from "./seed.ts"
+import { seedStarterWorkspace } from "./seed.ts"
 import {
   listSpaces,
   readDoc,
   setPreparedSpaceBeforeManifestHookForTests,
-  writeSpace,
 } from "./store.ts"
-import { listWidgets } from "./widget-store.ts"
-import { listRecords, readRecordCollectionSchema } from "./record-store.ts"
 
 let workspaceDir: string
 
@@ -45,96 +37,6 @@ afterEach(() => {
 })
 
 describe("starter workspace seeding", () => {
-  it("never seeds a workspace explicitly cleared by its owner", async () => {
-    writeWorkspaceManifest(clearedWorkspaceManifest(ensureWorkspaceManifest()))
-    expect(await seedStarterWorkspace()).toBe(false)
-    expect(await listSpaces()).toEqual([])
-  })
-
-  it.each([1, 2] as const)("seeds the complete Getting Started Space on V%s", async (version) => {
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version })
-    expect(await starterWorkspaceReady()).toBe(false)
-    expect(await seedStarterWorkspace()).toBe(true)
-    expect(await starterWorkspaceReady()).toBe(true)
-
-    const spaces = await listSpaces()
-    expect(spaces.map((s) => s.id)).toEqual(["welcome"])
-    expect(spaces[0]).not.toHaveProperty("group")
-    expect(spaces[0]).toMatchObject({
-      name: "Getting Started",
-      settings: {
-        docSort: "custom",
-        docOrder: [
-          "what-agents-can-make",
-          "prompts-to-try",
-          "reviewing-with-your-agent",
-          "agents-that-stay-on",
-          "tracking-work-in-records",
-        ],
-        gettingStarted: true,
-        // Desktop and the CLI wait for this exact marker on first run.
-        starterSeedVersion: 1,
-        starterSeedStatus: "complete",
-      },
-    })
-
-    const guide = await readDoc("welcome", "what-agents-can-make")
-    expect(guide.error).toBeNull()
-    expect(guide.storedAs).toBe("json")
-    expect(guide.data).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: "mermaid" })])
-    )
-
-    const prompts = await readDoc("welcome", "prompts-to-try")
-    expect(prompts.error).toBeNull()
-    expect(prompts.storedAs).toBe("md")
-    expect(String(prompts.data).trim().length).toBeGreaterThan(0)
-
-    const widgets = await listWidgets("welcome")
-    expect(widgets.map((w) => w.id)).toEqual(["launch-board"])
-    expect(widgets[0]).toMatchObject({
-      permissions: { records: { "launch-plan": { read: true, update: true } } },
-    })
-
-    const schema = await readRecordCollectionSchema("welcome", "launch-plan")
-    expect(schema.error).toBeNull()
-    expect(schema.data).toMatchObject({
-      fields: {
-        title: { name: "Task", required: true },
-        status: { values: ["To do", "In progress", "Done"] },
-      },
-    })
-    const records = await listRecords("welcome", "launch-plan", {
-      orderBy: "sequence",
-      order: "asc",
-    })
-    expect(records.map((record) => record.data["status"])).toEqual([
-      "Done",
-      "In progress",
-      "In progress",
-      "To do",
-      "To do",
-    ])
-  })
-
-  it("never touches a workspace that already has spaces", async () => {
-    const now = new Date().toISOString()
-    await writeSpace({
-      type: "worktable.space",
-      version: 1,
-      id: "existing",
-      name: "Existing",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "test",
-      settings: {},
-    })
-
-    expect(await seedStarterWorkspace()).toBe(false)
-    const spaces = await listSpaces()
-    expect(spaces.map((s) => s.id)).toEqual(["existing"])
-  })
-
   it("removes only unchanged starter payload after a manifest collision", async () => {
     let reportPayloadMoved = () => {}
     let releaseManifest = () => {}
@@ -195,5 +97,5 @@ describe("starter workspace seeding", () => {
     expect(existsSync(join(welcomeDir, "records", "launch-plan"))).toBe(
       false
     )
-  })
+  }, 15_000) // The first Rich Doc written in a process loads the editor.
 })

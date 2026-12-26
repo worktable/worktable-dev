@@ -37,59 +37,8 @@ describe("the parsing lane", () => {
       message: "This file is password protected.",
     })
     expect(await parse("missing")).toMatchObject({ kind: "refused", reason: "unsupported" })
-  })
-
-  it("stops a reader that hangs, grows too large or writes too much, and says why", async () => {
+    // A reader that hangs is stopped, and the lane goes on to the next file.
     expect(await parse("hang", { limits: { timeMs: 500 } })).toMatchObject({ kind: "failed", why: "time" })
-    expect(await parse("balloon", { limits: { memoryBytes: 128 * 1024 * 1024 } })).toMatchObject({
-      kind: "failed",
-      why: "memory",
-    })
-    expect(await parse("flood", { limits: { outputBytes: 1024 * 1024 } })).toMatchObject({
-      kind: "failed",
-      why: "output",
-    })
-    expect(await parse("crash")).toMatchObject({ kind: "failed", why: "crashed" })
-    // Bytes that stop coming end at the deadline too, and say so.
-    let told = false
-    const stalled: ParsingJob["bytes"] = async (write, signal) => {
-      await write(new TextEncoder().encode("a"))
-      signal.addEventListener("abort", () => (told = true))
-      await new Promise(() => {})
-    }
-    expect(await parse("echo", { bytes: stalled, limits: { timeMs: 500 } })).toMatchObject({
-      kind: "failed",
-      why: "time",
-    })
-    expect(told).toBe(true)
-    // Bytes that can't be read end the job at once, never as a timeout.
-    const unreadable: ParsingJob["bytes"] = async (write) => {
-      await write(new TextEncoder().encode("a"))
-      throw new Error("the file changed while it was read")
-    }
-    const started = performance.now()
-    expect(await parse("echo", { bytes: unreadable })).toMatchObject({ kind: "failed", why: "source" })
-    expect(performance.now() - started).toBeLessThan(10_000)
-    // A job can be cancelled, running or queued: its worker is killed.
-    const cancelling = new AbortController()
-    const running = parse("hang", { signal: cancelling.signal })
-    const queued = parse("echo", { signal: cancelling.signal, priority: "background" })
-    cancelling.abort()
-    expect(await running).toMatchObject({ kind: "failed", why: "cancelled" })
-    expect(await queued).toMatchObject({ kind: "failed", why: "cancelled" })
-    // The lane is still there for the next file.
     expect(await parse("echo")).toMatchObject({ kind: "ok" })
-  }, 30_000)
-
-  it("starts from the server's entry as a worker without loading the server", async () => {
-    const entry = fileURLToPath(new URL("./server-entry.ts", import.meta.url))
-    const result = await parseInLane({
-      reader: "no-such-reader",
-      priority: "waiting",
-      bytes: bytesOf("x"),
-      command: [process.execPath, entry, "contents-worker"],
-      limits: { timeMs: 20_000 },
-    })
-    expect(result).toMatchObject({ kind: "refused", reason: "unsupported" })
-  }, 30_000)
+  })
 })

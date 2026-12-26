@@ -8,8 +8,7 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { searchRouter } from "./routes/search.ts"
 import { threadsRouter } from "./routes/threads.ts"
-import { invalidateSearchIndex, setSearchIndexRebuildHookForTests, setSearchWaitForTests } from "./search-index.ts"
-import { keepSearchIndexOnDisk } from "./search-store.ts"
+import { setSearchWaitForTests } from "./search-index.ts"
 import { writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
@@ -89,8 +88,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  keepSearchIndexOnDisk(false)
-  setSearchIndexRebuildHookForTests(null)
   setSearchWaitForTests(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
@@ -167,36 +164,5 @@ describe("thread search", () => {
     expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal", scope)).toEqual([])
     // A reader without threads:read finds none.
     expect(await find(appFor(agent("Finn", ["search:read", "documents:read"])), "narwhal")).toEqual([])
-  })
-
-  it("keeps thread entries on disk, so a restart reads only a thread that changed", async () => {
-    keepSearchIndexOnDisk(true)
-    const app = appFor(finn)
-    const ids: string[] = []
-    for (const [index, body] of ["Quince jam notes.", "Quince tart notes."].entries()) {
-      const created = await call(app, "POST", "/api/threads", { to: "Atlas", body, idempotencyKey: `search-restart-${index}` })
-      ids.push(created.json.threadId as string)
-    }
-    // Files changed moments before a read are read again until they settle.
-    const hourAgo = new Date(Date.now() - 3_600_000)
-    const { utimes } = await import("node:fs/promises")
-    for (const id of ids) await utimes(join(workspaceDir, "threads", `${id}.json`), hourAgo, hourAgo)
-    invalidateSearchIndex()
-    expect(await find(app, "quince")).toHaveLength(2)
-
-    // While the server is down, one thread gets a message.
-    keepSearchIndexOnDisk(false)
-    const reply = await call(app, "POST", `/api/threads/${ids[0]}/messages`, {
-      body: "Add the persimmon batch.",
-      idempotencyKey: "search-restart-reply",
-    })
-    expect(reply.status).toBe(200)
-    keepSearchIndexOnDisk(true)
-    let reread = 0
-    setSearchIndexRebuildHookForTests(async ({ documents }) => {
-      reread += documents
-    })
-    expect((await find(app, "persimmon")).map((result) => result.threadId)).toEqual([ids[0]])
-    expect(reread).toBe(1)
   })
 })

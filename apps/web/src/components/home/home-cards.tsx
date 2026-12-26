@@ -166,7 +166,16 @@ export function daysUntil(iso: string): number {
  * How many temporary docs archive today and on each of the six days after.
  * A day with docs opens them, with Keep.
  */
-export function ArchivingWeek({ items }: { items: ArchivingItem[] }) {
+export function ArchivingWeek({
+  items,
+  className,
+  children,
+}: {
+  items: ArchivingItem[]
+  className?: string
+  /** What archives, listed under the days. */
+  children?: ReactNode
+}) {
   const days = Array.from({ length: 7 }, (_, index) => ({
     date: dayFromToday(index),
     items: [] as ArchivingItem[],
@@ -183,7 +192,7 @@ export function ArchivingWeek({ items }: { items: ArchivingItem[] }) {
   } | null>(null)
   if (days.every((day) => day.items.length === 0)) return null
   return (
-    <section aria-labelledby="archiving-heading">
+    <section aria-labelledby="archiving-heading" className={className}>
       <h2
         id="archiving-heading"
         className={cn(sectionHeading, "mb-2.5 flex items-center gap-1.5")}
@@ -258,6 +267,7 @@ export function ArchivingWeek({ items }: { items: ArchivingItem[] }) {
           )
         })}
       </div>
+      {children}
     </section>
   )
 }

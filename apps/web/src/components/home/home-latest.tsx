@@ -128,47 +128,43 @@ export function RunRow({
               : "size-8 self-start text-xs @lg/page:self-center"
           )}
         />
-        <span
-          className={cn(
-            "min-w-0 text-[0.9375rem] font-medium text-foreground",
-            dense
-              ? "truncate leading-5"
-              : "line-clamp-2 leading-6 @lg/page:line-clamp-none @lg/page:truncate"
-          )}
-        >
-          {lead.title}
-        </span>
-        {/* Over the link so it can say its full date; a click still opens. */}
-        <span
-          className={cn(
-            "flex items-center gap-2",
-            dense
-              ? "row-span-2 self-center"
-              : "self-start pt-1 @lg/page:row-span-2"
-          )}
-        >
-          {isNew && <NewDot />}
-          {!dense && (
-            <When
-              at={run.at}
-              onClick={() => link.current?.click()}
-              className="relative cursor-pointer"
-            />
-          )}
-        </span>
+        {dense ? (
+          <span className="col-span-2 flex min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-[0.9375rem] leading-5 font-medium text-foreground">
+              {lead.title}
+            </span>
+            {isNew && <NewDot />}
+          </span>
+        ) : (
+          <>
+            <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-6 font-medium text-foreground @lg/page:line-clamp-none @lg/page:truncate">
+              {lead.title}
+            </span>
+            {/* Over the link so it can say its full date; a click still opens. */}
+            <span className="flex items-center gap-2 self-start pt-1 @lg/page:row-span-2">
+              {isNew && <NewDot />}
+              <When
+                at={run.at}
+                onClick={() => link.current?.click()}
+                className="relative cursor-pointer"
+              />
+            </span>
+          </>
+        )}
         {/* On a phone the line runs under the time, so the place fits. */}
         <div
           className={cn(
-            "col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground",
-            !dense && "col-span-2 @lg/page:col-span-1"
+            "col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 text-[0.8125rem] leading-5 text-muted-foreground",
+            !dense && "@lg/page:col-span-1"
           )}
         >
           <span className={place ? "shrink-0" : "min-w-0 truncate"}>
             {nameOf(run.actor)} {lead.created ? "created" : "edited"}
           </span>
           {dense && (
-            <>
-              <span aria-hidden className="shrink-0 opacity-50">
+            // Where a group is narrow its heading says when instead.
+            <span className="hidden shrink-0 items-center gap-1.5 @min-[19rem]/group:flex">
+              <span aria-hidden className="opacity-50">
                 ·
               </span>
               <When
@@ -176,7 +172,7 @@ export function RunRow({
                 onClick={() => link.current?.click()}
                 className="relative cursor-pointer text-[0.8125rem]"
               />
-            </>
+            </span>
           )}
           {place && (
             <span aria-hidden className="shrink-0 opacity-50">

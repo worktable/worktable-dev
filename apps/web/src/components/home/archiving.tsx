@@ -178,8 +178,7 @@ export function ArchivingSection({
   const groups = archivingGroups(items)
   if (groups.length === 0) return null
   return (
-    <div className={className}>
-      <ArchivingWeek items={items} />
+    <ArchivingWeek items={items} className={className}>
       <ul className="mt-2.5">
         {groups.slice(0, GROUPS).map((group) => (
           <ArchivingRow
@@ -189,7 +188,7 @@ export function ArchivingSection({
           />
         ))}
       </ul>
-    </div>
+    </ArchivingWeek>
   )
 }
 

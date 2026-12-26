@@ -201,7 +201,7 @@ export function FileRow({
       {icon}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 truncate text-[0.9375rem] font-medium text-foreground">
+          <span className="line-clamp-2 min-w-0 text-[0.9375rem] leading-5 font-medium [overflow-wrap:anywhere] text-foreground">
             {name}
           </span>
           {count !== undefined && (
@@ -219,7 +219,7 @@ export function FileRow({
       {actor && (
         <ActorAvatar actor={actor} className="size-5 text-[0.5625rem]" />
       )}
-      <span className="w-[3.75rem] shrink-0 text-right">
+      <span className="min-w-12 shrink-0 text-right">
         {at > 0 && <When at={new Date(at).toISOString()} />}
       </span>
       {trailing && (

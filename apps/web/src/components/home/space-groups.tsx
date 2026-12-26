@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router"
 import type { ActivityActor, HomePlace, HomeRun } from "@worktable/types"
 import { cn } from "@worktable/ui/lib/utils"
 import { Tracker } from "@/components/home/home-cards"
-import { ActorAvatar, RunRow } from "@/components/home/home-latest"
+import { ActorAvatar, RunRow, When } from "@/components/home/home-latest"
 import { SpaceIcon } from "@/components/spaces/space-icon"
 import type { SpaceView } from "@/lib/api"
 import { useIsNew } from "@/lib/home-visit"
@@ -33,7 +33,7 @@ export function SpaceGroup({
   compact?: boolean
 }) {
   return (
-    <section aria-label={space.name} className="min-w-0">
+    <section aria-label={space.name} className="@container/group min-w-0">
       <div className="relative mb-1.5 flex min-w-0 items-center gap-3">
         <SpaceIcon
           space={space}
@@ -59,6 +59,11 @@ export function SpaceGroup({
             />
           )}
         </div>
+        {runs[0] && (
+          <span className="ml-auto self-start @min-[19rem]/group:hidden">
+            <When at={runs[0].at} />
+          </span>
+        )}
       </div>
       <ul className="-mx-2.5">
         {runs.map((run) => (

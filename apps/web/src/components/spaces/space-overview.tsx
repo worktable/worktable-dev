@@ -108,14 +108,19 @@ function shelfCards(
   feed: HomeFeed | undefined,
   limit: number
 ): ShelfCard[] {
-  const cards = runs.slice(0, limit).map((run): ShelfCard => ({
-    doc: run.docs[0]!,
-    actor: run.actor,
-    created: run.docs[0]!.created,
-    at: run.docs[0]!.at,
-    more: run.docs.slice(1),
-    uncounted: run.more,
-  }))
+  const cards = runs.slice(0, limit).map((run): ShelfCard => {
+    // A sitting's doc says more about it than a picture it uploaded.
+    const lead =
+      run.docs.find((doc) => doc.formatId !== "worktable.file") ?? run.docs[0]!
+    return {
+      doc: lead,
+      actor: run.actor,
+      created: lead.created,
+      at: lead.at,
+      more: run.docs.filter((doc) => doc !== lead),
+      uncounted: run.more,
+    }
+  })
   if (cards.length === limit) return cards
   const listed = new Set(runs.flatMap((run) => run.docs.map((doc) => doc.path)))
   for (const document of newestDocuments(documents)) {

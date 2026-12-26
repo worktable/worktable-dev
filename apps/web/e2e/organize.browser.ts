@@ -230,8 +230,10 @@ test("temporary documents stay aside until kept, and pinned documents lead the S
   ).toBeVisible()
   // The temporary doc waits on the day it archives, where it can be kept.
   const archiving = page.getByRole("region", { name: "Archiving" })
-  await archiving.getByRole("button", { name: /: 1 archiving$/ }).click()
-  await page.getByRole("button", { name: "Keep", exact: true }).click()
+  await expect(
+    archiving.getByRole("button", { name: /: 1 archiving$/ })
+  ).toBeVisible()
+  await archiving.getByRole("button", { name: "Keep", exact: true }).click()
   await expect(archiving).toHaveCount(0)
   await expect(recent.getByRole("link", { name: "Untitled" })).toBeVisible()
   // Activity starts collapsed beside Home; once opened it stays open.

@@ -322,7 +322,7 @@ function MoreDocs({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="relative -mr-1 flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1 text-xs text-muted-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground">
+      <DropdownMenuTrigger className="relative flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1 text-xs text-muted-foreground tabular-nums outline-none before:absolute before:-inset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-foreground">
         {docs.length + uncounted} More
         <ChevronDown className="size-3" />
       </DropdownMenuTrigger>
@@ -414,6 +414,11 @@ export function DocCard({
             <span className="pointer-events-none min-h-0 flex-1">
               <Preview doc={doc} tint={tint} />
             </span>
+            {others && (
+              <span className="absolute top-3 right-3 flex rounded-md border border-card-border bg-card pl-1">
+                {others}
+              </span>
+            )}
             <span className="pointer-events-none mt-2.5 line-clamp-2 px-1 text-[0.8125rem] leading-[1.125rem] font-medium text-foreground">
               {doc.title}
             </span>
@@ -430,7 +435,7 @@ export function DocCard({
                   />
                 )}
               </span>
-              {others}
+              <span className="-mr-1 flex">{others}</span>
             </span>
             <span className="pointer-events-none line-clamp-3 font-display text-[1.0625rem] leading-6 font-semibold text-foreground">
               {doc.title}
@@ -447,7 +452,6 @@ export function DocCard({
           <span className="flex min-w-0 items-center gap-1.5">
             {disabled ?? byline}
           </span>
-          {preview && others}
         </span>
         {onUnpin && <UnpinButton onUnpin={onUnpin} />}
       </div>
@@ -513,6 +517,11 @@ function PinMenu({
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
   }
+  /** The tap that follows a lifted finger belongs to the hold, not the menu. */
+  const lift = () => {
+    clear()
+    if (held.current) setTimeout(() => (held.current = false), 300)
+  }
   useEffect(() => clear, [])
   if (!onUnpin) return children
   return (
@@ -532,8 +541,8 @@ function PinMenu({
           const { x, y } = start.current
           if (Math.hypot(event.clientX - x, event.clientY - y) > 8) clear()
         }}
-        onPointerUp={clear}
-        onPointerCancel={clear}
+        onPointerUp={lift}
+        onPointerCancel={lift}
         onContextMenu={(event) => {
           event.preventDefault()
           clear()
@@ -549,7 +558,12 @@ function PinMenu({
       >
         {children}
       </div>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu
+        open={open}
+        onOpenChange={(next) => {
+          if (next || !held.current) setOpen(next)
+        }}
+      >
         <DropdownMenuTrigger
           tabIndex={-1}
           aria-hidden

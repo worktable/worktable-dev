@@ -60,6 +60,8 @@ export function getRouter() {
     },
     defaultPreload: "intent",
     scrollRestoration: true,
+    // Pages scroll in the shell's main pane, not the window.
+    scrollToTopSelectors: ['[data-scroll-restoration-id="main"]'],
   });
   installTrace(
     queryClient,

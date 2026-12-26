@@ -49,7 +49,9 @@ const PHONE_SPACE_GROUPS = 4
 /** Columns for a shelf of pins, so a few fill it and many make even rows. */
 function pinColumns(count: number): string {
   return cn(
-    "grid grid-cols-2 gap-3.5 @min-[34rem]/page:grid-cols-3",
+    // One sideways row where a grid would push what's new off the screen.
+    "-mx-4 no-scrollbar flex gap-3.5 overflow-x-auto px-4 pb-1 [&>*]:w-44 [&>*]:shrink-0",
+    "@min-[34rem]/page:mx-0 @min-[34rem]/page:grid @min-[34rem]/page:grid-cols-3 @min-[34rem]/page:overflow-visible @min-[34rem]/page:px-0 @min-[34rem]/page:pb-0 @min-[34rem]/page:[&>*]:w-auto",
     count === 6
       ? "@min-[54rem]/page:grid-cols-3 @min-[66rem]/page:grid-cols-6"
       : count === 7 || count === 8
@@ -330,7 +332,7 @@ function HomePage() {
           the whole width when nothing does. */}
       <div className="grid grid-cols-1 items-start gap-x-9 gap-y-9 @min-[54rem]/page:has-[>aside:not(:empty)]:grid-cols-[minmax(0,1fr)_19rem]">
         {latest}
-        <aside className="contents empty:hidden @min-[54rem]/page:@container/page @min-[54rem]/page:flex @min-[54rem]/page:min-w-0 @min-[54rem]/page:flex-col @min-[54rem]/page:gap-9">
+        <aside className="contents empty:hidden @min-[54rem]/page:@container/page @min-[54rem]/page:order-3 @min-[54rem]/page:flex @min-[54rem]/page:min-w-0 @min-[54rem]/page:flex-col @min-[54rem]/page:gap-9">
           <PendingSection className="order-1" />
           <ArchivingSection items={temporary} className="order-3" />
         </aside>

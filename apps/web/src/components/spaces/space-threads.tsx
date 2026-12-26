@@ -33,7 +33,7 @@ export default function SpaceThreads({ spaceId }: { spaceId: string }) {
     [spaceId]
   )
   if (threads.isPending) return <ThreadListSkeleton />
-  if (threads.isError && !threads.data) {
+  if (!threads.data) {
     return (
       <p className="text-sm text-muted-foreground">
         Couldn’t load threads.{" "}
@@ -47,18 +47,33 @@ export default function SpaceThreads({ spaceId }: { spaceId: string }) {
       </p>
     )
   }
+  // Quiet threads archive themselves, so an empty list says where they went.
+  const quiet = threads.data.threads.length === 0
   return (
     <div>
-      <ThreadViewSelect
-        value={filter}
-        onChange={(view: ThreadListView) => {
-          if (view !== "archived") setFilter(view)
-        }}
-        archive={false}
-        className="mb-3 w-full"
-      />
+      {!quiet && (
+        <ThreadViewSelect
+          value={filter}
+          onChange={(view: ThreadListView) => {
+            if (view !== "archived") setFilter(view)
+          }}
+          archive={false}
+          className="mb-3 w-full"
+        />
+      )}
       {shown.length === 0 ? (
-        <p className="py-2 text-sm text-muted-foreground">Nothing here yet.</p>
+        <p className="py-2 text-sm text-muted-foreground">
+          {quiet ? "No current threads." : "Nothing here yet."}
+          {filter === "people" && !quiet && (
+            <button
+              type="button"
+              className="ml-2 text-primary-text hover:underline"
+              onClick={() => setFilter("agents")}
+            >
+              Show Agents
+            </button>
+          )}
+        </p>
       ) : (
         <TooltipProvider delay={350}>
           <ItemGroup className="-mx-3 gap-1">
@@ -77,9 +92,10 @@ export default function SpaceThreads({ spaceId }: { spaceId: string }) {
       <Link
         to="/spaces/$spaceId/threads/$"
         params={{ spaceId, _splat: "" }}
+        search={quiet ? { view: "archived" } : {}}
         className="mt-3 inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground"
       >
-        All Threads
+        {quiet ? "Archived Threads" : "All Threads"}
         <ArrowRight className="size-3.5" />
       </Link>
     </div>

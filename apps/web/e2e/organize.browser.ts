@@ -263,7 +263,10 @@ test("temporary documents stay aside until kept, and pinned documents lead the S
       }
     }).observe(document.body, { childList: true, subtree: true })
   })
-  await recent.getByRole("link", { name: "Untitled", exact: true }).click()
+  // On its title: the middle of the row can be the row's own More button.
+  await recent
+    .getByRole("link", { name: "Untitled", exact: true })
+    .click({ position: { x: 60, y: 14 } })
   await expect(page).toHaveURL(/\/spaces\/organize\/documents\/untitled$/)
   await expect(
     page.getByRole("button", { name: /^Temporary\. Archives / })

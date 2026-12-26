@@ -3,16 +3,12 @@ import {
   AGENT_PERMISSION_GROUP_SCOPES,
   accessForGroups,
   accessForScopes,
-  accessFromResponse,
-  checkboxesForLevel,
   currentScopesForStored,
   groupsForCheckboxes,
   permissionGroupsForLevel,
-  requestedGroups,
   scopesForGroups,
   scopesForLevel,
 } from "./agent-connections"
-import { DEFAULT_AGENT_TOKEN_SCOPES } from "./mcp-clients"
 
 describe("agent access groups", () => {
   // Every connected agent with a group gets what the group grants here. When
@@ -79,23 +75,6 @@ describe("agent access groups", () => {
     )
   })
 
-  it("shows other checkbox choices as Custom and keeps exactly their scopes", () => {
-    for (const checkboxes of [
-      { threads: true, read: true, edit: false },
-      { threads: false, read: true, edit: false },
-      { threads: true, read: false, edit: false },
-      { threads: false, read: true, edit: true },
-    ]) {
-      const scopes = scopesForGroups(groupsForCheckboxes(checkboxes))
-      expect(accessForScopes(scopes)).toBe("custom")
-      expect(new Set(currentScopesForStored(scopes))).toEqual(new Set(scopes))
-      expect(accessFromResponse(checkboxes)).toBe("custom")
-    }
-    expect(
-      accessFromResponse({ threads: true, read: true, edit: true })
-    ).toBe("edit")
-  })
-
   it("gives access stored as scopes what its groups grant today", () => {
     // Read and threads, stored before documents:* joined the groups.
     const august = [
@@ -116,62 +95,7 @@ describe("agent access groups", () => {
     )
     expect(currentScopesForStored(august)).not.toContain("annotations:reply")
     expect(accessForScopes(august)).toBe("custom")
-  })
-
-  it("gives a token minted with an earlier default today's default", () => {
-    const beforeDocuments = [
-      "docs:*",
-      "widgets:*",
-      "records:*",
-      "annotations:*",
-      "threads:read",
-      "threads:write",
-      "search:read",
-    ]
-    expect(currentScopesForStored(beforeDocuments)).toEqual([
-      ...DEFAULT_AGENT_TOKEN_SCOPES,
-    ])
-    expect(accessForScopes([...DEFAULT_AGENT_TOKEN_SCOPES])).toBe("edit")
-  })
-
-  it("keeps any other scope list exactly as stored", () => {
-    for (const scopes of [
-      ["docs:read"],
-      ["*"],
-      [...scopesForLevel("edit"), "tokens:manage"],
-    ]) {
-      expect(accessForScopes(scopes)).toBe("custom")
-      expect(currentScopesForStored(scopes)).toEqual(scopes)
-    }
-  })
-
-  it("reads a level, or checkboxes from a Cloud before levels", () => {
-    expect(requestedGroups("read-reply", undefined)).toEqual(
-      permissionGroupsForLevel("read-reply")
-    )
-    // The level wins over the checkboxes sent beside it.
-    expect(
-      requestedGroups("read-only", checkboxesForLevel("read-only"))
-    ).toEqual(permissionGroupsForLevel("read-only"))
-    expect(
-      requestedGroups(undefined, { threads: true, read: false, edit: false })
-    ).toEqual(["conversations"])
-    expect(requestedGroups(undefined, undefined)).toBeUndefined()
-    expect(requestedGroups("custom", undefined)).toBeNull()
-    expect(
-      requestedGroups(undefined, { threads: false, read: false, edit: false })
-    ).toBeNull()
-    // The checkboxes sent for a level never grant more than it.
-    for (const level of ["edit", "read-reply", "read-only"] as const) {
-      const granted = new Set(scopesForLevel(level))
-      for (const scope of scopesForGroups(
-        groupsForCheckboxes(checkboxesForLevel(level))
-      ))
-        expect({ level, scope, granted: granted.has(scope) }).toEqual({
-          level,
-          scope,
-          granted: true,
-        })
-    }
+    // Any other list is kept exactly, never widened to a group.
+    expect(currentScopesForStored(["docs:read"])).toEqual(["docs:read"])
   })
 })

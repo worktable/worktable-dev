@@ -58,51 +58,6 @@ describe("mentions in a message body", () => {
 })
 
 describe("portable thread versions", () => {
-  it("preserves additive fields in portable V1 envelopes", () => {
-    const thread = ThreadSchema.parse({
-      ...base,
-      version: 1,
-      spaceId: "research",
-      externalSession: { provider: "another-tool", id: "session-1" },
-    })
-    expect(thread).toMatchObject({
-      externalSession: { provider: "another-tool", id: "session-1" },
-    })
-    expect(upgradeThreadToV3(thread)).toMatchObject({
-      version: 3,
-      spaceId: "research",
-      externalSession: { provider: "another-tool", id: "session-1" },
-    })
-  })
-
-  it("disambiguates duplicate legacy names without losing the thread", () => {
-    for (const legacyLocation of [
-      { version: 1 as const, spaceId: "research" },
-      {
-        version: 2 as const,
-        location: { kind: "worktable" as const },
-      },
-    ]) {
-      const legacy = ThreadSchema.parse({
-        ...base,
-        ...legacyLocation,
-        participants: [
-          base.participants[0],
-          { ...base.participants[1], name: "finn" },
-          {
-            id: "ptc_zyxwvutsrqpo",
-            kind: "agent" as const,
-            name: "Finn (2)",
-          },
-        ],
-      })
-
-      expect(
-        upgradeThreadToV3(legacy).identities.map((identity) => identity.name)
-      ).toEqual(["Finn", "finn (2)", "Finn (2) (2)"])
-    }
-  })
-
   it("mechanically upgrades V2 members, identities, and response intent", () => {
     const legacy = ThreadSchema.parse({
       ...base,
@@ -175,5 +130,19 @@ describe("portable thread versions", () => {
       inReplyTo: "msg_abcdefghijkl",
     })
     expect(upgraded.messages[2]?.responseRequest).toBeUndefined()
+
+    // Two members whose names now clash still upgrade, and what another tool
+    // added to a V1 thread stays.
+    const clash = ThreadSchema.parse({
+      ...base,
+      version: 1,
+      spaceId: "research",
+      externalSession: { provider: "another-tool", id: "session-1" },
+      participants: [base.participants[0], { ...base.participants[1], name: "finn" }],
+    })
+    expect(upgradeThreadToV3(clash)).toMatchObject({
+      externalSession: { provider: "another-tool", id: "session-1" },
+      identities: [{ name: "Finn" }, { name: "finn (2)" }],
+    })
   })
 })

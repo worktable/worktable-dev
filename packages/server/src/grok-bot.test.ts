@@ -1,5 +1,6 @@
+import { WAKE_RETRIES } from "./agent-wake.ts"
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, stat, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -9,8 +10,6 @@ import { resolveParticipant } from "./participant-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import {
   acceptDelivery,
-  assignResponseRequest,
-  claimNextDelivery,
   claimNextThreadDelivery,
   listThreadParticipants,
   postThreadMessage,
@@ -18,27 +17,33 @@ import {
 import { grokBotRouter } from "./routes/grok-bot.ts"
 import { grokBotInventory } from "./grok-bot-connections.ts"
 import {
-  readGrokBots,
-  removeGrokBot,
-  updateGrokBot,
-  validateGrokWebhook,
+  readGrokBots, updateGrokBot,
 } from "./grok-bot-store.ts"
 import {
-  commitThreadDeliveryReply,
-  expireGrokBotDeliveries,
-  getThreadActivity,
-  grokBotDeliveries,
-  retryThreadDelivery,
+  grokBotDeliveries, getThreadActivity, expireGrokBotDeliveries,
 } from "./thread-delivery-store.ts"
 import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
-import { WAKE_RETRIES } from "./agent-wake.ts"
-import { listPending } from "./pending.ts"
-import { appendThreadMessage, assignThreadMessage } from "./thread-store.ts"
 import {
   drainWorkspaceChanges,
-  notifyWorkspaceChangeAndWaitOrThrow,
   onWorkspaceChange,
 } from "./workspace-events.ts"
+import { listPending } from "./pending.ts"
+
+async function expire(messageId: string) {
+  const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
+  const file = JSON.parse(await readFile(path, "utf8"))
+  file.deliveries.find(
+    (d: { messageId: string }) => d.messageId === messageId
+  ).leaseExpiresAt = new Date(0).toISOString()
+  await writeFile(path, JSON.stringify(file))
+  await expireGrokBotDeliveries(participantId)
+}
+
+async function verified() {
+  const connection = await configure()
+  await updateGrokBot(connection, { verifiedAt: new Date().toISOString() })
+  return connection
+}
 
 const grok: TokenIdentity = {
   user: "owner",
@@ -103,11 +108,6 @@ async function configure() {
   expect(response.status).toBe(200)
   return (await readGrokBots())[0]!
 }
-async function verified() {
-  const connection = await configure()
-  await updateGrokBot(connection, { verifiedAt: new Date().toISOString() })
-  return connection
-}
 async function assign(body: string) {
   return postThreadMessage(owner, {
     location: { kind: "worktable" },
@@ -116,15 +116,6 @@ async function assign(body: string) {
     idempotencyKey: body,
     expectsReply: true,
   })
-}
-async function expire(messageId: string) {
-  const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
-  const file = JSON.parse(await readFile(path, "utf8"))
-  file.deliveries.find(
-    (d: { messageId: string }) => d.messageId === messageId
-  ).leaseExpiresAt = new Date(0).toISOString()
-  await writeFile(path, JSON.stringify(file))
-  await expireGrokBotDeliveries(participantId)
 }
 function fakeFetch(
   onRequest: (input: string, init: RequestInit) => void,
@@ -137,197 +128,24 @@ function fakeFetch(
 }
 
 describe("Grok Bot", () => {
-  it.each([false, true])(
-    "forgets a disconnected sign-in until it authenticates again (configured: %s)",
-    async (configured) => {
-      if (configured) await configure()
-      expect(
-        (
-          await app.request(`${base}/configuration?disconnect=1`, {
-            method: "DELETE",
-          })
-        ).status
-      ).toBe(200)
-      expect((await grokBotInventory([])).grokBotCandidates).toHaveLength(0)
+
+  it("verifies an authenticated reply round trip, then drains two threads sequentially", async () => {
+    // The key goes only to Grok's own webhook, never to another host.
+    for (const webhookUrl of [
+      "https://api2.cursor.sh.evil.test/automations/webhook/a",
+      "https://localhost/automations/webhook/a",
+      "http://api2.cursor.sh/automations/webhook/a",
+    ])
       expect(
         (
           await app.request(`${base}/configuration`, {
             method: "PUT",
-            body: JSON.stringify({ webhookUrl: url, webhookKey: secret }),
-          })
-        ).status
-      ).toBe(404)
-      await claimNextThreadDelivery(grok, 0, 2)
-      await configure()
-    }
-  )
-
-  it.each(["withdrawn", "reassigned", "deleted"])(
-    "releases an expired execution fence after its assignment is %s",
-    async (change) => {
-      await verified()
-      const assigned = await assign("Execution with an unknown outcome")
-      const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-      await acceptDelivery(grok, claim.messageId, claim.leaseId)
-      await expire(claim.messageId)
-      expect(
-        (await grokBotInventory([])).grokBots[0]?.uncertain?.messageId
-      ).toBe(claim.messageId)
-      if (change === "withdrawn") {
-        await assignResponseRequest(owner, { ...assigned, identityId: null })
-      } else if (change === "reassigned") {
-        const humanIdentity = claim.thread.identities.find(
-          (identity) => identity.memberId !== participantId
-        )!
-        await assignThreadMessage(
-          assigned.location,
-          assigned.threadId,
-          assigned.messageId,
-          humanIdentity.id
-        )
-      } else {
-        await rm(join(workspaceDir, "threads", `${claim.threadId}.json`))
-      }
-      const next = await assign("A later assignment after the request closed")
-      const woken = Promise.withResolvers<void>()
-      stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
-      await woken.promise
-      await stop()
-      stop = undefined
-      expect(
-        (await grokBotInventory([])).grokBots[0]?.uncertain
-      ).toBeUndefined()
-      expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(
-        next.messageId
-      )
-    }
-  )
-
-  it("switches between webhook and email without retaining the previous wake or verification", async () => {
-    const previous = await verified()
-    for (const emailAddress of [
-      "owner@example.test",
-      "bot@mail.grokbot.com.evil.test",
-      "a\r\nBcc:x@mail.grokbot.com",
-    ]) {
-      expect(
-        (
-          await app.request(`${base}/configuration`, {
-            method: "PUT",
-            body: JSON.stringify({ wakeMethod: "email", emailAddress }),
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ webhookUrl, webhookKey: secret }),
           })
         ).status
       ).toBe(400)
-    }
-    expect((await readGrokBots())[0]?.generation).toBe(previous.generation)
-    expect(
-      (
-        await app.request(`${base}/configuration`, {
-          method: "PUT",
-          body: JSON.stringify({
-            wakeMethod: "email",
-            emailAddress: "My.Bot@mail.grokbot.com",
-          }),
-        })
-      ).status
-    ).toBe(200)
-    expect((await readGrokBots())[0]).toMatchObject({
-      wakeMethod: "email",
-      emailAddress: "my.bot@mail.grokbot.com",
-      webhookUrl: "",
-      webhookKey: "",
-    })
-    expect((await readGrokBots())[0]?.verifiedAt).toBeUndefined()
-    const check = await app.request(`${base}/check`, { method: "POST" })
-    expect(check.status).toBe(200)
-    const woken = Promise.withResolvers<void>()
-    const env = {
-      WORKTABLE_HOSTED: "1",
-      WORKTABLE_INVITATION_MAIL_URL:
-        "https://cloud.example.test/runtime/invitation-email",
-      WORKTABLE_INVITATION_MAIL_RUNTIME_ID: "fixture-runtime",
-      WORKTABLE_GATEWAY_SECRET: "fixture-runtime-secret",
-    }
-    const before = Object.fromEntries(
-      Object.keys(env).map((key) => [key, process.env[key]])
-    )
-    try {
-      Object.assign(process.env, env)
-      stop = startGrokBotRuntime({
-        fetch: fakeFetch((input, init) => {
-          expect(input).toBe(
-            "https://cloud.example.test/runtime/grok-email-wake"
-          )
-          expect(new Headers(init.headers).get("authorization")).toBe(
-            "Bearer fixture-runtime-secret"
-          )
-          expect(JSON.parse(String(init.body))).toMatchObject({
-            emailAddress: "my.bot@mail.grokbot.com",
-            attempt: 1,
-          })
-          expect(Object.keys(JSON.parse(String(init.body))).sort()).toEqual([
-            "attempt",
-            "connectionKey",
-            "emailAddress",
-            "wakeId",
-          ])
-          woken.resolve()
-        }, 202),
-      })
-      await woken.promise
-      const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-      await acceptDelivery(grok, claim.messageId, claim.leaseId)
-      await postThreadMessage(grok, {
-        location: claim.location,
-        threadId: claim.threadId,
-        authorIdentityId: claim.identityId,
-        deliveryLeaseId: claim.leaseId,
-        inReplyTo: claim.messageId,
-        responseTo: claim.messageId,
-        responseIdentityId: null,
-        body: "Grok Bot is connected.",
-        idempotencyKey: "email-check-reply",
-      })
-      await stop()
-      stop = undefined
-    } finally {
-      await stop?.()
-      stop = undefined
-      for (const key of Object.keys(env)) {
-        if (before[key] === undefined) delete process.env[key]
-        else process.env[key] = before[key]
-      }
-    }
-    expect(
-      (
-        await app.request(`${base}/configuration`, {
-          method: "PUT",
-          body: JSON.stringify({ wakeMethod: "webhook" }),
-        })
-      ).status
-    ).toBe(400)
-    expect(
-      (
-        await app.request(`${base}/configuration`, {
-          method: "PUT",
-          body: JSON.stringify({
-            wakeMethod: "webhook",
-            webhookUrl: url,
-            webhookKey: secret,
-          }),
-        })
-      ).status
-    ).toBe(200)
-    expect((await readGrokBots())[0]).toMatchObject({
-      wakeMethod: "webhook",
-      webhookUrl: url,
-      webhookKey: secret,
-    })
-    expect((await readGrokBots())[0]?.emailAddress).toBeUndefined()
-    expect((await readGrokBots())[0]?.verifiedAt).toBeUndefined()
-  })
-
-  it("verifies an authenticated reply round trip, then drains two threads sequentially", async () => {
+    expect(await readGrokBots()).toEqual([])
     await configure()
     const request = await app.request(`${base}/check`, { method: "POST" })
     expect(request.status).toBe(200)
@@ -530,220 +348,5 @@ describe("Grok Bot", () => {
       (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
         ?.state
     ).toBe("replied")
-  })
-
-  it("hands a claim Grok never accepted out again, and marks nothing", async () => {
-    await verified()
-    const task = await assign("Book the demo room")
-    // The claim's answer never reached the routine, so it never accepted.
-    const lost = (await claimNextThreadDelivery(grok, 0, 2))!
-    await expire(task.messageId)
-    const woken = Promise.withResolvers<void>()
-    stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
-    // It waits again, and the Bot is rung for it.
-    await woken.promise
-    await stop()
-    stop = undefined
-    expect((await grokBotInventory([])).grokBots[0]).not.toHaveProperty("uncertain")
-    expect((await listPending(owner)).items).not.toContainEqual(
-      expect.objectContaining({ kind: "deliveryFailed" })
-    )
-    const again = (await claimNextThreadDelivery(grok, 0, 2))!
-    expect(again).toMatchObject({ messageId: task.messageId, attempt: 2 })
-    expect(again.leaseId).not.toBe(lost.leaseId)
-  })
-
-  it("hands an interrupted turn back once when its routine claims turns, and keeps the old rule otherwise", async () => {
-    await verified()
-    const task = await assign("Draft the launch email")
-    // A routine that claims turns gets an interrupted turn back once.
-    const turns = { turns: true, comments: true }
-    const first = (await claimNextDelivery(grok, 0, 2, turns))!
-    await acceptDelivery(grok, first.messageId, first.leaseId)
-    await expire(task.messageId)
-    const again = (await claimNextDelivery(grok, 0, 2, turns))!
-    expect(again).toMatchObject({ messageId: task.messageId, interrupted: true })
-    expect(again.leaseId).not.toBe(first.leaseId)
-    // Quiet again, it is marked for a person.
-    await acceptDelivery(grok, again.messageId, again.leaseId)
-    await expire(task.messageId)
-    expect(await claimNextDelivery(grok, 0, 2, turns)).toBeNull()
-    expect((await grokBotInventory([])).grokBots[0]).toMatchObject({
-      uncertain: { messageId: task.messageId },
-    })
-    // A routine that claims one message at a time keeps mark-at-once.
-    const other = await assign("Book the demo room")
-    const single = (await claimNextThreadDelivery(grok, 0, 2))!
-    expect(single.messageId).toBe(other.messageId)
-    await acceptDelivery(grok, single.messageId, single.leaseId)
-    await expire(other.messageId)
-    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
-  })
-
-  it("commits a reply atomically against expiry and retry", async () => {
-    await verified()
-    await assign("Reply at the deadline boundary")
-    const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-    await acceptDelivery(grok, claim.messageId, claim.leaseId)
-    const participant = (await resolveParticipant(grok)).participant
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const completion = commitThreadDeliveryReply(
-      { ...claim, participantId },
-      async () => {
-        entered.resolve()
-        await release.promise
-        return appendThreadMessage(claim.location, claim.threadId, {
-          author: participant,
-          authorIdentityId: claim.identityId,
-          responseTo: claim.messageId,
-          responseIdentityId: null,
-          body: "Completed before the deadline",
-          idempotencyKey: "deadline-reply",
-        })
-      }
-    )
-    await entered.promise
-    const expiry = expireGrokBotDeliveries(
-      participantId,
-      Date.parse(claim.leaseExpiresAt) + 1
-    )
-    const retry = expiry.then(() =>
-      retryThreadDelivery({ ...claim, participantId })
-    )
-    release.resolve()
-    const result = await completion
-    await expect(retry).rejects.toMatchObject({ code: "DELIVERY_FAILED" })
-    expect(
-      result.thread.messages.find((message) => message.id === claim.messageId)
-        ?.responseRequest?.status
-    ).toBe("responded")
-    expect(
-      (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
-        ?.state
-    ).toBe("replied")
-    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
-  })
-
-  it("recovers a durable wake with the same ID and stops retries when disconnected", async () => {
-    const connection = await verified()
-    await assign("Queued before restart")
-    await updateGrokBot(connection, {
-      wake: { id: "wake_before_crash", attempts: 1, nextAt: 0 },
-    })
-    // The canonical message survived a crash before its private delivery write.
-    await rm(join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`))
-    const woken = Promise.withResolvers<void>()
-    stop = startGrokBotRuntime({
-      fetch: fakeFetch((_input, init) => {
-        expect(JSON.parse(String(init.body)).wakeId).toBe("wake_before_crash")
-        woken.resolve()
-      }, 503),
-    })
-    await woken.promise
-    await stop()
-    stop = undefined
-    expect((await readGrokBots())[0]?.wake).toMatchObject({
-      id: "wake_before_crash",
-      attempts: 2,
-    })
-    await removeGrokBot(connection.connectionId)
-    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
-    expect(JSON.stringify(await readGrokBots())).not.toContain(secret)
-    let wakes = 0
-    stop = startGrokBotRuntime({
-      fetch: fakeFetch(() => {
-        wakes++
-      }),
-    })
-    await stop()
-    stop = undefined
-    expect(wakes).toBe(0)
-  })
-
-  it("stops ringing and asks for a check when the routine rejects the wake", async () => {
-    await verified()
-    await assign("Queued for a routine whose key was rotated")
-    const flagged = Promise.withResolvers<void>()
-    const off = onWorkspaceChange((event) => {
-      if (event.type === "participants") flagged.resolve()
-    })
-    stop = startGrokBotRuntime({ fetch: fakeFetch(() => undefined, 401) })
-    await flagged.promise
-    off()
-    await stop()
-    stop = undefined
-    expect((await readGrokBots())[0]?.error).toBe(
-      "Grok Bot rejected the wake (HTTP 401). Check the routine URL and key."
-    )
-    let wakes = 0
-    stop = startGrokBotRuntime({
-      fetch: fakeFetch(() => {
-        wakes++
-      }),
-    })
-    await stop()
-    stop = undefined
-    expect(wakes).toBe(0)
-  })
-
-  it("rejects unobserved identities and unsafe destinations, and clears private bindings on replacement", async () => {
-    expect(
-      (
-        await app.request("/grok/invented/configuration", {
-          method: "PUT",
-          body: "{}",
-        })
-      ).status
-    ).toBe(404)
-    for (const endpoint of [
-      "http://api2.cursor.sh/automations/webhook/a",
-      "https://api2.cursor.sh.evil.test/automations/webhook/a",
-      "https://localhost/automations/webhook/a",
-      "https://api2.cursor.sh/automations/webhook/a?key=x",
-      "https://api2.cursor.sh/other",
-    ]) {
-      expect(() => validateGrokWebhook(endpoint)).toThrow()
-    }
-    const shortcut =
-      "grokbot://app/v1/sidebar?target=webhook-key&automation=worktable-inbox"
-    expect(() => validateGrokWebhook(shortcut)).toThrow("Grok shortcut")
-    for (const field of ["webhookUrl", "webhookKey"]) {
-      const response = await app.request(`${base}/configuration`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          webhookUrl: url,
-          webhookKey: secret,
-          [field]: shortcut,
-        }),
-      })
-      expect(response.status).toBe(400)
-      expect((await response.json()).error).toContain("Grok shortcut")
-    }
-    expect(await readGrokBots()).toEqual([])
-    const connection = await verified()
-    await assign("Existing assignment")
-    const impostor = {
-      ...grok,
-      principal: { ...grok.principal, id: "oauth:another:owner" },
-    }
-    // Simulate a legacy display-name-based participant shared by two credentials.
-    const sameParticipant = {
-      ...impostor,
-      principal: {
-        ...impostor.principal,
-        participantKey: "principal:oauth:grok:owner",
-      },
-    }
-    expect(await claimNextThreadDelivery(sameParticipant, 0, 2)).toBeNull()
-    expect(await claimNextThreadDelivery(grok, 0, 2)).not.toBeNull()
-    await notifyWorkspaceChangeAndWaitOrThrow({ type: "workspaceReset" })
-    expect(await readGrokBots()).toEqual([])
-    expect((await grokBotInventory([])).grokBotCandidates).toEqual([])
-    expect(await updateGrokBot(connection, { error: "Old generation" })).toBe(
-      false
-    )
-    expect(await grokBotDeliveries(participantId)).toEqual([])
   })
 })

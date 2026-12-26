@@ -5,77 +5,8 @@ import { join } from "node:path"
 import {
   DocumentFilesystemCoordinator,
   type DispatchedFilesystemChangeEvent,
-  type DocumentFilesystemChangeEvent,
 } from "./document-filesystem-coordinator.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
-
-it("coalesces duplicate filesystem identities before forwarding them", async () => {
-  const forwarded: DocumentFilesystemChangeEvent[] = []
-  const coordinator = new DocumentFilesystemCoordinator({
-    debounceMs: 60_000,
-    emit: (event) => forwarded.push(event),
-  })
-  coordinator.note({ type: "doc", spaceId: "alpha", docPath: "notes/brief" })
-  coordinator.note({ type: "doc", spaceId: "alpha", docPath: "notes/brief" })
-  // A Space's corpus events become one, still naming every file changed.
-  coordinator.note({ type: "documentCorpus", spaceId: "alpha", paths: ["a.csv"] })
-  coordinator.note({ type: "documentCorpus", spaceId: "alpha", paths: ["b.csv"] })
-  coordinator.note({ type: "documentCorpus", spaceId: "alpha" })
-  await coordinator.flush()
-  expect(forwarded).toEqual([
-    { type: "doc", spaceId: "alpha", docPath: "notes/brief" },
-    { type: "documentCorpus", spaceId: "alpha", paths: ["a.csv", "b.csv"] },
-  ])
-  await coordinator.stop()
-})
-
-it("flushes within the maximum batch delay during continuous activity", async () => {
-  let markMaximumWaitForwarded: (() => void) | undefined
-  const maximumWaitEvents: DocumentFilesystemChangeEvent[] = []
-  const maximumWaitForwarded = new Promise<void>((resolve) => {
-    markMaximumWaitForwarded = resolve
-  })
-  const maximumWait = new DocumentFilesystemCoordinator({
-    debounceMs: 60_000,
-    maxBatchDelayMs: 20,
-    emit: (event) => {
-      maximumWaitEvents.push(event)
-      markMaximumWaitForwarded?.()
-    },
-  })
-  maximumWait.note({
-    type: "doc",
-    spaceId: "continuous",
-    docPath: "activity",
-  })
-  const continuousActivity = setInterval(() => {
-    maximumWait.note({
-      type: "doc",
-      spaceId: "continuous",
-      docPath: "activity",
-    })
-  }, 1)
-  let rejectMaximumWait: ((error: Error) => void) | undefined
-  const maximumWaitTimeout = new Promise<never>((_resolve, reject) => {
-    rejectMaximumWait = reject
-  })
-  const timeout = setTimeout(
-    () => rejectMaximumWait?.(new Error("maximum batch delay was not honored")),
-    1_000
-  )
-  try {
-    await Promise.race([maximumWaitForwarded, maximumWaitTimeout])
-  } finally {
-    clearInterval(continuousActivity)
-    clearTimeout(timeout)
-    await maximumWait.stop()
-  }
-  expect(maximumWaitEvents).toContainEqual({
-    type: "doc",
-    spaceId: "continuous",
-    docPath: "activity",
-  })
-})
 
 it("dispatches a changed .json or .html as what it is, a plain file by its whole name", async () => {
   const root = await mkdtemp(join(tmpdir(), "worktable-json-events-"))

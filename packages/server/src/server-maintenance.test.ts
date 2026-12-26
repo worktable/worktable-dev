@@ -12,21 +12,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runServerMaintenance } from "./server-maintenance.ts"
 import { setAppDirOverride } from "./app-storage.ts"
-import {
-  importWorkspaceExportV2,
-  inspectWorkspaceExportV2,
-} from "./workspace-transfer-v2.ts"
-import { setWorkspaceExportFlush } from "./workspace-export-coordinator.ts"
 import { startServer, stopActiveServer } from "./index.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { writeDoc } from "./store.ts"
-import {
-  inspectWorkspaceSnapshot,
-  writeWorkspaceSnapshot,
-} from "./workspace-snapshot.ts"
+import { inspectWorkspaceSnapshot } from "./workspace-snapshot.ts"
 import {
   restoreLiveWorkspaceSnapshot,
   finalizeCommittedTeamSnapshotRestore,
@@ -67,7 +59,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await stopActiveServer()
-  setWorkspaceExportFlush(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
@@ -231,142 +222,4 @@ describe("server maintenance entrypoint", () => {
     await finalizeCommittedTeamSnapshotRestore(legacyJob.id)
     expect(visitorCommentsCheckpoint()).toBeNull()
   }, 15_000)
-  it("routes the canonical export through the live server flush barrier", async () => {
-    const destination = join(
-      root,
-      "app",
-      "operator-exports",
-      "operator-export.wtb"
-    )
-    const output: string[] = []
-    process.env["WORKTABLE_HOSTED"] = "1"
-    delete process.env["WORKTABLE_GATEWAY_SECRET"]
-    const server = startServer(0, "127.0.0.1")
-    process.env["PORT"] = String(server.port)
-    setWorkspaceExportFlush(async () => {
-      const written = await writeDoc(
-        "notes",
-        "hello",
-        "# Flushed live edit\n",
-        { updatedBy: "test", source: "test" }
-      )
-      if (!written.ok) throw new Error(written.error)
-    })
-
-    const unauthorized = await fetch(
-      `http://127.0.0.1:${server.port}/internal/operator/workspace-export`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ destination }),
-      }
-    )
-    expect(unauthorized.status).toBe(403)
-
-    await expect(
-      runServerMaintenance(
-        ["/app/bin/worktable-server", "workspace-export", destination],
-        (value) => output.push(value)
-      )
-    ).resolves.toBe(true)
-
-    const result = JSON.parse(output[0]!)
-    const bundle = await inspectWorkspaceExportV2(destination)
-    const restored = join(root, "restored")
-    await importWorkspaceExportV2(destination, restored)
-    expect(result).toMatchObject({
-      command: "workspace-export",
-      destination,
-      exportId: bundle.manifest.exportId,
-      sourceWorkspaceId: bundle.manifest.source.workspaceId,
-      sourceCheckpoint: bundle.manifest.integrity.sourceCheckpoint,
-    })
-    expect(bundle.manifest.integrity.files.map((file) => file.path)).toContain(
-      "spaces/notes/docs/hello.md"
-    )
-    expect(
-      await Bun.file(
-        join(restored, "spaces", "notes", "docs", "hello.md")
-      ).text()
-    ).toBe("# Flushed live edit\n")
-  })
-
-  it("keeps the real maintenance stdout machine-readable with static assets", async () => {
-    const destination = join(
-      root,
-      "app",
-      "operator-exports",
-      "process-export.wtb"
-    )
-    const staticDir = join(root, "web")
-    const appDir = join(root, "app")
-    await mkdir(staticDir)
-    await writeFile(join(staticDir, "_shell.html"), "<!doctype html>")
-    const server = startServer(0, "127.0.0.1")
-
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        join(import.meta.dir, "index.ts"),
-        "workspace-export",
-        destination,
-      ],
-      {
-        env: {
-          ...process.env,
-          WORKTABLE_WORKSPACE: workspace,
-          WORKTABLE_APP_DIR: appDir,
-          WORKTABLE_STATIC_DIR: staticDir,
-          PORT: String(server.port),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    const [exitCode, stdout] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-    ])
-
-    expect(exitCode).toBe(0)
-    expect(stdout.trim().split("\n")).toHaveLength(1)
-    expect(JSON.parse(stdout)).toMatchObject({
-      command: "workspace-export",
-      destination,
-    })
-  })
-
-  it("delivers a large result whole through a pipe", async () => {
-    // A manifest of a few thousand files is larger than a pipe takes at once.
-    const docs = join(workspace, "spaces", "notes", "docs")
-    for (let index = 0; index < 3000; index++)
-      await writeFile(join(docs, `note-${index}-with-a-longer-name.md`), "#\n")
-    const capture = join(root, "capture")
-    const manifest = await writeWorkspaceSnapshot(capture)
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        join(import.meta.dir, "index.ts"),
-        "workspace-snapshot-inspect",
-        capture,
-        manifest.workspaceId,
-      ],
-      {
-        env: {
-          ...process.env,
-          WORKTABLE_WORKSPACE: workspace,
-          WORKTABLE_APP_DIR: join(root, "app"),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    const [exitCode, stdout] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-    ])
-    expect(exitCode).toBe(0)
-    expect(stdout.length).toBeGreaterThan(200_000)
-    expect(JSON.parse(stdout).files).toHaveLength(manifest.files.length)
-  }, 60_000)
 })

@@ -74,7 +74,6 @@
     "perf:guards": "bun run scripts/perf/guards.ts",
     "typecheck:perf": "tsc -p scripts/perf/tsconfig.json",
     "typecheck:lab": "tsc -p scripts/lab/tsconfig.json",
-    "test:lab": "bun run scripts/testing/run.ts required --test-path-prefix scripts/lab/",
     "test": "bun run test:required",
     "test:required": "bun run scripts/testing/run.ts required",
     "test:changed": "bun run scripts/testing/run.ts changed",

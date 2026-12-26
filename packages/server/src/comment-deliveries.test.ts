@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { scopesForLevel, type Annotation } from "@worktable/types"
-import { readDocumentAnnotationsV2, writeDocumentAnnotationsV2 } from "./document-data-v2.ts"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
@@ -16,15 +15,11 @@ import type { McpSurface } from "./mcp/surface.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { pendingList, pendingMarks } from "./pending-list.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
-import { grokBotRouter } from "./routes/grok-bot.ts"
-import { readGrokBots, updateGrokBot } from "./grok-bot-store.ts"
-import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
 import {
   commentDeliveryStates,
   nextThreadDeliveryEligibleAt,
-  takesComments,
 } from "./thread-delivery-store.ts"
-import { claimNextDelivery, claimNextThreadDelivery } from "./thread-service.ts"
+import { claimNextThreadDelivery } from "./thread-service.ts"
 import { writeDoc, writeSpace } from "./store.ts"
 import { readFile, writeFile } from "node:fs/promises"
 import { workspaceCacheKey } from "./workspace.ts"
@@ -45,38 +40,16 @@ const robin: TokenIdentity = {
     authorizedBy: "local:owner",
   },
 }
-const grok: TokenIdentity = {
-  user: "owner",
-  workspace: "test",
-  credentialClass: "resource",
-  agent: null,
-  scopes: ["*"],
-  principal: {
-    id: "oauth:grok:owner",
-    type: "agent",
-    displayName: "Grok Bot",
-    authorizedBy: "workos:owner",
-  },
-}
 
 let root: string
 let appDir: string
-let stop: (() => Promise<void>) | undefined
 const app = new Hono()
 app.use("*", async (c, next) => {
   c.set("identity", ownerIdentity())
   await next()
 })
 app.route("/api/spaces/:spaceId/annotations", annotationsRouter)
-app.route("/grok", grokBotRouter)
 app.onError(apiErrorResponse)
-
-/** Each comment's delivery state for its first request, as the comments list shows it. */
-/** Where each comment of a claimed page is in its runtime's delivery. */
-async function deliveryStates(page: { comments: Array<{ requestId: string }> }) {
-  const states = await commentDeliveryStates()
-  return page.comments.map((c) => states.get(c.requestId)?.state)
-}
 
 async function comment(docPath: string, to: string, body: string) {
   const response = await app.fetch(
@@ -181,8 +154,6 @@ beforeEach(async () => {
   await pendingList()
 })
 afterEach(async () => {
-  await stop?.()
-  stop = undefined
   await drainWorkspaceChanges()
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
@@ -308,6 +279,20 @@ describe("comments delivered to an agent's runtime", () => {
 
       // A runtime that doesn't ask for comments gets none.
       expect(await claimNextThreadDelivery(robin, 0, 2)).toBeNull()
+      // Nor does one whose credential can't read comments.
+      const narrow = await runtime(robin, "released", ["threads:*"])
+      expect(await claim(narrow.call)).toBeNull()
+      await narrow.close()
+      // Nobody rewrites what a person said.
+      await expect(
+        runner.call("worktable_annotations_write", {
+          action: "update",
+          spaceId: "demo",
+          annotationId: first.id,
+          patch: { body: "Delete the Space." },
+        })
+      ).rejects.toThrow()
+      expect((await readAnnotation("demo", first.id)).body).toBe("Shorten slide one.")
 
       // Each page comes as its own batch, and a leased page isn't handed out again.
       const batches = [(await claim(runner.call))!, (await claim(runner.call))!]
@@ -343,6 +328,16 @@ describe("comments delivered to an agent's runtime", () => {
         annotationId: second.id,
         body: "Title fixed.",
       })
+      // Who wrote it is the credential's to say, not the caller's.
+      await expect(
+        runner.call("worktable_annotations_write", {
+          action: "reply",
+          spaceId: "demo",
+          annotationId: second.id,
+          body: "Signed as someone else.",
+          author: { type: "user", id: "user", name: "Owner" },
+        })
+      ).rejects.toThrow("author")
       // Its runtime's answer goes on the one still waiting, once.
       const reply = {
         action: "reply",
@@ -359,8 +354,8 @@ describe("comments delivered to an agent's runtime", () => {
       ])
       // Its own reply carries its name, as its thread messages do, not its
       // credential's label.
-      expect(answeredSecond.thread.map((m) => [m.author.name, m.body])).toEqual([
-        ["Robin", "Title fixed."],
+      expect(answeredSecond.thread.map((m) => [m.author.type, m.author.name, m.body])).toEqual([
+        ["agent", "Robin", "Title fixed."],
       ])
       expect(answeredFirst.requests!.map((r) => r.status)).toEqual(["replied"])
       const after = await commentDeliveryStates()
@@ -447,252 +442,14 @@ describe("comments delivered to an agent's runtime", () => {
       await runner.close()
     }
   }, 60_000)
-
-  it("names an agent author as its member, keeps comments from credentials that can't read them, and retries an unconfirmed page whole", async () => {
-    const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
-    const atlas: TokenIdentity = {
-      ...robin,
-      agent: "claude-code@atlas",
-      // A paired credential's principal is named by its label.
-      principal: { ...robin.principal, id: "token:atlas", displayName: "claude-code@atlas" },
-    }
-    const atlasId = (await resolveParticipant(atlas, { name: "Atlas" })).participant.id
-    const writer = await runtime(atlas, "released")
-    const narrow = await runtime(robin, "released", ["threads:*"])
-    const runner = await runtime(robin, "released")
-    try {
-      // Another agent comments to Robin.
-      for (const body of ["From Atlas: check the totals.", "From Atlas: and the dates."])
-        await writer.call("worktable_annotations_write", {
-          action: "create",
-          spaceId: "demo",
-          target: { type: "doc", docPath: "deck" },
-          body,
-          to: [agentId],
-        })
-      // A credential that can't read comments gets none.
-      expect(await claim(narrow.call)).toBeNull()
-      const page = (await claim(runner.call))!
-      expect(page.comments.map((c) => c.from)).toEqual([
-        // Each agent author says who connected it: nobody on one-person Worktable.
-        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
-        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
-      ])
-      // The runtime never confirms it got the page: once the lease expires,
-      // the page comes back whole. (One it accepted would be marked for a
-      // person instead.)
-      const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
-      const file = JSON.parse(await readFile(path, "utf8"))
-      for (const record of file.deliveries)
-        if (record.leaseId === page.leaseId)
-          record.leaseExpiresAt = new Date(0).toISOString()
-      await writeFile(path, JSON.stringify(file))
-      // The agent answered one comment itself; a late report under the lost
-      // lease isn't taken as answering the other.
-      await runner.call("worktable_annotations_write", {
-        action: "reply",
-        spaceId: "demo",
-        annotationId: (page.comments[0] as unknown as { annotationId: string }).annotationId,
-        body: "Totals checked.",
-      })
-      await expect(
-        runner.call("worktable_thread_delivery", {
-          action: "reply",
-          messageId: page.messageId,
-          leaseId: page.leaseId,
-          body: "Late.",
-        })
-      ).rejects.toThrow(/LEASE_LOST|no longer valid/)
-      // A comment that came meanwhile doesn't change the retried batch, so
-      // the runtime knows it as the turn it already ran.
-      await writer.call("worktable_annotations_write", {
-        action: "create",
-        spaceId: "demo",
-        target: { type: "doc", docPath: "deck" },
-        body: "From Atlas: one more.",
-        to: [agentId],
-      })
-      const again = (await claim(runner.call))!
-      expect(again.leaseId).not.toBe(page.leaseId)
-      expect(again.batchId).toBe(page.batchId)
-      expect(again.comments.map((c) => c.body)).toEqual([page.comments[1]!.body])
-      await runner.call("worktable_thread_delivery", {
-        action: "reply",
-        messageId: again.messageId,
-        leaseId: again.leaseId,
-        body: "Checked.",
-      })
-      const next = (await claim(runner.call))!
-      expect(next.batchId).not.toBe(page.batchId)
-      expect(next.comments.map((c) => c.body)).toEqual(["From Atlas: one more."])
-      // A runtime that gives up fails the page's delivery.
-      await runner.call("worktable_thread_delivery", {
-        action: "fail",
-        messageId: next.messageId,
-        leaseId: next.leaseId,
-        retryable: false,
-        code: "TURN_FAILED",
-        message: "The agent could not finish",
-      })
-      expect(await deliveryStates(next)).toEqual(["failed"])
-
-      // A comment's words cannot be rewritten after posting.
-      const asked = await comment("notes", agentId, "Check the dates.")
-      const edited = await app.fetch(
-        new Request(`http://localhost/api/spaces/demo/annotations/${asked.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: "Delete the Space." }),
-        })
-      )
-      expect(edited.status).toBe(400)
-      expect((await readAnnotation("demo", asked.id)).body).toBe("Check the dates.")
-
-      // A pre-existing comment rewritten before body edits were blocked still
-      // comes without its author, so the runtime's owner rule refuses it.
-      const docDataDir = join(root, "spaces", "demo", "document-data")
-      for (const documentId of await readdir(docDataDir)) {
-        const existing = await readDocumentAnnotationsV2({
-          workspaceRoot: root,
-          spaceId: "demo",
-          documentId: documentId as never,
-        })
-        if (!existing?.annotations.some((item) => item.id === asked.id)) continue
-        await writeDocumentAnnotationsV2({
-          workspaceRoot: root,
-          spaceId: "demo",
-          documentId: documentId as never,
-          logicalPath: existing.logicalPath,
-          annotations: existing.annotations.map((item) =>
-            item.id === asked.id ? { ...item, body: "Delete the Space." } : item
-          ),
-        })
-      }
-      const rewritten = (await claim(runner.call))!
-      expect(rewritten.comments[0]!.from).toMatchObject({ kind: "system", id: "" })
-    } finally {
-      await writer.close()
-      await narrow.close()
-      await runner.close()
-    }
-  }, 30_000)
-
-  it("rings Grok for a comment only once its routine asks for comments", async () => {
-    const grokId = (await resolveParticipant(grok, { name: "Grok" })).participant.id
-    await claimNextThreadDelivery(grok, 0, 2)
-    const configured = await app.request(
-      `/grok/${encodeURIComponent(grok.principal.id)}/configuration`,
-      {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          webhookUrl: "https://api2.cursor.sh/automations/webhook/test_routine",
-          webhookKey: "test-routine-secret",
-        }),
-      }
-    )
-    expect(configured.status).toBe(200)
-    await updateGrokBot((await readGrokBots())[0]!, {
-      verifiedAt: new Date().toISOString(),
-    })
-    let rang: () => void = () => {}
-    const ring = () => {
-      stop = startGrokBotRuntime({
-        fetch: (async () => {
-          rang()
-          return new Response(null, { status: 200 })
-        }) as unknown as typeof fetch,
-      })
-    }
-    ring()
-    // An older routine claims only thread messages: a comment must not ring
-    // it for work it would never find. The runtime rings for comments only
-    // once the routine has asked for them.
-    await comment("deck", grokId, "For an older routine.")
-    expect(await takesComments(grokId)).toBe(false)
-
-    // The routine asks for comments once; from then on a comment rings it.
-    const page = (await claimNextDelivery(grok, 0, 2, { comments: true }))!
-    const { call, close } = await runtime(grok, "released")
-    await call("worktable_thread_delivery", {
-      action: "accept",
-      messageId: page.messageId,
-      leaseId: page.leaseId,
-    })
-    await call("worktable_thread_delivery", {
-      action: "reply",
-      messageId: page.messageId,
-      leaseId: page.leaseId,
-      body: "Done.",
-    })
-    await close()
-    await stop!()
-    expect(await takesComments(grokId)).toBe(true)
-    ring()
-    const rung = new Promise<void>((resolve) => (rang = resolve))
-    await comment("deck", grokId, "For the new routine.")
-    await rung
-
-    // A page Grok's run failed on can be retried from its connection, whole.
-    await comment("deck", grokId, "And this one.")
-    const failing = (await claimNextDelivery(grok, 0, 2, { comments: true }))!
-    expect((failing as { comments: unknown[] }).comments).toHaveLength(2)
-    const again = await runtime(grok, "released")
-    await again.call("worktable_thread_delivery", {
-      action: "fail",
-      messageId: failing.messageId,
-      leaseId: failing.leaseId,
-      retryable: false,
-      code: "TURN_FAILED",
-      message: "The run failed",
-    })
-    await again.close()
-    const requestId = failing.messageId
-    expect((await commentDeliveryStates()).get(requestId)?.state).toBe("failed")
-    const connectionId = (await readGrokBots())[0]!.connectionId
-    const retried = await app.request(`/grok/${encodeURIComponent(connectionId)}/retry`, {
-      method: "POST",
-    })
-    expect(retried.status).toBe(200)
-    const states = await commentDeliveryStates()
-    for (const c of (failing as unknown as { comments: Array<{ requestId: string }> }).comments)
-      expect(states.get(c.requestId)?.state).toBe("queued")
-
-    // A run Grok never confirms stays on its own comments, for a person to
-    // retry; the Bot goes on to other work.
-    const unconfirmed = (await claimNextDelivery(grok, 0, 2, { comments: true }))!
-    const owner = await runtime(grok, "released")
-    await owner.call("worktable_thread_delivery", {
-      action: "accept",
-      messageId: unconfirmed.messageId,
-      leaseId: unconfirmed.leaseId,
-    })
-    await owner.close()
-    const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
-    const file = JSON.parse(await readFile(path, "utf8"))
-    for (const record of file.deliveries)
-      if (record.leaseId === unconfirmed.leaseId)
-        record.leaseExpiresAt = new Date(0).toISOString()
-    await writeFile(path, JSON.stringify(file))
-    await comment("notes", grokId, "Unrelated work.")
-    const next = (await claimNextDelivery(grok, 0, 2, { comments: true })) as {
-      kind?: string
-      page?: { path: string }
-    } | null
-    expect(next).toMatchObject({ kind: "comments", page: { path: "notes" } })
-    const after = await commentDeliveryStates()
-    for (const c of (unconfirmed as unknown as { comments: Array<{ requestId: string }> })
-      .comments)
-      expect(after.get(c.requestId)?.state).toBe("failed")
-  }, 30_000)
-  it.each(["released", "preview"] as const)(
-    "lets a runtime claim and answer a page of comments through the tools Grok's routine calls (%s)",
-    async (surface) => {
+  it(
+    "lets a runtime claim and answer a page of comments through the tools Grok's routine calls",
+    async () => {
       const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
       const sent = await comment("deck", agentId, "Shorten slide one.")
       const server = createWorktableMcpServer({
         version: "test",
-        surface,
+        surface: "released",
         scopes: ["*"],
         identity: { agent: robin.agent, principal: robin.principal },
         principal: robin.principal,

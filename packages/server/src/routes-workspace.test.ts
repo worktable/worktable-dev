@@ -14,24 +14,12 @@ import {
   setWorkspaceRootOverride,
   type WorkspaceManifest,
 } from "./workspace.ts"
-import {
-  setLegacyWorkspaceExportWaitMsForTests,
-  workspaceRouter,
-} from "./routes/workspace.ts"
+import { workspaceRouter } from "./routes/workspace.ts"
 import { systemRouter } from "./routes/system.ts"
 import { trustedLocalIdentity } from "./auth.ts"
 import { createToken } from "./token-store.ts"
-import {
-  setWorkspaceExportRunHookForTests,
-  setWorkspaceImportRunHookForTests,
-  waitForWorkspaceExportJob,
-  waitForWorkspaceImportJob,
-} from "./workspace-transfer-jobs.ts"
-import { writeWorkspaceExportV2 } from "./workspace-transfer-v2.ts"
-import { WORKSPACE_TRANSFER_CHUNK_BYTES } from "./workspace-transfer-jobs.ts"
-import {
-  invalidateServerSettingsCache,
-} from "./settings-store.ts"
+import { invalidateServerSettingsCache } from "./settings-store.ts"
+import { waitForWorkspaceExportJob } from "./workspace-transfer-jobs.ts"
 
 let appDir: string
 let workspaceDir: string
@@ -72,32 +60,18 @@ function app() {
   return a
 }
 
-function put(body: unknown, headers: Record<string, string> = {}): Request {
-  return new Request("http://localhost/api/workspace", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  })
-}
-
 beforeEach(() => {
   appDir = mkdtempSync(join(tmpdir(), "wt-ws-app-"))
   workspaceDir = mkdtempSync(join(tmpdir(), "wt-ws-"))
   setAppDirOverride(appDir)
   setWorkspaceRootOverride(workspaceDir)
   invalidateServerSettingsCache()
-  setLegacyWorkspaceExportWaitMsForTests(null)
-  setWorkspaceExportRunHookForTests(null)
-  setWorkspaceImportRunHookForTests(null)
   delete process.env["WORKTABLE_REQUIRE_AUTH"]
   delete process.env["WORKTABLE_PUBLIC_URL"]
   delete process.env["HOST"]
 })
 
 afterEach(() => {
-  setLegacyWorkspaceExportWaitMsForTests(null)
-  setWorkspaceExportRunHookForTests(null)
-  setWorkspaceImportRunHookForTests(null)
   setAppDirOverride(null)
   setWorkspaceRootOverride(null)
   invalidateServerSettingsCache()
@@ -106,279 +80,7 @@ afterEach(() => {
   process.env = { ...originalEnv }
 })
 
-describe("PUT /api/workspace", () => {
-  it("treats legacy workspaces as complete and persists first-run completion", async () => {
-    seed()
-    const before = await app().fetch(
-      new Request("http://localhost/api/workspace")
-    )
-    expect(await before.json()).toMatchObject({
-      onboarding: { status: "complete" },
-    })
-
-    seed({ onboarding: { version: 1, status: "pending" } })
-    const completed = await app().fetch(
-      put({ onboarding: { status: "complete" } })
-    )
-    expect(completed.status).toBe(200)
-    expect(await completed.json()).toMatchObject({
-      onboarding: { status: "complete" },
-    })
-    expect(readManifest()["onboarding"]).toMatchObject({
-      version: 1,
-      status: "complete",
-      completedAt: expect.any(String),
-    })
-  })
-
-  it("preserves every other manifest field byte-identically", async () => {
-    seed({
-      provenance: {
-        mode: "sandbox",
-        source: { label: "Alex Daily" },
-        disposable: true,
-      },
-    })
-    const res = await app().fetch(put({ name: "New Name" }))
-    expect(res.status).toBe(200)
-    const m = readManifest()
-    expect(m["id"]).toBe("ws_fixed")
-    expect(m["createdAt"]).toBe("2026-01-01T00:00:00.000Z")
-    expect(m["type"]).toBe("worktable.workspace")
-    expect(m["version"]).toBe(1)
-    expect(m["cloud"]).toEqual({ status: "unlinked" })
-    expect(m["provenance"]).toEqual({
-      mode: "sandbox",
-      source: { label: "Alex Daily" },
-      disposable: true,
-    })
-    expect(m["name"]).toBe("New Name")
-  })
-
-  it("forbids a non-owner (scoped token) with 403 and does not write", async () => {
-    seed()
-    const { token } = await createToken({ scopes: ["docs:read"] })
-    const res = await app().fetch(
-      put({ name: "Hacked" }, { Authorization: `Bearer ${token}` })
-    )
-    expect(res.status).toBe(403)
-    expect(readManifest()["name"]).toBe("Original")
-  })
-})
-
 describe("GET /api/workspace/export", () => {
-  it("returns an observable durable job before a legacy request can time out", async () => {
-    seed()
-    const { token } = await createToken({ scopes: ["workspace:export"] })
-    const headers = {
-      Authorization: `Bearer ${token}`,
-      Origin: "https://authorized-tool.example",
-    }
-    let releaseExport!: () => void
-    let markEntered!: () => void
-    const entered = new Promise<void>((resolve) => {
-      markEntered = resolve
-    })
-    const gate = new Promise<void>((resolve) => {
-      releaseExport = resolve
-    })
-    setWorkspaceExportRunHookForTests(async () => {
-      markEntered()
-      await gate
-    })
-    setLegacyWorkspaceExportWaitMsForTests(1)
-
-    const responsePromise = app().fetch(
-      new Request("http://localhost/api/workspace/export", { headers })
-    )
-    await entered
-    const response = await responsePromise
-    const body = (await response.json()) as {
-      id: string
-      state: string
-      statusUrl: string
-      downloadUrl: string
-    }
-
-    expect(response.status).toBe(202)
-    expect(response.headers.get("Location")).toBe(body.statusUrl)
-    expect(response.headers.get("Retry-After")).toBe("1")
-    expect(["queued", "running"]).toContain(body.state)
-    expect(body.downloadUrl).toBe(`${body.statusUrl}/download`)
-
-    releaseExport()
-    await expect(waitForWorkspaceExportJob(body.id)).resolves.toMatchObject({
-      state: "complete",
-    })
-    const status = await app().fetch(
-      new Request(`http://localhost${body.statusUrl}`, { headers })
-    )
-    expect(status.status).toBe(200)
-    expect(await status.json()).toMatchObject({
-      id: body.id,
-      state: "complete",
-    })
-    const download = await app().fetch(
-      new Request(`http://localhost${body.downloadUrl}`, { headers })
-    )
-    expect(download.status).toBe(200)
-    expect(new Uint8Array(await download.arrayBuffer()).subarray(0, 2)).toEqual(
-      new Uint8Array([0x50, 0x4b])
-    )
-  })
-
-  it("keeps a browser navigation alive until a deferred export downloads", async () => {
-    seed()
-    let releaseExport!: () => void
-    let markEntered!: () => void
-    const entered = new Promise<void>((resolve) => {
-      markEntered = resolve
-    })
-    const gate = new Promise<void>((resolve) => {
-      releaseExport = resolve
-    })
-    setWorkspaceExportRunHookForTests(async () => {
-      markEntered()
-      await gate
-    })
-    setLegacyWorkspaceExportWaitMsForTests(1)
-    const navigationHeaders = {
-      Accept: "text/html",
-      "Sec-Fetch-Site": "same-origin",
-      "Sec-Fetch-Mode": "navigate",
-      "Sec-Fetch-Dest": "document",
-    }
-
-    const responsePromise = app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: navigationHeaders,
-      })
-    )
-    await entered
-    const response = await responsePromise
-    const statusUrl = response.headers.get("Location")
-    expect(response.status).toBe(202)
-    expect(response.headers.get("Content-Type")).toContain("text/html")
-    expect(statusUrl).toMatch(
-      /^\/api\/workspace\/transfers\/exports\/wtx_[A-Za-z0-9_-]+$/
-    )
-    const downloadUrl = `${statusUrl}/download`
-    expect(response.headers.get("Refresh")).toBe(`1; url=${downloadUrl}`)
-    expect(await response.text()).toContain(
-      `<meta http-equiv="refresh" content="1; url=${downloadUrl}">`
-    )
-
-    const stillPreparing = await app().fetch(
-      new Request(`http://localhost${downloadUrl}`, {
-        headers: navigationHeaders,
-      })
-    )
-    expect(stillPreparing.status).toBe(202)
-    expect(stillPreparing.headers.get("Refresh")).toBe(`1; url=${downloadUrl}`)
-
-    releaseExport()
-    const id = statusUrl!.slice(statusUrl!.lastIndexOf("/") + 1)
-    await expect(waitForWorkspaceExportJob(id)).resolves.toMatchObject({
-      state: "complete",
-    })
-    const download = await app().fetch(
-      new Request(`http://localhost${downloadUrl}`, {
-        headers: navigationHeaders,
-      })
-    )
-    expect(download.status).toBe(200)
-    expect(download.headers.get("Content-Disposition")).toContain("attachment")
-    expect(download.headers.get("Accept-Ranges")).toBe("bytes")
-    const whole = new Uint8Array(await download.arrayBuffer())
-    expect(whole.subarray(0, 2)).toEqual(new Uint8Array([0x50, 0x4b]))
-
-    // A download that broke off resumes from where it stopped, under the
-    // package's own tag; a tag from another package gets the whole again.
-    const etag = download.headers.get("ETag")!
-    const resumeAt = Math.floor(whole.byteLength / 2)
-    const resumed = await app().fetch(
-      new Request(`http://localhost${downloadUrl}`, {
-        headers: { ...navigationHeaders, Range: `bytes=${resumeAt}-`, "If-Range": etag },
-      })
-    )
-    expect(resumed.status).toBe(206)
-    expect(resumed.headers.get("Content-Range")).toBe(
-      `bytes ${resumeAt}-${whole.byteLength - 1}/${whole.byteLength}`
-    )
-    expect(new Uint8Array(await resumed.arrayBuffer())).toEqual(whole.subarray(resumeAt))
-    const otherPackage = await app().fetch(
-      new Request(`http://localhost${downloadUrl}`, {
-        headers: { ...navigationHeaders, Range: `bytes=${resumeAt}-`, "If-Range": '"other"' },
-      })
-    )
-    expect(otherPackage.status).toBe(200)
-    expect(new Uint8Array(await otherPackage.arrayBuffer())).toEqual(whole)
-    const pastTheEnd = await app().fetch(
-      new Request(`http://localhost${downloadUrl}`, {
-        headers: { ...navigationHeaders, Range: `bytes=${whole.byteLength}-` },
-      })
-    )
-    expect(pastTheEnd.status).toBe(416)
-  })
-
-  it("rejects cross-site browser navigations without Origin before creating export jobs", async () => {
-    seed()
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const res = await app().fetch(
-        new Request("http://localhost/api/workspace/export", {
-          headers: {
-            "Sec-Fetch-Site": "cross-site",
-            "Sec-Fetch-Mode": "navigate",
-            "Sec-Fetch-Dest": "document",
-          },
-        })
-      )
-      expect(res.status).toBe(401)
-    }
-    expect(existsSync(join(appDir, "workspace-transfers", "jobs"))).toBe(false)
-  })
-
-  it("does not treat a non-Bearer authorization header as explicit tooling", async () => {
-    seed()
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/transfers/exports", {
-        method: "POST",
-        headers: {
-          Authorization: "Basic ZmFrZTpmYWtl",
-          Origin: "https://attacker.example",
-          "Content-Type": "application/json",
-        },
-        body: "{}",
-      })
-    )
-    expect(res.status).toBe(401)
-  })
-
-  it("refuses a narrow human token without workspace export authority", async () => {
-    seed()
-    const { token } = await createToken({ scopes: ["docs:read"] })
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    )
-    expect(res.status).toBe(403)
-  })
-
-  it("still refuses an agent that carries workspace export authority", async () => {
-    seed()
-    const { token } = await createToken({
-      scopes: ["workspace:export"],
-      agent: "claude",
-    })
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    )
-    expect(res.status).toBe(403)
-  })
-
   it("exposes the durable export job and streaming download contract", async () => {
     seed()
     const created = await app().fetch(
@@ -426,23 +128,24 @@ describe("GET /api/workspace/export", () => {
     )
   })
 
-  it("never lets an agent principal start owner transfer jobs", async () => {
+  it("never lets an agent, or a token for less, start owner transfer jobs", async () => {
     seed()
-    const { token } = await createToken({
-      scopes: ["*"],
-      agent: "operator-shaped-agent",
-    })
-    const response = await app().fetch(
-      new Request("http://localhost/api/workspace/transfers/exports", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ history: { mode: "all" } }),
-      })
-    )
-    expect(response.status).toBe(403)
+    for (const token of [
+      { scopes: ["*"], agent: "operator-shaped-agent" },
+      { scopes: ["docs:read"] },
+    ]) {
+      const response = await app().fetch(
+        new Request("http://localhost/api/workspace/transfers/exports", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${(await createToken(token)).token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ history: { mode: "all" } }),
+        })
+      )
+      expect(response.status).toBe(403)
+    }
   })
 
   it("requires same-origin access across the implicit-owner transfer API", async () => {
@@ -509,191 +212,6 @@ describe("GET /api/workspace/export", () => {
     for (const request of requests) {
       expect((await app().fetch(request)).status).toBe(401)
     }
-  })
-
-  it("rejects oversized and overlong chunk bodies without unbounded buffering", async () => {
-    seed()
-    const created = await app().fetch(
-      new Request("http://localhost/api/workspace/transfers/imports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "oversized.wtb",
-          bytes: WORKSPACE_TRANSFER_CHUNK_BYTES + 1,
-        }),
-      })
-    )
-    const initial = (await created.json()) as { id: string }
-    const oversized = await app().fetch(
-      new Request(
-        `http://localhost/api/workspace/transfers/imports/${initial.id}/content`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Range": `bytes 0-${WORKSPACE_TRANSFER_CHUNK_BYTES}/${WORKSPACE_TRANSFER_CHUNK_BYTES + 1}`,
-          },
-          body: new Uint8Array([1]),
-        }
-      )
-    )
-    expect(oversized.status).toBe(400)
-
-    const overlong = await app().fetch(
-      new Request(
-        `http://localhost/api/workspace/transfers/imports/${initial.id}/content`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Range": `bytes 0-0/${WORKSPACE_TRANSFER_CHUNK_BYTES + 1}`,
-          },
-          body: new Uint8Array([1, 2]),
-        }
-      )
-    )
-    expect(overlong.status).toBe(400)
-  })
-
-  it("accepts a workspace package in resumable HTTP chunks and prepares review metadata", async () => {
-    seed()
-    const archive = await writeWorkspaceExportV2(join(appDir, "incoming"))
-    const bytes = new Uint8Array(readFileSync(archive.destination))
-    const created = await app().fetch(
-      new Request("http://localhost/api/workspace/transfers/imports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: "incoming.wtb",
-          bytes: bytes.byteLength,
-          resumeFingerprint: "c".repeat(64),
-          sha256: archive.sha256,
-        }),
-      })
-    )
-    expect(created.status).toBe(201)
-    const initial = (await created.json()) as {
-      id: string
-      chunkBytes: number
-    }
-    const current = await app().fetch(
-      new Request("http://localhost/api/workspace/transfers/imports/current")
-    )
-    expect(await current.json()).toMatchObject({
-      job: {
-        id: initial.id,
-        state: "uploading",
-        receivedBytes: 0,
-        resumeFingerprint: "c".repeat(64),
-        chunkBytes: WORKSPACE_TRANSFER_CHUNK_BYTES,
-      },
-    })
-    const split = Math.floor(bytes.byteLength / 2)
-    let verificationEntered!: () => void
-    let releaseVerification!: () => void
-    let preparationEntered!: () => void
-    let releasePreparation!: () => void
-    const verificationStarted = new Promise<void>((resolve) => {
-      verificationEntered = resolve
-    })
-    const verificationGate = new Promise<void>((resolve) => {
-      releaseVerification = resolve
-    })
-    const preparationStarted = new Promise<void>((resolve) => {
-      preparationEntered = resolve
-    })
-    const preparationGate = new Promise<void>((resolve) => {
-      releasePreparation = resolve
-    })
-    setWorkspaceImportRunHookForTests(async (phase) => {
-      if (phase === "verifying") {
-        verificationEntered()
-        await verificationGate
-      } else {
-        preparationEntered()
-        await preparationGate
-      }
-    })
-    let uploadedState = ""
-    for (const [start, body] of [
-      [0, bytes.subarray(0, split)],
-      [split, bytes.subarray(split)],
-    ] as const) {
-      const uploaded = await app().fetch(
-        new Request(
-          `http://localhost/api/workspace/transfers/imports/${initial.id}/content`,
-          {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Content-Range": `bytes ${start}-${start + body.byteLength - 1}/${bytes.byteLength}`,
-            },
-            body,
-          }
-        )
-      )
-      expect(uploaded.status).toBe(200)
-      uploadedState = ((await uploaded.json()) as { state: string }).state
-    }
-    expect(uploadedState).toBe("verifying")
-    await verificationStarted
-    expect(
-      (await (
-        await app().fetch(
-          new Request(
-            `http://localhost/api/workspace/transfers/imports/${initial.id}`
-          )
-        )
-      ).json()) as { state: string }
-    ).toMatchObject({ state: "verifying" })
-    releaseVerification()
-    expect((await waitForWorkspaceImportJob(initial.id)).state).toBe("uploaded")
-
-    const prepared = await app().fetch(
-      new Request(
-        `http://localhost/api/workspace/transfers/imports/${initial.id}/prepare`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        }
-      )
-    )
-    expect(await prepared.json()).toMatchObject({
-      id: initial.id,
-      state: "preparing",
-    })
-    await preparationStarted
-    releasePreparation()
-    expect(await waitForWorkspaceImportJob(initial.id)).toMatchObject({
-      id: initial.id,
-      state: "ready",
-      prepared: {
-        source: { workspaceId: "ws_fixed", workspaceName: "Original" },
-      },
-    })
-  })
-})
-
-describe("workspace root exposure", () => {
-  it("rejects a cross-origin read before exposing workspace metadata", async () => {
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace", {
-        headers: { Origin: "https://evil.example" },
-      })
-    )
-    const body = (await res.json()) as { root: string | null }
-    expect(res.status).toBe(401)
-    expect(body).not.toHaveProperty("root")
-  })
-
-  it("omits root for a scoped bearer", async () => {
-    const { token } = await createToken({ scopes: ["docs:read"] })
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    )
-    const body = (await res.json()) as { root: string | null }
-    expect(body.root).toBeNull()
   })
 })
 

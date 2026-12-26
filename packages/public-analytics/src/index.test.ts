@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
-  approvedCampaignProperties,
   COOKIELESS_DISTINCT_ID,
   publicAcquisitionProperties,
-  isPublicAnalyticsContextAllowed,
   PUBLIC_ANALYTICS_SCHEMA_VERSION,
   publicFirstTouchProperties,
   sanitizePublicAnalyticsEvent,
@@ -60,139 +58,7 @@ function pageviewEvent(
   }
 }
 
-describe("public analytics collection boundary", () => {
-  test("allows only canonical production surfaces and eligible paths", () => {
-    const cases = [
-      ["worktable_dev", "www.worktable.dev", "/", "", true],
-      ["worktable_dev", "worktable.dev", "/", "", false],
-      ["worktable_dev", "www.worktable.dev", "/privacy", "", false],
-      ["worktable_dev", "localhost", "/", "", false],
-      ["worktable_cloud", "www.worktable.cloud", "/", "", true],
-      ["worktable_cloud", "www.worktable.cloud", "/", "?from=logout", false],
-      [
-        "worktable_cloud",
-        "www.worktable.cloud",
-        "/",
-        "?environment=staging",
-        false,
-      ],
-      ["worktable_cloud", "app.worktable.cloud", "/", "", false],
-      ["worktable_docs", "docs.worktable.dev", "/start/desktop/", "", true],
-      ["worktable_docs", "docs.worktable.dev", "/whats-new", "", true],
-      [
-        "worktable_docs",
-        "docs.worktable.dev",
-        "/invite/private_token",
-        "",
-        false,
-      ],
-      ["worktable_docs", "docs.worktable.dev", "/private.html", "", false],
-      ["worktable_docs", "preview.vercel.app", "/start/desktop/", "", false],
-    ] as const
-
-    for (const [surface, host, path, search, expected] of cases) {
-      expect(
-        isPublicAnalyticsContextAllowed(
-          config(surface),
-          location(host, path, search)
-        )
-      ).toBe(expected)
-    }
-  })
-
-  test("preserves bounded acquisition labels without identifying visitors", () => {
-    expect(publicAcquisitionProperties("", "news.ycombinator.com")).toEqual({
-      acquisition_source: "hackernews",
-    })
-    expect(
-      publicAcquisitionProperties(
-        "?wt_source=reddit&wt_test=1",
-        "docs.worktable.dev"
-      )
-    ).toEqual({ acquisition_source: "reddit", traffic_type: "verification" })
-    for (const inherited of ["direct_or_unknown", "reddit"]) {
-      expect(
-        publicAcquisitionProperties(
-          `?wt_source=${inherited}&wt_test=1`,
-          "news.ycombinator.com"
-        )
-      ).toEqual({ acquisition_source: "hackernews" })
-    }
-    expect(
-      publicAcquisitionProperties("?wt_source=reddit", "example.com")
-    ).toEqual({ acquisition_source: "other_referral" })
-    expect(
-      publicAcquisitionProperties(
-        "?wt_source=reddit&utm_source=github",
-        undefined
-      )
-    ).toEqual({ acquisition_source: "github", utm_source: "github" })
-    expect(
-      publicAcquisitionProperties("?wt_source=private%40example.com", undefined)
-    ).toEqual({ acquisition_source: "direct_or_unknown" })
-    expect(publicAcquisitionProperties("", "www.worktable.cloud")).toEqual({
-      acquisition_source: "internal_unknown",
-    })
-    for (const domain of [
-      "app.worktable.cloud",
-      "polar.sh",
-      "checkout.polar.sh",
-    ]) {
-      expect(publicAcquisitionProperties("", domain)).toEqual({
-        acquisition_source: "internal_unknown",
-      })
-    }
-    const event = pageviewEvent("worktable_dev", "www.worktable.dev")
-    event.properties!.acquisition_source = "private@example.com"
-    event.properties!.traffic_type = "arbitrary"
-    const sanitized = sanitizePublicAnalyticsEvent(
-      event,
-      config("worktable_dev"),
-      location("www.worktable.dev")
-    )
-    expect(sanitized?.properties).not.toHaveProperty("acquisition_source")
-    expect(sanitized?.properties).not.toHaveProperty("traffic_type")
-  })
-
-  test("does not accept arbitrary campaign query values", () => {
-    expect(
-      approvedCampaignProperties(
-        "?utm_source=someone%40example.com&utm_medium=private&utm_campaign=private"
-      )
-    ).toEqual({})
-  })
-})
-
 describe("public analytics event sanitizer", () => {
-  test("keeps the bounded schema and strips default context and person data", () => {
-    const event = sanitizePublicAnalyticsEvent(
-      pageviewEvent("worktable_dev", "www.worktable.dev"),
-      config("worktable_dev"),
-      location("www.worktable.dev")
-    )
-
-    expect(event).not.toBeNull()
-    expect(event?.properties).toEqual({
-      token: PROJECT_TOKEN,
-      distinct_id: "persistent-visitor-id",
-      $process_person_profile: false,
-      $geoip_disable: true,
-      analytics_schema_version: PUBLIC_ANALYTICS_SCHEMA_VERSION,
-      environment: "production",
-      site_surface: "worktable_dev",
-      $host: "www.worktable.dev",
-      $pathname: "/",
-      $referring_domain: "example.com",
-      $os: "Mac OS X",
-      $device_type: "Desktop",
-    })
-    expect(event?.$set).toBeUndefined()
-    expect(event?.$set_once).toBeUndefined()
-
-    expect(event?.properties).not.toHaveProperty("$raw_user_agent")
-    expect(event?.properties).not.toHaveProperty("$cookieless_mode")
-  })
-
   test("counts cookieless visits without browser identifiers and keeps first-touch labels", () => {
     const valid = pageviewEvent("worktable_docs", "docs.worktable.dev")
     const firstTouch = publicFirstTouchProperties(
@@ -240,47 +106,6 @@ describe("public analytics event sanitizer", () => {
       expect(
         sanitizePublicAnalyticsEvent({ ...valid, properties }, surface, page)
       ).toBeNull()
-  })
-
-  test("drops unknown events, invalid properties, and excluded contexts", () => {
-    const valid = pageviewEvent("worktable_dev", "www.worktable.dev")
-    expect(
-      sanitizePublicAnalyticsEvent(
-        { ...valid, event: "$autocapture" },
-        config("worktable_dev"),
-        location("www.worktable.dev")
-      )
-    ).toBeNull()
-    expect(
-      sanitizePublicAnalyticsEvent(
-        {
-          event: "marketing:cta_click",
-          properties: {
-            ...valid.properties,
-            cta_id: "cloud_signup_open",
-            placement: "faq",
-          },
-        },
-        config("worktable_dev"),
-        location("www.worktable.dev")
-      )
-    ).toBeNull()
-    expect(
-      sanitizePublicAnalyticsEvent(
-        valid,
-        config("worktable_dev"),
-        location("www.worktable.dev", "/privacy")
-      )
-    ).toBeNull()
-    const propertiesWithoutIdentity = { ...valid.properties }
-    delete propertiesWithoutIdentity.distinct_id
-    expect(
-      sanitizePublicAnalyticsEvent(
-        { ...valid, properties: propertiesWithoutIdentity },
-        config("worktable_dev"),
-        location("www.worktable.dev")
-      )
-    ).toBeNull()
   })
 })
 

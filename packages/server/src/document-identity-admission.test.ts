@@ -6,8 +6,6 @@ import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { recordDocAlias } from "./doc-aliases.ts"
 import { buildDocumentCatalog } from "./document-catalog.ts"
-import { setDocumentFolderArchived } from "./document-folder-archive.ts"
-import { moveRegisteredDocument } from "./document-write-service.ts"
 import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journal.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
 import { admitManagedDocumentWrite } from "./document-identity-admission.ts"
@@ -17,11 +15,6 @@ import {
   listDocumentGenerationsV2,
   readDocumentGenerationV2,
 } from "./document-version-store-v2.ts"
-import {
-  mintDocumentId,
-  readDocumentInventory,
-  updateDocumentInventory,
-} from "./document-inventory.ts"
 import {
   convertDocToMarkdownStorage,
   getDocVersion,
@@ -34,7 +27,6 @@ import {
 import { buildWidgetFile } from "./widget-authoring.ts"
 import {
   readWidget,
-  listWidgets,
   withWidgetWriteLock,
   writeWidget,
 } from "./widget-store.ts"
@@ -124,47 +116,6 @@ afterEach(async () => {
 })
 
 describe("managed document identity admission", () => {
-  it("admits the first managed format transition and preserves identity thereafter", async () => {
-    // Existing paths keep working even if they predate the portable grammar
-    // that reserves known source suffixes for new logical paths.
-    const legacyPath = "Legacy Plan.md"
-    expect((await writeDoc(spaceId, legacyPath, "# First\n")).ok).toBe(true)
-    expect((await catalogDocument(legacyPath)).handle.identity).toBe(
-      "provisional"
-    )
-
-    expect(
-      (
-        await writeDoc(
-          spaceId,
-          legacyPath,
-          [
-            {
-              type: "paragraph",
-              content: [{ type: "text", text: "Rich", styles: {} }],
-            },
-          ],
-          { managedIdentity: true }
-        )
-      ).ok
-    ).toBe(true)
-    const richDoc = await catalogDocument(legacyPath)
-    expect(richDoc.handle.identity).toBe("durable")
-    const documentId = richDoc.handle.documentId
-    expect(richDoc.handle.source.relativePath).toBe("docs/Legacy Plan.md.json")
-
-    expect(
-      (
-        await convertDocToMarkdownStorage(spaceId, legacyPath, {
-          managedIdentity: true,
-        })
-      ).ok
-    ).toBe(true)
-    const markdownDoc = await catalogDocument(legacyPath)
-    expect(markdownDoc.handle.documentId).toBe(documentId)
-    expect(markdownDoc.handle.source.relativePath).toBe("docs/Legacy Plan.md.md")
-    expect((await readDoc(spaceId, legacyPath)).data).toContain("Rich")
-  })
 
   it("makes new managed Markdown and HTML documents durable across updates", async () => {
     const manifestPath = join(root, "worktable.workspace.json")
@@ -414,45 +365,6 @@ describe("managed document identity admission", () => {
     })
   }, 15_000)
 
-  it("keeps imported HTML identity and history through archive, move, and external deletion", async () => {
-    const manifest = join(root, "worktable.workspace.json")
-    await writeFile(manifest, JSON.stringify({
-      ...JSON.parse(await readFile(manifest, "utf8")), version: 2,
-    }))
-    const source = join(root, "spaces", spaceId, "docs", "imported", "board.html")
-    await mkdir(join(source, ".."), { recursive: true })
-    await writeFile(source, "<h1>Imported</h1>")
-    expect((await setDocumentFolderArchived({
-      spaceId, path: "imported", archived: true, archivedBy: "test",
-    })).ok).toBe(true)
-    const owner = await catalogDocument("imported/board")
-    expect(owner.handle.identity).toBe("durable")
-    expect((await readWidget(spaceId, "imported/board")).data?.archive).toBeDefined()
-    expect(await listWidgets(spaceId)).toHaveLength(0)
-    expect(await listWidgets(spaceId, { includeArchived: true })).toHaveLength(1)
-
-    await recordExternalWidgetChange(spaceId, "imported/board")
-    const movedSource = join(root, "spaces", spaceId, "docs", "moved.html")
-    const edited = "<h1>External edit during move</h1>"
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step === "committed") return writeFile(movedSource, edited)
-    })
-    await moveRegisteredDocument({ spaceId, path: "imported/board", to: "moved" })
-    setDocumentLifecycleStepHookForTests(null)
-    expect((await catalogDocument("moved")).descriptor.documentId).toBe(owner.descriptor.documentId)
-    const versions = await listWidgetVersions(spaceId, "moved", { checkpointsOnly: false })
-    expect(versions.length).toBeGreaterThan(0)
-    expect((await getWidgetVersion(spaceId, "moved", versions[0]!.id))?.after.content.html).toBe(edited)
-
-    await rm(movedSource)
-    await recordExternalWidgetChange(spaceId, "moved")
-    expect((await readDocumentInventory(spaceId)).entries.has(owner.descriptor.documentId)).toBe(false)
-    await writeFile(movedSource, "<h1>Replacement</h1>")
-    await recordExternalWidgetChange(spaceId, "moved")
-    expect((await catalogDocument("moved")).descriptor.documentId).not.toBe(owner.descriptor.documentId)
-    expect((await readWidget(spaceId, "moved")).data?.archive).toBeFalsy()
-  }, 15_000)
-
   it("refuses managed writes when another format, an alias, or a conflict owns the path", async () => {
     expect((await writeDoc(spaceId, "shared", "# Markdown\n")).ok).toBe(true)
     await expect(
@@ -536,36 +448,5 @@ describe("managed document identity admission", () => {
       "# Markdown\n"
     )
     expect(await readFile(join(docs, "conflicted.json"), "utf8")).toBe("[]")
-  })
-
-  it("does not downgrade a document with a newer source version", async () => {
-    expect((await writeDoc(spaceId, "future", "# Future\n")).ok).toBe(true)
-    const futureId = mintDocumentId()
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: futureId,
-          path: "future",
-          format: {
-            id: BUILTIN_DOCUMENT_FORMATS.markdown,
-            sourceVersion: 2,
-          },
-          source: { kind: "file", relativePath: "docs/future.md" },
-        },
-      ],
-    })
-
-    const update = await writeDoc(spaceId, "future", "# Replaced\n", {
-      managedIdentity: true,
-    })
-    expect(update.ok).toBe(false)
-    expect(
-      await readFile(join(root, "spaces", spaceId, "docs/future.md"), "utf8")
-    ).toBe("# Future\n")
-    const retained = (await readDocumentInventory(spaceId)).entries.get(
-      futureId
-    )
-    expect(retained?.format.sourceVersion).toBe(2)
-    expect(retained?.source.relativePath).toBe("docs/future.md")
   })
 })

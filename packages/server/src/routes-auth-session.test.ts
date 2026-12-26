@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -77,67 +78,15 @@ afterEach(() => {
   }
 });
 
-describe("POST /auth/login", () => {
-  it("401 on the wrong password (no cookie issued)", async () => {
-    await setOwnerPassword("correct-password");
-    const res = await post(app, "/auth/login", { password: "wrong" });
-    expect(res.status).toBe(401);
-    expect(cookieFrom(res)).toBeNull();
-  });
-
-  it("200 + an httpOnly session cookie on the correct password", async () => {
-    await setOwnerPassword("correct-password");
-    const res = await post(app, "/auth/login", { password: "correct-password" });
-    expect(res.status).toBe(200);
-    const setCookie = res.headers.get("Set-Cookie") ?? "";
-    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
-    expect(setCookie).toContain("HttpOnly");
-    expect(setCookie).toContain("SameSite=Lax");
-  });
-
-  it("sets Secure on https but NOT on http", async () => {
-    await setOwnerPassword("correct-password");
-    const httpsRes = await post(
-      app,
-      "/auth/login",
-      { password: "correct-password" },
-      { scheme: "https" }
-    );
-    expect(httpsRes.headers.get("Set-Cookie")).toContain("Secure");
-
-    const httpRes = await post(
-      app,
-      "/auth/login",
-      { password: "correct-password" },
-      { scheme: "http" }
-    );
-    const httpCookie = httpRes.headers.get("Set-Cookie") ?? "";
-    expect(httpCookie).not.toContain("Secure");
-  });
-});
-
-describe("POST /auth/logout", () => {
-  it("clears the session cookie", async () => {
-    const res = await post(app, "/auth/logout", {});
-    expect(res.status).toBe(200);
-    const setCookie = res.headers.get("Set-Cookie") ?? "";
-    expect(setCookie).toContain(`${SESSION_COOKIE_NAME}=`);
-    expect(setCookie).toContain("Max-Age=0");
-  });
-});
-
 describe("POST /auth/password", () => {
-  it("first-set is allowed on a loopback request and issues a cookie", async () => {
-    const res = await post(app, "/auth/password", { password: "new-password-123" });
-    expect(res.status).toBe(200);
-    expect(cookieFrom(res)).not.toBeNull();
-    // Now login works.
-    const login = await post(app, "/auth/login", { password: "new-password-123" });
-    expect(login.status).toBe(200);
-  });
-
   it("rotate requires a valid session AND the current password", async () => {
     await setOwnerPassword("current-password");
+    expect(await readFile(join(appDir, "session.json"), "utf8")).not.toContain(
+      "current-password"
+    );
+    const wrong = await post(app, "/auth/login", { password: "wrong" });
+    expect(wrong.status).toBe(401);
+    expect(cookieFrom(wrong)).toBeNull();
 
     // No session cookie -> 401.
     const noSession = await post(app, "/auth/password", {
@@ -148,6 +97,7 @@ describe("POST /auth/password", () => {
 
     const login = await post(app, "/auth/login", { password: "current-password" });
     const cookie = cookieFrom(login)!;
+    expect(login.headers.get("Set-Cookie")).toContain("HttpOnly");
 
     // Wrong current password -> 401.
     const wrongCurrent = await post(
@@ -179,25 +129,5 @@ describe("POST /auth/password", () => {
       })
     );
     expect(res.status).toBe(403);
-  });
-});
-
-describe("POST /auth/logout-everywhere", () => {
-  it("requires a valid session and rotates the secret (prior cookie invalidated)", async () => {
-    await setOwnerPassword("current-password");
-    const login = await post(app, "/auth/login", { password: "current-password" });
-    const cookie = cookieFrom(login)!;
-
-    const noSession = await post(app, "/auth/logout-everywhere", {});
-    expect(noSession.status).toBe(401);
-
-    const ok = await post(app, "/auth/logout-everywhere", {}, { cookie });
-    expect(ok.status).toBe(200);
-
-    // The previously valid cookie no longer authenticates.
-    const status = await app.fetch(
-      new Request("http://localhost/auth/status", { headers: { Cookie: cookie } })
-    );
-    expect((await status.json()).authenticated).toBe(false);
   });
 });

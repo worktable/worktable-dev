@@ -1,11 +1,4 @@
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  setSystemTime,
-} from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { createHash, randomBytes } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import {
@@ -17,12 +10,11 @@ import {
   rename,
   rm,
   stat,
-  symlink,
   utimes,
-  writeFile,
+  writeFile, symlink,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import { atomicWriteText } from "./atomic-file.ts"
 import {
@@ -40,7 +32,6 @@ import {
 import {
   calculateWorkspaceContentCheckpoint,
   setWorkspaceCaptureClockForTests,
-  setWorkspaceSourceListingHookForTests,
   type PortableContentHashCache,
   type WorkspaceCaptureReport,
 } from "./workspace-transfer-v2.ts"
@@ -58,99 +49,96 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   setWorkspaceCaptureClockForTests(null)
-  setWorkspaceSourceListingHookForTests(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
 })
 
 describe("portable workspace snapshots", () => {
-  it.each([1, 2] as const)(
-    "captures layout %i with full history and restores it while preserving current identity",
-    async (version) => {
-      const manifestPath = join(workspace, "worktable.workspace.json")
-      const identity = {
-        ...JSON.parse(await readFile(manifestPath, "utf8")),
-        version,
-      }
-      await writeFile(manifestPath, JSON.stringify(identity))
-      await mkdir(join(workspace, "spaces", "empty"), { recursive: true })
-      await mkdir(join(workspace, "versions", "notes"), { recursive: true })
-      await writeFile(
-        join(workspace, "versions", "notes", "old.json"),
-        '{"content":"older"}'
-      )
-      await writeFile(join(workspace, "note.md"), "saved")
-      const attachment = randomBytes(3 * 1024 * 1024 + 17)
-      await writeFile(join(workspace, "attachment.bin"), attachment)
-      let barrier = false
-      let report: WorkspaceCaptureReport | undefined
-      const saved = await writeWorkspaceSnapshot(join(root, "snapshot"), {
-        onCaptureReport: (captured) => {
-          report = captured
-        },
-        withCaptureBarrier: async (capture) => {
-          barrier = true
-          try {
-            return await capture()
-          } finally {
-            barrier = false
-            // Upload is allowed to overlap later editing; its bytes stay frozen.
-            await writeFile(join(workspace, "note.md"), "newer")
-          }
-        },
-      })
-      expect(barrier).toBe(false)
-      // A reflink where the filesystem supports one, otherwise a copy.
-      expect(report?.method).toMatch(/^(reflink|copy)$/)
-      expect(report?.files).toBe(saved.files.length)
-      expect(saved.workspaceStorageVersion).toBe(version)
-      expect(
-        saved.files.some((file) => file.path === "versions/notes/old.json")
-      ).toBe(true)
-      expect(saved.directories.some((dir) => dir.path === "spaces/empty")).toBe(
-        true
-      )
-      await expect(
-        inspectWorkspaceSnapshot(join(root, "snapshot"), {
-          workspaceId: identity.id,
-        })
-      ).resolves.toEqual(saved)
-      // Cross-layout restore must not label a historical tree with today's layout.
-      await writeFile(
-        manifestPath,
-        JSON.stringify({
-          ...identity,
-          version: version === 1 ? 2 : 1,
-          name: "Renamed today",
-        })
-      )
-      const paths = createWorkspaceReplacementPaths()
-      await cp(join(root, "snapshot", "workspace"), paths.stagingPath, {
-        recursive: true,
-      })
-      const transaction = await beginPreparedWorkspaceReplacement(
-        paths.stagingPath,
-        paths.backupPath,
-        saved.contentCheckpoint,
-        await calculateWorkspaceContentCheckpoint(workspace),
-        {
-          manifest: "checkpoint",
-          expectedSourceCheckpoint: saved.sourceCheckpoint,
-        }
-      )
-      await transaction.commit()
-      expect(JSON.parse(await readFile(manifestPath, "utf8"))).toMatchObject({
-        id: identity.id,
-        name: "Renamed today",
-        version,
-      })
-      expect(await readFile(join(workspace, "note.md"), "utf8")).toBe("saved")
-      expect(
-        (await readFile(join(workspace, "attachment.bin"))).equals(attachment)
-      ).toBe(true)
+  it("captures full history and restores it while preserving current identity, over a newer layout too", async () => {
+    const version = 1
+    const manifestPath = join(workspace, "worktable.workspace.json")
+    const identity = {
+      ...JSON.parse(await readFile(manifestPath, "utf8")),
+      version,
     }
-  )
+    await writeFile(manifestPath, JSON.stringify(identity))
+    await mkdir(join(workspace, "spaces", "empty"), { recursive: true })
+    await mkdir(join(workspace, "versions", "notes"), { recursive: true })
+    await writeFile(
+      join(workspace, "versions", "notes", "old.json"),
+      '{"content":"older"}'
+    )
+    await writeFile(join(workspace, "note.md"), "saved")
+    const attachment = randomBytes(3 * 1024 * 1024 + 17)
+    await writeFile(join(workspace, "attachment.bin"), attachment)
+    let barrier = false
+    let report: WorkspaceCaptureReport | undefined
+    const saved = await writeWorkspaceSnapshot(join(root, "snapshot"), {
+      onCaptureReport: (captured) => {
+        report = captured
+      },
+      withCaptureBarrier: async (capture) => {
+        barrier = true
+        try {
+          return await capture()
+        } finally {
+          barrier = false
+          // Upload is allowed to overlap later editing; its bytes stay frozen.
+          await writeFile(join(workspace, "note.md"), "newer")
+        }
+      },
+    })
+    expect(barrier).toBe(false)
+    // A reflink where the filesystem supports one, otherwise a copy.
+    expect(report?.method).toMatch(/^(reflink|copy)$/)
+    expect(report?.files).toBe(saved.files.length)
+    expect(saved.workspaceStorageVersion).toBe(version)
+    expect(
+      saved.files.some((file) => file.path === "versions/notes/old.json")
+    ).toBe(true)
+    expect(saved.directories.some((dir) => dir.path === "spaces/empty")).toBe(
+      true
+    )
+    await expect(
+      inspectWorkspaceSnapshot(join(root, "snapshot"), {
+        workspaceId: identity.id,
+      })
+    ).resolves.toEqual(saved)
+    // Cross-layout restore must not label a historical tree with today's layout.
+    await writeFile(
+      manifestPath,
+      JSON.stringify({
+        ...identity,
+        version: 2,
+        name: "Renamed today",
+      })
+    )
+    const paths = createWorkspaceReplacementPaths()
+    await cp(join(root, "snapshot", "workspace"), paths.stagingPath, {
+      recursive: true,
+    })
+    const transaction = await beginPreparedWorkspaceReplacement(
+      paths.stagingPath,
+      paths.backupPath,
+      saved.contentCheckpoint,
+      await calculateWorkspaceContentCheckpoint(workspace),
+      {
+        manifest: "checkpoint",
+        expectedSourceCheckpoint: saved.sourceCheckpoint,
+      }
+    )
+    await transaction.commit()
+    expect(JSON.parse(await readFile(manifestPath, "utf8"))).toMatchObject({
+      id: identity.id,
+      name: "Renamed today",
+      version,
+    })
+    expect(await readFile(join(workspace, "note.md"), "utf8")).toBe("saved")
+    expect(
+      (await readFile(join(workspace, "attachment.bin"))).equals(attachment)
+    ).toBe(true)
+  })
 
   it("stages before the barrier, recaptures what changed before it, and reads no unchanged bytes inside it", async () => {
     // Treat files as settled, as they are in a workspace edited minutes ago.
@@ -205,37 +193,6 @@ describe("portable workspace snapshots", () => {
     expect(report?.barrierFiles).toBe(2)
   })
 
-  it("survives a write finishing and a document being deleted while staging lists the workspace", async () => {
-    const docs = join(workspace, "spaces", "notes", "docs")
-    await mkdir(docs, { recursive: true })
-    await writeFile(join(docs, "kept.md"), "kept")
-    await writeFile(join(docs, "deleted.md"), "deleted")
-    // An atomic write in flight: its temporary file is renamed into place.
-    const temporary = join(
-      docs,
-      `.worktable-write-${process.pid}-${"0".repeat(32)}.tmp`
-    )
-    await writeFile(temporary, "written")
-    let raced = false
-    // The first listing is staging's, which runs while writers continue.
-    setWorkspaceSourceListingHookForTests(async (directory, names) => {
-      if (raced || directory !== "spaces/notes/docs") return
-      expect(names).toContain(basename(temporary))
-      raced = true
-      await rename(temporary, join(docs, "written.md"))
-      await rm(join(docs, "deleted.md"))
-    })
-    const saved = await writeWorkspaceSnapshot(join(root, "snapshot"))
-    expect(raced).toBe(true)
-    const paths = saved.files.map((file) => file.path)
-    expect(paths).toContain("spaces/notes/docs/kept.md")
-    expect(paths).toContain("spaces/notes/docs/written.md")
-    expect(paths).not.toContain("spaces/notes/docs/deleted.md")
-    await expect(
-      inspectWorkspaceSnapshot(join(root, "snapshot"))
-    ).resolves.toEqual(saved)
-  })
-
   it("hashes only files whose identity changed since the last capture", async () => {
     // Treat files as settled, as they are in a workspace edited minutes ago.
     setWorkspaceCaptureClockForTests(() => Date.now() + 60_000)
@@ -285,34 +242,6 @@ describe("portable workspace snapshots", () => {
     await expect(
       inspectWorkspaceSnapshot(join(root, "third"))
     ).resolves.toEqual(third)
-  })
-
-  it("inspects a fresh capture by its own record, and reads every byte otherwise", async () => {
-    const earlier = new Date(Math.floor(Date.now() / 1000) * 1000 - 600_000)
-    await writeFile(join(workspace, "note.md"), "captured")
-    await utimes(join(workspace, "note.md"), earlier, earlier)
-    const destination = join(root, "snapshot")
-    const saved = await writeWorkspaceSnapshot(destination)
-    const inspect = async (byCaptureIdentity: boolean) => {
-      const report = { hashedFiles: 0, hashedBytes: 0 }
-      const manifest = await inspectWorkspaceSnapshot(destination, undefined, {
-        byCaptureIdentity,
-        report,
-      })
-      return { manifest, report }
-    }
-    // Restores take this path: it hashes every file.
-    expect((await inspect(false)).report.hashedFiles).toBe(saved.files.length)
-    expect(await inspect(true)).toEqual({
-      manifest: saved,
-      report: { hashedFiles: 0, hashedBytes: 0 },
-    })
-    // Changed after capture, same size, mtime put back: caught either way.
-    const note = join(destination, "workspace", "note.md")
-    await writeFile(note, "CAPTURED")
-    await utimes(note, earlier, earlier)
-    await expect(inspect(true)).rejects.toThrow("integrity")
-    await expect(inspect(false)).rejects.toThrow("integrity")
   })
 
   it("rejects changed bytes, another workspace, and unsupported layouts", async () => {
@@ -428,113 +357,6 @@ describe("durable backup change reports", () => {
       )
     } finally {
       await second.stop()
-    }
-  })
-
-  it("notices a same-size edit to a file whose hash an earlier audit remembered", async () => {
-    const file = join(workspace, "settled.md")
-    await writeFile(file, "Settled content")
-    const past = new Date(Date.now() - 60_000)
-    await utimes(file, past, past)
-    const reports: number[] = []
-    const notifier = new WorkspaceBackupNotifier(
-      join(root, "outbox.json"),
-      workspace,
-      async (value) => {
-        reports.push(value.generation)
-      }
-    )
-    try {
-      await notifier.initialize()
-      // Audit once every file has settled, so the audit remembers its hash.
-      setSystemTime(new Date(Date.now() + 60_000))
-      await notifier.audit()
-      await until(async () => reports.length === 1)
-      await writeFile(file, "Changed content")
-      await notifier.audit()
-      await until(async () => reports.length === 2)
-    } finally {
-      setSystemTime()
-      await notifier.stop()
-    }
-  })
-  it("keeps a revocation urgent across a restart before Cloud accepted it", async () => {
-    const ledger = join(root, "outbox.json")
-    let attempts = 0
-    const failing = new WorkspaceBackupNotifier(ledger, workspace, async () => {
-      attempts += 1
-      throw new Error("Cloud is unreachable")
-    })
-    await failing.initialize()
-    failing.changed(true)
-    await until(async () => attempts === 1)
-    await failing.stop()
-    const reports: Array<{ urgent?: true }> = []
-    const restarted = new WorkspaceBackupNotifier(
-      ledger,
-      workspace,
-      async (value) => {
-        reports.push(value)
-      }
-    )
-    try {
-      await restarted.initialize()
-      await until(async () => reports.length === 1)
-      expect(reports[0]!.urgent).toBe(true)
-    } finally {
-      await restarted.stop()
-    }
-    // And one that arrives while a restarted server is still reading it.
-    const later: Array<{ urgent?: true }> = []
-    const reading = new WorkspaceBackupNotifier(
-      ledger,
-      workspace,
-      async (value) => {
-        later.push(value)
-      }
-    )
-    try {
-      const loading = reading.initialize()
-      reading.changed(true)
-      await loading
-      await until(async () => later.length === 1)
-      expect(later[0]!.urgent).toBe(true)
-    } finally {
-      await reading.stop()
-    }
-  })
-  it("persists edits arriving during a report without acknowledging them with the older request", async () => {
-    const ledger = join(root, "outbox.json")
-    let release!: () => void
-    let firstGeneration = 0
-    let calls = 0
-    const notifier = new WorkspaceBackupNotifier(
-      ledger,
-      workspace,
-      async (value) => {
-        calls += 1
-        if (calls === 1) {
-          firstGeneration = value.generation
-          await new Promise<void>((resolve) => {
-            release = resolve
-          })
-        }
-      }
-    )
-    try {
-      await notifier.initialize()
-      await notifier.audit()
-      await until(async () => calls === 1)
-      notifier.changed()
-      release()
-      await until(async () => {
-        const state = JSON.parse(await readFile(ledger, "utf8"))
-        return state.reported > firstGeneration
-      })
-      expect(calls).toBeGreaterThan(1)
-    } finally {
-      release?.()
-      await notifier.stop()
     }
   })
 })

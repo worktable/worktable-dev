@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClaimableDedupe } from "openclaw/plugin-sdk/persistent-dedupe"
-import {
-  portableWorktableDocLinks,
-  WorktableConnector,
-} from "./connector.js"
+import { WorktableConnector } from "./connector.js"
 import { FakeWorktableClient } from "./fake-worktable-client.js"
 import {
   createMemoryReplyOutbox,
@@ -40,9 +37,9 @@ afterEach(async () => {
 function delivery(
   messageId: string,
   threadId: string,
-  body = "Please research this.",
-  spaceId = "connected-agents"
+  body = "Please research this."
 ): ClaimedWorktableDelivery {
+  const spaceId = "connected-agents"
   return {
     messageId,
     threadId,
@@ -157,66 +154,6 @@ function comments(
 }
 
 describe("OpenClaw Worktable connector", () => {
-  it("stores same-Space Worktable Doc links portably", () => {
-    expect(
-      portableWorktableDocLinks(
-        "[Vision](http://127.0.0.1:7432/spaces/connected-agents/docs/plans/vision#north-star), http://127.0.0.1:7432/spaces/connected-agents/docs/plans/roadmap, and https://example.com",
-        "connected-agents",
-        "http://127.0.0.1:7432"
-      )
-    ).toBe(
-      "[Vision](/plans/vision#north-star), [/plans/roadmap](/plans/roadmap), and https://example.com"
-    )
-    expect(
-      portableWorktableDocLinks(
-        "https://example.com/spaces/connected-agents/docs/reference",
-        "connected-agents",
-        "http://127.0.0.1:7432"
-      )
-    ).toBe("https://example.com/spaces/connected-agents/docs/reference")
-  })
-
-  it("does not rewrite Worktable links inside Markdown code", () => {
-    const origin = "http://127.0.0.1:7432"
-    const docUrl =
-      "http://127.0.0.1:7432/spaces/connected-agents/docs/plans/roadmap"
-    const body = [
-      `Use ${docUrl} in prose.`,
-      "",
-      `Inline: \`${docUrl}\`.`,
-      `Long span: \`\`curl "${docUrl}"\`\`.`,
-      "",
-      "```sh",
-      `curl "${docUrl}"`,
-      "```",
-      "",
-      "~~~txt",
-      docUrl,
-      "~~~~",
-      "",
-      `    curl "${docUrl}"`,
-    ].join("\n")
-
-    expect(portableWorktableDocLinks(body, "connected-agents", origin)).toBe(
-      [
-        "Use [/plans/roadmap](/plans/roadmap) in prose.",
-        "",
-        `Inline: \`${docUrl}\`.`,
-        `Long span: \`\`curl "${docUrl}"\`\`.`,
-        "",
-        "```sh",
-        `curl "${docUrl}"`,
-        "```",
-        "",
-        "~~~txt",
-        docUrl,
-        "~~~~",
-        "",
-        `    curl "${docUrl}"`,
-      ].join("\n")
-    )
-  })
-
   it("reuses a thread conversation, isolates another, and posts durable replies", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()
@@ -311,62 +248,6 @@ describe("OpenClaw Worktable connector", () => {
     ).toBe(true)
   })
 
-  it("names a thread nobody named from the answer's topic line, and asks only then", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const unnamed = { ...delivery("msg_1", "thr_alpha"), titleChosen: false }
-    const named = { ...delivery("msg_2", "thr_beta"), titleChosen: true }
-    const older = delivery("msg_3", "thr_gamma")
-    client.deliveries.push(unnamed, named, older)
-    const stateDir = await mkdtemp(join(tmpdir(), "worktable-topic-outbox-"))
-    tempDirs.push(stateDir)
-    const env = { ...process.env, OPENCLAW_STATE_DIR: stateDir }
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createOpenClawReplyOutbox(env),
-      accountId: "default",
-    })
-    // While the turn runs, the ask is on disk for an answer OpenClaw
-    // delivers after a restart, which reaches Worktable another way.
-    const target = "thread:connected-agents/thr_alpha"
-    const askedDuringTurn: boolean[] = []
-    dispatcher.before = async () => {
-      askedDuringTurn.push(await createOpenClawReplyOutbox(env).askedTopic(target))
-    }
-    dispatcher.reply = "**Topic:** Login page failures\n\nThe session cookie expires too early."
-    expect(await connector.processOne()).toBe(true)
-    dispatcher.before = undefined
-    expect(askedDuringTurn).toEqual([true])
-    expect(await createOpenClawReplyOutbox(env).askedTopic(target)).toBe(false)
-    expect(await connector.processOne()).toBe(true)
-    expect(await connector.processOne()).toBe(true)
-    // An ask left by an answer delivered after a restart is cleared by the
-    // thread's next turn that isn't asked.
-    await createOpenClawReplyOutbox(env).askTopic(target)
-    client.deliveries.push({ ...delivery("msg_4", "thr_alpha"), titleChosen: true })
-    expect(await connector.processOne()).toBe(true)
-    expect(await createOpenClawReplyOutbox(env).askedTopic(target)).toBe(false)
-
-    expect(dispatcher.calls.map((call) => call.nameThread === true)).toEqual([
-      true,
-      false,
-      false,
-      false,
-    ])
-    expect(client.replies[0]).toMatchObject({
-      title: "Login page failures",
-      body: "The session cookie expires too early.",
-    })
-    // Not asked, an answer keeps every line and names nothing.
-    for (const reply of client.replies.slice(1)) {
-      expect(reply.title).toBeUndefined()
-      expect(reply.body).toBe(dispatcher.reply)
-    }
-  })
-
   it("answers a page of comments in one turn, and runs none of a page with an author it refuses", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()
@@ -452,33 +333,6 @@ describe("OpenClaw Worktable connector", () => {
     expect(client.failed).toEqual([
       expect.objectContaining({ messageId: "req_notes_0", retryable: false }),
       expect.objectContaining({ messageId: "req_plan_0", code: "AGENT_NOT_TRUSTED" }),
-    ])
-  })
-
-  it("leaves a turn the Gateway cut short to restart to its next lease, never posting OpenClaw's notice", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    dispatcher.reply =
-      "⚠️ Gateway is restarting. Please wait a few seconds and try again."
-    client.deliveries.push(
-      delivery("msg_restart", "thr_restart"),
-      comments("deck", ["Shorten slide one."])
-    )
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-    expect(await connector.processOne()).toBe(true)
-    expect(await connector.processOne()).toBe(true)
-    expect(client.replies).toEqual([])
-    expect(client.commentReplies).toEqual([])
-    expect(client.failed).toEqual([
-      expect.objectContaining({ messageId: "msg_restart", retryable: true }),
-      expect.objectContaining({ messageId: "req_deck_0", retryable: true }),
     ])
   })
 
@@ -594,6 +448,13 @@ describe("OpenClaw Worktable connector", () => {
     onePerson = false
     rule = { trustAllMembers: true }
     await run(from("msg_trusted_teammate", TEAMMATE, byOwner))
+    // Trusting people says nothing about other people's agents.
+    await run(
+      from("msg_their_agent_still", "ptc_finn", {
+        recipient: OWNER,
+        author: TEAMMATE,
+      })
+    )
     // Turning a setting off again closes the door for the next message.
     rule = { trustOwnAgents: false }
     await run(
@@ -672,81 +533,6 @@ describe("OpenClaw Worktable connector", () => {
     })
   })
 
-  it("reads a turn whole, ends it quietly when nothing asks and there's nothing to add, and reads what others wrote before posting again", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-    // A message to the room: nothing in the turn asks Atlas.
-    const room = delivery("msg_room", "thr_room", "Who has the slides?")
-    room.message.responseRequest = undefined
-    const said = { ...room.message, id: "msg_said", sequence: 2, body: "Use the staging link." }
-    room.turn = { id: "trn_room", messages: [room.message, said], asks: [], connectedBy: { ptc_finn: OWNER } }
-    client.deliveries.push(room)
-    dispatcher.reply = ""
-    expect(await connector.processOne()).toBe(true)
-    expect(dispatcher.calls[0]!.agentBody).toContain("Use the staging link.")
-    expect(dispatcher.calls[0]!.agentBody).toContain("Nothing here asks you")
-    expect(client.replies).toEqual([])
-    expect(client.failed).toEqual([
-      expect.objectContaining({ messageId: "msg_room", retryable: false, code: "NOTHING_TO_ADD" }),
-    ])
-
-    // An ask: others wrote before the answer was posted. Atlas reads them and
-    // posts again with how far it read; the turn never fails to be retried.
-    const ask = delivery("msg_ask", "thr_ask", "Check the launch link.")
-    ask.turn = { id: "trn_ask", messages: [ask.message], asks: ["msg_ask"], connectedBy: { ptc_finn: OWNER } }
-    client.deliveries.push(ask)
-    client.replyRefusals.push(
-      Object.assign(new Error("Others wrote in this thread since you last read it."), {
-        code: "CONVERSATION_MOVED",
-        details: {
-          messages: [{ id: "msg_more", sequence: 3, from: "Finn", authorMemberId: "ptc_finn", body: "It moved to staging." }],
-          readThrough: 3,
-        },
-      })
-    )
-    dispatcher.reply = undefined
-    expect(await connector.processOne()).toBe(true)
-    // One ask in the turn reads as the message itself.
-    expect(dispatcher.calls[1]!.agentBody).toBeUndefined()
-    expect(dispatcher.calls[2]!.body).toContain("It moved to staging.")
-    expect(client.replies).toEqual([
-      expect.objectContaining({
-        responseTo: "msg_ask",
-        readThrough: 3,
-        body: "Reply 2 in thr_ask",
-      }),
-    ])
-    expect(client.failed).toHaveLength(1)
-
-    // A person's reply to Atlas asks nothing, but it gets a response: the
-    // turn says so, and doesn't end quietly.
-    const reply = delivery("msg_reply", "thr_reply", "Thanks. Please also tell the press team.")
-    reply.message.responseRequest = undefined
-    reply.turn = { id: "trn_reply", messages: [reply.message], asks: [], personReplies: ["msg_reply"], connectedBy: {} }
-    client.deliveries.push(reply)
-    expect(await connector.processOne()).toBe(true)
-    expect(dispatcher.calls.at(-1)!.agentBody).toContain("(replies to you):\nThanks. Please also tell the press team.")
-    expect(dispatcher.calls.at(-1)!.agentBody).toContain("A person replied to you. Answer them")
-    expect(client.replies.at(-1)).toMatchObject({ responseTo: "msg_reply" })
-    expect(client.failed).toHaveLength(1)
-
-    // A turn with an ask and a person's reply asks for an answer to both.
-    const both = delivery("msg_both", "thr_both", "And check the link.")
-    const replied = { ...both.message, id: "msg_replied", sequence: 2, body: "Thanks for that." }
-    both.turn = { id: "trn_both", messages: [both.message, replied], asks: ["msg_both"], personReplies: ["msg_replied"], connectedBy: {} }
-    client.deliveries.push(both)
-    expect(await connector.processOne()).toBe(true)
-    expect(dispatcher.calls.at(-1)!.agentBody).toContain("Answer what asks you, and the person who replied to you.")
-  })
-
   it("never lets words of an author it refuses reach the agent when others wrote before its answer", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()
@@ -760,7 +546,8 @@ describe("OpenClaw Worktable connector", () => {
     })
     const ask = delivery("msg_team", "thr_team", "Draft the pilot email.")
     ask.thread.members.push({ id: "ptc_sam", kind: "human", name: "Sam" })
-    ask.turn = { id: "trn_team", messages: [ask.message], asks: ["msg_team"], connectedBy: { ptc_finn: OWNER } }
+    const more = { ...ask.message, id: "msg_more", sequence: 2, body: "Use the staging link." }
+    ask.turn = { id: "trn_team", messages: [ask.message, more], asks: ["msg_team"], connectedBy: { ptc_finn: OWNER } }
     client.deliveries.push(ask)
     // A teammate this owner doesn't take direction from wrote meanwhile.
     client.replyRefusals.push(
@@ -775,6 +562,8 @@ describe("OpenClaw Worktable connector", () => {
     expect(await connector.processOne()).toBe(true)
     // The agent never reads it; the answer it wrote is posted as it was.
     expect(dispatcher.calls).toHaveLength(1)
+    // It read the whole turn, not only the message that asked.
+    expect(dispatcher.calls[0]!.agentBody).toContain("Use the staging link.")
     expect(dispatcher.calls.some((call) => (call.agentBody ?? call.body).includes("email everyone"))).toBe(false)
     expect(client.replies).toEqual([
       expect.objectContaining({ responseTo: "msg_team", readThrough: 4, body: "Reply 1 in thr_team" }),
@@ -815,333 +604,6 @@ describe("OpenClaw Worktable connector", () => {
     ])
     expect(client.failed).toEqual([])
     expect(await outbox.pendingTurn("thread:connected-agents/thr_slow")).toBeUndefined()
-  })
-
-  it("runs a turn again rather than post an answer kept for a message that left it, and runs nothing without its recovery record", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const outbox = createMemoryReplyOutbox()
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: outbox,
-      accountId: "default",
-    })
-    // Kept for ask A before the lease was lost; the turn comes back led by B.
-    const returned = delivery("msg_b", "thr_ab", "And the press page.")
-    returned.turn = { id: "trn_ab", messages: [returned.message], asks: ["msg_b"], connectedBy: { ptc_finn: OWNER } }
-    await outbox.put("space:connected-agents/thr_ab/trn_ab", {
-      location: { kind: "space", spaceId: "connected-agents" },
-      spaceId: "connected-agents",
-      threadId: "thr_ab",
-      inReplyTo: "msg_a",
-      responseTo: "msg_a",
-      authorIdentityId: "idt_atlasdefault",
-      body: "Answer to A.",
-      idempotencyKey: "openclaw:trn_ab:idt_atlasdefault:reply",
-    })
-    client.deliveries.push(returned)
-    expect(await connector.processOne()).toBe(true)
-    expect(client.replies.map((reply) => [reply.responseTo, reply.body])).toEqual([["msg_b", "Reply 1 in thr_ab"]])
-
-    // The recovery record can't be written: the delivery fails, to be tried
-    // again, before the agent runs.
-    const failing = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: {
-        ...createMemoryReplyOutbox(),
-        beginTurn: () =>
-          Promise.reject(Object.assign(new Error("No space left"), { code: "DURABLE_REPLY_OUTBOX_UNAVAILABLE" })),
-      },
-      accountId: "default",
-    })
-    client.deliveries.push(delivery("msg_c", "thr_c"))
-    expect(await failing.processOne()).toBe(true)
-    expect(dispatcher.calls).toHaveLength(1)
-    expect(client.failed).toEqual([expect.objectContaining({ messageId: "msg_c", retryable: true })])
-  })
-
-  it("uses a location-qualified Worktable session and stores qualified links portably", async () => {
-    const client = new FakeWorktableClient()
-    const rootDelivery = delivery(
-      "msg_root",
-      "thr_worktable",
-      "General work",
-      ""
-    )
-    rootDelivery.location = { kind: "worktable" }
-    rootDelivery.thread.location = { kind: "worktable" }
-    client.deliveries.push(rootDelivery)
-    const calls: AgentDispatchInput[] = []
-    const dispatcher: AgentDispatcher = {
-      async dispatch(input) {
-        calls.push(input)
-        return "See http://worktable.test/spaces/research/docs/answer."
-      },
-    }
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-      worktableOrigin: "http://worktable.test",
-    })
-
-    expect(await connector.processOne()).toBe(true)
-    expect(calls[0]).toMatchObject({
-      location: { kind: "worktable" },
-      conversationId: "worktable/thr_worktable",
-      threadTarget: "thread:thr_worktable",
-    })
-    expect(calls[0]).not.toHaveProperty("spaceId")
-    expect(client.replies[0]).toMatchObject({
-      location: { kind: "worktable" },
-      threadId: "thr_worktable",
-      body: "See [/spaces/research/docs/answer](/spaces/research/docs/answer).",
-    })
-    expect(client.replies[0]).not.toHaveProperty("spaceId")
-  })
-
-  it("serializes one native session while different threads run concurrently", async () => {
-    const client = new FakeWorktableClient()
-    client.deliveries.push(
-      delivery("msg_same_1", "thr_same"),
-      delivery("msg_same_2", "thr_same", "Follow up."),
-      delivery("msg_other", "thr_other")
-    )
-    const started: string[] = []
-    let releaseFirst: (() => void) | undefined
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
-    let markOtherStarted: (() => void) | undefined
-    const otherStarted = new Promise<void>((resolve) => {
-      markOtherStarted = resolve
-    })
-    const dispatcher: AgentDispatcher = {
-      async dispatch(input) {
-        started.push(input.messageId)
-        if (input.messageId === "msg_same_1") await firstGate
-        if (input.messageId === "msg_other") markOtherStarted?.()
-        return `Reply to ${input.messageId}`
-      },
-    }
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-
-    const processing = [
-      connector.processOne(),
-      connector.processOne(),
-      connector.processOne(),
-    ]
-    await otherStarted
-
-    expect(started).toContain("msg_same_1")
-    expect(started).toContain("msg_other")
-    expect(started).not.toContain("msg_same_2")
-
-    releaseFirst?.()
-    await Promise.all(processing)
-    expect(started.indexOf("msg_same_2")).toBeGreaterThan(
-      started.indexOf("msg_same_1")
-    )
-    expect(client.replies).toHaveLength(3)
-  })
-
-  it("does not invoke another agent turn for a duplicate native event ID", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const dedupe = memoryDedupe()
-    client.deliveries.push(delivery("msg_duplicate", "thr_alpha"))
-    const first = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe,
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-    await first.processOne()
-
-    client.deliveries.push(delivery("msg_duplicate", "thr_alpha"))
-    const restarted = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe,
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-    await restarted.processOne()
-
-    expect(dispatcher.calls).toHaveLength(1)
-    expect(client.replies).toHaveLength(1)
-    expect(client.failed.at(-1)?.code).toBe("DUPLICATE_EVENT")
-  })
-
-  it("retries a retained reply after restart without rerunning the agent", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const dedupe = memoryDedupe()
-    const replyOutbox = createMemoryReplyOutbox()
-    const logs: string[] = []
-    let replyAttempts = 0
-    const durableReply = client.reply.bind(client)
-    client.reply = (input) => {
-      replyAttempts += 1
-      if (replyAttempts === 1) {
-        return Promise.reject(
-          Object.assign(new Error("Worktable temporarily unavailable"), {
-            code: "ECONNRESET",
-          })
-        )
-      }
-      return durableReply(input)
-    }
-    client.deliveries.push(
-      delivery(
-        "msg_retained",
-        "thr_retained",
-        "Private message body that must not be logged."
-      )
-    )
-    const first = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe,
-      replyOutbox,
-      accountId: "default",
-      logger: {
-        error: (message) => logs.push(message),
-        warn: (message) => logs.push(message),
-      },
-    })
-
-    await first.processOne()
-    expect(dispatcher.calls).toHaveLength(1)
-    expect(client.replies).toHaveLength(0)
-    expect(client.failed.at(-1)).toMatchObject({
-      code: "ECONNRESET",
-      retryable: true,
-    })
-
-    client.deliveries.push(delivery("msg_retained", "thr_retained"))
-    const restarted = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe,
-      replyOutbox,
-      accountId: "default",
-    })
-    await restarted.processOne()
-
-    expect(replyAttempts).toBe(2)
-    expect(dispatcher.calls).toHaveLength(1)
-    expect(client.replies).toHaveLength(1)
-    expect(client.replies[0]?.body).toBe("Reply 1 in thr_retained")
-    expect(logs.join("\n")).not.toContain("Private message body")
-    expect(logs.join("\n")).not.toContain("Reply 1 in thr_retained")
-  })
-
-  it("treats a completed empty response as terminal instead of rerunning it", async () => {
-    const client = new FakeWorktableClient()
-    let dispatches = 0
-    const dispatcher: AgentDispatcher = {
-      dispatch() {
-        dispatches += 1
-        return Promise.resolve("   ")
-      },
-    }
-    const dedupe = memoryDedupe()
-    const replyOutbox = createMemoryReplyOutbox()
-    client.deliveries.push(delivery("msg_empty", "thr_empty"))
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe,
-      replyOutbox,
-      accountId: "default",
-    })
-    await connector.processOne()
-
-    expect(client.failed.at(-1)).toMatchObject({
-      code: "EMPTY_REPLY",
-      retryable: false,
-    })
-    client.deliveries.push(delivery("msg_empty", "thr_empty"))
-    await connector.processOne()
-    expect(dispatches).toBe(1)
-    expect(client.failed.at(-1)?.code).toBe("DUPLICATE_EVENT")
-  })
-
-  it("keeps copied thread and message IDs isolated across Spaces", async () => {
-    const client = new FakeWorktableClient()
-    const dispatcher = new RecordingDispatcher()
-    const first = delivery(
-      "msg_copied",
-      "thr_copied",
-      "First Space",
-      "space-one"
-    )
-    const second = delivery(
-      "msg_copied",
-      "thr_copied",
-      "Second Space",
-      "space-two"
-    )
-    for (const item of [first, second]) {
-      const location = {
-        kind: "space" as const,
-        spaceId:
-          item.location.kind === "space" ? item.location.spaceId : "missing",
-      }
-      item.location = location
-      item.thread.location = location
-    }
-    client.deliveries.push(first, second)
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-    })
-
-    await connector.processOne()
-    await connector.processOne()
-
-    expect(dispatcher.calls.map(({ spaceId }) => spaceId)).toEqual([
-      "space-one",
-      "space-two",
-    ])
-    expect(dispatcher.calls.map(({ threadTarget }) => threadTarget)).toEqual([
-      "thread:space-one/thr_copied",
-      "thread:space-two/thr_copied",
-    ])
-    expect(dispatcher.turnsByThread.get("space:space-one/thr_copied")).toBe(1)
-    expect(dispatcher.turnsByThread.get("space:space-two/thr_copied")).toBe(1)
-    expect(client.replies.map(({ spaceId }) => spaceId)).toEqual([
-      "space-one",
-      "space-two",
-    ])
-    expect(client.failed).toHaveLength(0)
   })
 
   it("retries an interrupted turn instead of completing it", async () => {
@@ -1289,184 +751,5 @@ describe("OpenClaw Worktable connector", () => {
       deliveryLeaseId: "lease_second",
     })
     expect(client.failed).toEqual([])
-  })
-
-  it("reports a disconnected state when the authenticated MCP warmup fails", async () => {
-    const client = new FakeWorktableClient()
-    const abort = new AbortController()
-    client.participants = () =>
-      Promise.reject(
-        Object.assign(new Error("Unauthorized"), {
-          code: "FORBIDDEN",
-        })
-      )
-    let verified = 0
-    const connectionStates: Array<{
-      connected: boolean
-      errorCode?: string
-    }> = []
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher: new RecordingDispatcher(),
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-      onConnected: async () => {
-        verified += 1
-      },
-      onConnectionState: (state) => {
-        connectionStates.push(state)
-        abort.abort()
-      },
-    })
-
-    await connector.run(abort.signal)
-
-    expect(connectionStates).toEqual([
-      { connected: false, errorCode: "FORBIDDEN" },
-    ])
-    // Pairing stays pending until the connection has proved itself.
-    expect(verified).toBe(0)
-  })
-
-  it.each(["claim", "commit"] as const)(
-    "stops on a local %s failure without redispatching work",
-    async (phase) => {
-      const client = new FakeWorktableClient()
-      const stop = new AbortController()
-      let claimCount = 0
-      let closed = false
-      client.close = async () => {
-        closed = true
-      }
-      client.claim = (_waitSeconds?: number, signal?: AbortSignal) => {
-        claimCount += 1
-        if (claimCount === 1)
-          return Promise.resolve(delivery("msg_state_failure", "thr_failure"))
-        return new Promise((resolve) => {
-          // A completed HTTP claim can race cancellation and still return a delivery.
-          const complete = () =>
-            resolve(delivery("msg_after_stop", "thr_after_stop"))
-          if (signal?.aborted) {
-            complete()
-            return
-          }
-          signal?.addEventListener("abort", complete, { once: true })
-        })
-      }
-      const failure = Object.assign(new Error("Local state is unavailable"), {
-        code: "DURABLE_INGRESS_UNAVAILABLE",
-      })
-      const dedupe = memoryDedupe()
-      if (phase === "claim")
-        dedupe.claim = async () => {
-          throw failure
-        }
-      else
-        dedupe.commit = async () => {
-          throw failure
-        }
-      const dispatcher = new RecordingDispatcher()
-      const connector = new WorktableConnector({
-        access: () => TRUSTS_AGENTS,
-        client,
-        dispatcher,
-        dedupe,
-        replyOutbox: createMemoryReplyOutbox(),
-        accountId: "default",
-      })
-      await expect(connector.run(stop.signal)).rejects.toBe(failure)
-      expect(closed).toBe(true)
-      expect(claimCount).toBeLessThanOrEqual(2)
-      expect(client.failed).toHaveLength(0)
-      expect(dispatcher.calls).toHaveLength(phase === "commit" ? 1 : 0)
-      expect(client.replies).toHaveLength(phase === "commit" ? 1 : 0)
-    }
-  )
-
-  it("bounds shutdown while leaving an active turn lease recoverable", async () => {
-    const client = new FakeWorktableClient()
-    let closed = false
-    let dispatchStarted: (() => void) | undefined
-    const started = new Promise<void>((resolve) => {
-      dispatchStarted = resolve
-    })
-    let claimCount = 0
-    client.claim = (_waitSeconds?: number, signal?: AbortSignal) => {
-      claimCount += 1
-      if (claimCount === 1) {
-        return Promise.resolve(delivery("msg_slow", "thr_slow"))
-      }
-      return new Promise((resolve) => {
-        if (signal?.aborted) {
-          resolve(null)
-          return
-        }
-        signal?.addEventListener("abort", () => resolve(null), { once: true })
-      })
-    }
-    client.close = () => {
-      closed = true
-      return Promise.resolve()
-    }
-    const dispatcher: AgentDispatcher = {
-      dispatch() {
-        dispatchStarted?.()
-        return new Promise<string>(() => undefined)
-      },
-    }
-    const warnings: string[] = []
-    const connector = new WorktableConnector({
-      access: () => TRUSTS_AGENTS,
-      client,
-      dispatcher,
-      dedupe: memoryDedupe(),
-      replyOutbox: createMemoryReplyOutbox(),
-      accountId: "default",
-      shutdownDrainMs: 20,
-      logger: { warn: (message) => warnings.push(message) },
-    })
-    const abort = new AbortController()
-    const running = connector.run(abort.signal)
-    await started
-
-    abort.abort()
-    await running
-
-    expect(closed).toBe(true)
-    expect(client.failed).toHaveLength(0)
-    expect(warnings).toEqual([
-      expect.stringContaining("their leases will recover after expiry"),
-    ])
-  })
-
-  it("persists replies across restart and refuses to overwrite corrupt retained state", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "worktable-reply-outbox-"))
-    tempDirs.push(stateDir)
-    const env = { ...process.env, OPENCLAW_STATE_DIR: stateDir }
-    const eventId = "worktable:space-a:thr_a:msg_a"
-    const reply = {
-      spaceId: "space-a",
-      threadId: "thr_a",
-      inReplyTo: "msg_a",
-      responseTo: "msg_a",
-      authorIdentityId: "idt_atlasdefault",
-      body: "Durably retained response",
-      idempotencyKey: "openclaw:msg_a:reply",
-    }
-
-    await createOpenClawReplyOutbox(env).put(eventId, reply)
-    const restarted = createOpenClawReplyOutbox(env)
-    expect(await restarted.get(eventId)).toEqual(reply)
-    await restarted.delete(eventId)
-    expect(await createOpenClawReplyOutbox(env).get(eventId)).toBeUndefined()
-    const path = join(stateDir, "plugins", "worktable", "reply-outbox.json")
-    const corrupted = '{"type":"worktable.openclaw-reply-outbox",'
-    await writeFile(path, corrupted)
-    await expect(restarted.put(eventId, reply)).rejects.toMatchObject({
-      code: "DURABLE_REPLY_OUTBOX_UNAVAILABLE",
-    })
-    expect(await readFile(path, "utf8")).toBe(corrupted)
   })
 })

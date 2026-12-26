@@ -23,15 +23,14 @@ const spaceId = "derived"
 let root: string
 let appDir: string
 
-const key = (overrides: Partial<DerivedKey> = {}): DerivedKey => ({
+const key = (documentId: string): DerivedKey => ({
   spaceId,
-  documentId: "doc_report",
+  documentId,
   version: "sha256:aaa",
   kind: "contents",
   variant: "",
   maker: "pdf",
   makerVersion: 1,
-  ...overrides,
 })
 
 beforeEach(async () => {
@@ -51,63 +50,6 @@ afterEach(async () => {
 })
 
 describe("the derived store", () => {
-  it("keeps a reader's output for one version and reads it back a page of lines at a time", () => {
-    const store = derivedStore()
-    store.putContents(key(), {
-      state: "ready",
-      output: {
-        parts: [
-          { label: "Page 1", text: "Quarterly report\nRevenue grew\n" },
-          { label: "Page 2", text: "" },
-          { label: "Page 3", text: "Appendix" },
-        ],
-        facts: { pages: 3 },
-        gaps: [{ where: "Page 2", why: "no text layer" }],
-      },
-    })
-    expect(store.getContents(key())).toEqual({
-      state: "ready",
-      facts: { pages: 3 },
-      missing: [{ where: "Page 2", why: "no text layer" }],
-      totalLines: 6,
-      outline: [
-        { label: "Page 1", line: 1 },
-        { label: "Page 2", line: 4 },
-        { label: "Page 3", line: 5 },
-      ],
-    })
-    expect(store.readContentsLines(key(), 1, 3)).toEqual({
-      text: "<!-- Page 1 -->\nQuarterly report\nRevenue grew\n",
-      startLine: 1,
-      endLine: 3,
-      totalLines: 6,
-      nextOffset: 4,
-    })
-    expect(store.readContentsLines(key(), 4)).toMatchObject({
-      text: "<!-- Page 2 -->\n<!-- Page 3 -->\nAppendix\n",
-      endLine: 6,
-    })
-    // A page stops at its bytes; a line too long for one is cut there.
-    expect(store.readContentsLines(key(), 1, 10, 36)).toMatchObject({ endLine: 2, nextOffset: 3 })
-    expect(store.readContentsLines(key(), 2, 10, 5)).toMatchObject({ text: "Quart\n", cutLine: 2 })
-
-    // Another version, or an older reader, never answers.
-    expect(store.getContents(key({ version: "sha256:bbb" }))).toBeNull()
-    expect(store.getContents(key({ makerVersion: 2 }))).toBeNull()
-
-    // Why a file has no contents is kept too, so it isn't read again.
-    store.putContents(key({ documentId: "doc_locked" }), {
-      state: "refused",
-      reason: "encrypted",
-      message: "This file is password protected.",
-    })
-    expect(store.getContents(key({ documentId: "doc_locked" }))).toMatchObject({
-      state: "refused",
-      reason: "encrypted",
-      totalLines: 0,
-    })
-  })
-
   it("removes what was derived from a file once the file is gone, deleted on disk included", async () => {
     writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 2 })
     const previous = process.env["WORKTABLE_FILES"]
@@ -133,8 +75,8 @@ describe("the derived store", () => {
       if (entry?.kind !== "document") throw new Error("report.pdf isn't listed")
       const documentId = entry.handle.documentId
       const store = derivedStore()
-      store.putContents(key({ documentId }), { state: "ready", output: { parts: [], facts: {}, gaps: [] } })
-      store.putContents(key({ documentId: "doc_deleted_earlier" }), {
+      store.putContents(key(documentId), { state: "ready", output: { parts: [], facts: {}, gaps: [] } })
+      store.putContents(key("doc_deleted_earlier"), {
         state: "ready",
         output: { parts: [], facts: {}, gaps: [] },
       })

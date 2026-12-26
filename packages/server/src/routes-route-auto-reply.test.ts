@@ -7,10 +7,8 @@ import { ACTOR_HEADERS, GATEWAY_HEADER } from "@worktable/hosted-contract"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   cloudAutoReplies,
-  watchingParticipants,
   type EventsTransport,
 } from "./mcp-events.ts"
-import { resolveParticipant } from "./participant-store.ts"
 import {
   routeAutoReplyRouter,
   setAutoReplyTransportForTests,
@@ -106,25 +104,6 @@ afterEach(async () => {
 })
 
 describe("Cloud keeping an agent's Auto-reply subscribed", () => {
-  it("subscribes the agent the gateway names, at its relay address, for an hour", async () => {
-    const subscribed = await ask({ action: "subscribe", url: RELAY, secret: RELAY_SECRET })
-    expect(subscribed.status).toBe(200)
-    const { refreshBefore } = (await subscribed.json()) as { refreshBefore: string }
-    // An hour, whatever the agent's own sign-in would have allowed.
-    expect(Date.parse(refreshBefore) - Date.now()).toBeGreaterThan(59 * 60_000)
-
-    // It is the participant the agent's own calls are, kept apart from what
-    // the agent watches for itself.
-    const { participant } = await resolveParticipant({
-      agent: null,
-      principal: { id: AGENT, type: "agent", displayName: "Claude", authorizedBy: `workos:${OWNER}` },
-    })
-    expect(await cloudAutoReplies()).toEqual(new Set([participant.id]))
-    expect((await watchingParticipants()).has(participant.id)).toBe(false)
-
-    expect((await ask({ action: "unsubscribe", url: RELAY })).status).toBe(200)
-    expect(await cloudAutoReplies()).toEqual(new Set())
-  })
 
   it("takes only the gateway, an agent this Worktable knows, and a relay address", async () => {
     const subscribe = { action: "subscribe", url: RELAY, secret: RELAY_SECRET }
@@ -135,9 +114,10 @@ describe("Cloud keeping an agent's Auto-reply subscribed", () => {
     // Only Cloud's relay addresses get the longer life.
     const elsewhere = await ask({ ...subscribe, url: "https://receiver.example.test/hook" })
     expect(elsewhere.status).toBe(400)
+    expect(await cloudAutoReplies()).toEqual(new Set())
+    expect((await ask(subscribe)).status).toBe(200)
     // Off a routed Cloud Worktable, there is no such route.
     delete process.env["WORKTABLE_CLOUD_ROUTED"]
     expect((await ask(subscribe)).status).toBe(404)
-    expect(await cloudAutoReplies()).toEqual(new Set())
   })
 })

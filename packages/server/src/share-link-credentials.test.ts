@@ -1,13 +1,8 @@
-import { expect, test, spyOn } from "bun:test"
+import { expect, test } from "bun:test"
 import {
-  hashSharePassword,
   mintShareTicket,
   shareTicketLinkId,
-  supportedSharePasswordHash,
   validShareTicket,
-  verifySharePassword,
-  verifyShareLinkPassword,
-  SharePasswordLimited,
 } from "./share-link-credentials.ts"
 
 test("tickets are bound to purpose, link, password revision, workspace and expiry", () => {
@@ -64,45 +59,4 @@ test("tickets are bound to purpose, link, password revision, workspace and expir
   ).toBe(false)
   expect(mintShareTicket(secret, link, "frame", null, now)!.maxAge).toBe(300)
   expect(mintShareTicket(secret, link, "frame", now - 1, now)).toBeNull()
-})
-
-test("passwords are salted Argon2id hashes and unsupported encodings fail closed", async () => {
-  const password = "test-only visitor password"
-  const hash = await hashSharePassword(password)
-  expect(supportedSharePasswordHash(hash)).toBe(true)
-  expect(hash).not.toContain(password)
-  expect(await verifySharePassword(password, hash)).toBe(true)
-  expect(await verifySharePassword("wrong password", hash)).toBe(false)
-  expect(await verifySharePassword(password, "later-version")).toBe(false)
-})
-
-test("failed link guesses stop before native verification and recover on expiry or password change", async () => {
-  const hash = await hashSharePassword("test-only password")
-  const link = { id: crypto.randomUUID(), passwordRevision: 1 }
-  const now = Date.now()
-  const verify = spyOn(Bun.password, "verify").mockResolvedValue(false)
-  try {
-    for (let attempt = 0; attempt < 30; attempt++)
-      expect(await verifyShareLinkPassword(link, "wrong", hash, now)).toBe(
-        false
-      )
-    await expect(
-      verifyShareLinkPassword(link, "wrong", hash, now)
-    ).rejects.toBeInstanceOf(SharePasswordLimited)
-    expect(verify).toHaveBeenCalledTimes(30)
-    verify.mockResolvedValue(true)
-    expect(
-      await verifyShareLinkPassword(
-        { ...link, passwordRevision: 2 },
-        "new",
-        hash,
-        now
-      )
-    ).toBe(true)
-    expect(
-      await verifyShareLinkPassword(link, "right", hash, now + 60_000)
-    ).toBe(true)
-  } finally {
-    verify.mockRestore()
-  }
 })

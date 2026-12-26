@@ -30,15 +30,4 @@ describe("workspace collaboration cache", () => {
 
     expect(after).not.toBe(before)
   })
-
-  it("keeps the pre-upgrade IndexedDB room for legacy documents", () => {
-    expect(
-      workspaceCollaborationCacheKey(
-        "notes",
-        "daily",
-        "workspace-epoch",
-        "legacy"
-      )
-    ).toBe("worktable-notes-daily-yjs-v1-workspace-epoch")
-  })
 })

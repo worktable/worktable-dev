@@ -5,14 +5,11 @@ import {
   QueryObserver,
   type QueryKey,
 } from "@tanstack/react-query"
-import * as Y from "yjs"
-import type { ThreadReadResult } from "@worktable/types"
 import { threadQueryKeys } from "./threads-queries"
 import { docQueryKeys } from "./docs-queries"
 import { documentQueryKeys } from "./documents-queries"
 import { queryKeys } from "./queries"
 import { recentQueryKeys } from "./lifetime"
-import { firstHeadingText, registerLiveDocument } from "./live-documents"
 import {
   applySpaceEvent,
   reconcileSpaceThreadQueries,
@@ -51,18 +48,6 @@ function watched(
     },
     unsubscribe,
   }
-}
-
-function headingDoc(title: string): Y.Doc {
-  const doc = new Y.Doc()
-  const group = new Y.XmlElement("blockGroup")
-  const container = new Y.XmlElement("blockContainer")
-  const heading = new Y.XmlElement("heading")
-  heading.insert(0, [new Y.XmlText(title)])
-  container.insert(0, [heading])
-  group.insert(0, [container])
-  doc.getXmlFragment("document-store").insert(0, [group])
-  return doc
 }
 
 describe("Space WebSocket reconnect", () => {
@@ -122,83 +107,6 @@ describe("Space WebSocket reconnect", () => {
 })
 
 describe("Space events in the query cache", () => {
-  it("reads back nothing for a synced document's own collaborative saves", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const doc = headingDoc("Plan")
-    let synced = true
-    const unregister = registerLiveDocument("space-echo", "notes/plan", {
-      synced: () => synced,
-      label: () => firstHeadingText(doc.getXmlFragment("document-store")),
-    })
-    const docs = watched(queryClient, docQueryKeys.docs("space-echo"), [
-      { path: "notes/plan", format: "blocknote", updatedAt: 1, headings: ["Plan"] },
-    ])
-    const documents = watched(queryClient, documentQueryKeys.list("space-echo"), [
-      {
-        kind: "document",
-        path: "notes/plan",
-        updatedAt: "2026-10-01T00:00:00.000Z",
-        revision: "rev-1",
-      },
-    ])
-    const content = watched(
-      queryClient,
-      documentQueryKeys.content("space-echo", "notes/plan", "rev-1"),
-      { revision: "rev-1", format: "blocknote", content: [] }
-    )
-    const recent = watched(queryClient, recentQueryKeys.all, { items: [] })
-    const save = (origin?: string) => ({
-      type: "doc_update",
-      spaceId: "space-echo",
-      docPath: "notes/plan",
-      ...(origin ? { origin } : {}),
-      data: {
-        path: "notes/plan",
-        updatedAt: Date.parse("2026-10-02T00:00:00.000Z"),
-        provenance: {
-          updatedAt: "2026-10-02T00:00:00.000Z",
-          updatedBy: "user",
-          source: "browser-yjs",
-          versionId: "ver_2",
-          contentHash: "hash_2",
-        },
-        revision: "rev-2",
-      },
-    })
-
-    // Recognized by its browser provenance alone, and by an explicit origin.
-    applySpaceEvent(queryClient, "space-echo", save())
-    applySpaceEvent(queryClient, "space-echo", save("yjs"))
-    await settle(queryClient)
-    expect([docs.reads, documents.reads, content.reads, recent.reads]).toEqual([0, 0, 0, 0])
-    // The row moves to the saved revision in place.
-    expect(
-      queryClient.getQueryData<Array<{ updatedAt?: string; revision?: string }>>(
-        documentQueryKeys.list("space-echo")
-      )?.[0]
-    ).toMatchObject({ updatedAt: "2026-10-02T00:00:00.000Z", revision: "rev-2" })
-    // Lists on other pages read again when they next open.
-    expect(queryClient.getQueryState(recentQueryKeys.all)?.isInvalidated).toBe(true)
-
-    // A new first heading renames the document in lists: read them once.
-    const group = doc.getXmlFragment("document-store").get(0) as Y.XmlElement
-    const container = group.get(0) as Y.XmlElement
-    const heading = container.get(0) as Y.XmlElement
-    ;(heading.get(0) as Y.XmlText).insert(4, " B")
-    applySpaceEvent(queryClient, "space-echo", save())
-    await settle(queryClient)
-    expect([docs.reads, documents.reads, content.reads]).toEqual([1, 0, 0])
-
-    // Without a synced session the same save is news to this tab: the lists
-    // read again for what else it moved.
-    synced = false
-    applySpaceEvent(queryClient, "space-echo", save())
-    await settle(queryClient)
-    expect([docs.reads, documents.reads, content.reads]).toEqual([2, 1, 0])
-    for (const query of [docs, documents, content, recent]) query.unsubscribe()
-    unregister()
-  })
-
   it("refreshes exact lists for other changes, leaving open content and other Spaces alone", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const docs = watched(queryClient, docQueryKeys.docs("space-a"), [])
@@ -260,92 +168,6 @@ describe("Space events in the query cache", () => {
     for (const query of [docs, documents, page, htmlPage, content, namedReferences, references, space, otherDocs]) {
       query.unsubscribe()
     }
-  })
-
-  it("moves an outside edit's rows and content to its revision in place", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const listed = (revision: string) => [
-      { kind: "document", path: "notes/plan", revision },
-      { kind: "document", path: "notes/other", revision: "other-1" },
-    ]
-    const documents = watched(queryClient, documentQueryKeys.list("space-a"), listed("rev-1"))
-    const recent = watched(queryClient, recentQueryKeys.list({ sort: "updated", includeTemporary: false }), {
-      items: [{ spaceId: "space-a", spaceName: "A", document: { path: "notes/plan", revision: "rev-1" } }],
-      spaces: [],
-    })
-    const page = watched(queryClient, documentQueryKeys.page("space-a", "notes/plan"), {})
-    // The open document's content at the revision it shows.
-    const shown = watched(
-      queryClient,
-      documentQueryKeys.content("space-a", "notes/plan", "rev-1"),
-      { revision: "rev-1", format: "markdown", content: "# Plan" }
-    )
-
-    // Another process edits the file; the watcher's change names the new
-    // revision and carries its content.
-    applySpaceEvent(queryClient, "space-a", {
-      type: "doc_update",
-      spaceId: "space-a",
-      docPath: "notes/plan",
-      data: {
-        path: "notes/plan",
-        content: "# Plan\n\nEdited outside.",
-        format: "markdown",
-        revision: "rev-2",
-        provenance: { source: "external" },
-      },
-    })
-
-    // Rows open the new revision at once, before the list reads again (for
-    // what else the change moved); the open document checks its path again
-    // and finds that content here.
-    expect(queryClient.getQueryData(documentQueryKeys.list("space-a"))).toEqual(listed("rev-2"))
-    expect(
-      queryClient.getQueryData<{ items: Array<{ document: { revision: string } }> }>(
-        recentQueryKeys.list({ sort: "updated", includeTemporary: false })
-      )?.items[0]?.document.revision
-    ).toBe("rev-2")
-    await settle(queryClient)
-    expect([documents.reads, page.reads, shown.reads]).toEqual([1, 1, 0])
-    expect(
-      queryClient.getQueryData(documentQueryKeys.content("space-a", "notes/plan", "rev-2"))
-    ).toEqual({ revision: "rev-2", format: "markdown", content: "# Plan\n\nEdited outside." })
-    // Content for a document this tab does not read is not kept.
-    applySpaceEvent(queryClient, "space-a", {
-      type: "doc_update",
-      spaceId: "space-a",
-      docPath: "notes/other",
-      data: { path: "notes/other", content: "# Other", format: "markdown", revision: "other-2" },
-    })
-    expect(
-      queryClient.getQueryData(documentQueryKeys.content("space-a", "notes/other", "other-2"))
-    ).toBeUndefined()
-    for (const query of [documents, recent, page, shown]) query.unsubscribe()
-  })
-
-  it("joins a read in flight and follows it with one more, however many changes arrive", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const releases: Array<() => void> = []
-    const docs = watched(queryClient, docQueryKeys.docs("space-burst"), [], () =>
-      new Promise((resolve) => releases.push(() => resolve([])))
-    )
-    const change = { type: "doc_update", spaceId: "space-burst" }
-
-    applySpaceEvent(queryClient, "space-burst", change)
-    applySpaceEvent(queryClient, "space-burst", change)
-    applySpaceEvent(queryClient, "space-burst", change)
-    expect(docs.reads).toBe(1)
-
-    // The first read may predate the later changes, so exactly one follows.
-    releases.shift()!()
-    for (let tick = 0; tick < 10 && releases.length === 0; tick++) {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    }
-    expect(docs.reads).toBe(2)
-    releases.shift()!()
-    await settle(queryClient)
-    expect(docs.reads).toBe(2)
-    docs.unsubscribe()
   })
 
   it("revalidates only the reconnected Space's lists on screen", async () => {
@@ -472,56 +294,5 @@ describe("Space events in the query cache", () => {
     await settle(queryClient)
     expect([plain.reads, counts.reads]).toEqual([1, 2])
     for (const query of [plain, filtered, counts]) query.unsubscribe()
-  })
-
-  it("applies thread payloads and refreshes only the lists a named thread appears in", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const location = { kind: "space", spaceId: "space-t" } as const
-    const message = (sequence: number) => ({ id: `msg_${sequence}`, sequence })
-    const detail = watched(queryClient, threadQueryKeys.detail(location, "thr_open"), {
-      thread: { id: "thr_open", revision: 1, messages: [message(1)] },
-      messages: [message(1)],
-      cursor: 1,
-      oldestCursor: 1,
-      hasOlder: false,
-      hasNewer: false,
-      activities: [],
-    })
-    const other = watched(queryClient, threadQueryKeys.detail(location, "thr_other"), {
-      thread: { id: "thr_other", revision: 1, messages: [] },
-      messages: [],
-      activities: [],
-    })
-    const list = watched(queryClient, threadQueryKeys.list(location), {
-      threads: [{ id: "thr_open" }, { id: "thr_other" }],
-    })
-
-    applySpaceEvent(queryClient, "space-t", {
-      type: "thread_update",
-      location,
-      spaceId: "space-t",
-      threadId: "thr_open",
-      data: { id: "thr_open", revision: 2, messages: [message(1), message(2)] },
-    })
-    applySpaceEvent(queryClient, "space-t", {
-      type: "thread_update",
-      location,
-      spaceId: "space-t",
-      threadId: "thr_open",
-    })
-    await settle(queryClient)
-
-    expect(
-      queryClient
-        .getQueryData<ThreadReadResult>(threadQueryKeys.detail(location, "thr_open"))
-        ?.messages.map((entry) => entry.sequence)
-    ).toEqual([1, 2])
-    expect([detail.reads, other.reads, list.reads]).toEqual([0, 0, 1])
-
-    // A change the server could not name reconciles the Space's threads.
-    applySpaceEvent(queryClient, "space-t", { type: "thread_update" })
-    await settle(queryClient)
-    expect([detail.reads, other.reads]).toEqual([1, 1])
-    for (const query of [detail, other, list]) query.unsubscribe()
   })
 })

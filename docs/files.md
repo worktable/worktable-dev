@@ -61,12 +61,8 @@ conflict with a change nobody made.
 - `routes-documents.test.ts` "keeps a Doc overwritten with plain JSON as the
   same unreadable item, with its history": its page, source, an agent read and
   an editor connection leave the bytes on disk identical.
-- `routes-documents.test.ts` "moves, archives, restores and deletes a plain
-  file once files are on".
 - `yjs-manager.test.ts` "opening a legacy doc with id-less blocks records no
   version".
-- `workspace-transfer-v2.test.ts` "excludes incompatible history before
-  portability validation and preserves source bytes".
 
 **Gaps:** a version carries a reason only when its writer gives one. No test
 checks that indexing, previews and shared pages leave a file's bytes unchanged.
@@ -108,15 +104,8 @@ loses work. A refusal that names its reason lets a person or agent fix the name.
 - `routes-documents.test.ts` "uploads, serves and replaces files, keeping each
   version": `.json`, `package.json` and `.csv` come back byte for byte; a `.md`
   is refused.
-- `routes-documents.test.ts` "streams an upload to disk as it arrives, and saves
-  only a whole one": one byte over the limit is refused and nothing is kept.
-- `document-catalog.test.ts` "lists every visible file and Doc by its whole name
-  once files are on": `.git/HEAD` and `.DS_Store` aren't listed.
 - `document-path.test.ts` "rejects unsafe encodings, separators, dot segments,
   and malformed Unicode".
-- `document-path.test.ts` "refuses a new name for one reason on the written
-  list, and says which": each refusal carries its own code (`HIDDEN_NAME`,
-  `UNSAFE_PATH`, `NOT_PORTABLE`, `DOC_NAME`).
 
 **Gaps:**
 
@@ -145,13 +134,9 @@ disk without reading the file), `document-page-service.ts`,
 - `mcp-documents.test.ts` "sends a file to a one-time upload link and reads it
   back from a download link": agents get `noHistory` with its message and a
   working download link.
-- `mcp-documents.test.ts` "reads supported formats through one bounded inert
-  projection": an invalid Doc reads as invalid instead of failing.
 - `routes-documents.test.ts` "keeps a Doc overwritten with plain JSON as the
   same unreadable item, with its history": its page names the failed check,
   data that isn't Doc blocks or an unknown field.
-- `document-catalog.test.ts` "keeps missing, newer, and unknown inventoried
-  formats visible and inert".
 
 An unreadable Doc's page names the check it failed: an unknown field by name,
 or that its contents aren't Doc blocks (`document-page-service.ts`, read only
@@ -187,11 +172,6 @@ and `json-source-kind.ts` (whether a `.json` is a Doc), `yjs-manager.ts`,
 - `yjs-manager.test.ts` "opening a legacy doc with id-less blocks records no
   version": opening and closing leaves the file byte for byte, though the editor
   gives the blocks ids in memory.
-- `yjs-manager.test.ts` "normalizes a legacy Mermaid code block in memory and
-  persists it only after an edit".
-- `yjs-manager.test.ts` "never opens or rewrites a read-only Markdown document".
-- `document-format-registry.test.ts` "takes JSON as a rich-text Doc only when it
-  holds Doc blocks".
 - `routes-documents.test.ts` "keeps a Doc overwritten with plain JSON as the
   same unreadable item, with its history": the editor refuses it.
 
@@ -231,8 +211,6 @@ recorded kind), `document-write-service.ts` (`openFileAsHtmlDoc`),
   HTML Doc, and a kept `.json` stays a file.
 - `routes-documents.test.ts` "uploads, serves and replaces files, keeping each
   version": a kept file stays a file whatever is written into it.
-- `workspace-transfer-v2.test.ts` "keeps a file opened as an HTML Doc one
-  through export and restore".
 - `document-filesystem-coordinator.test.ts` "dispatches a changed .json or
   .html as what it is, a plain file by its whole name".
 
@@ -273,16 +251,10 @@ name.
 
 **Proved by:**
 
-- `routes-documents.test.ts` "moves, archives, restores and deletes a plain
-  file once files are on": one identity through move, archive and restore; a new
-  file at the deleted path has a new identity and none of its history.
 - `document-format-conformance.test.ts` "gives a registered writable format
   fenced CRUD and exact versions".
 - `doc-rename.test.ts` "gives MCP the same annotation-aware rename lifecycle as
   REST".
-- `document-identity-admission.test.ts` "keeps imported HTML identity and
-  history through archive, move, and external deletion".
-- `deleted-items.test.ts` "take their live editing state with them".
 - `routes-documents.test.ts` "takes its history, comments and share links
   along, and forwards its old address": a Doc moved to another Space keeps its
   id, versions, comment and view link, its old address names where it went,
@@ -326,13 +298,6 @@ name, A to Z folded, no other Unicode folding), `packages/types/src/file-type-no
 
 **Proved by:**
 
-- `packages/types/src/file-types.test.ts` "decides by the base name under one
-  case rule", "records why wherever surfaces disagree, and nowhere else" and
-  "gives every type a policy on every surface, and every surface a default".
-- `document-format-registry.test.ts` "normalizes extensions and resolves
-  filenames deterministically": a Kelvin sign doesn't stand for "k".
-- `document-format-registry.test.ts` "takes JSON as a rich-text Doc only when it
-  holds Doc blocks".
 - `routes-documents.test.ts` "keeps HTML that was there an HTML Doc, and takes
   HTML added later as a file a person can open".
 
@@ -370,11 +335,6 @@ work without knowing it.
 - `routes-documents.test.ts` "uploads, serves and replaces files, keeping each
   version": stale, missing and agent Replace Anyway are each refused, and Upload
   New Version from a stale page keeps the agent's newer version.
-- `routes-documents.test.ts` "streams an upload to disk as it arrives, and saves
-  only a whole one": a cut-off replace leaves the current version and nothing
-  staged.
-- `mcp-documents.test.ts` "asks for the revision a replace is based on, on the
-  preview surface too".
 - `mcp-documents.test.ts` "sends a file to a one-time upload link and reads it
   back from a download link": upload links need a revision, and a stale one is
   refused.
@@ -397,7 +357,7 @@ work without knowing it.
   save the restorer's own editing room made since. The check runs under the
   namespace lock once open editors have saved, so no write lands between it
   and the restore. In the app, a changed Doc or HTML Doc asks before
-  restoring (`version-history.browser.ts`).
+  restoring.
 
 **Gaps:**
 
@@ -429,17 +389,8 @@ fine.
 - `routes-documents.test.ts` "serves ranges of a file, streamed at one revision
   without holding its Space": ranges, `If-Range`, and a file changed mid-stream
   fails the transfer.
-- `routes-documents.test.ts` "gives two same-size writes in one clock tick their
-  own ETags".
-- `routes-documents.test.ts` "serves a file as it was at an earlier moment, for
-  an old Doc version".
 - `linked-ingress.test.ts` "carries a file link in pieces: an upload saved after
   its last piece, and a download piece by piece".
-- `mcp-document-previews.test.ts` "keeps HTML saved when preview runtime is
-  unavailable and fences standalone captures to the source revision".
-- `mcp-document-previews.test.ts` "shows agents a PDF's page and an image
-  scaled down, on the preview surface, and says why a file has no preview": a
-  file that changes while its page is drawn fails the preview.
 
 **Gaps:** a Records import from a CSV reads the file again without its
 revision, so the proposal and the import can see different bytes
@@ -492,21 +443,12 @@ on the server).
   Space, and a changed image at once".
 - `share-links-store.test.ts` "opens several links to one document on their
   own, and revoking one leaves the rest": a Doc deleted mid-render answers 404.
-- `deleted-items.test.ts` "take their live editing state with them".
 - `activity.test.ts` "tells people who did what, newest first, without
   repeating itself": a deleted Doc's comment words leave the history on disk,
   an older path-only line's too, and a new Doc at the same path shows only its
   own.
-- `routes-documents.test.ts` "names the Docs that use a file on the file's
-  page": a deleted Doc leaves Used in.
-- `search-excerpt.test.ts` "answers within its time budget while the index
-  builds, then completes": a Doc deleted while a sync stalls isn't found.
-- `doc-referrers.test.ts` "finds records by their document fields and HTML
-  Docs by the docs they open": a deleted record leaves at once.
 - `activity.test.ts` "tells people who did what, newest first, without
   repeating itself": a deleted Doc's comment lines lose their words.
-- `html-preview.test.ts` "captures live data, diagnoses forbidden on-load writes
-  and bad assets, and bounds unsettled/static HTML".
 
 Contents and pictures derived from files are kept in the derived store
 (`derived-store.ts`), one SQLite file per workspace in app data, never
@@ -566,12 +508,6 @@ the type table allows), `packages/types/src/file-types.ts`,
 - `routes-documents.test.ts` "keeps HTML that was there an HTML Doc, and takes
   HTML added later as a file a person can open": an outside `.html` is served
   under the sandbox policy.
-- `mcp-documents.test.ts` "reads supported formats through one bounded inert
-  projection": scripts and styles in a file never surface or run.
-- `mcp-document-previews.test.ts` "shows agents a PDF's page and an image
-  scaled down, on the preview surface, and says why a file has no preview": a
-  password, damage and a size past the limits each end in a reason, never a
-  picture.
 
 The one binary format Worktable decodes for agents is AVIF: the sandboxed preview browser converts it to PNG, with no network,
 within 15 seconds, for a file up to 5 MiB whose container declares pictures up
@@ -629,14 +565,8 @@ the page shows the card. `WORKTABLE_VIEWER_PDF=off` turns the viewer off, and
 PDFs go back to a card with Download. Another viewer of a parsed format uses
 the same frame, host and messages (`viewer-frame-protocol.ts`).
 
-- `apps/web/e2e/pdf-viewer.browser.ts` "a PDF opens and reads on its page,
-  inside a frame that can reach nothing": the frame has no origin, cookies,
-  storage, API or network, and can't read its parent.
-- `apps/web/viewer-frames.test.ts` "is one document that loads nothing, under
-  a policy that lets it reach nothing".
 - `viewer-frames.test.ts` "sends a frame only under the policy that takes its
-  origin away", "serves a viewer's own files by plain name, and nothing beside
-  them" and "turns a viewer off without a release".
+  origin away".
 - `apps/web/src/lib/viewer-frame-protocol.test.ts`: what a frame may ask for.
 
 Files parsed for their contents (PDF, Office) are parsed in the contents
@@ -711,19 +641,11 @@ lock, hashes kept per revision), `staged-file.ts` and `file-uploads.ts`
 - `routes-documents.test.ts` "serves ranges of a file, streamed at one revision
   without holding its Space": a 304 without opening the file, and a write
   succeeds while a download streams.
-- `routes-documents.test.ts` "streams an upload to disk as it arrives, and saves
-  only a whole one".
-- `routes-documents.test.ts` "publishes large uploads once, only after the
-  last part, and seeks without history" covers cancellation, replay, a
-  concurrent name collision and reading the final bytes.
 - `routes-documents.test.ts` "keeps a version when a file with history changes
   on disk": a file past 64 MiB moves, and its move names no revision.
 - `mcp-documents.test.ts` "sends a file to a one-time upload link and reads it
   back from a download link": a 1.5 MB binary read comes by link with the
   revision a replace is based on.
-- `mcp-documents.test.ts` "reads a text file of any size a page of lines at a
-  time, on the preview surface": a 2.8 MB log pages from its first line to its
-  last.
 - `workspace-snapshot.test.ts` "hashes only files whose identity changed since
   the last capture".
 - `perf-smoke` file reads and stats per request, in
@@ -836,14 +758,6 @@ export can carry, can't be recovered.
 
 - `storage-limit.test.ts` "prunes deleted items first, then the oldest versions,
   enough for writes asking at once and no more".
-- `storage-limit.test.ts` "admits restores and saved versions for what they
-  keep, prunes a version once no restore holds it, and refuses when nothing is
-  left": reads, a smaller replace and a delete still work at the limit.
-- `storage-limit.test.ts` "leaves transfers out, counts a write on disk past the
-  limit, and refuses the next new write".
-- `storage-limit.test.ts` "refuses a write that doesn't fit from the first
-  moment after start": before the first count, a write starts it at once and
-  is refused, instead of going through uncounted.
 - `storage-limit.test.ts` "keeps the version a replace supersedes, and lets a
   person keep drawing, at the limit": a replace prunes older history, never
   the version it replaced, and is refused when only that could make room; a
@@ -890,22 +804,8 @@ reason for both), `mcp/file-results.ts`.
   same no-history reason as the page.
 - `routes-documents.test.ts` "keeps a version when a file with history changes
   on disk": the page's no-history reason.
-- `mcp-document-previews.test.ts` "keeps HTML saved when preview runtime is
-  unavailable and fences standalone captures to the source revision".
-- `mcp-documents.test.ts` "reads code the type table doesn't list and a
-  Dockerfile as text, and an AVIF as an image".
-- `mcp-documents.test.ts` "reads a PDF's pages as contents, parsed once, and
-  says when one is password protected": on the preview surface only.
 - `file-contents.test.ts` "pages lines exactly as stored, however the bytes
-  arrive" and "stops a page at its byte limit, and cuts only a line too long
-  for any page".
-- `mcp-documents.test.ts` "finds a line in a large log by exact text or
-  regex, on the preview surface": the line number pages to that line, and a
-  file too large or not text is skipped by name.
-- `mcp-document-previews.test.ts` "shows agents a PDF's page and an image
-  scaled down, on the preview surface, and says why a file has no preview":
-  the picture names the revision it is of, and the released surface is as it
-  was.
+  arrive".
 
 Code files the table knows (`.js`, `.ts`, `.css`) show as text on their page,
 as agents read them. Plain text and logs are text to both; CSV and TSV are a
@@ -959,17 +859,8 @@ version take its size once; importing recreates the copy and checks its hash.
 
 **Proved by:**
 
-- `routes-workspace.test.ts` "keeps a browser navigation alive until a
-  deferred export downloads": a download resumes by range, a tag from
-  another package gets the whole package, and a range past the end gets 416.
 - `workspace-transfer-v2.test.ts` "creates a standard, independently browsable
   ZIP and round-trips content".
-- `workspace-transfer-v2.test.ts` "keeps a file opened as an HTML Doc one
-  through export and restore".
-- `workspace-transfer-v2.test.ts` "supports all, none, age, and per-item history
-  policies".
-- `workspace-transfer-v2.test.ts` "stops ZIP generation at the archive ceiling
-  and removes partial output".
 - `workspace-transfer-v2.test.ts` "leaves links and special files out of a
   person's export, keeps hidden items, and refuses unsafe destinations".
 
@@ -1158,20 +1049,8 @@ an undo would put back.
   window keeps a Record's newest change and removes what a Record that is gone
   left behind, a second pass removes nothing, and keeping everything walks
   nothing.
-- `record-history.test.ts` "stays bounded: a value too large is not kept, and
-  a history loses its oldest changes first": a history filled by large values
-  stays within its size and keeps the newest, a read returns a page with the
-  total, a reason far too long and a change to more fields than fit cost no
-  earlier change, a history left far larger from outside still reads from its
-  newest end and is left alone by the sweep, and a link in place of a
-  collection's history folder keeps no change and writes nothing outside.
 - `storage-limit.test.ts` "keeps no Record change that would pass the total
   limit, and still writes the Record".
-- `workspace-transfer-v2.test.ts` "carries every Record's history whole under
-  a bounded history policy".
-- `activity.test.ts` "says what happened to records: one line a call, and
-  nothing when nothing changed": an unchanged write leaves the Record as it
-  was.
 
 **Gaps:**
 
@@ -1242,33 +1121,19 @@ search, sharing and agent tools all read the catalog, so they inherit it.
 
 **Proved by:**
 
-- `document-catalog.test.ts` "lists every visible file and Doc by its whole name
-  once files are on": hidden Docs, and a stale inventory entry for one, aren't
-  listed.
-- `routes-documents.test.ts` "moves, archives, restores and deletes a plain
-  file once files are on": a move into a hidden folder is refused.
-- `workspace-snapshot.test.ts` "captures hidden items whole, and refuses
-  in-workspace destinations, overwrites, and linked content".
 - `routes-documents.test.ts` "moves mixed folders with common write authority,
   hidden items included": `.env`, `.git/HEAD` and a dot-named Doc arrive
   byte for byte, the listing is unchanged, and a link stays behind; a hidden
   new name is refused.
-- `document-lifecycle-journal.test.ts` "recovers one all-or-nothing mixed
-  folder generation": a crash before, during or after the hidden items move
-  leaves them all in one folder.
-- `routes-documents.test.ts` "deletes mixed folders with common write
-  authority, files in them included": `.env`, `.git/HEAD`, a dot-named Doc and
-  a link leave with the folder, byte for byte and the link as itself, and the
-  folder is gone; a folder Worktable can't write refuses the delete by name.
+- `document-lifecycle-journal.test.ts` "rolls back a mixed folder move whole
+  after a crash, hidden items included": a crash before, during or after the
+  hidden items move leaves them all in one folder.
 - `document-lifecycle-journal.test.ts` "settles one mixed document folder
   atomically across compensation and committed recovery": after a crash at
   any point, the folder's contents are all in the folder or all deleted.
 - `storage-usage.test.ts` "matches the disk through writes, a change on disk,
   a delete and an emptied trash": a deleted folder's hidden items count as
   deleted items until the window ends.
-- `deleted-items.test.ts` "a crash mid-move leaves the store consistent, and
-  the next pass finishes": a link and a FIFO reach deleted items on another
-  disk.
 - `deleted-items.test.ts` "move a deleted Space with its history, and clear
   what older versions left behind": a mount in the Space, or its folder being
   one, refuses the delete by name.

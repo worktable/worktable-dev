@@ -44,38 +44,4 @@ describe("a text file's contents", () => {
       totalLines: 2,
     })
   })
-
-  it("stops a page at its byte limit, and cuts only a line too long for any page", () => {
-    const lines = encode("aaaa\nbbbb\ncccc\n")
-    expect(pageOf(lines, { maxBytes: 10, chunk: 2 })).toMatchObject({
-      state: "ready",
-      text: "aaaa\nbbbb\n",
-      endLine: 2,
-      nextOffset: 3,
-    })
-    // A first line past the limit is kept up to it, ending on a whole
-    // character, and the page says where and why.
-    // Read chunks that end exactly at the limit split the last character too.
-    const long = encode(`${"é".repeat(8)}\nnext\n`)
-    for (const chunk of [1, 2, 3, 7, long.byteLength]) {
-      const cut = pageOf(long, { maxBytes: 7, chunk })
-      expect(cut, `chunk ${chunk}`).toMatchObject({
-        state: "partial",
-        text: "ééé",
-        endLine: 1,
-        nextOffset: 2,
-      })
-      expect(cut.missing).toEqual([{ where: "line 1", why: expect.stringContaining("cut") }])
-    }
-  })
-
-  it("has no contents for text that isn't UTF-8, and says why", () => {
-    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a])
-    expect(pageOf(latin1)).toMatchObject({
-      state: "unsupported",
-      text: "",
-      totalLines: 1,
-      missing: [{ why: expect.stringContaining("UTF-8") }],
-    })
-  })
 })

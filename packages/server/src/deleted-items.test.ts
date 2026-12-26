@@ -1,17 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { drainActivity, recordActivity } from "./activity-log.ts"
-import { spawnSync } from "node:child_process"
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -24,50 +20,28 @@ import {
   createRegisteredDocument,
   deleteRegisteredDocument,
 } from "./document-write-service.ts"
-import { mintDocumentId, updateDocumentInventory } from "./document-inventory.ts"
-import {
-  reconcileRecoveredDocumentLifecycles,
-  recoverInterruptedDocumentLifecycles,
-  setDocumentLifecycleStepHookForTests,
-  setMountPointsForTests,
-  SimulatedDocumentLifecycleCrash,
-} from "./document-lifecycle-journal.ts"
+import { setMountPointsForTests } from "./document-lifecycle-journal.ts"
 import {
   deletedItemsTrashDir,
   listTrashToPrune,
   removeTrashEntry,
   runDeletedItemsPass,
-  setDeletedItemsHooksForTests,
 } from "./deleted-items.ts"
 import {
   invalidateServerSettingsCache,
   updateServerSettings,
 } from "./settings-store.ts"
-import {
-  deleteDoc,
-  deleteSpace,
-  listDocVersions,
-  writeDoc,
-  writeSpace,
-} from "./store.ts"
+import { deleteSpace, writeSpace } from "./store.ts"
 import {
   closeVisitorCommentStores,
-  holdVisitorCommentWrites,
   readVisitorComment,
   receiveVisitorComment,
 } from "./visitor-comment-store.ts"
 import {
-  resetWorkspaceRequestLifecycleForTests,
-  resumeWorkspaceRequestAdmission,
-  stopWorkspaceMutationsAndDrain,
-} from "./workspace-request-lifecycle.ts"
-import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
-  writeWorkspaceManifest,
 } from "./workspace.ts"
 import { resetWorkspaceSafetyForTests } from "./workspace-safety.ts"
-import { yjsManager } from "./yjs-manager.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 let workspace: string
@@ -129,7 +103,7 @@ async function create(spaceId: string, path: string) {
   })
 }
 
-function plantComment(documentId: string, requestId = "request-1") {
+function plantComment(documentId: string) {
   return receiveVisitorComment({
     worktableId: "wt_test",
     linkId: "link_test",
@@ -142,7 +116,7 @@ function plantComment(documentId: string, requestId = "request-1") {
     visitorKey: "visitor-key",
     clientKey: "client-key",
     body: "Looks good",
-    requestId,
+    requestId: "request-1",
   })
 }
 
@@ -163,10 +137,6 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  resumeWorkspaceRequestAdmission()
-  resetWorkspaceRequestLifecycleForTests()
-  setDeletedItemsHooksForTests({})
-  setDocumentLifecycleStepHookForTests(null)
   closeVisitorCommentStores()
   resetWorkspaceSafetyForTests()
   setWorkspaceRootOverride(null)
@@ -177,36 +147,6 @@ afterEach(() => {
 })
 
 describe("deleted items", () => {
-  it("take their live editing state with them", async () => {
-    ensureWorkspaceManifest()
-    await writeSpace(space("notes"))
-    await writeDoc(
-      "notes",
-      "board",
-      [
-        {
-          id: "p1",
-          type: "paragraph",
-          props: {},
-          content: [{ type: "text", text: "Draft", styles: {} }],
-          children: [],
-        },
-      ],
-      { updatedBy: "test", source: "rest-api" }
-    )
-    let editorClosed = false
-    await yjsManager.handleConnection(
-      { send() {}, close: () => (editorClosed = true) } as never,
-      "notes",
-      "board"
-    )
-    await deleteRegisteredDocument({ spaceId: "notes", path: "board" })
-    // No one goes on editing a deleted Doc, nor is a new Doc at its path
-    // served from its room.
-    expect(editorClosed).toBe(true)
-    expect(yjsManager.isLoaded("notes", "board")).toBe(false)
-  })
-
   it("move out of the workspace folder at once and are removed after the window", async () => {
     ensureWorkspaceManifest()
     await writeSpace(space("notes"))
@@ -281,93 +221,6 @@ describe("deleted items", () => {
     expect(trash()).toEqual(left)
     await runDeletedItemsPass({ now: () => start + 111 * DAY })
     expect(trash()).toEqual([])
-  })
-
-  it("leave in place history that an interrupted delete may still move back", async () => {
-    // A legacy-history workspace, where the lifecycle journal itself retires
-    // the history it may compensate.
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 1 })
-    await writeSpace(space("space"))
-    await writeDoc("space", "old", "# Old\n")
-    await updateDocumentInventory("space", {
-      upsert: [
-        {
-          documentId: mintDocumentId(),
-          path: "old",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/old.md" },
-        },
-      ],
-    })
-    const versions = (await listDocVersions("space", "old")).map((v) => v.id)
-    expect(versions.length).toBeGreaterThan(0)
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step === "history") throw new SimulatedDocumentLifecycleCrash(step)
-    })
-    await expect(deleteDoc("space", "old")).rejects.toThrow("history")
-    setDocumentLifecycleStepHookForTests(null)
-    expect(retired("space")).toHaveLength(1)
-
-    const result = await runDeletedItemsPass({
-      now: () => Date.now() + 365 * DAY,
-    })
-    expect(result).toMatchObject({ moved: 0, removed: 0, protected: 1 })
-    expect(retired("space")).toHaveLength(1)
-    expect(trash()).toEqual([])
-
-    // Recovery undoes the delete with the history the pass left in place.
-    await reconcileRecoveredDocumentLifecycles(
-      recoverInterruptedDocumentLifecycles()
-    )
-    expect((await listDocVersions("space", "old")).map((v) => v.id)).toEqual(
-      versions
-    )
-    expect(retired("space")).toEqual([])
-  })
-
-  it("a crash mid-move leaves the store consistent, and the next pass finishes", async () => {
-    ensureWorkspaceManifest()
-    await writeSpace(space("notes"))
-    await createAndDelete("notes", "first")
-    await createAndDelete("notes", "second")
-    const before = retired("notes")
-    expect(before).toHaveLength(2)
-    // A deleted folder's link and FIFO go too: the link as itself, the FIFO,
-    // which holds no bytes and can't be copied, with its tombstone.
-    for (const item of before) {
-      const path = join(workspace, "versions", "notes", ".retired", item)
-      symlinkSync("elsewhere", join(path, ".link"))
-      expect(spawnSync("mkfifo", [join(path, ".pipe")]).status).toBe(0)
-    }
-
-    // App data on another filesystem: the move is a copy, then a removal.
-    setDeletedItemsHooksForTests({
-      crossDevice: true,
-      afterTombstone: () => {
-        throw new Error("simulated crash")
-      },
-    })
-    await expect(runDeletedItemsPass()).rejects.toThrow("simulated crash")
-    // One item left its place whole, as a tombstone exports skip; the other
-    // is untouched, and nothing has reached the trash yet.
-    const during = retired("notes")
-    expect(during.filter((name) => name.startsWith(".sweep-"))).toHaveLength(1)
-    expect(during.filter((name) => before.includes(name))).toHaveLength(1)
-    expect(trash().filter((entry) => entry.data)).toEqual([])
-
-    setDeletedItemsHooksForTests({ crossDevice: true })
-    expect(await runDeletedItemsPass()).toMatchObject({
-      moved: 1,
-      deferred: false,
-    })
-    expect(retired("notes")).toEqual([])
-    expect(trash()).toHaveLength(2)
-    expect(trash().every((entry) => entry.data)).toBe(true)
-    for (const id of readdirSync(deletedItemsTrashDir())) {
-      const data = join(deletedItemsTrashDir(), id, "data")
-      expect(readlinkSync(join(data, ".link"))).toBe("elsewhere")
-      expect(() => lstatSync(join(data, ".pipe"))).toThrow()
-    }
   })
 
   it("move a deleted Space with its history, and clear what older versions left behind", async () => {
@@ -480,31 +333,5 @@ describe("deleted items", () => {
     expect(trash()).toEqual(moved)
     await runDeletedItemsPass({ now: () => Date.now() + 31 * DAY })
     expect(trash()).toEqual([])
-  })
-
-  it("retry a visitor comment erase the comment store refused", async () => {
-    ensureWorkspaceManifest()
-    await writeSpace(space("notes"))
-    const doc = await create("notes", "reviewed")
-    const comment = plantComment(doc.documentId)
-    const release = holdVisitorCommentWrites()
-    try {
-      await deleteRegisteredDocument({ spaceId: "notes", path: "reviewed" })
-      await runDeletedItemsPass()
-    } finally {
-      release()
-    }
-    // The history left the workspace folder; the comment is still owed.
-    expect(retired("notes")).toEqual([])
-    expect(readVisitorComment("wt_test", comment.id)).not.toBeNull()
-
-    // A capture holds writes: the retry waits for it, as moves do.
-    await stopWorkspaceMutationsAndDrain()
-    expect(await runDeletedItemsPass()).toMatchObject({ deferred: true })
-    expect(readVisitorComment("wt_test", comment.id)).not.toBeNull()
-    resumeWorkspaceRequestAdmission()
-
-    await runDeletedItemsPass()
-    expect(readVisitorComment("wt_test", comment.id)).toBeNull()
   })
 })

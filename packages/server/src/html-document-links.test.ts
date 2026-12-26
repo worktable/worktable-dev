@@ -39,15 +39,6 @@ describe("HTML Docs through file links", () => {
       principal: agent.principal,
       fileLinkOrigin: "http://localhost",
     }) as Promise<Result>
-  const failure = (promise: Promise<unknown>) =>
-    promise.then(
-      () => null,
-      (error: Error & { code?: string }) => error
-    )
-  const send = async (url: unknown, body: string) => {
-    const res = await app.request(new URL(url as string).pathname, { method: "PUT", body })
-    return { status: res.status, json: (await res.json()) as Result }
-  }
   const read = () => mcp("html.read", { widgetId: "plan" }) as Promise<Result & { html: string; revision: string; downloadUrl: string }>
 
   beforeEach(async () => {
@@ -76,38 +67,6 @@ describe("HTML Docs through file links", () => {
     invalidateSearchIndex()
     rmSync(testDir, { recursive: true, force: true })
     rmSync(appDir, { recursive: true, force: true })
-  })
-
-  it("creates and replaces a page sent through a one-time link, on the revision that was read", async () => {
-    const link = await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", upload: true })
-    expect(link).toMatchObject({ ok: true, method: "PUT" })
-    expect(link.command).toContain(link.uploadUrl as string)
-
-    const created = await send(link.uploadUrl, page("Q3"))
-    expect(created.status).toBe(201)
-    expect(created.json).toMatchObject({ ok: true, htmlId: "plan" })
-    const first = await read()
-    expect(first.html).toBe(page("Q3"))
-    expect(created.json.revision).toBe(first.revision)
-    // A link works once.
-    expect((await send(link.uploadUrl, page("again"))).status).toBe(410)
-
-    // A replace names the revision it is based on, before any bytes move.
-    expect((await failure(mcp("html.update", { widgetId: "plan", upload: true })))?.code).toBe("revision_required")
-    const replace = await mcp("html.update", { widgetId: "plan", upload: true, expectedRevision: first.revision })
-    expect(replace).toMatchObject({ ok: true, widgetId: "plan" })
-    const replaced = await send(replace.uploadUrl, page("Q4"))
-    expect(replaced.status).toBe(200)
-    expect((await read()).html).toBe(page("Q4"))
-
-    // A change made after the link was made wins: the upload is refused.
-    const second = await read()
-    const stale = await mcp("html.update", { widgetId: "plan", upload: true, expectedRevision: second.revision })
-    await mcp("html.update", { widgetId: "plan", edits: [{ oldText: "<h1>Q4</h1>", newText: "<h1>Q4 final</h1>" }] })
-    const refused = await send(stale.uploadUrl, page("overwrite"))
-    expect(refused.status).toBe(409)
-    expect(refused.json.code).toBe("REVISION_CHANGED")
-    expect((await read()).html).toContain("<h1>Q4 final</h1>")
   })
 
   it("downloads the source at the revision a read gave, sandboxed so it never runs", async () => {

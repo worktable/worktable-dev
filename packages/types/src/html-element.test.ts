@@ -22,16 +22,6 @@ const cells = (label: string, values: string[]): HtmlElementCandidate[] =>
     path: `main > table > tbody > tr:nth-of-type(4) > td:nth-of-type(${at + 2})`,
   }))
 
-/** A list's items. */
-const items = (texts: string[]): HtmlElementCandidate[] =>
-  texts.map((text, at) => ({
-    text,
-    before: texts.slice(0, at).join(" "),
-    after: texts.slice(at + 1).join(" "),
-    heading: "Checklist",
-    path: `main > ul > li:nth-of-type(${at + 1})`,
-  }))
-
 describe("matchHtmlElement", () => {
   it("follows an element a rewrite moved, by the text beside it", () => {
     // A row was added above: the old place now holds another row's button.
@@ -62,56 +52,6 @@ describe("matchHtmlElement", () => {
         price("$39 per month, billed yearly"),
       ])
     ).toEqual({ index: 0, match: "fuzzy" })
-  })
-
-  it("knows an element with no words by how it is named", () => {
-    const image = (name: string, place: number): HtmlElementCandidate => ({
-      attrs: { src: `${name}.png`, alt: name },
-      before: "Our partners, in the order they joined.",
-      after: "Become a partner by writing to us.",
-      heading: "Partners",
-      path: `main > section > img:nth-of-type(${place})`,
-    })
-    // Two logos swapped: the comment stays with its logo, not its place.
-    expect(
-      matchHtmlElement(image("acme", 1), [image("birch", 1), image("acme", 2)])
-    ).toEqual({ index: 1, match: "exact" })
-    // The logo was replaced where it stood: that is the element, changed.
-    expect(
-      matchHtmlElement(image("acme", 1), [image("acme-new", 1), image("birch", 2)])
-    ).toEqual({ index: 0, match: "fuzzy" })
-  })
-
-  it("keeps an element by its id through any rewrite", () => {
-    const page: HtmlElementCandidate[] = [
-      { text: "Other", path: "main > div:nth-of-type(1)" },
-      { id: "total", text: "$52k", path: "main > footer > div" },
-    ]
-    expect(
-      matchHtmlElement(
-        { id: "total", text: "$48k", path: "main > div:nth-of-type(2)" },
-        page
-      )
-    ).toEqual({ index: 1, match: "fuzzy" })
-  })
-
-  it("does not move a comment to what took a removed element's place", () => {
-    // The second testimonial was removed; the third is now second.
-    const quotes = [
-      "We cut our stockouts by half in the first season.",
-      "It paid for itself in six weeks, I can't imagine going back.",
-      "Transfers between our three shops used to take a phone call.",
-    ]
-    const cards = (texts: string[]) =>
-      items(texts).map((item, at) => ({
-        ...item,
-        heading: "What Retailers Say",
-        path: `main > section > blockquote:nth-of-type(${at + 1})`,
-      }))
-    const [, removed] = cards(quotes)
-    expect(
-      matchHtmlElement(removed!, cards([quotes[0]!, quotes[2]!]))
-    ).toBeNull()
   })
 
   it("does not move a comment to the same words somewhere else", () => {

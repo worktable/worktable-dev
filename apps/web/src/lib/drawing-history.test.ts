@@ -1,11 +1,8 @@
-import { expect, spyOn, test } from "bun:test"
-import * as quickdraw from "@quickdrawjs/core"
+import { expect, test, spyOn } from "bun:test"
 import { Store, type ShapeRecord } from "@quickdrawjs/core"
 import { refreshDrawingHistory } from "./drawing-history"
-import {
-  installDrawingBindings,
-  refreshDrawingBindings,
-} from "./drawing-bindings"
+import { installDrawingBindings, refreshDrawingBindings } from "./drawing-bindings"
+import * as quickdraw from "@quickdrawjs/core"
 
 const box = (id: string, x = 0): ShapeRecord => ({
   id,

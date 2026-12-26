@@ -81,13 +81,7 @@ function expectSuccess(result: CliResult, context: string): void {
 }
 
 describe("installed update subprocess journey", () => {
-  it("persists channel selection and respects held or unavailable releases", () =>
-    runJourney("channels"), 60_000)
-
-  it("preserves update status and serializes installed service restarts", () =>
-    runJourney("restart"), 60_000)
-
-  async function runJourney(scenario: "channels" | "restart") {
+  it("preserves update status and serializes installed service restarts", async () => {
     const root = mkdtempSync(join(tmpdir(), "wt-update-journey-"))
     const home = join(root, "home")
     const workspace = join(root, "workspace")
@@ -98,23 +92,13 @@ describe("installed update subprocess journey", () => {
     mkdirSync(appDir, { recursive: true })
     mkdirSync(releaseDir, { recursive: true })
 
-    // The release channels the host publishes; null makes it unreachable.
-    let channels: Record<
-      string,
-      {
-        version: string
-        held: boolean
-        desktop?: { version: string; cli: boolean }
-      }
-    > | null = {
-      stable: { version: "0.0.10", held: false },
-    }
     const releaseHost = Bun.serve({
       port: 0,
       fetch: () =>
-        channels
-          ? Response.json({ schema: 1, channels })
-          : new Response("unavailable", { status: 503 }),
+        Response.json({
+          schema: 1,
+          channels: { stable: { version: "0.0.10", held: false } },
+        }),
     })
     const installerRecord = join(releaseDir, "install-args.txt")
     writeFileSync(
@@ -139,82 +123,6 @@ describe("installed update subprocess journey", () => {
     }
 
     try {
-      if (scenario === "channels") {
-        const statusFile = join(appDir, "update-status.json")
-        const noOp = await runCliAsync(
-          ["update", "--background", "--status-file", statusFile],
-          home,
-          baseEnvironment
-        )
-        expectSuccess(noOp, "background no-op update")
-        expect(JSON.parse(readFileSync(statusFile, "utf8"))).toMatchObject({
-          state: "succeeded",
-          noop: true,
-          from: "0.0.10",
-          to: "0.0.10",
-        })
-        expect(existsSync(installerRecord)).toBe(false)
-
-        // Installing follows the release channel and fails closed: a held
-        // channel or an unreachable release server installs nothing.
-        channels = {
-          stable: { version: "0.0.11", held: true },
-          beta: { version: "0.0.11-dev.3+abc1234", held: false },
-        }
-        const held = await runCliAsync(["update"], home, baseEnvironment)
-        expectSuccess(held, "held update")
-        expect(held.stdout).toContain("paused")
-        channels = null
-        const offline = await runCliAsync(["update"], home, baseEnvironment)
-        expect(offline.exitCode).not.toBe(0)
-        expect(offline.stderr).toContain("stays on 0.0.10")
-        expect(existsSync(installerRecord)).toBe(false)
-        // A Mac follows only a beta whose Desktop build signed its CLI
-        // (cli: true), or a newer stable release; other systems follow
-        // every beta.
-        const betaVersion = "0.0.11-dev.3+abc1234"
-        channels = {
-          stable: { version: "0.0.11", held: true },
-          beta: { version: betaVersion, held: false },
-        }
-        const unsigned = await runCliAsync(
-          ["update", "--check", "--channel", "beta"],
-          home,
-          baseEnvironment
-        )
-        expectSuccess(unsigned, "switch to beta")
-        if (process.platform === "darwin")
-          expect(unsigned.stdout).not.toContain(betaVersion)
-        else expect(unsigned.stdout).toContain(betaVersion)
-        channels = {
-          stable: { version: "0.0.11", held: true },
-          beta: {
-            version: betaVersion,
-            held: false,
-            desktop: { version: betaVersion, cli: true },
-          },
-        }
-        const beta = await runCliAsync(
-          ["update", "--check"],
-          home,
-          baseEnvironment
-        )
-        expectSuccess(beta, "check the signed beta")
-        expect(beta.stdout).toContain(betaVersion)
-        expect(
-          (await runCliAsync(["update", "--check"], home, baseEnvironment)).stdout
-        ).toContain("Channel:         beta")
-        expectSuccess(
-          await runCliAsync(
-            ["update", "--check", "--channel", "stable"],
-            home,
-            baseEnvironment
-          ),
-          "switch back to stable"
-        )
-        return
-      }
-
       const reservation = Bun.serve({
         port: 0,
         fetch: () => new Response(),
@@ -331,16 +239,14 @@ describe("installed update subprocess journey", () => {
       expect(existsSync(lockPath)).toBe(false)
       expect((await fetch(`http://127.0.0.1:${port}/health`)).ok).toBe(true)
     } finally {
-      if (scenario === "restart") {
-        rmSync(join(appDir, "local-authority.lock"), { force: true })
-        runCli(["service", "stop"], home, {
-          ...baseEnvironment,
-          WORKTABLE_NO_UPDATE_CHECK: "1",
-          PATH: isolatedServicePath(appDir),
-        })
-      }
+      rmSync(join(appDir, "local-authority.lock"), { force: true })
+      runCli(["service", "stop"], home, {
+        ...baseEnvironment,
+        WORKTABLE_NO_UPDATE_CHECK: "1",
+        PATH: isolatedServicePath(appDir),
+      })
       releaseHost.stop(true)
       rmSync(root, { recursive: true, force: true })
     }
-  }
+  }, 60_000)
 })

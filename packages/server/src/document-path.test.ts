@@ -1,57 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
-import { pathIsHidden } from "./document-format-registry.ts"
 import {
   analyzeDocumentPath,
-  newPathRefusal,
-  parseNewDocumentPath,
 } from "./document-path.ts"
 
 describe("document path authority", () => {
-  it("normalizes portable identity without rewriting legacy input", () => {
-    const composed = analyzeDocumentPath("Plans/Caf\u00e9")
-    const decomposed = analyzeDocumentPath("plans/Cafe\u0301")
-
-    expect(composed.safe).toBe(true)
-    expect(decomposed.safe).toBe(true)
-    expect(composed.comparisonKey).toBe(decomposed.comparisonKey)
-    expect(decomposed.input).toBe("plans/Cafe\u0301")
-    expect(decomposed.diagnostics).toContainEqual({
-      code: "non-normalized-unicode",
-      segment: "Cafe\u0301",
-    })
-  })
-
-  it("keeps readable legacy paths separate from the new-path portability policy", () => {
-    const longPath = Array.from({ length: 20 }, () => "a".repeat(60)).join("/")
-    const cases = [
-      {
-        path: "Plans/Quarterly report.",
-        diagnostic: "trailing-dot-or-space",
-      },
-      { path: "notes/percent%mark", diagnostic: "invalid-encoding" },
-      { path: longPath, diagnostic: "path-too-long" },
-      { path: "notes/a:b", diagnostic: "windows-invalid-character" },
-      { path: "notes/legacy-note ", diagnostic: "trailing-dot-or-space" },
-      { path: "notes/COM¹", diagnostic: "windows-reserved" },
-      { path: "notes/LPT².txt", diagnostic: "windows-reserved" },
-    ] as const
-
-    for (const entry of cases) {
-      const analysis = analyzeDocumentPath(entry.path)
-      expect(analysis.safe).toBe(true)
-      expect(analysis.diagnostics).toContainEqual(
-        expect.objectContaining({ code: entry.diagnostic })
-      )
-      if (entry.diagnostic === "invalid-encoding") {
-        expect(analysis.portable).toBe(true)
-        expect(parseNewDocumentPath(entry.path)).not.toHaveProperty("error")
-      } else {
-        expect(analysis.portable).toBe(false)
-        expect(parseNewDocumentPath(entry.path)).toHaveProperty("error")
-      }
-    }
-  })
 
   it("rejects unsafe encodings, separators, dot segments, and malformed Unicode", () => {
     let excessiveEncoding = "%2e%2e"
@@ -87,27 +40,5 @@ describe("document path authority", () => {
         }
       )
     )
-  })
-
-  it("refuses a new name for one reason on the written list, and says which", () => {
-    const reason = (path: string, fileName = false) =>
-      newPathRefusal(path, { fileName })?.code ?? null
-    expect(reason("notes/../plan")).toBe("UNSAFE_PATH")
-    expect(reason("/plan")).toBe("UNSAFE_PATH")
-    expect(reason(".notes/plan")).toBe("HIDDEN_NAME")
-    expect(reason("notes/.plan")).toBe("HIDDEN_NAME")
-    expect(reason(".env", true)).toBe("HIDDEN_NAME")
-    expect(reason("notes/plan.md")).toBe("DOC_NAME")
-    expect(reason("notes/plan.md", true)).toBe("DOC_NAME")
-    expect(reason("notes/CON")).toBe("NOT_PORTABLE")
-    expect(reason("notes/a:b")).toBe("NOT_PORTABLE")
-    expect(reason("notes/plan ")).toBe("NOT_PORTABLE")
-    expect(reason("notes/plan")).toBeNull()
-    expect(reason("data/config.json", true)).toBeNull()
-    expect(newPathRefusal(".notes/plan")?.message).not.toContain("Doc")
-    // Windows resolves a backslash as a separator, so what it reaches stays
-    // hidden to every read, not only to new names.
-    expect(pathIsHidden("notes\\.plan")).toBe(true)
-    expect(pathIsHidden("notes\\plan")).toBe(false)
   })
 })

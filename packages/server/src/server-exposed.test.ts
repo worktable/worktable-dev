@@ -541,9 +541,7 @@ describe("CORS split", () => {
         "Access-Control-Request-Method": "GET",
       },
     })
-    expect(res.headers.get("Access-Control-Allow-Origin")).not.toBe(
-      "http://evil.example.com"
-    )
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull()
   })
 
   it("/mcp stays origin:* with no credentials even when exposed", async () => {

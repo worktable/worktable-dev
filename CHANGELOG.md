@@ -11,7 +11,6 @@ infrastructure and personal context out of release notes.
 
 ### Added
 
-- **Chat apps:** ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. On a phone it opens full screen. The agent opens a page when you ask to see one, and when it has made you a new one. ChatGPT offers it once OpenAI has checked the new tools.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, **Settings → Agents** shows each agent's Worktables, and an agent you added in Cloud shows here before it first works here and goes once you remove it in Cloud.
 - **Worktable Cloud (preview):** Where Worktable Cloud keeps one list of your agents, an agent connected to just this Worktable has **Add to Your Worktables**: a step or two in its app, and it works in all your Worktables, keeping its name, picture, Spaces and threads.
 - **Worktable Cloud (preview):** Where Worktable Cloud has given you its Agents page, **Settings → Agents** links to it as **Your Agents**, where you manage every agent across your Worktables.
@@ -45,6 +44,12 @@ infrastructure and personal context out of release notes.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on and you haven't chosen a Default Worktable, an agent asks which Worktable new things go in and links to the Agents page where you choose one, instead of saying your Worktables can't be reached.
 - **Worktable Cloud (preview):** `worktable login` signs in as Worktable's own app. The sign-in page no longer warns that an unverified app is asking for access, or asks you to allow it. A sign-in Worktable Cloud turns away, such as without the agent router preview, is no longer kept as if it had worked.
 - **Worktable Cloud (preview):** Where Worktable Cloud's agent router is on, `worktable login` works the first time on an ordinary install. It turns on **Preview agent tools** and sets up Codex and Claude Code itself. Before, it stopped twice and asked you to do each one. If you don't have a Default Worktable yet, it ends with where to choose one.
+
+## [0.1.65] - 2026-12-26
+
+### Added
+
+- **Chat apps:** ChatGPT and Claude can open a Worktable page beside the conversation, where you read it, edit it and comment on it. On a phone it opens full screen. The agent opens a page when you ask to see one, and when it has made you a new one. ChatGPT offers it once OpenAI has checked the new tools.
 
 ## [0.1.64] - 2026-12-25
 

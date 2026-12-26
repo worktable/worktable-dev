@@ -29,8 +29,7 @@ import { noteAllSpacesChanged } from "./src/workspace-read-model.ts";
 process.env["WORKTABLE_SKIP_STARTER_SEED"] = "1";
 
 // Same rationale for the deferred lint-retirement pass: its boot timer would
-// outlive a test's temp workspace overrides. lint-retirement.test.ts drives the
-// pass directly, so nothing is left uncovered.
+// outlive a test's temp workspace overrides.
 process.env["WORKTABLE_SKIP_LINT_RETIREMENT"] = "1";
 // Same for the temporary-document sweep; document-lifetime.test.ts drives it.
 process.env["WORKTABLE_SKIP_LIFETIME_SWEEP"] = "1";

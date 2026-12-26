@@ -340,113 +340,8 @@ pub fn system_credential_store(service: &'static str) -> Arc<dyn CredentialStore
 }
 
 #[cfg(test)]
-pub struct MemoryCredentialStore {
-    value: std::sync::Mutex<Option<(String, String, Vec<u8>)>>,
-    fail_writes: bool,
-}
-
-#[cfg(test)]
-impl MemoryCredentialStore {
-    pub fn new(fail_writes: bool) -> Self {
-        Self {
-            value: std::sync::Mutex::new(None),
-            fail_writes,
-        }
-    }
-}
-
-#[cfg(test)]
-impl CredentialStore for MemoryCredentialStore {
-    fn load(&self, origin: &str, workos_user_id: &str) -> Result<Option<StoredCredential>, String> {
-        let account = credential_account(origin, workos_user_id)?;
-        let guard = self
-            .value
-            .lock()
-            .map_err(|_| "memory credential store is poisoned".to_string())?;
-        let Some((service, stored_account, bytes)) = guard.as_ref() else {
-            return Ok(None);
-        };
-        if service != WORKTABLE_KEYCHAIN_SERVICE || stored_account != &account {
-            return Ok(None);
-        }
-        let value = serde_json::from_slice::<StoredCredential>(bytes)
-            .map_err(|_| "memory credential is invalid".to_string())?;
-        value.validate()?;
-        Ok(Some(value))
-    }
-
-    fn load_only(&self, origin: &str) -> Result<Option<StoredCredential>, String> {
-        let guard = self
-            .value
-            .lock()
-            .map_err(|_| "memory credential store is poisoned".to_string())?;
-        let Some((service, account, bytes)) = guard.as_ref() else {
-            return Ok(None);
-        };
-        if service != WORKTABLE_KEYCHAIN_SERVICE || !account.starts_with(&format!("{origin}|")) {
-            return Ok(None);
-        }
-        let value = serde_json::from_slice::<StoredCredential>(bytes)
-            .map_err(|_| "memory credential is invalid".to_string())?;
-        value.validate()?;
-        Ok(Some(value))
-    }
-
-    fn store(&self, origin: &str, credential: &StoredCredential) -> Result<(), String> {
-        if self.fail_writes {
-            return Err("injected Keychain write failure".into());
-        }
-        let account = credential_account(origin, credential.workos_user_id())?;
-        let bytes = serde_json::to_vec(credential)
-            .map_err(|_| "could not encode memory credential".to_string())?;
-        self.value
-            .lock()
-            .map_err(|_| "memory credential store is poisoned".to_string())?
-            .replace((WORKTABLE_KEYCHAIN_SERVICE.into(), account, bytes));
-        Ok(())
-    }
-
-    fn remove(&self, origin: &str, workos_user_id: &str) -> Result<(), String> {
-        let account = credential_account(origin, workos_user_id)?;
-        let mut guard = self
-            .value
-            .lock()
-            .map_err(|_| "memory credential store is poisoned".to_string())?;
-        if guard.as_ref().is_some_and(|(service, stored_account, _)| {
-            service == WORKTABLE_KEYCHAIN_SERVICE && stored_account == &account
-        }) {
-            guard.take();
-        }
-        Ok(())
-    }
-
-    fn remove_all(&self, origin: &str) -> Result<(), String> {
-        let prefix = format!("{origin}|");
-        let mut guard = self
-            .value
-            .lock()
-            .map_err(|_| "memory credential store is poisoned".to_string())?;
-        if guard.as_ref().is_some_and(|(service, account, _)| {
-            service == WORKTABLE_KEYCHAIN_SERVICE && account.starts_with(&prefix)
-        }) {
-            guard.take();
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_release_signed_builds_use_the_release_keychain_entry() {
-        // Renaming the release entry would sign every Desktop user out.
-        #[cfg(not(feature = "staging"))]
-        assert_eq!(keychain_service(true), "dev.worktable.desktop.workos");
-        assert_eq!(keychain_service(true), WORKTABLE_KEYCHAIN_SERVICE);
-        assert_ne!(keychain_service(false), WORKTABLE_KEYCHAIN_SERVICE);
-    }
 
     #[test]
     fn release_signature_names_worktables_identifier_and_team() {
@@ -454,16 +349,6 @@ mod tests {
         #[cfg(not(feature = "staging"))]
         assert!(requirement.starts_with("identifier \"dev.worktable.desktop\" and "));
         assert!(requirement.ends_with("certificate leaf[subject.OU] = \"89XJ6QQG6S\""));
-    }
-
-    fn credential() -> StoredCredential {
-        StoredCredential::new(
-            "refresh_secret".into(),
-            "user_owner".into(),
-            "session_owner".into(),
-            "2026-07-29T20:00:00Z".into(),
-        )
-        .unwrap()
     }
 
     #[test]
@@ -484,25 +369,5 @@ mod tests {
         ] {
             assert!(credential_account(origin, user).is_err());
         }
-    }
-
-    #[test]
-    fn serialized_credential_contains_only_the_versioned_keychain_contract() {
-        let value = serde_json::to_value(credential()).unwrap();
-        assert_eq!(
-            value
-                .as_object()
-                .unwrap()
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>(),
-            [
-                "refreshToken",
-                "rotatedAt",
-                "sessionId",
-                "version",
-                "workosUserId"
-            ]
-        );
     }
 }

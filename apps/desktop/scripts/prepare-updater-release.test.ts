@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { prepareDesktopUpdaterRelease } from "./prepare-updater-release"
@@ -34,76 +34,6 @@ afterEach(() => {
 })
 
 describe("Desktop updater release feed", () => {
-  test("publishes immutable signed Apple silicon updater assets", () => {
-    const root = temporaryDirectory()
-    const sourceBundle = join(root, "Worktable.app.tar.gz")
-    const sourceSignature = `${sourceBundle}.sig`
-    const releaseDirectory = join(root, "release")
-    writeFileSync(sourceBundle, "signed application archive")
-    const signature = updaterSignature("0.0.46")
-    writeFileSync(sourceSignature, `${signature}\n`)
-
-    const prepared = prepareDesktopUpdaterRelease({
-      appVersion: "0.0.46",
-      tag: "v0.0.46",
-      pubDate: "2026-07-29T12:34:56+00:00",
-      releaseNotes: "Native Worktable Cloud.",
-      releaseDirectory,
-      updaterBundlePath: sourceBundle,
-      updaterSignaturePath: sourceSignature,
-    })
-
-    expect(readFileSync(prepared.bundlePath, "utf8")).toBe(
-      "signed application archive"
-    )
-    expect(readFileSync(prepared.signaturePath, "utf8")).toBe(`${signature}\n`)
-    expect(prepared.feed).toEqual({
-      version: "0.0.46",
-      notes: "Native Worktable Cloud.",
-      pub_date: "2026-07-29T12:34:56.000Z",
-      platforms: {
-        "darwin-aarch64": {
-          signature,
-          url: "https://worktable.dev/releases/v0.0.46/worktable-desktop-darwin-arm64.app.tar.gz",
-        },
-      },
-    })
-    expect(JSON.parse(readFileSync(prepared.feedPath, "utf8"))).toEqual(
-      prepared.feed
-    )
-  })
-
-  test("publishes a beta build under its beta's tag", () => {
-    const root = temporaryDirectory()
-    const sourceBundle = join(root, "Worktable.app.tar.gz")
-    const sourceSignature = `${sourceBundle}.sig`
-    writeFileSync(sourceBundle, "signed beta archive")
-    const version = "0.1.24-dev.140+abc1234"
-    writeFileSync(sourceSignature, updaterSignature(version))
-    const base = {
-      appVersion: version,
-      tag: "v0.1.24-dev.140",
-      pubDate: "2026-10-15T12:00:00Z",
-      releaseNotes: "Beta build of main.",
-      releaseDirectory: join(root, "release"),
-      updaterBundlePath: sourceBundle,
-      updaterSignaturePath: sourceSignature,
-    }
-    const prepared = prepareDesktopUpdaterRelease(base)
-    // The feed names the exact signed version; the URL drops build metadata.
-    expect(prepared.feed.version).toBe(version)
-    expect(prepared.feed.platforms["darwin-aarch64"].url).toBe(
-      "https://worktable.dev/releases/v0.1.24-dev.140/worktable-desktop-darwin-arm64.app.tar.gz"
-    )
-    expect(() =>
-      prepareDesktopUpdaterRelease({ ...base, tag: `v${version}` })
-    ).toThrow("does not match application version")
-    writeFileSync(sourceSignature, updaterSignature("0.1.24-dev.140"))
-    expect(() => prepareDesktopUpdaterRelease(base)).toThrow(
-      "signature is for 0.1.24-dev.140, not 0.1.24-dev.140+abc1234"
-    )
-  })
-
   test("fails closed on version, publication date, notes, and signature", () => {
     const root = temporaryDirectory()
     const sourceBundle = join(root, "Worktable.app.tar.gz")

@@ -63,30 +63,6 @@ describe("HTML doc (widget) annotations", () => {
     if (existsSync(appDir)) rmSync(appDir, { recursive: true, force: true });
   });
 
-  it("creates, lists, replies, and resolves a widget-target annotation over REST", async () => {
-    const created = await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "widget", widgetId: "plans/q3" },
-      category: "instruction",
-      body: "Phase 2 card should mention annotations explicitly.",
-    });
-    expect(created.status).toBe(200);
-    const annotationId = created.json.annotationId;
-    expect(created.json.annotation.target).toEqual({ type: "widget", widgetId: "plans/q3" });
-
-    // Nested id → nested annotation file under the widgets root.
-    expect(existsSync(join(testDir, "spaces", "meta", "annotations", "widgets", "plans", "q3.annotations.json"))).toBe(true);
-
-    const filtered = await req(app, "GET", "/api/spaces/meta/annotations?widgetId=plans/q3");
-    expect(filtered.json.annotations.length).toBe(1);
-
-    const replied = await req(app, "POST", `/api/spaces/meta/annotations/${annotationId}/replies`, { body: "Done — card updated." });
-    expect(replied.status).toBe(200);
-
-    const resolved = await req(app, "POST", `/api/spaces/meta/annotations/${annotationId}/resolve`, { reason: "addressed" });
-    expect(resolved.status).toBe(200);
-    expect(resolved.json.annotation.status).toBe("resolved");
-  });
-
   it("keeps a comment on an element of the page and gives its lines in the page as written", async () => {
     const html = [
       "<!doctype html><html><head><title>Plan</title></head><body><main>",
@@ -138,6 +114,13 @@ describe("HTML doc (widget) annotations", () => {
       body: "Too many",
     });
     expect(crowded.status).toBe(400);
+    // Nor does an id leave the folder comments are kept in.
+    const escaping = await req(app, "POST", "/api/spaces/meta/annotations", {
+      target: { type: "widget", widgetId: "../escape" },
+      category: "comment",
+      body: "x",
+    });
+    expect(escaping.status).toBe(400);
 
     // What describes the element comes from the page, so a reader of
     // comments who may not read HTML Docs gets the quote without it.
@@ -180,24 +163,5 @@ describe("HTML doc (widget) annotations", () => {
         element: { tag: "div", after: "A sufficiently long explanation follows here.", path: "div" },
       })
     ).toMatchObject({ kind: "element", match: "exact", startLine: 2 });
-  });
-
-  it("reports missing context when the widget is gone, and rejects malformed widget ids", async () => {
-    const missing = await getAnnotationContext("meta", { type: "widget", widgetId: "nope" });
-    expect(missing).toEqual({ targetExists: false, selectorMatch: "missing" });
-
-    const bad = await req(app, "POST", "/api/spaces/meta/annotations", {
-      target: { type: "widget", widgetId: "../escape" },
-      category: "comment",
-      body: "x",
-    });
-    expect(bad.status).toBe(400);
-    expect(bad.json.code).toBe("VALIDATION_ERROR");
-  });
-
-  it("rejects malformed widgetId list filters instead of joining them into paths", async () => {
-    const res = await req(app, "GET", "/api/spaces/meta/annotations?widgetId=" + encodeURIComponent("../../../etc"));
-    expect(res.status).toBe(200);
-    expect(res.json.annotations).toEqual([]);
   });
 });

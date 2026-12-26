@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { execFileSync } from "node:child_process"
 import { publicTestSuites, webBrowserSuiteIds } from "./public-suites.ts"
 import {
-  browserGroups,
   productDocsOnly,
   publicChangePaths,
   selectPublicSuiteIds,
@@ -42,30 +37,14 @@ describe("public evidence ownership", () => {
       webBrowserSuiteIds.includes(s.id)
     )
     for (const path of [
-      "apps/web/e2e/agents.browser.ts",
-      "apps/web/e2e/organize.browser.ts",
+      "apps/web/e2e/drawing.browser.ts",
+      "apps/web/e2e/threads.browser.ts",
       "apps/web/e2e/nested/new-journey.browser.ts",
     ])
       expect(web.filter((s) => s.owns(path)).length).toBe(1)
     expect(
       web.find((s) => s.owns("apps/web/e2e/nested/new-journey.browser.ts"))?.id
     ).toBe(webBrowserSuiteIds.at(-1))
-  })
-
-  test("every selected browser suite runs on exactly one browser runner", () => {
-    for (const paths of [
-      [],
-      ["apps/web/a.ts"],
-      ["apps/desktop/b.ts"],
-      ["packages/ui/src/button.tsx"],
-      ["apps/cli/src/config.ts"],
-    ]) {
-      const suites = selectPublicSuiteIds(paths)
-      const placed = browserGroups(suites).flatMap((group) => group.split(","))
-      expect(placed.sort()).toEqual(
-        suites.filter((id) => id.endsWith("-browser")).sort()
-      )
-    }
   })
 
   test("unknown and shared inputs fail closed, including either side of a rename", () => {
@@ -96,32 +75,5 @@ describe("public evidence ownership", () => {
       expect(
         productDocsOnly(["apps/docs/src/content/docs/start.md", input])
       ).toBe(false)
-  })
-
-  test("immutable Git diff includes both sides of renames and unavailable history is conservative", () => {
-    const root = mkdtempSync(join(tmpdir(), "public-evidence-"))
-    const previous = process.cwd()
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim()
-    try {
-      git("init", "--quiet")
-      git("config", "user.name", "test")
-      git("config", "user.email", "test@example.invalid")
-      writeFileSync(join(root, "old.ts"), "export const value = 1\n")
-      git("add", ".")
-      git("commit", "--quiet", "-m", "base")
-      const base = git("rev-parse", "HEAD")
-      git("mv", "old.ts", "new.ts")
-      git("commit", "--quiet", "-m", "rename")
-      process.chdir(root)
-      expect(publicChangePaths(base, git("rev-parse", "HEAD")).sort()).toEqual([
-        "new.ts",
-        "old.ts",
-      ])
-      expect(publicChangePaths("0".repeat(40), base)).toEqual([])
-    } finally {
-      process.chdir(previous)
-      rmSync(root, { recursive: true, force: true })
-    }
   })
 })

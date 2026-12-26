@@ -1557,8 +1557,8 @@ export function startServer(
   // foreign or unreadable folder. Track it as server-owned work so
   // replacement waits for the last write before swapping workspace roots.
   //
-  // WORKTABLE_SKIP_STARTER_SEED=1 disables both for the test runner; they
-  // are covered directly by seed.test.ts and recognition-color.test.ts.
+  // WORKTABLE_SKIP_STARTER_SEED=1 disables both for the test runner; the
+  // seed is covered directly by seed.test.ts.
   // Never set in production.
   if (
     !workspaceRejected &&

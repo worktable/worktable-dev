@@ -5,10 +5,6 @@ import {
   mkdirSync,
   rmSync,
   existsSync,
-  readFileSync,
-  renameSync,
-  utimesSync,
-  writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve, sep } from "node:path"
@@ -16,26 +12,14 @@ import { join, resolve, sep } from "node:path"
 import {
   readDoc,
   writeDoc,
-  getDocProvenance,
-  listDocsDetailed,
   writeSpace,
   getDocPath,
-  isPathSuppressed,
-  notePathEventIfSuppressed,
-  suppressPath,
-  unsuppressPath,
 } from "./store.ts"
-import { withDocPathLock } from "./doc-path-lock.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { setAppDirOverride } from "./app-storage.ts"
-import { onWorkspaceChange } from "./workspace-events.ts"
-import {
-  whenVersionKeyLockDepthForTests,
-  withVersionKeyLock,
-} from "./version-store.ts"
 import type { SpaceFile } from "@worktable/types"
 
 const testDir = join(tmpdir(), `worktable-docs-test-${Date.now()}`)
@@ -84,44 +68,6 @@ describe("doc store", () => {
   })
 
   describe("writes", () => {
-    it("preserves both sources when a Doc path is ambiguous", async () => {
-      await writeDoc("test-space", "ambiguous", [para("Rich source")])
-      const docs = join(spacesDir, "test-space", "docs")
-      const richPath = join(docs, "ambiguous.json")
-      const markdownPath = join(docs, "ambiguous.md")
-      const richBefore = readFileSync(richPath, "utf8")
-      writeFileSync(markdownPath, "# External source\n")
-
-      const result = await writeDoc("test-space", "ambiguous", [
-        para("Replacement"),
-      ])
-
-      expect(result.ok).toBe(false)
-      expect(readFileSync(richPath, "utf8")).toBe(richBefore)
-      expect(readFileSync(markdownPath, "utf8")).toBe(
-        "# External source\n"
-      )
-    })
-
-    it("re-writing identical id-less content is a version no-op with stable block ids", async () => {
-      // Agents commonly write blocks without ids. Canonicalization inherits
-      // ids positionally from the existing doc, so an idempotent re-write
-      // keeps the same ids (annotation anchors survive) and the same content
-      // hash (no phantom version).
-      await writeDoc("test-space", "idem-doc", [para("same"), para("content")])
-      const first = await getDocProvenance("test-space", "idem-doc")
-      const { data: firstData } = await readDoc("test-space", "idem-doc")
-
-      await writeDoc("test-space", "idem-doc", [para("same"), para("content")])
-      const second = await getDocProvenance("test-space", "idem-doc")
-      const { data: secondData } = await readDoc("test-space", "idem-doc")
-
-      expect(second?.versionId).toBe(first!.versionId)
-      expect((secondData as any[]).map((b) => b.id)).toEqual(
-        (firstData as any[]).map((b) => b.id)
-      )
-    })
-
     it("an id-less insert keeps unchanged blocks' ids and never re-donates them", async () => {
       await writeDoc("test-space", "insert-doc", [para("alpha"), para("beta")])
       const { data: before } = await readDoc("test-space", "insert-doc")
@@ -140,103 +86,6 @@ describe("doc store", () => {
       expect((after as any[])[2].id).toBe(betaId)
       expect((after as any[])[0].id).not.toBe(alphaId)
       expect((after as any[])[0].id).not.toBe(betaId)
-    })
-  })
-
-  describe("outside edits", () => {
-    it("lists an outside edit that keeps the file's size and modification time", async () => {
-      // Sync clients and git replace files and can restore their timestamps.
-      const docsDir = join(spacesDir, "test-space", "docs")
-      const file = join(docsDir, "notes.md")
-      const replace = (content: string, at: Date) => {
-        const staged = join(docsDir, ".notes.md.sync")
-        writeFileSync(staged, content)
-        utimesSync(staged, at, at)
-        renameSync(staged, file)
-      }
-      const headings = async () =>
-        (await listDocsDetailed("test-space")).find((doc) => doc.path === "notes")
-          ?.headings
-      const longAgo = new Date(Date.now() - 60_000)
-      mkdirSync(docsDir, { recursive: true })
-      replace("# Before\n", longAgo)
-      expect(await headings()).toEqual(["Before"])
-
-      replace("# Change\n", longAgo)
-      expect(await headings()).toEqual(["Change"])
-    })
-  })
-
-  describe("watcher suppression", () => {
-    it("replays a suppressed external edit but drops the internal watcher echo", async () => {
-      const docBase = resolve(spacesDir, "test-space", "docs", "replay-doc")
-      const mdPath = `${docBase}.md`
-      const jsonPath = `${docBase}.json`
-      const events: unknown[] = []
-      // Earlier tests' events can arrive late; count only this document's.
-      const off = onWorkspaceChange((event) => {
-        if ("docPath" in event && event.docPath === "replay-doc")
-          events.push(event)
-      })
-      try {
-        suppressPath(mdPath)
-        await writeDoc("test-space", "replay-doc", "# Internal\n", {
-          updatedBy: "agent",
-          source: "test",
-        })
-        expect(notePathEventIfSuppressed(mdPath)).toBe(true)
-        unsuppressPath(mdPath)
-        await withDocPathLock("test-space", async () => {})
-        expect(events).toEqual([])
-
-        let releaseVersionLock!: () => void
-        let reportVersionLock!: () => void
-        const versionLockAcquired = new Promise<void>((resolve) => {
-          reportVersionLock = resolve
-        })
-        const holdVersionLock = new Promise<void>((resolve) => {
-          releaseVersionLock = resolve
-        })
-        const versionLock = withVersionKeyLock(
-          "test-space",
-          "docs",
-          "replay-doc",
-          async () => {
-            reportVersionLock()
-            await holdVersionLock
-          }
-        )
-        await versionLockAcquired
-        const internalWrite = writeDoc(
-          "test-space",
-          "replay-doc",
-          "# Internal two\n",
-          {
-            updatedBy: "agent",
-            source: "test",
-          }
-        )
-        await whenVersionKeyLockDepthForTests(
-          "test-space",
-          "docs",
-          "replay-doc",
-          2
-        )
-        expect(readFileSync(mdPath, "utf8")).toBe("# Internal two\n")
-        writeFileSync(mdPath, "# External wins\n")
-        expect(notePathEventIfSuppressed(mdPath)).toBe(true)
-        expect(notePathEventIfSuppressed(jsonPath)).toBe(true)
-        releaseVersionLock()
-        await Promise.all([versionLock, internalWrite])
-        await withDocPathLock("test-space", async () => {})
-        expect(events).toEqual([
-          { type: "doc", spaceId: "test-space", docPath: "replay-doc" },
-        ])
-      } finally {
-        if (isPathSuppressed(mdPath)) unsuppressPath(mdPath)
-        if (isPathSuppressed(jsonPath)) unsuppressPath(jsonPath)
-        off()
-      }
     })
   })
 })

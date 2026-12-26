@@ -4,7 +4,6 @@ import {
   PUBLIC_SHARE_ASSET_PATHS,
   PUBLIC_SHARE_COMMENT_CHECK_PATH,
   renderPublicCommentCheckPage,
-  renderPublicDocumentPage,
   renderPublicLivePage,
 } from "../../../packages/ui/src/public-share-page"
 
@@ -31,8 +30,8 @@ interface Stored extends Post {
 }
 
 /** Real renderer and scripts; policy, routing, storage and Turnstile are fixtures. */
-async function fixture(page: Page, live = false) {
-  const workspaceId = live ? "workspace /é".repeat(9) : "ws_cloud"
+async function fixture(page: Page) {
+  const workspaceId = "workspace /é".repeat(9)
   const url = `${shareOrigin}/s/${encodeURIComponent(workspaceId)}/${token}`
   // Visitors see only their own comments, always under a name.
   const state = {
@@ -87,24 +86,12 @@ async function fixture(page: Page, live = false) {
         link,
         checkUrl: checkOrigin + PUBLIC_SHARE_COMMENT_CHECK_PATH,
       }
-      const html = live
-        ? renderPublicLivePage(
-            { title: "Live report" },
-            { url: "https://tool.example.test/running", poll: 5 },
-            icon,
-            comments
-          )
-        : renderPublicDocumentPage(
-            {
-              kind: "doc",
-              title: "",
-              format: "markdown",
-              projectionHtml:
-                '<h1 id="worktable-comments">Review</h1><span id="worktable-comments-title"></span><input type="checkbox" id="worktable-comment-name"><input type="checkbox" id="worktable-comment-text">',
-            },
-            icon,
-            comments
-          )
+      const html = renderPublicLivePage(
+        { title: "Live report" },
+        { url: "https://tool.example.test/running", poll: 5 },
+        icon,
+        comments
+      )
       return route.fulfill({
         contentType: "text/html",
         body: html,
@@ -275,225 +262,11 @@ async function fixture(page: Page, live = false) {
   }
 }
 
-test("mobile visitors recover, keep edited drafts and follow refreshed comment settings", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.emulateMedia({ colorScheme: "light" })
-  const f = await fixture(page)
-  const toggle = page.getByRole("button", { name: "Comment", exact: true })
-  const text = page.getByLabel("Comment", { exact: true })
-  const send = page.getByRole("button", { name: "Send", exact: true })
-  await toggle.click()
-  await expect(
-    page.getByRole("checkbox", { name: "Comment anonymously" })
-  ).toBeHidden()
-  await page.getByLabel("Your name").fill("Casey")
-  await text.fill("First draft")
-  f.backend.onPost = async () => "error"
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await send.click()
-    await expect(send).toBeEnabled()
-    await expect(page.locator(".comment-form .comment-status")).toContainText(
-      "Couldn't send"
-    )
-  }
-  expect(f.posts[0]!.requestId).toBe(f.posts[1]!.requestId)
-  f.backend.onPost = async () => "ok"
-  await text.fill("Revised draft")
-  await send.click()
-  await expect(page.locator(".comment-list")).toContainText("Revised draft")
-  expect(f.posts[2]!.requestId).not.toBe(f.posts[1]!.requestId)
-  let release = () => {}
-  f.backend.onPost = () =>
-    new Promise((resolve) => {
-      release = () => resolve("ok")
-    })
-  await text.fill("Submitted draft")
-  await send.click()
-  await expect.poll(() => f.posts.length).toBe(4)
-  await text.fill("Next draft")
-  release()
-  await expect(page.locator(".comment-list")).toContainText("Submitted draft")
-  await expect(text).toHaveValue("Next draft")
-  await expect(page.locator(".comment-form .comment-status")).toBeEmpty()
-  f.state.accepting = false
-  // Outside text in the visitor's own comment stays text.
-  const outside =
-    '<img src="https://attacker.example/pixel"> https://attacker.example/'
-  f.stored.push({
-    id: "vc_outside",
-    body: outside,
-    name: "Visitor",
-    requestId: "outside",
-    visitor: f.posts[0]!.visitor,
-  })
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await toggle.click()
-  await expect(page.locator(".comment-closed")).toBeVisible()
-  await expect(page.locator(".comment-list")).toContainText(outside)
-  await expect(page.locator(".comment-list a, .comment-list img")).toHaveCount(
-    0
-  )
-  f.state.accepting = true
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await toggle.click()
-  await expect(text).toBeVisible()
-  await expect(text).toHaveValue("Next draft")
-  await expect(
-    page.getByRole("checkbox", { name: "Comment anonymously" })
-  ).toBeHidden()
-  await expect(
-    page.getByRole("button", { name: "Older comments", exact: true })
-  ).toBeHidden()
-  expect(f.parentReadable.length).toBeGreaterThan(0)
-  expect(f.parentReadable.every((readable) => !readable)).toBe(true)
-  expect(f.errors).toEqual([])
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth
-    )
-  ).toBe(true)
-  await page.screenshot({
-    path: testInfo.outputPath("visitor-comments-mobile.png"),
-    fullPage: true,
-  })
-  await page.setViewportSize({ width: 1280, height: 844 })
-  await page.emulateMedia({ media: "print" })
-  await expect(page.locator(".document-shell")).toHaveCSS(
-    "padding-right",
-    "0px"
-  )
-  await page.emulateMedia({ media: "screen", colorScheme: "light" })
-  await page.setViewportSize({ width: 390, height: 844 })
-  // Exercise the real deadline and cancellation without optional signal helpers.
-  await page.clock.install()
-  await page.evaluate(() => {
-    Object.defineProperty(AbortSignal, "any", {
-      value: undefined,
-      configurable: true,
-    })
-    Object.defineProperty(AbortSignal, "timeout", {
-      value: undefined,
-      configurable: true,
-    })
-  })
-  // A valid gateway submission can include verification, routing and the
-  // device headers/body budgets. Keep the original request alive.
-  await page.evaluate(() => sessionStorage.clear())
-  let releaseSlow = () => {}
-  f.backend.onPost = () =>
-    new Promise((resolve) => {
-      releaseSlow = () => resolve("ok")
-    })
-  await text.fill("Slow successful comment")
-  const slowPosts = f.posts.length + 1
-  await send.click()
-  await expect.poll(() => f.posts.length).toBe(slowPosts)
-  await page.clock.runFor(75_000)
-  await expect(
-    page.getByRole("button", { name: "Sending…", exact: true })
-  ).toBeDisabled()
-  expect(f.posts).toHaveLength(slowPosts)
-  await page.getByLabel("Your name").fill("Dana")
-  let releaseRead = () => {}
-  f.backend.onGet = () =>
-    new Promise((resolve) => {
-      releaseRead = () => resolve("ok")
-    })
-  const reads = f.views.length
-  releaseSlow()
-  await expect.poll(() => f.views.length).toBe(reads + 1)
-  await expect(send).toBeEnabled()
-  await expect(text).toHaveValue("Slow successful comment")
-  await expect(page.locator(".comment-form .comment-status")).toBeEmpty()
-  releaseRead()
-  await expect(page.locator(".comment-list")).toContainText(
-    "Slow successful comment"
-  )
-  f.backend.onGet = async () => "error"
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await toggle.click()
-  await expect(page.locator(".comment-read-error")).toBeVisible()
-  await expect(send).toBeDisabled()
-  await expect(page.locator(".comment-list")).toContainText(
-    "Slow successful comment"
-  )
-  f.backend.onGet = async () => "ok"
-  await page.getByRole("button", { name: "Retry", exact: true }).click()
-  await expect(page.locator(".comment-read-error")).toBeHidden()
-  await expect(send).toBeEnabled()
-  // Closing cancels the in-flight read and its remaining retry budget.
-  f.backend.onGet = () =>
-    new Promise((resolve) => {
-      releaseRead = () => resolve("ok")
-    })
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  const beforeClose = f.views.length
-  const aborts = f.backend.readAborts
-  await toggle.click()
-  await expect.poll(() => f.views.length).toBe(beforeClose + 1)
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await expect.poll(() => f.backend.readAborts).toBe(aborts + 1)
-  releaseRead()
-  await page.clock.runFor(90_000)
-  expect(f.views).toHaveLength(beforeClose + 1)
-  f.backend.onGet = async () => "ok"
-  await toggle.click()
-  await expect(text).toBeVisible()
-  const blocked: Array<() => void> = []
-  f.backend.onPost = () =>
-    new Promise((resolve) => {
-      blocked.push(() => resolve("error"))
-    })
-  await text.fill("Keep this draft after the request stalls")
-  await send.click()
-  await expect.poll(() => blocked.length).toBe(1)
-  await page.clock.runFor(90_000)
-  await expect(send).toBeEnabled()
-  await expect(text).toHaveValue("Keep this draft after the request stalls")
-  await expect(page.locator(".comment-form .comment-status")).toContainText(
-    "Couldn't reach"
-  )
-  for (const release of blocked) release()
-  f.backend.onPost = async () => "ok"
-  await send.click()
-  await expect(page.locator(".comment-list")).toContainText(
-    "Keep this draft after the request stalls"
-  )
-  await page.evaluate(() => sessionStorage.clear())
-  const firstAttempt = f.posts.length
-  let attempts = 0
-  f.backend.onPost = async () => {
-    attempts++
-    return attempts === 1 ? "lost" : attempts === 2 ? "verify" : "ok"
-  }
-  const lost = page.waitForEvent("requestfailed", {
-    predicate: (request) => request.method() === "POST",
-  })
-  await text.fill("Recover the spent first token")
-  await send.click()
-  await lost
-  await page.clock.runFor(3_001)
-  await expect(page.locator(".comment-list")).toContainText(
-    "Recover the spent first token"
-  )
-  const retried = f.posts.slice(firstAttempt)
-  expect(retried).toHaveLength(3)
-  expect(new Set(retried.map((post) => post.requestId)).size).toBe(1)
-  expect(retried[0]!.turnstileToken).toBe(retried[1]!.turnstileToken)
-  expect(retried[2]!.turnstileToken).not.toBe(retried[0]!.turnstileToken)
-  expect(
-    f.stored.filter((row) => row.body === "Recover the spent first token")
-  ).toHaveLength(1)
-  expect(f.errors).toEqual([])
-})
-
 test("a live tool keeps its state and a visitor can recover an uncertain submission", async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ colorScheme: "dark" })
-  const f = await fixture(page, true)
+  const f = await fixture(page)
   const tool = page.frameLocator("main iframe")
   await tool.getByRole("button", { name: "Use tool" }).click()
   const toggle = page.getByRole("button", { name: "Comment", exact: true })

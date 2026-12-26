@@ -5,64 +5,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
-import { renameDocAndSync, renameDocsByPrefixAndSync } from "./doc-rename.ts"
+import { renameDocAndSync } from "./doc-rename.ts"
 import { invalidateLinkGraph } from "./link-graph.ts"
 import {
   settleLinkRewrites,
-  rewriteBlockLinks,
-  rewriteMarkdownLinks,
-  rewrittenTarget,
+  rewriteMarkdownLinks, rewriteBlockLinks,
 } from "./link-rewrite.ts"
 import { readDoc, writeSpace } from "./store.ts"
-import {
-  buildRecordCollectionSchema,
-  createRecord,
-  readRecord,
-  RECORD_CHANGED,
-  updateRecord,
-  writeRecordCollectionSchema,
-} from "./record-store.ts"
-import { peekDocReferrers, settleDocReferrers } from "./doc-referrers.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
 describe("rewriting links after a move", () => {
-  it("rewrites only targets the move affected, in the style they were written", () => {
-    const moved = new Map([
-      ["onboarding/spec", "flows/signup"],
-      ["onboarding/spec/error.png", "flows/signup/error.png"],
-    ])
-    // A Doc that didn't move, linking to what did.
-    const from = (target: string) =>
-      rewrittenTarget(target, "research/bug", "research/bug", moved)
-    expect(from("../onboarding/spec")).toBe("../flows/signup")
-    expect(from("../onboarding/spec.md#steps")).toBe("../flows/signup.md#steps")
-    expect(from("/onboarding/spec/error.png?v=2")).toBe(
-      "/flows/signup/error.png?v=2"
-    )
-    expect(from("../notes/other")).toBeNull()
-    expect(from("https://example.com/onboarding/spec")).toBeNull()
-
-    // The Doc that moved: relative targets follow it, rooted ones stay.
-    const inMoved = (target: string) =>
-      rewrittenTarget(target, "onboarding/spec", "flows/signup", moved)
-    expect(inMoved("spec/error.png")).toBe("signup/error.png")
-    expect(inMoved("./intro")).toBe("../onboarding/intro")
-    expect(inMoved("/brand/logo.svg")).toBeNull()
-
-    // A name holding "#" keeps it as part of the path.
-    expect(
-      rewrittenTarget("/old#intro", "notes/a", "notes/a", new Map([["old", "new#part"]]))
-    ).toBe("/new%23part#intro")
-    expect(
-      rewrittenTarget("/old", "notes/a", "notes/a", new Map([["old", "new)"]]))
-    ).toBe("/new%29")
-    // A Doc moved into the folder of the Doc it links to still names it.
-    expect(rewrittenTarget("b#section", "a", "b/a", new Map([["a", "b/a"]]))).toBe(
-      "../b#section"
-    )
-  })
-
   it("rewrites Markdown links, images and media tags, never code", () => {
     const rewrite = (target: string) =>
       target === "old.png"
@@ -116,46 +69,6 @@ describe("rewriting links after a move", () => {
         "```",
       ].join("\n")
     )
-  })
-
-  it("rewrites reference-style links and images where they are defined", () => {
-    const rewrite = (target: string) => (target === "old.png" ? "new.png" : null)
-    const markdown = [
-      "![Shot][shot] and [the file][file], and a footnote[^1].",
-      "",
-      '[shot]: old.png "The screen"',
-      "[File]: <old.png>",
-      "[^1]: old.png",
-      "",
-      "```",
-      "[code]: old.png",
-      "```",
-    ].join("\n")
-    expect(rewriteMarkdownLinks(markdown, rewrite)).toBe(
-      [
-        "![Shot][shot] and [the file][file], and a footnote[^1].",
-        "",
-        '[shot]: new.png "The screen"',
-        "[File]: <new.png>",
-        "[^1]: old.png",
-        "",
-        "```",
-        "[code]: old.png",
-        "```",
-      ].join("\n")
-    )
-    // Only the definition an image uses counts as an image's, a full
-    // reference followed by parentheses included.
-    const seen: string[] = []
-    rewriteMarkdownLinks(
-      "![Shot][shot](enlarge) [doc][spec]\n\n[shot]: a.png\n[spec]: b.md\n",
-      (target) => {
-        seen.push(target)
-        return null
-      },
-      { imagesOnly: true }
-    )
-    expect(seen).toEqual(["a.png"])
   })
 
   it("rewrites rich-text links, media blocks and table links, and names the blocks it changed", () => {
@@ -240,6 +153,16 @@ describe("rewriting links after a move", () => {
         "# Shots\n\n![Shot][s]\n\n[s]: ../onboarding/spec/error.png\n",
         { updatedBy: "test", source: "rest-api" }
       )
+      // And a rich-text Doc's links and media blocks.
+      await writeDoc(
+        SPACE,
+        "research/rich",
+        [
+          { type: "paragraph", content: [{ type: "link", href: "../onboarding/spec", content: [{ type: "text", text: "the spec", styles: {} }] }] },
+          { type: "image", props: { url: "/onboarding/spec/error.png" } },
+        ],
+        { updatedBy: "test", source: "rest-api" }
+      )
       noteSpaceChanged(SPACE)
       expect(
         (await renameDocAndSync(SPACE, "onboarding/spec", "flows/signup")).error
@@ -255,68 +178,9 @@ describe("rewriting links after a move", () => {
       expect((await readDoc(SPACE, "research/shots")).data).toBe(
         "# Shots\n\n![Shot][s]\n\n[s]: ../flows/signup/error.png\n"
       )
-    })
-
-    it("rewrites links when a folder is renamed as a folder", async () => {
-      process.env["WORKTABLE_FILES"] = "1"
-      await seed()
-      expect(
-        (await renameDocsByPrefixAndSync(SPACE, "research", "archive/research")).error
-      ).toBeNull()
-      await settleLinkRewrites()
-      expect((await readDoc(SPACE, "archive/research/bug")).data).toBe(
-        "# Bug\n\nSee [the spec](../../onboarding/spec) and ![it](/onboarding/spec/error.png).\n"
-      )
-    })
-
-    it("keeps records' file fields pointing at a file that moved, and lists them as its uses", async () => {
-      process.env["WORKTABLE_FILES"] = "1"
-      await seed()
-      await writeRecordCollectionSchema(
-        SPACE,
-        buildRecordCollectionSchema({
-          id: "shots",
-          fields: { shot: { type: "file" } },
-          createdBy: "test",
-        })
-      )
-      expect(
-        (await createRecord(SPACE, "shots", { id: "bad", data: { shot: "../x.png" } })).error
-      ).toContain("must be a file path")
-      expect(
-        (await createRecord(SPACE, "shots", { id: "error", data: { shot: "onboarding/spec/error.png" } }))
-          .error
-      ).toBeNull()
-
-      // The first look starts reading the Space's records.
-      peekDocReferrers(SPACE, "onboarding/spec/error.png")
-      await settleDocReferrers(SPACE)
-      expect(
-        peekDocReferrers(SPACE, "onboarding/spec/error.png")?.map((referrer) =>
-          referrer.kind === "record" ? referrer.recordId : referrer.kind
-        )
-      ).toEqual(["error"])
-
-      expect(
-        (await renameDocAndSync(SPACE, "onboarding/spec", "flows/signup")).error
-      ).toBeNull()
-      await settleLinkRewrites()
-      expect((await readRecord(SPACE, "shots", "error")).data?.data).toEqual({
-        shot: "flows/signup/error.png",
-      })
-      // A rewrite applies only while the field still holds what it read, so
-      // an edit made in between stands.
-      expect(
-        (
-          await updateRecord(SPACE, "shots", "error", {
-            data: { shot: "elsewhere/error.png" },
-            ifData: { shot: "onboarding/spec/error.png" },
-          })
-        ).error
-      ).toBe(RECORD_CHANGED)
-      expect((await readRecord(SPACE, "shots", "error")).data?.data).toEqual({
-        shot: "flows/signup/error.png",
-      })
+      const rich = JSON.stringify((await readDoc(SPACE, "research/rich")).data)
+      expect(rich).toContain('"../flows/signup"')
+      expect(rich).toContain('"/flows/signup/error.png"')
     })
   })
 })

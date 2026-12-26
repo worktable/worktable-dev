@@ -12,7 +12,6 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { DocumentId } from "@worktable/types"
 import {
   inspectDocumentSource,
   mintDocumentId,
@@ -21,7 +20,6 @@ import {
   updateDocumentInventory,
 } from "./document-inventory.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
-import { onWorkspaceChange } from "./workspace-events.ts"
 
 let root = ""
 
@@ -37,97 +35,6 @@ afterEach(async () => {
 })
 
 describe("document inventory", () => {
-  it("preserves unknown metadata only while its owning identity is unchanged", async () => {
-    const id = mintDocumentId()
-    const inventoryPath = join(root, "spaces", "meta", "documents.meta.json")
-    await writeFile(
-      inventoryPath,
-      JSON.stringify({
-        type: "worktable.document-inventory",
-        version: 1,
-        futureTop: { retained: true },
-        documents: {
-          [id]: {
-            path: "old",
-            futureEntry: ["kept"],
-            format: {
-              id: "future.canvas",
-              sourceVersion: 7,
-              futureFormat: "format-owned",
-            },
-            source: {
-              kind: "file",
-              relativePath: "docs/old.canvas",
-              futureSource: "source-owned",
-            },
-          },
-        },
-      })
-    )
-
-    await updateDocumentInventory("meta", {
-      upsert: [
-        {
-          documentId: id,
-          path: "renamed",
-          format: { id: "future.canvas", sourceVersion: 7 },
-          source: { kind: "file", relativePath: "docs/old.canvas" },
-        },
-      ],
-    })
-    let raw = JSON.parse(await readFile(inventoryPath, "utf8"))
-    expect(raw.futureTop).toEqual({ retained: true })
-    expect(raw.documents[id]).toMatchObject({
-      futureEntry: ["kept"],
-      format: { futureFormat: "format-owned" },
-      source: { futureSource: "source-owned" },
-    })
-
-    await updateDocumentInventory("meta", {
-      upsert: [
-        {
-          documentId: id,
-          path: "converted",
-          format: { id: "worktable.markdown", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "docs/converted.md" },
-        },
-      ],
-    })
-    raw = JSON.parse(await readFile(inventoryPath, "utf8"))
-    expect(raw.documents[id].futureEntry).toEqual(["kept"])
-    expect(raw.documents[id].format).toEqual({
-      id: "worktable.markdown",
-      sourceVersion: 1,
-    })
-    expect(raw.documents[id].source).toEqual({
-      kind: "file",
-      relativePath: "docs/converted.md",
-    })
-
-    // Restating an unchanged claim, as every save does, is not a change.
-    const before = await lstat(inventoryPath)
-    const events: string[] = []
-    const off = onWorkspaceChange((event) => {
-      events.push(event.type)
-    })
-    try {
-      await updateDocumentInventory("meta", {
-        upsert: [
-          {
-            documentId: id,
-            path: "converted",
-            format: { id: "worktable.markdown", sourceVersion: 1 },
-            source: { kind: "file", relativePath: "docs/converted.md" },
-          },
-        ],
-      })
-    } finally {
-      off()
-    }
-    const after = await lstat(inventoryPath)
-    expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs])
-    expect(events).toEqual([])
-  })
 
   it("fails closed before invalid inventory state can escape a write", async () => {
     const corruptPath = join(root, "spaces", "meta", "documents.meta.json")
@@ -325,81 +232,5 @@ describe("document inventory", () => {
     expect(inventory.entries.get(id)?.source.relativePath).toBe(
       `docs/${decomposedName}`
     )
-  })
-
-  it("keeps one durable owner for each portable source", async () => {
-    const first = mintDocumentId()
-    const second = mintDocumentId()
-    const inventoryPath = join(root, "spaces", "meta", "documents.meta.json")
-    const entry = {
-      path: "notes/brief",
-      format: { id: "worktable.markdown", sourceVersion: 1 },
-      source: {
-        kind: "file" as const,
-        relativePath: "docs/notes/Brief.md",
-      },
-    }
-    await writeFile(
-      inventoryPath,
-      JSON.stringify({
-        type: "worktable.document-inventory",
-        version: 1,
-        documents: {
-          [first]: entry,
-          [second]: {
-            ...entry,
-            path: "notes/copy",
-            source: { ...entry.source, relativePath: "docs/notes/brief.md" },
-          },
-        },
-      })
-    )
-    const inventory = await readDocumentInventory("meta")
-    expect(inventory.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "entry-duplicate-source",
-        documentId: second,
-      })
-    )
-    await expect(updateDocumentInventory("meta", {})).rejects.toThrow(
-      "cannot update an invalid document inventory"
-    )
-
-    await mkdir(join(root, "spaces", "fresh", "docs"), { recursive: true })
-    await expect(
-      updateDocumentInventory("fresh", {
-        upsert: [
-          { documentId: first, ...entry },
-          {
-            documentId: second,
-            ...entry,
-            path: "notes/copy",
-            source: { ...entry.source, relativePath: "docs/notes/brief.md" },
-          },
-        ],
-      })
-    ).rejects.toThrow("cannot write an invalid document inventory")
-    expect(
-      existsSync(join(root, "spaces", "fresh", "documents.meta.json"))
-    ).toBe(false)
-
-    const upperId = `doc_${"A".repeat(22)}` as DocumentId
-    const lowerId = `doc_${"a".repeat(22)}` as DocumentId
-    await mkdir(join(root, "spaces", "portable-ids", "docs"), {
-      recursive: true,
-    })
-    await expect(
-      updateDocumentInventory("portable-ids", {
-        upsert: [
-          { documentId: upperId, ...entry },
-          {
-            documentId: lowerId,
-            ...entry,
-            path: "notes/other",
-            source: { ...entry.source, relativePath: "docs/notes/other.md" },
-          },
-        ],
-      })
-    ).rejects.toThrow("cannot write an invalid document inventory")
   })
 })

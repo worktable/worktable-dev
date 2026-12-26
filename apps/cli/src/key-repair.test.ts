@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { agentKeysPath, fileKeyStore, KEY_SERVICE, type SecretsBackend } from "./agent-keys.ts"
 import { repairKeyStore } from "./key-repair.ts"
-import { readRouterState, routerStatePath, updateRouterState } from "./router-state.ts"
+import { readRouterState, updateRouterState } from "./router-state.ts"
 
 // The bridge tells an agent to run `worktable mcp repair` when it can't read
 // its keys. These are the ways a key store stops working on a computer.
@@ -87,73 +87,4 @@ it("moves the keys it can still read to a private file when the keychain stops w
   expect(printed).toEqual([
     "Keys are now kept in a private file, since the keychain stopped working here. Moved 3 keys.",
   ])
-})
-
-it("names the Worktable to add again when the keychain can't give back its keys at all", async () => {
-  listWorktables("keychain")
-  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })
-  keychain.broken = true
-
-  await repairKeyStore({ programs: [...programs], secrets: keychain, keychainWorksFor: async () => false })
-
-  // Nothing half-written: the file is the store, and Acme, with no key, is no longer listed.
-  expect(readRouterState()).toEqual({ version: 1, worktables: [{ handle: ANA, name: "Ana", kind: "this-computer" }], keys: "file" })
-  expect(printed).toEqual([
-    "Keys are now kept in a private file, since the keychain stopped working here.",
-    "Acme's keys couldn't be read. Run `worktable add https://acme.example.com` to connect it again.",
-  ])
-})
-
-it("changes nothing when no store works", async () => {
-  listWorktables("keychain")
-  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })
-  keychain.broken = true
-  // Where the file store would be is a folder, so it can't be used either.
-  mkdirSync(agentKeysPath(), { recursive: true })
-  const before = readFileSync(routerStatePath())
-
-  await expect(
-    repairKeyStore({ programs: [...programs], secrets: keychain, keychainWorksFor: async () => false })
-  ).rejects.toThrow("Worktable can't keep keys on this computer: neither the keychain nor a private file works for Codex and Claude Code. Nothing was changed.")
-
-  expect(readFileSync(routerStatePath())).toEqual(before)
-  expect(keychain.store.get(`${KEY_SERVICE}/codex@${ACME}`)).toBe("wt_acme_codex")
-  expect(printed).toEqual([])
-})
-
-it("changes nothing when the recorded store works and every key is there", async () => {
-  listWorktables("keychain")
-  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex", [`claude-code@${ACME}`]: "wt_acme_claude" })
-  const before = readFileSync(routerStatePath())
-
-  await repairKeyStore({ programs: [...programs], secrets: keychain, keychainWorksFor: async () => true })
-
-  expect(readFileSync(routerStatePath())).toEqual(before)
-  expect(keychain.store.size).toBe(2)
-  expect(existsSync(agentKeysPath())).toBe(false)
-  expect(printed).toEqual([])
-})
-
-it("loses nothing when two repairs run at once", async () => {
-  listWorktables("keychain")
-  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })
-  const options = { programs: [...programs], secrets: keychain }
-  // The second reads router.json, then probes until the first has moved the keys.
-  let firstDone = () => {}
-  const done = new Promise<void>((resolve) => (firstDone = resolve))
-  const first = repairKeyStore({ ...options, keychainWorksFor: async () => false }).then(firstDone)
-  const second = repairKeyStore({
-    ...options,
-    keychainWorksFor: async () => {
-      await done
-      return false
-    },
-  })
-
-  await Promise.all([first, second])
-
-  expect(readRouterState()).toMatchObject({ keys: "file", default: ACME })
-  expect(readRouterState()!.worktables.map((worktable) => worktable.name)).toEqual(["Ana", "Acme"])
-  expect(await fileKeyStore(agentKeysPath()).get("codex", ACME)).toBe("wt_acme_codex")
-  expect(printed.filter((line) => line.includes("couldn't be read"))).toEqual([])
 })

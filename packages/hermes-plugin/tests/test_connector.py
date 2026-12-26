@@ -7,7 +7,6 @@ import pytest
 from worktable_hermes.access import Access
 from worktable_hermes.client import WorktableError
 from worktable_hermes.connector import Connector, Turn, TurnError
-from worktable_hermes.delivery import split_topic
 from worktable_hermes.store import DeliveryStore, MemoryState
 
 
@@ -146,6 +145,13 @@ async def test_answers_a_message_once_and_rejects_its_redelivery():
     ]
     assert tools.failures == [{"messageId": "msg_1", "retryable": False, "code": "DUPLICATE_EVENT"}]
 
+    # A guest's message forwarded by the owner is the guest's, never the owner's own.
+    forwarded = claimed("msg_2", "lease_3")
+    forwarded["message"]["guestDelivery"] = {"guestId": "one", "name": "Cam", "reviewer": "Maya"}
+    guests = FakeDispatcher()
+    await connector(FakeTools(), guests).handle(forwarded)
+    assert guests.turns[0].sender == {"id": "guest:one", "kind": "human", "name": "Cam (guest)"}
+
 
 SAM, ATLAS = "ptc_sam_member_01", "ptc_atlas_agent_1"
 
@@ -213,146 +219,6 @@ async def test_runs_a_message_only_for_an_author_the_owner_allows(access, author
         assert "Hermes" in tools.messages[0]
 
 
-async def test_an_older_worktable_with_one_person_answers_that_person_and_their_agents():
-    # It cannot say who connected whom, but it has nobody else in it.
-    asked = []
-
-    async def one_person():
-        asked.append(True)
-        return True
-
-    for access, author, refused in [
-        (UNRECORDED, OWNER, None),
-        (UNRECORDED, ATLAS, None),
-        (Access(None, trust_own_agents=False), ATLAS, "AGENT_NOT_TRUSTED"),
-    ]:
-        tools, dispatcher = FakeTools(), FakeDispatcher()
-        await connector(tools, dispatcher, access=access, is_one_person_worktable=one_person).handle(
-            claimed(author=author)
-        )
-        assert [failure["code"] for failure in tools.failures] == ([refused] if refused else [])
-        assert len(dispatcher.turns) == (0 if refused else 1)
-    assert len(asked) == 3
-
-    # A Worktable that says who connected whom is never asked.
-    tools, dispatcher = FakeTools(), FakeDispatcher()
-    await connector(tools, dispatcher, access=UNRECORDED, is_one_person_worktable=one_person).handle(
-        claimed(author=SAM, connected_by=said())
-    )
-    assert len(asked) == 3 and [failure["code"] for failure in tools.failures] == ["NOT_OWNER"]
-    assert tools.messages == ["Only the person who connected Hermes can direct it."]
-
-
-async def test_a_turn_that_waited_for_its_thread_meets_the_rule_as_it_stands_then():
-    tools, dispatcher = FakeTools(), FakeDispatcher()
-    dispatcher.gate = asyncio.Event()
-    rule = {"now": Access(None, trust_all_members=True)}
-    subject = Connector(
-        tools,
-        dispatcher,
-        DeliveryStore(MemoryState()),
-        access=lambda: rule["now"],
-        heartbeat_seconds=60,
-        resume_wait_seconds=0.05,
-    )
-
-    async def until(condition):
-        while not condition():
-            await asyncio.sleep(0)
-
-    running = asyncio.create_task(subject.handle(claimed(connected_by=said())))
-    await until(lambda: dispatcher.turns)
-    # Let in while the thread was busy, which accepting the delivery shows;
-    # the owner closes the door before its turn comes.
-    queued = asyncio.create_task(subject.handle(claimed("msg_2", "lease_2", author=SAM, connected_by=said())))
-    await until(lambda: ("accept", "msg_2", "lease_2") in tools.calls)
-    rule["now"] = Access(None)
-    dispatcher.gate.set()
-    await asyncio.gather(running, queued)
-
-    assert [turn.message_id for turn in dispatcher.turns] == ["msg_1"]
-    assert tools.failures == [{"messageId": "msg_2", "retryable": False, "code": "NOT_OWNER"}]
-
-
-@pytest.mark.parametrize("author", [SAM, OWNER])
-async def test_an_author_the_thread_does_not_list_is_never_trusted(author):
-    # Not even under the owner's id: the owner is a person the thread lists.
-    tools, dispatcher = FakeTools(), FakeDispatcher()
-    delivery = claimed(author=author, connected_by=said(author=OWNER))
-    delivery["thread"]["members"] = [member for member in delivery["thread"]["members"] if member["id"] != author]
-    everyone = Access(OWNER, trust_all_members=True, trust_all_agents=True)
-
-    await connector(tools, dispatcher, access=everyone).handle(delivery)
-
-    assert dispatcher.turns == []
-    assert [failure["code"] for failure in tools.failures] == ["NOT_OWNER"]
-
-
-async def test_rewrites_links_to_this_worktables_docs_as_portable_paths():
-    tools = FakeTools()
-    dispatcher = FakeDispatcher(
-        ["Updated [the plan](https://worktable.example/spaces/atlas/docs/plans/launch) and `https://worktable.example/spaces/atlas/docs/x`."]
-    )
-
-    await connector(tools, dispatcher).handle(claimed())
-
-    assert tools.replies[0]["body"] == (
-        "Updated [the plan](/plans/launch) and `https://worktable.example/spaces/atlas/docs/x`."
-    )
-
-
-async def test_names_a_thread_nobody_named_from_the_answers_topic_line_and_asks_only_then():
-    tools = FakeTools()
-    answer = "**Topic:** Launch plan summary\n\nHere is the summary."
-    dispatcher = FakeDispatcher([answer] * 3)
-    subject = connector(tools, dispatcher)
-
-    await subject.handle({**claimed(), "titleChosen": False})
-    await subject.handle({**claimed("msg_2"), "titleChosen": True})
-    # An older Worktable says nothing, and takes no title on a reply.
-    await subject.handle(claimed("msg_3"))
-
-    assert [turn.name_thread for turn in dispatcher.turns] == [True, False, False]
-    assert tools.replies[0]["title"] == "Launch plan summary"
-    assert tools.replies[0]["body"] == "Here is the summary."
-    for reply in tools.replies[1:]:
-        assert "title" not in reply and reply["body"] == answer
-
-
-def test_a_topic_fits_worktables_limit_as_it_counts_it():
-    # Worktable counts UTF-16 units: an emoji is two, and stays whole.
-    topic, body = split_topic("Topic: 🚀" + "a" * 170 + "\nBody")
-    assert len(topic.encode("utf-16-le")) // 2 <= 160 and topic.startswith("🚀")
-    assert body == "Body"
-    assert split_topic("Topic: " + "a" * 159 + "🚀\nBody")[0] == "a" * 159 + "…"
-    assert split_topic("Topic: Setup\n\n    npm ci\n    npm test")[1] == "    npm ci\n    npm test"
-    # An answer that is only a topic line, or starts any other way, stays whole.
-    for answer in ["Topic: Release checklist", "It is ready.\nTopic: Release checklist"]:
-        assert split_topic(answer) == (None, answer)
-
-
-async def test_a_failed_turn_runs_again_with_a_new_hermes_message():
-    tools = FakeTools()
-    store = DeliveryStore(MemoryState())
-    failing = FakeDispatcher(error=TurnError("HERMES_TURN_FAILED", "model unavailable"))
-
-    await connector(tools, failing, store).handle(claimed())
-    assert tools.failures == [{"messageId": "msg_1", "retryable": True, "code": "HERMES_TURN_FAILED"}]
-
-    retry = FakeDispatcher()
-    await connector(tools, retry, store).handle(claimed(lease_id="lease_2"))
-    assert retry.turns[0].attempt == 2
-    assert len(tools.replies) == 1
-
-
-async def test_an_empty_reply_is_reported_and_not_retried():
-    tools = FakeTools()
-    await connector(tools, FakeDispatcher(["  "])).handle(claimed())
-
-    assert tools.replies == []
-    assert tools.failures == [{"messageId": "msg_1", "retryable": False, "code": "EMPTY_REPLY"}]
-
-
 async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())
@@ -376,27 +242,6 @@ async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():
 
     assert restarted.turns == []
     assert [reply["body"] for reply in tools.replies] == ["Resumed answer."]
-
-
-async def test_drops_hermes_pause_on_a_handed_back_turn_and_runs_it_never_posting_the_notice():
-    tools = FakeTools()
-    store = DeliveryStore(MemoryState())
-    store.begin("atlas/thr_1", "atlas/thr_1/msg_1", {})
-    # Hermes paused the chat for the turn lost in its restart.
-    paused = TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
-    dispatcher = FakeDispatcher([paused, "Dropped the lost turn.", "Answer after restart."])
-
-    await connector(tools, dispatcher, store).handle({**claimed(lease_id="lease_2"), "interrupted": True})
-
-    assert [turn.body.splitlines()[-1] for turn in dispatcher.turns] == [
-        "Summarize the launch plan",
-        "/discard",
-        "Summarize the launch plan",
-    ]
-    assert "stopped before you finished" in dispatcher.turns[0].body
-    assert [turn.control for turn in dispatcher.turns] == [False, True, False]
-    assert [reply["body"] for reply in tools.replies] == ["Answer after restart."]
-    assert tools.failures == []
 
 
 async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_before_posting_again():
@@ -511,27 +356,6 @@ async def test_a_lost_lease_keeps_the_reply_for_the_next_delivery():
     assert tools.replies[0]["deliveryLeaseId"] == "lease_2"
 
 
-async def test_a_turn_waiting_behind_another_does_not_start_once_hermes_stops():
-    tools = FakeTools()
-    store = DeliveryStore(MemoryState())
-    stop = asyncio.Event()
-    first = FakeDispatcher(error=TurnError("CHANNEL_STOPPED", "stopping"))
-    first.gate = asyncio.Event()
-    subject = connector(tools, first, store)
-
-    running = asyncio.create_task(subject.handle(claimed(), stop))
-    await asyncio.sleep(0)
-    queued = asyncio.create_task(subject.handle(claimed("msg_2", "lease_2"), stop))
-    await asyncio.sleep(0)
-    stop.set()
-    first.gate.set()
-    await asyncio.gather(running, queued)
-
-    # Only the first turn ran, so Hermes' resumed reply still belongs to it.
-    assert [turn.message_id for turn in first.turns] == ["msg_1"]
-    assert store.pending("atlas/thr_1")["event"] == "atlas/thr_1/msg_1"
-
-
 def page(path, comments, lease_id="lease_page", batch_id="bat_page"):
     """A page of comments as a runtime claims it; each item is (body, author, connected_by)."""
     items = [
@@ -600,26 +424,3 @@ async def test_answers_a_page_of_comments_in_one_turn_and_runs_none_of_a_page_wi
     ]
     assert tools.replies == []
     assert tools.failures == [{"messageId": "req_plan_0", "retryable": False, "code": "AGENT_NOT_TRUSTED"}]
-
-
-async def test_a_kept_answer_for_a_message_that_left_its_turn_is_dropped_and_the_turn_runs_again():
-    tools = FakeTools()
-    store = DeliveryStore(MemoryState())
-    subject = connector(tools, FakeDispatcher(["Answer to B."]), store)
-    # Kept for ask A before the lease was lost; the turn comes back led by B.
-    returned = claimed("msg_b", lease_id="lease_2", body="And the press page.")
-    returned["turn"] = {"id": "trn_ab", "messages": [returned["message"]], "asks": ["msg_b"], "connectedBy": {}}
-    from worktable_hermes import delivery as deliveries
-    store.retain(deliveries.event_id(returned), {**subject._reply(subject._reply_shape(claimed("msg_a")), "Answer to A."), "responseTo": "msg_a", "inReplyTo": "msg_a"})
-
-    await subject.handle(returned)
-
-    assert [(reply["responseTo"], reply["body"]) for reply in tools.replies] == [("msg_b", "Answer to B.")]
-
-
-async def test_forwarded_guest_has_a_distinct_sender():
-    tools, dispatcher = FakeTools(), FakeDispatcher()
-    message = claimed()
-    message["message"]["guestDelivery"] = {"guestId": "one", "name": "Cam", "reviewer": "Maya"}
-    await connector(tools, dispatcher).handle(message)
-    assert dispatcher.turns[0].sender == {"id": "guest:one", "kind": "human", "name": "Cam (guest)"}

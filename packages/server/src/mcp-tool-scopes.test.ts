@@ -75,6 +75,9 @@ const ACTIONS: Array<{
   { tool: "worktable_records_write", request: { action: "upsert_collection", spaceId: "s", collectionId: "c" }, scope: "records:write" },
   { tool: "worktable_records_write", request: { action: "create", spaceId: "s", collectionId: "c", data: {} }, scope: "records:write" },
   { tool: "worktable_records_write", request: { action: "update", spaceId: "s", collectionId: "c", recordId: "r" }, scope: "records:write" },
+  { tool: "worktable_records_write", request: { action: "update_many", spaceId: "s", collectionId: "c", recordIds: ["r"], data: {} }, scope: "records:write" },
+  // Choosing records by a filter would tell a write-only agent what is in them.
+  { tool: "worktable_records_write", request: { action: "update_many", spaceId: "s", collectionId: "c", where: { status: "open" }, data: {} }, scope: "records:write", additionalScopes: ["records:read"] },
   { tool: "worktable_annotations_read", request: { action: "list", spaceId: "s" }, scope: "annotations:read" },
   { tool: "worktable_annotations_read", request: { action: "read", spaceId: "s", annotationId: "a" }, scope: "annotations:read" },
   { tool: "worktable_annotations_read", request: { action: "context", spaceId: "s", annotationId: "a" }, scope: "annotations:read" },
@@ -138,13 +141,5 @@ describe("MCP action-level scope enforcement", () => {
         }
       }
     }
-  })
-
-  it("needs Records read access to choose updates by a filter", () => {
-    const byIds = { action: "update_many", spaceId: "s", collectionId: "c", recordIds: ["r"], data: {} }
-    const byWhere = { action: "update_many", spaceId: "s", collectionId: "c", where: { status: "open" }, data: {} }
-    expect(mcpToolAuthorized("worktable_records_write", byIds, ["records:write"])).toBe(true)
-    expect(mcpToolAuthorized("worktable_records_write", byWhere, ["records:write"])).toBe(false)
-    expect(mcpToolAuthorized("worktable_records_write", byWhere, ["records:write", "records:read"])).toBe(true)
   })
 })

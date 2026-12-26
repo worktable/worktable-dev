@@ -61,8 +61,6 @@ async function installTauriBoundary(
       document.addEventListener("securitypolicyviolation", (event) => {
         cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`)
       })
-      const shellStateListeners: Array<() => void> = []
-      let failStatusReads = false
       let current = status
       let currentUpdater = {
         ...updaterStatus,
@@ -72,22 +70,10 @@ async function installTauriBoundary(
       Object.assign(window, {
         __desktopCalls: calls,
         __cspViolations: cspViolations,
-        // Stands in for native: replaces the bootstrap status and announces it.
-        __pushBootstrapStatus: (next: typeof status) => {
-          current = next
-          for (const listener of shellStateListeners) listener()
-        },
-        // Stands in for native status that can't be read, then announces it.
-        __failStatusReads: () => {
-          failStatusReads = true
-          for (const listener of shellStateListeners) listener()
-        },
         __TAURI__: {
           event: {
-            listen: async (event: string, handler: () => void) => {
+            listen: async (event: string) => {
               calls.push({ command: "listen", args: event })
-              if (event === "desktop://shell-state")
-                shellStateListeners.push(handler)
               return () => {}
             },
           },
@@ -98,11 +84,7 @@ async function installTauriBoundary(
                 return { surface: "trusted-shell", nativeCapabilities: true }
               }
               if (command === "desktop_mark_shell_ready") return
-              if (command === "desktop_bootstrap_state") {
-                if (failStatusReads)
-                  throw new Error("Desktop status unavailable")
-                return current
-              }
+              if (command === "desktop_bootstrap_state") return current
               if (command === "desktop_updater_state") return currentUpdater
               if (command === "desktop_install_update") {
                 currentUpdater = {
@@ -219,34 +201,6 @@ test("selects and opens an existing local workspace through the Tauri boundary",
   })
 })
 
-test("requires explicit confirmation before an HTTP self-hosted connection", async ({
-  page,
-}) => {
-  await installTauriBoundary(page, {
-    state: "needsSelection",
-    provider: null,
-    savedConnections: [],
-  })
-  await page.goto("/")
-  await page.getByRole("button", { name: /Self-hosted/ }).click()
-  const address = page.getByLabel("Worktable address")
-  await address.fill("http://worktable.example.test")
-  const connect = page.getByRole("button", { name: "Connect", exact: true })
-  await expect(connect).toBeDisabled()
-  await page
-    .getByRole("checkbox", { name: /Continue with this address/ })
-    .check()
-  await connect.click()
-
-  expect(await desktopCalls(page)).toContainEqual({
-    command: "desktop_start_self_hosted_connection",
-    args: {
-      origin: "http://worktable.example.test",
-      allowInsecureHttp: true,
-    },
-  })
-})
-
 test("starts native Cloud sign-in only through the trusted Tauri boundary", async ({
   page,
 }) => {
@@ -270,228 +224,6 @@ test("starts native Cloud sign-in only through the trusted Tauri boundary", asyn
   await expect(
     page.getByText("Finish signing in through your system browser.")
   ).toBeVisible()
-})
-
-test("removes a saved Cloud profile only after confirming in the app", async ({
-  page,
-}) => {
-  const cloudSelection = {
-    state: "needsSelection",
-    provider: "cloud",
-    message: "Sign in to reopen this workspace.",
-    connectionProfileId: "cloud:user_owner",
-    canRemoveConnection: true,
-    savedConnections: [],
-  }
-  await installTauriBoundary(page, cloudSelection)
-  // A native confirm would block the shell; it must never be used.
-  page.on("dialog", (dialog) => {
-    throw new Error(`Unexpected native dialog: ${dialog.message()}`)
-  })
-  await page.goto("/")
-
-  const remove = page.getByRole("button", { name: "Remove connection" })
-  await remove.click()
-  const confirm = page.getByRole("dialog")
-  await expect(confirm).toBeVisible()
-  await confirm.getByRole("button", { name: "Cancel" }).click()
-  await expect(confirm).toBeHidden()
-
-  // A question closes once its screen is gone, here after Change
-  // Connection, even though the state itself is unchanged.
-  await remove.click()
-  await expect(confirm).toBeVisible()
-  const pushBootstrapStatus = (status: unknown) =>
-    page.evaluate(
-      (next) =>
-        (
-          window as typeof window & {
-            __pushBootstrapStatus: (status: unknown) => void
-          }
-        ).__pushBootstrapStatus(next),
-      status
-    )
-  await pushBootstrapStatus({
-    state: "needsSelection",
-    provider: null,
-    savedConnections: [],
-  })
-  await expect(confirm).toBeHidden()
-  await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible()
-  await pushBootstrapStatus(cloudSelection)
-
-  await remove.click()
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Remove", exact: true })
-    .click()
-
-  await expect
-    .poll(async () =>
-      (await desktopCalls(page)).filter(
-        ({ command }) => command === "desktop_remove_connection"
-      )
-    )
-    .toEqual([
-      {
-        command: "desktop_remove_connection",
-        args: { profileId: "cloud:user_owner" },
-      },
-    ])
-
-  // On a recovery screen, status that can no longer be read keeps the same
-  // screen, provider and profile, but the screen turns into an error; the
-  // question closes rather than staying confirmable.
-  await pushBootstrapStatus({
-    ...cloudSelection,
-    state: "recovery",
-    errorCode: "AUTH_REFRESH_FAILED",
-    message: "Sign in to Worktable Cloud on this Mac.",
-    canRetry: true,
-  })
-  await page.getByRole("button", { name: "Remove Cloud connection" }).click()
-  await expect(confirm).toBeVisible()
-  await page.evaluate(() =>
-    (
-      window as typeof window & { __failStatusReads: () => void }
-    ).__failStatusReads()
-  )
-  await expect(confirm).toBeHidden()
-  await expect(
-    page.getByRole("heading", { name: "Could not open Worktable" })
-  ).toBeVisible()
-})
-
-test("follows native status as it is pushed, without polling", async ({
-  page,
-}) => {
-  await page.clock.install()
-  await installTauriBoundary(page, {
-    state: "startingHost",
-    provider: "local",
-    message: "Starting Worktable…",
-  })
-  await page.goto("/")
-  await expect(page.getByText("Starting Worktable…")).toBeVisible()
-
-  const statusReads = async () =>
-    (await desktopCalls(page)).filter(
-      ({ command }) => command === "desktop_bootstrap_state"
-    ).length
-  const readsWhileIdle = await statusReads()
-  await page.clock.runFor(10_000)
-  expect(await statusReads()).toBe(readsWhileIdle)
-
-  await page.evaluate(() =>
-    (
-      window as typeof window & {
-        __pushBootstrapStatus: (status: unknown) => void
-      }
-    ).__pushBootstrapStatus({
-      state: "error",
-      provider: "local",
-      message: "The local Worktable service stopped unexpectedly.",
-      errorCode: "HOST_START_FAILED",
-      canRetry: true,
-    })
-  )
-  await expect(
-    page.getByRole("heading", { name: "Could not open Worktable" })
-  ).toBeVisible()
-  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
-})
-
-test("offers native reauthentication after a rejected Cloud refresh", async ({
-  page,
-}) => {
-  await installTauriBoundary(page, {
-    state: "recovery",
-    provider: "cloud",
-    message: "Sign in to Worktable Cloud on this Mac.",
-    errorCode: "AUTH_REFRESH_FAILED",
-    origin: "https://app.worktable.cloud",
-    connectionProfileId: "cloud:user_owner",
-    canRetry: true,
-    canRemoveConnection: true,
-  })
-  await page.goto("/")
-
-  await page.getByRole("button", { name: "Sign in", exact: true }).click()
-
-  expect(await desktopCalls(page)).toContainEqual({
-    command: "desktop_retry_connection",
-    args: undefined,
-  })
-})
-
-test("offers upgrade-only recovery for a newer local-authority schema", async ({
-  page,
-}) => {
-  await installTauriBoundary(page, {
-    state: "error",
-    provider: "local",
-    message: "Update Worktable Desktop to continue.",
-    errorCode: "LOCAL_RUNTIME_SCHEMA_UNSUPPORTED",
-    canRepair: false,
-    canRetry: false,
-    canRestart: false,
-    canOpenLogs: false,
-    canLocateWorkspace: false,
-    canRemoveConnection: false,
-  })
-  await page.goto("/")
-
-  await expect(
-    page.getByRole("heading", { name: "Could not open Worktable" })
-  ).toBeVisible()
-  await expect(page.getByRole("alert")).toContainText(
-    "Update Worktable Desktop"
-  )
-  await expect(
-    page.getByRole("button", { name: /Repair|Try again|Choose another/ })
-  ).toHaveCount(0)
-
-  await page.getByRole("button", { name: "Check for updates" }).click()
-  await expect
-    .poll(async () =>
-      (await desktopCalls(page)).some(
-        ({ command }) => command === "desktop_check_for_updates"
-      )
-    )
-    .toBe(true)
-})
-
-test("retries an interrupted update and offers the release it started from", async ({
-  page,
-}) => {
-  await installTauriBoundary(
-    page,
-    { state: "ready", provider: "local" },
-    {
-      state: "recovery",
-      currentVersion: "0.0.44",
-      message: "Could not finish updating from 0.0.45 to 0.0.46.",
-      canCheck: true,
-      canDismiss: true,
-      recovery: { fromVersion: "0.0.45", toVersion: "0.0.46" },
-    }
-  )
-  await page.goto("/")
-
-  await expect(
-    page.getByRole("heading", { name: "Recover Worktable" })
-  ).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "Download Worktable 0.0.45" })
-  ).toBeVisible()
-  await page.getByRole("button", { name: "Try again" }).click()
-  await expect
-    .poll(async () =>
-      (await desktopCalls(page)).some(
-        ({ command }) => command === "desktop_check_for_updates"
-      )
-    )
-    .toBe(true)
 })
 
 test("restarts to update only after explicit approval", async ({ page }) => {

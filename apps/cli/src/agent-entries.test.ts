@@ -10,7 +10,7 @@ import {
   listTokens,
 } from "@worktable/server/runtime"
 import { createDefaultConfig, setClientState, writeConfig } from "./config.ts"
-import { migrateOlderSetups, removeClient, setupManagedClients, worktablesKeptOnRemove } from "./mcp.ts"
+import { migrateOlderSetups, setupManagedClients, removeClient, worktablesKeptOnRemove } from "./mcp.ts"
 
 // Codex and Claude Code each had an entry for this computer's Worktable and
 // one for Acme, each with its own key, beside servers the person added. With

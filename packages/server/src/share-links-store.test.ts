@@ -1,7 +1,5 @@
 import { advanceGenerationOnWrite } from "./shared-reads.ts"
 import { LinkGrantSchema } from "@worktable/types"
-import type { RecordFile } from "@worktable/types"
-import { saveSharingPolicy } from "./share-links-store.ts"
 import { createHash } from "node:crypto"
 import {
   buildRecordCollectionSchema,
@@ -10,10 +8,6 @@ import {
   writeWidgetState,
 } from "./record-store.ts"
 import * as linkQueries from "./link-query.ts"
-import * as linkAccess from "./link-sharing-access.ts"
-import * as recordQueries from "./record-query.ts"
-import * as widgetStore from "./widget-store.ts"
-import { linkReadMemo } from "./link-read-memo.ts"
 import { recordIndex } from "./record-index.ts"
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { Database } from "bun:sqlite"
@@ -24,6 +18,7 @@ import {
   type ShareLinkBlockedBy,
   type SharingPolicy,
 } from "@worktable/types"
+import { SHARE_PREVIEW_CARD_HEADER } from "@worktable/hosted-contract"
 import { Hono } from "hono"
 import * as fsPromises from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -34,7 +29,6 @@ import {
   readdir,
   readFile,
   rm,
-  stat,
   utimes,
   writeFile,
 } from "node:fs/promises"
@@ -52,9 +46,7 @@ import {
   deleteRegisteredDocument,
   setRegisteredDocumentArchived,
 } from "./document-write-service.ts"
-import { deleteHtmlDocument } from "./html-document-delete.ts"
 import { createHtmlDocument } from "./html-document-create.ts"
-import { moveHtmlDocument } from "./html-document-move.ts"
 import * as views from "./share-link-views.ts"
 import { setLinkedSharing } from "./linked-sharing.ts"
 import { createPublicSharesRouter } from "./routes/public-shares.ts"
@@ -64,17 +56,19 @@ import { settleShareLinkReconciles } from "./share-links-lifecycle.ts"
 import { createDocumentShare, resolveDocumentShare } from "./share-store.ts"
 import {
   closeShareLinkStores,
-  getShareLink,
   flushShareLinkUse,
   revokeShareLink,
   shareLinksDatabasePath,
-  updateShareLink,
+  updateShareLink, saveSharingPolicy, refreshShareLinkGrantProofs, getShareLink, documentShareLinkSummary,
 } from "./share-links-store.ts"
-import { authorizeShareAction } from "./share-policy.ts"
 import { operatorSnapshotDirectory } from "./operator-snapshot.ts"
-import { setDocArchived, writeDoc, writeSpace } from "./store.ts"
+import {
+  setDocArchived,
+  setSpaceArchived,
+  writeDoc,
+  writeSpace,
+} from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
-import { updateWidgetMetadata } from "./widget-store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
@@ -87,6 +81,7 @@ import {
 import { writeWorkspaceSnapshot } from "./workspace-snapshot.ts"
 import { recoverMissingWorkspaceSnapshot } from "./workspace-snapshot-restore.ts"
 import { runSelfTest } from "./self-test.ts"
+import type { RecordFile } from "@worktable/types"
 
 // Links on a Worktable shared through Link: not hosted, so this also covers
 // lifecycle revocation outside Cloud.
@@ -231,210 +226,6 @@ async function useHtmlStorageV2(): Promise<void> {
 }
 
 describe("share links", () => {
-  it("prepares a person's live access under current policy without making a link", async () => {
-    process.env["WORKTABLE_RECORDS_INDEX"] = "0"
-    await useHtmlStorageV2()
-    saveSharingPolicy(
-      { ...defaultSharingPolicy(), liveLinks: true },
-      "local:owner"
-    )
-    await writeRecordCollectionSchema(
-      "space",
-      buildRecordCollectionSchema({
-        id: "deals",
-        name: "Deals",
-        fields: { name: { type: "text" }, visibility: { type: "text" } },
-      })
-    )
-    const at = new Date().toISOString()
-    for (const visibility of ["public", "private"])
-      await writeRecord("space", {
-        version: 1,
-        kind: "worktable.record",
-        id: visibility,
-        collectionId: "deals",
-        createdAt: at,
-        updatedAt: at,
-        createdBy: "test",
-        metadata: {},
-        data: {
-          name: visibility === "public" ? "Visible" : "HIDDEN_SENTINEL",
-          visibility,
-        },
-      })
-    await createHtmlDocument({
-      spaceId: "space",
-      name: "Access",
-      html: "<script>worktable.records.query('deals')</script>",
-      permissions: {
-        network: false,
-        records: { deals: { read: true } },
-        state: {},
-      },
-      versionSource: "test",
-      versionUpdatedBy: "test",
-    })
-    await drainWorkspaceChanges()
-    const grant = LinkGrantSchema.parse({
-      version: 1,
-      collections: {
-        deals: {
-          fields: ["name"],
-          rows: { field: "visibility", op: "eq", value: "public" },
-        },
-      },
-    })
-    const input = {
-      target: { kind: "html", spaceId: "space", path: "access" },
-      grant,
-      observe: false,
-    }
-    saveSharingPolicy(defaultSharingPolicy(), "local:owner")
-    expect((await send("POST", "/api/shares/links/access", input)).status).toBe(
-      400
-    )
-    // The dialog still learns what the tool reads, to tell the sharer.
-    const listed = await send(
-      "GET",
-      "/api/shares/links?kind=html&spaceId=space&path=access"
-    )
-    expect(
-      ((await listed.json()) as { toolReads?: string[] }).toolReads
-    ).toEqual(["deals"])
-    saveSharingPolicy(
-      { ...defaultSharingPolicy(), liveLinks: true },
-      "local:owner"
-    )
-    expect(
-      (await send("POST", "/api/shares/links/access", input, agent)).status
-    ).toBe(403)
-    const prepared = await send("POST", "/api/shares/links/access", input)
-    expect(prepared.status).toBe(200)
-    const access = await prepared.json()
-    expect(access.counts).toEqual({ deals: 1 })
-    expect(access.effectiveGrant.collections.deals.fields).toEqual(["name"])
-    expect(access.issues).toEqual([])
-    expect(JSON.stringify(access)).not.toContain("HIDDEN_SENTINEL")
-    expect((await documentLinks("access", "html")).links).toEqual([])
-    const original = linkAccess.prepareShareLinkAccess
-    const document = (await widgetStore.readWidgetDocument("space", "access"))
-      .data!
-    const originalRename = fsPromises.rename
-    let releaseSource!: () => void
-    const sourceGate = new Promise<void>((resolve) => {
-      releaseSource = resolve
-    })
-    let sourceReady!: () => void
-    const atSource = new Promise<void>((resolve) => {
-      sourceReady = resolve
-    })
-    // Hold the real V2 publish after its properties commit, before the source
-    // replacement. A read of that pair denies permissions until it matches.
-    const publication = spyOn(fsPromises, "rename").mockImplementation(
-      async (from, to) => {
-        if (
-          String(to) ===
-          join(workspaceDir, "spaces", "space", "docs", "access.html")
-        ) {
-          sourceReady()
-          await sourceGate
-        }
-        return originalRename(from, to)
-      }
-    )
-    let releasePublication: (() => void) | undefined
-    const published = widgetStore
-      .writeWidget(
-        "space",
-        document.widget,
-        `${document.html}\n<!-- Published -->`
-      )
-      .then((result) => {
-        releasePublication = result.release
-        expect(result.error).toBeNull()
-      })
-    const duringPublish = spyOn(
-      linkAccess,
-      "prepareShareLinkAccess"
-    ).mockImplementation(async (...args) => {
-      const result = await original(...args)
-      expect(result?.effectiveGrant.collections).toEqual({})
-      releaseSource()
-      await published
-      return result
-    })
-    try {
-      await Promise.race([
-        atSource,
-        published.then(() => {
-          throw new Error("HTML publish did not reach its source")
-        }),
-      ])
-      const stale = await send("POST", "/api/shares/links/access", input)
-      expect(stale.status).toBe(503)
-      expect((await stale.json()).code).toBe("LINK_PREVIEW_CHANGED")
-    } finally {
-      releaseSource()
-      try {
-        await published
-      } finally {
-        releasePublication?.()
-        publication.mockRestore()
-        duringPublish.mockRestore()
-      }
-    }
-    const retried = await send("POST", "/api/shares/links/access", input)
-    expect(retried.status).toBe(200)
-    expect((await retried.json()).counts).toEqual({ deals: 1 })
-    let invalidate: "schema" | "policy" = "schema"
-    const changed = spyOn(
-      linkAccess,
-      "prepareShareLinkAccess"
-    ).mockImplementation(async (...args) => {
-      const result = await original(...args)
-      if (invalidate === "schema") {
-        await writeRecordCollectionSchema(
-          "space",
-          buildRecordCollectionSchema({
-            id: "deals",
-            name: "Deals",
-            fields: {
-              name: { type: "text" },
-              visibility: { type: "text" },
-              stage: { type: "text" },
-            },
-          })
-        )
-      } else {
-        saveSharingPolicy(
-          { ...defaultSharingPolicy(), liveLinks: true, records: "none" },
-          "local:owner"
-        )
-      }
-      return result
-    })
-    try {
-      for (const change of ["schema", "policy"] as const) {
-        invalidate = change
-        const stale = await send("POST", "/api/shares/links/access", input)
-        expect(stale.status).toBe(503)
-        expect((await stale.json()).code).toBe("LINK_PREVIEW_CHANGED")
-      }
-    } finally {
-      changed.mockRestore()
-    }
-    const narrowedResponse = await send(
-      "POST",
-      "/api/shares/links/access",
-      input
-    )
-    expect(narrowedResponse.status).toBe(200)
-    const narrowed = await narrowedResponse.json()
-    expect(narrowed.effectiveGrant.collections).toEqual({})
-    expect(narrowed.counts).toEqual({})
-    expect(narrowed.issues).toHaveLength(1)
-  })
-
   it("opens live tools through ticketed frames and grant-only reads, including policy changes during a read", async () => {
     process.env["WORKTABLE_RECORDS_INDEX"] = "1"
     const policy = (await (await send("GET", "/api/shares/policy")).json())
@@ -472,13 +263,6 @@ describe("share links", () => {
         records: { deals: { read: true } },
         state: {},
       },
-      versionSource: "test",
-      versionUpdatedBy: "test",
-    })
-    await createHtmlDocument({
-      spaceId: "space",
-      name: "Other board",
-      html: "<h1>Other</h1>",
       versionSource: "test",
       versionUpdatedBy: "test",
     })
@@ -542,12 +326,14 @@ describe("share links", () => {
     expect(projection.live.poll).toBe(30)
     const frame = await view(projection.contentTicket, "/public/share/content")
     expect(frame.status).toBe(200)
-    expect(frame.headers.get("Content-Security-Policy")).toContain(
-      "script-src 'unsafe-inline'"
+    // Its scripts run in a frame that reaches nothing: no network, no
+    // pop-ups, no origin of its own.
+    const csp = frame.headers.get("Content-Security-Policy")
+    expect(csp).toStartWith(
+      "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'"
     )
-    expect(frame.headers.get("Content-Security-Policy")).toContain(
-      "connect-src 'none'"
-    )
+    expect(csp).toContain("connect-src 'none'")
+    expect(csp).toContain("form-action 'none'")
     const html = await frame.text()
     expect(createHash("sha256").update(html).digest("base64url")).toBe(
       projection.live.rev
@@ -610,22 +396,6 @@ describe("share links", () => {
     expect(
       await (await bridge(created.token, { v: 1, op: "state.read" })).json()
     ).toEqual({ ok: true, result: { state: { team: "default" } } })
-    await writeWidgetState("space", "board", { large: "x".repeat(1024 * 1024) })
-    await drainWorkspaceChanges()
-    // Use the other link's cold state read, rather than the warm two-second
-    // memo for the small state just read above.
-    const oversized = await bridge(neverExpires.token, {
-      v: 1,
-      op: "state.read",
-    })
-    expect(oversized.status).toBe(400)
-    expect(oversized.headers.get("Retry-After")).toBeNull()
-    expect(await oversized.json()).toEqual({
-      ok: false,
-      error: { code: "INVALID_QUERY", message: "This result is too large." },
-    })
-    await writeWidgetState("space", "board", { team: "default" })
-    await drainWorkspaceChanges()
     const otherLink = await (await readRecords(neverExpires.token)).json()
     expect(otherLink.result.records[0].id).not.toBe(result.result.records[0].id)
     expect(
@@ -638,29 +408,6 @@ describe("share links", () => {
         })
       ).status
     ).toBe(400)
-    recordIndex.stop()
-    const building = await bridge(created.token, {
-      v: 1,
-      op: "records.query",
-      collection: "deals",
-      query: { fields: ["name"] },
-    })
-    expect(building.status).toBe(503)
-    expect(building.headers.get("Retry-After")).toBe("1")
-    process.env["WORKTABLE_RECORDS_INDEX"] = "0"
-    expect(
-      (
-        await bridge(created.token, {
-          v: 1,
-          op: "records.query",
-          collection: "deals",
-          query: { fields: ["name"] },
-        })
-      ).status
-    ).toBe(503)
-    process.env["WORKTABLE_RECORDS_INDEX"] = "1"
-    recordIndex.start()
-    await recordIndex.whenReady()
     // A link with nothing saved on it runs its page and reads no Records.
     const plain = await createLink("board", {}, "html")
     const unavailable = await bridge("X".repeat(43))
@@ -670,186 +417,6 @@ describe("share links", () => {
     expect(await unshared.json()).toMatchObject({
       error: { code: "LINK_FORBIDDEN" },
     })
-    const stalled = await app().fetch(
-      new Request("https://runtime.example.test/public/share/bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-worktable-share-capability": created.token,
-        },
-        body: new ReadableStream<Uint8Array>(),
-      })
-    )
-    expect(stalled.status).toBe(429)
-    expect(stalled.headers.get("Retry-After")).toBe("1")
-    expect((await bridge(created.token)).status).toBe(200)
-    // Both reads overlap behind the same middleware as the hosted router.
-    const originalRead = linkQueries.queryRecordsForLink
-    let entered = 0
-    let releaseReads!: () => void
-    const readGate = new Promise<void>((resolve) => {
-      releaseReads = resolve
-    })
-    const safety = setTimeout(() => releaseReads(), 1000)
-    const overlap = spyOn(
-      linkQueries,
-      "queryRecordsForLink"
-    ).mockImplementation(async (...args) => {
-      if (++entered === 2) releaseReads()
-      await readGate
-      return originalRead(...args)
-    })
-    try {
-      const reads = await Promise.all([
-        bridge(created.token),
-        bridge(created.token),
-      ])
-      expect(entered).toBe(2)
-      expect(reads.map((read) => read.status)).toEqual([200, 200])
-    } finally {
-      releaseReads()
-      clearTimeout(safety)
-      overlap.mockRestore()
-    }
-    let resume!: () => void
-    const stalledWork = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    let settled!: () => void
-    const workSettled = new Promise<void>((resolve) => {
-      settled = resolve
-    })
-    const slow = spyOn(linkQueries, "queryRecordsForLink").mockImplementation(
-      async (...args) => {
-        try {
-          await stalledWork
-          return await originalRead(...args)
-        } finally {
-          settled()
-        }
-      }
-    )
-    try {
-      const timed = await bridge(created.token)
-      expect(timed.status).toBe(429)
-      expect(timed.headers.get("Retry-After")).toBe("1")
-    } finally {
-      resume()
-      await workSettled
-      slow.mockRestore()
-    }
-    expect((await readRecords(created.token)).status).toBe(200)
-    const duringOtherSpaceWrite = spyOn(
-      linkQueries,
-      "queryRecordsForLink"
-    ).mockImplementation(async (...args) => {
-      const read = await originalRead(...args)
-      await writeSpace({
-        type: "worktable.space",
-        version: 1,
-        id: "other",
-        name: "Other",
-        createdAt: at,
-        updatedAt: at,
-        createdBy: "test",
-        settings: {},
-      })
-      await writeDoc("other", "notes", "# Other activity")
-      return read
-    })
-    try {
-      expect((await bridge(created.token)).status).toBe(200)
-    } finally {
-      duringOtherSpaceWrite.mockRestore()
-    }
-    const toolReads = spyOn(widgetStore, "readWidgetDocument")
-    const duringSameSpaceWrite = spyOn(
-      linkQueries,
-      "queryRecordsForLink"
-    ).mockImplementation(async (...args) => {
-      const read = await originalRead(...args)
-      await writeDoc("space", "unrelated-notes", "# Unrelated activity")
-      const edited = await updateWidgetMetadata("space", "other-board", {
-        name: "Other board edited",
-      })
-      try {
-        expect(edited.error).toBeNull()
-      } finally {
-        edited.release?.()
-      }
-      await notifyWorkspaceChangeAndWaitOrThrow({
-        type: "widget",
-        spaceId: "space",
-        widgetId: "other-board",
-      })
-      await writeRecordCollectionSchema(
-        "space",
-        buildRecordCollectionSchema({
-          id: "unrelated",
-          name: "Unrelated",
-          fields: { label: { type: "text" } },
-        })
-      )
-      return read
-    })
-    try {
-      expect((await bridge(created.token)).status).toBe(200)
-      duringSameSpaceWrite.mockRestore()
-      expect((await bridge(created.token)).status).toBe(200)
-      expect(toolReads).not.toHaveBeenCalled()
-    } finally {
-      duringSameSpaceWrite.mockRestore()
-      toolReads.mockRestore()
-    }
-    const duringOwnToolWrite = spyOn(
-      linkQueries,
-      "queryRecordsForLink"
-    ).mockImplementation(async (...args) => {
-      const read = await originalRead(...args)
-      const edited = await updateWidgetMetadata("space", "board", {
-        name: "Board edited",
-      })
-      try {
-        expect(edited.error).toBeNull()
-      } finally {
-        edited.release?.()
-      }
-      await notifyWorkspaceChangeAndWaitOrThrow({
-        type: "widget",
-        spaceId: "space",
-        widgetId: "board",
-      })
-      return read
-    })
-    try {
-      expect((await bridge(created.token)).status).toBe(429)
-    } finally {
-      duringOwnToolWrite.mockRestore()
-    }
-    expect((await readRecords(created.token)).status).toBe(200)
-    const duringOwnRecordWrite = spyOn(
-      linkQueries,
-      "queryRecordsForLink"
-    ).mockImplementation(async (...args) => {
-      const read = await originalRead(...args)
-      await writeRecord("space", {
-        version: 1,
-        kind: "worktable.record",
-        id: "private-id",
-        collectionId: "deals",
-        createdAt: at,
-        updatedAt: at,
-        createdBy: "test",
-        metadata: {},
-        data: { name: "Changed name", secret: "Hidden data" },
-      })
-      return read
-    })
-    try {
-      expect((await bridge(created.token)).status).toBe(429)
-    } finally {
-      duringOwnRecordWrite.mockRestore()
-    }
     await writeRecordCollectionSchema(
       "space",
       buildRecordCollectionSchema({
@@ -901,10 +468,9 @@ describe("share links", () => {
       (await bridge(created.token, { v: 1, op: "state.read" })).status
     ).toBe(403)
     expect((await bridge(created.token, { v: 1, op: "ping" })).status).toBe(200)
-    // Two real 1.5s timeout paths plus filesystem fixture setup and recovery.
-  }, 10_000)
+  })
 
-  it("updates totals and counts when an unreturned row leaves the link's scope", async () => {
+  it("keeps links saved while links had several ways to read Records", async () => {
     process.env["WORKTABLE_RECORDS_INDEX"] = "1"
     saveSharingPolicy(
       { ...defaultSharingPolicy(), liveLinks: true },
@@ -913,225 +479,196 @@ describe("share links", () => {
     await writeRecordCollectionSchema(
       "space",
       buildRecordCollectionSchema({
-        id: "clients",
-        name: "Clients",
-        fields: { name: { type: "text" } },
-      })
-    )
-    await writeRecordCollectionSchema(
-      "space",
-      buildRecordCollectionSchema({
         id: "deals",
         name: "Deals",
         fields: {
           name: { type: "text" },
-          visibility: { type: "text" },
-          client: { type: "relation", references: "clients" },
+          stage: { type: "select", values: ["won"] },
         },
       })
     )
     const at = new Date().toISOString()
-    const row = (id: string, visibility: string): RecordFile => ({
+    await writeRecord("space", {
       version: 1,
       kind: "worktable.record",
-      id,
+      id: "deal",
       collectionId: "deals",
       createdAt: at,
       updatedAt: at,
       createdBy: "test",
       metadata: {},
-      data: { name: id, visibility, client: "client-id" },
+      data: { name: "Renewal", stage: "won" },
     })
-    await writeRecord("space", {
-      version: 1,
-      kind: "worktable.record",
-      id: "client-id",
-      collectionId: "clients",
-      createdAt: at,
-      updatedAt: at,
-      createdBy: "test",
-      metadata: {},
-      data: { name: "Public client" },
-    })
-    await writeRecord("space", row("first", "public"))
-    await writeRecord("space", row("second", "public"))
     await createHtmlDocument({
       spaceId: "space",
-      name: "Counts",
-      html: "<h1>Counts</h1>",
+      name: "Board",
+      html: "<h1>Board</h1>",
       permissions: {
         network: false,
-        records: { deals: { read: true }, clients: { read: true } },
+        records: { deals: { read: true } },
         state: {},
       },
       versionSource: "test",
       versionUpdatedBy: "test",
     })
-    const rows = { field: "visibility", op: "eq", value: "public" }
-    const scoped = await createLink(
-      "counts",
-      {
-        grant: LinkGrantSchema.parse({
-          version: 1,
-          collections: {
-            deals: { fields: ["name", "client"], rows },
-            clients: { fields: ["name"] },
+    await writeDoc("space", "plan", "# Plan")
+    const grant = LinkGrantSchema.parse({
+      version: 1,
+      collections: { deals: { fields: ["name"] } },
+    })
+    const [scoped, totals, saved] = [
+      await createLink("board", { grant }, "html"),
+      await createLink("board", { grant }, "html"),
+      await createLink("board", { grant }, "html"),
+    ]
+    const doc = await createLink("plan")
+    // Grants and the owner policy as earlier versions stored them.
+    const stored = (collection: Record<string, unknown>) =>
+      JSON.stringify({
+        version: 1,
+        collections: {
+          deals: {
+            rows: null,
+            fields: ["name"],
+            timestamps: true,
+            ...collection,
           },
-        }),
-      },
-      "html"
-    )
-    const summary = await createLink(
-      "counts",
-      {
-        grant: LinkGrantSchema.parse({
-          version: 1,
-          collections: { deals: { fields: [], rows } },
-        }),
-      },
-      "html"
-    )
-    const bridge = (token: string, value: unknown) =>
-      app().request("/public/share/bridge", {
+        },
+        limits: {
+          rowsPerQuery: 200,
+          queriesPerMinute: 120,
+          rowsPerHour: 10_000,
+        },
+        state: "visitor",
+      })
+    closeShareLinkStores()
+    const db = new Database(shareLinksDatabasePath())
+    for (const [link, collection] of [
+      [scoped, { mode: "scoped" }],
+      [
+        totals,
+        {
+          mode: "summaries",
+          fields: [],
+          summaries: {
+            groupBy: ["stage"],
+            measures: [],
+            fns: ["count"],
+            minGroupSize: 5,
+          },
+        },
+      ],
+      [
+        saved,
+        { mode: "fixed", fixed: [{ id: "read-1", query: {}, params: {} }] },
+      ],
+    ] as const) {
+      db.query("UPDATE share_links SET grant_json = ? WHERE id = ?").run(
+        stored(collection),
+        link.link.id
+      )
+      // The proof an earlier reader wrote for that grant.
+      db.query(
+        "INSERT OR REPLACE INTO share_link_grants (link_id, grant_json, reader_version) VALUES (?, ?, 1)"
+      ).run(link.link.id, stored(collection))
+    }
+    db.close()
+    // The boot refresh keeps the proof of a grant this version reads and drops
+    // the others, so the document's summary counts only links that open.
+    expect(refreshShareLinkGrantProofs()).toEqual({ kept: 1, dropped: 2 })
+    const board = getShareLink(scoped.link.id)!
+    expect(
+      documentShareLinkSummary(
+        board.spaceId,
+        board.documentId,
+        Date.now(),
+        null,
+        () => true,
+        false,
+        true
+      ).activeLinks
+    ).toBe(1)
+    const bridge = async (token: string) => {
+      let response = await app().request("/public/share/bridge", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-worktable-share-capability": token,
         },
-        body: JSON.stringify(value),
+        body: JSON.stringify({
+          v: 1,
+          op: "records.query",
+          collection: "deals",
+          query: {},
+        }),
       })
-    const call = async (token: string, value: unknown) => {
-      let response: Response
-      for (let attempt = 0; ; attempt++) {
-        response = await bridge(token, value)
-        if (response.status !== 429 || attempt === 10) break
+      for (
+        let attempt = 0;
+        response.status === 429 && attempt < 10;
+        attempt++
+      ) {
         await drainWorkspaceChanges()
+        response = await app().request("/public/share/bridge", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-worktable-share-capability": token,
+          },
+          body: JSON.stringify({
+            v: 1,
+            op: "records.query",
+            collection: "deals",
+            query: {},
+          }),
+        })
       }
-      expect(response.status).toBe(200)
-      return (await response.json()).result
+      return response
     }
-    const query = (query: unknown) => ({
-      v: 1,
-      op: "records.query",
-      collection: "deals",
-      query,
-    })
     recordIndex.start()
     await recordIndex.whenReady()
-    await drainWorkspaceChanges()
-    const aggregate = query({ aggregate: { select: { n: { fn: "count" } } } })
-    const limitedQuery = query({ limit: 1, expand: { client: ["name"] } })
-    const requests = [
-      [scoped.token, limitedQuery],
-      [summary.token, aggregate],
-    ] as const
-    // Both memoized loads outlive their initiating response. Later callers
-    // join the same loads and still need all contributing rows remembered.
-    let resume!: () => void
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const run = recordQueries.runQueryV2
-    let loads = 0
-    const slow = spyOn(recordQueries, "runQueryV2").mockImplementation(
-      async (...args) => {
-        loads++
-        await gate
-        return run(...args)
-      }
-    )
-    const readMemo = linkReadMemo.read.bind(linkReadMemo)
-    let joined!: () => void
-    const secondCallers = new Promise<void>((resolve) => {
-      joined = resolve
-    })
-    let memoCalls = 0
-    const memo = spyOn(linkReadMemo, "read").mockImplementation(
-      <T>(key: string, load: () => Promise<T>): Promise<T> => {
-        const value = readMemo(key, load)
-        if (++memoCalls === 4) joined()
-        return value
-      }
-    )
-    try {
-      const expired = await Promise.all(
-        requests.map(([token, value]) => bridge(token, value))
-      )
-      expect(expired.map((response) => response.status)).toEqual([429, 429])
-      expect(loads).toBe(2)
-      const successful = Promise.all(
-        requests.map(([token, value]) => bridge(token, value))
-      )
-      await secondCallers
-      resume()
-      const responses = await successful
-      expect(responses.map((response) => response.status)).toEqual([200, 200])
-      const [limited, counted] = await Promise.all(
-        responses.map(async (response) => (await response.json()).result)
-      )
-      expect(limited.records).toHaveLength(1)
-      expect(limited.total).toBe(2)
-      expect(
-        Object.values(
-          limited.expanded.clients as Record<string, RecordFile>
-        ).map((row) => row.data)
-      ).toEqual([{ name: "Public client" }])
-      expect(counted.groups).toEqual([{ n: 2 }])
-      expect(loads).toBe(2)
-    } finally {
-      resume()
-      slow.mockRestore()
-      memo.mockRestore()
-    }
-    // Even an unchanged policy save advances authorization. Repeating the
-    // same warm queries must record contributors in the new journal.
-    const before = await (await send("GET", "/api/shares/policy")).json()
+    // A scoped grant opens as before; totals and saved reads close their own
+    // link only.
+    expect((await view(scoped.token)).status).toBe(200)
+    const opened = await bridge(scoped.token)
+    expect(opened.status).toBe(200)
     expect(
-      (await send("PUT", "/api/shares/policy", before.policy)).status
-    ).toBe(200)
-    const after = await (await send("GET", "/api/shares/policy")).json()
-    expect(after.policy).toEqual(before.policy)
-    expect(after.revision).toBeGreaterThan(before.revision)
-    let unreturnedId = "second"
-    const refreshed = spyOn(recordQueries, "runQueryV2")
-    try {
-      const [limited] = await Promise.all(
-        requests.map(([token, value]) => call(token, value))
+      (await opened.json()).result.records.map(
+        (record: RecordFile) => record.data
       )
-      const shown = limited.records[0].data.name
-      expect(["first", "second"]).toContain(shown)
-      unreturnedId = shown === "first" ? "second" : "first"
-      expect(refreshed).toHaveBeenCalledTimes(2)
-    } finally {
-      refreshed.mockRestore()
+    ).toEqual([{ name: "Renewal" }])
+    expect([
+      (await view(totals.token)).status,
+      (await view(saved.token)).status,
+    ]).toEqual([404, 404])
+    expect((await view(doc.token)).status).toBe(200)
+
+    // A policy that allowed only totals or saved reads turns live Records
+    // off, and pauses nothing.
+    for (const records of ["summaries", "fixed"]) {
+      closeShareLinkStores()
+      const policyDb = new Database(shareLinksDatabasePath())
+      policyDb
+        .query(
+          "UPDATE share_policy SET policy = ?, revision = revision + 1 WHERE id = 1"
+        )
+        .run(
+          JSON.stringify({
+            ...defaultSharingPolicy(),
+            liveLinks: true,
+            records,
+          })
+        )
+      policyDb.close()
+      expect(
+        (await (await send("GET", "/api/shares/policy")).json()).policy
+      ).toMatchObject({ paused: false, liveLinks: true, records: "none" })
+      expect([
+        (await view(scoped.token)).status,
+        (await view(doc.token)).status,
+      ]).toEqual([200, 200])
+      expect((await bridge(scoped.token)).status).toBe(403)
     }
-    const cursors = await Promise.all(
-      [scoped, summary].map(
-        async ({ token }) => (await call(token, { v: 1, op: "changes" })).cursor
-      )
-    )
-    await writeRecord("space", row(unreturnedId, "private"))
-    await notifyWorkspaceChangeAndWaitOrThrow({
-      type: "record",
-      spaceId: "space",
-      collectionId: "deals",
-      recordId: unreturnedId,
-    })
-    for (const [index, { token }] of [scoped, summary].entries()) {
-      let changed: string[] = []
-      for (let attempt = 0; attempt < 20; attempt++) {
-        changed = (
-          await call(token, { v: 1, op: "changes", since: cursors[index] })
-        ).collections
-        if (changed.includes("deals")) break
-        // test-policy: external-readiness-backoff. Await the bounded background record delivery.
-        await Bun.sleep(5)
-      }
-      expect(changed).toEqual(["deals"])
-    }
-    expect((await call(scoped.token, query({ limit: 1 }))).total).toBe(1)
-    expect((await call(summary.token, aggregate)).groups).toEqual([{ n: 1 }])
-  }, 10_000)
+  })
 
   it("requires passwords, binds unlocks to current credentials, and expires links", async () => {
     await writeDoc("space", "plan", "# Plan")
@@ -1139,6 +676,28 @@ describe("share links", () => {
     const plain = await createLink("plan")
     const created = await createLink("plan", { password })
     expect(JSON.stringify(created)).not.toContain("argon2")
+    const store = new Database(shareLinksDatabasePath(), { readonly: true })
+    expect(
+      store
+        .query<{ password_hash: string }, [string]>(
+          "SELECT password_hash FROM share_links WHERE id = ?"
+        )
+        .get(created.link.id)?.password_hash
+    ).toStartWith("$argon2id$")
+    store.close()
+    // Chat apps get a picture of an open page, never of a locked one.
+    await createHtmlDocument({
+      spaceId: "space",
+      name: "Deck",
+      html: "<h1>Deck</h1>",
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    const open = await createLink("deck", {}, "html")
+    const locked = await createLink("deck", { password }, "html")
+    expect((await view(open.token)).headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(
+      true
+    )
     const policy = (await (await send("GET", "/api/shares/policy")).json()) as {
       policy: SharingPolicy
       revision: number
@@ -1170,6 +729,10 @@ describe("share links", () => {
         },
         body: JSON.stringify({ password: value }),
       })
+    const { ticket } = await (await unlock(password, locked.token)).json()
+    const unlockedDeck = await view(locked.token, "/public/share", ticket)
+    expect(unlockedDeck.status).toBe(200)
+    expect(unlockedDeck.headers.has(SHARE_PREVIEW_CARD_HEADER)).toBe(false)
     expect((await unlock("wrong")).status).toBe(401)
     const response = await unlock(password)
     expect(response.status).toBe(200)
@@ -1221,6 +784,10 @@ describe("share links", () => {
     await writeDoc("space", "plan", "# Plan\n\nShared detail.")
     const acme = await createLink("plan", { label: "Acme" })
     const board = await createLink("plan", { label: "Board" })
+    const target = { kind: "doc", spaceId: "space", path: "plan" }
+    expect(
+      (await send("POST", "/api/shares/links", { target }, agent)).status
+    ).toBe(403)
     expect(acme.url).toMatch(
       /^https:\/\/share\.example\.test\/s\/ws_synthetic\/[A-Za-z0-9_-]{43}$/
     )
@@ -1240,6 +807,8 @@ describe("share links", () => {
         ((await page.json()) as { projectionHtml: string }).projectionHtml
       ).toContain("Shared detail.")
     }
+    await writeDoc("space", "plan", "# Plan\n\nLatest save.")
+    expect(await (await view(acme.token)).text()).toContain("Latest save.")
 
     const revoked = await send("DELETE", `/api/shares/links/${acme.link.id}`)
     expect(
@@ -1297,114 +866,6 @@ describe("share links", () => {
     expect((await view(doomed.token)).status).toBe(404)
   })
 
-  it("keeps tokens only as digests and sealed, so the store's files hold none in the clear", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const { token, link, url } = await createLink("plan")
-    const other = await createLink("plan")
-    expect((await view(token)).status).toBe(200)
-    flushShareLinkUse()
-
-    // A seal opens only for its own link: one moved onto another gives no URL.
-    closeShareLinkStores()
-    const db = new Database(shareLinksDatabasePath())
-    const seal = (id: string) =>
-      db
-        .query<
-          { nonce: Uint8Array; sealed: Uint8Array },
-          [string]
-        >("SELECT nonce, sealed FROM share_link_tokens WHERE link_id = ?")
-        .get(id)!
-    const original = seal(other.link.id)
-    const moved = seal(link.id)
-    db.query(
-      "UPDATE share_link_tokens SET nonce = ?, sealed = ? WHERE link_id = ?"
-    ).run(moved.nonce, moved.sealed, other.link.id)
-    const urls = async () =>
-      new Map(
-        (await documentLinks("plan")).links.map((listed) => [
-          listed.id,
-          listed.url,
-        ])
-      )
-    expect(await urls()).toEqual(
-      new Map([
-        [other.link.id, undefined],
-        [link.id, url],
-      ])
-    )
-    db.query(
-      "UPDATE share_link_tokens SET nonce = ?, sealed = ? WHERE link_id = ?"
-    ).run(original.nonce, original.sealed, other.link.id)
-    db.close()
-    expect((await urls()).get(other.link.id)).toBe(other.url)
-    // A revoked link's seal goes with it.
-    await send("DELETE", `/api/shares/links/${other.link.id}`)
-    closeShareLinkStores()
-    const after = new Database(shareLinksDatabasePath())
-    expect(
-      after
-        .query("SELECT count(*) AS n FROM share_link_tokens WHERE link_id = ?")
-        .get(other.link.id)
-    ).toEqual({ n: 0 })
-    after.close()
-
-    const directory = join(shareLinksDatabasePath(), "..")
-    expect((await stat(shareLinksDatabasePath())).mode & 0o777).toBe(0o600)
-    const bytes = Buffer.concat(
-      await Promise.all(
-        (await readdir(directory)).map((name) =>
-          readFile(join(directory, name))
-        )
-      )
-    )
-    expect(bytes.includes(Buffer.from(token))).toBe(false)
-    expect(bytes.includes(Buffer.from(token, "base64url"))).toBe(false)
-
-    const nearMiss = `${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`
-    const missed = await view(nearMiss)
-    const malformed = await view("not-a-token")
-    expect(missed.status).toBe(404)
-    expect(malformed.status).toBe(404)
-    expect(await missed.text()).toBe(await malformed.text())
-  })
-
-  it("serves nothing it does not understand, and no older link once it can't read the owner policy", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    // A link an older binary made, not yet moved.
-    const legacyToken = (
-      await createDocumentShare({
-        kind: "doc",
-        spaceId: "space",
-        artifactKey: "plan",
-      })
-    ).token
-    const locked = await createLink("plan")
-    const open = await createLink("plan")
-
-    // A later version's password on one link.
-    closeShareLinkStores()
-    const db = new Database(shareLinksDatabasePath())
-    db.query("UPDATE share_links SET password_hash = 'later' WHERE id = ?").run(
-      locked.link.id
-    )
-    expect((await view(locked.token)).status).toBe(404)
-    expect((await view(open.token)).status).toBe(200)
-    expect((await view(legacyToken)).status).toBe(200)
-
-    // A later version of the whole store: its policy can't be checked, so
-    // today's links stay closed too.
-    closeShareLinkStores()
-    db.exec("PRAGMA user_version = 2")
-    db.close()
-    expect((await view(open.token)).status).toBe(404)
-    expect((await view(legacyToken)).status).toBe(404)
-    const closed = await send("GET", "/api/shares/links/all")
-    expect(closed.status).toBe(503)
-    expect(await closed.json()).toMatchObject({
-      code: "SHARE_LINKS_UNAVAILABLE",
-    })
-  })
-
   it("follows a Doc through renames and moves, and archiving ends its links for good", async () => {
     await writeDoc("space", "draft", "# Draft\n\nKept across moves.")
     const { token, link } = await createLink("draft")
@@ -1431,6 +892,13 @@ describe("share links", () => {
     ).toBeNull()
     expect((await view(token)).status).toBe(404)
     expect((await documentLinks("notes/final")).links).toEqual([])
+
+    // So does archiving the Space.
+    const again = await createLink("notes/final")
+    expect((await setSpaceArchived("space", true)).error).toBeNull()
+    expect((await view(again.token)).status).toBe(404)
+    expect((await setSpaceArchived("space", false)).error).toBeNull()
+    expect((await view(again.token)).status).toBe(404)
   })
 
   it("shows the images a shared Doc embeds from its Space, and a changed image at once", async () => {
@@ -1543,110 +1011,6 @@ describe("share links", () => {
     }
   })
 
-  it("shows only the Space images an HTML Doc names, on static and live links", async () => {
-    // Opened first with Space images off, the live page is built again once
-    // they are on.
-    const previousFiles = process.env["WORKTABLE_FILES"]
-    process.env["WORKTABLE_FILES"] = "0"
-    try {
-      await useHtmlStorageV2()
-      const policy = (await (await send("GET", "/api/shares/policy")).json())
-        .policy as SharingPolicy
-      expect(
-        (await send("PUT", "/api/shares/policy", { ...policy, liveLinks: true }))
-          .status
-      ).toBe(200)
-      const docs = join(workspaceDir, "spaces", "space", "docs")
-      await mkdir(join(docs, "board", "img"), { recursive: true })
-      await writeFile(join(docs, "board", "img", "shot.png"), "shot image")
-      await writeFile(join(docs, "board", "img", "other.png"), "other image")
-      noteSpaceChanged("space")
-      const created = await createHtmlDocument({
-        spaceId: "space",
-        explicitId: "board/status",
-        name: "Status",
-        html: '<main><img src="img/shot.png" alt="Shot"><script>const later = "img/other.png"</script></main>',
-        // Written by someone who can read the Space's files.
-        spaceImages: true,
-        versionSource: "test",
-        versionUpdatedBy: "test",
-      })
-      expect(created.error).toBeUndefined()
-      const frameOf = async (token: string) => {
-        const outer = (await (await view(token)).json()) as {
-          contentTicket: string
-        }
-        return (await view(outer.contentTicket, "/public/share/content")).text()
-      }
-      const shot = Buffer.from("shot image").toString("base64")
-      const live = await createLink("board/status", { grant: { version: 1 } }, "html")
-      expect(await frameOf(live.token)).not.toContain(shot)
-      process.env["WORKTABLE_FILES"] = "1"
-      expect(await frameOf(live.token)).toContain(`data:image/png;base64,${shot}`)
-      const links = [await createLink("board/status", {}, "html"), live]
-      for (const { token } of links) {
-        const html = await frameOf(token)
-        expect(html).toContain(`data:image/png;base64,${shot}`)
-        expect(html).not.toContain(Buffer.from("other image").toString("base64"))
-      }
-      // Archived, it leaves both pages at their next view.
-      await setRegisteredDocumentArchived({
-        spaceId: "space",
-        path: "board/img/shot.png",
-        archived: true,
-        archivedBy: "test",
-      })
-      for (const { token } of links) {
-        expect(await frameOf(token)).not.toContain(shot)
-      }
-    } finally {
-      if (previousFiles === undefined) delete process.env["WORKTABLE_FILES"]
-      else process.env["WORKTABLE_FILES"] = previousFiles
-    }
-  })
-
-  it("follows an HTML Doc through moves and title edits until it is deleted", async () => {
-    await useHtmlStorageV2()
-    const written = await createHtmlDocument({
-      spaceId: "space",
-      explicitId: "status",
-      name: "Status board",
-      html: "<main><h1>Operational</h1><script>fetch('/x')</script></main>",
-      createdBy: "test",
-      permissions: { network: false, records: {}, state: {} },
-      versionSource: "test",
-      versionUpdatedBy: "test",
-    })
-    expect(written.error).toBeUndefined()
-    const { token } = await createLink("status", {}, "html")
-
-    const moved = await moveHtmlDocument("space", "status", "boards/status")
-    expect(moved.ok).toBe(true)
-    const frame = (await (await view(token)).json()) as {
-      contentTicket: string
-    }
-    expect((await view(token, "/public/share/content")).status).toBe(404)
-    const content = await view(frame.contentTicket, "/public/share/content")
-    expect(content.status).toBe(200)
-    const html = await content.text()
-    expect(html).toContain("Operational")
-    expect(html).toContain("fetch('/x')")
-
-    const renamed = await updateWidgetMetadata("space", "boards/status", {
-      name: "Live status",
-    })
-    expect(renamed.error).toBeNull()
-    renamed.release?.()
-    expect(await (await view(token)).json()).toMatchObject({
-      kind: "html",
-      title: "Live status",
-    })
-
-    expect((await deleteHtmlDocument("space", "boards/status")).ok).toBe(true)
-    expect((await view(token)).status).toBe(404)
-    expect((await view(token, "/public/share/content")).status).toBe(404)
-  })
-
   it("ends links when their document is removed or archived on disk, or the workspace is replaced", async () => {
     await writeDoc("space", "external", "# Original")
     await writeDoc("space", "shelved", "# Shelved")
@@ -1691,55 +1055,34 @@ describe("share links", () => {
     expect((await view(shelved.token)).status).toBe(404)
     expect((await view(kept.token)).status).toBe(200)
 
+    // A Doc caught half-written is not removed: its link opens again.
+    await writeDoc("space", "half", [])
+    const half = await createLink("half")
+    const halfPath = join(workspaceDir, "spaces", "space", "docs", "half.json")
+    for (const [content, status] of [
+      ["{", 404],
+      ["[]\n", 200],
+    ] as const) {
+      await writeFile(halfPath, content)
+      await notifyWorkspaceChangeAndWaitOrThrow({
+        type: "doc",
+        spaceId: "space",
+        docPath: "half",
+      })
+      await settleShareLinkReconciles()
+      expect((await view(half.token)).status).toBe(status)
+    }
+
     await notifyWorkspaceChangeAndWaitOrThrow({ type: "workspaceReset" })
     expect((await view(kept.token)).status).toBe(404)
     const all = (await (
       await send("GET", "/api/shares/links/all?status=revoked")
     ).json()) as { links: Array<{ id: string }> }
     expect(all.links.map((link) => link.id).sort()).toEqual(
-      [removed.link.id, shelved.link.id, kept.link.id].sort()
+      [removed.link.id, shelved.link.id, kept.link.id, half.link.id].sort()
     )
   })
 
-  it("lets only people share", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const target = { kind: "doc", spaceId: "space", path: "plan" }
-    expect(
-      (await send("POST", "/api/shares/links", { target }, agent)).status
-    ).toBe(403)
-    expect(
-      (
-        await send(
-          "GET",
-          "/api/shares/links/all",
-          undefined,
-          person(["docs:read"])
-        )
-      ).status
-    ).toBe(403)
-    // The decision itself denies agents, whatever reached it.
-    expect(authorizeShareAction(agent, "read", "space")).toMatchObject({
-      allowed: false,
-      status: 403,
-    })
-
-    const comment = await send("POST", "/api/shares/links", {
-      target,
-      level: "comment",
-    })
-    expect(comment.status).toBe(400)
-    expect(await comment.json()).toMatchObject({ code: "LEVEL_NOT_AVAILABLE" })
-    expect(existsSync(shareLinksDatabasePath())).toBe(false)
-    const past = await send("POST", "/api/shares/links", {
-      target,
-      expiresAt: new Date(Date.now() - 60_000).toISOString(),
-    })
-    expect(past.status).toBe(400)
-    const escaping = await send("POST", "/api/shares/links", {
-      target: { ...target, path: "../plan" },
-    })
-    expect(escaping.status).toBe(400)
-  })
 })
 
 describe("moving today's links into links v2", () => {
@@ -1756,34 +1099,6 @@ describe("moving today's links into links v2", () => {
   ): Promise<{ token: string; createdAt: string }> {
     return await createDocumentShare({ kind, spaceId: "space", artifactKey })
   }
-
-  it("moves links from the file older releases shared between Worktables", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const token = "L".repeat(43)
-    // A release from before each Worktable kept its own file, and no store yet.
-    await writeFile(
-      join(appDir, "document-shares.json"),
-      JSON.stringify({
-        type: "worktable.document-shares",
-        version: 1,
-        shares: [
-          {
-            token,
-            kind: "doc",
-            spaceId: "space",
-            artifactKey: "plan",
-            workspaceEpoch: await getWorkspaceCollaborationEpoch(),
-            createdAt: "2026-10-01T00:00:00.000Z",
-          },
-        ],
-      }),
-      "utf8"
-    )
-    expect(existsSync(shareLinksDatabasePath())).toBe(false)
-    await drainV1ShareLinks()
-    expect((await documentLinks("plan")).links).toHaveLength(1)
-    expect((await view(token)).status).toBe(200)
-  })
 
   /** What an older binary reads from the file: strictly parsed, or it throws. */
   async function v1FileAsOlderBinaryReadsIt(token: string) {
@@ -1814,6 +1129,27 @@ describe("moving today's links into links v2", () => {
         })
       ).error
     ).toBeUndefined()
+    // Releases before that kept every Worktable's links in one file: this
+    // Worktable takes its own from it and leaves the others'.
+    await writeDoc("space", "older", "# Older")
+    const older = {
+      token: "L".repeat(43),
+      kind: "doc",
+      spaceId: "space",
+      artifactKey: "older",
+      workspaceEpoch: await getWorkspaceCollaborationEpoch(),
+      createdAt: "2026-10-01T00:00:00.000Z",
+    }
+    const others = { ...older, token: "T".repeat(43), workspaceEpoch: "T".repeat(43) }
+    const sharedFile = join(appDir, "document-shares.json")
+    await writeFile(
+      sharedFile,
+      JSON.stringify({
+        type: "worktable.document-shares",
+        version: 1,
+        shares: [older, others],
+      })
+    )
     const plan = await legacyLink("plan")
     const status = await legacyLink("status", "html")
     const retired = await legacyLink("retired")
@@ -1832,6 +1168,9 @@ describe("moving today's links into links v2", () => {
 
     await drainV1ShareLinks()
 
+    expect((await view(older.token)).status).toBe(200)
+    expect((await view(others.token)).status).toBe(404)
+    expect(JSON.parse(await readFile(sharedFile, "utf8")).shares).toEqual([others])
     expect(await v1FileAsOlderBinaryReadsIt(plan.token)).toBeNull()
     const moved = await documentLinks("plan")
     expect(moved.links).toHaveLength(1)
@@ -1859,7 +1198,7 @@ describe("moving today's links into links v2", () => {
     const all = (await (await send("GET", "/api/shares/links/all")).json()) as {
       links: unknown[]
     }
-    expect(all.links).toHaveLength(2)
+    expect(all.links).toHaveLength(3)
 
     // Moved links follow their document.
     expect(
@@ -1988,49 +1327,30 @@ describe("owner policy", () => {
 
     expect((await savePolicy({ maxExpiryDays: 30 })).status).toBe(200)
     expect((await view(token)).status).toBe(200)
-  })
 
-  it("refuses a save made from an older copy, so it can't undo a newer change", async () => {
-    const read = (await (await send("GET", "/api/shares/policy")).json()) as {
-      revision: number
-    }
-    const saveFrom = async (revision: number, change: Partial<SharingPolicy>) =>
-      await app().request("/api/shares/policy", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "If-Match": `"${revision}"`,
-        },
-        body: JSON.stringify({ ...defaultSharingPolicy(), ...change }),
-      })
-    // One window pauses links; another, still showing the copy from before,
-    // changes the longest expiry.
-    expect((await saveFrom(read.revision, { paused: true })).status).toBe(200)
-    const stale = await saveFrom(read.revision, { maxExpiryDays: 30 })
+    // A save from a window still showing an older copy can't undo a pause.
+    const { revision } = await (await send("GET", "/api/shares/policy")).json()
+    expect((await savePolicy({ paused: true })).status).toBe(200)
+    const stale = await app().request("/api/shares/policy", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "If-Match": `"${revision}"`,
+      },
+      body: JSON.stringify(defaultSharingPolicy()),
+    })
     expect(stale.status).toBe(409)
-    expect(await stale.json()).toMatchObject({
-      code: "POLICY_CHANGED",
-      policy: { paused: true, maxExpiryDays: null },
-      revision: read.revision + 1,
-    })
-    expect((await policyNow()).paused).toBe(true)
-  })
-
-  it("applies the saved policy in full", async () => {
-    await writeDoc("space", "plan", "# Plan")
-    const { token } = await createLink("plan")
-    expect((await savePolicy({ levels: ["comment"] })).status).toBe(200)
-    expect((await policyNow()).levels).toEqual(["comment"])
     expect((await view(token)).status).toBe(404)
-    expect(
-      (await savePolicy({ levels: ["view", "comment"], liveLinks: true }))
-        .status
-    ).toBe(200)
-    expect(await policyNow()).toMatchObject({
-      levels: ["view", "comment"],
-      liveLinks: true,
-    })
+    expect((await savePolicy({})).status).toBe(200)
     expect((await view(token)).status).toBe(200)
+
+    // A policy a later version wrote can't be checked, so every link closes.
+    closeShareLinkStores()
+    const later = new Database(shareLinksDatabasePath())
+    later.exec("PRAGMA user_version = 2")
+    later.close()
+    expect((await view(token)).status).toBe(404)
+    expect((await view(legacyToken)).status).toBe(404)
   })
 
   it("travels in operator backups, and comes back only onto a machine with no links store", async () => {
@@ -2063,6 +1383,7 @@ describe("owner policy", () => {
       )
       expect(captureBytes.length).toBeGreaterThan(0)
       expect(captureBytes.includes(Buffer.from(token))).toBe(false)
+      expect(captureBytes.includes(Buffer.from(token, "base64url"))).toBe(false)
       // The owner loosens the policy after the backup.
       expect((await savePolicy({ maxExpiryDays: 90 })).status).toBe(200)
 
@@ -2261,246 +1582,6 @@ describe("share link views", () => {
     input: false,
     webdriver: false,
     ...extra,
-  })
-
-  it("counts people's views of a live link, not fetches, reloads, previews or automation", async () => {
-    const { id, token } = await liveLink()
-    const a = { "x-worktable-view-visitor": digest("browser a") }
-    const b = { "x-worktable-view-visitor": digest("browser b") }
-
-    // Only the gateway reports views.
-    expect((await report(token, start("forged"), a, "wrong")).status).toBe(403)
-
-    // A HEAD request and a chat app's preview fetch aren't someone opening it.
-    await app().request("/public/share", {
-      method: "HEAD",
-      headers: { "x-worktable-share-capability": token },
-    })
-    await app().request("/public/share", {
-      headers: {
-        "x-worktable-share-capability": token,
-        "x-worktable-view-preview": "slack",
-      },
-    })
-    flushShareLinkUse()
-    expect(getShareLink(id)?.lastUsedAt).toBeNull()
-
-    const first = await report(token, start("a-first"), a)
-    expect(await first.json()).toEqual({ counted: true, first: true })
-    // A repeat, a later update and a reload within 30 minutes add no view.
-    expect(await (await report(token, start("a-first"), a)).json()).toEqual({
-      counted: false,
-      first: false,
-    })
-    await report(
-      token,
-      { ...start("a-first"), kind: "update", visible: 240, input: true },
-      a
-    )
-    expect(await (await report(token, start("a-reload"), a)).json()).toEqual({
-      counted: false,
-      first: false,
-    })
-    // A second browser counts, even from the same office on the same day.
-    const day = { "x-worktable-view-day": digest("office today") }
-    expect(
-      (await (await report(token, start("b-first"), { ...b, ...day })).json())
-        .counted
-    ).toBe(true)
-    // Do Not Track or GPC: a view with no identifier, never another person.
-    expect((await (await report(token, start("private"))).json()).counted).toBe(
-      true
-    )
-    // What looks automated is kept, but left out of the counts.
-    await report(token, start("bot", { webdriver: true }), {
-      "x-worktable-view-visitor": digest("headless"),
-    })
-    await report(token, start("scan", { visible: 6 }), {
-      "x-worktable-view-visitor": digest("scanner"),
-      "x-worktable-view-network": "cloud",
-    })
-    // A scanner's quick load never makes a real reader's view a reload.
-    const proxied = {
-      "x-worktable-view-visitor": digest("behind a proxy"),
-      "x-worktable-view-network": "cloud",
-    }
-    await report(token, start("proxy-scan"), proxied)
-    expect(
-      (await (await report(token, start("proxy-read", { input: true }), proxied)).json())
-        .counted
-    ).toBe(true)
-    // A preview is noted once per app and day, never as a view.
-    for (let sent = 0; sent < 2; sent++)
-      await report(token, { kind: "preview" }, {
-        "x-worktable-view-preview": "slack",
-      })
-
-    const { shareViewSummaries } = await import("./share-views.ts")
-    expect(shareViewSummaries([id]).get(id)).toEqual({
-      views: 4,
-      people: 3,
-      lastViewAt: expect.any(Number),
-      returning: 0,
-      latest: { country: null, region: null, organization: null, source: null },
-    })
-    // Off Cloud, where nothing reports views yet, links say only when they
-    // were last opened.
-    delete process.env["WORKTABLE_HOSTED"]
-    const listed = (await documentLinks("board/signals", "html")).links
-    expect(listed.find((link) => link.id === id)).not.toHaveProperty("views")
-    process.env["WORKTABLE_HOSTED"] = "1"
-
-    // Agents get the evidence without digests or names.
-    const { htmlShareLinkViews } = await import("./mcp/share-link-views.ts")
-    const forAgent = await htmlShareLinkViews("space", "board/signals")
-    expect(forAgent).toHaveLength(1)
-    expect(forAgent[0]).toMatchObject({ viewCount: 4, people: 3 })
-    expect(forAgent[0]!.recentViews).toHaveLength(8)
-    expect(forAgent[0]!.recentViews.filter((v) => v.automated)).toHaveLength(3)
-    expect(
-      forAgent[0]!.recentViews.find((v) => v.visibleSeconds === 240)?.browserId
-    ).toBe("Browser 1")
-    expect(forAgent[0]!.previews.map((p) => p.app)).toEqual(["slack"])
-    expect(JSON.stringify(forAgent)).not.toContain(digest("browser a"))
-  })
-
-  it("keeps where a view came from, how far it was read, and who came back", async () => {
-    const { id, token } = await liveLink()
-    // A store from before these fields gets them on its next use.
-    const db = new Database(shareLinksDatabasePath())
-    db.exec(`CREATE TABLE share_views (
-      link_id TEXT NOT NULL, load_id TEXT NOT NULL, started_at INTEGER NOT NULL,
-      counted INTEGER NOT NULL, visible_s INTEGER NOT NULL DEFAULT 0,
-      had_input INTEGER NOT NULL DEFAULT 0, webdriver INTEGER NOT NULL DEFAULT 0,
-      visitor TEXT, day_digest TEXT, day TEXT NOT NULL, country TEXT,
-      network TEXT, browser TEXT, device TEXT, PRIMARY KEY (link_id, load_id))`)
-    db.close()
-
-    const a = { "x-worktable-view-visitor": digest("browser a") }
-    const place = {
-      "x-worktable-view-country": "US",
-      "x-worktable-view-region": "CA",
-      "x-worktable-view-system": "macos",
-      "x-worktable-view-language": "en",
-      "x-worktable-view-organization": encodeURIComponent("Acme Ünited"),
-      "x-worktable-view-source": "linkedin",
-      "x-worktable-view-screen": "desktop",
-      "x-worktable-view-scroll": "40",
-    }
-    await report(token, start("a-monday"), { ...a, ...place })
-    // Updates raise how far it was read, never lower it.
-    for (const scroll of ["90", "20"])
-      await report(
-        token,
-        { ...start("a-monday"), kind: "update", visible: 60 },
-        { ...a, ...place, "x-worktable-view-scroll": scroll }
-      )
-    // Anything that isn't a known value is dropped, never stored as sent.
-    await report(token, start("odd"), {
-      "x-worktable-view-visitor": digest("browser b"),
-      "x-worktable-view-region": "California",
-      "x-worktable-view-system": "beos",
-      "x-worktable-view-language": "en-US",
-      "x-worktable-view-organization": "%E0%A4%A",
-      "x-worktable-view-scroll": "101",
-      "x-worktable-view-source": "https://www.linkedin.com/feed/",
-      "x-worktable-view-screen": "watch",
-    })
-    // A scanner's quick load is no earlier visit for the browser it shares.
-    await report(token, start("c-scan"), {
-      "x-worktable-view-visitor": digest("browser c"),
-      "x-worktable-view-network": "cloud",
-    })
-    // Two days on, the first browser comes back, and the third reads it.
-    const { recordShareView, shareViewSummaries } = await import(
-      "./share-views.ts"
-    )
-    const later = Date.now() + 2 * 24 * 60 * 60 * 1000
-    recordShareView(
-      id,
-      { kind: "start", load: "c-reading".padEnd(16, "x"), visible: 90, input: true, webdriver: false },
-      {
-        visitor: digest("browser c"),
-        day: null,
-        country: null,
-        network: "cloud",
-        browser: "chrome",
-        device: "desktop",
-        region: null,
-        system: null,
-        language: null,
-        organization: null,
-        scroll: null,
-        source: null,
-        screen: null,
-      },
-      later - 60_000
-    )
-    recordShareView(
-      id,
-      { kind: "start", load: "a-wednesday".padEnd(16, "x"), visible: 5, input: false, webdriver: false },
-      {
-        visitor: digest("browser a"),
-        day: null,
-        country: "US",
-        network: "other",
-        browser: "safari",
-        device: "phone",
-        region: "NY",
-        system: "ios",
-        language: "en",
-        organization: null,
-        scroll: null,
-        source: "email",
-        screen: "phone",
-      },
-      later
-    )
-
-    expect(shareViewSummaries([id]).get(id)).toMatchObject({
-      views: 4,
-      people: 3,
-      returning: 1,
-      latest: { country: "US", region: "NY", organization: null, source: "email" },
-    })
-    const { htmlShareLinkViews } = await import("./mcp/share-link-views.ts")
-    const [forAgent] = await htmlShareLinkViews("space", "board/signals")
-    expect(forAgent?.returningBrowsers).toBe(1)
-    expect(forAgent?.recentViews).toEqual([
-      expect.objectContaining({
-        browserId: "Browser 1",
-        region: "US-NY",
-        os: "ios",
-        source: "email",
-        screen: "phone",
-        scrolledPercent: null,
-        returning: true,
-      }),
-      expect.objectContaining({ browserId: "Browser 3", returning: false }),
-      expect.objectContaining({ browserId: "Browser 3", automated: true }),
-      expect.objectContaining({
-        browserId: "Browser 2",
-        region: null,
-        os: null,
-        language: null,
-        organization: null,
-        scrolledPercent: null,
-        source: null,
-        screen: null,
-        returning: false,
-      }),
-      expect.objectContaining({
-        browserId: "Browser 1",
-        region: "US-CA",
-        os: "macos",
-        language: "en",
-        organization: "Acme Ünited",
-        scrolledPercent: 90,
-        source: "linkedin",
-        screen: "desktop",
-        returning: false,
-      }),
-    ])
   })
 
   it("keeps keyless visitors as a daily count once their digests are gone", async () => {

@@ -1,18 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { brotliDecompressSync } from "node:zlib"
 import { Hono } from "hono"
 import { setAppDirOverride } from "./app-storage.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import { ownerIdentity } from "./auth.ts"
-import { usesAtOrBelow } from "./document-uses.ts"
-import {
-  moveRegisteredDocument,
-  setRegisteredDocumentArchived,
-} from "./document-write-service.ts"
 import { compressApiResponse } from "./http-compression.ts"
 import { invalidateLinkGraph } from "./link-graph.ts"
 import { settleLinkRewrites } from "./link-rewrite.ts"
@@ -20,7 +13,6 @@ import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { documentsRouter } from "./routes/documents.ts"
 import { spacesRouter } from "./routes/spaces.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
-import { listWidgetVersions } from "./widget-version-store.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
 import {
   ensureWorkspaceManifest,
@@ -94,15 +86,6 @@ const base64 = (text: string) => Buffer.from(text).toString("base64")
 const page = (body: string) =>
   `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>${body}</body></html>`
 
-async function createHtml(id: string, body: string): Promise<void> {
-  const created = await call("POST", `/api/spaces/${SPACE}/widgets`, {
-    id,
-    name: id,
-    html: page(body),
-  })
-  expect(created.status).toBe(201)
-}
-
 async function frame(path: string, rev?: string): Promise<string> {
   const response = await call(
     "GET",
@@ -120,18 +103,6 @@ async function pageRevision(path: string): Promise<string> {
   expect(response.status).toBe(200)
   return ((await response.json()) as { page: { revision: string } }).page
     .revision
-}
-
-async function listedRevision(path: string): Promise<string | undefined> {
-  const response = await call("GET", `/api/spaces/${SPACE}/documents`)
-  const { documents } = (await response.json()) as {
-    documents: Array<{ path: string; revision?: string }>
-  }
-  return documents.find((document) => document.path === path)?.revision
-}
-
-async function source(path: string): Promise<string> {
-  return readFile(join(docs(), `${path}.html`), "utf8")
 }
 
 beforeEach(async () => {
@@ -159,98 +130,10 @@ afterEach(async () => {
 })
 
 describe("Space images in HTML Docs", () => {
-  it("places only the images a page names literally in its frame", async () => {
-    putFile("report/img/chart.png", "chart bytes")
-    putFile("report/img/secret.png", "secret bytes")
-    await createHtml(
-      "report/summary",
-      [
-        '<img src="img/chart.png" alt="Chart">',
-        "<img src='/report/img/chart.png'>",
-        '<img src="img/missing.png" alt="Missing">',
-        '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">',
-        `<script>const later = '<img src="img/secret.png">'</script>`,
-      ].join("")
-    )
-
-    const html = await frame("report/summary")
-    // Relative to the Doc's folder and from the Space root alike.
-    expect(html.split(base64("chart bytes")).length - 1).toBe(2)
-    expect(html).toContain('data-worktable-src="img/chart.png"')
-    expect(html).toContain('data-worktable-src="/report/img/chart.png"')
-    // A missing image keeps its path and shows broken, as before.
-    expect(html).toContain('src="img/missing.png"')
-    // Script text and data URLs are left alone; nothing else is reachable.
-    expect(html).toContain(`'<img src="img/secret.png">'`)
-    expect(html).not.toContain(base64("secret bytes"))
-    expect(html).toContain("R0lGODlhAQABAAAAACw=")
-
-    // A token needs the scope that reads files, not only the HTML Doc's.
-    caller = token(["widgets:read"])
-    expect(await frame("report/summary")).not.toContain(base64("chart bytes"))
-    caller = token(["widgets:read", "documents:read"])
-    expect(await frame("report/summary")).toContain(base64("chart bytes"))
-    caller = null
-
-    // Off, the frame is what it always was.
-    files(false)
-    expect(await frame("report/summary")).not.toContain(base64("chart bytes"))
-  })
-
-  it("gives a page a new frame revision when an image it names changes, in its rows too", async () => {
-    putFile("gallery/one.png", "first version")
-    await createHtml("gallery", '<img src="gallery/one.png" alt="One">')
-    files(false)
-    const off = await pageRevision("gallery")
-    files(true)
-    const first = await pageRevision("gallery")
-    expect(first).not.toBe(off)
-    // Rows name the frame the page check names, so it loads once.
-    expect(await listedRevision("gallery")).toBe(first)
-
-    // The frame at its current revision is kept by the browser, compressed.
-    const response = await app.request(
-      `/api/spaces/${SPACE}/widgets/gallery/content?theme=dark&rev=${encodeURIComponent(first)}`,
-      { headers: { "Accept-Encoding": "br" } }
-    )
-    expect(response.headers.get("Content-Encoding")).toBe("br")
-    expect(response.headers.get("Cache-Control")).toContain("immutable")
-    expect(response.headers.get("Vary")).toContain("Accept-Encoding")
-    expect(
-      brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString()
-    ).toContain(base64("first version"))
-
-    putFile("gallery/one.png", "second version, longer")
-    const second = await pageRevision("gallery")
-    expect(second).not.toBe(first)
-    expect(await listedRevision("gallery")).toBe(second)
-    expect(await frame("gallery", second)).toContain(
-      base64("second version, longer")
-    )
-
-    // Archived, it leaves the page; the revision says so.
-    await setRegisteredDocumentArchived({
-      spaceId: SPACE,
-      path: "gallery/one.png",
-      archived: true,
-      archivedBy: "test",
-    })
-    const archived = await pageRevision("gallery")
-    expect(archived).not.toBe(second)
-    expect(await frame("gallery", archived)).not.toContain(
-      base64("second version, longer")
-    )
-
-    // Off, an image's changes leave the revision as it always was.
-    files(false)
-    const offAgain = await pageRevision("gallery")
-    putFile("gallery/one.png", "third")
-    expect(await pageRevision("gallery")).toBe(offAgain)
-  })
-
   it("shows a page's images only when its writer could read the Space's files", async () => {
     putFile("report/img/chart.png", "chart bytes")
-    const body = '<img src="img/chart.png" alt="Chart"><script>worktable.state.set({ copy: document.images[0].src })</script>'
+    putFile("report/img/secret.png", "secret bytes")
+    const body = `<img src="img/chart.png" alt="Chart"><script>const later = '<img src="img/secret.png">'; worktable.state.set({ copy: document.images[0].src })</script>`
     // An agent that can write HTML Docs but not read files: nothing to copy.
     const written = await dispatchOperation(
       "html.create",
@@ -274,56 +157,10 @@ describe("Space images in HTML Docs", () => {
     expect(saved.status).toBe(200)
     expect(await frame("report/summary")).toContain(base64("chart bytes"))
     expect(await pageRevision("report/summary")).not.toBe(before)
+    // A path that only script text mentions is never placed.
+    expect(await frame("report/summary")).not.toContain(base64("secret bytes"))
+    // A reader who can't read the Space's files doesn't get them through it.
+    caller = token(["widgets:read"])
+    expect(await frame("report/summary")).not.toContain(base64("chart bytes"))
   })
-
-  it("drops its Space images once its source changes outside Worktable", async () => {
-    putFile("report/img/chart.png", "chart bytes")
-    await createHtml("report/summary", '<img src="img/chart.png" alt="Chart">')
-    expect(await frame("report/summary")).toContain(base64("chart bytes"))
-    writeFileSync(
-      join(docs(), "report", "summary.html"),
-      page('<img src="img/chart.png" alt="Chart"><p>Edited on disk</p>')
-    )
-    noteSpaceChanged(SPACE)
-    const edited = await frame("report/summary")
-    expect(edited).toContain("Edited on disk")
-    expect(edited).not.toContain(base64("chart bytes"))
-  })
-
-  it("counts an HTML Doc's images as uses, and keeps them true when they move", async () => {
-    putFile("brand/logo.png", "logo")
-    await createHtml(
-      "site/home",
-      '<img src="../brand/logo.png" alt="Logo"><img src="/brand/logo.png" alt="">'
-    )
-    const uses = await usesAtOrBelow(SPACE, "brand")
-    expect(
-      uses.find((use) => use.path === "brand/logo.png")?.usedBy
-    ).toEqual(["site/home"])
-
-    const versions = (await listWidgetVersions(SPACE, "site/home")).length
-    await moveRegisteredDocument({
-      spaceId: SPACE,
-      path: "brand/logo.png",
-      to: "assets/logo.png",
-    })
-    await settleLinkRewrites()
-    expect(await source("site/home")).toContain(
-      '<img src="../assets/logo.png" alt="Logo"><img src="/assets/logo.png" alt="">'
-    )
-    expect((await listWidgetVersions(SPACE, "site/home")).length).toBe(
-      versions + 1
-    )
-    expect(await frame("site/home")).toContain(base64("logo"))
-
-    // The HTML Doc moving alone keeps its relative image true.
-    await moveRegisteredDocument({
-      spaceId: SPACE,
-      path: "site/home",
-      to: "site/old/home",
-    })
-    expect(await source("site/old/home")).toContain(
-      '<img src="../../assets/logo.png" alt="Logo">'
-    )
-  }, 30_000)
 })

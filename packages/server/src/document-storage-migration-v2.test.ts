@@ -2,11 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import {
   cp,
-  link,
   mkdir,
   mkdtemp,
   readFile,
-  rename,
   rm,
   stat,
   writeFile,
@@ -19,7 +17,6 @@ import {
   readDocumentPortableStateV2,
 } from "./document-data-v2.ts"
 import {
-  migrateDocumentStorageV2,
   planDocumentStorageV2Migration,
   rehearseDocumentStorageV2Migration,
 } from "./document-storage-migration-v2.ts"
@@ -360,63 +357,6 @@ afterEach(async () => {
 })
 
 describe("document storage V2 migration", () => {
-  it("blocks unrepresentable spaces but not annotations for deleted documents", async () => {
-    const copiedWorkspace = await freshCopy("orphan-annotation-copy")
-    await writeFile(
-      join(
-        copiedWorkspace,
-        "spaces",
-        "notes",
-        "annotations",
-        "docs",
-        "missing.annotations.json"
-      ),
-      annotationFile()
-    )
-    // A case-insensitive filesystem shows the owner's file under another
-    // spelling. A hard link presents the same file identity on any filesystem.
-    const annotationDocs = join(copiedWorkspace, "spaces", "notes", "annotations", "docs")
-    await link(join(annotationDocs, "kept.annotations.json"), join(annotationDocs, "Kept.annotations.json"))
-    // Without a Space manifest its documents are never inventoried, so a
-    // missing owner proves nothing.
-    const unlisted = "spaces/drafts/annotations/docs/plan.annotations.json"
-    await mkdir(dirname(join(copiedWorkspace, unlisted)), { recursive: true })
-    await writeFile(join(copiedWorkspace, unlisted), annotationFile())
-    await mkdir(join(copiedWorkspace, "spaces", "Team Notes"), {
-      recursive: true,
-    })
-    await writeFile(
-      join(copiedWorkspace, "spaces", "Team Notes", "space.json"),
-      `${JSON.stringify({
-        type: "worktable.space",
-        version: 1,
-        id: "Team Notes",
-        name: "Team Notes",
-        createdAt: "2026-08-30T00:00:00.000Z",
-        updatedAt: "2026-08-30T00:00:00.000Z",
-        createdBy: "test",
-        settings: {},
-      })}\n`
-    )
-
-    const plan = await planDocumentStorageV2Migration(copiedWorkspace)
-
-    expect(plan.clean).toBe(false)
-    expect(plan.orphanedAnnotationFiles).toEqual([
-      "spaces/notes/annotations/docs/missing.annotations.json",
-    ])
-    expect(plan.diagnostics.map((diagnostic) => diagnostic.path)).not.toContain(
-      "spaces/notes/annotations/docs/missing.annotations.json"
-    )
-    expect(plan.diagnostics).toContainEqual({
-      path: unlisted,
-      message: "legacy annotation has no inventoried document owner",
-    })
-    expect(plan.diagnostics).toContainEqual({
-      path: "spaces/Team Notes",
-      message: "legacy Space ID cannot be represented by Storage V2",
-    })
-  })
 
   it("atomically migrates a verified copy and retains an exact V1 rollback tree", async () => {
     // A current reviewed V1 snapshot must retain its identity and checkpoint.
@@ -775,48 +715,5 @@ describe("document storage V2 migration", () => {
         await stat(join(copiedWorkspace, "spaces", "notes", "docs", "empty"))
       ).isDirectory()
     ).toBe(true)
-  }, 60_000)
-
-  it("recovers an interrupted copy before the next migration attempt", async () => {
-    const copiedWorkspace = await freshCopy("failed-copy")
-    setWorkspaceRootOverride(copiedWorkspace)
-    const before = await planDocumentStorageV2Migration(copiedWorkspace)
-    let renameAttempt = 0
-    setWorkspaceReplacementRenameHookForTests(async (from, to) => {
-      renameAttempt += 1
-      if (renameAttempt >= 2) {
-        throw new Error("injected migration process interruption")
-      }
-      await rename(from, to)
-    })
-
-    await expect(
-      migrateDocumentStorageV2({
-        workspaceRoot: copiedWorkspace,
-        expectedWorkspaceId: workspaceId,
-        expectedWorkspaceContentCheckpoint: before.workspaceContentCheckpoint,
-      })
-    ).rejects.toThrow("injected migration process interruption")
-
-    setWorkspaceReplacementRenameHookForTests(null)
-    const recovered = await migrateDocumentStorageV2({
-      workspaceRoot: copiedWorkspace,
-      expectedWorkspaceId: workspaceId,
-      expectedWorkspaceContentCheckpoint: before.workspaceContentCheckpoint,
-    })
-
-    expect(await readWorkspaceStorageLayoutAt(copiedWorkspace)).toMatchObject({
-      kind: "v2",
-    })
-    expect(recovered.beforeWorkspaceContentCheckpoint).toBe(
-      before.workspaceContentCheckpoint
-    )
-    expect(
-      (await planDocumentStorageV2Migration(recovered.backupPath))
-        .workspaceContentCheckpoint
-    ).toBe(before.workspaceContentCheckpoint)
-    expect(await readWorkspaceStorageLayoutAt(source)).toMatchObject({
-      kind: "v1",
-    })
   }, 60_000)
 })

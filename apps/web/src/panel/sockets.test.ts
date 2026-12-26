@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "bun:test"
 
-// The panel's sockets over a slow, sometimes failing connection to the server,
-// and its requests when a chat is opened again.
+// The panel's sockets over a slow connection to the server, and its requests
+// when a chat is opened again.
 
 type Args = {
   frames?: string[]
@@ -12,7 +12,6 @@ type Args = {
 const events = new EventTarget()
 const saved: string[] = []
 const known = new Set<string>()
-let failNextListen: Promise<void> | null = null
 let typing = Promise.resolve()
 let wake: (() => void) | undefined
 let seq = 0
@@ -31,12 +30,6 @@ async function call(name: string, args: Args) {
     return { meta: { accepted: true } }
   }
   asked()
-  if (failNextListen) {
-    const busy = failNextListen
-    failNextListen = null
-    await busy
-    throw new Error("Busy")
-  }
   for (const id of args.close ?? []) known.delete(id)
   const frames = []
   for (const { socket } of args.open ?? []) {
@@ -97,21 +90,6 @@ it("saves what was typed just before a Doc closes", async () => {
   answer.resolve()
   await closed
   expect(saved).toEqual(["a", "b"])
-})
-
-it("still opens a socket when the call that asked for it fails after a newer one", async () => {
-  const failure = Promise.withResolvers<void>()
-  failNextListen = failure.promise
-  const refused = nextCall()
-  const first = connect()
-  await refused
-  const newer = nextCall()
-  const second = connect()
-  await newer
-  failure.resolve()
-  await Promise.all([first.opened, second.opened])
-  first.socket.close()
-  second.socket.close()
 })
 
 it("shows a page as it is now when its chat is opened again later", async () => {

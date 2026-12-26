@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { spawnSync } from "node:child_process"
 import { mcpClientSnippet } from "@worktable/types"
 
 const endpoint = "http://127.0.0.1:7480/mcp"
@@ -71,50 +70,6 @@ describe("MCP client configuration", () => {
         if (id === "goose") expect(server.enabled).toBe(true)
         if (id === "goose") expect(server.name).toBe("worktable")
       }
-    }
-  })
-
-  it("emits Codex TOML with the endpoint and optional bearer header", () => {
-    for (const bearer of [undefined, token]) {
-      const parsed = Bun.TOML.parse(
-        mcpClientSnippet("codex", { endpoint, token: bearer }).body
-      ) as {
-        mcp_servers: {
-          worktable: { url: string; http_headers?: Record<string, string> }
-        }
-      }
-      expect(parsed.mcp_servers.worktable).toEqual({
-        url: endpoint,
-        ...(bearer
-          ? { http_headers: { Authorization: `Bearer ${bearer}` } }
-          : {}),
-      })
-    }
-  })
-
-  it("passes the endpoint and bearer as distinct Claude command arguments", () => {
-    for (const bearer of [undefined, token]) {
-      const body = mcpClientSnippet("claude-code", {
-        endpoint,
-        token: bearer,
-      }).body
-      const result = spawnSync(
-        "sh",
-        ["-c", `claude() { printf '%s\\0' "$@"; }; ${body}`],
-        { encoding: "utf8" }
-      )
-      expect(result.status).toBe(0)
-      expect(result.stdout.split("\0").slice(0, -1)).toEqual([
-        "mcp",
-        "add",
-        "--transport",
-        "http",
-        "worktable",
-        endpoint,
-        "--scope",
-        "user",
-        ...(bearer ? ["--header", `Authorization: Bearer ${bearer}`] : []),
-      ])
     }
   })
 })

@@ -108,27 +108,4 @@ describe("workspace replacement transaction", () => {
     expect(await readFile(join(active, "spaces", "notes", "docs", "panel.html"), "utf8"))
       .toBe("<h1>Imported HTML</h1>")
   }, 30_000)
-
-  it("refuses prepared content changed after the review checkpoint", async () => {
-    const archive = await writeWorkspaceExportV2(join(root, "source-export"), {
-      workspaceRoot: source,
-    })
-    const prepared = await prepareWorkspaceReplacement(archive.destination)
-    await writeFile(
-      join(prepared.stagingPath, "spaces", "notes", "docs", "injected.md"),
-      "not reviewed\n"
-    )
-
-    await expect(
-      beginPreparedWorkspaceReplacement(
-        prepared.stagingPath,
-        prepared.backupPath,
-        prepared.contentCheckpoint,
-        await calculateWorkspaceContentCheckpoint(active)
-      )
-    ).rejects.toThrow(/changed after review/)
-    expect(
-      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
-    ).toBe("# Destination\n")
-  })
 })

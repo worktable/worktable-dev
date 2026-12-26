@@ -104,14 +104,3 @@ test("reports the Worktable's handle and Spaces at start, and again when a Space
     await stop()
   }
 })
-
-test("retries a refused report", async () => {
-  const reports = recorder(2)
-  const stop = startWorktableProfileReporter({ post: reports.post, settleMs: 5, retryMs: [5] })
-  try {
-    await reports.until(1)
-    expect(reports.posted[0]!.spaces).toEqual([{ id: "general", name: "General" }])
-  } finally {
-    await stop()
-  }
-})

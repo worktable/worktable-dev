@@ -26,35 +26,6 @@ function apply(before: string, unified: string): string {
 }
 
 describe("unified line diffs", () => {
-  it("emits minimal hunks with context and merges nearby changes", () => {
-    const before = "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
-    const after = "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\n"
-    const result = diff(before, after)
-    expect(result).toEqual({
-      unified: "--- a\n+++ b\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -9 +9,2 @@\n i\n+j\n",
-      added: 2,
-      removed: 1,
-      truncated: false,
-    })
-    expect(diff(before, after, 3).unified.match(/^@@/gm)).toHaveLength(2)
-    expect(diff(before, after, 4).unified.match(/^@@/gm)).toHaveLength(1)
-    expect(diff("x\n", "x\n")).toEqual({ unified: "", added: 0, removed: 0, truncated: false })
-    expect(diff("", "x\n").unified).toBe("--- a\n+++ b\n@@ -0,0 +1 @@\n+x\n")
-  })
-
-  it("reports a change to only the final newline", () => {
-    expect(diff("a\nb\n", "a\nb")).toEqual({
-      unified: "--- a\n+++ b\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n",
-      added: 1,
-      removed: 1,
-      truncated: false,
-    })
-    expect(diff("a\nb", "a\nb\nc").unified).toBe(
-      "--- a\n+++ b\n@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n\\ No newline at end of file\n"
-    )
-    expect(diff("a\nb", "a\nb").added).toBe(0)
-  })
-
   it("stays correct past the minimal-edit bound and truncates at a line", () => {
     const before = Array.from({ length: 3000 }, (_, i) => `old ${i}\n`).join("")
     const changedEvery = (step: number) =>

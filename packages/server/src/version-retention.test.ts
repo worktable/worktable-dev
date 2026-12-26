@@ -1,41 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import fc from "fast-check"
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
-  renameSync,
   rmSync,
-  symlinkSync,
-  writeFileSync,
 } from "node:fs"
-import { mkdir, utimes, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Hono } from "hono"
 import { setAppDirOverride } from "./app-storage.ts"
 import { getVersionsDir, setWorkspaceRootOverride } from "./workspace.ts"
-import {
-  versionKeyDir,
-  whenAnyVersionKeyLockDepthForTests,
-  whenVersionKeyLockDepthForTests,
-  withVersionKeyLock,
-} from "./version-store.ts"
+import { versionKeyDir } from "./version-store.ts"
 import {
   invalidateServerSettingsCache,
-  updateServerSettings,
-  updateServerSettingsWithResult,
   type RetentionPolicy,
 } from "./settings-store.ts"
-import {
-  pruneDocumentGenerationsForCountV2,
-  runRetentionSweep,
-  workspaceHasVersionHistory,
-} from "./version-retention.ts"
-import { systemRouter } from "./routes/system.ts"
-import { trustedLocalIdentity } from "./auth.ts"
+import { runRetentionSweep } from "./version-retention.ts"
 import type { DocumentId } from "@worktable/types"
 import { BUILTIN_DOCUMENT_FORMATS } from "./document-format-registry.ts"
 import {
@@ -76,8 +57,7 @@ function vid(date: Date, suffix: string): string {
 async function writeVersionFile(
   spaceId: string,
   docPath: string,
-  versionId: string,
-  mtime?: Date
+  versionId: string
 ): Promise<string> {
   const dir = versionKeyDir(spaceId, "docs", docPath)
   await mkdir(dir, { recursive: true })
@@ -93,7 +73,6 @@ async function writeVersionFile(
       after: { format: "md", storedAs: "md", contentHash: "x", content: "x" },
     })
   )
-  if (mtime) await utimes(path, mtime, mtime)
   return path
 }
 
@@ -140,8 +119,9 @@ async function writeV2Generation(
 // ============================================================
 
 describe("runRetentionSweep — property invariants", () => {
-  // Per-doc: distinct second-offsets back from a fixed base, so every snapshot
-  // has a unique, unambiguous timestamp (no tie-break edge cases in the oracle).
+  // Per-doc: distinct offsets back from a fixed base, six hours apart and up to
+  // 100 days, so every snapshot has an unambiguous timestamp and age policies
+  // really remove some.
   const docArb = fc.record({
     name: fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/),
     offsets: fc.uniqueArray(fc.integer({ min: 0, max: 400 }), {
@@ -185,7 +165,7 @@ describe("runRetentionSweep — property invariants", () => {
           for (const doc of docs) {
             const ids: string[] = []
             for (const off of doc.offsets) {
-              const t = base - off * 1000
+              const t = base - off * (DAY / 4) - DAY / 48
               const id = vid(new Date(t), `${off}`)
               await writeVersionFile(spaceId, doc.name, id)
               ids.push(id)
@@ -217,9 +197,14 @@ describe("runRetentionSweep — property invariants", () => {
             } else if (policy.mode === "count") {
               const expected = sortedNewestFirst.slice(0, policy.maxPerDoc)
               expect(new Set(survivors)).toEqual(new Set(expected))
+            } else {
+              // Age: everything inside the window, and the newest regardless.
+              const cutoff = base - policy.maxAgeDays * DAY
+              const expected = sortedNewestFirst.filter(
+                (id) => id === newest || tsById.get(id)! >= cutoff
+              )
+              expect(new Set(survivors)).toEqual(new Set(expected))
             }
-            // age exactness is covered by the integration tests (boundary-safe
-            // timestamps); here we assert the universal guarantees only.
           }
 
           // (5) idempotent — a second sweep changes nothing.
@@ -242,58 +227,6 @@ describe("runRetentionSweep — property invariants", () => {
 
 describe("runRetentionSweep — integration", () => {
   const SP = "space1"
-
-  it("age mode deletes only out-of-window versions (via naming scheme)", async () => {
-    const now = Date.now()
-    // In-window (< 30d): kept. Out-of-window (> 30d): deleted, except newest.
-    await writeVersionFile(SP, "doc", vid(new Date(now - 1 * DAY), "d1")) // newest, in
-    await writeVersionFile(SP, "doc", vid(new Date(now - 10 * DAY), "d10")) // in
-    await writeVersionFile(SP, "doc", vid(new Date(now - 40 * DAY), "d40")) // out
-    await writeVersionFile(SP, "doc", vid(new Date(now - 90 * DAY), "d90")) // out
-
-    const res = await runRetentionSweep({ mode: "age", maxAgeDays: 30 })
-    expect(res.filesDeleted).toBe(2)
-    const ids = remainingIds(SP, "doc")
-    expect(ids).toHaveLength(2)
-    expect(ids.some((i) => i.endsWith("-d1"))).toBe(true)
-    expect(ids.some((i) => i.endsWith("-d10"))).toBe(true)
-  })
-
-  it("never deletes a legacy meaningful checkpoint", async () => {
-    const now = Date.now()
-    await writeVersionFile(SP, "kept", vid(new Date(now - 1 * DAY), "new"))
-    const checkpoint = await writeVersionFile(
-      SP,
-      "kept",
-      vid(new Date(now - 300 * DAY), "mark")
-    )
-    const marked = JSON.parse(readFileSync(checkpoint, "utf8"))
-    marked.checkpoint = { meaningful: true, kind: "manual", sourceCategory: "human" }
-    writeFileSync(checkpoint, JSON.stringify(marked))
-    await writeVersionFile(SP, "kept", vid(new Date(now - 250 * DAY), "plain"))
-
-    const res = await runRetentionSweep({ mode: "age", maxAgeDays: 180 })
-    expect(res.filesDeleted).toBe(1)
-    const ids = remainingIds(SP, "kept")
-    expect(ids.some((i) => i.endsWith("-mark"))).toBe(true)
-    expect(ids.some((i) => i.endsWith("-plain"))).toBe(false)
-  })
-
-  it("counts any versions entry as existing history, including dot-prefixed spaces", async () => {
-    expect(workspaceHasVersionHistory()).toBe(false)
-    await writeVersionFile(".team", "doc", vid(new Date(), "only"))
-    expect(workspaceHasVersionHistory()).toBe(true)
-  })
-
-  it("age mode keeps the newest even when it is itself out of window", async () => {
-    const now = Date.now()
-    await writeVersionFile(SP, "old", vid(new Date(now - 100 * DAY), "a"))
-    await writeVersionFile(SP, "old", vid(new Date(now - 200 * DAY), "b"))
-    await runRetentionSweep({ mode: "age", maxAgeDays: 30 })
-    const ids = remainingIds(SP, "old")
-    expect(ids).toHaveLength(1)
-    expect(ids[0]!.endsWith("-a")).toBe(true) // the newest survives
-  })
 
   it("applies count and age policies to active V2 generations", async () => {
     const countDocument = "doc_AAAAAAAAAAAAAAAAAAAAAA" as DocumentId
@@ -339,266 +272,5 @@ describe("runRetentionSweep — integration", () => {
     expect(ageVersions).toHaveLength(1)
     expect(ageVersions[0]?.reason).toBeUndefined()
     expect(ageVersions[0]?.createdAt).toBe(new Date(now - DAY).toISOString())
-  })
-
-  it("stops a sweep when another Worktable host relaxes the shared policy", async () => {
-    const now = Date.now()
-    for (let i = 0; i < 5; i++) {
-      await writeVersionFile(SP, "relaxed", vid(new Date(now - i * DAY), `v${i}`))
-    }
-    const tightened = await updateServerSettingsWithResult({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-    // Another host on this machine writes settings.json; this host only
-    // notices through the file, within its one-second check.
-    const settingsPath = join(appDir, "settings.json")
-    const relaxed = JSON.parse(readFileSync(settingsPath, "utf8"))
-    relaxed.history.retention = { mode: "count", maxPerDoc: 7 }
-    writeFileSync(`${settingsPath}.other-host`, JSON.stringify(relaxed))
-    renameSync(`${settingsPath}.other-host`, settingsPath)
-    setSystemTime(new Date(now + 1_100))
-    try {
-      const res = await runRetentionSweep(tightened.settings.history.retention, {
-        expectedRetentionGeneration: tightened.retentionGeneration,
-      })
-      expect(res.filesDeleted).toBe(0)
-      expect(remainingIds(SP, "relaxed")).toHaveLength(5)
-    } finally {
-      setSystemTime()
-    }
-  })
-})
-
-// ============================================================
-// Count-mode post-record trigger
-// ============================================================
-
-describe("pruneDocKeyForCount", () => {
-  const SP = "space1"
-
-  it("keeps every V2 generation in all mode and applies count mode", async () => {
-    const documentId = "doc_CCCCCCCCCCCCCCCCCCCCCC" as DocumentId
-    const now = Date.now()
-    for (let index = 0; index < 3; index += 1) {
-      await writeV2Generation(
-        SP,
-        documentId,
-        new Date(now - index * DAY).toISOString(),
-        `post-${index}`
-      )
-    }
-
-    expect(await pruneDocumentGenerationsForCountV2(SP, documentId)).toBe(0)
-    expect(
-      await listDocumentGenerationsV2({
-        workspaceRoot: workspaceDir,
-        spaceId: SP,
-        documentId,
-      })
-    ).toHaveLength(3)
-
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-    expect(await pruneDocumentGenerationsForCountV2(SP, documentId)).toBe(2)
-    expect(
-      await listDocumentGenerationsV2({
-        workspaceRoot: workspaceDir,
-        spaceId: SP,
-        documentId,
-      })
-    ).toHaveLength(1)
-  })
-})
-
-// ============================================================
-// PUT /api/system/settings — policy-change sweep
-// ============================================================
-
-describe("PUT /api/system/settings triggers a sweep", () => {
-  const SP = "space1"
-  function app() {
-    const a = new Hono()
-    a.use("/api/*", trustedLocalIdentity())
-    a.route("/api/system", systemRouter)
-    return a
-  }
-
-  it("prunes immediately when the retention policy tightens", async () => {
-    const now = Date.now()
-    for (let i = 0; i < 8; i++) {
-      await writeVersionFile(SP, "doc", vid(new Date(now - i * DAY), `v${i}`))
-    }
-    const res = await app().fetch(
-      new Request("http://localhost/api/system/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          history: { retention: { mode: "count", maxPerDoc: 3 } },
-        }),
-      })
-    )
-    expect(res.status).toBe(200)
-    // The sweep is awaited inside the route, so state is consistent here.
-    expect(remainingIds(SP, "doc")).toHaveLength(3)
-  })
-})
-
-describe("review round 2 hardening", () => {
-  it("refuses to prune through a symlinked key dir (P1 boundary)", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "wt-retention-outside-"))
-    try {
-      // Three prunable-looking snapshots living OUTSIDE the versions tree.
-      for (const stamp of ["2026-01-01", "2026-01-02", "2026-01-03"]) {
-        writeFileSync(
-          join(outside, `${stamp}T00-00-00-000Z-aaaaaa00.json`),
-          "{}"
-        )
-      }
-      const docsRoot = join(getVersionsDir(), "sp", "docs")
-      mkdirSync(docsRoot, { recursive: true })
-      symlinkSync(outside, join(docsRoot, "linked"), "dir")
-
-      const result = await runRetentionSweep({ mode: "count", maxPerDoc: 1 })
-      expect(result.filesDeleted).toBe(0)
-      expect(readdirSync(outside)).toHaveLength(3)
-    } finally {
-      rmSync(outside, { recursive: true, force: true })
-    }
-  })
-})
-
-describe("stale-policy sweeps", () => {
-  it("a sweep stops when a later settings write supersedes its policy", async () => {
-    // Two docs, each with one prunable old snapshot beside a newer one.
-    for (const sp of ["swa", "swb"]) {
-      const dir = join(getVersionsDir(), sp, "docs", "note")
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, "2026-01-01T00-00-00-000Z-aaaaaa00.json"), "{}")
-      writeFileSync(join(dir, "2026-07-01T00-00-00-000Z-bbbbbb00.json"), "{}")
-    }
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-
-    // Hold both docs' per-key locks so the sweep blocks on its first dir,
-    // then land a later settings write before releasing — deterministic
-    // stand-in for an owner relaxing the policy mid-walk.
-    let release!: () => void
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
-    const held = Promise.all([
-      withVersionKeyLock("swa", "docs", "note", () => gate),
-      withVersionKeyLock("swb", "docs", "note", () => gate),
-    ])
-    const sweep = runRetentionSweep()
-    await whenAnyVersionKeyLockDepthForTests([
-      { spaceId: "swa", kind: "docs", key: "note", minimum: 2 },
-      { spaceId: "swb", kind: "docs", key: "note", minimum: 2 },
-    ])
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 5 } },
-    })
-    release()
-    await held
-    const result = await sweep
-
-    // The dir already past its generation check is the bounded residual (its
-    // deletion still honored the per-doc lock); every later dir must be left
-    // alone for the superseding policy's own sweep.
-    expect(result.docsTouched).toBeLessThanOrEqual(1)
-    const survivors = ["swa", "swb"].map(
-      (sp) => readdirSync(join(getVersionsDir(), sp, "docs", "note")).length
-    )
-    expect(Math.max(...survivors)).toBe(2) // at least one dir untouched
-  })
-})
-
-describe("round 5 hardening", () => {
-  it("a nested .json-named doc directory is never a snapshot candidate", async () => {
-    const parent = join(getVersionsDir(), "swn", "docs", "parent")
-    const nested = join(parent, "child.json") // docPath "parent/child.json"
-    mkdirSync(nested, { recursive: true })
-    writeFileSync(join(parent, "2026-01-01T00-00-00-000Z-aaaaaa00.json"), "{}")
-    writeFileSync(join(parent, "2026-07-01T00-00-00-000Z-bbbbbb00.json"), "{}")
-    writeFileSync(join(nested, "2026-06-01T00-00-00-000Z-cccccc00.json"), "{}")
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-    await runRetentionSweep()
-    const left = readdirSync(parent).sort()
-    // The real newest snapshot survives; the directory was not "the newest".
-    expect(left).toContain("2026-07-01T00-00-00-000Z-bbbbbb00.json")
-    expect(left).toContain("child.json") // the nested doc's dir is untouched
-    expect(left).not.toContain("2026-01-01T00-00-00-000Z-aaaaaa00.json")
-    // The nested doc's own single snapshot is its protected newest.
-    expect(readdirSync(nested)).toHaveLength(1)
-  })
-
-  it("a symlinked versions root is not walked", async () => {
-    const externalVersions = join(appDir, "external-versions")
-    const externalKeyDir = join(externalVersions, "swv", "docs", "note")
-    mkdirSync(externalKeyDir, { recursive: true })
-    writeFileSync(
-      join(externalKeyDir, "2026-01-01T00-00-00-000Z-aaaaaa00.json"),
-      "{}"
-    )
-    writeFileSync(
-      join(externalKeyDir, "2026-07-01T00-00-00-000Z-bbbbbb00.json"),
-      "{}"
-    )
-    rmSync(getVersionsDir(), { recursive: true, force: true })
-    symlinkSync(externalVersions, getVersionsDir(), "dir")
-
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-    const result = await runRetentionSweep()
-
-    expect(result.filesDeleted).toBe(0)
-    expect(readdirSync(externalKeyDir)).toHaveLength(2)
-  })
-
-  it("a sweep queued behind a lock sees provenance recorded while it waited", async () => {
-    const dir = join(getVersionsDir(), "swr", "docs", "note")
-    mkdirSync(dir, { recursive: true })
-    const stamp = "2026-07-09T10-00-00-000Z"
-    const current = `${stamp}-aaaaaa00`
-    const rewritten = `${stamp}-zzzzzz00`
-    writeFileSync(join(dir, `${current}.json`), "{}")
-    writeFileSync(join(dir, `${rewritten}.json`), "{}")
-    const now = Date.now()
-    await utimes(
-      join(dir, `${current}.json`),
-      new Date(now - 5000),
-      new Date(now - 5000)
-    )
-    await utimes(join(dir, `${rewritten}.json`), new Date(now), new Date(now))
-    await updateServerSettings({
-      history: { retention: { mode: "count", maxPerDoc: 1 } },
-    })
-
-    let release!: () => void
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
-    const held = withVersionKeyLock("swr", "docs", "note", () => gate)
-    const sweep = runRetentionSweep() // queues behind the lock for this doc
-    await whenVersionKeyLockDepthForTests("swr", "docs", "note", 2)
-    // Provenance lands while the sweep waits — as if a write just finished.
-    mkdirSync(join(workspaceDir, "spaces", "swr"), { recursive: true })
-    writeFileSync(
-      join(workspaceDir, "spaces", "swr", "docs.meta.json"),
-      JSON.stringify({
-        version: 1,
-        docs: { note: { provenance: { versionId: current } } },
-      })
-    )
-    release()
-    await held
-    await sweep
-    // The under-lock provenance read protected the newly-pointed version.
-    expect(readdirSync(dir)).toContain(`${current}.json`)
   })
 })

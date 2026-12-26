@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, relative, sep } from "node:path"
+import { join, relative } from "node:path"
 import {
   materializeDocumentIdsAt,
   planDocumentIdMaterialization,
@@ -84,9 +84,6 @@ async function treeSnapshot(
 }
 
 describe("document ID materialization", () => {
-  if (sep === "/") {
-  }
-
   it("fails before writing when durable IDs collide across Spaces", async () => {
     const root = await mkdtemp(
       join(tmpdir(), "worktable-document-ids-blocked-")

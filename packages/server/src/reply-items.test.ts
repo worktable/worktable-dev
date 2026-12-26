@@ -107,9 +107,6 @@ afterEach(async () => {
   await rm(appDir, { recursive: true, force: true })
 })
 
-describe("the pending list's marks", () => {
-})
-
 describe("a reply tells whoever wrote the message it answers", () => {
   it("wakes the agent that handed work over when the answer asks nothing back", async () => {
     // Atlas hands work to Finn; Finn answers it, which asks nothing.

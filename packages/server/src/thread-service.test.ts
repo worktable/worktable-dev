@@ -1475,6 +1475,47 @@ describe("thread service", () => {
     }
   })
 
+  it("asks for a line once it is assigned, though its turn handed it out to read", async () => {
+    const turns = { turns: true }
+    const ask = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Check the launch link.",
+      idempotencyKey: "assigned-context-ask",
+    })
+    const turn = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    const line = await postThreadMessage(finn, {
+      threadId: ask.threadId,
+      body: "And tell me which link you used.",
+      idempotencyKey: "assigned-context-line",
+      responseIdentityId: null,
+      notifyIdentityIds: [],
+    })
+    await postThreadMessage(atlas, {
+      threadId: ask.threadId,
+      body: "It works.",
+      idempotencyKey: "assigned-context-answer",
+      responseTo: ask.messageId,
+      deliveryLeaseId: turn.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const reading = (await claimNextDelivery(atlas, 0, undefined, turns))!
+    expect(reading).toMatchObject({ messageId: line.messageId, turn: { asks: [] } })
+
+    // Finn assigns that line to Atlas while Atlas reads it: it comes again,
+    // in a turn of its own, as an ask.
+    await assignResponseRequest(finn, {
+      location: ask.location,
+      threadId: ask.threadId,
+      messageId: line.messageId,
+      identityId: turn.identityId,
+    })
+    expect(await claimNextDelivery(atlas, 0, undefined, turns)).toMatchObject({
+      messageId: line.messageId,
+      turn: { asks: [line.messageId] },
+    })
+  })
+
   it("lets other agents' copies of a room message go once one answers, and keeps that answer's retry (preview)", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
@@ -1808,6 +1849,30 @@ describe("thread service", () => {
         retryable: false,
       },
     })
+  })
+
+  it("starts an ask assigned again afresh, with its own hand-back", async () => {
+    const taken = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Send the launch email.",
+      idempotencyKey: "reassigned-after-hand-back",
+    })
+    const claim = (await claimNextThreadDelivery(atlas, 0))!
+    await acceptDelivery(atlas, claim.messageId, claim.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
+
+    // Unassigned, then assigned to Atlas again: a new ask, not the one
+    // that was interrupted.
+    const message = { location: taken.location, threadId: taken.threadId, messageId: taken.messageId }
+    await assignResponseRequest(finn, { ...message, identityId: null })
+    await assignResponseRequest(finn, { ...message, identityId: claim.identityId })
+    const again = (await claimNextThreadDelivery(atlas, 0))!
+    expect(again).toMatchObject({ messageId: taken.messageId, attempt: 1 })
+    expect(again).not.toHaveProperty("interrupted")
+    await acceptDelivery(atlas, again.messageId, again.leaseId)
+    await expireDeliveryLease(taken.messageId)
+    expect(await claimNextThreadDelivery(atlas, 0)).toMatchObject({ interrupted: true })
   })
 
   it("never moves a wait's cursor past an item it left for the next read (preview)", async () => {

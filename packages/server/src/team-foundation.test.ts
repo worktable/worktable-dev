@@ -2737,6 +2737,74 @@ test("content replacement retires old Space grants and lets a reused Space acqui
   expect(canAccessSpace("original", "read", agentIdentity)).toBe(false)
 })
 
+test("pending pairings create no agent until authorized redemption and expire without a connection", async () => {
+  const { owner, member } = await setup()
+  const {
+    registerTeamPairing,
+    bindTeamPairingCredential,
+    retireFailedTeamPairingCredential,
+    requireTeamPairingAdministrator,
+  } = await import("./team-pairing.ts")
+  const input = {
+    name: "Bob remote",
+    platform: "codex",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }
+  const inventory = () => runWithTeamIdentity(member, listTeamAgentConnections)
+  registerTeamPairing(
+    "abandoned",
+    { ...input, expiresAt: new Date(Date.now() - 1).toISOString() },
+    member
+  )
+  registerTeamPairing("ready", input, member)
+  expect(await inventory()).toEqual([])
+  expect(() =>
+    bindTeamPairingCredential("abandoned", "local-token:never-minted")
+  ).toThrow()
+  expect(() => requireTeamPairingAdministrator("ready", owner)).not.toThrow()
+  // A member can't follow a pairing someone else started.
+  registerTeamPairing("someone-elses", input, owner)
+  expect(() => requireTeamPairingAdministrator("someone-elses", member)).toThrow()
+  const binding = bindTeamPairingCredential(
+    "ready",
+    "local-token:redeemed-pairing"
+  )
+  expect(await inventory()).toMatchObject([{ displayName: "Bob remote" }])
+  bindTeamPairingCredential("ready", "local-token:redeemed-pairing")
+  expect(await inventory()).toHaveLength(1)
+  retireFailedTeamPairingCredential(binding, "local-token:redeemed-pairing")
+  expect(await inventory()).toEqual([])
+  expect(() => requireTeamPairingAdministrator("ready", member)).not.toThrow()
+  const resident = createTeamAgent(
+    { name: "Existing team agent", platform: "codex", ownership: "team" },
+    owner
+  )
+  bindTeamAgentCredential(resident.id, "local-token:existing-team-agent", owner)
+  registerTeamPairing(
+    "failed-reconnect",
+    { ...input, agentId: resident.id },
+    owner
+  )
+  const reconnect = bindTeamPairingCredential(
+    "failed-reconnect",
+    "local-token:failed-reconnect"
+  )
+  retireFailedTeamPairingCredential(reconnect, "local-token:failed-reconnect")
+  const raw = (key: string): TokenIdentity => ({
+    ...owner,
+    team: undefined,
+    agent: "codex",
+    principal: { id: key, type: "agent", displayName: "Existing team agent" },
+  })
+  expect(
+    resolveTeamAgentCredential(raw("local-token:failed-reconnect"))
+  ).toBeNull()
+  expect(
+    resolveTeamAgentCredential(raw("local-token:existing-team-agent"))?.team
+      ?.agentId
+  ).toBe(resident.id)
+})
+
 test("connector rollback retires its Team credential without removing other agent credentials", async () => {
   const { member } = await setup()
   const { pairingRouter } = await import("./routes/pairing.ts")

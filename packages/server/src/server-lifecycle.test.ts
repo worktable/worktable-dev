@@ -21,6 +21,7 @@ import {
   startServer,
 } from "./index.ts"
 import { getDocProvenance, readDoc} from "./store.ts"
+import { beginLink } from "./linked-runtime.ts"
 import { buildWidgetFile } from "./widget-authoring.ts"
 import { writeManagedFixtureHtml as writeWidget } from "./fixtures/managed-content.ts"
 import { withWidgetWriteLock } from "./widget-store.ts"
@@ -473,6 +474,48 @@ describe("server lifecycle", () => {
       if (previous === undefined)
         delete process.env["WORKTABLE_HOST_INSTANCE_TOKEN"]
       else process.env["WORKTABLE_HOST_INSTANCE_TOKEN"] = previous
+    }
+  })
+
+
+  it("closes the listener while a linked enrollment is still draining", async () => {
+    server = startServer(0, "127.0.0.1")
+    const url = `http://127.0.0.1:${server.port}/api/linked`
+    const realFetch = globalThis.fetch
+    let release!: () => void
+    let started!: () => void
+    const requested = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const provider = spyOn(globalThis, "fetch").mockImplementation((async (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1]
+    ) => {
+      if (String(input).endsWith("/linked/enroll")) {
+        started()
+        await held
+        return Response.json({
+          url: "https://app.worktable.cloud/linked/approve?request=test",
+        })
+      }
+      return realFetch(input, init)
+    }) as typeof fetch)
+    const enrollment = beginLink()
+    let stopping: Promise<void> | undefined
+    try {
+      await requested
+      stopping = server.stop(true)
+      await expect(
+        realFetch(url, { signal: AbortSignal.timeout(1000) })
+      ).rejects.toThrow()
+    } finally {
+      release()
+      await enrollment
+      await stopping
+      provider.mockRestore()
     }
   })
 })

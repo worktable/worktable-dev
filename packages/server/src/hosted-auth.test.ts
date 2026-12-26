@@ -247,4 +247,36 @@ describe("hosted browser assertions", () => {
       { numRuns: 55 }
     )
   })
+
+
+  it("accepts only exact known scopes from admitted gateway policy", () => {
+    const request = new Request(`${origin}/api/mcp`, {
+      headers: {
+        [GATEWAY_HEADER]: admission,
+        [ACTOR_HEADERS.ID]: "oauth:test:agent_1",
+        [ACTOR_HEADERS.TYPE]: "agent",
+        [ACTOR_HEADERS.NAME]: "OpenClaw",
+        [ACTOR_HEADERS.AUTHORIZED_BY]: `workos:${owner}`,
+        [ACTOR_HEADERS.SCOPES]: JSON.stringify([
+          "threads:read",
+          "threads:write",
+          "threads:participate",
+          "*",
+          "tokens:manage",
+        ]),
+      },
+    })
+    expect(trustedGatewayScopeCeiling(request)).toEqual([
+      "threads:read",
+      "threads:write",
+      "threads:participate",
+    ])
+    const malformed = new Request(request, {
+      headers: {
+        ...Object.fromEntries(request.headers),
+        [ACTOR_HEADERS.SCOPES]: '{"threads":"*"}',
+      },
+    })
+    expect(trustedGatewayScopeCeiling(malformed)).toEqual([])
+  })
 })

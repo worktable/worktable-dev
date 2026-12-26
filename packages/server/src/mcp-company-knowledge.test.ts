@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -10,6 +16,7 @@ import {
 } from "./mcp/company-knowledge.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
+import { buildRecordFile, writeRecord } from "./record-store.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import { writeDoc } from "./store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
@@ -29,12 +36,33 @@ beforeEach(async () => {
     "research/überblick",
     "# Launch Research\n\nThe cobalt launch depends on the Atlas partner."
   )
+  // Invalid legacy claims remain visible to generic discovery, but Company
+  // Knowledge can return only entries with safe, fetchable opaque IDs.
+  writeFileSync(
+    join(workspaceDir, "spaces", "product", "docs", "heliograph\\bad.md"),
+    "# Retained invalid claim\n\nAtlas heliograph"
+  )
   await dispatchOperation("html.create", { lifetime: "durable",
     spaceId: "product",
     id: "dashboards/launch",
     name: "Launch dashboard",
     html: "<main><h1>Launch status</h1><p>The heliograph signal is ready.</p><script>runtimephantom</script></main>",
   })
+  await dispatchOperation("records.upsert_collection", {
+    spaceId: "product",
+    collectionId: "companies",
+    name: "Companies",
+    fields: { name: { type: "string", required: true } },
+  })
+  await writeRecord(
+    "product",
+    buildRecordFile({
+      id: "atlas",
+      collectionId: "companies",
+      data: { name: "Atlas", status: "partner" },
+      metadata: { privateIndexNote: "must-not-leak" },
+    })
+  )
 })
 
 afterEach(async () => {
@@ -61,6 +89,14 @@ async function connectedClient(scopes: string[]): Promise<Client> {
     client.connect(clientTransport),
   ])
   return client
+}
+
+function textResult(result: unknown): unknown {
+  const content = (result as { content: unknown }).content as Array<{
+    type: string
+    text: string
+  }>
+  return JSON.parse(content[0]!.text)
 }
 
 describe("ChatGPT Company Knowledge tools", () => {
@@ -99,5 +135,38 @@ describe("ChatGPT Company Knowledge tools", () => {
     const unsafe = { kind: "doc", spaceId: "product", docPath: "../../secret" }
     const id64 = Buffer.from(JSON.stringify(unsafe)).toString("base64url")
     expect(() => decodeCompanyKnowledgeId(`wt1.${id64}`)).toThrow()
+  })
+
+
+  it("fetches full Doc and Record text without internal file metadata", async () => {
+    const client = await connectedClient([
+      "search:read",
+      "docs:read",
+      "records:read",
+    ])
+    const searched = await client.callTool({
+      name: "search",
+      arguments: { query: "Atlas" },
+    })
+    const results = (
+      searched.structuredContent as {
+        results: Array<{ id: string; title: string }>
+      }
+    ).results
+
+    for (const searchResult of results) {
+      const fetched = await client.callTool({
+        name: "fetch",
+        arguments: { id: searchResult.id },
+      })
+      expect(fetched.isError).not.toBe(true)
+      expect(textResult(fetched)).toEqual(fetched.structuredContent)
+      const output = fetched.structuredContent as Record<string, unknown>
+      expect(output.title).toBe(searchResult.title)
+      expect(output.url).toMatch(/^https:\/\/app\.worktable\.cloud\//)
+      expect(output).not.toHaveProperty("metadata")
+      expect(JSON.stringify(output)).not.toContain("must-not-leak")
+      expect(JSON.stringify(output)).not.toContain("createdBy")
+    }
   })
 })

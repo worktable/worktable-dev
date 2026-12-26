@@ -131,3 +131,26 @@ describe("POST /auth/password", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("login", () => {
+
+  it("sets Secure on https but NOT on http", async () => {
+    await setOwnerPassword("correct-password");
+    const httpsRes = await post(
+      app,
+      "/auth/login",
+      { password: "correct-password" },
+      { scheme: "https" }
+    );
+    expect(httpsRes.headers.get("Set-Cookie")).toContain("Secure");
+
+    const httpRes = await post(
+      app,
+      "/auth/login",
+      { password: "correct-password" },
+      { scheme: "http" }
+    );
+    const httpCookie = httpRes.headers.get("Set-Cookie") ?? "";
+    expect(httpCookie).not.toContain("Secure");
+  });
+})

@@ -8,7 +8,7 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 import {
   createToken,
-  verifyToken,
+  verifyToken, listTokens, rotateAgentToken,
 } from "./token-store.ts"
 
 let appDir: string
@@ -62,5 +62,48 @@ describe("token store", () => {
     expect(await readFile(join(appDir, "tokens.json"), "utf8")).not.toContain(
       token.split("_").slice(2).join("_")
     )
+  })
+
+
+  it("gives a token made from a choice of access what that access grants now", async () => {
+    // Read workspace, as minted before documents:* joined the group. A token
+    // minted with chosen scopes keeps exactly those.
+    const august = [
+      "annotations:read",
+      "docs:read",
+      "records:read",
+      "search:read",
+      "widgets:read",
+      "workspace:export",
+    ]
+    const chosen = ["docs:read", "records:*"]
+    const grouped = await createToken({ scopes: august, agent: "openclaw" })
+    const exact = await createToken({ scopes: chosen, agent: "cli" })
+    for (const scopes of [
+      (await verifyToken(grouped.token))?.scopes,
+      (await listTokens()).find((token) => token.id === grouped.metadata.id)
+        ?.scopes,
+    ])
+      expect(scopes).toContain("documents:read")
+    expect((await verifyToken(exact.token))?.scopes).toEqual(chosen)
+  })
+})
+
+describe("rotation workspace scoping", () => {
+  it("leaves same-label tokens of OTHER workspaces untouched", async () => {
+    const inA = await createToken({ scopes: ["docs:*"], agent: "codex@devbox" })
+
+    const workspaceB = mkdtempSync(join(tmpdir(), "worktable-ws-b-"))
+    try {
+      setWorkspaceRootOverride(workspaceB)
+      await rotateAgentToken({ scopes: ["docs:*"], agent: "codex@devbox" })
+
+      // Back in workspace A, its token still verifies.
+      setWorkspaceRootOverride(workspaceDir)
+      expect(await verifyToken(inA.token)).not.toBeNull()
+    } finally {
+      setWorkspaceRootOverride(workspaceDir)
+      rmSync(workspaceB, { recursive: true, force: true })
+    }
   })
 })

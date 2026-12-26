@@ -3,7 +3,11 @@ import fc from "fast-check"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { resolveSourceMetadata } from "./release-source.ts"
+import {
+  resolveSourceMetadata,
+  verifyPublicSourceMetadata,
+  verifyReleaseSourceMetadata,
+} from "./release-source.ts"
 
 function withPublicSource(
   run: (fixture: {
@@ -140,6 +144,145 @@ test("public source identity recovers after each rejected repository state", () 
         ),
         { numRuns: 3 }
       )
+    }
+  )
+})
+
+test("release metadata must match independently captured public identity", () => {
+  withPublicSource(
+    ({ root, repository, commit, env, publicMetadata, writePackage }) => {
+      for (const sourceRepo of [
+        "https://user:secret@github.com/example/public-source",
+        repository + "?secret=value",
+        repository + "/../private",
+        "https://example.invalid/repo",
+      ]) {
+        expect(() =>
+          resolveSourceMetadata(root, {
+            ...env,
+            WORKTABLE_PUBLIC_SOURCE_REPOSITORY: sourceRepo,
+          })
+        ).toThrow()
+      }
+      expect(() =>
+        verifyPublicSourceMetadata({
+          ...publicMetadata,
+          workflowRunUrl: "https://github.com/private/repo/actions/runs/1234",
+        })
+      ).toThrow()
+      expect(() =>
+        verifyPublicSourceMetadata({
+          ...publicMetadata,
+          sourceUrl: repository + "/tree/main",
+        })
+      ).toThrow()
+
+      expect(() =>
+        verifyReleaseSourceMetadata(publicMetadata, "public", publicMetadata)
+      ).toThrow("independently captured")
+      for (const stale of [
+        {
+          ...publicMetadata,
+          sourceCommit: "b".repeat(40),
+          sourceUrl: `${repository}/tree/${"b".repeat(40)}`,
+        },
+        {
+          ...publicMetadata,
+          sourceRepo: "https://github.com/example/other-public",
+          sourceUrl: `https://github.com/example/other-public/tree/${commit}`,
+        },
+        { ...publicMetadata, sourceTag: "v1.2.3" },
+        { ...publicMetadata, version: "9.9.9" },
+      ]) {
+        // A coherent manifest/index pair is insufficient: both must match the
+        // independently captured checkout, including the explicit tag decision.
+        expect(() =>
+          verifyReleaseSourceMetadata(stale, "public", stale, publicMetadata)
+        ).toThrow("captured checkout")
+      }
+
+      // Existing private rehearsals retain their runner provenance contract.
+      writePackage("UNLICENSED")
+      const privateMetadata = resolveSourceMetadata(root, {
+        GITHUB_REPOSITORY: "private-owner/private-repository",
+        GITHUB_RUN_ID: "1234",
+        GITHUB_REF_NAME: "main",
+      })
+      expect(privateMetadata.sourceCommit).toBe(commit)
+      expect(privateMetadata.workflowRunUrl).toBe(
+        "https://github.com/private-owner/private-repository/actions/runs/1234"
+      )
+      expect(privateMetadata.sourceUrl).toBeUndefined()
+      expect(() =>
+        verifyReleaseSourceMetadata(
+          privateMetadata,
+          "public",
+          publicMetadata,
+          publicMetadata
+        )
+      ).toThrow()
+      expect(() =>
+        verifyReleaseSourceMetadata(
+          publicMetadata,
+          "public",
+          privateMetadata,
+          publicMetadata
+        )
+      ).toThrow()
+      expect(() =>
+        verifyReleaseSourceMetadata(
+          {
+            ...publicMetadata,
+            sourceCommit: "b".repeat(40),
+            sourceUrl: `${repository}/tree/${"b".repeat(40)}`,
+          },
+          "public",
+          publicMetadata,
+          publicMetadata
+        )
+      ).toThrow()
+      expect(() =>
+        verifyReleaseSourceMetadata(
+          privateMetadata,
+          "public",
+          privateMetadata,
+          publicMetadata
+        )
+      ).toThrow()
+      fc.assert(
+        fc.property(
+          fc.subarray(["sourceVisibility", "sourceUrl"] as const, {
+            minLength: 1,
+          }),
+          (removed) => {
+            const stripped = { ...publicMetadata }
+            for (const key of removed) delete stripped[key]
+            expect(() =>
+              verifyReleaseSourceMetadata(
+                stripped,
+                "public",
+                stripped,
+                publicMetadata
+              )
+            ).toThrow()
+          }
+        ),
+        { numRuns: 6 }
+      )
+      expect(
+        verifyReleaseSourceMetadata(privateMetadata, "private", privateMetadata)
+      ).toBe("private")
+      expect(() =>
+        verifyReleaseSourceMetadata(publicMetadata, "private", publicMetadata)
+      ).toThrow()
+      expect(
+        verifyReleaseSourceMetadata(
+          publicMetadata,
+          "public",
+          publicMetadata,
+          publicMetadata
+        )
+      ).toBe("public")
     }
   )
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
 import {
-  analyzeDocumentPath,
+  analyzeDocumentPath, parseNewDocumentPath,
 } from "./document-path.ts"
 
 describe("document path authority", () => {
@@ -41,4 +41,49 @@ describe("document path authority", () => {
       )
     )
   })
-})
+
+
+  it("normalizes portable identity without rewriting legacy input", () => {
+    const composed = analyzeDocumentPath("Plans/Caf\u00e9")
+    const decomposed = analyzeDocumentPath("plans/Cafe\u0301")
+
+    expect(composed.safe).toBe(true)
+    expect(decomposed.safe).toBe(true)
+    expect(composed.comparisonKey).toBe(decomposed.comparisonKey)
+    expect(decomposed.input).toBe("plans/Cafe\u0301")
+    expect(decomposed.diagnostics).toContainEqual({
+      code: "non-normalized-unicode",
+      segment: "Cafe\u0301",
+    })
+  })
+
+  it("keeps readable legacy paths separate from the new-path portability policy", () => {
+    const longPath = Array.from({ length: 20 }, () => "a".repeat(60)).join("/")
+    const cases = [
+      {
+        path: "Plans/Quarterly report.",
+        diagnostic: "trailing-dot-or-space",
+      },
+      { path: "notes/percent%mark", diagnostic: "invalid-encoding" },
+      { path: longPath, diagnostic: "path-too-long" },
+      { path: "notes/a:b", diagnostic: "windows-invalid-character" },
+      { path: "notes/legacy-note ", diagnostic: "trailing-dot-or-space" },
+      { path: "notes/COM¹", diagnostic: "windows-reserved" },
+      { path: "notes/LPT².txt", diagnostic: "windows-reserved" },
+    ] as const
+
+    for (const entry of cases) {
+      const analysis = analyzeDocumentPath(entry.path)
+      expect(analysis.safe).toBe(true)
+      expect(analysis.diagnostics).toContainEqual(
+        expect.objectContaining({ code: entry.diagnostic })
+      )
+      if (entry.diagnostic === "invalid-encoding") {
+        expect(analysis.portable).toBe(true)
+        expect(parseNewDocumentPath(entry.path)).not.toHaveProperty("error")
+      } else {
+        expect(analysis.portable).toBe(false)
+        expect(parseNewDocumentPath(entry.path)).toHaveProperty("error")
+      }
+    }
+  })})

@@ -1363,6 +1363,26 @@ mod tests {
     }
 
     #[test]
+    fn newer_manual_install_completes_an_older_recovery_target() {
+        let root = temporary_root("newer-recovery");
+        let first = DesktopUpdaterState::default();
+        first.initialize(&root, "0.0.45").unwrap();
+        prepare(&first, "0.0.46", 100_000);
+        first
+            .begin_install("0.0.46", "2026-07-29T12:34:56Z".into())
+            .unwrap();
+
+        let newer_boot = DesktopUpdaterState::default();
+        newer_boot.initialize(&root, "0.0.47").unwrap();
+        assert_eq!(newer_boot.snapshot().unwrap().state, "idle");
+        newer_boot.mark_healthy_boot().unwrap();
+        assert!(read_update_attempt(&root.join(UPDATE_RECOVERY_FILE))
+            .unwrap()
+            .is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn malformed_machine_state_is_preserved_without_blocking_startup() {
         let root = temporary_root("malformed");
         fs::create_dir_all(&root).unwrap();

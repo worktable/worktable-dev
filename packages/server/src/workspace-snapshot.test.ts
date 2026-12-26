@@ -11,10 +11,11 @@ import {
   rm,
   stat,
   utimes,
-  writeFile, symlink,
+  writeFile,
+  symlink,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, basename } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import { atomicWriteText } from "./atomic-file.ts"
 import {
@@ -34,6 +35,7 @@ import {
   setWorkspaceCaptureClockForTests,
   type PortableContentHashCache,
   type WorkspaceCaptureReport,
+  setWorkspaceSourceListingHookForTests,
 } from "./workspace-transfer-v2.ts"
 
 import { WorkspaceBackupNotifier } from "./workspace-backup-notifier.ts"
@@ -52,6 +54,7 @@ afterEach(async () => {
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
+  setWorkspaceSourceListingHookForTests(null)
 })
 
 describe("portable workspace snapshots", () => {
@@ -191,6 +194,37 @@ describe("portable workspace snapshots", () => {
     // The barrier stats the large file but never reads it.
     if (countsReads) expect(barrierRead).toBeLessThan(4 * 1024 * 1024)
     expect(report?.barrierFiles).toBe(2)
+  })
+
+  it("survives a write finishing and a document being deleted while staging lists the workspace", async () => {
+    const docs = join(workspace, "spaces", "notes", "docs")
+    await mkdir(docs, { recursive: true })
+    await writeFile(join(docs, "kept.md"), "kept")
+    await writeFile(join(docs, "deleted.md"), "deleted")
+    // An atomic write in flight: its temporary file is renamed into place.
+    const temporary = join(
+      docs,
+      `.worktable-write-${process.pid}-${"0".repeat(32)}.tmp`
+    )
+    await writeFile(temporary, "written")
+    let raced = false
+    // The first listing is staging's, which runs while writers continue.
+    setWorkspaceSourceListingHookForTests(async (directory, names) => {
+      if (raced || directory !== "spaces/notes/docs") return
+      expect(names).toContain(basename(temporary))
+      raced = true
+      await rename(temporary, join(docs, "written.md"))
+      await rm(join(docs, "deleted.md"))
+    })
+    const saved = await writeWorkspaceSnapshot(join(root, "snapshot"))
+    expect(raced).toBe(true)
+    const paths = saved.files.map((file) => file.path)
+    expect(paths).toContain("spaces/notes/docs/kept.md")
+    expect(paths).toContain("spaces/notes/docs/written.md")
+    expect(paths).not.toContain("spaces/notes/docs/deleted.md")
+    await expect(
+      inspectWorkspaceSnapshot(join(root, "snapshot"))
+    ).resolves.toEqual(saved)
   })
 
   it("hashes only files whose identity changed since the last capture", async () => {
@@ -357,6 +391,41 @@ describe("durable backup change reports", () => {
       )
     } finally {
       await second.stop()
+    }
+  })
+
+  it("persists edits arriving during a report without acknowledging them with the older request", async () => {
+    const ledger = join(root, "outbox.json")
+    let release!: () => void
+    let firstGeneration = 0
+    let calls = 0
+    const notifier = new WorkspaceBackupNotifier(
+      ledger,
+      workspace,
+      async (value) => {
+        calls += 1
+        if (calls === 1) {
+          firstGeneration = value.generation
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+        }
+      }
+    )
+    try {
+      await notifier.initialize()
+      await notifier.audit()
+      await until(async () => calls === 1)
+      notifier.changed()
+      release()
+      await until(async () => {
+        const state = JSON.parse(await readFile(ledger, "utf8"))
+        return state.reported > firstGeneration
+      })
+      expect(calls).toBeGreaterThan(1)
+    } finally {
+      release?.()
+      await notifier.stop()
     }
   })
 })

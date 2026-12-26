@@ -235,7 +235,59 @@ describe("maintenance refusals", () => {
     snapshot(b, WORKSPACE, "2099-01-01T00:00:00Z"),
   ]
 
-  it("forgets nothing when the newest backup does not read back as the catalog has it", async () => {
+  const verify = { snapshotId: b, sourceCheckpoint: "4".repeat(64) }
+  const refusals: Array<
+    [string, Record<string, unknown>, string, string, typeof repository]
+  > = [
+    [
+      "would forget a kept snapshot",
+      { forget: [a, b], keep: [b] },
+      "input",
+      "maintenance would forget a kept snapshot",
+      repository,
+    ],
+    [
+      "reads back another checkpoint than the catalog's",
+      { keep: [b], verify },
+      "repository-check",
+      "backup manifest read-back failed",
+      repository,
+    ],
+    [
+      "finds another workspace's snapshot",
+      { keep: [b], verify },
+      "repository-check",
+      "maintenance found another workspace's snapshot",
+      [...repository, snapshot("3".repeat(64), "ws_other", "2026-01-01T00:00:00Z")],
+    ],
+  ]
+
+  it.each(refusals)(
+    "refuses a job that %s, before forgetting anything",
+    async (_, fields, step, message, snapshots) => {
+      const restic = await executable(
+        "restic",
+        `while [ "\${1#-}" != "$1" ]; do
+  case "$1" in --cache-dir|--stuck-request-timeout) shift 2 ;; *) shift ;; esac
+done
+case "$1" in
+  cat) printf '{"id":"${"b".repeat(64)}"}\\n' ;;
+  snapshots) printf '%s\\n' '${JSON.stringify(snapshots)}' ;;
+  dump) printf '%s' '${JSON.stringify({ type: "worktable.workspace-snapshot", workspaceId: WORKSPACE, sourceCheckpoint: "5".repeat(64) })}' ;;
+  *) touch "${root}/restic-changed"; exit 1 ;;
+esac`
+      )
+      const job = await runMaintain(restic, fields)
+      expect(job.succeeded).toBe(false)
+      expect(job.failure.detail).toEqual({ step, errorName: "Error", message })
+      expect(existsSync(join(root, "restic-changed"))).toBe(false)
+    }
+  )
+
+  it("lets restic drop its lock when the deadline stops it", async () => {
+    // Restic removes its repository lock when asked to stop. Killed outright,
+    // it leaves one that blocks every later job until someone removes it.
+    const released = join(root, "released")
     const restic = await executable(
       "restic",
       `while [ "\${1#-}" != "$1" ]; do
@@ -243,22 +295,22 @@ describe("maintenance refusals", () => {
 done
 case "$1" in
   cat) printf '{"id":"${"b".repeat(64)}"}\\n' ;;
-  snapshots) printf '%s\\n' '${JSON.stringify(repository)}' ;;
-  dump) printf '%s' '${JSON.stringify({ type: "worktable.workspace-snapshot", workspaceId: WORKSPACE, sourceCheckpoint: "5".repeat(64) })}' ;;
-  *) touch "${root}/restic-changed"; exit 1 ;;
+  snapshots)
+    sleep 60 &
+    trap 'kill $!; sleep 0.2; touch "${released}"; exit 130' TERM
+    wait ;;
 esac`
     )
+    // The deadline comes 15 seconds of stop grace before expiry.
     const job = await runMaintain(restic, {
       keep: [b],
-      verify: { snapshotId: b, sourceCheckpoint: "4".repeat(64) },
+      verify,
+      expiresAt: Date.now() + 15_000 + 3_000,
     })
-    expect(job.succeeded).toBe(false)
-    expect(job.failure.detail).toEqual({
-      step: "repository-check",
-      errorName: "Error",
-      message: "backup manifest read-back failed",
+    expect(job.failure.detail).toMatchObject({
+      message: "backup deadline exceeded",
     })
-    expect(existsSync(join(root, "restic-changed"))).toBe(false)
+    expect(existsSync(released)).toBe(true)
   })
 })
 

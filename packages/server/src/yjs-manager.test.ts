@@ -373,6 +373,58 @@ describe("YjsDocManager sync persistence", () => {
     );
   });
 
+  it("normalizes a legacy Mermaid code block in memory and persists it only after an edit", async () => {
+    const legacyPath = join(
+      spacesDir,
+      "test-space",
+      "docs",
+      "legacy-mermaid.json"
+    );
+    mkdirSync(join(spacesDir, "test-space", "docs"), { recursive: true });
+    const legacyContent = [
+      {
+        id: "diagram",
+        type: "codeBlock",
+        props: { language: "mermaid" },
+        content: [
+          { type: "text", text: "flowchart TD\nA-->B", styles: {} },
+        ],
+        children: [],
+      },
+    ];
+    writeFileSync(legacyPath, JSON.stringify(legacyContent));
+
+    const ydoc = await yjsManager.getOrCreateDoc(
+      "test-space",
+      "legacy-mermaid"
+    );
+    const editor = await getServerEditor();
+    const opened = editor.yDocToBlocks(ydoc, "document-store") as any[];
+    expect(opened[0].type).toBe("mermaid");
+    expect(opened[0].props.data).toBe("flowchart TD\nA-->B");
+
+    expect(JSON.parse(readFileSync(legacyPath, "utf8"))).toEqual(legacyContent);
+    expect(existsSync(yjsStatePath("legacy-mermaid"))).toBe(false);
+    expect(
+      await getDocProvenance("test-space", "legacy-mermaid")
+    ).toBeUndefined();
+
+    await simulateClientEdit("test-space", "legacy-mermaid", [
+      {
+        id: "diagram",
+        type: "mermaid",
+        props: { data: "flowchart TD\nA-->C" },
+      },
+    ]);
+    await yjsManager.flushPersist("test-space", "legacy-mermaid");
+
+    const persisted = (await readDoc("test-space", "legacy-mermaid"))
+      .data as any[];
+    expect(persisted[0].type).toBe("mermaid");
+    expect(persisted[0].props.data).toBe("flowchart TD\nA-->C");
+    expect(existsSync(yjsStatePath("legacy-mermaid"))).toBe(true);
+  });
+
   it("does not replace a later accepted room edit with an older disk sync", async () => {
     await writeDoc("test-space", "ordered-sync", [para("original")], {
       updatedBy: "user",

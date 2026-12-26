@@ -9,7 +9,7 @@ import { renameDocAndSync } from "./doc-rename.ts"
 import { invalidateLinkGraph } from "./link-graph.ts"
 import {
   settleLinkRewrites,
-  rewriteMarkdownLinks, rewriteBlockLinks,
+  rewriteMarkdownLinks, rewriteBlockLinks, rewrittenTarget,
 } from "./link-rewrite.ts"
 import { readDoc, writeSpace } from "./store.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
@@ -183,4 +183,40 @@ describe("rewriting links after a move", () => {
       expect(rich).toContain('"/flows/signup/error.png"')
     })
   })
-})
+
+
+  it("rewrites only targets the move affected, in the style they were written", () => {
+    const moved = new Map([
+      ["onboarding/spec", "flows/signup"],
+      ["onboarding/spec/error.png", "flows/signup/error.png"],
+    ])
+    // A Doc that didn't move, linking to what did.
+    const from = (target: string) =>
+      rewrittenTarget(target, "research/bug", "research/bug", moved)
+    expect(from("../onboarding/spec")).toBe("../flows/signup")
+    expect(from("../onboarding/spec.md#steps")).toBe("../flows/signup.md#steps")
+    expect(from("/onboarding/spec/error.png?v=2")).toBe(
+      "/flows/signup/error.png?v=2"
+    )
+    expect(from("../notes/other")).toBeNull()
+    expect(from("https://example.com/onboarding/spec")).toBeNull()
+
+    // The Doc that moved: relative targets follow it, rooted ones stay.
+    const inMoved = (target: string) =>
+      rewrittenTarget(target, "onboarding/spec", "flows/signup", moved)
+    expect(inMoved("spec/error.png")).toBe("signup/error.png")
+    expect(inMoved("./intro")).toBe("../onboarding/intro")
+    expect(inMoved("/brand/logo.svg")).toBeNull()
+
+    // A name holding "#" keeps it as part of the path.
+    expect(
+      rewrittenTarget("/old#intro", "notes/a", "notes/a", new Map([["old", "new#part"]]))
+    ).toBe("/new%23part#intro")
+    expect(
+      rewrittenTarget("/old", "notes/a", "notes/a", new Map([["old", "new)"]]))
+    ).toBe("/new%29")
+    // A Doc moved into the folder of the Doc it links to still names it.
+    expect(rewrittenTarget("b#section", "a", "b/a", new Map([["a", "b/a"]]))).toBe(
+      "../b#section"
+    )
+  })})

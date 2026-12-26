@@ -24,6 +24,9 @@ import {
 } from "./record-store.ts"
 import { recordIndex } from "./record-index.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
+import { previewTest } from "./test-support/synthetic-preview.ts"
+import { prepareShareLinkAccess } from "./link-sharing-access.ts"
+import { defaultSharingPolicy } from "@worktable/types"
 
 let root: string
 let app: string
@@ -210,3 +213,40 @@ test("Records reads intersect caller and document authority, including expanded 
       .status
   ).toBe(403)
 })
+
+previewTest(
+  "prepares a live link from actual first-load record observations",
+  async () => {
+    const created = await createHtmlDocument({
+      spaceId,
+      explicitId: "access-check",
+      name: "Access check",
+      html: "<h1>Loading</h1><script>worktable.records.query('tasks',{fields:['title']}).then(rows=>document.querySelector('h1').textContent=rows[0].data.title)</script>",
+      permissions,
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    expect(created.error).toBeUndefined()
+    recordIndex.start()
+    await recordIndex.whenReady()
+    const access = await prepareShareLinkAccess({
+      spaceId,
+      path: "access-check",
+      policy: { ...defaultSharingPolicy(), liveLinks: true },
+      observe: true,
+      scopes: ["documents:read", "records:read"],
+      signal: AbortSignal.timeout(15_000),
+    })
+    expect(access).not.toBeNull()
+    expect(access!.grant.collections.tasks?.fields).toEqual(["title"])
+    expect(access!.counts.tasks).toBe(1)
+    expect(
+      access!.warnings.some(
+        (warning) =>
+          warning.code === "preview_unavailable" ||
+          warning.code === "preview_partial"
+      )
+    ).toBe(false)
+    expect(JSON.stringify(access)).not.toContain("Initial task")
+  }
+)

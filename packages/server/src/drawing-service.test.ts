@@ -11,13 +11,15 @@ import type { DrawingsWriteRequest, SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import { drawingRead, drawingWrite } from "./drawing-service.ts"
 import {
-  readRegisteredDocumentSource,
+  readRegisteredDocumentSource, moveRegisteredDocument,
 } from "./document-write-service.ts"
 import { writeSpace } from "./store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { listDocumentGenerationsV2 } from "./document-version-store-v2.ts"
+import { documentGenerationV2Directory } from "./workspace-storage-v2.ts"
 
 let root = "",
   app = ""
@@ -216,5 +218,91 @@ describe("drawing agent workflows", () => {
     })
     expect(JSON.stringify(undone.drawing)).toContain("Ask Ana first")
     expect(JSON.stringify(undone.drawing)).not.toContain("New API")
+  })
+
+  it("replays concurrent creation and recovers a receipt after source publication across a document move", async () => {
+    const request = {
+      action: "create",
+      lifetime: "durable",
+      ...address,
+      requestId: "concurrent",
+      title: "One board",
+      operations: [
+        { op: "title", title: "Renamed board" },
+        {
+          op: "add",
+          ref: "title",
+          object: { type: "text", text: "Only once" },
+        },
+      ],
+    } satisfies DrawingsWriteRequest
+    const results = await Promise.all([write(request), write(request)])
+    expect(results[0].sourceRevision).toBe(results[1].sourceRevision)
+    const saved = results[0]
+    if (!("changeId" in saved)) throw new Error("Expected saved board")
+    const location = {
+      workspaceRoot: root,
+      spaceId,
+      documentId: saved.documentId,
+    }
+    expect((await listDocumentGenerationsV2(location)).length).toBe(1)
+    expect(saved.drawing.title).toBe("Renamed board")
+    const manifestPath = join(
+      documentGenerationV2Directory(
+        root,
+        spaceId,
+        saved.documentId,
+        saved.changeId
+      ),
+      "manifest.json"
+    )
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+    manifest.agentMutation.state = "prepared"
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await moveRegisteredDocument({ ...address, to: "drawings/renamed" })
+    const recovered = await write(request)
+    expect("replayed" in recovered && recovered.replayed).toBe(true)
+    expect(
+      (await listDocumentGenerationsV2(location))[0]?.agentMutation?.state
+    ).toBe("committed")
+    expect((await listDocumentGenerationsV2(location)).length).toBe(1)
+    const receipt = JSON.parse(await readFile(manifestPath, "utf8"))
+    expect(receipt.agentMutation.beforeTitle).toBe("One board")
+    const undo = {
+      action: "undo",
+      spaceId,
+      path: "drawings/renamed",
+      requestId: "undo-create",
+      expectedRevision: (
+        await readRegisteredDocumentSource({
+          spaceId,
+          path: "drawings/renamed",
+        })
+      ).sourceRevision,
+      changeId: saved.changeId,
+    } satisfies DrawingsWriteRequest
+    // Old receipts can report a title change without retaining the original.
+    // Refuse a partial reversal rather than silently leaving that title edit.
+    const legacy = structuredClone(receipt)
+    delete legacy.agentMutation.beforeTitle
+    await writeFile(manifestPath, JSON.stringify(legacy))
+    await expect(write(undo)).rejects.toThrow("original title is unavailable")
+    expect((await readRegisteredDocumentSource(undo)).sourceRevision).toBe(
+      undo.expectedRevision
+    )
+    await writeFile(manifestPath, JSON.stringify(receipt))
+    const undone = await write(undo)
+    if (!("changeId" in undone)) throw new Error("Expected saved undo")
+    expect(undone.drawing.title).toBe("One board")
+    expect(undone.drawing.snapshot.document.store).toEqual({})
+    const redone = await write({
+      action: "redo",
+      spaceId,
+      path: undo.path,
+      requestId: "redo-create",
+      expectedRevision: undone.sourceRevision,
+      changeId: undone.changeId,
+    })
+    expect(redone.drawing).toEqual(saved.drawing)
   })
 })

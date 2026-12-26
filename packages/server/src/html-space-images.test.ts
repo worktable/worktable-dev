@@ -18,6 +18,32 @@ import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { usesAtOrBelow } from "./document-uses.ts"
+import { listWidgetVersions } from "./widget-version-store.ts"
+import { moveRegisteredDocument, setRegisteredDocumentArchived } from "./document-write-service.ts"
+import { brotliDecompressSync } from "node:zlib"
+import { readFile } from "node:fs/promises"
+
+async function listedRevision(path: string): Promise<string | undefined> {
+  const response = await call("GET", `/api/spaces/${SPACE}/documents`)
+  const { documents } = (await response.json()) as {
+    documents: Array<{ path: string; revision?: string }>
+  }
+  return documents.find((document) => document.path === path)?.revision
+}
+
+async function source(path: string): Promise<string> {
+  return readFile(join(docs(), `${path}.html`), "utf8")
+}
+
+async function createHtml(id: string, body: string): Promise<void> {
+  const created = await call("POST", `/api/spaces/${SPACE}/widgets`, {
+    id,
+    name: id,
+    html: page(body),
+  })
+  expect(created.status).toBe(201)
+}
 
 const SPACE = "meta"
 const previousFiles = process.env["WORKTABLE_FILES"]
@@ -163,4 +189,92 @@ describe("Space images in HTML Docs", () => {
     caller = token(["widgets:read"])
     expect(await frame("report/summary")).not.toContain(base64("chart bytes"))
   })
-})
+
+  it("counts an HTML Doc's images as uses, and keeps them true when they move", async () => {
+    putFile("brand/logo.png", "logo")
+    await createHtml(
+      "site/home",
+      '<img src="../brand/logo.png" alt="Logo"><img src="/brand/logo.png" alt="">'
+    )
+    const uses = await usesAtOrBelow(SPACE, "brand")
+    expect(
+      uses.find((use) => use.path === "brand/logo.png")?.usedBy
+    ).toEqual(["site/home"])
+
+    const versions = (await listWidgetVersions(SPACE, "site/home")).length
+    await moveRegisteredDocument({
+      spaceId: SPACE,
+      path: "brand/logo.png",
+      to: "assets/logo.png",
+    })
+    await settleLinkRewrites()
+    expect(await source("site/home")).toContain(
+      '<img src="../assets/logo.png" alt="Logo"><img src="/assets/logo.png" alt="">'
+    )
+    expect((await listWidgetVersions(SPACE, "site/home")).length).toBe(
+      versions + 1
+    )
+    expect(await frame("site/home")).toContain(base64("logo"))
+
+    // The HTML Doc moving alone keeps its relative image true.
+    await moveRegisteredDocument({
+      spaceId: SPACE,
+      path: "site/home",
+      to: "site/old/home",
+    })
+    expect(await source("site/old/home")).toContain(
+      '<img src="../../assets/logo.png" alt="Logo">'
+    )
+  }, 30_000)
+
+
+  it("gives a page a new frame revision when an image it names changes, in its rows too", async () => {
+    putFile("gallery/one.png", "first version")
+    await createHtml("gallery", '<img src="gallery/one.png" alt="One">')
+    files(false)
+    const off = await pageRevision("gallery")
+    files(true)
+    const first = await pageRevision("gallery")
+    expect(first).not.toBe(off)
+    // Rows name the frame the page check names, so it loads once.
+    expect(await listedRevision("gallery")).toBe(first)
+
+    // The frame at its current revision is kept by the browser, compressed.
+    const response = await app.request(
+      `/api/spaces/${SPACE}/widgets/gallery/content?theme=dark&rev=${encodeURIComponent(first)}`,
+      { headers: { "Accept-Encoding": "br" } }
+    )
+    expect(response.headers.get("Content-Encoding")).toBe("br")
+    expect(response.headers.get("Cache-Control")).toContain("immutable")
+    expect(response.headers.get("Vary")).toContain("Accept-Encoding")
+    expect(
+      brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString()
+    ).toContain(base64("first version"))
+
+    putFile("gallery/one.png", "second version, longer")
+    const second = await pageRevision("gallery")
+    expect(second).not.toBe(first)
+    expect(await listedRevision("gallery")).toBe(second)
+    expect(await frame("gallery", second)).toContain(
+      base64("second version, longer")
+    )
+
+    // Archived, it leaves the page; the revision says so.
+    await setRegisteredDocumentArchived({
+      spaceId: SPACE,
+      path: "gallery/one.png",
+      archived: true,
+      archivedBy: "test",
+    })
+    const archived = await pageRevision("gallery")
+    expect(archived).not.toBe(second)
+    expect(await frame("gallery", archived)).not.toContain(
+      base64("second version, longer")
+    )
+
+    // Off, an image's changes leave the revision as it always was.
+    files(false)
+    const offAgain = await pageRevision("gallery")
+    putFile("gallery/one.png", "third")
+    expect(await pageRevision("gallery")).toBe(offAgain)
+  })})

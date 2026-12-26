@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { CLAUDE_CODE_AGENT_RULES_LINE } from "@worktable/types/agent-rules"
+import {
+  CLAUDE_CODE_AGENT_RULES_LINE,
+  EARLIER_AGENT_RULES_LINES,
+} from "@worktable/types/agent-rules"
 import {
   AGENT_RULES_END,
   AGENT_RULES_START,
@@ -40,7 +43,7 @@ function write(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
-async function offer(answer: boolean) {
+async function offer(answer: boolean | null) {
   const asked: string[] = []
   const added = await offerAgentRules(["claude-code"], {
     log: () => {},
@@ -69,6 +72,21 @@ describe("Worktable in an agent's rules", () => {
     // Removing Worktable takes out the block and gives back the file as it was.
     expect(removeAgentRules("claude-code")).toBe(true)
     expect(readFileSync(claudeRules(), "utf8")).toBe(own)
+  })
+
+  it("creates a missing file, and a later connect updates the block in place without asking", async () => {
+    expect((await offer(true)).added).toEqual(["claude-code"])
+    expect(readFileSync(claudeRules(), "utf8")).toBe(`${claudeBlock}\n`)
+
+    const older = `Before.\n\n${AGENT_RULES_START}\n${EARLIER_AGENT_RULES_LINES.at(-1)}\n${AGENT_RULES_END}\n\nAfter.\n`
+    write(claudeRules(), older)
+    const again = await offer(null)
+    expect(again.asked).toEqual([])
+    expect(again.added).toEqual(["claude-code"])
+    expect(readFileSync(claudeRules(), "utf8")).toBe(`Before.\n\n${claudeBlock}\n\nAfter.\n`)
+
+    expect(removeAgentRules("claude-code")).toBe(true)
+    expect(readFileSync(claudeRules(), "utf8")).toBe("Before.\n\nAfter.\n")
   })
 
   it("keeps a personal skill rule inside intact markers on reconnect and removal", async () => {

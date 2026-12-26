@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { defaultSharingPolicy, LinkGrantSchema, type RecordFile, type RecordQueryResult, type WidgetFile } from "@worktable/types";
 import { ownerIdentity } from "./auth.ts";
 import { setAppDirOverride } from "./app-storage.ts";
-import { LinkBudgets } from "./link-budget.ts";
+import { LinkBudgets, type LinkLimitName } from "./link-budget.ts";
 import { effectiveLinkGrant } from "./link-grant.ts";
 import { createLinkKey } from "./link-grant-view.ts";
-import { LINK_UNAVAILABLE, queryRecordsForLink, type LinkReadTarget } from "./link-query.ts";
+import { LINK_UNAVAILABLE, queryRecordsForLink, type LinkReadTarget, type LinkQueryResponse } from "./link-query.ts";
 import { recordIndex } from "./record-index.ts";
 import { buildRecordCollectionSchema, writeRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import { activateLocalTeams } from "./team-activation.ts";
@@ -131,6 +131,38 @@ describe("a link's records reads", () => {
     }
     expect((await setWidgetArchived(SHOP, TOOL, false)).error).toBeNull();
     expect(await queryRecordsForLink(link({ pinnedVersion: "missing" }), "deals", {}, { policy: POLICY })).toEqual(LINK_UNAVAILABLE);
+  });
+
+  it("holds a link to its budget, then lets it back in", async () => {
+    await seed();
+    await publish({ records: { deals: { read: true } } });
+    let now = Date.parse("2026-10-21T10:00:30.000Z");
+    const budgets = new LinkBudgets(() => now);
+    const grant = { ...GRANT, limits: { rowsPerQuery: 200, queriesPerMinute: 3, rowsPerHour: 4 } };
+    const ask = (query: unknown = {}) => queryRecordsForLink(link({ grant }), "deals", query, { policy: POLICY, budgets });
+    const limited = (limit: LinkLimitName, retryAfter: number): LinkQueryResponse => ({
+      status: 429,
+      body: { error: "This link has reached its limit for now.", code: "LINK_LIMIT", limit, retryAfter },
+      headers: { "Retry-After": String(retryAfter) },
+    });
+
+    // A refused query still counts toward the minute.
+    expect((await ask({ where: { field: "secret", op: "eq", value: "a" } })).status).toBe(403);
+    expect(names(await ask())).toHaveLength(3);
+    // Groups have no page size: an answer that would go past the hour isn't sent.
+    expect(await ask({ aggregate: { groupBy: "name", select: { n: { fn: "count" } } } })).toEqual(limited("rowsPerHour", 3570));
+    expect(await ask()).toEqual(limited("queriesPerMinute", 30));
+
+    now = Date.parse("2026-10-21T10:01:00.000Z");
+    // A page holds no more rows than the hour has left, and a cursor for the rest.
+    const last = await ask();
+    expect([names(last).length, typeof (last.body as RecordQueryResult).nextCursor]).toEqual([1, "string"]);
+    expect(await ask()).toEqual(limited("rowsPerHour", 3540));
+    // Another link has its own budget.
+    expect((await queryRecordsForLink(link({ linkId: "link-2", grant }), "deals", {}, { policy: POLICY, budgets })).status).toBe(200);
+
+    now = Date.parse("2026-10-21T11:00:00.000Z");
+    expect(names(await ask())).toHaveLength(3);
   });
 });
 

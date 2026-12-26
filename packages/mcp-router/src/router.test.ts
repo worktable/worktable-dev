@@ -21,16 +21,20 @@ interface Item {
 }
 
 /**
- * One fake Worktable: pending keeps items by revision and marks what a
- * notices answer returns as shown, as the server does, and claims hand out
- * its waiting deliveries one at a time.
+ * One fake Worktable: calls answer after `delay`, pending keeps items by
+ * revision and marks what a notices answer returns as shown, as the server
+ * does, and claims hand out its waiting deliveries one at a time.
  */
 class FakeWorktable {
   up = true
   /** Takes calls and never answers them. */
   silent = false
+  /** Spaces it has that the directory doesn't list yet; with any, a read of a Space it lacks fails. */
+  newSpaces: string[] | undefined
+  delay = 0
   /** How long an answer takes to arrive after its items were marked shown. */
   answerDelay = 0
+  meta?: Record<string, unknown>
   revision = 0
   items: Item[] = []
   deliveries: string[] = []
@@ -58,7 +62,13 @@ class FakeWorktable {
     if (!this.up) throw new Error("connection refused")
     this.calls.push({ name, args })
     if (this.silent) throw new NoAnswerInTime()
+    if (this.delay) await sleep(this.delay, signal)
+    const spaceId = args["spaceId"]
+    if (this.newSpaces && typeof spaceId === "string" && ![...this.entry.spaces.map((space) => space.id), ...this.newSpaces].includes(spaceId))
+      return { isError: true, content: [{ type: "text", text: `No Space ${spaceId} here.` }] }
     const worktable = { handle: this.entry.handle, name: this.entry.name }
+    if (name === "worktable_search")
+      return ok({ results: [1, 2].map((rank) => ({ spaceId: "general", type: "doc", title: `${this.entry.name} ${rank}`, score: 1 })), worktable })
     if (name === "worktable_pending") return this.pending(args, signal)
     if (name === "worktable_delivery_claim") {
       const messageId = this.deliveries.shift()
@@ -66,7 +76,7 @@ class FakeWorktable {
       if (!messageId && args["waitSeconds"] !== 0) await sleep(2_000, signal)
       return ok({ delivery: messageId ? { messageId, leaseId: `lease-${messageId}` } : null, worktable })
     }
-    return ok({ answeredBy: this.entry.name, worktable })
+    return { ...ok({ answeredBy: this.entry.name, worktable }), ...(this.meta ? { _meta: this.meta } : {}) }
   }
 
   private async pending(args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
@@ -126,7 +136,7 @@ function entry(handle: string, name: string, isDefault = false): WorktableEntry 
   }
 }
 
-function setup() {
+function setup(options: { searchBudgetMs?: number } = {}) {
   const worktables = {
     ana: new FakeWorktable(entry(ANA, "Ana's Worktable", true)),
     acme: new FakeWorktable(entry(ACME, "Acme")),
@@ -150,7 +160,7 @@ function setup() {
     },
     locate: async () => ({ here: [] }),
   }
-  const router = createRouter(host)
+  const router = createRouter(host, options)
   router.listTools([
     { name: "worktable_docs_read", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
     { name: "worktable_docs_write", inputSchema: { type: "object" } },
@@ -161,6 +171,7 @@ function setup() {
 }
 
 const data = (result: ToolResult) => result.structuredContent as Record<string, unknown>
+const text = (result: ToolResult) => result.content.map((item) => item.text ?? "").join("\n")
 const error = (result: ToolResult) => JSON.parse(result.content[0]!.text!) as { code: string; error: string }
 
 describe("a router across three Worktables", () => {
@@ -220,6 +231,26 @@ describe("a router across three Worktables", () => {
     northwind.deliveries.push("msg-northwind")
     expect(error(await call("worktable_delivery_claim", {}))).toMatchObject({ code: "outcome_unknown" })
     expect(northwind.deliveries).toEqual(["msg-northwind"])
+  })
+
+  it("finds a Space no Worktable lists yet for a read", async () => {
+    const { ana, acme, northwind, call } = setup()
+    ana.newSpaces = []
+    acme.newSpaces = []
+    northwind.newSpaces = ["fresh"]
+    expect(data(await call("worktable_docs_read", { spaceId: "fresh", docPath: "plan" }))).toMatchObject({ answeredBy: "Northwind" })
+    // Nowhere at all: the Default's own answer.
+    expect(text(await call("worktable_docs_read", { spaceId: "nowhere", docPath: "plan" }))).toBe("No Space nowhere here.")
+  })
+
+  it("sends a panel's calls to the Worktable it shows and keeps what only the panel reads", async () => {
+    const { acme, call } = setup()
+    acme.meta = { "worktable/panel": { key: "k" } }
+    const shown = await call("worktable_show", { spaceId: `general@${ACME}`, path: "plan" })
+    expect(shown._meta).toEqual(acme.meta)
+    expect(data(shown)["worktable"]).toEqual({ handle: ACME, name: "Acme" })
+    await call("worktable_panel_save", { worktable: `@${ACME}`, key: "k" })
+    expect(acme.calls.at(-1)).toEqual({ name: "worktable_panel_save", args: { key: "k" } })
   })
 
   it("lets a panel call only the panel's tools, whatever the Default says", () => {
@@ -321,5 +352,17 @@ describe("a router across three Worktables", () => {
 
     // Each was handed over once.
     expect(items(await call("worktable_pending", { wait: true }))).toEqual([])
+  })
+
+  it("waits for the first Worktable to answer a search when none answers in time", async () => {
+    const { ana, acme, northwind, call } = setup({ searchBudgetMs: 100 })
+    ana.delay = 5_000
+    acme.delay = 300
+    northwind.delay = 5_000
+    const started = Date.now()
+    const result = await call("worktable_search", { query: "plan" })
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect((data(result)["results"] as Array<{ title: string }>).map((item) => item.title)).toEqual(["Acme 1", "Acme 2"])
+    expect(text(result)).toContain(`Ana's Worktable (@${ANA}, your Default), Northwind (@${NORTHWIND}) can't be reached right now`)
   })
 })

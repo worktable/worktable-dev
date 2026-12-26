@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,7 +15,7 @@ import {
   setupClients,
   setupManagedClients,
 } from "./mcp.ts";
-import { listTokens } from "@worktable/server/runtime";
+import { getWorkspaceRoot, listTokens } from "@worktable/server/runtime";
 
 const originalEnv = { ...process.env };
 const tempRoots: string[] = [];
@@ -62,7 +65,6 @@ function reachableConfig() {
 }
 
 describe("token injection into agent configs", () => {
-
   it("updates every desired client before committing per-client credentials", async () => {
     const root = useTempRuntime();
     const config = reachableConfig();
@@ -100,5 +102,77 @@ describe("token injection into agent configs", () => {
     expect(
       managed.filter((token) => token.agent === "managed" && token.revokedAt)
     ).toHaveLength(1);
+  });
+
+  it("changes only the requested client when no active shared managed token exists in this workspace", async () => {
+    const root = useTempRuntime();
+    writeConfig(reachableConfig());
+    await setupManagedClients(["cursor"], true);
+    const cursorPath = join(root, ".cursor", "mcp.json");
+    const cursorBefore = readFileSync(cursorPath, "utf8");
+    const cursorTokenBefore = (await listTokens()).find(
+      (token) => token.agent === "managed:cursor" && !token.revokedAt
+    );
+    expect(cursorTokenBefore).toBeDefined();
+
+    // An active legacy shared token in a DIFFERENT workspace must not pull in cursor here.
+    const wsA = getWorkspaceRoot();
+    const wsB = join(root, "other-ws");
+    mkdirSync(wsB, { recursive: true });
+    process.env["WORKTABLE_WORKSPACE"] = wsB;
+    await rotateManagedToken();
+    process.env["WORKTABLE_WORKSPACE"] = wsA;
+
+    const results = await setupManagedClients(["codex"], true);
+    expect(results.map((result) => result.id)).toEqual(["codex"]);
+    expect(readFileSync(cursorPath, "utf8")).toBe(cursorBefore);
+
+    const activeHere = (await listTokens()).filter(
+      (token) => token.workspace === wsA && !token.revokedAt
+    );
+    expect(activeHere.map((token) => token.agent).sort()).toEqual([
+      "managed:codex",
+      "managed:cursor",
+    ]);
+    expect(
+      activeHere.find((token) => token.agent === "managed:cursor")?.id
+    ).toBe(cursorTokenBefore!.id);
+  });
+
+  it("injects the bearer into cursor/opencode/vscode and preserves unrelated servers", () => {
+    const root = useTempRuntime();
+    process.env["WORKTABLE_VSCODE_MCP_CONFIG"] = join(root, "vscode", "mcp.json");
+    writeConfig(reachableConfig());
+    // A pre-existing unrelated cursor server must survive injection.
+    const cursorConfig = join(root, ".cursor", "mcp.json");
+    mkdirSync(join(root, ".cursor"), { recursive: true });
+    writeFileSync(
+      cursorConfig,
+      JSON.stringify({ mcpServers: { existing: { url: "http://example.test/mcp" } } }, null, 2),
+      { mode: 0o600 }
+    );
+
+    setupClients(["cursor", "opencode", "vscode"], true, "wt_test_token");
+
+    const cursor = JSON.parse(readFileSync(cursorConfig, "utf8")) as {
+      mcpServers: Record<string, { url: string; headers?: Record<string, string> }>;
+    };
+    expect(cursor.mcpServers.existing?.url).toBe("http://example.test/mcp");
+    expect(cursor.mcpServers.worktable?.headers?.Authorization).toBe("Bearer wt_test_token");
+
+    const opencode = JSON.parse(
+      readFileSync(join(root, ".config", "opencode", "opencode.json"), "utf8")
+    ) as {
+      mcp: { servers: Record<string, { headers?: Record<string, string> }> };
+    };
+    expect(opencode.mcp.servers.worktable?.headers?.Authorization).toBe("Bearer wt_test_token");
+
+    const vscode = JSON.parse(readFileSync(join(root, "vscode", "mcp.json"), "utf8")) as {
+      servers: Record<string, { headers?: Record<string, string> }>;
+    };
+    expect(vscode.servers.worktable?.headers?.Authorization).toBe("Bearer wt_test_token");
+
+    // The injected config file is 0o600 (a bearer must never be world-readable).
+    expect(statSync(cursorConfig).mode & 0o777).toBe(0o600);
   });
 });

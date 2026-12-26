@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import {
   emptyQuickdrawDocument,
   QUICKDRAW_FORMAT,
@@ -17,6 +17,7 @@ import {
   readRegisteredDocumentSource,
   replaceRegisteredDocument,
   restoreRegisteredDocumentVersion,
+  checkpointRegisteredDocument,
 } from "./document-write-service.ts"
 import {
   invalidateServerSettingsCache,
@@ -31,6 +32,7 @@ import {
   storagePruningSettled,
   storageSummary,
   storageTotalLimitBytes,
+  DEFAULT_STORAGE_LIMIT_BYTES,
 } from "./storage-limit.ts"
 import { prunedHistoryFor, resetPrunedRecordForTests } from "./storage-pruned.ts"
 import { setStoragePruningHooksForTests } from "./storage-pruning.ts"
@@ -54,6 +56,23 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { createRecord, readRecordChanges, updateRecord } from "./record-store.ts"
+import { withStagedUpload, writeUploadedFile } from "./file-uploads.ts"
+import { stagingDirectory } from "./staged-file.ts"
+import { notePlanStorage } from "./hosted-billing.ts"
+import { encodeTenantBilling, ENV, GATEWAY_HEADER, BILLING_HEADER } from "@worktable/hosted-contract"
+
+function workspaceFiles(): string[] {
+  const found: string[] = []
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) visit(path)
+      else found.push(relative(workspace, path))
+    }
+  }
+  visit(workspace)
+  return found.sort()
+}
 
 const KB = 1024
 let workspace: string
@@ -267,6 +286,133 @@ describe("storage limit", () => {
     expect(released.state).not.toHaveProperty("storage")
   })
 
+  it("admits restores and saved versions for what they keep, prunes a version once no restore holds it, and refuses when nothing is left", async () => {
+    // Three versions. The oldest is neither current nor the one the current
+    // version replaced, so it can go.
+    const first = await createDoc("kept", 16 * KB)
+    let written = first
+    for (const [size, fill] of [[2 * KB, "kept1"], [16 * KB, "kept2"]] as const) {
+      written = await replaceRegisteredDocument({
+        spaceId: "notes",
+        path: "kept",
+        bytes: bytes(size, fill),
+        expectedRevision: written.sourceRevision,
+        updatedBy: "test",
+        source: "test",
+        separateVersion: true,
+      })
+    }
+    const kept = first.documentId as DocumentId
+    const oldest = (await generations(kept)).at(-1)!
+    await limitsAbove(4 * KB)
+    let before = workspaceFiles()
+
+    // A restore keeps its checkpoint, and the version before it, for good:
+    // it needs room for the restored version, on both restore paths, and
+    // holds the version it reads, so pruning can't take that one meanwhile.
+    const current = await readRegisteredDocumentSource({ spaceId: "notes", path: "kept" })
+    const restore = await restoreRegisteredDocumentVersion({
+      spaceId: "notes",
+      path: "kept",
+      versionId: oldest,
+      expectedRevision: current.sourceRevision,
+      restoredBy: "test",
+      source: "test",
+    }).catch((error) => error)
+    expect(restore).toBeInstanceOf(StorageLimitError)
+    expect(
+      await restoreDocVersion("notes", "kept", oldest).catch((error) => error)
+    ).toBeInstanceOf(StorageLimitError)
+    expect(workspaceFiles()).toEqual(before)
+    expect(await generations(kept)).toContain(oldest)
+
+    // A write that couldn't fit even if all history went removes nothing,
+    // however often it is tried.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect(await createDoc("huge", 64 * KB).catch((error) => error)).toBeInstanceOf(
+        StorageLimitError
+      )
+    }
+    expect(await generations(kept)).toContain(oldest)
+    expect(storageSummary()!.pruned).toBeNull()
+
+    // Once no restore holds it, that version goes to make room.
+    await createDoc("after", 4 * KB)
+    expect(await generations(kept)).not.toContain(oldest)
+
+    // Now nothing is prunable: writes that add bytes are refused.
+    await settled()
+    before = workspaceFiles()
+    const refused = await createDoc("refused", 8 * KB).catch((error) => error)
+    expect(refused).toBeInstanceOf(StorageLimitError)
+    expect(refused.code).toBe("STORAGE_LIMIT")
+    // Over REST, the server answers it with 507, the limit and what is used.
+    const api = new Hono()
+      .use("*", async (c, next) => {
+        c.set("identity", { ...ownerIdentity(), scopes: ["*"] })
+        return next()
+      })
+      .route("/api/spaces/:spaceId/documents", documentsRouter)
+      .onError(apiErrorResponse)
+    const overLimit = await api.request("/api/spaces/notes/documents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: "refused-rest",
+        format: { id: "worktable.markdown", sourceVersion: 1 },
+        source: new TextDecoder().decode(bytes(8 * KB, "refused-rest")),
+      }),
+    })
+    expect(overLimit.status).toBe(507)
+    expect(await overLimit.json()).toEqual({
+      error: refused.message,
+      code: "STORAGE_LIMIT",
+      limitBytes: storageLimitBytes(),
+      usedBytes: expect.any(Number),
+    })
+    // An upload is staged first; a refused one leaves no file behind either.
+    const upload = await withStagedUpload(new Response(new Uint8Array(8 * KB)), (file) =>
+      writeUploadedFile({
+        spaceId: "notes",
+        path: "photo.bin",
+        file,
+        mode: { kind: "create", keepBoth: false },
+        actor: "test",
+        source: "test",
+      })
+    ).catch((error) => error)
+    expect(upload).toBeInstanceOf(StorageLimitError)
+    // A saved version is a whole copy kept for good.
+    const now = await readRegisteredDocumentSource({ spaceId: "notes", path: "kept" })
+    expect(
+      await checkpointRegisteredDocument({
+        spaceId: "notes",
+        path: "kept",
+        expectedRevision: now.sourceRevision,
+        createdBy: "test",
+        source: "test",
+      }).catch((error) => error)
+    ).toBeInstanceOf(StorageLimitError)
+    expect(workspaceFiles()).toEqual(before)
+    expect(existsSync(stagingDirectory()) ? readdirSync(stagingDirectory()) : []).toEqual([])
+
+    // Reads, smaller replacements and deletes still work at the limit.
+    await replaceRegisteredDocument({
+      spaceId: "notes",
+      path: "kept",
+      bytes: bytes(2 * KB, "kept"),
+      expectedRevision: now.sourceRevision,
+      updatedBy: "test",
+      source: "test",
+    })
+    await deleteRegisteredDocument({ spaceId: "notes", path: "kept" })
+    // Deleting makes room for the very next write, before the deleted item
+    // has moved to the trash: one that fits only once it goes.
+    const prunedItems = storageSummary()!.pruned?.deletedItems ?? 0
+    await createDoc("after-delete", 6.5 * KB)
+    expect(storageSummary()!.pruned?.deletedItems).toBe(prunedItems + 1)
+  })
+
   it("keeps the version a replace supersedes, and lets a person keep drawing, at the limit", async () => {
     const older = await docWithVersions("older", 3, 16 * KB)
     const report = await createDoc("report", 16 * KB)
@@ -412,6 +558,28 @@ describe("storage limit", () => {
     )
   })
 
+  it("counts people's files toward the limit, not their history", async () => {
+    const kept = await docWithVersions("kept", 3, 16 * KB)
+    await settled()
+    const files = storageSummary()!.limit.countedBytes
+    // A limit just above the files: with their history, everything is well
+    // over it, and writes that fit the files still go.
+    setStorageLimitForTests(files + 20 * KB, { promptPruneMs: 10_000, totalBytes: 1024 ** 3 })
+    expect(storageSummary()!.limit.totalBytes).toBeGreaterThan(storageLimitBytes())
+    await createDoc("fits", 8 * KB)
+    expect(storageSummary()!.limit.countedBytes).toBeLessThanOrEqual(storageLimitBytes())
+    // Past the limit for files: refused at once, and nothing is pruned for
+    // it, though old history could go: removing history can't make room for
+    // files.
+    const before = await generations(kept)
+    const refused = await createDoc("too-much", 16 * KB).catch((error) => error)
+    expect(refused).toBeInstanceOf(StorageLimitError)
+    expect(refused.message).toContain("is at its")
+    expect(refused.details.limitBytes).toBe(storageLimitBytes())
+    expect(await generations(kept)).toEqual(before)
+    expect(storageSummary()!.pruned).toBeNull()
+  })
+
   it("prunes nothing for a lower limit, and keeps what the Worktable holds until it fits", async () => {
     let written = await createDoc("kept", 16 * KB)
     const replace = async (text: string) => {
@@ -487,6 +655,53 @@ describe("storage limit", () => {
     await writeOnDisk(() => undefined)
     expect(summary().totalLimitBytes).toBe(storageTotalLimitBytes())
     await createDoc("more", 1 * KB)
+  })
+
+  it("takes the plan's limit from requests the gateway admitted, at most the proven size", () => {
+    const saved = {
+      hosted: process.env[ENV.HOSTED],
+      secret: process.env.WORKTABLE_GATEWAY_SECRET,
+    }
+    process.env[ENV.HOSTED] = "1"
+    process.env.WORKTABLE_GATEWAY_SECRET = "synthetic-gateway-secret-for-storage"
+    const send = (storageLimitBytes: number, path = "/api/state", secret = true) =>
+      notePlanStorage(
+        new Request(`http://tenant.test${path}`, {
+          headers: {
+            ...(secret ? { [GATEWAY_HEADER]: process.env.WORKTABLE_GATEWAY_SECRET! } : {}),
+            [BILLING_HEADER]: encodeTenantBilling({
+              plan: "team",
+              peopleLimit: 12,
+              storageLimitBytes,
+              access: "active",
+            }),
+          },
+        })
+      )
+    try {
+      setStorageLimitForTests(null)
+      send(1024 ** 3)
+      expect(storageLimitBytes()).toBe(1024 ** 3)
+      // A plan change applies on the next request.
+      send(512 * 1024 ** 2)
+      expect(storageLimitBytes()).toBe(512 * 1024 ** 2)
+      // Never past what backups and exports are proven to carry.
+      send(16 * 1024 ** 3)
+      expect(storageLimitBytes()).toBe(DEFAULT_STORAGE_LIMIT_BYTES)
+      // Without the gateway's secret, even where admission needs none, nothing changes.
+      send(64 * 1024 ** 2, "/api/state", false)
+      send(64 * 1024 ** 2, "/health", false)
+      expect(storageLimitBytes()).toBe(DEFAULT_STORAGE_LIMIT_BYTES)
+    } finally {
+      for (const [key, value] of [
+        [ENV.HOSTED, saved.hosted],
+        ["WORKTABLE_GATEWAY_SECRET", saved.secret],
+      ] as const) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      setStorageLimitForTests(null)
+    }
   })
 
   it("keeps no Record change that would pass the total limit, and still writes the Record", async () => {

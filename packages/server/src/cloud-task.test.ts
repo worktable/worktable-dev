@@ -334,4 +334,32 @@ describe("Claude's cloud task", () => {
     await later(11_000)
     expect(calls).toHaveLength(4)
   })
+
+  it("never fires again for a send that may have started a run, and stops when refused", async () => {
+    // The send fails without an answer: a run may have started.
+    answers.push(() => {
+      throw new Error("connection reset")
+    })
+    await api("PUT", `/${connectionId}/cloud-task`, {
+      url: URL_OK,
+      token: TOKEN,
+    })
+    await until(() => calls.length === 1)
+    await restart()
+    expect(calls).toHaveLength(1)
+
+    // Testing again is the owner's call. A refused token stops it.
+    answers.push(() => new Response(null, { status: 401 }))
+    await api("POST", `/${connectionId}/cloud-task/test`)
+    await until(() => calls.length === 2)
+    await until(async () => Boolean((await task()).error))
+    expect((await listed()).autoReply).toEqual({
+      kind: "task",
+      state: "attention",
+      error: CLOUD_TASK_ERRORS[401],
+    })
+    await comment("Team at 49 feels high.")
+    await later(11_000)
+    expect(calls).toHaveLength(2)
+  })
 })

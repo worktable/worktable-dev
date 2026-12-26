@@ -7,11 +7,12 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
-  writeFileSync, statSync,
+  writeFileSync,
+  statSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { stdioForwardEndpoint } from "./index.ts"
+import { preprocessArgv, stdioForwardEndpoint } from "./index.ts"
 import { cliTestEnvironment, createCliTestWorker } from "./cli-test-harness.ts"
 
 // A throwaway HOME for every CLI subprocess so a command that installs a service
@@ -201,7 +202,10 @@ function isolatedServiceTestHome(appDir: string): string {
 describe("stdio MCP forwarding", () => {
   const workspace = mkdtempSync(join(tmpdir(), "wt-stdio-forward-"))
   const other = mkdtempSync(join(tmpdir(), "wt-stdio-other-"))
+  const link = join(tmpdir(), `wt-stdio-link-${process.pid}`)
+  symlinkSync(workspace, link)
   afterAll(() => {
+    rmSync(link, { force: true })
     rmSync(workspace, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
   })
@@ -230,6 +234,16 @@ describe("stdio MCP forwarding", () => {
         stdioForwardEndpoint({ workspacePath: workspace, ...input })
       ).toBeNull()
     }
+  })
+
+  it("forwards to the verified server for the same workspace", () => {
+    expect(
+      stdioForwardEndpoint({
+        workspacePath: link,
+        runtime,
+        mcpTokenRequired: false,
+      })
+    ).toBe("http://127.0.0.1:7481/mcp")
   })
 })
 
@@ -785,5 +799,11 @@ describe("uninstall and purge command integration", () => {
     } finally {
       fx.cleanup()
     }
+  })
+})
+
+describe("argv preprocessing", () => {
+  it("routes the bare MCP stdio spawn contract to `mcp stdio`", () => {
+    expect(preprocessArgv(["--mcp"])).toEqual(["mcp", "stdio"])
   })
 })

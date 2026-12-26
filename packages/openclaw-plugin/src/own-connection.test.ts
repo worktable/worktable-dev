@@ -152,6 +152,7 @@ describe("checking the agent's tools when the channel starts", () => {
       lines,
       worktableServer: async () =>
         JSON.parse(await readFile(configPath, "utf8")).mcp.servers[account.mcpServer],
+      codexConfigPath: join(codexHome, "config.toml"),
       codexConfig: async () => readFile(join(codexHome, "config.toml"), "utf8"),
     }
   }
@@ -178,5 +179,22 @@ describe("checking the agent's tools when the channel starts", () => {
       `Worktable: turned off the ChatGPT account's Worktable app in agent "main"'s Codex settings, so its Worktable tools use this connection.`,
       `Worktable: this agent's Worktable tools were acting as "Ops Agent", not as "Research Agent". OpenClaw's worktable server now uses this connection; restart the Gateway if the tools don't update.`,
     ])
+  })
+
+  it("leaves Codex settings it can't change safely as they are, and says so", async () => {
+    const planted = `# Written by hand
+mcp_servers = { old = { url = "https://wt.example.com/mcp" }, github = { url = "https://api.github.com/mcp" } }
+`
+    const check = await setup(undefined)
+    await writeFile(check.codexConfigPath, planted)
+    await check.run({})
+    expect(await check.codexConfig()).toBe(planted)
+    expect(check.lines).toEqual([expect.stringContaining(check.codexConfigPath)])
+
+    const unreadable = await setup(undefined)
+    await writeFile(unreadable.codexConfigPath, "[mcp_servers.old\n")
+    await unreadable.run({})
+    expect(await unreadable.codexConfig()).toBe("[mcp_servers.old\n")
+    expect(unreadable.lines).toEqual([expect.stringContaining(unreadable.codexConfigPath)])
   })
 })

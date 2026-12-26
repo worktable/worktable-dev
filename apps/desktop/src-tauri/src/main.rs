@@ -9645,6 +9645,15 @@ mod tests {
             43110
         ));
         authority.runtime.as_mut().unwrap().port = 43110;
+        // A host serving a copy of the folder has the same id.
+        authority.runtime.as_mut().unwrap().workspace_path = "/tmp/Copied".into();
+        assert!(!authority_matches_workspace_endpoint(
+            &authority,
+            &workspace,
+            "127.0.0.1",
+            43110
+        ));
+        authority.runtime.as_mut().unwrap().workspace_path = workspace.path.clone().unwrap();
         authority.runtime.as_mut().unwrap().endpoint_verified = false;
         assert!(!authority_matches_workspace_endpoint(
             &authority,
@@ -9729,6 +9738,49 @@ mod tests {
             &cloud_cancelled_error(),
             CloudSessionRetryPhase::Renewal
         ));
+    }
+
+    #[test]
+    fn cloud_refresh_retries_use_backoff_even_when_the_access_deadline_is_due() {
+        let one_second = Duration::from_secs(1);
+        assert!(cloud_refresh_should_retry(true, true, true));
+        assert!(!cloud_refresh_should_retry(false, true, true));
+        assert!(!cloud_refresh_should_retry(true, false, true));
+        assert!(!cloud_refresh_should_retry(true, true, false));
+        assert_eq!(
+            cloud_refresh_scheduler_delay(
+                true,
+                one_second,
+                Some(Duration::ZERO),
+                Some(Duration::from_secs(20))
+            ),
+            Some(one_second)
+        );
+        assert_eq!(
+            cloud_refresh_scheduler_delay(
+                false,
+                one_second,
+                Some(Duration::from_secs(10)),
+                Some(Duration::from_secs(5))
+            ),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            next_cloud_refresh_retry_delay(one_second, None),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            next_cloud_refresh_retry_delay(Duration::from_secs(30), None),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            next_cloud_refresh_retry_delay(one_second, Some(Duration::from_secs(45))),
+            Duration::from_secs(45)
+        );
+        assert_eq!(
+            next_cloud_refresh_retry_delay(Duration::from_secs(10), Some(Duration::from_secs(2))),
+            Duration::from_secs(20)
+        );
     }
 
     #[test]

@@ -11,6 +11,8 @@ import { widgetsRouter } from "./routes/widgets.ts";
 import { documentsRouter } from "./routes/documents.ts";
 import { buildRecordCollectionSchema, createRecord, updateRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import { readFile } from "node:fs/promises";
+import { readDoc, writeDoc } from "./store.ts";
+import { recordDocAlias } from "./doc-aliases.ts";
 
 async function sourceRevision(app: Hono, path: string): Promise<string> {
   const read = await app.fetch(new Request(`http://localhost${path}/content?format=raw`));
@@ -41,6 +43,8 @@ async function req(app: Hono, method: string, path: string, body?: unknown) {
   const contentType = res.headers.get("content-type") ?? "";
   return { status: res.status, text, json: contentType.includes("json") && text ? JSON.parse(text) : null, headers: res.headers };
 }
+
+const VALID_HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{--ad-bg:#fff;--ad-surface:#fff;--ad-text:#111;--ad-muted:#666;--ad-border:#ddd;--ad-accent:#2563eb}html[data-theme="dark"]{--ad-bg:#111;--ad-surface:#222;--ad-text:#fff;--ad-muted:#aaa;--ad-border:#333;--ad-accent:#8ab4ff}body{background:var(--ad-bg);color:var(--ad-text)}</style></head><body><p>hi</p></body></html>`;
 
 const testDir = join(tmpdir(), `worktable-widget-routes-${Date.now()}`);
 const appDir = join(tmpdir(), `worktable-widget-routes-app-${Date.now()}`);
@@ -131,5 +135,40 @@ describe("widget REST routes", () => {
       expect(rejected.json.warnings.some((issue: { severity: string; code: string }) => issue.severity === "error" && issue.code.startsWith("external_"))).toBe(true);
     }
     expect(await readFile(join(testDir, "spaces", "meta", "docs", "network-data.html"), "utf8")).toBe(html);
+  });
+
+  it("dedupes auto-derived ids against occupied folder prefixes", async () => {
+    await req(app, "POST", "/api/spaces/meta/widgets", { id: "plans/q3", name: "Q3", html: VALID_HTML });
+    // No explicit id: slugify("Plans") = "plans", which is an implicit folder
+    // holding plans/q3 — creation must dedupe to plans-2, not fail.
+    const res = await req(app, "POST", "/api/spaces/meta/widgets", { name: "Plans", html: VALID_HTML });
+    expect(res.status).toBe(201);
+    expect(res.json.widgetId).toBe("plans-2");
+
+    // Choosing a folder keeps automatic naming inside it, including concurrent
+    // same-name creates and other formats, without replacing existing content.
+    expect((await writeDoc("meta", "plans/Q3-2", "# Existing Doc\n")).ok).toBe(true);
+    const created = await Promise.all(["First", "Second"].map((label) =>
+      req(app, "POST", "/api/spaces/meta/widgets", {
+        folder: "plans",
+        name: "Q3",
+        html: VALID_HTML.replace("<p>hi</p>", `<p>${label}</p>`),
+      })
+    ));
+    expect(created.map((result) => result.status)).toEqual([201, 201]);
+    expect(created.map((result) => result.json.widgetId).sort()).toEqual(["plans/q3-3", "plans/q3-4"]);
+    const original = await req(app, "GET", "/api/spaces/meta/widgets/plans/q3/content?format=raw");
+    expect(original.text).toBe(VALID_HTML);
+    expect((await readDoc("meta", "plans/Q3-2")).data).toBe("# Existing Doc\n");
+    for (const [index, result] of created.entries()) {
+      const content = await req(app, "GET", `/api/spaces/meta/widgets/${result.json.widgetId}/content?format=raw`);
+      expect(content.text).toBe(VALID_HTML.replace("<p>hi</p>", `<p>${["First", "Second"][index]}</p>`));
+    }
+    await recordDocAlias("meta", "old-plans", "plans", "prefix");
+    const movedFolder = await req(app, "POST", "/api/spaces/meta/widgets", {
+      folder: "old-plans", name: "Q3", html: VALID_HTML,
+    });
+    expect(movedFolder.status).toBe(409);
+    expect(movedFolder.json.error).toContain("reserved");
   });
 });

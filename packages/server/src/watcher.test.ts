@@ -87,4 +87,20 @@ describe("WorkspaceWatcher", () => {
       { type: "doc", spaceId: "space", docPath: "new" },
     ])
   })
+
+  it("keeps an internally observed document event suppressed through debounce", () => {
+    const documentEvents: DocumentFilesystemChangeEvent[] = []
+    const controlled = controlledWatcher(1_000, (event) =>
+      documentEvents.push(event)
+    )
+    controlled.watcher.start()
+    const path = join(workspaceDir, "spaces", "space", "docs", "new.md")
+
+    suppressPath(path)
+    controlled.notify("space/docs/new.md")
+    unsuppressPath(path)
+    controlled.watcher.stop({ flushPending: true })
+
+    expect(documentEvents).toEqual([])
+  })
 })

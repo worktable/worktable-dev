@@ -19,11 +19,11 @@ import {
   rm,
   stat,
   truncate,
-  writeFile, symlink, realpath, rmdir, utimes,
+  writeFile, symlink, realpath, rmdir, utimes, chmod, readlink,
 } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { singleDeviceTempDir } from "./test-support/single-device.ts"
-import { stagingDirectory } from "./staged-file.ts"
+import { stagingDirectory, removeLeftoverStagedFiles } from "./staged-file.ts"
 import {
   setDocumentLifecycleStepHookForTests, setMountPointsForTests,
 } from "./document-lifecycle-journal.ts"
@@ -88,6 +88,7 @@ import {
 import { workspaceRecoveryRequired } from "./workspace-safety.ts"
 import * as fs from "node:fs"
 import { moveHtmlDocument } from "./html-document-move.ts"
+import { FILE_UPLOAD_MAX_BYTES } from "./file-uploads.ts"
 
 const spaceId = "document-route"
 let root = ""
@@ -178,7 +179,6 @@ afterEach(async () => {
 })
 
 describe("format-neutral document route", () => {
-
   it("needs its own access for pages, raw source and comments", async () => {
     const instance = app()
     const get = (route: string, path: string, scopes?: string) =>
@@ -551,6 +551,101 @@ describe("format-neutral document route", () => {
     )
   }, 10_000)
 
+  it("moves, archives, restores and deletes a plain file once files are on", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      setSystemTime(new Date("2026-10-20T09:00:00.000Z"))
+      const docs = join(root, "spaces", spaceId, "docs")
+      await mkdir(join(docs, "notes", "readme"), { recursive: true })
+      await writeFile(join(docs, "notes", "readme", "error.png"), "png bytes")
+      noteSpaceChanged(spaceId)
+      const post = (action: string, body: unknown) =>
+        instance.request(`/api/spaces/${spaceId}/documents/${action}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      const fileEntry = async (path: string) =>
+        (
+          await buildDocumentCatalog({ workspaceRoot: root, spaceId })
+        ).entries.find(
+          (entry) => entry.kind === "document" && entry.descriptor.path === path
+        )
+
+      // Nothing under a hidden name is a file, so a file can't move there,
+      // and the refusal says so.
+      const hiddenMove = await post("move", {
+        path: "notes/readme/error.png",
+        to: ".private/error.png",
+      })
+      expect(hiddenMove.status).toBe(400)
+      expect(await hiddenMove.json()).toMatchObject({ code: "HIDDEN_NAME" })
+      expect(
+        await readFile(join(docs, "notes", "readme", "error.png"), "utf8")
+      ).toBe("png bytes")
+
+      const moved = await post("move", {
+        path: "notes/readme/error.png",
+        to: "design/error.png",
+      })
+      expect(moved.status).toBe(200)
+      expect(await readFile(join(docs, "design", "error.png"), "utf8")).toBe(
+        "png bytes"
+      )
+      // The move names the revision the file has at its new path, the one a
+      // replace is based on.
+      expect(await moved.json()).toMatchObject({
+        to: "design/error.png",
+        sourceRevision: (
+          await readRegisteredDocumentSource({ spaceId, path: "design/error.png" })
+        ).sourceRevision,
+      })
+      expect(await fileEntry("notes/readme/error.png")).toBeUndefined()
+      const entry = await fileEntry("design/error.png")
+      expect(entry?.kind === "document" && entry.descriptor.format.id).toBe(
+        "worktable.file"
+      )
+      // The file keeps one identity through the move, archive and restore.
+      const identity = async () =>
+        (await readRegisteredDocumentSource({ spaceId, path: "design/error.png" }))
+          .documentId
+      const movedId = await identity()
+
+      expect((await post("archive", { path: "design/error.png" })).status).toBe(
+        200
+      )
+      expect((await post("restore", { path: "design/error.png" })).status).toBe(
+        200
+      )
+      expect(await identity()).toBe(movedId)
+      expect((await post("delete", { path: "design/error.png" })).status).toBe(
+        200
+      )
+      await expect(access(join(docs, "design", "error.png"))).rejects.toThrow()
+      expect(await fileEntry("design/error.png")).toBeUndefined()
+
+      // Delete ends it: a new file at the same path is a new item, with none
+      // of the deleted one's history.
+      const again = await instance.request(
+        `/api/spaces/${spaceId}/documents/file?path=design/error.png`,
+        { method: "PUT", body: "new png bytes" }
+      )
+      expect(again.status).toBe(201)
+      expect(await identity()).not.toBe(movedId)
+      const versions = await instance.request(
+        `/api/spaces/${spaceId}/documents/versions?path=design/error.png&all=true`
+      )
+      expect(
+        ((await versions.json()) as { versions: unknown[] }).versions
+      ).toHaveLength(1)
+    } finally {
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
+
   it("uploads, serves and replaces files, keeping each version", async () => {
     const instance = app()
     const fileUrl = (path: string, query = "") =>
@@ -761,21 +856,6 @@ describe("format-neutral document route", () => {
         code: "REVISION_CHANGED",
         revision: first.sourceRevision,
       })
-      // One cut off partway leaves the file as it was.
-      const cut = await instance.request(fileUrl("design/error.png"), {
-        method: "PUT",
-        headers: { "if-match": first.sourceRevision },
-        body: new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode("sec"))
-          },
-          pull(controller) {
-            controller.error(new Error("connection lost"))
-          },
-        }, { highWaterMark: 0 }),
-      })
-      expect(cut.status).toBeGreaterThanOrEqual(400)
-      expect(await (await instance.request(fileUrl("design/error.png"))).text()).toBe("first")
       const replaced = await upload("design/error.png", "second", {
         "if-match": first.sourceRevision,
       })
@@ -915,6 +995,186 @@ describe("format-neutral document route", () => {
     }
   }, 15_000)
 
+  it("streams an upload to disk as it arrives, and saves only a whole one", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      const url = (path: string, query = "") =>
+        `/api/spaces/${spaceId}/documents/file?path=${encodeURIComponent(path)}${query}`
+      const staged = () => readdir(stagingDirectory()).catch(() => [])
+      const piece = 1024 * 1024
+      const pattern = new Uint8Array(piece).map((_, i) => i % 251)
+      // A body without Content-Length, a piece at a time as it is asked for.
+      // `hold` keeps back the last piece until it resolves; `failAt` cuts the
+      // body off before that piece.
+      const body = (
+        size: number,
+        options: { hold?: Promise<void>; failAt?: number } = {}
+      ) => {
+        let sent = 0
+        let reachedLast!: () => void
+        const lastAsked = new Promise<void>((resolve) => (reachedLast = resolve))
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              if (sent >= size) return controller.close()
+              if (options.failAt !== undefined && sent >= options.failAt) {
+                return controller.error(new Error("connection lost"))
+              }
+              const length = Math.min(piece, size - sent)
+              if (sent + length >= size) {
+                reachedLast()
+                await options.hold
+              }
+              controller.enqueue(pattern.slice(0, length))
+              sent += length
+            },
+          },
+          { highWaterMark: 0 }
+        )
+        return { stream, lastAsked }
+      }
+      const expected = (size: number) => {
+        const hash = createHash("sha256")
+        for (let at = 0; at < size; at += piece) {
+          hash.update(pattern.subarray(0, Math.min(piece, size - at)))
+        }
+        return hash.digest("base64url")
+      }
+
+      // A file at the limit is written to disk as it arrives, never gathered
+      // in memory first.
+      let release!: () => void
+      const hold = new Promise<void>((resolve) => (release = resolve))
+      const whole = body(FILE_UPLOAD_MAX_BYTES, { hold })
+      const saving = instance.request(url("data/archive.bin"), {
+        method: "PUT",
+        body: whole.stream,
+      })
+      await whole.lastAsked
+      const [inProgress] = await staged()
+      expect(inProgress).toBeDefined()
+      expect((await stat(join(stagingDirectory(), inProgress!))).size).toBeGreaterThanOrEqual(
+        FILE_UPLOAD_MAX_BYTES - 4 * piece
+      )
+      release()
+      const saved = await saving
+      expect(saved.status).toBe(201)
+      const first = (await saved.json()) as { sourceRevision: string; contentHash: string }
+      expect(first.contentHash).toBe(expected(FILE_UPLOAD_MAX_BYTES))
+      const served = await instance.request(url("data/archive.bin"))
+      expect(
+        createHash("sha256")
+          .update(new Uint8Array(await served.arrayBuffer()))
+          .digest("base64url")
+      ).toBe(first.contentHash)
+      expect(await staged()).toEqual([])
+      const versions = async () =>
+        (
+          (await (
+            await instance.request(
+              `/api/spaces/${spaceId}/documents/versions?path=data/archive.bin&all=true`
+            )
+          ).json()) as { versions: unknown[] }
+        ).versions.length
+      expect(await versions()).toBe(1)
+
+      // One byte more is refused, without Content-Length too, and leaves
+      // nothing: no file, no staged bytes.
+      const over = await instance.request(url("data/too-big.bin"), {
+        method: "PUT",
+        body: body(FILE_UPLOAD_MAX_BYTES + 1).stream,
+      })
+      expect(over.status).toBe(413)
+      expect((await instance.request(url("data/too-big.bin"))).status).toBe(404)
+      expect(await staged()).toEqual([])
+
+      // A replacement cut off partway leaves the file and its versions as
+      // they were.
+      const cut = await instance.request(url("data/archive.bin"), {
+        method: "PUT",
+        headers: { "if-match": first.sourceRevision },
+        body: body(8 * piece, { failAt: 3 * piece }).stream,
+      })
+      expect(cut.status).toBeGreaterThanOrEqual(400)
+      const after = await instance.request(url("data/archive.bin"), {
+        method: "HEAD",
+      })
+      expect(after.headers.get("etag")).toBe(`"${first.contentHash}"`)
+      expect(await versions()).toBe(1)
+      expect(await staged()).toEqual([])
+
+      // A whole replacement keeps the large file as a version of its own.
+      const replaced = await instance.request(url("data/archive.bin"), {
+        method: "PUT",
+        headers: { "if-match": first.sourceRevision },
+        body: body(2 * piece).stream,
+      })
+      expect(replaced.status).toBe(200)
+      const second = (await replaced.json()) as {
+        documentId: string
+        versionId: string
+        sourceRevision: string
+        contentHash: string
+      }
+      expect(second.contentHash).toBe(expected(2 * piece))
+      expect(await versions()).toBe(2)
+      expect(await staged()).toEqual([])
+
+      // A newest version whose stored copy was damaged isn't trusted to hold
+      // the file: replacing it first keeps what the file held as a recovery
+      // point, so those bytes stay readable.
+      const kept = join(
+        root,
+        "versions",
+        spaceId,
+        "documents",
+        second.documentId,
+        second.versionId,
+        "source"
+      )
+      const [entry] = await readdir(kept)
+      await writeFile(join(kept, entry!), "damaged")
+      const afterDamage = await instance.request(url("data/archive.bin"), {
+        method: "PUT",
+        headers: { "if-match": second.sourceRevision },
+        body: body(piece).stream,
+      })
+      expect(afterDamage.status).toBe(200)
+      const listed = (await (
+        await instance.request(
+          `/api/spaces/${spaceId}/documents/versions?path=data/archive.bin&all=true`
+        )
+      ).json()) as { versions: Array<{ reason?: string; createdAt: string }> }
+      expect(listed.versions).toHaveLength(4)
+      const recovery = listed.versions.find(
+        (version) => version.reason === "Pre-edit recovery point"
+      )
+      expect(recovery).toBeDefined()
+      const recovered = await instance.request(
+        url("data/archive.bin", `&at=${encodeURIComponent(recovery!.createdAt)}`)
+      )
+      expect(
+        createHash("sha256")
+          .update(new Uint8Array(await recovered.arrayBuffer()))
+          .digest("base64url")
+      ).toBe(expected(2 * piece))
+
+      // Bytes a stopped server was staging are removed when the next starts.
+      await mkdir(stagingDirectory(), { recursive: true })
+      await writeFile(
+        join(stagingDirectory(), `${2 ** 30}-${"0".repeat(32)}.staged`),
+        "partial"
+      )
+      expect(await removeLeftoverStagedFiles()).toBe(1)
+      expect(await staged()).toEqual([])
+    } finally {
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  }, 60_000)
+
   it("keeps a Doc overwritten with plain JSON as the same unreadable item, with its history", async () => {
     const instance = app()
     const blocks = (text: string) =>
@@ -1049,6 +1309,34 @@ describe("format-neutral document route", () => {
     expect(
       await readFile(join(root, "spaces", spaceId, "docs", "plan.json"), "utf8")
     ).toBe(flagged)
+  })
+
+  it("gives two same-size writes in one clock tick their own ETags", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      const url = `/api/spaces/${spaceId}/documents/file?path=${encodeURIComponent("data/tick.bin")}`
+      expect((await instance.request(url, { method: "PUT", body: "first!" })).status).toBe(201)
+      // Both writes keep one size and one modification time, and the clock
+      // stays within the two seconds a revision takes to settle.
+      setSystemTime(new Date())
+      const onDisk = join(root, "spaces", spaceId, "docs", "data", "tick.bin")
+      const tick = new Date("2026-01-01T00:00:00Z")
+      await utimes(onDisk, tick, tick)
+      const first = await instance.request(url)
+      expect(await first.text()).toBe("first!")
+      await writeFile(onDisk, "other!")
+      await utimes(onDisk, tick, tick)
+      noteSpaceChanged(spaceId)
+      const second = await instance.request(url)
+      expect(await second.text()).toBe("other!")
+      expect(second.headers.get("etag")).not.toBe(first.headers.get("etag"))
+    } finally {
+      setSystemTime()
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
   })
 
   it("serves ranges of a file, streamed at one revision without holding its Space", async () => {
@@ -1355,6 +1643,87 @@ describe("format-neutral document route", () => {
     // It hashes a file past 64 MiB several times over.
   }, 30_000)
 
+  it("names the Docs that use a file on the file's page", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      await instance.request(
+        `/api/spaces/${spaceId}/documents/file?path=notes/readme/error.png`,
+        { method: "PUT", body: "png" }
+      )
+      await writeDoc(spaceId, "notes/readme", "# Readme\n\n![Signup error](readme/error.png)", {
+        updatedBy: "test",
+        source: "rest-api",
+      })
+      await getSpaceLinkGraph(spaceId)
+      const page = await instance.request(
+        `/api/spaces/${spaceId}/documents/page?path=notes/readme/error.png`
+      )
+      const filePage = (await page.json()) as {
+        page: { backlinks?: unknown; version?: string }
+      }
+      expect(filePage.page.backlinks).toEqual([
+        { path: "notes/readme", context: "Signup error", count: 1 },
+      ])
+      // A deleted Doc goes from them at once, its sentence with it, though
+      // the graph has yet to be rebuilt.
+      await writeDoc(spaceId, "draft", "# Draft\n\n![Private draft caption](notes/readme/error.png)", {
+        updatedBy: "test",
+        source: "rest-api",
+      })
+      await getSpaceLinkGraph(spaceId)
+      const pageBacklinks = async () =>
+        ((await (
+          await instance.request(
+            `/api/spaces/${spaceId}/documents/page?path=notes/readme/error.png`
+          )
+        ).json()) as { page: { backlinks?: Array<{ path: string }> } }).page.backlinks
+      expect((await pageBacklinks())?.map((link) => link.path).sort()).toEqual([
+        "draft",
+        "notes/readme",
+      ])
+      expect(
+        (
+          await instance.request(`/api/spaces/${spaceId}/documents/delete`, {
+            method: "POST",
+            body: JSON.stringify({ path: "draft" }),
+          })
+        ).status
+      ).toBe(200)
+      expect(JSON.stringify(await pageBacklinks())).not.toContain("Private draft")
+
+      // The Doc's page gives the file's version, which loads it for good.
+      const docPage = (await (
+        await instance.request(`/api/spaces/${spaceId}/documents/page?path=notes/readme`)
+      ).json()) as { page: { embeds?: Record<string, string> } }
+      const version = docPage.page.embeds?.["notes/readme/error.png"]
+      expect(version).toBeString()
+      // The file's own page gives the same version.
+      expect(filePage.page.version).toBe(version)
+      const file = await instance.request(
+        `/api/spaces/${spaceId}/documents/file?path=notes/readme/error.png&v=${encodeURIComponent(version!)}`
+      )
+      expect(file.headers.get("cache-control")).toContain("immutable")
+
+      // Replaced with its modification time kept, the file still gets a new
+      // version, so no browser keeps showing the old bytes.
+      const onDisk = join(root, "spaces", spaceId, "docs", "notes", "readme", "error.png")
+      const { mtime } = await stat(onDisk)
+      await writeFile(onDisk, "new png")
+      await utimes(onDisk, mtime, mtime)
+      noteSpaceChanged(spaceId)
+      const replaced = (await (
+        await instance.request(`/api/spaces/${spaceId}/documents/page?path=notes/readme`)
+      ).json()) as { page: { embeds?: Record<string, string> } }
+      expect(replaced.page.embeds?.["notes/readme/error.png"]).toBeString()
+      expect(replaced.page.embeds?.["notes/readme/error.png"]).not.toBe(version)
+    } finally {
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
+
   it("moves a Doc together with its folder of sub-Docs and files", async () => {
     const previous = process.env["WORKTABLE_FILES"]
     process.env["WORKTABLE_FILES"] = "1"
@@ -1643,6 +2012,69 @@ describe("format-neutral document route", () => {
     }
   }, 15_000)
 
+  it("serves a file as it was at an earlier moment, for an old Doc version", async () => {
+    const previous = process.env["WORKTABLE_FILES"]
+    process.env["WORKTABLE_FILES"] = "1"
+    try {
+      const instance = app()
+      const url = (query: string) =>
+        `/api/spaces/${spaceId}/documents/file?path=design/flow.png${query}`
+      const before = "2026-10-19T09:00:00.000Z"
+      setSystemTime(new Date("2026-10-20T09:00:00.000Z"))
+      await instance.request(url(""), { method: "PUT", body: "Monday" })
+      const monday = "2026-10-20T12:00:00.000Z"
+      setSystemTime(new Date("2026-10-21T09:00:00.000Z"))
+      expect(
+        (await instance.request(url("&replace=current"), { method: "PUT", body: "Tuesday" }))
+          .status
+      ).toBe(200)
+
+      expect(await (await instance.request(url(""))).text()).toBe("Tuesday")
+      const then = await instance.request(url(`&at=${encodeURIComponent(monday)}`))
+      expect(await then.text()).toBe("Monday")
+      expect(then.headers.get("cache-control")).toContain("immutable")
+      const thenPart = await instance.request(url(`&at=${encodeURIComponent(monday)}`), {
+        headers: { range: "bytes=3-" },
+      })
+      expect(thenPart.status).toBe(206)
+      expect(await thenPart.text()).toBe("day")
+      // A kept copy changed on disk is never served as that version, whole or in part.
+      const keptCopies = (await readdir(join(root, "versions"), { recursive: true }))
+        .map((entry) => join(root, "versions", String(entry)))
+      let kept: string | undefined
+      for (const candidate of keptCopies) {
+        if ((await stat(candidate)).isFile() && (await readFile(candidate, "utf8")) === "Monday") {
+          kept = candidate
+        }
+      }
+      expect(kept).toBeDefined()
+      await writeFile(kept!, "Mxnday")
+      expect(
+        (
+          await instance.request(url(`&at=${encodeURIComponent(monday)}`), {
+            headers: { range: "bytes=3-" },
+          })
+        ).status
+      ).toBe(409)
+      await writeFile(kept!, "Monday")
+      expect(
+        (
+          await instance.request(url(`&at=${encodeURIComponent(monday)}`), {
+            headers: { "if-none-match": then.headers.get("etag")! },
+          })
+        ).status
+      ).toBe(304)
+      // Nothing was kept from before the file existed: never today's file.
+      expect(
+        (await instance.request(url(`&at=${encodeURIComponent(before)}`))).status
+      ).toBe(404)
+    } finally {
+      setSystemTime()
+      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
+      else process.env["WORKTABLE_FILES"] = previous
+    }
+  })
+
   it("restores a Doc with the images it showed, leaving the shared image as it is", async () => {
     const previous = process.env["WORKTABLE_FILES"]
     process.env["WORKTABLE_FILES"] = "1"
@@ -1725,6 +2157,193 @@ describe("format-neutral document route", () => {
       else process.env["WORKTABLE_FILES"] = previous
     }
   })
+
+  it("deletes mixed folders with common write authority, files in them included", async () => {
+    const instance = app()
+    const forbiddenDelete = await instance.request(
+      `/api/spaces/${spaceId}/documents/delete-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:read",
+        },
+        body: JSON.stringify({ path: "notes" }),
+      }
+    )
+    expect(forbiddenDelete.status).toBe(403)
+
+    const resumeDocumentMutations = yjsManager.pauseWorkspaceMutations()
+    try {
+      const changingDelete = await instance.request(
+        `/api/spaces/${spaceId}/documents/delete-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ path: "notes" }),
+        }
+      )
+      expect(changingDelete.status).toBe(409)
+      expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+      const materialized = await buildDocumentCatalog({
+        workspaceRoot: root,
+        spaceId,
+      })
+      expect(
+        materialized.entries.flatMap((entry) =>
+          entry.kind === "document" &&
+          (entry.descriptor.path === "notes" ||
+            entry.descriptor.path.startsWith("notes/"))
+            ? [entry.handle.identity]
+            : []
+        )
+      ).toEqual(["durable", "durable", "durable"])
+    } finally {
+      resumeDocumentMutations()
+    }
+
+    const unclaimed = join(root, "spaces", spaceId, "docs", "notes", "keep.txt")
+    await mkdir(join(root, "spaces", spaceId, "docs", "notes"), {
+      recursive: true,
+    })
+    await writeFile(unclaimed, "Keep this file")
+    // Hidden items and a link, as a shell or git leaves them.
+    const folder = join(root, "spaces", spaceId, "docs", "notes")
+    const hidden = {
+      ".env": "TOKEN=synthetic\n",
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".drafts.md": "# Drafts\n",
+    }
+    for (const [path, content] of Object.entries(hidden)) {
+      await mkdir(join(folder, path, ".."), { recursive: true })
+      await writeFile(join(folder, path), content)
+    }
+    await symlink("readme.md", join(folder, ".link"))
+    // Something Worktable can't move refuses the whole delete, by name, and
+    // nothing leaves. (Root moves anything, so there is nothing to refuse.)
+    if (process.getuid?.() !== 0) {
+      const locked = join(folder, ".locked")
+      await mkdir(locked)
+      await chmod(locked, 0o500)
+      try {
+        const refused = await instance.request(
+          `/api/spaces/${spaceId}/documents/delete-folder`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-test-scopes": "documents:write",
+            },
+            body: JSON.stringify({ path: "notes" }),
+          }
+        )
+        expect(refused.status).toBe(409)
+        expect((await refused.json()).error).toContain("notes/.locked")
+        expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+        expect(await readFile(join(folder, ".env"), "utf8")).toBe(
+          hidden[".env"]
+        )
+      } finally {
+        await chmod(locked, 0o700)
+        await rm(locked, { recursive: true })
+      }
+    }
+    // A mount below the folder, even a bind mount of the same filesystem,
+    // refuses the delete by name before anything moves.
+    await mkdir(join(folder, ".mnt"))
+    setMountPointsForTests([join(await realpath(folder), ".mnt")])
+    try {
+      const mounted = await instance.request(
+        `/api/spaces/${spaceId}/documents/delete-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ path: "notes" }),
+        }
+      )
+      expect(mounted.status).toBe(409)
+      expect((await mounted.json()).error).toContain("notes/.mnt")
+    } finally {
+      setMountPointsForTests(undefined)
+      await rmdir(join(folder, ".mnt"))
+    }
+    // Should the kernel still refuse a rename (EXDEV, as across mounts),
+    // the delete rolls back: it never copies instead.
+    const rename = fs.renameSync
+    const refusing = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(from).endsWith(`${sep}.env`)) {
+        throw Object.assign(new Error("simulated"), { code: "EXDEV" })
+      }
+      return rename(from, to)
+    })
+    try {
+      const failed = await instance.request(
+        `/api/spaces/${spaceId}/documents/delete-folder`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-test-scopes": "documents:write",
+          },
+          body: JSON.stringify({ path: "notes" }),
+        }
+      )
+      expect(failed.status).not.toBe(200)
+    } finally {
+      refusing.mockRestore()
+    }
+    expect(workspaceRecoveryRequired()).toBe(false)
+    expect((await readDoc(spaceId, "notes/readme")).data).toBe("# Readme")
+    expect(await readFile(join(folder, ".env"), "utf8")).toBe(hidden[".env"])
+    expect(await readFile(join(folder, ".git", "HEAD"), "utf8")).toBe(
+      hidden[".git/HEAD"]
+    )
+    const deleted = await instance.request(
+      `/api/spaces/${spaceId}/documents/delete-folder`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scopes": "documents:write",
+        },
+        body: JSON.stringify({ path: "notes" }),
+      }
+    )
+    const deletedBody = await deleted.json()
+    expect(deleted.status).toBe(200)
+    expect(deletedBody).toMatchObject({
+      ok: true,
+      path: "notes",
+      count: 4,
+      paths: expect.arrayContaining([
+        "notes/keep.txt",
+        "notes/old",
+        "notes/readme",
+        "notes/status",
+      ]),
+    })
+    expect((await readDoc(spaceId, "notes/readme")).data).toBeNull()
+    expect((await readWidget(spaceId, "notes/status")).data).toBeNull()
+    // Every file in the folder is part of it, so it goes too.
+    await expect(readFile(unclaimed, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    // And everything else in it, the folder with it: hidden items and the
+    // link wait, as they were, beside the Docs' history for the trash.
+    await expect(access(folder)).rejects.toMatchObject({ code: "ENOENT" })
+    const retired = join(root, "versions", spaceId, ".retired", "folders")
+    const [digest] = await readdir(retired)
+    const [operation] = await readdir(join(retired, digest!))
+    const kept = join(retired, digest!, operation!)
+    for (const [path, content] of Object.entries(hidden)) {
+      expect(await readFile(join(kept, path), "utf8")).toBe(content)
+    }
+    expect(await readlink(join(kept, ".link"))).toBe("readme.md")
+  }, 10_000)
 
   it("keeps HTML that was there an HTML Doc, and takes HTML added later as a file a person can open", async () => {
     const instance = app()

@@ -110,6 +110,22 @@ describe("installClient", () => {
     expect(outcome.message).toContain("not valid JSON");
     expect(readFileSync(path)).toEqual(corrupt);
   });
+
+  it("treats the same tokenless entry as done, but not when a key is still to come", () => {
+    useTempRuntime();
+    const endpoint = "http://127.0.0.1:7999/mcp";
+    expect(installClient("cursor", { endpoint }).ok).toBe(true);
+
+    expect(preflightClient("cursor", { replace: false, target: { endpoint } }).unchanged).toBe(true);
+    // Pairing redeems its key after preflight: the entry still needs it.
+    const pairing = preflightClient("cursor", {
+      replace: false,
+      target: { endpoint, tokenPending: true },
+    });
+    expect(pairing.ok).toBe(true);
+    expect(pairing.unchanged).toBeUndefined();
+    expect(pairing.keepEntry).toBeUndefined();
+  });
 });
 
 describe("the account's Worktable in a coding agent", () => {
@@ -239,5 +255,58 @@ describe("connector config transaction", () => {
     expect(restored.ok).toBe(false);
     expect(restored.message).toContain("refusing to overwrite the newer edit");
     expect(readFileSync(path, "utf8")).toContain("# concurrent edit");
+  });
+
+  it("gives another Worktable its own entry, and finds a Worktable's own entry again by its address", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
+    mkdirSync(dirname(path), { recursive: true });
+    const first = { url: "https://old.test/mcp" };
+    // Someone's own server already has the name this Worktable would take.
+    const theirs = { url: "https://theirs.test/mcp" };
+    writeFileSync(path, JSON.stringify({ mcpServers: { worktable: first, "worktable-acme": theirs } }));
+    const acme = { ...TARGET, name: "Acme" };
+
+    const added = preflightClient("cursor", { replace: false, target: acme });
+    expect(added).toMatchObject({ ok: true, existing: false, entry: "worktable-acme-2" });
+    expect(installClient("cursor", acme, { entry: added.entry! })).toMatchObject({ ok: true, entry: "worktable-acme-2" });
+    expect(JSON.parse(readFileSync(path, "utf8")).mcpServers).toEqual({
+      worktable: first,
+      "worktable-acme": theirs,
+      "worktable-acme-2": { url: TARGET.endpoint, headers: { Authorization: "Bearer wt_x_y" } },
+    });
+
+    // Renamed since, it is still the same Worktable.
+    expect(preflightClient("cursor", { replace: false, target: { ...TARGET, name: "Renamed" } })).toMatchObject({
+      existing: true,
+      entry: "worktable-acme-2",
+    });
+  });
+
+  it("detects, replaces, reads, and removes a quoted Codex Worktable table", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CODEX_CONFIG"]!;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      '[mcp_servers."worktable"]\nurl = "https://old.test/mcp"\nhttp_headers = { Authorization = "Bearer old" }\n\n[profile]\nmodel = "o4"\n'
+    );
+
+    expect(readCodexUrl(path)).toBe("https://old.test/mcp");
+    expect(readCodexAuth(path)).toBe(true);
+    const allowed = preflightClient("codex", { replace: true });
+    expect(allowed.ok).toBe(true);
+    expect(allowed.existing).toBe(true);
+    expect(installClient("codex", TARGET, { entry: "worktable" }).ok).toBe(true);
+    const written = readFileSync(path, "utf8");
+    expect(written).not.toContain('[mcp_servers."worktable"]');
+    expect(written.match(/\[mcp_servers\.worktable\]/g)).toHaveLength(1);
+    expect(written).toContain('[profile]\nmodel = "o4"');
+    expect(readCodexUrl(path)).toBe(TARGET.endpoint);
+    expect(readCodexAuth(path)).toBe(true);
+
+    removeCodex(path);
+    expect(readCodexUrl(path)).toBeUndefined();
+    expect(readFileSync(path, "utf8")).toContain('[profile]\nmodel = "o4"');
   });
 });

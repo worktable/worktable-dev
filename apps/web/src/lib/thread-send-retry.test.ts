@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { retainThreadSend } from "./thread-send-retry"
 
-const intent = (responseIdentityId: string | null) =>
+const intent = (responseIdentityId: string | null, body = "Ship it?") =>
   JSON.stringify({
     kind: "reply",
     location: { kind: "worktable" },
     threadId: "thr_1",
-    body: "Ship it?",
+    body,
     recipientId: null,
     notifyIdentityIds: [],
     responseIdentityId,
@@ -28,5 +28,20 @@ describe("retrying a thread send", () => {
     )
     expect(retry.responseIdentityId).toBe("atlas")
     expect(created).toBe(1)
+  })
+
+  it("starts a new message when the draft itself changed", () => {
+    let created = 0
+    const create = () => `thread-reply_${++created}`
+    const first = retainThreadSend(undefined, intent("atlas"), create)
+    const edited = retainThreadSend(
+      first.submission,
+      intent(null, "Ship it today?"),
+      create
+    )
+    expect(edited.submission.idempotencyKey).not.toBe(
+      first.submission.idempotencyKey
+    )
+    expect(edited.responseIdentityId).toBeUndefined()
   })
 })

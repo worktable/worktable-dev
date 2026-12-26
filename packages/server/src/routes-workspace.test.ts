@@ -21,6 +21,14 @@ import { createToken } from "./token-store.ts"
 import { invalidateServerSettingsCache } from "./settings-store.ts"
 import { waitForWorkspaceExportJob } from "./workspace-transfer-jobs.ts"
 
+function put(body: unknown, headers: Record<string, string> = {}): Request {
+  return new Request("http://localhost/api/workspace", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  })
+}
+
 let appDir: string
 let workspaceDir: string
 const originalEnv = { ...process.env }
@@ -236,5 +244,41 @@ describe("workspace clear authorization", () => {
     }
     expect(existsSync(join(appDir, "workspace-transfers", "jobs"))).toBe(false)
     expect(readManifest()).toMatchObject({ id: base.id, name: base.name })
+  })
+})
+
+describe("PUT /api/workspace", () => {
+  it("preserves every other manifest field byte-identically", async () => {
+    seed({
+      provenance: {
+        mode: "sandbox",
+        source: { label: "Alex Daily" },
+        disposable: true,
+      },
+    })
+    const res = await app().fetch(put({ name: "New Name" }))
+    expect(res.status).toBe(200)
+    const m = readManifest()
+    expect(m["id"]).toBe("ws_fixed")
+    expect(m["createdAt"]).toBe("2026-01-01T00:00:00.000Z")
+    expect(m["type"]).toBe("worktable.workspace")
+    expect(m["version"]).toBe(1)
+    expect(m["cloud"]).toEqual({ status: "unlinked" })
+    expect(m["provenance"]).toEqual({
+      mode: "sandbox",
+      source: { label: "Alex Daily" },
+      disposable: true,
+    })
+    expect(m["name"]).toBe("New Name")
+  })
+
+  it("forbids a non-owner (scoped token) with 403 and does not write", async () => {
+    seed()
+    const { token } = await createToken({ scopes: ["docs:read"] })
+    const res = await app().fetch(
+      put({ name: "Hacked" }, { Authorization: `Bearer ${token}` })
+    )
+    expect(res.status).toBe(403)
+    expect(readManifest()["name"]).toBe("Original")
   })
 })

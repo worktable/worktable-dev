@@ -12,7 +12,10 @@ import { dirname, join } from "node:path";
 import { createDefaultConfig } from "./config.ts";
 import {
   getInstalledServicePublicUrl,
+  getServicePaths,
   installService,
+  renderLaunchdPlist,
+  renderSystemdUnit,
   restartService,
   setServiceHomeOverride,
   startService,
@@ -57,6 +60,25 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+describe("service file generation", () => {
+  it("starts at login and comes back after a stop nobody asked for", () => {
+    process.env["WORKTABLE_APP_DIR"] = "/tmp/worktable-app";
+    const config = createDefaultConfig({
+      workspace: "/tmp/worktable-workspace",
+      service: { host: "127.0.0.1", port: 7480, startAtLogin: true },
+      mcp: { endpoint: "http://127.0.0.1:7480/mcp", clients: {} },
+    });
+
+    const unit = renderSystemdUnit(config, "/usr/local/bin/worktable");
+    expect(unit).toContain("WantedBy=default.target");
+    expect(unit).toContain("Restart=always");
+
+    const plist = renderLaunchdPlist(config, "/usr/local/bin/worktable");
+    expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+    expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
+  });
+});
+
 describe("backend detection", () => {
   it("reads a preserved public URL from an installed launchd artifact", () => {
     tempAppDir();
@@ -70,6 +92,19 @@ describe("backend detection", () => {
     expect(getInstalledServicePublicUrl()).toBe(
       "https://preserved.example.com"
     );
+  });
+
+  it("falls back to the managed-process backend when systemd is unavailable", () => {
+    if (process.platform !== "linux") return;
+    tempAppDir();
+    // Isolate HOME so a real/leftover systemd unit on the dev box isn't adopted —
+    // this test is about detection with NO existing artifacts.
+    tempHome();
+    // An empty PATH means systemctl can't be found, so a real Linux box with no
+    // reachable user manager degrades instead of pretending to be systemd.
+    process.env["PATH"] = mkdtempSync(join(tmpdir(), "wt-emptypath-"));
+    tempDirs.push(process.env["PATH"]);
+    expect(getServicePaths().platform).toBe("process");
   });
 });
 

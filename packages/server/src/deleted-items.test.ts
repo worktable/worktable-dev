@@ -8,6 +8,9 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
+  readlinkSync,
+  lstatSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -26,12 +29,13 @@ import {
   listTrashToPrune,
   removeTrashEntry,
   runDeletedItemsPass,
+  setDeletedItemsHooksForTests,
 } from "./deleted-items.ts"
 import {
   invalidateServerSettingsCache,
   updateServerSettings,
 } from "./settings-store.ts"
-import { deleteSpace, writeSpace } from "./store.ts"
+import { deleteSpace, writeSpace, writeDoc } from "./store.ts"
 import {
   closeVisitorCommentStores,
   readVisitorComment,
@@ -42,6 +46,8 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { resetWorkspaceSafetyForTests } from "./workspace-safety.ts"
+import { spawnSync } from "node:child_process"
+import { yjsManager } from "./yjs-manager.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 let workspace: string
@@ -138,6 +144,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   closeVisitorCommentStores()
+  setDeletedItemsHooksForTests({})
   resetWorkspaceSafetyForTests()
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
@@ -221,6 +228,51 @@ describe("deleted items", () => {
     expect(trash()).toEqual(left)
     await runDeletedItemsPass({ now: () => start + 111 * DAY })
     expect(trash()).toEqual([])
+  })
+
+  it("a crash mid-move leaves the store consistent, and the next pass finishes", async () => {
+    ensureWorkspaceManifest()
+    await writeSpace(space("notes"))
+    await createAndDelete("notes", "first")
+    await createAndDelete("notes", "second")
+    const before = retired("notes")
+    expect(before).toHaveLength(2)
+    // A deleted folder's link and FIFO go too: the link as itself, the FIFO,
+    // which holds no bytes and can't be copied, with its tombstone.
+    for (const item of before) {
+      const path = join(workspace, "versions", "notes", ".retired", item)
+      symlinkSync("elsewhere", join(path, ".link"))
+      expect(spawnSync("mkfifo", [join(path, ".pipe")]).status).toBe(0)
+    }
+
+    // App data on another filesystem: the move is a copy, then a removal.
+    setDeletedItemsHooksForTests({
+      crossDevice: true,
+      afterTombstone: () => {
+        throw new Error("simulated crash")
+      },
+    })
+    await expect(runDeletedItemsPass()).rejects.toThrow("simulated crash")
+    // One item left its place whole, as a tombstone exports skip; the other
+    // is untouched, and nothing has reached the trash yet.
+    const during = retired("notes")
+    expect(during.filter((name) => name.startsWith(".sweep-"))).toHaveLength(1)
+    expect(during.filter((name) => before.includes(name))).toHaveLength(1)
+    expect(trash().filter((entry) => entry.data)).toEqual([])
+
+    setDeletedItemsHooksForTests({ crossDevice: true })
+    expect(await runDeletedItemsPass()).toMatchObject({
+      moved: 1,
+      deferred: false,
+    })
+    expect(retired("notes")).toEqual([])
+    expect(trash()).toHaveLength(2)
+    expect(trash().every((entry) => entry.data)).toBe(true)
+    for (const id of readdirSync(deletedItemsTrashDir())) {
+      const data = join(deletedItemsTrashDir(), id, "data")
+      expect(readlinkSync(join(data, ".link"))).toBe("elsewhere")
+      expect(() => lstatSync(join(data, ".pipe"))).toThrow()
+    }
   })
 
   it("move a deleted Space with its history, and clear what older versions left behind", async () => {
@@ -333,5 +385,35 @@ describe("deleted items", () => {
     expect(trash()).toEqual(moved)
     await runDeletedItemsPass({ now: () => Date.now() + 31 * DAY })
     expect(trash()).toEqual([])
+  })
+
+  it("take their live editing state with them", async () => {
+    ensureWorkspaceManifest()
+    await writeSpace(space("notes"))
+    await writeDoc(
+      "notes",
+      "board",
+      [
+        {
+          id: "p1",
+          type: "paragraph",
+          props: {},
+          content: [{ type: "text", text: "Draft", styles: {} }],
+          children: [],
+        },
+      ],
+      { updatedBy: "test", source: "rest-api" }
+    )
+    let editorClosed = false
+    await yjsManager.handleConnection(
+      { send() {}, close: () => (editorClosed = true) } as never,
+      "notes",
+      "board"
+    )
+    await deleteRegisteredDocument({ spaceId: "notes", path: "board" })
+    // No one goes on editing a deleted Doc, nor is a new Doc at its path
+    // served from its room.
+    expect(editorClosed).toBe(true)
+    expect(yjsManager.isLoaded("notes", "board")).toBe(false)
   })
 })

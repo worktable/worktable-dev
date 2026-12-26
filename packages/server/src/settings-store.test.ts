@@ -75,6 +75,18 @@ describe("settings-store", () => {
     invalidateServerSettingsCache();
     expect(publicSurfaceAuthRequired()).toBe(false);
   });
+
+  it("tolerates a partially-valid file, falling back per-field", () => {
+    writeFileSync(
+      settingsPath(),
+      JSON.stringify({ version: 1, updates: { autoCheck: "nope" }, editor: { spellcheck: true }, extra: 1 }),
+    );
+    invalidateServerSettingsCache();
+    const s = getServerSettings();
+    expect(s.updates.autoCheck).toBe(true); // wrong type → default
+    expect(s.editor.spellcheck).toBe(true); // valid → kept
+    expect((s as unknown as Record<string, unknown>)["extra"]).toBeUndefined(); // unknown key dropped
+  });
 });
 
 describe("PUT /api/system/settings", () => {
@@ -160,5 +172,13 @@ describe("history.retention settings", () => {
     settled = await settleRetentionPolicy({ hasVersionHistory: () => false, now: at });
     expect(settled.history.retention).toEqual({ mode: "age", maxAgeDays: 180 });
     expect(settled.history.retentionNotice?.previous).toEqual({ mode: "age", maxAgeDays: 365 });
+  });
+
+  it("moves an install that already has history to 180 days with a notice", async () => {
+    const settled = await settleRetentionPolicy({ hasVersionHistory: () => true, now: at });
+    expect(settled.history).toEqual({
+      retention: { mode: "age", maxAgeDays: 180 },
+      retentionNotice: { previous: { mode: "all" }, at: "2026-10-10T12:00:00.000Z" },
+    });
   });
 });

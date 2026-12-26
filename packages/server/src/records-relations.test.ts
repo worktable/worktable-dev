@@ -103,4 +103,18 @@ describe("record relations: refs, delete policies, integrity warnings", () => {
     expect(task.data.mention).toBe("bob");
     expect(task.data.reviewers).toEqual(["grace"]);
   });
+
+  it("onDelete setNull clears single references and filters id lists", async () => {
+    const deleted = await req(app, "DELETE", "/api/spaces/meta/records/people/ada");
+    expect(deleted.status).toBe(200);
+    const task = (await req(app, "GET", "/api/spaces/meta/records/tasks/fix-bridge")).json.record;
+    expect(task.data.mention).toBeNull();
+    expect(task.data.reviewers).toEqual(["grace"]);
+    expect(recordIndex.listInboundRefs("meta", "people", "ada")).toEqual([]);
+
+    // A restricted record can be deleted once nothing points at it.
+    expect((await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas")).status).toBe(409);
+    await req(app, "PATCH", "/api/spaces/meta/records/tasks/fix-bridge", { data: { project: null } });
+    expect((await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas")).status).toBe(200);
+  });
 });

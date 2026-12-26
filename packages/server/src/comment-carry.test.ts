@@ -178,4 +178,40 @@ describe("comments follow their text through edits", () => {
     const context = await getAnnotationContext("space", annotation.id)
     expect((context.block as { id: string }).id).toBe("fresh-2")
   })
+
+  it("follows the saves of an editing session, which may record no version", async () => {
+    const session = {
+      updatedBy: "person",
+      source: "browser",
+      continueSession: true,
+    }
+    await writeDoc("space", "notes", [paragraph("plan", "We launch soon.")])
+    await writeDoc(
+      "space",
+      "notes",
+      [paragraph("plan", "We launch in March.")],
+      session
+    )
+    const { annotation } = await createAnnotation("space", {
+      target: {
+        type: "block",
+        docPath: "notes",
+        blockId: "plan",
+        quote: "March",
+      },
+      category: "comment",
+      body: "Sure?",
+    })
+    const saved = await writeDoc(
+      "space",
+      "notes",
+      [paragraph("plan", "We launch in April.")],
+      session
+    )
+    expect(saved.ok).toBe(true)
+    await commentsCarried("space")
+    expect(
+      (await readAnnotation("space", annotation.id)).target
+    ).toMatchObject({ quote: "April" })
+  })
 })

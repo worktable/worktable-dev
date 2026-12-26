@@ -300,6 +300,35 @@ describe("search excerpts", () => {
     expect(records.some((result) => result.type === "record")).toBe(true);
   });
 
+  it("indexes every document's content, however many there are", async () => {
+    const docsDir = join(workspaceDir, "spaces", "meta", "docs");
+    // More documents than the 128 whose content search once indexed.
+    for (let index = 0; index < 140; index += 1) {
+      writeFileSync(
+        join(docsDir, `a-bulk-${String(index).padStart(3, "0")}.md`),
+        `# Bulk ${index}\n\nProjected body ${index}.`,
+      );
+    }
+    const created = await req(app, "POST", "/api/spaces", { name: "Zulu" });
+    expect(created.status).toBe(201);
+    writeFileSync(
+      join(workspaceDir, "spaces", "zulu", "docs", "late-sentinel.md"),
+      "# Late sentinel\n\nThe quetzalcoatl survey sits after every other document.",
+    );
+    const common = {
+      scopes: ["search:read", "documents:read"],
+      documentMode: "common" as const,
+    };
+
+    expect(await searchResults(app, "quetzalcoatl", common)).toEqual([
+      expect.objectContaining({
+        spaceId: "zulu",
+        path: "late-sentinel",
+        excerpt: expect.stringContaining("quetzalcoatl survey"),
+      }),
+    ]);
+  });
+
   it.skipIf(process.env["WORKTABLE_SEARCH_INDEX"] === "minisearch")(
     "keeps its index on disk, so a restart re-reads only what changed", async () => {
     keepSearchIndexOnDisk(true);

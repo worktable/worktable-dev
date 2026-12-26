@@ -8,11 +8,12 @@ import { join } from "node:path"
 import { setGrepTimeLimitForTests } from "./doc-markdown-projection.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
-import { writeSpace } from "./store.ts"
+import { writeSpace, setDocArchived } from "./store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { createRegisteredDocument } from "./document-write-service.ts"
 
 const spaceId = "lines"
 let root = ""
@@ -72,6 +73,32 @@ describe("line-addressed Doc reads", () => {
     lineTruncated?: true
   }
 
+  const text = (value: string) => ({ type: "text", text: value, styles: {} })
+  const richDoc = (closing: string) => [
+    { type: "heading", props: { level: 1 }, content: [text("Launch brief")], children: [] },
+    {
+      type: "paragraph",
+      content: [
+        text("See "),
+        { type: "link", href: "/plans/launch", content: [text("the plan")] },
+        text(" for the beacon timeline."),
+      ],
+      children: [],
+    },
+    {
+      type: "table",
+      content: {
+        type: "tableContent",
+        rows: [
+          { cells: [[text("Owner")], [text("Status")]] },
+          { cells: [[text("beacon crew")], [text("Ready")]] },
+        ],
+      },
+      children: [],
+    },
+    { type: "paragraph", content: [text(closing)], children: [] },
+  ]
+
   async function call(
     connected: Client,
     name: string,
@@ -86,6 +113,35 @@ describe("line-addressed Doc reads", () => {
       message,
       data: (result.structuredContent ?? {}) as Record<string, unknown>,
     }
+  }
+
+  async function writeDocs() {
+    const docs = join(root, "spaces", spaceId, "docs")
+    await mkdir(join(docs, "plans"), { recursive: true })
+    await mkdir(join(docs, "notes"), { recursive: true })
+    await writeFile(
+      join(docs, "plans", "launch.md"),
+      "# Launch\n\nThe beacon ships Friday.\nOwners confirm the BEACON budget.\n\n## Risks\n\nNo beacon spares.\n"
+    )
+    await writeFile(
+      join(docs, "plans", "brief.json"),
+      JSON.stringify(richDoc("Closing note."))
+    )
+    // A Doc that was kept as one, then broken on disk, stays a Doc that
+    // can't be read; a malformed .json nothing kept is a plain file.
+    await createRegisteredDocument({
+      spaceId,
+      path: "plans/broken",
+      format: { id: "worktable.rich-text", sourceVersion: 1 },
+      bytes: new TextEncoder().encode(JSON.stringify(richDoc("Kept."))),
+      createdBy: "test",
+      source: "test",
+    })
+    await writeFile(join(docs, "plans", "broken.json"), "{")
+    await writeFile(join(docs, "plans", "stray.json"), "{")
+    await writeFile(join(docs, "notes", "field.md"), "A beacon was sighted.")
+    await writeFile(join(docs, "notes", "old.md"), "The old beacon log.")
+    await setDocArchived(spaceId, "notes/old", true, "test")
   }
 
   it("bounds grep time and response size", async () => {
@@ -136,5 +192,70 @@ describe("line-addressed Doc reads", () => {
     expect(returned.length).toBeGreaterThan(0)
     expect(returned.length).toBeLessThan(200)
     expect(JSON.stringify(returned).length).toBeLessThan(150_000)
+  })
+
+
+  it("greps Docs with the line numbers read returns", async () => {
+    await writeDocs()
+    const connected = await connect(["docs:read"])
+    const grep = (request: Record<string, unknown>) =>
+      call(connected, "worktable_docs_read", { action: "grep", ...request })
+    const paths = (data: Record<string, unknown>) =>
+      (data.matches as GrepMatch[]).map((match) => `${match.docPath}:${match.line}`)
+
+    const scoped = await grep({ pattern: "beacon", spaceId, pathPrefix: "plans", context: 1 })
+    expect(scoped.isError).toBe(false)
+    expect(scoped.data).toMatchObject({
+      total: 4,
+      truncated: false,
+      skipped: [{ spaceId, docPath: "plans/broken", reason: "unreadable" }],
+      scope: { spaceId, pathPrefix: "plans", includeArchived: false },
+    })
+    const matches = scoped.data.matches as GrepMatch[]
+    expect(new Set(matches.map((match) => match.docPath))).toEqual(
+      new Set(["plans/brief", "plans/launch"])
+    )
+    for (const match of matches) {
+      const read = await call(connected, "worktable_docs_read", {
+        action: "read",
+        spaceId,
+        docPath: match.docPath,
+      })
+      expect(read.data.format).toBe("markdown")
+      expect(read.data.revision).toBe(match.revision)
+      const lines = (read.data.content as string).replace(/\n$/, "").split("\n")
+      expect(read.data.totalLines).toBe(lines.length)
+      expect(lines[match.line - 1]).toBe(match.text)
+      expect(match.before).toEqual(lines.slice(Math.max(0, match.line - 2), match.line - 1))
+      expect(match.after).toEqual(lines.slice(match.line, match.line + 1))
+    }
+    expect(matches.map((match) => match.text)).toContainEqual(
+      expect.stringContaining("[the plan](/plans/launch)")
+    )
+    expect(matches.map((match) => match.text)).toContainEqual(
+      expect.stringMatching(/^\|\s*beacon crew\s*\|\s*Ready\s*\|$/)
+    )
+
+    const everywhere = await grep({ pattern: "BEACON", caseSensitive: false })
+    expect(paths(everywhere.data)).toEqual([
+      "notes/field:1",
+      "plans/brief:3",
+      "plans/brief:8",
+      "plans/launch:3",
+      "plans/launch:4",
+      "plans/launch:8",
+    ])
+    const archived = await grep({ pattern: "old beacon", includeArchived: true })
+    expect(paths(archived.data)).toEqual(["notes/old:1"])
+
+    const regex = await grep({ pattern: "^The beacon (ships|sails)", regex: true, spaceId })
+    expect(paths(regex.data)).toEqual(["plans/launch:3"])
+    const truncated = await grep({ pattern: "beacon", maxResults: 2 })
+    expect(truncated.data).toMatchObject({ total: 5, truncated: true })
+    expect(truncated.data.matches as GrepMatch[]).toHaveLength(2)
+
+    const invalid = await grep({ pattern: "(beacon", regex: true })
+    expect(invalid.isError).toBe(true)
+    expect(invalid.message).toContain("Invalid regular expression")
   })
 })

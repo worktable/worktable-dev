@@ -14,10 +14,11 @@ import {
   type ActivityActor,
   type ActivityPage,
   type PendingResult,
+  type HomeFeed,
   type SpaceFile,
 } from "@worktable/types"
 import { Hono } from "hono"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { appendFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -30,6 +31,7 @@ import { ownerIdentity } from "./auth.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { activityRouter, pendingRouter } from "./routes/activity.ts"
+import { homeRouter } from "./routes/home.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
 import { setSpaceArchived, writeSpace } from "./store.ts"
@@ -73,15 +75,16 @@ function space(id: string, name: string): SpaceFile {
 }
 
 /** The production boundary: identity first, then attribution for the request. */
-function app(): Hono {
+function app(identity: TokenIdentity = ownerIdentity()): Hono {
   const server = new Hono()
   server.use("*", async (c, next) => {
-    c.set("identity", ownerIdentity())
+    c.set("identity", identity)
     return next()
   })
   server.use("*", (c, next) =>
     runAsActivityActor(c.get("identity").principal, next)
   )
+  server.route("/api/home", homeRouter)
   server.route("/api/activity", activityRouter)
   server.route("/api/pending", pendingRouter)
   server.route("/api/spaces/:spaceId/annotations", annotationsRouter)
@@ -359,5 +362,105 @@ describe("workspace activity", () => {
     expect((await postThreadMessage(owner, answer)).messageId).toBe(
       answered.messageId
     )
+  })
+
+  it("lets the reader mark a request done without answering it", async () => {
+    const owner = ownerIdentity()
+    const ownerParticipant = (
+      await resolveParticipant(owner, { name: "Owner" })
+    ).participant
+    await resolveParticipant(codex, { name: "Codex", defaultSpaceId: "company" })
+    const location = { kind: "space", spaceId: "company" } as const
+    const asked = await postThreadMessage(codex, {
+      location,
+      to: "Owner",
+      body: "Which invitation variant should we ship?",
+      idempotencyKey: "ask-owner",
+      responseIdentityId: defaultConversationIdentityId(ownerParticipant.id),
+      waitSeconds: 0,
+    })
+    await writeDocAt("notes/plan")
+    await agentTool("worktable_annotations_write", {
+      action: "create",
+      spaceId: "company",
+      target: { type: "doc", docPath: "notes/plan" },
+      category: "comment",
+      body: "Is this still the plan?",
+      to: [ownerParticipant.id],
+    })
+    const waiting = (await request<PendingResult>("/api/pending")).items
+    expect(waiting.map((item) => item.kind).sort()).toEqual([
+      "commentRequest",
+      "threadRequest",
+    ])
+
+    // An agent's own requests end with its reply, so it has nothing to mark.
+    const refused = await app(codex).fetch(
+      new Request("http://localhost/api/pending/done", {
+        method: "POST",
+        body: JSON.stringify({ id: waiting[0]!.id }),
+        headers: { "Content-Type": "application/json" },
+      })
+    )
+    expect(refused.status).toBe(403)
+
+    // An archived Space lists what waits only on its own page, and that is
+    // where it is marked done from.
+    await setSpaceArchived("company", true)
+    const elsewhere = await app().fetch(
+      new Request("http://localhost/api/pending/done", {
+        method: "POST",
+        body: JSON.stringify({ id: waiting[0]!.id }),
+        headers: { "Content-Type": "application/json" },
+      })
+    )
+    expect(elsewhere.status).toBe(404)
+    for (const item of waiting) {
+      await request("/api/pending/done", {
+        method: "POST",
+        body: { id: item.id, spaceId: "company" },
+      })
+    }
+    expect(
+      (await request<PendingResult>("/api/pending?spaceId=company")).items
+    ).toEqual([])
+    // Whoever asked sees it was let go: nothing answered it.
+    const stored = await readThread(location, asked.threadId)
+    expect(stored.messages[0]?.responseRequest?.status).toBe("withdrawn")
+    const comments = await request<{
+      annotations: Array<{
+        thread: unknown[]
+        requests?: Array<{ status: string }>
+      }>
+    }>("/api/spaces/company/annotations")
+    expect(comments.annotations).toMatchObject([
+      { thread: [], requests: [{ status: "withdrawn" }] },
+    ])
+  })
+
+  it("shows history another process wrote since Home last read it", async () => {
+    await writeDocAt("plans/a")
+    await drainActivity()
+    // Past the window in which a just-written file can't be trusted, so
+    // this read is kept.
+    setSystemTime(new Date(Date.now() + 5_000))
+    const before = await request<HomeFeed>("/api/home")
+    expect(before.runs.map((run) => run.actor.kind)).toEqual(["agent"])
+
+    // Another server on the same Worktable records the owner's edit.
+    const files = await readdir(appDir, { recursive: true })
+    const log = join(appDir, files.find((file) => file.endsWith("company.jsonl"))!)
+    const [line] = (await readFile(log, "utf8")).split("\n")
+    const edit = {
+      ...JSON.parse(line!),
+      id: "outside-edit",
+      action: "doc.edited",
+      actor: { kind: "person", id: "local:owner" },
+      at: new Date().toISOString(),
+    }
+    await appendFile(log, `${JSON.stringify(edit)}\n`)
+
+    const after = await request<HomeFeed>("/api/home")
+    expect(after.runs.map((run) => run.actor.kind)).toEqual(["person"])
   })
 })

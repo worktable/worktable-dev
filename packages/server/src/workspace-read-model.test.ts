@@ -20,12 +20,27 @@ import { Hono } from "hono"
 import { ownerIdentity } from "./auth.ts"
 import { listDocuments } from "./document-query.ts"
 import { advanceGenerationOnWrite, shareInFlightReads } from "./shared-reads.ts"
-import { writeSpace } from "./store.ts"
+import { writeSpace, setDocArchived, writeDoc } from "./store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { SPACE_SNAPSHOT_MAX_AGE_MS } from "./workspace-read-model.ts"
+import { createRegisteredDocument } from "./document-write-service.ts"
+import { updateWidgetMetadata } from "./widget-store.ts"
+import { writeManagedFixtureHtml } from "./fixtures/managed-content.ts"
+import { readDocumentPage } from "./document-page-service.ts"
+
+function openPage(path: string) {
+  return readDocumentPage({
+    spaceId,
+    path,
+    includeArchived: true,
+    rawSourceAuthorized: false,
+    annotationsAuthorized: false,
+    sharingAuthorized: false,
+  })
+}
 
 const spaceId = "read-model"
 let root = ""
@@ -110,6 +125,120 @@ describe("workspace read model", () => {
     setSystemTime(new Date(now))
     expect([...(await listed()).keys()]).toEqual(["notes/a", "notes/unseen"])
   })
+
+  it("opens a document as its file is now, not as the list last saw it", async () => {
+    const page = () => openPage("notes/a")
+    setSystemTime(new Date(Date.now() + 60_000))
+    expect([...(await listed()).keys()]).toEqual(["notes/a"])
+
+    const source = spacePath(spaceId, "docs", "notes", "a.md")
+    await appendFile(source, "\nEdited elsewhere.\n")
+    const edited = new Date("2020-01-02T03:04:05.000Z")
+    await utimes(source, edited, edited)
+    const opened = await page()
+    expect(opened?.kind === "document" && opened.document.updatedAt).toBe(
+      edited.toISOString()
+    )
+    expect((await listed()).get("notes/a")?.updatedAt).toBe(
+      edited.toISOString()
+    )
+
+    await rm(source)
+    expect(await page()).toBeNull()
+  })
+
+  it("lists the server's own writes as soon as they return", async () => {
+    const markdown = { id: "worktable.markdown", sourceVersion: 1 } as const
+    const writes = [
+      {
+        space: "created",
+        write: () =>
+          createRegisteredDocument({
+            spaceId: "created",
+            path: "notes/b",
+            format: markdown,
+            bytes: new TextEncoder().encode("# B"),
+            createdBy: "test",
+            source: "rest-api",
+          }),
+        paths: ["notes/a", "notes/b"],
+      },
+      {
+        space: "archived",
+        write: () => setDocArchived("archived", "notes/a", true, "test"),
+        paths: [],
+      },
+      {
+        space: "written",
+        write: () =>
+          writeDoc("written", "notes/c", "# C", {
+            updatedBy: "test",
+            source: "rest-api",
+          }),
+        paths: ["notes/a", "notes/c"],
+      },
+      {
+        space: "edited",
+        write: () =>
+          writeDoc("edited", "notes/a", "# A\n\nEdited.", {
+            updatedBy: "test",
+            source: "rest-api",
+          }),
+        paths: ["notes/a"],
+      },
+      {
+        space: "renamed",
+        write: async () =>
+          (
+            await updateWidgetMetadata("renamed", "boards/status", {
+              name: "Renamed board",
+            })
+          ).release?.(),
+        paths: ["boards/status", "notes/a"],
+      },
+    ]
+    // Each write lands in its own Space after that Space's list is current.
+    for (const { space } of writes) await createSpace(space)
+    const now = new Date().toISOString()
+    const created = await writeManagedFixtureHtml(
+      "renamed",
+      {
+        version: 1,
+        kind: "worktable.widget",
+        id: "boards/status",
+        name: "Status",
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "test",
+        metadata: {},
+        runtime: { type: "html", entry: "index.html" },
+        permissions: {
+          network: false,
+          records: {},
+          state: { read: true, write: true },
+        },
+      },
+      "<h1>Status</h1>"
+    )
+    created.release?.()
+    const before = new Map<string, Awaited<ReturnType<typeof listed>>>()
+    for (const { space } of writes) before.set(space, await listed(space))
+    expect(before.get("renamed")?.get("boards/status")?.title).toBe("Status")
+
+    for (const { space, write, paths } of writes) {
+      await write()
+      const after = await listed(space)
+      expect([...after.keys()]).toEqual(paths)
+      if (space === "edited") {
+        expect(after.get("notes/a")?.updatedAt).not.toBe(
+          before.get(space)?.get("notes/a")?.updatedAt
+        )
+      }
+      if (space === "renamed") {
+        expect(after.get("boards/status")?.title).toBe("Renamed board")
+      }
+    }
+  })
 })
 
 describe("shared in-flight reads", () => {
@@ -163,5 +292,21 @@ describe("shared in-flight reads", () => {
     expect(bodies[0]).toEqual(bodies[1])
     expect(bodies[2]).not.toEqual(bodies[0])
     expect(server.calls()).toBe(2)
+  })
+
+  it("never lets a request made after a write join an earlier computation", async () => {
+    const server = app()
+    const before = server.instance.request("/api/recent")
+    const write = await server.instance.request("/api/spaces", {
+      method: "POST",
+    })
+    expect(write.status).toBe(201)
+    const after = server.instance.request("/api/recent")
+    server.release()
+    const [beforeBody, afterBody] = await Promise.all(
+      [before, after].map(async (response) => (await response).json())
+    )
+    expect(beforeBody).toEqual({ call: 1 })
+    expect(afterBody).toEqual({ call: 2 })
   })
 })

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   DocumentFilesystemCoordinator,
-  type DispatchedFilesystemChangeEvent,
+  type DispatchedFilesystemChangeEvent, type DocumentFilesystemChangeEvent,
 } from "./document-filesystem-coordinator.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 
@@ -80,4 +80,24 @@ it("dispatches a changed .json or .html as what it is, a plain file by its whole
     setWorkspaceRootOverride(null)
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it("coalesces duplicate filesystem identities before forwarding them", async () => {
+  const forwarded: DocumentFilesystemChangeEvent[] = []
+  const coordinator = new DocumentFilesystemCoordinator({
+    debounceMs: 60_000,
+    emit: (event) => forwarded.push(event),
+  })
+  coordinator.note({ type: "doc", spaceId: "alpha", docPath: "notes/brief" })
+  coordinator.note({ type: "doc", spaceId: "alpha", docPath: "notes/brief" })
+  // A Space's corpus events become one, still naming every file changed.
+  coordinator.note({ type: "documentCorpus", spaceId: "alpha", paths: ["a.csv"] })
+  coordinator.note({ type: "documentCorpus", spaceId: "alpha", paths: ["b.csv"] })
+  coordinator.note({ type: "documentCorpus", spaceId: "alpha" })
+  await coordinator.flush()
+  expect(forwarded).toEqual([
+    { type: "doc", spaceId: "alpha", docPath: "notes/brief" },
+    { type: "documentCorpus", spaceId: "alpha", paths: ["a.csv", "b.csv"] },
+  ])
+  await coordinator.stop()
 })

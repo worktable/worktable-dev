@@ -195,6 +195,22 @@ describe("verifyAuthServerJwt", () => {
     ])
       expect(await verifyAuthServerJwt(await signJwt(wrong))).toBeNull()
   })
+
+
+  it("on a personal Cloud Worktable with routing on, takes the shared install address as the owner", async () => {
+    const shared = "https://cloud.example.test/api/mcp"
+    process.env["WORKTABLE_LEGACY_RESOURCE_URL"] = shared
+    process.env["WORKTABLE_HOSTED"] = "1"
+    const jwt = await signJwt({ aud: `${shared}/i/abcdefghijklmnopqrstuvwx` })
+    expect(await verifyAuthServerJwt(jwt)).toBeNull()
+    process.env["WORKTABLE_CLOUD_ROUTED"] = "1"
+    expect((await verifyAuthServerJwt(jwt))?.principal).toEqual({
+      id: `workos:${OWNER_SUB}`,
+      type: "human",
+      displayName: "Worktable user",
+    })
+    expect(await verifyAuthServerJwt(await signJwt({ aud: `${shared}/i/short` }))).toBeNull()
+  })
 })
 
 describe("MCP surface with an authorization server configured", () => {
@@ -224,6 +240,30 @@ describe("MCP surface with an authorization server configured", () => {
     const bare = await mcpApp().fetch(new Request("http://localhost/mcp"))
     expect(bare.status).toBe(401)
     expect(wsAuthRequired()).toBe(true)
+  })
+
+  it("mirrors the AS's scope vocabulary in the protected-resource metadata", async () => {
+    const { wellKnownRouter } = await import("./routes/well-known.ts")
+    const app = new Hono().route("/.well-known", wellKnownRouter)
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+    ]) {
+      const res = await app.fetch(new Request(`http://localhost${path}`))
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as Record<string, unknown>
+      expect(body["resource"]).toBe(RESOURCE)
+      expect(body["authorization_servers"]).toEqual([asUrl])
+      // The AS's scopes, NOT Worktable's internal token scopes — clients
+      // echo this field into authorize requests and the AS rejects scopes
+      // it doesn't know (invalid_scope, found live with Claude vs AuthKit).
+      expect(body["scopes_supported"]).toEqual([
+        "openid",
+        "profile",
+        "email",
+        "offline_access",
+      ])
+    }
   })
 
   it("lets an AS bearer drive REST, but NEVER mint a permanent credential", async () => {

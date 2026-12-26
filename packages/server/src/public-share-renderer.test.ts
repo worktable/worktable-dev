@@ -31,4 +31,54 @@ describe("public Doc projection", () => {
       "text-align: right;"
     )
   })
+
+  it("preserves rich document structure while removing active and internal links", async () => {
+    const html = await renderPublicDocProjection(
+      [
+        {
+          type: "heading",
+          props: { level: 2 },
+          content: [{ type: "text", text: "Launch", styles: { bold: true } }],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "link",
+              href: "/spaces/private/docs/plan",
+              content: [{ type: "text", text: "Private plan", styles: {} }],
+            },
+            { type: "text", text: " and ", styles: {} },
+            {
+              type: "link",
+              href: "https://example.com/reference",
+              content: [{ type: "text", text: "reference", styles: {} }],
+            },
+            {
+              type: "link",
+              href: "javascript:alert(1)",
+              content: [{ type: "text", text: "Run", styles: {} }],
+            },
+          ],
+        },
+        {
+          type: "table",
+          content: {
+            type: "tableContent",
+            rows: [{ cells: [[{ type: "text", text: "Status", styles: {} }]] }],
+          },
+        },
+      ],
+      "blocknote"
+    )
+
+    expect(html).toContain("<h2")
+    expect(html).toContain("<table")
+    expect(html).toContain("Private plan")
+    expect(html).not.toContain("/spaces/private")
+    expect(html).toContain("Run")
+    expect(html).not.toContain("javascript:")
+    expect(html).toContain("https://example.com/reference")
+    expect(html).toContain('rel="noopener noreferrer"')
+  })
 })

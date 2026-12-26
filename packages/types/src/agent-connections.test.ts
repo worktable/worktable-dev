@@ -3,12 +3,15 @@ import {
   AGENT_PERMISSION_GROUP_SCOPES,
   accessForGroups,
   accessForScopes,
+  checkboxesForLevel,
   currentScopesForStored,
   groupsForCheckboxes,
   permissionGroupsForLevel,
+  requestedGroups,
   scopesForGroups,
   scopesForLevel,
 } from "./agent-connections"
+import { DEFAULT_AGENT_TOKEN_SCOPES } from "./mcp-clients"
 
 describe("agent access groups", () => {
   // Every connected agent with a group gets what the group grants here. When
@@ -97,5 +100,51 @@ describe("agent access groups", () => {
     expect(accessForScopes(august)).toBe("custom")
     // Any other list is kept exactly, never widened to a group.
     expect(currentScopesForStored(["docs:read"])).toEqual(["docs:read"])
+  })
+
+  it("gives a token minted with an earlier default today's default", () => {
+    const beforeDocuments = [
+      "docs:*",
+      "widgets:*",
+      "records:*",
+      "annotations:*",
+      "threads:read",
+      "threads:write",
+      "search:read",
+    ]
+    expect(currentScopesForStored(beforeDocuments)).toEqual([
+      ...DEFAULT_AGENT_TOKEN_SCOPES,
+    ])
+    expect(accessForScopes([...DEFAULT_AGENT_TOKEN_SCOPES])).toBe("edit")
+  })
+
+  it("reads a level, or checkboxes from a Cloud before levels", () => {
+    expect(requestedGroups("read-reply", undefined)).toEqual(
+      permissionGroupsForLevel("read-reply")
+    )
+    // The level wins over the checkboxes sent beside it.
+    expect(
+      requestedGroups("read-only", checkboxesForLevel("read-only"))
+    ).toEqual(permissionGroupsForLevel("read-only"))
+    expect(
+      requestedGroups(undefined, { threads: true, read: false, edit: false })
+    ).toEqual(["conversations"])
+    expect(requestedGroups(undefined, undefined)).toBeUndefined()
+    expect(requestedGroups("custom", undefined)).toBeNull()
+    expect(
+      requestedGroups(undefined, { threads: false, read: false, edit: false })
+    ).toBeNull()
+    // The checkboxes sent for a level never grant more than it.
+    for (const level of ["edit", "read-reply", "read-only"] as const) {
+      const granted = new Set(scopesForLevel(level))
+      for (const scope of scopesForGroups(
+        groupsForCheckboxes(checkboxesForLevel(level))
+      ))
+        expect({ level, scope, granted: granted.has(scope) }).toEqual({
+          level,
+          scope,
+          granted: true,
+        })
+    }
   })
 })

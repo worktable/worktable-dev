@@ -27,6 +27,7 @@ import type { TokenIdentity } from "./token-store.ts"
 import { drainWorkspaceChanges } from "./workspace-events.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
+
 // An agent Worktable calls, such as an OpenClaw or Hermes runtime.
 const robin: TokenIdentity = {
   user: "owner",
@@ -442,6 +443,87 @@ describe("comments delivered to an agent's runtime", () => {
       await runner.close()
     }
   }, 60_000)
+
+  it("hands an unconfirmed page out again as the same batch, and takes no late report for it", async () => {
+    const agentId = (await resolveParticipant(robin, { name: "Robin" })).participant.id
+    const atlas: TokenIdentity = {
+      ...robin,
+      agent: "claude-code@atlas",
+      // A paired credential's principal is named by its label.
+      principal: { ...robin.principal, id: "token:atlas", displayName: "claude-code@atlas" },
+    }
+    const atlasId = (await resolveParticipant(atlas, { name: "Atlas" })).participant.id
+    const writer = await runtime(atlas, "released")
+    const runner = await runtime(robin, "released")
+    try {
+      // Another agent comments to Robin.
+      for (const body of ["From Atlas: check the totals.", "From Atlas: and the dates."])
+        await writer.call("worktable_annotations_write", {
+          action: "create",
+          spaceId: "demo",
+          target: { type: "doc", docPath: "deck" },
+          body,
+          to: [agentId],
+        })
+      const page = (await claim(runner.call))!
+      expect(page.comments.map((c) => c.from)).toEqual([
+        // Each agent author says who connected it: nobody on one-person Worktable.
+        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
+        expect.objectContaining({ id: atlasId, kind: "agent", name: "Atlas", connectedBy: null }),
+      ])
+      // The runtime never confirms it got the page: once the lease expires,
+      // the page comes back whole. (One it accepted would be marked for a
+      // person instead.)
+      const path = join(appDir, "thread-deliveries", `${workspaceCacheKey()}.json`)
+      const file = JSON.parse(await readFile(path, "utf8"))
+      for (const record of file.deliveries)
+        if (record.leaseId === page.leaseId)
+          record.leaseExpiresAt = new Date(0).toISOString()
+      await writeFile(path, JSON.stringify(file))
+      // The agent answered one comment itself; a late report under the lost
+      // lease isn't taken as answering the other.
+      await runner.call("worktable_annotations_write", {
+        action: "reply",
+        spaceId: "demo",
+        annotationId: (page.comments[0] as unknown as { annotationId: string }).annotationId,
+        body: "Totals checked.",
+      })
+      await expect(
+        runner.call("worktable_thread_delivery", {
+          action: "reply",
+          messageId: page.messageId,
+          leaseId: page.leaseId,
+          body: "Late.",
+        })
+      ).rejects.toThrow(/LEASE_LOST|no longer valid/)
+      // A comment that came meanwhile doesn't change the retried batch, so
+      // the runtime knows it as the turn it already ran.
+      await writer.call("worktable_annotations_write", {
+        action: "create",
+        spaceId: "demo",
+        target: { type: "doc", docPath: "deck" },
+        body: "From Atlas: one more.",
+        to: [agentId],
+      })
+      const again = (await claim(runner.call))!
+      expect(again.leaseId).not.toBe(page.leaseId)
+      expect(again.batchId).toBe(page.batchId)
+      expect(again.comments.map((c) => c.body)).toEqual([page.comments[1]!.body])
+      await runner.call("worktable_thread_delivery", {
+        action: "reply",
+        messageId: again.messageId,
+        leaseId: again.leaseId,
+        body: "Checked.",
+      })
+      const next = (await claim(runner.call))!
+      expect(next.batchId).not.toBe(page.batchId)
+      expect(next.comments.map((c) => c.body)).toEqual(["From Atlas: one more."])
+    } finally {
+      await writer.close()
+      await runner.close()
+    }
+  }, 30_000)
+
   it(
     "lets a runtime claim and answer a page of comments through the tools Grok's routine calls",
     async () => {

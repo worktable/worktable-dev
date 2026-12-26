@@ -26,7 +26,7 @@ import {
   recoverInterruptedDocumentLifecycles,
   setDocumentLifecycleStepHookForTests,
   SimulatedDocumentLifecycleCrash,
-  transitionDurableDocumentFormatLocked,
+  transitionDurableDocumentFormatLocked, setDurableDocumentsArchivedByPrefixLocked,
 } from "./document-lifecycle-journal.ts"
 import { deleteDocumentFolder } from "./document-folder-delete.ts"
 import { moveDocumentFolder } from "./document-folder-move.ts"
@@ -54,7 +54,7 @@ import {
   readDoc,
   readSpace,
   writeDoc,
-  writeSpace, convertDocToMarkdownStorage, readDocSourceSnapshot,
+  writeSpace, convertDocToMarkdownStorage, readDocSourceSnapshot, getDocArchiveInfo,
 } from "./store.ts"
 import {
   ensureWorkspaceManifest as initializeWorkspace,
@@ -81,6 +81,7 @@ import {
   recordWidgetVersion,
 } from "./widget-version-store.ts"
 import { stringifyCanonicalYaml } from "./yaml.ts"
+import { DOCUMENT_STORAGE_PROFILE_IDS } from "./document-storage-profile.ts"
 
 const root = join(singleDeviceTempDir(), `worktable-document-lifecycle-model-${Date.now()}`)
 const originalHosted = process.env["WORKTABLE_HOSTED"]
@@ -1101,6 +1102,131 @@ describe("recoverable document lifecycle", () => {
       expect(await docExists("space", `moved/doc-${i}`)).toBe(false)
     }
   }, 60_000)
+
+  it("archives a mixed folder whole or not at all, whichever step a crash interrupts, minting no versions", async () => {
+    const expectedDocuments = [
+      {
+        path: "folder/note",
+        storageProfileId: DOCUMENT_STORAGE_PROFILE_IDS.legacyDocFile,
+      },
+      {
+        path: "folder/widget",
+        storageProfileId: DOCUMENT_STORAGE_PROFILE_IDS.legacyHtmlBundle,
+      },
+    ] as const
+
+    const setup = async (name: string) => {
+      const workspace = join(root, name, "workspace")
+      const app = join(root, name, "app")
+      mkdirSync(workspace, { recursive: true })
+      setWorkspaceRootOverride(workspace)
+      setAppDirOverride(app)
+      process.env["WORKTABLE_HOSTED"] = "1"
+      ensureWorkspaceManifest()
+      await writeSpace(makeSpace("space"))
+      await writeDoc("space", "folder/note", "# Archive me\n")
+      const written = await writeWidget(
+        "space",
+        buildWidgetFile({
+          id: "folder/widget",
+          name: "Archive widget",
+          createdBy: "test",
+          updatedBy: "test",
+        }),
+        "<!doctype html><h1>Archive widget</h1>"
+      )
+      expect(written.error).toBeNull()
+      await recordWidgetVersion("space", "folder/widget", null, {
+        source: "test",
+        updatedBy: "test",
+      })
+      written.release?.()
+      await updateDocumentInventory("space", {
+        upsert: [
+          {
+            documentId: mintDocumentId(),
+            path: "folder/note",
+            format: { id: "worktable.markdown", sourceVersion: 1 },
+            source: {
+              kind: "file",
+              relativePath: "docs/folder/note.md",
+            },
+          },
+          {
+            documentId: mintDocumentId(),
+            path: "folder/widget",
+            format: { id: "worktable.html", sourceVersion: 1 },
+            source: {
+              kind: "bundle",
+              relativePath: "widgets/folder/widget",
+            },
+          },
+        ],
+      })
+      return {
+        versions: await listWidgetVersions("space", "folder/widget"),
+        provenance: await getWidgetProvenance("space", "folder/widget"),
+      }
+    }
+
+    const setArchived = (archived: boolean) =>
+      withDocPathLock("space", () =>
+        withWidgetWriteLocks("space", ["folder/widget"], () =>
+          setDurableDocumentsArchivedByPrefixLocked(
+            "space",
+            "folder",
+            archived,
+            expectedDocuments,
+            archived ? { archivedBy: "test" } : undefined
+          )
+        )
+      )
+    const drainWidgetReplay = async () => {
+      await Promise.resolve()
+      await withWidgetWriteLocks("space", ["folder/widget"], async () => {})
+      await drainWorkspaceChanges()
+    }
+
+    for (const boundary of ["archive-mutation-written", "committed"] as const) {
+      const original = await setup(`prefix-archive-${boundary}`)
+      setDocumentLifecycleStepHookForTests((step) => {
+        if (step === "archive-mutation-written") {
+          if (boundary === step) {
+            throw new SimulatedDocumentLifecycleCrash(step)
+          }
+        }
+        if (step === boundary && boundary === "committed") {
+          throw new SimulatedDocumentLifecycleCrash(step)
+        }
+      })
+      try {
+        await expect(setArchived(true)).rejects.toThrow(boundary)
+      } finally {
+        setDocumentLifecycleStepHookForTests(null)
+      }
+      await drainWidgetReplay()
+      const recovered = recoverInterruptedDocumentLifecycles()
+      expect(recovered).toHaveLength(1)
+      await reconcileRecoveredDocumentLifecycles(recovered)
+      const committed = boundary === "committed"
+      expect(Boolean(await getDocArchiveInfo("space", "folder/note"))).toBe(
+        committed
+      )
+      expect(
+        Boolean((await readWidget("space", "folder/widget")).data?.archive)
+      ).toBe(committed)
+      expect(await listWidgetVersions("space", "folder/widget")).toEqual(
+        original.versions
+      )
+      expect(await getWidgetProvenance("space", "folder/widget")).toEqual(
+        original.provenance
+      )
+      expect((await readWidgetHtml("space", "folder/widget")).data).toBe(
+        "<!doctype html><h1>Archive widget</h1>"
+      )
+    }
+
+  }, 15_000)
 
   it("rolls back a mixed folder move whole after a crash, hidden items included", async () => {
     const workspace = join(root, "prefix-hidden-moved", "workspace")

@@ -16,7 +16,7 @@ import { dispatchOperation } from "./mcp/dispatcher.ts"
 import type { OperationId } from "./mcp/operations.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
-import { writeDoc, writeSpace } from "./store.ts"
+import { writeDoc, writeSpace, deleteSpace } from "./store.ts"
 import { activateLocalTeams } from "./team-activation.ts"
 import { clearTeamAuthInstances } from "./team-auth.ts"
 import { closeTeamDatabases } from "./team-database.ts"
@@ -237,6 +237,40 @@ describe("an agent limited to some Spaces on a Worktable without Teams", () => {
     expect(canAccessSpace("home", "read", codex.identity)).toBe(false)
     expect(canAccessSpace("work", "read", codex.identity)).toBe(false)
     expect(canAccessSpace("work", "manage", ownerIdentity())).toBe(true)
+  })
+
+  it("gains a Space it makes, and loses a Space that is deleted", async () => {
+    const codex = await pairCodex()
+    await createToken({ agent: "managed:claude-code", scopes: SCOPES })
+    const claude = (await listAgentConnections()).find(
+      (entry) =>
+        entry.target.kind === "mcp-client" &&
+        entry.target.clientId === "claude-code"
+    )!
+    await updateAgentConnection(codex.id, { spaceIds: ["home"] })
+    await updateAgentConnection(claude.id, { spaceIds: ["home", "work"] })
+
+    const { spaceId } = (await as(codex.identity, "spaces.create", {
+      name: "Notes",
+    })) as { spaceId: string }
+    expect(await spaceIdsOf(codex.id)).toEqual(["home", spaceId])
+    // Nobody else limited gains it.
+    expect(await spaceIdsOf(claude.id)).toEqual(["home", "work"])
+    await as(codex.identity, "docs.write", {
+      spaceId,
+      docPath: "first",
+      content: "# First\n",
+      lifetime: "durable",
+    })
+
+    expect((await deleteSpace("home")).error).toBeNull()
+    expect(await spaceIdsOf(codex.id)).toEqual([spaceId])
+    expect(await spaceIdsOf(claude.id)).toEqual(["work"])
+    // A new Space with the old name isn't theirs.
+    await space("home", "Home")
+    await expect(
+      as(codex.identity, "documents.read", { spaceId: "home", path: "garden" })
+    ).rejects.toThrow()
   })
 
   it("keeps its limit when it pairs again, its credential rotates or its owner turns on Teams", async () => {

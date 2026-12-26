@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js"
 import { setAppDirOverride } from "./app-storage.ts"
+import { createWorktableMcpServer } from "./mcp/server.ts"
 import { MCP_MODERN_PROTOCOL_VERSIONS } from "./mcp/surface.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { mcpRouter } from "./routes/mcp.ts"
@@ -11,42 +16,12 @@ import { drainActivity } from "./activity-log.ts"
 import { createAnnotation } from "./annotation-store.ts"
 import { pendingList } from "./pending-list.ts"
 import { writeDoc, writeSpace } from "./store.ts"
-import { createToken, verifyToken } from "./token-store.ts"
+import {
+  createToken,
+  verifyToken,
+  type RequestPrincipal,
+} from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
-
-let workspaceDir: string
-let appDir: string
-beforeEach(async () => {
-  workspaceDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-ws-"))
-  appDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-app-"))
-  setWorkspaceRootOverride(workspaceDir)
-  setAppDirOverride(appDir)
-  ensureWorkspaceManifest()
-  const now = new Date().toISOString()
-  await writeSpace({
-    type: "worktable.space",
-    version: 1,
-    id: "connected-agents",
-    name: "Connected Agents",
-    createdAt: now,
-    updatedAt: now,
-    createdBy: "test",
-    settings: {},
-  })
-})
-
-afterEach(async () => {
-  setWorkspaceRootOverride(null)
-  setAppDirOverride(null)
-  await Promise.all([
-    rm(workspaceDir, { recursive: true, force: true }),
-    rm(appDir, { recursive: true, force: true }),
-  ])
-})
-
-// A 2026-07-28 client carries its version and capabilities in every request's
-// _meta, mirrored in headers, instead of opening with initialize. The same
-// endpoint serves both eras while the modern one is on.
 
 const MODERN_META = {
   "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -57,6 +32,31 @@ const MODERN_META = {
 interface JsonRpcReply {
   result?: Record<string, unknown>
   error?: { code: number; data?: Record<string, unknown> }
+}
+
+const formatSpec = {
+  name: "worktable_guidance",
+  arguments: { request: { action: "format_spec" } },
+}
+
+async function legacyClient(replies: JsonRpcReply[]): Promise<Client> {
+  const app = new Hono()
+  app.route("/mcp", mcpRouter)
+  const transport = new StreamableHTTPClientTransport(
+    new URL("http://127.0.0.1/mcp"),
+    {
+      fetch: async (input, init) => {
+        const response = await app.fetch(new Request(input, init))
+        if (response.headers.get("content-type")?.includes("application/json"))
+          replies.push((await response.clone().json()) as JsonRpcReply)
+        return response
+      },
+    }
+  )
+  const client = new Client({ name: "legacy", version: "1" })
+  clients.push(client)
+  await client.connect(transport)
+  return client
 }
 
 async function modernPost(
@@ -107,6 +107,159 @@ async function modernPost(
     reply: (await response.json()) as JsonRpcReply,
   }
 }
+
+// The local MCP bridge (stdio forwarding, Claude Desktop) reaches this
+// stateless route over HTTP. These tests drive the route the way the bridge
+// does: one client tagged with a bridge id on a loopback URL.
+
+let workspaceDir: string
+let appDir: string
+const clients: Client[] = []
+
+const finn: RequestPrincipal = {
+  id: "token:finn",
+  type: "agent",
+  displayName: "Finn",
+  authorizedBy: "local:owner",
+}
+const atlas: RequestPrincipal = {
+  id: "token:atlas",
+  type: "agent",
+  displayName: "Atlas",
+  authorizedBy: "local:owner",
+}
+
+async function inMemoryAgent(
+  agent: string,
+  principal: RequestPrincipal,
+  scopes: string[]
+): Promise<Client> {
+  const server = createWorktableMcpServer({
+    version: "test",
+    scopes,
+    identity: { agent, principal },
+    principal,
+  })
+  const client = new Client({ name: agent, version: "1" })
+  clients.push(client)
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair()
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ])
+  return client
+}
+
+async function call(
+  client: Client,
+  name: string,
+  request: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const response = await client.callTool({ name, arguments: { request } })
+  const item = (response as { content: Array<{ text?: string }> }).content[0]
+  return JSON.parse(item?.text ?? "{}") as Record<string, unknown>
+}
+
+/**
+ * A bridge-shaped client: loopback URL, bridge id header, in-process fetch.
+ * `onCallStream` sees each tool call's streamed (SSE) response as soon as the
+ * server opens it, which happens once the tool handler is running.
+ */
+async function bridgeClient(
+  responses: Response[],
+  onCallStream: (response: Response) => void = () => {}
+): Promise<Client> {
+  const app = new Hono()
+  app.route("/mcp", mcpRouter)
+  const transport = new StreamableHTTPClientTransport(
+    new URL("http://127.0.0.1/mcp"),
+    {
+      requestInit: {
+        headers: { "x-worktable-mcp-bridge": crypto.randomUUID() },
+      },
+      fetch: async (input, init) => {
+        const response = await app.fetch(new Request(input, init))
+        responses.push(response.clone())
+        const toolCall =
+          typeof init?.body === "string" && init.body.includes('"tools/call"')
+        if (
+          toolCall &&
+          response.headers.get("content-type")?.includes("text/event-stream")
+        ) {
+          onCallStream(response.clone())
+        }
+        return response
+      },
+    }
+  )
+  const client = new Client({ name: "bridge", version: "1" })
+  clients.push(client)
+  await client.connect(transport)
+  return client
+}
+
+async function postToAtlas(): Promise<{
+  threadId: string
+  cursor: number
+  activityRevision: number
+}> {
+  const finnClient = await inMemoryAgent("claude-code@work", finn, [
+    "threads:read",
+    "threads:write",
+  ])
+  const posted = await call(finnClient, "worktable_threads_write", {
+    action: "post",
+    to: "Atlas",
+    body: "Please look at the bridge.",
+    idempotencyKey: `bridge-${crypto.randomUUID()}`,
+    waitSeconds: 0,
+  })
+  return {
+    threadId: posted.threadId as string,
+    cursor: posted.cursor as number,
+    activityRevision: (posted.activity as { revision: number }).revision,
+  }
+}
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-ws-"))
+  appDir = await mkdtemp(join(tmpdir(), "worktable-mcp-bridge-app-"))
+  setWorkspaceRootOverride(workspaceDir)
+  setAppDirOverride(appDir)
+  ensureWorkspaceManifest()
+  const now = new Date().toISOString()
+  await writeSpace({
+    type: "worktable.space",
+    version: 1,
+    id: "connected-agents",
+    name: "Connected Agents",
+    createdAt: now,
+    updatedAt: now,
+    createdBy: "test",
+    settings: {},
+  })
+  await resolveParticipant(
+    { agent: "openclaw@personal", principal: atlas },
+    { name: "Atlas", defaultSpaceId: "connected-agents" }
+  )
+  await resolveParticipant(
+    { agent: "claude-code@work", principal: finn },
+    { name: "Finn", defaultSpaceId: "connected-agents" }
+  )
+})
+
+afterEach(async () => {
+  delete process.env["WORKTABLE_MCP_MODERN"]
+  delete process.env["WORKTABLE_MCP_PREVIEW"]
+  await Promise.all(clients.splice(0).map((client) => client.close()))
+  setWorkspaceRootOverride(null)
+  setAppDirOverride(null)
+  await Promise.all([
+    rm(workspaceDir, { recursive: true, force: true }),
+    rm(appDir, { recursive: true, force: true }),
+  ])
+})
 
 describe("MCP 2026-07-28 beside the legacy revisions", () => {
   it("answers a wait with what the agent hasn't seen, then with what arrives", async () => {
@@ -250,8 +403,232 @@ describe("MCP 2026-07-28 beside the legacy revisions", () => {
     })
     await drainActivity()
   })
+
+  it("holds an item for one task wait, and gives it back when that wait is cancelled", async () => {
+    const { token } = await createToken({ scopes: ["*"], agent: "claude-code" })
+    const { participant } = await resolveParticipant((await verifyToken(token))!)
+    await writeDoc("connected-agents", "plan", "# Plan\n\nShip it.\n")
+    await pendingList()
+    const tasks = { extensions: { "io.modelcontextprotocol/tasks": {} } }
+    const wait = (args: Record<string, unknown>) =>
+      modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, ...args } },
+        { token, capabilities: tasks }
+      )
+    const poll = (taskId: string) =>
+      modernPost("tasks/get", { taskId }, { token, capabilities: tasks })
+
+    // On the released surface, an immediate unshown return carries neither taskId nor holdId,
+    // so it must not acquire an unrecoverable hold that blocks a later wait from reading it.
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Already waiting before first wait.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const immediate = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; holdId?: string; items: Array<{ excerpt: string }> }
+    }
+    expect(immediate.resultType).not.toBe("task")
+    expect(immediate.structuredContent?.holdId).toBeUndefined()
+    expect(immediate.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    const recoverImmediateTask = (await wait({ since: 0 })).reply.result as { taskId: string }
+    const recoveredImmediate = (await poll(recoverImmediateTask.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { items: Array<{ excerpt: string }> } }
+    }
+    expect(recoveredImmediate.status).toBe("completed")
+    expect(recoveredImmediate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+    await modernPost("tasks/cancel", { taskId: recoverImmediateTask.taskId }, { token, capabilities: tasks })
+    // Cancelling the task released the un-replied item so a brand-new wait without since picks it up.
+    const afterCancelFresh = (await wait({})).reply.result as {
+      resultType?: string
+      structuredContent?: { revision: number; items: Array<{ excerpt: string }> }
+    }
+    expect(afterCancelFresh.resultType).not.toBe("task")
+    expect(afterCancelFresh.structuredContent?.items.map((i) => i.excerpt)).toEqual([
+      "Already waiting before first wait.",
+    ])
+
+    const relA = (await wait({})).reply.result as { taskId: string }
+    const relB = (await wait({})).reply.result as { taskId: string }
+    expect(relA.taskId).not.toBe(relB.taskId)
+
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Only one wait should get this.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const relDoneA = (await poll(relA.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }>; holdId?: string } }
+    }
+    expect(relDoneA.status).toBe("completed")
+    expect(relDoneA.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneA.result?.structuredContent.holdId).toBeUndefined()
+    // Second concurrent wait skips the held item and stays working.
+    expect((await poll(relB.taskId)).reply.result).toMatchObject({ status: "working" })
+    // A late wait started after A held the item also skips it while held, then receives
+    // it when A cancels because explicit release advances the item's revision.
+    const relLate = (await wait({ since: relDoneA.result!.structuredContent.revision }))
+      .reply.result as { taskId: string }
+    expect((await poll(relLate.taskId)).reply.result).toMatchObject({ status: "working" })
+    await modernPost("tasks/cancel", { taskId: relA.taskId }, { token, capabilities: tasks })
+    const relDoneLate = (await poll(relLate.taskId)).reply.result as {
+      status: string
+      result?: { structuredContent: { revision: number; items: Array<{ excerpt: string }> } }
+    }
+    expect(relDoneLate.status).toBe("completed")
+    expect(relDoneLate.result?.structuredContent.items.map((i) => i.excerpt)).toEqual([
+      "Only one wait should get this.",
+    ])
+    expect(relDoneLate.result!.structuredContent.revision).toBeGreaterThan(
+      relDoneA.result!.structuredContent.revision
+    )
+
+    // Released non-task waits cannot receive or send holdId, so repeating the same since
+    // after a lost response must still recover the item instead of blocking on an unrecoverable hold.
+    const nonTaskBefore = relDoneLate.result!.structuredContent.revision
+    await createAnnotation("connected-agents", {
+      target: { type: "doc", docPath: "plan" },
+      category: "comment",
+      body: "Released non-task retryable.",
+      author: { type: "user", id: "user", name: "Sam" },
+      to: [{ id: participant.id, kind: "agent", name: participant.name }],
+    })
+    const nonTask1 = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { revision: number; items: Array<{ excerpt: string }>; holdId?: string }
+    expect(nonTask1.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+    expect(nonTask1.holdId).toBeUndefined()
+    const nonTaskRetry = (
+      await modernPost(
+        "tools/call",
+        { name: "worktable_pending", arguments: { wait: true, since: nonTaskBefore } },
+        { token }
+      )
+    ).reply.result?.structuredContent as { items: Array<{ excerpt: string }> }
+    expect(nonTaskRetry.items.map((i) => i.excerpt)).toEqual(["Released non-task retryable."])
+
+    await drainActivity()
+  })
+
+
+  it("serves legacy and modern clients the same tools and results", async () => {
+    process.env["WORKTABLE_MCP_MODERN"] = "1"
+    const replies: JsonRpcReply[] = []
+    const legacy = await legacyClient(replies)
+    await legacy.listTools()
+    const legacyTools = replies.find((reply) => reply.result?.tools)?.result
+    const legacyCall = await legacy.callTool(formatSpec)
+    expect(JSON.stringify(legacyCall.structuredContent)).toContain(
+      "Worktable format"
+    )
+
+    const discover = await modernPost("server/discover")
+    expect(discover.status).toBe(200)
+    expect(discover.reply.result).toMatchObject({
+      supportedVersions: [...MCP_MODERN_PROTOCOL_VERSIONS],
+      capabilities: { tools: {} },
+      instructions: legacy.getInstructions(),
+      resultType: "complete",
+    })
+    // The same tools; only execution.taskSupport, which 2026-07-28 deleted
+    // (its tasks extension declares no per-tool support), stays legacy.
+    const tools = await modernPost("tools/list")
+    expect(tools.reply.result?.tools).toEqual(
+      (legacyTools?.tools as Array<Record<string, unknown>>).map(
+        ({ execution, ...tool }) => {
+          expect(execution).toEqual({ taskSupport: "forbidden" })
+          return tool
+        }
+      )
+    )
+    const modernCall = await modernPost("tools/call", formatSpec)
+    expect(modernCall.status).toBe(200)
+    expect(modernCall.reply.result).toEqual({
+      ...legacyCall,
+      resultType: "complete",
+      _meta: {
+        "io.modelcontextprotocol/serverInfo": {
+          name: "worktable",
+          version: "0.0.1",
+        },
+      },
+    })
+  })
+
+  it("answers with modern errors a modern client can act on", async () => {
+    process.env["WORKTABLE_MCP_MODERN"] = "1"
+    const mismatch = await modernPost("tools/call", formatSpec, {
+      mcpName: "worktable_delete",
+    })
+    expect(mismatch.status).toBe(400)
+    expect(mismatch.reply.error?.code).toBe(-32020)
+
+    const unsupported = await modernPost(
+      "tools/list",
+      {},
+      {
+        version: "2099-01-01",
+      }
+    )
+    expect(unsupported.status).toBe(400)
+    expect(unsupported.reply.error?.code).toBe(-32022)
+    expect(unsupported.reply.error?.data?.supported).toEqual([
+      ...MCP_MODERN_PROTOCOL_VERSIONS,
+    ])
+  })
 })
 
 // Each MCP client names itself when it connects. Worktable keeps, per agent
 // credential, the first client and each one since, so work done through a
 // copied key can later be shown under the program that did it.
+
+describe("MCP bridge over HTTP", () => {
+
+  it("ends a cancelled call instead of letting it run on", async () => {
+    const { threadId, cursor } = await postToAtlas()
+    let callStreamOpened!: (response: Response) => void
+    const callStream = new Promise<Response>((resolve) => {
+      callStreamOpened = resolve
+    })
+    const bridge = await bridgeClient([], (response) =>
+      callStreamOpened(response)
+    )
+    const abort = new AbortController()
+    const startedAt = Date.now()
+    const waiting = bridge.callTool(
+      {
+        name: "worktable_threads_read",
+        arguments: {
+          request: { action: "wait", threadId, after: cursor, waitSeconds: 20 },
+        },
+      },
+      CallToolResultSchema,
+      { signal: abort.signal }
+    )
+    const callResponse = await callStream
+    abort.abort()
+    await expect(waiting).rejects.toThrow()
+
+    // The wait's own stream must end well before its 20 s would have.
+    await callResponse.text()
+    expect(Date.now() - startedAt).toBeLessThan(5_000)
+  })
+})

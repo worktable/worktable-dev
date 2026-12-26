@@ -22,6 +22,7 @@ import { writeSpace } from "./store.ts"
 import { setStorageLimitForTests } from "./storage-limit.ts"
 import type { RequestPrincipal } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import * as threadWaiters from "./thread-waiters.ts"
 
 let workspaceDir: string
 let appDir: string
@@ -60,7 +61,8 @@ async function connect(
   scopes: string[],
   clientName = agent,
   surface: "released" | "preview" = "released",
-  urlOrigin?: string
+  urlOrigin?: string,
+  requestSignal?: AbortSignal
 ): Promise<Client> {
   const server = createWorktableMcpServer({
     version: "test",
@@ -68,6 +70,7 @@ async function connect(
     scopes,
     identity: { agent, principal },
     principal,
+    requestSignal,
     urlOrigin,
   })
   const client = new Client({ name: clientName, version: "1" })
@@ -195,6 +198,64 @@ describe("thread MCP operations", () => {
         (message) => message.body
       )
     ).toEqual(["The external channel path supports the required continuity."])
+  })
+
+  it("takes nothing for a runtime that went away while its claim waited", async () => {
+    const finnClient = await connect("claude-code@work", finn, [
+      "threads:read",
+      "threads:write",
+    ])
+    const left = new AbortController()
+    const leaving = await connect(
+      "openclaw@personal",
+      atlas,
+      ["threads:participate"],
+      "openclaw@personal",
+      "released",
+      undefined,
+      left.signal
+    )
+    // Abort once the claim is parked on its wait, not before it gets there.
+    const parked = Promise.withResolvers<void>()
+    const wait = threadWaiters.waitForInboxSignal
+    const watching = spyOn(threadWaiters, "waitForInboxSignal").mockImplementation(
+      (...args) => {
+        parked.resolve()
+        return wait(...args)
+      }
+    )
+    try {
+      const waiting = call(leaving, "worktable_thread_delivery", {
+        action: "claim",
+        waitSeconds: 20,
+      })
+      await parked.promise
+      left.abort()
+      // The wait ends at once, well inside the test's timeout.
+      expect((await waiting).delivery).toBeNull()
+    } finally {
+      watching.mockRestore()
+    }
+    // Work that arrives after goes to the next live claim, unspent.
+    const posted = await call(finnClient, "worktable_threads_write", {
+      action: "post",
+      to: "Atlas",
+      body: "Check the launch numbers.",
+      idempotencyKey: "mcp-claim-left",
+      waitSeconds: 0,
+    })
+
+    const back = await connect("openclaw@personal", atlas, [
+      "threads:participate",
+    ])
+    expect(
+      (
+        await call(back, "worktable_thread_delivery", {
+          action: "claim",
+          waitSeconds: 0,
+        })
+      ).delivery
+    ).toMatchObject({ messageId: posted.messageId, attempt: 1 })
   })
 
   it("hands a runtime that takes turns everything waiting in a thread under one lease, on the preview surface only", async () => {

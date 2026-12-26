@@ -6,10 +6,11 @@ import { setAppDirOverride } from "./app-storage.ts"
 import {
   disconnectAgentConnection,
   listAgentConnections,
-  upsertAgentConnection,
+  upsertAgentConnection, createAgentCredential, updateAgentConnection,
 } from "./agent-connection-store.ts"
 import { createToken, verifyToken } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
+import { permissionGroupsForLevel } from "@worktable/types"
 
 let appDir: string
 let workspaceDir: string
@@ -109,5 +110,88 @@ describe("semantic agent connections", () => {
     expect(await disconnectAgentConnection(rotatedAgain.id)).toBe(true)
     expect(await listAgentConnections()).toEqual([])
     expect(await verifyToken(third.token)).toBeNull()
+  })
+
+  it("keeps the same installation distinct across registered Worktables", async () => {
+    const otherWorkspace = await mkdtemp(
+      join(tmpdir(), "worktable-agent-connections-other-workspace-")
+    )
+    const target = {
+      kind: "agent-adapter" as const,
+      adapter: "openclaw",
+      installationId: "oci_shared_install",
+    }
+    try {
+      const first = await createToken({
+        scopes: ["threads:*"],
+        agent: "openclaw@oci_shared_install",
+      })
+      await upsertAgentConnection({
+        target,
+        mode: "always-on",
+        participant: null,
+        machine: "studio",
+        credentialId: first.metadata.id,
+      })
+      const firstConnection = (await listAgentConnections())[0]!
+
+      setWorkspaceRootOverride(otherWorkspace)
+      const second = await createToken({
+        scopes: ["threads:*"],
+        agent: "openclaw@oci_shared_install",
+      })
+      await upsertAgentConnection({
+        target,
+        mode: "always-on",
+        participant: null,
+        machine: "studio",
+        credentialId: second.metadata.id,
+      })
+      const secondConnection = (await listAgentConnections())[0]!
+      expect(secondConnection.id).not.toBe(firstConnection.id)
+      expect(await verifyToken(second.token)).not.toBeNull()
+
+      setWorkspaceRootOverride(workspaceDir)
+      expect(await listAgentConnections()).toEqual([
+        expect.objectContaining({
+          id: firstConnection.id,
+        }),
+      ])
+      expect(await disconnectAgentConnection(secondConnection.id)).toBe(false)
+      setWorkspaceRootOverride(otherWorkspace)
+      expect(await verifyToken(second.token)).not.toBeNull()
+    } finally {
+      setWorkspaceRootOverride(workspaceDir)
+      await rm(otherWorkspace, { recursive: true, force: true })
+    }
+  })
+
+
+  it("keeps unnamed manual clients separate when their access is edited", async () => {
+    const first = await createAgentCredential({
+      label: null,
+      groups: ["conversations"],
+    })
+    const second = await createAgentCredential({
+      label: null,
+      groups: permissionGroupsForLevel("edit"),
+    })
+    expect(first.connection.id).not.toBe(second.connection.id)
+    expect(first.connection.participant?.id).not.toBe(
+      second.connection.participant?.id
+    )
+    expect(
+      (await listAgentConnections()).filter(
+        (entry) => entry.displayName === "My agent"
+      )
+    ).toHaveLength(2)
+    await updateAgentConnection(second.connection.id, {
+      displayName: "Research",
+      groups: permissionGroupsForLevel("read-reply"),
+    })
+    expect((await verifyToken(first.token))?.scopes).not.toContain("docs:read")
+    await disconnectAgentConnection(second.connection.id)
+    expect(await verifyToken(first.token)).not.toBeNull()
+    expect(await verifyToken(second.token)).toBeNull()
   })
 })

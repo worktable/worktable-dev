@@ -26,6 +26,7 @@ import {
 import { resolveParticipant } from "./participant-store.ts"
 import {
   getThreadActivity,
+  nextThreadDeliveryEligibleAt,
 } from "./thread-delivery-store.ts"
 import {
   acceptDelivery,
@@ -34,8 +35,23 @@ import {
   postThreadMessage,
   readThreadMessages,
   waitForThreadReply, listThreadSummaries,
+  threadAskOpen,
 } from "./thread-service.ts"
 import { threadPath } from "./thread-store.ts"
+import { pendingList } from "./pending-list.ts"
+import { waitForPending } from "./pending-wait.ts"
+
+const owner: TokenIdentity = {
+  user: "owner",
+  workspace: "test",
+  scopes: ["*"],
+  agent: null,
+  principal: {
+    id: "local:owner",
+    type: "human",
+    displayName: "Owner",
+  },
+}
 
 let workspaceDir: string
 let appDir: string
@@ -308,6 +324,40 @@ describe("thread service", () => {
     ).toEqual(["Append from process A", "Append from process B"])
   })
 
+  it("keeps waiting when the caller posts another message before the reply", async () => {
+    const first = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "Wait for Atlas specifically.",
+      idempotencyKey: "wait-other-participant",
+    })
+    const waiting = waitForThreadReply(finn, {
+      threadId: first.threadId,
+      after: first.cursor,
+      messageId: first.messageId,
+      waitSeconds: 2,
+    })
+    await postThreadMessage(finn, {
+      threadId: first.threadId,
+      body: "One more detail from Finn.",
+      idempotencyKey: "wait-own-follow-up",
+      waitSeconds: 0,
+    })
+    await postThreadMessage(atlas, {
+      threadId: first.threadId,
+      body: "Atlas has the answer.",
+      idempotencyKey: "wait-other-reply",
+      inReplyTo: first.messageId,
+      responseTo: first.messageId,
+      expectsReply: false,
+    })
+
+    const result = await waiting
+    expect(result.timedOut).toBe(false)
+    expect(result.messages.map((message) => message.body)).toEqual([
+      "Atlas has the answer.",
+    ])
+  })
+
   it("does not merge distinct authenticated agents that share a display name", async () => {
     const firstSignedInAgent: TokenIdentity = {
       ...finn,
@@ -467,6 +517,45 @@ describe("thread service", () => {
     expect(waited.activity?.state).toBe("failed")
   })
 
+  it("keeps same-thread deliveries ordered while another thread proceeds", async () => {
+    const first = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "First turn in the shared session.",
+      idempotencyKey: "ordered-thread-first",
+    })
+    const followUp = await postThreadMessage(finn, {
+      threadId: first.threadId,
+      body: "Second turn must wait for the first.",
+      idempotencyKey: "ordered-thread-second",
+    })
+    const firstClaim = await claimNextThreadDelivery(atlas, 0)
+    expect(firstClaim?.messageId).toBe(first.messageId)
+    const atlasParticipant = (await resolveParticipant(atlas)).participant
+    expect(
+      await nextThreadDeliveryEligibleAt(atlasParticipant.id)
+    ).toBeGreaterThan(Date.now() + 50_000)
+
+    const independent = await postThreadMessage(finn, {
+      to: "Atlas",
+      body: "This other thread can run concurrently.",
+      idempotencyKey: "ordered-thread-independent",
+    })
+    const concurrentClaim = await claimNextThreadDelivery(atlas, 0)
+    expect(concurrentClaim?.messageId).toBe(independent.messageId)
+    expect(concurrentClaim?.threadId).not.toBe(first.threadId)
+
+    await postThreadMessage(atlas, {
+      threadId: first.threadId,
+      body: "First turn complete.",
+      idempotencyKey: "ordered-thread-first-reply",
+      inReplyTo: first.messageId,
+      responseTo: first.messageId,
+      expectsReply: false,
+    })
+    const followUpClaim = await claimNextThreadDelivery(atlas, 0)
+    expect(followUpClaim?.messageId).toBe(followUp.messageId)
+  })
+
   it("waits again on a turn nobody accepted, and hands one an agent took and went quiet on back once", async () => {
     // Never accepted: it goes back to wait, until it has been handed out
     // three times without an accept.
@@ -538,6 +627,59 @@ describe("thread service", () => {
     })
   })
 
+  it("gives an ask to one of an agent's sessions or its runtime, never both (preview)", async () => {
+    await pendingList()
+    // A session waiting as Atlas, on the preview surface, where its hold is a turn.
+    const wait = (holdId?: string) =>
+      waitForPending(
+        atlas,
+        holdId ? { holdId } : {},
+        { seconds: 0, hold: true, holdTurns: { threads: true, comments: true } }
+      )
+    const asked = (body: string, key: string) =>
+      postThreadMessage(finn, { to: "Atlas", body, idempotencyKey: key })
+    const shown = (result: Awaited<ReturnType<typeof wait>>) =>
+      (result.items ?? []).map((item) => item.messageId)
+
+    // A session holds the ask: Atlas's runtime and its other sessions skip it.
+    const first = await asked("Check the launch link.", "one-holder-first")
+    const session = await wait()
+    expect(shown(session)).toEqual([first.messageId])
+    expect(await claimNextThreadDelivery(atlas, 0)).toBeNull()
+    expect(shown(await wait())).toEqual([])
+
+    // A runtime holds the ask: a waiting session skips it, and so does a wait
+    // that holds nothing itself, as on the released surface.
+    const second = await asked("Check the press page.", "one-holder-second")
+    const claimed = (await claimNextThreadDelivery(atlas, 0))!
+    expect(claimed.messageId).toBe(second.messageId)
+    expect(shown(await wait())).toEqual([])
+    const plain = () => waitForPending(atlas, {}, { seconds: 0, hold: false })
+    expect(shown(await plain())).toEqual([])
+    // The runtime gives it back: it is offered to a wait again.
+    await failDelivery(atlas, {
+      messageId: claimed.messageId,
+      leaseId: claimed.leaseId,
+      retryable: true,
+      code: "STOPPED",
+      message: "Stopped before answering.",
+    })
+    expect(shown(await plain())).toEqual([second.messageId])
+
+    // A wait by a credential that may only read is shown an ask but takes no
+    // turn: the runtime can still claim it.
+    const fifth = await asked("Check the pricing page.", "one-holder-fifth")
+    const readOnly = await waitForPending(
+      atlas,
+      {},
+      { seconds: 0, hold: true, holdTurns: { threads: false, comments: false } }
+    )
+    expect(shown(readOnly)).toContain(fifth.messageId)
+    expect((await claimNextThreadDelivery(atlas, 0))?.messageId).toBe(
+      fifth.messageId
+    )
+  })
+
   it("does not retire delivery state from an incomplete portable scan", async () => {
     const first = await postThreadMessage(finn, {
       to: "Atlas",
@@ -563,5 +705,85 @@ describe("thread service", () => {
     await writeFile(path, portable, "utf8")
     const recovered = await claimNextThreadDelivery(atlas, 0)
     expect(recovered?.messageId).toBe(first.messageId)
+  })
+
+  it("asks each member a person @mentions, and closes each ask by its own answer", async () => {
+    const kickoff = await postThreadMessage(owner, {
+      to: "Atlas",
+      body: "Kick-off for the launch.",
+      idempotencyKey: "room-kickoff",
+    })
+    const where = { location: kickoff.location, threadId: kickoff.threadId }
+    // Finn joins by talking to the room: three members now.
+    await postThreadMessage(finn, {
+      ...where,
+      body: "Joining.",
+      idempotencyKey: "room-finn-joins",
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+    const first = (await claimNextThreadDelivery(atlas, 0, 2))!
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "On it.",
+      idempotencyKey: "room-atlas-answers",
+      responseTo: kickoff.messageId,
+      deliveryLeaseId: first.leaseId,
+      notifyIdentityIds: [],
+      responseIdentityId: null,
+    })
+
+    // A person's @Name asks each member it names. Retried, it is the same
+    // message.
+    const mentions = {
+      ...where,
+      body: "@Atlas and @Finn, which room is the demo in?",
+      idempotencyKey: "room-mentions",
+    }
+    const asked = await postThreadMessage(owner, mentions)
+    expect((await postThreadMessage(owner, mentions)).messageId).toBe(asked.messageId)
+    const atlasTurn = (await claimNextThreadDelivery(atlas, 0, 2))!
+    const finnTurn = (await claimNextThreadDelivery(finn, 0, 2))!
+    expect([atlasTurn.messageId, finnTurn.messageId]).toEqual([
+      asked.messageId,
+      asked.messageId,
+    ])
+    // An agent's @mention only tells, and a message that answers nothing
+    // leaves the agent's own ask waiting.
+    await postThreadMessage(atlas, {
+      ...where,
+      body: "@Finn, you know the rooms best.",
+      idempotencyKey: "room-atlas-mentions",
+      notifyIdentityIds: [finnTurn.identityId],
+      responseIdentityId: null,
+    })
+    expect(await claimNextThreadDelivery(finn, 0, 2)).toBeNull()
+    const atlasAsk = { ...where, messageId: asked.messageId, identityId: atlasTurn.identityId }
+    expect(await threadAskOpen(atlasAsk)).toBe(true)
+    // Finn answers with responseTo: Finn's ask closes, Atlas's still waits.
+    const answer = {
+      ...where,
+      body: "Cedar.",
+      idempotencyKey: "room-finn-answers",
+      responseTo: asked.messageId,
+      deliveryLeaseId: finnTurn.leaseId,
+    }
+    const answered = await postThreadMessage(finn, answer)
+    expect((await postThreadMessage(finn, answer)).messageId).toBe(answered.messageId)
+    const waited = await waitForThreadReply(owner, {
+      ...where,
+      after: 0,
+      messageId: asked.messageId,
+      waitSeconds: 0,
+    })
+    expect(waited.messages.map((message) => message.id)).toEqual([answered.messageId])
+    const activities = (await readThreadMessages(owner, kickoff.threadId)).activities
+    const askedOf = (identityId: string) =>
+      activities.find(
+        (activity) =>
+          activity.messageId === asked.messageId && activity.identityId === identityId
+      )?.state
+    expect(askedOf(finnTurn.identityId)).toBe("replied")
+    expect(askedOf(atlasTurn.identityId)).toBe("queued")
   })
 })

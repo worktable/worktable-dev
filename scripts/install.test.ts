@@ -73,8 +73,16 @@ describe("install.sh flags", () => {
     expect(stdout).toContain("Host: 127.0.0.1");
     expect(stdout).toContain("Port: 7444");
     expect(stdout).toContain("MCP clients: codex,cursor");
+  });
 
-    const mac = runInstall(["sh", "scripts/install.sh", "--dry-run"], "Darwin", "arm64");
-    expect(mac.stdout.toString()).toContain("Artifact: worktable-darwin-arm64.tar.gz");
+  it.each([
+    ["Darwin", "arm64", "darwin-arm64"],
+    ["Darwin", "x86_64", "darwin-x64"],
+    ["Linux", "aarch64", "linux-arm64"],
+    ["Linux", "arm64", "linux-arm64"],
+  ])("downloads the build for %s %s", (os, arch, target) => {
+    const result = runInstall(["sh", "scripts/install.sh", "--dry-run"], os, arch);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain(`Artifact: worktable-${target}.tar.gz`);
   });
 });

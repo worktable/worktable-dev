@@ -164,7 +164,36 @@ describe("worktable_docs_write action edit", () => {
     const blocks = await storedBlocks("plan")
     expect(blocks[2].props.textColor).toBe("red")
     expect(blocks.map((block) => block.id)).toEqual(ids)
-  }, 20_000)})
+  }, 20_000)
+
+  it("refuses ambiguous, missing, and empty matches without writing anything", async () => {
+    await write("notes", "# Notes\n\nShip the draft.\n\nReview the draft.\n", { lifetime: "durable" })
+    const before = await read("notes")
+
+    const ambiguous = await edit("notes", [{ oldText: "the draft", newText: "the plan" }])
+    expect(ambiguous.ok).toBe(false)
+    expect(ambiguous.error).toMatchObject({ code: "ambiguous", editIndex: 0, matchCount: 2, lines: [3, 5] })
+
+    // Edit 1 is valid; edit 2 does not match. Nothing is applied.
+    const missing = await edit("notes", [
+      { oldText: "Ship the draft.", newText: "Ship the final draft." },
+      { oldText: "Reveiw the draft", newText: "Approve the draft" },
+    ])
+    expect(missing.ok).toBe(false)
+    expect(missing.error.code).toBe("no_match")
+    expect(missing.error.editIndex).toBe(1)
+    expect(missing.error.closest[0]).toEqual({ line: 5, text: "Review the draft." })
+
+    const empty = await edit("notes", [{ oldText: "", newText: "x" }])
+    expect(empty.error.code).toBe("empty_old_text")
+    const unchanged = await edit("notes", [{ oldText: "Notes", newText: "Notes" }])
+    expect(unchanged.error.code).toBe("no_change")
+
+    const after = await read("notes")
+    expect(after.data.revision).toBe(before.data.revision)
+    expect(after.data.content).toBe(before.data.content)
+  }, 20_000)
+})
 
 describe("worktable_docs_write action write on an existing Doc", () => {
   it("refuses to drop formatting Markdown cannot show unless forced", async () => {
@@ -180,6 +209,20 @@ describe("worktable_docs_write action write on an existing Doc", () => {
     const forced = await write("colors", "note.\n", { expectedRevision: current.data.revision, force: true })
     expect(forced.ok).toBe(true)
     expect(forced.data.formattingDropped).toHaveLength(1)
+  }, 20_000)
+
+
+  it("lets only one of two concurrent creates of the same path succeed", async () => {
+    const [first, second] = await Promise.all([
+      write("race", "# First\n", { lifetime: "durable" }),
+      write("race", "# Second\n", { lifetime: "durable" }),
+    ])
+    expect([first.ok, second.ok].sort()).toEqual([false, true])
+    const loser = first.ok ? second : first
+    const winner = first.ok ? first : second
+    expect(loser.error.code).toBe("revision_conflict")
+    expect(loser.error.currentRevision).toBe(winner.data.revision)
+    expect((await read("race")).data.revision).toBe(winner.data.revision)
   }, 20_000)
 })
 

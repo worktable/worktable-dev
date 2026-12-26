@@ -8,6 +8,8 @@ import { setWorkspaceRootOverride } from "./workspace.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { recordsRouter } from "./routes/records.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
+import { writeEarlierRecordSchema } from "./test-support/earlier-record-schema.ts";
+import { buildRecordCollectionSchema } from "./record-store.ts";
 
 function buildTestApp() {
   const app = new Hono();
@@ -111,6 +113,15 @@ describe("record query AST", () => {
         expected: ["T2"],
       },
       {
+        where: { field: "tags", op: "has", value: "a" },
+        expected: ["T1", "T2"],
+      },
+      {
+        // Exactly the value, never a part of it.
+        where: { field: "project", op: "has", value: "atl" },
+        expected: [],
+      },
+      {
         where: { field: "project", op: "isEmpty", value: false },
         expected: ["T1", "T2", "T3", "T5"],
       },
@@ -178,6 +189,52 @@ describe("record query AST", () => {
     // Select fields sort in option order (open, blocked, done); within
     // status, priority desc.
     expect(seen).toEqual(["T5", "T1", "T2", "T3", "T4"]);
+  });
+
+  it("reads a field named like the record's own keys from the field", async () => {
+    // Collections saved before such keys were refused can have one.
+    await writeEarlierRecordSchema("meta", buildRecordCollectionSchema({
+      id: "jobs",
+      name: "Jobs",
+      fields: { title: { type: "string" }, kind: { type: "select", values: ["build", "review"] } },
+    }));
+    for (const [title, kind] of [["J1", "review"], ["J2", "build"], ["J3", "build"]]) {
+      expect((await req(app, "POST", "/api/spaces/meta/records/jobs", { data: { title, kind } })).status).toBe(201);
+    }
+    const ask = (body: unknown) => req(app, "POST", "/api/spaces/meta/records/jobs/query", body);
+    const titles = (res: { json: { records: { data: { title: string } }[] } }) => res.json.records.map((r) => r.data.title);
+    expect(titles(await ask({ where: { kind: "build" }, orderBy: "title" }))).toEqual(["J2", "J3"]);
+    expect(titles(await ask({ where: { field: "kind", op: "eq", value: "review" } }))).toEqual(["J1"]);
+    expect(titles(await ask({ orderBy: [{ field: "kind" }, { field: "title" }] }))).toEqual(["J2", "J3", "J1"]);
+    const grouped = await ask({ aggregate: { groupBy: "kind", select: { n: { fn: "count" } } } });
+    expect(grouped.json.groups).toHaveLength(2);
+    expect(grouped.json.groups).toEqual(expect.arrayContaining([{ key: "review", n: 1 }, { key: "build", n: 2 }]));
+  });
+
+  it("compiles flat filters so they combine with every query feature and page", async () => {
+    const expanded = await query({ where: { status: "open" }, expand: { project: true }, select: ["title"] });
+    expect(expanded.status).toBe(200);
+    expect(expanded.json.records.map((r: { data: { title: string } }) => r.data.title).sort()).toEqual(["T1", "T2", "T5"]);
+    expect(Object.keys(expanded.json.expanded.projects).sort()).toEqual(["atlas", "beacon"]);
+
+    const counted = await query({ where: { status: "open" }, aggregate: { select: { n: { fn: "count" } } } });
+    expect(counted.json.groups).toEqual([{ n: 3 }]);
+
+    // Flat filters also work as children of a predicate tree.
+    const nested = await query({ where: { and: [{ status: "open" }, { priority: { gte: 3 } }] }, select: ["title"] });
+    expect(nested.status).toBe(200);
+    expect(nested.json.records.map((r: { data: { title: string } }) => r.data.title).sort()).toEqual(["T1", "T5"]);
+
+    // A plain limit pages with a cursor until every record has been seen.
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const res = await query({ limit: 2, ...(cursor ? { cursor } : {}) });
+      for (const record of res.json.records) seen.add(record.id);
+      cursor = res.json.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen.size).toBe(5);
   });
 
   it("gates widget cross-collection reach on target-collection read permission", async () => {

@@ -5,6 +5,8 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  readFileSync,
+  writeFileSync,
 } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -272,5 +274,25 @@ describe("runRetentionSweep — integration", () => {
     expect(ageVersions).toHaveLength(1)
     expect(ageVersions[0]?.reason).toBeUndefined()
     expect(ageVersions[0]?.createdAt).toBe(new Date(now - DAY).toISOString())
+  })
+
+  it("never deletes a legacy meaningful checkpoint", async () => {
+    const now = Date.now()
+    await writeVersionFile(SP, "kept", vid(new Date(now - 1 * DAY), "new"))
+    const checkpoint = await writeVersionFile(
+      SP,
+      "kept",
+      vid(new Date(now - 300 * DAY), "mark")
+    )
+    const marked = JSON.parse(readFileSync(checkpoint, "utf8"))
+    marked.checkpoint = { meaningful: true, kind: "manual", sourceCategory: "human" }
+    writeFileSync(checkpoint, JSON.stringify(marked))
+    await writeVersionFile(SP, "kept", vid(new Date(now - 250 * DAY), "plain"))
+
+    const res = await runRetentionSweep({ mode: "age", maxAgeDays: 180 })
+    expect(res.filesDeleted).toBe(1)
+    const ids = remainingIds(SP, "kept")
+    expect(ids.some((i) => i.endsWith("-mark"))).toBe(true)
+    expect(ids.some((i) => i.endsWith("-plain"))).toBe(false)
   })
 })

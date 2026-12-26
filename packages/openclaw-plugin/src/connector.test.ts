@@ -336,6 +336,33 @@ describe("OpenClaw Worktable connector", () => {
     ])
   })
 
+  it("leaves a turn the Gateway cut short to restart to its next lease, never posting OpenClaw's notice", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    dispatcher.reply =
+      "⚠️ Gateway is restarting. Please wait a few seconds and try again."
+    client.deliveries.push(
+      delivery("msg_restart", "thr_restart"),
+      comments("deck", ["Shorten slide one."])
+    )
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+    expect(await connector.processOne()).toBe(true)
+    expect(await connector.processOne()).toBe(true)
+    expect(client.replies).toEqual([])
+    expect(client.commentReplies).toEqual([])
+    expect(client.failed).toEqual([
+      expect.objectContaining({ messageId: "msg_restart", retryable: true }),
+      expect.objectContaining({ messageId: "req_deck_0", retryable: true }),
+    ])
+  })
+
   it("runs only messages its owner would, refusing the rest before anything reaches OpenClaw", async () => {
     const client = new FakeWorktableClient()
     const dispatcher = new RecordingDispatcher()
@@ -604,6 +631,75 @@ describe("OpenClaw Worktable connector", () => {
     ])
     expect(client.failed).toEqual([])
     expect(await outbox.pendingTurn("thread:connected-agents/thr_slow")).toBeUndefined()
+  })
+
+  it("answers a thread of the whole Worktable, which has no Space", async () => {
+    const client = new FakeWorktableClient()
+    const rootDelivery = delivery("msg_root", "thr_worktable", "General work")
+    rootDelivery.location = { kind: "worktable" }
+    rootDelivery.thread.location = { kind: "worktable" }
+    client.deliveries.push(rootDelivery)
+    const calls: AgentDispatchInput[] = []
+    const dispatcher: AgentDispatcher = {
+      async dispatch(input) {
+        calls.push(input)
+        return "Here is the answer."
+      },
+    }
+    const connector = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe: memoryDedupe(),
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+      worktableOrigin: "http://worktable.test",
+    })
+
+    expect(await connector.processOne()).toBe(true)
+    expect(calls[0]).toMatchObject({
+      location: { kind: "worktable" },
+      conversationId: "worktable/thr_worktable",
+      threadTarget: "thread:thr_worktable",
+    })
+    expect(calls[0]).not.toHaveProperty("spaceId")
+    expect(client.replies[0]).toMatchObject({
+      location: { kind: "worktable" },
+      threadId: "thr_worktable",
+      body: "Here is the answer.",
+    })
+    expect(client.replies[0]).not.toHaveProperty("spaceId")
+  })
+
+  it("does not invoke another agent turn for a duplicate native event ID", async () => {
+    const client = new FakeWorktableClient()
+    const dispatcher = new RecordingDispatcher()
+    const dedupe = memoryDedupe()
+    client.deliveries.push(delivery("msg_duplicate", "thr_alpha"))
+    const first = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe,
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+    await first.processOne()
+
+    client.deliveries.push(delivery("msg_duplicate", "thr_alpha"))
+    const restarted = new WorktableConnector({
+      access: () => TRUSTS_AGENTS,
+      client,
+      dispatcher,
+      dedupe,
+      replyOutbox: createMemoryReplyOutbox(),
+      accountId: "default",
+    })
+    await restarted.processOne()
+
+    expect(dispatcher.calls).toHaveLength(1)
+    expect(client.replies).toHaveLength(1)
+    expect(client.failed.at(-1)?.code).toBe("DUPLICATE_EVENT")
   })
 
   it("retries an interrupted turn instead of completing it", async () => {

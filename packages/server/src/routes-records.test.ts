@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { setWorkspaceRootOverride } from "./workspace.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { recordsRouter } from "./routes/records.ts";
+import { widgetsRouter } from "./routes/widgets.ts";
 import { setAppDirOverride } from "./app-storage.ts";
 
 function buildTestApp() {
@@ -19,6 +20,7 @@ function buildTestApp() {
   app.onError((err, c) => c.json({ error: err.message, code: "INTERNAL_ERROR" }, 500));
   app.route("/api/spaces", spacesRouter);
   app.route("/api/spaces/:spaceId/records", recordsRouter);
+  app.route("/api/spaces/:spaceId/widgets", widgetsRouter);
   return app;
 }
 
@@ -116,6 +118,11 @@ describe("record REST routes", () => {
     expect(again.status).toBe(409);
     expect(again.json.error).toBe("Record p1 already has this url");
     expect(again.json.record.id).toBe("p1");
+    // A retry naming a record gets that record, whichever one holds the url.
+    const taken = racing.find((r) => r.status === 201)!.json.recordId;
+    const retry = await req(app, "POST", "/api/spaces/meta/records/posts", { id: taken, data: { title: "Retry", url: "https://example.com/1" } });
+    expect(retry.status).toBe(409);
+    expect(retry.json.record.id).toBe(taken);
 
     const clash = await req(app, "PATCH", "/api/spaces/meta/records/posts/p1", { data: { url: "https://example.com/2" } });
     expect(clash.status).toBe(400);
@@ -131,5 +138,89 @@ describe("record REST routes", () => {
     expect(tighten.json.error).toContain("Field url can't be unique yet: 1 value(s) are held by more than one record");
     const multi = await req(app, "POST", "/api/spaces/meta/records", { id: "tags", fields: { tags: { type: "multi_select", values: ["a"], unique: true } } });
     expect(multi.status).toBe(400);
+  });
+
+  it("gates schema changes on existing rows (conforming-row check, per-record diagnostics)", async () => {
+    await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "string" } },
+    });
+    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "One", estimate: "large" } });
+    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Two" } });
+
+    // Retyping estimate string→number breaks record One; the change is
+    // rejected and the diagnostic names the record.
+    const retype = await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "number" } },
+    });
+    expect(retype.status).toBe(400);
+    expect(retype.json.error).toContain("would break 1 existing record");
+    expect(retype.json.error).toContain("one");
+
+    // Adding a required field to a populated collection breaks every row.
+    const addRequired = await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "string" }, owner: { type: "string", required: true } },
+    });
+    expect(addRequired.status).toBe(400);
+    expect(addRequired.json.error).toContain("would break 2 existing record(s)");
+
+    // An optional addition conforms and passes.
+    const addOptional = await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "string" }, owner: { type: "string" } },
+    });
+    expect(addOptional.status).toBe(200);
+
+    // Pre-existing drift (a file-edited row invalid under the OLD schema)
+    // must not hold unrelated changes hostage.
+    const { readFile: read, writeFile: write } = await import("node:fs/promises");
+    const path = join(testDir, "spaces", "meta", "records", "tasks", "one.yaml");
+    await write(path, (await read(path, "utf8")).replace('title: "One"', "title: 42"));
+    const unrelated = await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "string" }, owner: { type: "string" }, notes: { type: "text" } },
+    });
+    expect(unrelated.status).toBe(200);
+
+    // Unrelated drift cannot MASK new breakage on a different field: the
+    // gate compares per field, not whole-schema first-error.
+    const maskedRetype = await req(app, "POST", "/api/spaces/meta/records", {
+      id: "tasks",
+      name: "Tasks",
+      fields: { title: { type: "string", required: true }, estimate: { type: "number" }, owner: { type: "string" }, notes: { type: "text" } },
+    });
+    expect(maskedRetype.status).toBe(400);
+    expect(maskedRetype.json.error).toContain("estimate");
+
+    // Metadata-only updates (name/description) never trigger the row scan.
+    const rename = await req(app, "POST", "/api/spaces/meta/records", { id: "tasks", name: "Task List", description: "All the tasks" });
+    expect(rename.status).toBe(200);
+    expect(rename.json.collection.name).toBe("Task List");
+  });
+
+  it("lets permitted widgets read and write records through the bridge", async () => {
+    await req(app, "POST", "/api/spaces/meta/widgets", {
+      id: "task-app",
+      name: "Task App",
+      html: "<!doctype html><html><head></head><body></body></html>",
+      permissions: { records: { tasks: { read: true, create: true, update: true } } },
+    });
+
+    const createRes = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks", { data: { title: "Widget task" } });
+    expect(createRes.status).toBe(201);
+
+    const queryRes = await req(app, "POST", "/api/spaces/meta/widgets/task-app/records/tasks/query", {});
+    expect(queryRes.status).toBe(200);
+    expect(queryRes.json.records).toHaveLength(1);
+
+    const forbidden = await req(app, "DELETE", "/api/spaces/meta/widgets/task-app/records/tasks/widget-task");
+    expect(forbidden.status).toBe(403);
   });
 });

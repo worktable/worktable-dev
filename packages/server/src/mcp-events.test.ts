@@ -37,6 +37,15 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 
+async function pastRetryDelay(restart: () => Promise<void>): Promise<void> {
+  setSystemTime(new Date(Date.now() + 60_000))
+  try {
+    await restart()
+  } finally {
+    setSystemTime()
+  }
+}
+
 // ChatGPT subscribes to items sent to it and Worktable posts each one to the
 // callback. These tests stand in for the callback with a transport, so nothing
 // leaves the process.
@@ -379,6 +388,34 @@ describe("MCP Events", () => {
     })
     await after(() => comment("pricing", "After unsubscribing."))
     expect(events(sent)).toHaveLength(2)
+  })
+
+  it("retries with the same event id, keeps later events behind it, and ends the subscription on 410", async () => {
+    const sent: Sent[] = []
+    const statuses = [503, 200, 200, 410]
+    const transport = callback(sent, { status: () => statuses.shift() ?? 200 })
+    await subscribe(caller, params(), transport)
+    await start(transport)
+    await after(() => comment("pricing", "Delivered on the second try."))
+    // An item that comes while the first waits its retry goes after it.
+    await after(() => comment("pricing", "Written while it waited."))
+    await stop?.()
+    // The failed attempt waits its retry delay, even across a restart.
+    await pastRetryDelay(() => start(transport))
+    const [first, second] = events(sent)
+    expect(second!.body.eventId).toBe(first!.body.eventId)
+    expect(
+      events(sent).map((e) => (e.body.data as { excerpt: string }).excerpt)
+    ).toEqual([
+      "Delivered on the second try.",
+      "Delivered on the second try.",
+      "Written while it waited.",
+    ])
+
+    await after(() => comment("pricing", "The receiver is gone."))
+    expect(events(sent)).toHaveLength(4)
+    await after(() => comment("pricing", "Never sent: the subscription ended."))
+    expect(events(sent)).toHaveLength(4)
   })
 
   it("keeps what couldn't be sent through an outage and a lapse, and sends each once when it can", async () => {

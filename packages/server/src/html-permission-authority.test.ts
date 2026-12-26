@@ -12,6 +12,8 @@ import { widgetsRouter } from "./routes/widgets.ts";
 import { buildRecordCollectionSchema, createRecord, writeRecordCollectionSchema } from "./record-store.ts";
 import type { TokenIdentity } from "./token-store.ts";
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts";
+import { updateWidgetMetadata } from "./widget-store.ts";
+import { isPersonWriter } from "./html-permission-authority.ts";
 
 const testDir = join(tmpdir(), `worktable-html-permissions-${Date.now()}`);
 const appDir = join(tmpdir(), `worktable-html-permissions-app-${Date.now()}`);
@@ -148,6 +150,45 @@ describe("who may grant an HTML Doc its permissions", () => {
     expect((await req("PUT", "/api/spaces/meta/widgets/board", { name: "Board", html: `${html}<!-- person -->`, expectedRevision: await sourceRevision() })).status).toBe(200);
     expect((await page()).pageAccess.asks.sites).toEqual(["api.github.com"]);
   }, 60_000);
+
+  it("keeps an older any-website answer until an agent changes the code", async () => {
+    // A person's own write could turn on any website before sites were named.
+    expect((await req("POST", "/api/spaces/meta/widgets", { id: "feed", name: "Feed", html, permissions: { network: true } })).status).toBe(201);
+    const open = async () => {
+      const page = (await req("GET", "/api/spaces/meta/documents/page?path=feed")).json.page;
+      return (await req("GET", `/api/spaces/meta/widgets/feed/content?rev=${page.revision}`)).headers.get("content-security-policy") ?? "";
+    };
+    expect(await open()).toContain("https:");
+    await dispatchOperation("html.rename", { spaceId: "meta", widgetId: "feed", name: "Feed v2" }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal });
+    expect(await open()).toContain("https:");
+    const revision = ((await dispatchOperation("html.read", { spaceId: "meta", widgetId: "feed", includeHtml: false }, { surface: "released" })) as { revision: string }).revision;
+    await dispatchOperation("html.update", { spaceId: "meta", widgetId: "feed", html: `${html}<!-- edit -->`, expectedRevision: revision }, { surface: "released" as const, identity: agent(["*"]), principal: agent(["*"]).principal });
+    expect(await open()).not.toContain("https:");
+
+    // Answering an older any-website request leaves the page's other asks.
+    expect((await req("POST", "/api/spaces/meta/widgets", { id: "old", name: "Old", html: "<!doctype html><html><body></body></html>" })).status).toBe(201);
+    const stored = await updateWidgetMetadata("meta", "old", {
+      pageAccess: { permissions: { network: false, records: {}, state: { read: true, write: true } }, requests: { network: true, records: { tasks: ["update"] } } },
+    });
+    stored.release?.();
+    const oldPage = async () => (await req("GET", "/api/spaces/meta/documents/page?path=old")).json.page;
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(200);
+    expect((await oldPage()).pageAccess.asks.records).toEqual([expect.objectContaining({ collection: "tasks", actions: ["update"] })]);
+    // An Allow from a page that was already answered, as from a second tab, doesn't count.
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: false })).status).toBe(200);
+    expect((await req("PATCH", "/api/spaces/meta/widgets/old", { allowNetwork: true, revision: (await oldPage()).revision })).status).toBe(409);
+  }, 30_000);
+
+  it("counts people by how they signed in, not by a token's label", () => {
+    const human = { agent: null, principal: { id: "member:sam", type: "human" as const, displayName: "Sam" } };
+    expect(isPersonWriter(ownerIdentity())).toBe(true);
+    expect(isPersonWriter({ ...human, credentialClass: "browser" })).toBe(true);
+    expect(isPersonWriter({ ...human, credentialClass: "local", team: { worktableId: "w", memberId: "m" } })).toBe(true);
+    expect(isPersonWriter({ ...human, credentialClass: "local", team: { worktableId: "w", memberId: "m", agentId: "a" } })).toBe(false);
+    expect(isPersonWriter({ ...human, credentialClass: "local", principal: { ...human.principal, id: "local-token:abc" } })).toBe(false);
+    expect(isPersonWriter({ ...human, credentialClass: "resource" })).toBe(false);
+    expect(isPersonWriter(agent(["*"]))).toBe(false);
+  });
 
   it("lets a write grant only the Record access its writer holds", async () => {
     const write = (scopes: string[], records: Record<string, Record<string, boolean>>) =>

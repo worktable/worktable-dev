@@ -327,4 +327,16 @@ describe("notices on an agent's tool calls", () => {
       "Expires back to fresh first wait.",
     ])
   })
+
+  it("tells a session working elsewhere once, and nothing in another Space", async () => {
+    const elsewhere = await session()
+    expect(await readDoc(elsewhere, "launch", "checklist")).toBeUndefined()
+
+    const first = await readDoc(elsewhere, "pricing", "roadmap")
+    expect(first).toContain("“Feels high for three people.”")
+
+    // Shown once: the next call carries nothing, in this or another session.
+    expect(await readDoc(elsewhere, "pricing", "roadmap")).toBeUndefined()
+    expect(await readDoc(await session(), "pricing", "roadmap")).toBeUndefined()
+  })
 })

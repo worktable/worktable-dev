@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  betaTagsToPrune,
   parseManifest,
   publishChannel,
   publishDesktop,
@@ -28,6 +29,35 @@ describe("release channel manifest", () => {
         publishedAt: at,
       })
     ).toThrow("release version")
+  })
+
+  it("prunes old betas but never one the channel or Desktop needs", () => {
+    const release = (tag: string, desktop = false) => ({ tag, desktop })
+    const releases = [
+      release("v0.1.23"),
+      release("v0.1.24-dev.3"),
+      release("v0.1.24-dev.10"),
+      release("v0.1.24-dev.2"),
+    ]
+    expect(betaTagsToPrune(releases, 1, ["v0.1.24-dev.10"])).toEqual([
+      "v0.1.24-dev.3",
+      "v0.1.24-dev.2",
+    ])
+    expect(
+      betaTagsToPrune(releases, 1, ["v0.1.24-dev.10", "v0.1.24-dev.3"])
+    ).toEqual(["v0.1.24-dev.2"])
+    // The newest Desktop betas stay, so installs can recover to their DMG.
+    const desktop = [
+      release("v0.1.24-dev.9"),
+      release("v0.1.24-dev.8", true),
+      release("v0.1.24-dev.7"),
+      release("v0.1.24-dev.6", true),
+      release("v0.1.24-dev.5", true),
+    ]
+    expect(betaTagsToPrune(desktop, 1, ["v0.1.24-dev.9"], 2)).toEqual([
+      "v0.1.24-dev.7",
+      "v0.1.24-dev.5",
+    ])
   })
 
   it("offers a Mac on beta only a beta whose CLI was signed with Desktop", () => {

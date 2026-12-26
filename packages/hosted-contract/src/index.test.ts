@@ -9,9 +9,22 @@ import {
   HOSTED_OAUTH_SCOPES,
   hostedOAuthPrincipalId,
   installForAudience,
-  installResourceUrl, decodeTenantBilling, encodeTenantBilling, LinkedHeartbeat, LINKED_CAPABILITIES, CLOUD_PLAN_IDS, BillingAccess,
+  installResourceUrl, decodeTenantBilling, encodeTenantBilling, LinkedHeartbeat, LINKED_CAPABILITIES, CLOUD_PLAN_IDS, BillingAccess, buildTenantEnv, ENV,
 } from "./index.ts"
 import fc from "fast-check"
+
+const base = {
+  cloudWorkspaceId: "ws_01CLOUD",
+  spriteBaseUrl: "https://wt-tenant-abc.sprites.app",
+  publicBaseUrl: "https://app.worktable.cloud",
+  authServerUrl: "https://acme.authkit.app",
+  ownerSubject: "user_01OWNER",
+  version: "0.0.25",
+  gatewaySecret: "g".repeat(43),
+  browserAssertionKeyring: [
+    { kid: "v1", secret: "a".repeat(43), state: "signing" as const },
+  ],
+}
 
 describe("hosted OAuth connection contract", () => {
   it("shares one stable principal and enforced Worktable ceiling", () => {
@@ -311,5 +324,36 @@ describe("tenant billing header", () => {
         }
       )
     )
+  })
+})
+
+describe("buildTenantEnv", () => {
+  it("keeps sharing disabled unless both isolated origins are supplied", () => {
+    const disabled = buildTenantEnv(base)
+    expect(disabled[ENV.SHARE_BASE_URL]).toBeUndefined()
+    expect(disabled[ENV.HTML_SHARE_BASE_URL]).toBeUndefined()
+
+    const enabled = buildTenantEnv({
+      ...base,
+      shareBaseUrl: "https://share.worktable.cloud/",
+      htmlShareBaseUrl: "https://html.worktable-usercontent.com",
+    })
+    expect(enabled[ENV.SHARE_BASE_URL]).toBe("https://share.worktable.cloud")
+    expect(enabled[ENV.HTML_SHARE_BASE_URL]).toBe(
+      "https://html.worktable-usercontent.com"
+    )
+    expect(() =>
+      buildTenantEnv({
+        ...base,
+        shareBaseUrl: "https://share.worktable.cloud",
+      })
+    ).toThrow()
+    expect(() =>
+      buildTenantEnv({
+        ...base,
+        shareBaseUrl: "https://share.worktable.cloud",
+        htmlShareBaseUrl: "https://share.worktable.cloud/html",
+      })
+    ).toThrow()
   })
 })

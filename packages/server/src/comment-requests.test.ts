@@ -23,6 +23,14 @@ import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { listPending } from "./pending.ts"
+
+function statuses(annotation: Annotation) {
+  return (annotation.requests ?? []).map((request) => [
+    request.to.name,
+    request.status,
+  ])
+}
 
 const finn: TokenIdentity = {
   user: "owner",
@@ -181,5 +189,74 @@ describe("sending a comment", () => {
     } finally {
       stop()
     }
+  })
+
+  it("asks only whom an agent's reply names, so agents don't wake each other", async () => {
+    const created = await post("", {
+      target: { type: "block", docPath: "explorer", blockId: "tiers" },
+      category: "comment",
+      body: "Feels high for three people.",
+      to: ["Finn"],
+    })
+    expect(statuses(created.json.annotation)).toEqual([["Finn", "open"]])
+    const id = created.json.annotation.id
+
+    caller = finn
+    const owner = (await resolveParticipant(ownerIdentity())).participant
+    const answered = await post(`/${id}/replies`, {
+      body: "I saw this. Should I lower it?",
+      to: [owner.id],
+    })
+    expect(statuses(answered.json.annotation)).toEqual([
+      ["Finn", "replied"],
+      [owner.name, "open"],
+    ])
+    expect((await listPending(ownerIdentity())).items).toMatchObject([
+      {
+        kind: "commentRequest",
+        from: { kind: "agent", id: "token:finn" },
+        excerpt: "I saw this. Should I lower it?",
+      },
+    ])
+
+    // Another reply from Finn asks nobody.
+    const again = await post(`/${id}/replies`, { body: "Waiting on you." })
+    expect(statuses(again.json.annotation)).toEqual([
+      ["Finn", "replied"],
+      [owner.name, "open"],
+    ])
+  })
+
+  it("saves a retried reply once, and never closes an ask made since", async () => {
+    const created = await post("", {
+      target: { type: "doc", docPath: "explorer" },
+      category: "comment",
+      body: "Can we trim this tier?",
+      to: ["Finn"],
+    })
+    const id = created.json.annotation.id
+    caller = finn
+    const reply = { body: "Trimmed it.", idempotencyKey: "reply-key-1" }
+    const first = await post(`/${id}/replies`, reply)
+    expect(statuses(first.json.annotation)).toEqual([["Finn", "replied"]])
+
+    // The same key from someone else is another reply, and asks Finn again.
+    caller = ownerIdentity()
+    await post(`/${id}/replies`, {
+      body: "Also check the annual price.",
+      idempotencyKey: "reply-key-1",
+    })
+
+    caller = finn
+    const retry = await post(`/${id}/replies`, reply)
+    expect(retry.status).toBe(200)
+    expect(retry.json.annotation.thread.map((message) => message.body)).toEqual([
+      "Trimmed it.",
+      "Also check the annual price.",
+    ])
+    expect(statuses(retry.json.annotation)).toEqual([
+      ["Finn", "replied"],
+      ["Finn", "open"],
+    ])
   })
 })

@@ -1,9 +1,9 @@
 import {
   defaultSharingPolicy,
-  permissionGroupsForLevel,
+  permissionGroupsForLevel, LinkGrantSchema,
 } from "@worktable/types"
 import { afterEach, beforeEach, expect, it } from "bun:test"
-import { mkdtemp, open, readdir, rm, stat, truncate } from "node:fs/promises"
+import { mkdtemp, open, readdir, rm, stat, truncate, mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -18,7 +18,7 @@ import {
   VISITOR_HEADERS,
   type ShareVisitor,
   type LinkedRequestGrant,
-  type LinkedDestinationBinding,
+  type LinkedDestinationBinding, type LinkedMcpHeaders,
 } from "@worktable/hosted-contract"
 import { createHash } from "node:crypto"
 import { SignJWT } from "jose"
@@ -73,6 +73,10 @@ import { readGrokBotCandidates, saveGrokBot, readGrokBots, updateGrokBot, remove
 import { postThreadMessage } from "./thread-service.ts"
 import { setLinkedSharing } from "./linked-sharing.ts"
 import { hashSharePassword } from "./share-link-credentials.ts"
+import { pendingList } from "./pending-list.ts"
+import { resetPanelBuildForTests } from "./mcp/panel/page.ts"
+import { endPanelSessions } from "./mcp/panel/sockets.ts"
+import { saveCloudTask, cloudTaskFor } from "./cloud-task-store.ts"
 
 // Public server fixtures speak the contract without importing the private gateway.
 async function createLinkedRequest(options: {
@@ -479,6 +483,90 @@ it("keeps agent permissions bounded and fences revoked, replaced and draining wo
   expect((await fetch(await mcpRequest())).status).toBe(403)
 })
 
+it("serves MCP 2026-07-28, events included, only with the client's MCP headers Cloud signed", async () => {
+  const full = await newIngress([...HOSTED_OAUTH_SCOPES])
+  const call = async (
+    method: string,
+    params: Record<string, unknown>,
+    headers?: LinkedMcpHeaders
+  ) => {
+    const response = await full.fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: full.binding,
+        grant: { ...grant, ...(headers ? { headers } : {}) },
+        method: "POST",
+        path: "/api/mcp",
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {
+                  name: "chat",
+                  version: "1",
+                },
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          })
+        ),
+      })
+    )
+    return (await response.json()) as {
+      result?: Record<string, unknown> & {
+        capabilities?: Record<string, unknown>
+      }
+      error?: { code: number }
+    }
+  }
+  const signed = (method: string, name?: string): LinkedMcpHeaders => ({
+    protocolVersion: "2026-07-28",
+    method,
+    ...(name ? { name } : {}),
+  })
+
+  const discovered = await call(
+    "server/discover",
+    {},
+    signed("server/discover")
+  )
+  expect(discovered.result?.capabilities).toMatchObject({ events: {} })
+  const tool = await call(
+    "tools/call",
+    {
+      name: "worktable_guidance",
+      arguments: { request: { action: "format_spec" } },
+    },
+    signed("tools/call", "worktable_guidance")
+  )
+  expect(tool.result?.resultType).toBe("complete")
+  // Subscribing reaches events, as this agent: the callback fails its check.
+  const subscribed = await call(
+    "events/subscribe",
+    {
+      name: "item.sent_to_you",
+      delivery: {
+        mode: "webhook",
+        url: "https://127.0.0.1/cb",
+        secret: `whsec_${Buffer.alloc(32, 7).toString("base64")}`,
+      },
+    },
+    signed("events/subscribe")
+  )
+  expect(subscribed.error?.code).toBe(-32015)
+  // A gateway that doesn't sign them gets the earlier revisions, as before.
+  const unsigned = await call("server/discover", {})
+  expect(unsigned.result?.capabilities?.events).toBeUndefined()
+  // Let the pending list a tool result reads finish before cleanup.
+  await pendingList()
+})
+
 it("carries password unlocks and frame tickets over authenticated Link requests", async () => {
   try {
     ingress.setSharingOrigin("https://share.example.test")
@@ -733,6 +821,196 @@ it("carries only signed visitor authority to comments and isolates each visitor"
   }
 }, 20_000)
 
+it("carries live bridge calls and reserves MCP capacity while share bodies are held", async () => {
+  const closeBodies: Array<() => void> = []
+  const held: Promise<Response>[] = []
+  try {
+    ingress.setSharingOrigin("https://share.example.test")
+    saveSharingPolicy(
+      { ...defaultSharingPolicy(), liveLinks: true },
+      "local:owner"
+    )
+    await createHtmlDocument({
+      spaceId: "space",
+      explicitId: "live",
+      name: "Live",
+      html: "<h1>Live report</h1>",
+      createdBy: "test",
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    const documentId = (await useResolvedDocumentHandle(
+      { spaceId: "space", path: "live", materializeIdentity: true },
+      (handle) => handle.documentId
+    )) as string
+    const { token } = createShareLink({
+      workspaceEpoch: ingress.binding.workspaceEpoch,
+      spaceId: "space",
+      documentId,
+      kind: "html",
+      label: "",
+      level: "view",
+      createdBy: { id: "local:owner", name: "Owner" },
+      expiresAt: null,
+      comments: {
+        acceptComments: true,
+      },
+      grant: LinkGrantSchema.parse({ version: 1 }),
+    })
+    const body = new TextEncoder().encode(JSON.stringify({ v: 1, op: "ping" }))
+    const request = () =>
+      createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "share", capability: token },
+        method: "POST",
+        path: "/public/share/bridge",
+        body,
+      })
+    expect(await (await fetch(await request())).json()).toEqual({
+      ok: true,
+      result: {},
+    })
+    const projection = await fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "share", capability: token },
+        method: "GET",
+        path: "/public/share",
+      })
+    )
+    expect(projection.status).toBe(200)
+    const { contentTicket, live } = await projection.json()
+    const frameRequest = (contentRevision?: string) =>
+      createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: {
+          kind: "share",
+          capability: contentTicket,
+          ...(contentRevision ? { contentRevision } : {}),
+        },
+        method: "GET",
+        path: "/public/share/content",
+      })
+    const frame = await fetch(await frameRequest())
+    expect(frame.status).toBe(200)
+    expect(await frame.text()).toContain("Live report")
+    expect((await fetch(await frameRequest(live.rev))).status).toBe(304)
+    const forbiddenRead = await createLinkedRequest({
+      origin: server.url.origin,
+      key,
+      binding: ingress.binding,
+      grant: { kind: "share", capability: token },
+      method: "POST",
+      path: "/public/share/bridge",
+      body: new TextEncoder().encode(
+        JSON.stringify({
+          v: 1,
+          op: "records.query",
+          collection: "ungranted",
+          query: {},
+        })
+      ),
+    })
+    const refused = await fetch(forbiddenRead)
+    expect(refused.status).toBe(403)
+    expect((await refused.json()).error.code).toBe("LINK_FORBIDDEN")
+    for (let index = 0; index < 6; index++) {
+      const signed = await request()
+      const slow = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(body)
+          closeBodies.push(() => {
+            try {
+              controller.close()
+            } catch {
+              /* A response can already have cancelled the upload. */
+            }
+          })
+        },
+      })
+      held.push(fetch(new Request(signed, { body: slow })))
+    }
+    let overloaded: Response | undefined
+    for (let attempt = 0; attempt < 50; attempt++) {
+      overloaded = await fetch(await request())
+      if (overloaded.status === 429) break
+      await overloaded.body?.cancel()
+      // test-policy: external-readiness-backoff. Wait for the six real socket uploads to reach admission.
+      await Bun.sleep(5)
+    }
+    expect(overloaded?.status).toBe(429)
+    expect(overloaded?.headers.get("Retry-After")).toBe("1")
+    expect((await fetch(await mcpRequest())).status).toBe(200)
+    expect((await readDoc("space", "plan")).data).not.toBeNull()
+    closeBodies.forEach((close) => close())
+    expect(
+      (await Promise.all(held)).every((response) => response.status === 200)
+    ).toBe(true)
+    expect((await fetch(await request())).status).toBe(200)
+  } finally {
+    closeBodies.forEach((close) => close())
+    await Promise.allSettled(held)
+    closeShareLinkStores()
+  }
+}, 20_000)
+
+it("keeps its slots for the work while panels in a chat app wait for changes", async () => {
+  const panelDir = join(directory, "panel")
+  await mkdir(join(panelDir, "modules"), { recursive: true })
+  await writeFile(
+    join(panelDir, "manifest.json"),
+    JSON.stringify({ build: "b1", entry: "main.js", css: "main.css", modules: { "main.js": [] } })
+  )
+  await writeFile(join(panelDir, "main.css"), "")
+  await writeFile(join(panelDir, "modules", "main.js"), "")
+  process.env["WORKTABLE_PANEL_DIR"] = panelDir
+  resetPanelBuildForTests()
+  const panels = await newIngress([...HOSTED_OAUTH_SCOPES])
+  const call = async (name: string, args: object) =>
+    panels.fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: panels.binding,
+        grant,
+        method: "POST",
+        path: "/api/mcp",
+        body: new TextEncoder().encode(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })
+        ),
+      })
+    )
+  try {
+    const shown = await (await call("worktable_show", {})).json()
+    const { key: panelKey } = shown.result._meta["worktable/panel"]
+    let answered = 0
+    const waits: Promise<Response>[] = []
+    // One more than the requests a device serves at once.
+    for (let panel = 0; panel < 9; panel++) {
+      waits.push(
+        call("worktable_panel_listen", { key: panelKey, session: crypto.randomUUID(), ack: null }).then((response) => {
+          answered++
+          return response
+        })
+      )
+      expect((await call("worktable_state", {})).status).toBe(200)
+    }
+    expect(answered).toBe(0)
+    endPanelSessions()
+    for (const response of await Promise.all(waits)) expect(response.status).toBe(200)
+  } finally {
+    endPanelSessions()
+    delete process.env["WORKTABLE_PANEL_DIR"]
+    resetPanelBuildForTests()
+  }
+})
+
 it("carries a file link in pieces: an upload saved after its last piece, and a download piece by piece", async () => {
   const principal = { id: "agent:test", type: "agent" as const, displayName: "Test" }
   const piece = (
@@ -918,6 +1196,60 @@ it("carries a file link in pieces: an upload saved after its last piece, and a d
   expect((await stat(onDisk)).size).toBe(size)
   expect(await readdir(stagingDirectory())).toEqual([])
 }, 30_000)
+
+it("Cloud changes or removes an agent connected straight to the device, and nothing else", async () => {
+  const codex = await createAgentCredential({
+    label: "codex",
+    groups: permissionGroupsForLevel("edit"),
+  })
+  const send = async (
+    method: string,
+    change: Partial<Extract<LinkedRequestGrant, { kind: "direct-agent" }>>,
+    path = "/linked/direct-agents"
+  ) =>
+    fetch(
+      await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "direct-agent", id: codex.connection.id, ...change },
+        method,
+        path,
+        ...(method === "POST" ? { body: new Uint8Array() } : {}),
+      })
+    )
+  // A change needs an access level, a removal none, and only this path.
+  expect((await send("POST", {})).status).toBe(403)
+  expect((await send("DELETE", { access: "read-only" })).status).toBe(403)
+  expect((await send("POST", { access: "read-only" }, "/api/mcp")).status).toBe(
+    403
+  )
+  // An agent the device doesn't have changes nothing.
+  expect((await send("POST", { id: "acn_other", access: "read-only" })).status).toBe(404)
+
+  const changed = await send("POST", { access: "read-only" })
+  expect(changed.status).toBe(200)
+  expect(await changed.json()).toEqual({ ok: true, access: "read-only" })
+  expect(
+    (await listAgentConnections()).find((c) => c.id === codex.connection.id)
+      ?.access
+  ).toBe("read-only")
+
+  // Its Auto-reply goes with it, as when the owner removes it here.
+  const { participant } = await resolveParticipant((await verifyToken(codex.token))!)
+  await saveCloudTask({
+    participantId: participant.id,
+    url: "https://claude.example/task",
+    token: "task-token",
+    generation: "1",
+  })
+  expect((await send("DELETE", {})).status).toBe(200)
+  expect(
+    (await listAgentConnections()).some((c) => c.id === codex.connection.id)
+  ).toBe(false)
+  expect(await cloudTaskFor(participant.id)).toBeUndefined()
+  expect((await send("DELETE", {})).status).toBe(404)
+})
 
 it("an agent added to the owner's Worktables carries over the one connected straight here", async () => {
   const codex = await createAgentCredential({

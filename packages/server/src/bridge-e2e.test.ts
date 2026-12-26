@@ -27,6 +27,131 @@ import { listDocVersions } from "./store.ts"
 import { createToken } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 import { formatMcpBridgeError, McpBridgeError } from "@worktable/mcp-connect/bridge"
+import { McpError, ErrorCode, ListToolsRequestSchema, CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
+import { Server } from "@modelcontextprotocol/sdk/server/index.js"
+
+async function createCustomMcpServer(
+  options: {
+    resources?: boolean
+    onCancelled?: () => void
+    onSlowStarted?: () => void
+  } = {}
+): Promise<ReturnType<typeof Bun.serve>> {
+  // Stateless HTTP creates a fresh MCP server per POST, so a cancellation
+  // notification cannot abort the handler owned by an earlier POST. Correlate
+  // it in the fixture so the simulated slow request does not leak at teardown.
+  const pendingSlowRequests = new Set<() => void>()
+  const http = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      if (request.method === "POST") {
+        const message = (await request
+          .clone()
+          .json()
+          .catch(() => null)) as {
+          method?: string
+        } | null
+        if (message?.method === "notifications/cancelled") {
+          options.onCancelled?.()
+          for (const complete of [...pendingSlowRequests]) complete()
+        }
+      }
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      })
+      const server = new Server(
+        { name: "bridge-fixture", version: "1.0.0" },
+        {
+          capabilities: {
+            tools: {},
+            ...(options.resources ? { resources: {} } : {}),
+          },
+          instructions: "fixture instructions",
+        }
+      )
+      server.setRequestHandler(ListToolsRequestSchema, (message) => {
+        const secondPage = message.params?.cursor === "page-2"
+        return {
+          tools: [
+            {
+              name: secondPage ? "second" : "first",
+              description: secondPage ? "Second page" : "First page",
+              inputSchema: { type: "object" as const },
+            },
+          ],
+          ...(secondPage ? {} : { nextCursor: "page-2" }),
+        }
+      })
+      server.setRequestHandler(
+        CallToolRequestSchema,
+        async (message, extra) => {
+          if (message.params.name === "slow") {
+            options.onSlowStarted?.()
+            return await new Promise<CallToolResult>((resolve) => {
+              const complete = () => {
+                pendingSlowRequests.delete(complete)
+                extra.signal.removeEventListener("abort", complete)
+                resolve({
+                  isError: true,
+                  content: [{ type: "text", text: "cancelled upstream" }],
+                })
+              }
+              pendingSlowRequests.add(complete)
+              if (extra.signal.aborted) complete()
+              else
+                extra.signal.addEventListener("abort", complete, { once: true })
+            })
+          }
+          if (message.params.name === "preview") {
+            const metadata = {
+              preview: {
+                status: "ready",
+                contentBlockIndex: 1,
+                sourceRevision: "revision-A",
+              },
+            }
+            return {
+              structuredContent: metadata,
+              content: [
+                { type: "text", text: JSON.stringify(metadata) },
+                {
+                  type: "image",
+                  mimeType: "image/png",
+                  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=",
+                },
+                {
+                  type: "resource",
+                  resource: {
+                    uri: "worktable-preview://fixture/a.svg",
+                    mimeType: "image/svg+xml",
+                    text: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+                  },
+                },
+              ],
+            }
+          }
+          if (message.params.name === "failure") {
+            return {
+              isError: true,
+              structuredContent: { code: "EXPECTED_TOOL_ERROR" },
+              content: [{ type: "text", text: "expected failure" }],
+            }
+          }
+          return {
+            structuredContent: { echoed: message.params.arguments ?? null },
+            content: [{ type: "text", text: "structured result" }],
+          }
+        }
+      )
+      await server.connect(transport)
+      return transport.handleRequest(request)
+    },
+  })
+  return http
+}
 
 async function waitForProcessExit(
   pid: number,
@@ -166,7 +291,7 @@ interface BridgeConnection {
 
 async function connectBridge(
   endpoint: string,
-  options: { token?: string; entry?: string } = {}
+  options: { token?: string; entry?: string; connectTimeoutMs?: number } = {}
 ): Promise<BridgeConnection> {
   const transport = new StdioClientTransport({
     command: "node",
@@ -188,7 +313,12 @@ async function connectBridge(
     { capabilities: {} }
   )
   try {
-    await client.connect(transport)
+    await client.connect(
+      transport,
+      options.connectTimeoutMs === undefined
+        ? undefined
+        : { timeout: options.connectTimeoutMs }
+    )
   } catch (error) {
     await transport.close().catch(() => undefined)
     throw error
@@ -340,6 +470,91 @@ describe("HTTP-to-stdio MCP bridge", () => {
       rmSync(servedArtifactDir, { recursive: true, force: true })
     }
   }, 20_000)
+
+  it("forwards pagination, structured tool errors, and cancellation", async () => {
+    const cancelled = deferredSignal()
+    const slowStarted = deferredSignal()
+    const fixture = await createCustomMcpServer({
+      onCancelled: cancelled.resolve,
+      onSlowStarted: slowStarted.resolve,
+    })
+    let bridge: Awaited<ReturnType<typeof connectBridge>> | undefined
+    try {
+      bridge = await connectBridge(`http://127.0.0.1:${fixture.port}/mcp`, {
+        connectTimeoutMs: 5_000,
+      })
+      const first = await bridge.client.listTools(undefined, {
+        timeout: 5_000,
+      })
+      expect(first.tools.map((tool) => tool.name)).toEqual(["first"])
+      expect(first.nextCursor).toBe("page-2")
+      const second = await bridge.client.listTools(
+        { cursor: first.nextCursor },
+        { timeout: 5_000 }
+      )
+      expect(second.tools.map((tool) => tool.name)).toEqual(["second"])
+
+      const failure = await bridge.client.callTool(
+        { name: "failure" },
+        undefined,
+        { timeout: 5_000 }
+      )
+      expect(failure.isError).toBe(true)
+      expect(failure.structuredContent).toEqual({
+        code: "EXPECTED_TOOL_ERROR",
+      })
+
+      // An image the model sees and an embedded file arrive as they were sent.
+      const preview = await bridge.client.callTool(
+        { name: "preview" },
+        undefined,
+        { timeout: 5_000 }
+      )
+      expect(preview.content).toMatchObject([
+        { type: "text" },
+        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) },
+        { type: "resource", resource: { mimeType: "image/svg+xml", text: expect.stringContaining("<svg") } },
+      ])
+
+      const controller = new AbortController()
+      const slow = bridge.client.callTool({ name: "slow" }, undefined, {
+        signal: controller.signal,
+        timeout: 2_000,
+      })
+      await withStageTimeout("slow tool start", slowStarted.promise, 500)
+      controller.abort()
+      const cancellationError = await slow.then(
+        () => new Error("cancelled tool unexpectedly resolved"),
+        (error: unknown) => error
+      )
+      expect(cancellationError).toBeInstanceOf(McpError)
+      expect(cancellationError).toMatchObject({
+        code: ErrorCode.RequestTimeout,
+      })
+      expect((cancellationError as Error).message).toContain("AbortError")
+      await withStageTimeout(
+        "upstream cancellation delivery",
+        cancelled.promise,
+        200
+      )
+    } finally {
+      try {
+        if (bridge) {
+          await withStageTimeout(
+            "bridge client close",
+            bridge.client.close(),
+            5_000
+          )
+        }
+      } finally {
+        await withStageTimeout(
+          `bridge fixture stop (${fixture.pendingRequests} pending requests)`,
+          fixture.stop(true),
+          15_000
+        )
+      }
+    }
+  }, 30_000)
 
   for (const phase of ["starting", "connected"] as const) {
     it(`closes the bundled child on stdin EOF while ${phase}`, async () => {

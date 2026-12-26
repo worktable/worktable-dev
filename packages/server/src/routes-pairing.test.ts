@@ -355,3 +355,83 @@ describe("connection requests (an agent asks, the owner approves)", () => {
     ]);
   });
 });
+
+describe("create (owner surface)", () => {
+
+  it("keeps two installations on one host apart, and rotates only the one that pairs again", async () => {
+    const redeemAdapter = async (installationId: string) => {
+      const created = await createPairing(app, {
+        target: {
+          kind: "agent-adapter",
+          adapter: "openclaw",
+          participantName: "Atlas",
+        },
+      });
+      const response = await app.fetch(
+        jsonReq("POST", "/api/pairing/redeem", {
+          body: {
+            code: created.code,
+            hostname: "shared-container-host",
+            installationId,
+          },
+        })
+      );
+      expect(response.status).toBe(200);
+      const token = ((await response.json()) as { token: string }).token;
+      const completed = await app.fetch(
+        jsonReq("POST", "/api/pairing/complete", {
+          bearer: token,
+          body: { code: created.code },
+        })
+      );
+      expect(completed.status).toBe(200);
+      return token;
+    };
+
+    const firstToken = await redeemAdapter("oci_installation_alpha");
+    const secondToken = await redeemAdapter("oci_installation_beta");
+    const initialConnections = await listAgentConnections();
+    const initialFirst = initialConnections.find(
+      (connection) =>
+        connection.target.kind === "agent-adapter" &&
+        connection.target.installationId === "oci_installation_alpha"
+    )!;
+    expect(initialConnections).toHaveLength(2);
+
+    const rotatedFirst = await redeemAdapter("oci_installation_alpha");
+    expect(await verifyToken(firstToken)).toBeNull();
+    expect((await verifyToken(rotatedFirst))?.agent).toBe(
+      "openclaw@oci_installation_alpha"
+    );
+    expect(await verifyToken(secondToken)).not.toBeNull();
+    const rotatedConnections = await listAgentConnections();
+    const rotatedConnection = rotatedConnections.find(
+      (connection) =>
+        connection.target.kind === "agent-adapter" &&
+        connection.target.installationId === "oci_installation_alpha"
+    )!;
+    expect(rotatedConnections).toHaveLength(2);
+    expect(rotatedConnection.id).toBe(initialFirst.id);
+  });
+})
+
+describe("progress (code surface)", () => {
+  it("does NOT revoke on a plain failed event, even without a config_written report", async () => {
+    // The config_written report is best-effort; a dropped report followed by
+    // a verification failure must not kill the credential the agent's
+    // just-written config is carrying.
+    const created = await createPairing(app, { client: "codex" });
+    await app.fetch(
+      jsonReq("POST", "/api/pairing/redeem", {
+        body: { code: created.code, hostname: "devbox" },
+      })
+    );
+    await app.fetch(
+      jsonReq("POST", "/api/pairing/progress", {
+        body: { code: created.code, event: "failed", detail: "verify timeout" },
+      })
+    );
+    const token = (await listTokens()).find((t) => t.agent === "codex@devbox");
+    expect(token?.revokedAt).toBeNull();
+  });
+})

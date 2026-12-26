@@ -10,15 +10,17 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import { recordIndex } from "./record-index.ts"
+import { recordIndex, setRacyFingerprintWindowForTests } from "./record-index.ts"
 import {
   buildRecordFile,
   deleteRecord,
   updateRecord,
-  writeRecord,
+  writeRecord, createRecord, writeRecordCollectionSchema, buildRecordCollectionSchema,
 } from "./record-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
 import { stringifyCanonicalYaml } from "./yaml.ts"
+import { runRecordReconcileSweep } from "./index.ts"
+import { wsManager } from "./ws.ts"
 
 let workspaceDir: string
 let appDir: string
@@ -176,5 +178,115 @@ describe("record index", () => {
       ),
       { numRuns: 25 }
     )
+  })
+
+  it("starts fresh for a different workspace root (no cache bleed)", async () => {
+    await createRecord("meta", "tasks", {
+      id: "alpha",
+      data: { title: "Alpha" },
+    })
+    expect(recordIndex.listCollection("meta", "tasks", true)).toHaveLength(1)
+
+    const otherWorkspace = mkdtempSync(join(tmpdir(), "worktable-recidx-ws2-"))
+    try {
+      recordIndex.stop()
+      setWorkspaceRootOverride(otherWorkspace)
+      mkdirSync(join(otherWorkspace, "spaces"), { recursive: true })
+      recordIndex.start()
+      await recordIndex.whenReady()
+      expect(recordIndex.listCollection("meta", "tasks", true)).toHaveLength(0)
+    } finally {
+      rmSync(otherWorkspace, { recursive: true, force: true })
+    }
+  })
+
+  it("a store write racing collection reconciliation survives its stale-listing prune", async () => {
+    await createRecord("meta", "tasks", {
+      id: "alpha",
+      data: { title: "Alpha" },
+    })
+    const originalIngest = recordIndex.ingestFile.bind(recordIndex)
+    let entered!: () => void
+    let release!: () => void
+    const ingestEntered = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const continueIngest = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    recordIndex.ingestFile = async (spaceId, collectionId, recordId) => {
+      if (recordId === "alpha") {
+        entered()
+        await continueIngest
+      }
+      await originalIngest(spaceId, collectionId, recordId)
+    }
+    try {
+      const reconciling = recordIndex.reconcileCollection("meta", "tasks")
+      await ingestEntered
+      await createRecord("meta", "tasks", {
+        id: "mid-reconcile",
+        data: { title: "Created during reconcile" },
+      })
+      release()
+      await reconciling
+      expect(
+        recordIndex
+          .listCollection("meta", "tasks", true)
+          ?.map((record) => record.id)
+          .sort()
+      ).toEqual(["alpha", "mid-reconcile"])
+    } finally {
+      recordIndex.ingestFile = originalIngest
+      release()
+    }
+  })
+
+  it("the periodic sweep re-reads changed files and announces only the collections it changed", async () => {
+    // Trust fingerprints of files written moments ago.
+    setRacyFingerprintWindowForTests(0)
+    for (const [collectionId, recordId] of [
+      ["notes", "unchanged"],
+      ["ideas", "edited"],
+      ["plans", "kept"],
+    ] as const) {
+      await writeRecordCollectionSchema(
+        "meta",
+        buildRecordCollectionSchema({ id: collectionId, name: collectionId })
+      )
+      await createRecord("meta", collectionId, {
+        id: recordId,
+        data: { title: "Before" },
+      })
+    }
+    await runRecordReconcileSweep()
+    // Changes the watcher never reported: an edited record and a schema
+    // file that no longer parses.
+    writeRecordFileDirectly("meta", "ideas", "edited", { title: "After" })
+    writeFileSync(
+      join(workspaceDir, "spaces", "meta", "records", "plans", "schema.yaml"),
+      "fields: [broken\n"
+    )
+
+    const broadcasts: { spaceId: string; collectionId?: string }[] = []
+    const originalBroadcast = wsManager.broadcast.bind(wsManager)
+    wsManager.broadcast = ((spaceId, message) => {
+      broadcasts.push({
+        spaceId,
+        collectionId:
+          "collectionId" in message ? message.collectionId : undefined,
+      })
+    }) as typeof wsManager.broadcast
+    try {
+      await runRecordReconcileSweep()
+    } finally {
+      wsManager.broadcast = originalBroadcast
+    }
+    expect(
+      broadcasts.map((broadcast) => broadcast.collectionId).sort()
+    ).toEqual(["ideas", "plans"])
+    expect(
+      recordIndex.listCollection("meta", "ideas", true)?.[0]?.data["title"]
+    ).toBe("After")
   })
 })

@@ -10,149 +10,26 @@ import {
 import { startServer } from "./index.ts"
 import { wsManager } from "./ws.ts"
 import {
-  issueSessionCookie,
-  setOwnerPassword,
-  SESSION_COOKIE_NAME,
+  setOwnerPassword, issueSessionCookie, SESSION_COOKIE_NAME,
 } from "./session-store.ts"
 import { resolveParticipant } from "./participant-store.ts"
 import { postThreadMessage } from "./thread-service.ts"
 import { createToken, verifyToken, revokeToken, setTokenScopes } from "./token-store.ts"
 import {
   convertDocToMarkdownStorage,
-  getDocCollaborationCacheEpoch,
   writeDoc,
-  writeSpace,
+  writeSpace, getDocCollaborationCacheEpoch,
 } from "./store.ts"
 import {
   invalidateServerSettingsCache,
 } from "./settings-store.ts"
-import { Hono } from "hono"
+import { activateLocalTeams } from "./team-activation.ts"
+import { clearTeamAuthInstances, getTeamAuth } from "./team-auth.ts"
+import { closeTeamDatabases, currentTeamWorktable } from "./team-database.ts"
+import { findTeamMember } from "./team-members.ts"
+import { ownerIdentity } from "./auth.ts"
 import { getWorkspaceCollaborationEpoch } from "./collaboration-epoch.ts"
-import { clearTeamAuthInstances } from "./team-auth.ts"
-import { closeTeamDatabases } from "./team-database.ts"
-
-// Real-socket coverage of the exposed-surface gates: the WS/yjs upgrade gate, the
-// CORS split, and the server-refuses-without-password rule. Boots startServer on
-// an ephemeral port with WORKTABLE_REQUIRE_AUTH=1.
-
-let appDir: string
-let workspaceDir: string
-let savedRequireAuth: string | undefined
-let savedHost: string | undefined
-let savedPublicUrl: string | undefined
-const servers: ReturnType<typeof startServer>[] = []
-
-beforeEach(() => {
-  appDir = mkdtempSync(join(tmpdir(), "worktable-app-"))
-  workspaceDir = mkdtempSync(join(tmpdir(), "worktable-ws-"))
-  setAppDirOverride(appDir)
-  setWorkspaceRootOverride(workspaceDir)
-  savedRequireAuth = process.env["WORKTABLE_REQUIRE_AUTH"]
-  savedHost = process.env["HOST"]
-  savedPublicUrl = process.env["WORKTABLE_PUBLIC_URL"]
-  delete process.env["WORKTABLE_REQUIRE_AUTH"]
-  delete process.env["HOST"]
-  delete process.env["WORKTABLE_PUBLIC_URL"]
-  invalidateServerSettingsCache()
-})
-
-afterEach(async () => {
-  for (const s of servers.splice(0)) {
-    try {
-      await s.stop(true)
-    } catch {
-      // already stopped
-    }
-  }
-  if (savedRequireAuth === undefined)
-    delete process.env["WORKTABLE_REQUIRE_AUTH"]
-  else process.env["WORKTABLE_REQUIRE_AUTH"] = savedRequireAuth
-  if (savedHost === undefined) delete process.env["HOST"]
-  else process.env["HOST"] = savedHost
-  if (savedPublicUrl === undefined) delete process.env["WORKTABLE_PUBLIC_URL"]
-  else process.env["WORKTABLE_PUBLIC_URL"] = savedPublicUrl
-  invalidateServerSettingsCache()
-  clearTeamAuthInstances()
-  closeTeamDatabases()
-  setAppDirOverride(null)
-  setWorkspaceRootOverride(null)
-  for (const dir of [appDir, workspaceDir]) {
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-function boot(): { port: number } {
-  const server = startServer(0, "127.0.0.1")
-  servers.push(server)
-  return { port: server.port ?? 0 }
-}
-
-// Produce a valid session cookie value through the production issuer.
-async function makeCookie(): Promise<string> {
-  const app = new Hono()
-  app.get("/", async (c) => {
-    await issueSessionCookie(c)
-    return c.json({ ok: true })
-  })
-  const res = await app.fetch(new Request("https://localhost/"))
-  const setCookie = res.headers.get("Set-Cookie") ?? ""
-  const m = setCookie.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))
-  if (!m) throw new Error("no cookie")
-  return `${SESSION_COOKIE_NAME}=${m[1]}`
-}
-
-/**
- * Attempt a raw WebSocket upgrade against the server and resolve with the result:
- * "open" if the socket connected, or { status } from the HTTP rejection.
- */
-function tryUpgrade(
-  port: number,
-  path: string,
-  headers: Record<string, string>
-): Promise<{ ok: true } | { ok: false; status: number }> {
-  return new Promise((resolve) => {
-    const url = `ws://127.0.0.1:${port}${path}`
-    // Bun's WebSocket allows custom headers via the second arg's `headers`.
-    const ws = new WebSocket(url, { headers } as unknown as string[])
-    let settled = false
-    const done = (r: { ok: true } | { ok: false; status: number }) => {
-      if (settled) return
-      settled = true
-      try {
-        ws.close()
-      } catch {
-        // ignore
-      }
-      resolve(r)
-    }
-    ws.onopen = () => done({ ok: true })
-    ws.onerror = () => done({ ok: false, status: 403 })
-    ws.onclose = (ev) => {
-      // A handshake rejection closes before open. Treat any pre-open close as a
-      // rejection; the exact status is opaque to the WS client, so we report 403.
-      done({ ok: false, status: ev.code === 1000 ? 200 : 403 })
-    }
-    setTimeout(() => done({ ok: false, status: 0 }), 2000)
-  })
-}
-
-async function withCollaborationEpoch(path: string): Promise<string> {
-  const url = new URL(path, "http://worktable.test")
-  const [, route, spaceId, ...docSegments] = url.pathname.split("/")
-  if (route !== "yjs" || !spaceId || docSegments.length === 0) {
-    throw new Error(`Expected a Yjs doc path, received ${path}`)
-  }
-  const docPath = decodeURIComponent(docSegments.join("/"))
-  url.searchParams.set(
-    "collaborationEpoch",
-    await getWorkspaceCollaborationEpoch()
-  )
-  url.searchParams.set(
-    "collaborationCacheEpoch",
-    await getDocCollaborationCacheEpoch(spaceId, docPath)
-  )
-  return `${url.pathname}${url.search}`
-}
+import { Hono } from "hono"
 
 function openCollectingSocket(
   port: number,
@@ -212,6 +89,124 @@ function openCollectingSocket(
       reject(new Error("Authenticated WebSocket failed"))
     }
   })
+}
+
+async function withCollaborationEpoch(path: string): Promise<string> {
+  const url = new URL(path, "http://worktable.test")
+  const [, route, spaceId, ...docSegments] = url.pathname.split("/")
+  if (route !== "yjs" || !spaceId || docSegments.length === 0) {
+    throw new Error(`Expected a Yjs doc path, received ${path}`)
+  }
+  const docPath = decodeURIComponent(docSegments.join("/"))
+  url.searchParams.set(
+    "collaborationEpoch",
+    await getWorkspaceCollaborationEpoch()
+  )
+  url.searchParams.set(
+    "collaborationCacheEpoch",
+    await getDocCollaborationCacheEpoch(spaceId, docPath)
+  )
+  return `${url.pathname}${url.search}`
+}
+
+function tryUpgrade(
+  port: number,
+  path: string,
+  headers: Record<string, string>
+): Promise<{ ok: true } | { ok: false; status: number }> {
+  return new Promise((resolve) => {
+    const url = `ws://127.0.0.1:${port}${path}`
+    // Bun's WebSocket allows custom headers via the second arg's `headers`.
+    const ws = new WebSocket(url, { headers } as unknown as string[])
+    let settled = false
+    const done = (r: { ok: true } | { ok: false; status: number }) => {
+      if (settled) return
+      settled = true
+      try {
+        ws.close()
+      } catch {
+        // ignore
+      }
+      resolve(r)
+    }
+    ws.onopen = () => done({ ok: true })
+    ws.onerror = () => done({ ok: false, status: 403 })
+    ws.onclose = (ev) => {
+      // A handshake rejection closes before open. Treat any pre-open close as a
+      // rejection; the exact status is opaque to the WS client, so we report 403.
+      done({ ok: false, status: ev.code === 1000 ? 200 : 403 })
+    }
+    setTimeout(() => done({ ok: false, status: 0 }), 2000)
+  })
+}
+
+async function makeCookie(): Promise<string> {
+  const app = new Hono()
+  app.get("/", async (c) => {
+    await issueSessionCookie(c)
+    return c.json({ ok: true })
+  })
+  const res = await app.fetch(new Request("https://localhost/"))
+  const setCookie = res.headers.get("Set-Cookie") ?? ""
+  const m = setCookie.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))
+  if (!m) throw new Error("no cookie")
+  return `${SESSION_COOKIE_NAME}=${m[1]}`
+}
+
+// Real-socket coverage of the exposed-surface gates: the WS/yjs upgrade gate, the
+// CORS split, and the server-refuses-without-password rule. Boots startServer on
+// an ephemeral port with WORKTABLE_REQUIRE_AUTH=1.
+
+let appDir: string
+let workspaceDir: string
+let savedRequireAuth: string | undefined
+let savedHost: string | undefined
+let savedPublicUrl: string | undefined
+const servers: ReturnType<typeof startServer>[] = []
+
+beforeEach(() => {
+  appDir = mkdtempSync(join(tmpdir(), "worktable-app-"))
+  workspaceDir = mkdtempSync(join(tmpdir(), "worktable-ws-"))
+  setAppDirOverride(appDir)
+  setWorkspaceRootOverride(workspaceDir)
+  savedRequireAuth = process.env["WORKTABLE_REQUIRE_AUTH"]
+  savedHost = process.env["HOST"]
+  savedPublicUrl = process.env["WORKTABLE_PUBLIC_URL"]
+  delete process.env["WORKTABLE_REQUIRE_AUTH"]
+  delete process.env["HOST"]
+  delete process.env["WORKTABLE_PUBLIC_URL"]
+  invalidateServerSettingsCache()
+})
+
+afterEach(async () => {
+  for (const s of servers.splice(0)) {
+    try {
+      await s.stop(true)
+    } catch {
+      // already stopped
+    }
+  }
+  if (savedRequireAuth === undefined)
+    delete process.env["WORKTABLE_REQUIRE_AUTH"]
+  else process.env["WORKTABLE_REQUIRE_AUTH"] = savedRequireAuth
+  if (savedHost === undefined) delete process.env["HOST"]
+  else process.env["HOST"] = savedHost
+  if (savedPublicUrl === undefined) delete process.env["WORKTABLE_PUBLIC_URL"]
+  else process.env["WORKTABLE_PUBLIC_URL"] = savedPublicUrl
+  invalidateServerSettingsCache()
+  clearTeamAuthInstances()
+  closeTeamDatabases()
+  setAppDirOverride(null)
+  setWorkspaceRootOverride(null)
+  for (const dir of [appDir, workspaceDir]) {
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function boot(): { port: number } {
+  const server = startServer(0, "127.0.0.1")
+  servers.push(server)
+  return { port: server.port ?? 0 }
 }
 
 describe("WS upgrade gate", () => {
@@ -635,5 +630,40 @@ describe("local access boundary model", () => {
     expect(control.status).toBe(200)
     expect(await control.text()).toContain("SYNTHETIC_BOUNDARY_CONTENT")
     expect((await tryUpgrade(port, await withCollaborationEpoch(`/yjs/demo/private?token=${encodeURIComponent(token)}`), {})).ok).toBe(false)
+  })
+})
+
+it("fences browser realtime reconnects to the named member whose drafts the tab holds", async () => {
+  ensureWorkspaceManifest()
+  const password = "Synthetic-realtime-team-123"
+  const authOrigin = "http://127.0.0.1"
+  await activateLocalTeams(authOrigin, { name: "Alice", email: "alice@example.test", password }, ownerIdentity())
+  const auth = await getTeamAuth(authOrigin)
+  const signedIn = await auth.api.signInEmail({body: {email: "alice@example.test", password}, returnHeaders: true})
+  const memberId = findTeamMember(signedIn.response.user.id)!.id
+  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
+  const { port } = boot()
+  const headers = { Cookie: cookie, Origin: `http://127.0.0.1:${port}` }
+  expect((await tryUpgrade(port, "/ws?scope=threads", headers)).ok).toBe(false)
+  expect((await tryUpgrade(port, "/ws?scope=threads&memberId=another-member", headers)).ok).toBe(false)
+  expect((await tryUpgrade(port, `/ws?scope=threads&memberId=${memberId}`, headers)).ok).toBe(true)
+  expect(currentTeamWorktable()).not.toBeNull()
+})
+
+describe("CORS split", () => {
+
+  it("/mcp stays origin:* with no credentials even when exposed", async () => {
+    await setOwnerPassword("owner-password")
+    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
+    const { port } = boot()
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://evil.example.com",
+        "Access-Control-Request-Method": "POST",
+      },
+    })
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).toBeNull()
   })
 })

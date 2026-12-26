@@ -219,6 +219,20 @@ async def test_runs_a_message_only_for_an_author_the_owner_allows(access, author
         assert "Hermes" in tools.messages[0]
 
 
+@pytest.mark.parametrize("author", [SAM, OWNER])
+async def test_an_author_the_thread_does_not_list_is_never_trusted(author):
+    # Not even under the owner's id: the owner is a person the thread lists.
+    tools, dispatcher = FakeTools(), FakeDispatcher()
+    delivery = claimed(author=author, connected_by=said(author=OWNER))
+    delivery["thread"]["members"] = [member for member in delivery["thread"]["members"] if member["id"] != author]
+    everyone = Access(OWNER, trust_all_members=True, trust_all_agents=True)
+
+    await connector(tools, dispatcher, access=everyone).handle(delivery)
+
+    assert dispatcher.turns == []
+    assert [failure["code"] for failure in tools.failures] == ["NOT_OWNER"]
+
+
 async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():
     tools = FakeTools()
     store = DeliveryStore(MemoryState())
@@ -242,6 +256,27 @@ async def test_a_turn_interrupted_by_shutdown_waits_for_hermes_to_resume_it():
 
     assert restarted.turns == []
     assert [reply["body"] for reply in tools.replies] == ["Resumed answer."]
+
+
+async def test_drops_hermes_pause_on_a_handed_back_turn_and_runs_it_never_posting_the_notice():
+    tools = FakeTools()
+    store = DeliveryStore(MemoryState())
+    store.begin("atlas/thr_1", "atlas/thr_1/msg_1", {})
+    # Hermes paused the chat for the turn lost in its restart.
+    paused = TurnError("HERMES_PAUSED", "Hermes paused this conversation after a restart", retryable=False)
+    dispatcher = FakeDispatcher([paused, "Dropped the lost turn.", "Answer after restart."])
+
+    await connector(tools, dispatcher, store).handle({**claimed(lease_id="lease_2"), "interrupted": True})
+
+    assert [turn.body.splitlines()[-1] for turn in dispatcher.turns] == [
+        "Summarize the launch plan",
+        "/discard",
+        "Summarize the launch plan",
+    ]
+    assert "stopped before you finished" in dispatcher.turns[0].body
+    assert [turn.control for turn in dispatcher.turns] == [False, True, False]
+    assert [reply["body"] for reply in tools.replies] == ["Answer after restart."]
+    assert tools.failures == []
 
 
 async def test_reads_a_turn_whole_ends_it_quietly_and_reads_what_others_wrote_before_posting_again():

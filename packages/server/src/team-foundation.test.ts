@@ -8,12 +8,12 @@ import {
   INVITATION_HEADER,
   LINKED_ASSERTION_HEADER,
   LINKED_ASSERTION_ISSUER,
-  LINKED_ASSERTION_TYPE,
+  LINKED_ASSERTION_TYPE, ACTOR_HEADERS,
 } from "@worktable/hosted-contract"
 import { createHash } from "node:crypto"
 import { createLinkedIngress } from "./linked-ingress.ts"
 import { Hono } from "hono"
-import { trustedLocalIdentity, verifyBearer } from "./auth.ts"
+import { trustedLocalIdentity, verifyBearer, gatewayAgentIdentity } from "./auth.ts"
 import { apiErrorResponse } from "./api-error-response.ts"
 import { teamRouter } from "./routes/team.ts"
 import { teamAuthRouter } from "./routes/team-auth.ts"
@@ -33,7 +33,7 @@ import {
   createTeamAgentConnection,
   disconnectTeamAgentConnection,
   listTeamAgentConnections,
-  updateTeamAgentConnection,
+  updateTeamAgentConnection, disconnectedSignIns,
 } from "./team-agent-connections.ts"
 import { updateTeamAgent } from "./team-policy.ts"
 import { resolveCloudTeamAgentCredential } from "./team-cloud.ts"
@@ -117,6 +117,7 @@ import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { answerPanelRequest } from "./mcp/panel/api.ts"
 import { panelPerson, type PanelPerson } from "./mcp/panel/person.ts"
 import type { SetupItemId } from "@worktable/types/setup"
+import { widgetsRouter } from "./routes/widgets.ts"
 
 let root: string
 const origin = "http://localhost:7481"
@@ -993,6 +994,49 @@ describe("team foundation", () => {
     }
   })
 
+  test("a team agent reads the comments sent to it through its own credential", async () => {
+    const { owner } = await setup()
+    const agent = createTeamAgent(
+      { name: "Finn", platform: "claude-code", ownership: "personal" },
+      owner
+    )
+    bindTeamAgentCredential(agent.id, "local-token:finn", owner)
+    const finn = resolveTeamAgentCredential({
+      ...owner,
+      team: undefined,
+      agent: "claude-code",
+      principal: { id: "local-token:finn", type: "agent", displayName: "Finn" },
+    })!
+    const { resolveParticipant } = await import("./participant-store.ts")
+    const { pendingList } = await import("./pending-list.ts")
+    const { participant } = await resolveParticipant(finn)
+    await writeDoc("original", "brief", "# Brief\n\nShip in May.\n")
+    await pendingList()
+    await runWithTeamIdentity(owner, () =>
+      createAnnotation("original", {
+        target: { type: "doc", docPath: "brief" },
+        category: "comment",
+        body: "Can we ship in April?",
+        author: { type: "user", id: owner.principal.id },
+        to: [{ id: participant.id, kind: "agent", name: "Finn" }],
+      })
+    )
+    // MCP hands the dispatcher only part of the identity; the read must
+    // still see the team binding the request was authenticated with.
+    const pending = await runWithTeamIdentity(finn, () =>
+      dispatchOperation(
+        "workspace.pending",
+        { mode: "count" },
+        {
+          identity: { agent: finn.agent, principal: finn.principal },
+          scopes: finn.scopes,
+          surface: "preview",
+        }
+      )
+    )
+    expect(pending).toMatchObject({ count: 1 })
+  })
+
   test("a team agent's event subscription delivers through its credential and stops once it is disconnected", async () => {
     const { owner } = await setup()
     const agent = createTeamAgent(
@@ -1240,6 +1284,149 @@ describe("team foundation", () => {
       clock.mockRestore()
     }
   })
+
+
+  test("deliveries wait while an agent cannot reply in their Space and arrive when access returns", async () => {
+    const { owner } = await setup()
+    const location = { kind: "space" as const, spaceId: "original" }
+    const agent = createTeamAgent(
+      { name: "Responder", platform: "codex", ownership: "team" },
+      owner
+    )
+    const { createToken } = await import("./token-store.ts")
+    const credential = await createToken({
+      agent: "codex",
+      scopes: ["threads:read", "threads:write"],
+    })
+    bindTeamAgentCredential(agent.id, credential.metadata.principal.id, owner)
+    const grant = (grants: Parameters<typeof setSpaceAccessPolicy>[0]["grants"]) =>
+      setSpaceAccessPolicy(
+        { spaceId: "original", visibility: "restricted", grants },
+        owner
+      )
+    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
+    const recipient = (await listThreadParticipants(owner, location)).find(
+      (participant) => participant.name === "Responder"
+    )!
+    await runWithTeamIdentity(owner, () =>
+      postThreadMessage(owner, {
+        location,
+        to: recipient.id,
+        body: "Please reply when you can",
+        idempotencyKey: crypto.randomUUID(),
+      })
+    )
+    const responder = resolveTeamAgentCredential({
+      ...credential.metadata,
+      credentialClass: "local",
+    } as TokenIdentity)!
+    const claim = () =>
+      runWithTeamIdentity(responder, () =>
+        claimNextThreadDelivery(responder, 0, 2)
+      )
+    grant([])
+    // Losing access hides the request without retiring it.
+    expect(await claim()).toBeNull()
+    grant([{ subjectType: "agent", subjectId: agent.id, access: "edit" }])
+    const delivered = await claim()
+    expect(delivered?.message.body).toBe("Please reply when you can")
+  })
+})
+
+test("a member's Cloud sign-in that they disconnected reconnects only after the gateway saw it approved again", async () => {
+  const { member, owner } = await setup()
+  const issuer = "https://identity.example.test"
+  const worktable = currentTeamWorktable()!
+  requireTeamDatabase()
+    .query(
+      "INSERT INTO wt_identity_bindings(worktable_id, issuer, subject, user_id, company_id) VALUES (?, ?, ?, ?, NULL)"
+    )
+    .run(worktable.id, issuer, "user_bob", member.team!.userId!)
+  advanceTeamPolicy(worktable.id)
+  // As a verified Cloud token for Bob's Claude Code reaches the runtime.
+  const signIn = (credentialIssuedAt: number): TokenIdentity => ({
+    ...owner,
+    team: undefined,
+    agent: "https://claude.ai/oauth/claude-code-client-metadata",
+    scopes: ["docs:read"],
+    credentialIssuedAt,
+    principal: {
+      id: "oauth:claude-code:user_bob",
+      type: "agent",
+      displayName: "Claude Code",
+      authorizedBy: "workos:user_bob",
+    },
+  })
+  const second = (offset: number) =>
+    Math.floor(Date.now() / 1000) * 1000 + offset * 1000
+  const first = await resolveCloudTeamAgentCredential(signIn(second(-60)), issuer)
+  const agentId = first!.team!.agentId!
+  await runWithTeamIdentity(member, () =>
+    disconnectTeamAgentConnection(agentId)
+  )
+  expect(disconnectedSignIns(agentId)).toEqual(["oauth:claude-code:user_bob"])
+
+  const previous = process.env["WORKTABLE_AGENT_AUTO_RECONNECT"]
+  const clock = spyOn(Date, "now").mockReturnValue(second(5))
+  try {
+    const later = second(5)
+    // Off by default: even an approved sign-in waits for Reconnect.
+    expect(await resolveCloudTeamAgentCredential(signIn(later), issuer, later)).toBeNull()
+    process.env["WORKTABLE_AGENT_AUTO_RECONNECT"] = "1"
+    // A new token alone isn't an approval: refresh mints one too.
+    expect(await resolveCloudTeamAgentCredential(signIn(later), issuer)).toBeNull()
+    // Neither is a fence the gateway crossed before this disconnect.
+    expect(
+      await resolveCloudTeamAgentCredential(signIn(later), issuer, second(-120))
+    ).toBeNull()
+    // A token from before the disconnect never comes back.
+    expect(
+      await resolveCloudTeamAgentCredential(signIn(second(-60)), issuer, later)
+    ).toBeNull()
+    const back = await resolveCloudTeamAgentCredential(signIn(later), issuer, later)
+    expect(back?.team?.agentId).toBe(agentId)
+    expect(disconnectedSignIns(agentId)).toEqual([])
+    // Cloud keeping its Auto-reply subscribed, with no token of the agent's,
+    // meets the same fence: it passes with the time the gateway saw it
+    // approved again, and not without.
+    const viaGateway = (reauthorizedAt?: number) => {
+      const saved = ["WORKTABLE_HOSTED", "WORKTABLE_CLOUD_ROUTED", "WORKTABLE_GATEWAY_SECRET"].map(
+        (name) => [name, process.env[name]] as const
+      )
+      Object.assign(process.env, {
+        WORKTABLE_HOSTED: "1",
+        WORKTABLE_CLOUD_ROUTED: "1",
+        WORKTABLE_GATEWAY_SECRET: "gateway-secret-for-tests-0123456789abcdef",
+      })
+      try {
+        return gatewayAgentIdentity(
+          new Request(`${origin}/api/route/auto-reply`, {
+            method: "POST",
+            headers: {
+              [GATEWAY_HEADER]: "gateway-secret-for-tests-0123456789abcdef",
+              [ACTOR_HEADERS.ID]: "oauth:claude-code:user_bob",
+              [ACTOR_HEADERS.TYPE]: "agent",
+              [ACTOR_HEADERS.NAME]: "Claude Code",
+              [ACTOR_HEADERS.AUTHORIZED_BY]: "workos:user_bob",
+              ...(reauthorizedAt ? { [ACTOR_HEADERS.REAUTHORIZED_AT]: String(reauthorizedAt) } : {}),
+            },
+          })
+        )
+      } finally {
+        for (const [name, value] of saved)
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+      }
+    }
+    expect(viaGateway()).toBeNull()
+    expect(viaGateway(later)?.team?.agentId).toBe(agentId)
+    // Its tokens from before the disconnect stay out.
+    expect(resolveTeamAgentCredential(signIn(second(-60)))).toBeNull()
+  } finally {
+    clock.mockRestore()
+    if (previous === undefined) delete process.env["WORKTABLE_AGENT_AUTO_RECONNECT"]
+    else process.env["WORKTABLE_AGENT_AUTO_RECONNECT"] = previous
+  }
 })
 
 test("a member's agent asks to join and works only once an owner or admin approves it, at the access they chose", async () => {
@@ -1449,6 +1636,76 @@ test("a member's agent asks to join and works only once an owner or admin approv
     if (previous === undefined) delete process.env["WORKTABLE_MCP_PREVIEW"]
     else process.env["WORKTABLE_MCP_PREVIEW"] = previous
   }
+})
+
+test("an HTML Doc reads Records for members with read access and writes only for editors", async () => {
+  const { owner, member, bobHeaders } = await setup()
+  setSpaceAccessPolicy(
+    {
+      spaceId: "original",
+      visibility: "restricted",
+      grants: [
+        {
+          subjectType: "member",
+          subjectId: member.team!.memberId!,
+          access: "read",
+        },
+      ],
+    },
+    owner
+  )
+  await runWithTeamIdentity(owner, async () => {
+    await dispatchOperation("records.upsert_collection", {
+      spaceId: "original",
+      collectionId: "tasks",
+      fields: { title: { type: "string" } },
+    })
+    await dispatchOperation("records.create", {
+      spaceId: "original",
+      collectionId: "tasks",
+      recordId: "first",
+      data: { title: "First" },
+    })
+    await dispatchOperation("html.create", {
+      lifetime: "durable",
+      spaceId: "original",
+      id: "board",
+      name: "Board",
+      html: "<main><h1>Board</h1></main>",
+      permissions: { records: { tasks: { read: true, create: true } } },
+    })
+  })
+  const app = new Hono()
+  app.onError(
+    (error) =>
+      new Response(error.message, {
+        status: error instanceof TeamAccessError ? 403 : 500,
+      })
+  )
+  app.use("/api/*", trustedLocalIdentity())
+  app.route("/api/spaces/:spaceId/widgets", widgetsRouter)
+  const bridge = (path: string, method: string, body: unknown) =>
+    app.request(`${origin}/api/spaces/original/widgets/board${path}`, {
+      method,
+      headers: { Cookie: bobHeaders.get("Cookie")!, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+
+  // The bridge sends queries as POST; they are reads.
+  const query = await bridge("/records/tasks/query", "POST", {})
+  expect(query.status).toBe(200)
+  expect(
+    ((await query.json()) as { records: { id: string }[] }).records.map(
+      (record) => record.id
+    )
+  ).toEqual(["first"])
+  expect(
+    (await bridge("/records/tasks", "POST", { data: { title: "Second" } }))
+      .status
+  ).toBe(403)
+  expect((await bridge("/state", "PUT", { state: { seen: true } })).status).toBe(
+    403
+  )
 })
 
 test("HTTP requires named members, admits an invitation once, and binds minted credentials to the inviting member", async () => {
@@ -2129,6 +2386,60 @@ test("content replacement retires old Space grants and lets a reused Space acqui
   expect(canAccessSpace("original", "read", agentIdentity)).toBe(false)
 })
 
+test("re-pairing an installation keeps its agent and retires the previous credential", async () => {
+  const { member, owner } = await setup()
+  const { pairingRouter } = await import("./routes/pairing.ts")
+  const { createPairingSession, getPairingSession } = await import("./pairing-store.ts")
+  const { registerTeamPairing } = await import("./team-pairing.ts")
+  const { verifyToken } = await import("./token-store.ts")
+  const app = new Hono().route("/api/pairing", pairingRouter)
+  const request = (path: string, body: unknown, token?: string) =>
+    app.request(`${origin}/api/pairing/${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  const pair = async (identity: TokenIdentity) => {
+    const pairing = await createPairingSession({
+      client: "codex",
+      target: { kind: "mcp-client", client: "codex", icon: "sparkles" },
+      scopes: ["docs:read"],
+      mcpUrl: `${origin}/mcp`,
+    })
+    registerTeamPairing(
+      pairing.session.id,
+      { name: "Laptop Codex", platform: "codex", expiresAt: pairing.session.expiresAt },
+      identity
+    )
+    const redeemed = await request("redeem", { code: pairing.code, hostname: "laptop" })
+    expect(redeemed.status).toBe(200)
+    const { token } = (await redeemed.json()) as { token: string }
+    expect((await request("complete", { code: pairing.code }, token)).status).toBe(200)
+    // The pairing names the agent it connected, as the agent list does.
+    const agentId = resolveTeamAgentCredential((await verifyToken(token))!)!.team!.agentId!
+    expect((await getPairingSession(pairing.session.id))?.connectionId).toBe(agentId)
+    return token
+  }
+  const first = await pair(member)
+  const firstAgent = resolveTeamAgentCredential((await verifyToken(first))!)!
+  const second = await pair(member)
+  expect(await verifyToken(first)).toBeNull()
+  const secondAgent = resolveTeamAgentCredential((await verifyToken(second))!)!
+  expect(secondAgent.team?.agentId).toBe(firstAgent.team?.agentId)
+  const agents = (await runWithTeamIdentity(member, listTeamAgentConnections))
+    .filter((agent) => agent.id === secondAgent.team?.agentId)
+  expect(agents).toHaveLength(1)
+  expect(agents[0]!.icon).toBe("sparkles")
+  // Another member pairing the same kind of installation gets their own agent.
+  const ownerToken = await pair(owner)
+  const ownerAgent = resolveTeamAgentCredential((await verifyToken(ownerToken))!)!
+  expect(ownerAgent.team?.agentId).not.toBe(secondAgent.team?.agentId)
+  expect(await verifyToken(second)).not.toBeNull()
+})
+
 test("access follows changes made through another database connection", async () => {
   const { owner, member } = await setup()
   const { Database } = await import("bun:sqlite")
@@ -2171,6 +2482,28 @@ test("access follows changes made through another database connection", async ()
   renameSync(`${teamDatabasePath()}.copy`, teamDatabasePath())
   await nextTurn()
   expect(() => currentTeamWorktable()).toThrow("restart after recovery")
+})
+
+test("an owner who already has a password keeps it for their account", async () => {
+  const { setOwnerPassword } = await import("./session-store.ts")
+  await setOwnerPassword(password)
+  const activated = await activateLocalTeams(
+    origin,
+    { name: "Alice", email: "alice@example.test" },
+    {
+      user: "owner",
+      workspace: join(root, "workspace"),
+      credentialClass: "local",
+      scopes: ["*"],
+      agent: null,
+      principal: { id: "local:owner", type: "human", displayName: "Owner" },
+    }
+  )
+  expect(activated.member.role).toBe("owner")
+  const signedIn = await (await getTeamAuth(origin)).api.signInEmail({
+    body: { email: "alice@example.test", password },
+  })
+  expect(signedIn.user.email).toBe("alice@example.test")
 })
 
 test("self-hosted recovery issues single-use reset links and explicit operator grants", async () => {

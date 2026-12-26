@@ -1011,6 +1011,56 @@ describe("share links", () => {
     }
   })
 
+  it("shows only the Space images an HTML Doc names, on static and live links", async () => {
+    await useHtmlStorageV2()
+    const policy = (await (await send("GET", "/api/shares/policy")).json())
+      .policy as SharingPolicy
+    expect(
+      (await send("PUT", "/api/shares/policy", { ...policy, liveLinks: true }))
+        .status
+    ).toBe(200)
+    const docs = join(workspaceDir, "spaces", "space", "docs")
+    await mkdir(join(docs, "board", "img"), { recursive: true })
+    await writeFile(join(docs, "board", "img", "shot.png"), "shot image")
+    await writeFile(join(docs, "board", "img", "other.png"), "other image")
+    noteSpaceChanged("space")
+    const created = await createHtmlDocument({
+      spaceId: "space",
+      explicitId: "board/status",
+      name: "Status",
+      html: '<main><img src="img/shot.png" alt="Shot"><script>const later = "img/other.png"</script></main>',
+      // Written by someone who can read the Space's files.
+      spaceImages: true,
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    expect(created.error).toBeUndefined()
+    const frameOf = async (token: string) => {
+      const outer = (await (await view(token)).json()) as {
+        contentTicket: string
+      }
+      return (await view(outer.contentTicket, "/public/share/content")).text()
+    }
+    const shot = Buffer.from("shot image").toString("base64")
+    const live = await createLink("board/status", { grant: { version: 1 } }, "html")
+    const links = [await createLink("board/status", {}, "html"), live]
+    for (const { token } of links) {
+      const html = await frameOf(token)
+      expect(html).toContain(`data:image/png;base64,${shot}`)
+      expect(html).not.toContain(Buffer.from("other image").toString("base64"))
+    }
+    // Archived, it leaves both pages at their next view.
+    await setRegisteredDocumentArchived({
+      spaceId: "space",
+      path: "board/img/shot.png",
+      archived: true,
+      archivedBy: "test",
+    })
+    for (const { token } of links) {
+      expect(await frameOf(token)).not.toContain(shot)
+    }
+  })
+
   it("ends links when their document is removed or archived on disk, or the workspace is replaced", async () => {
     await writeDoc("space", "external", "# Original")
     await writeDoc("space", "shelved", "# Shelved")
@@ -1612,5 +1662,93 @@ describe("share link views", () => {
     sweepShareViews(Date.now() + 91 * 24 * 60 * 60 * 1000)
     expect(shareViewSummaries([id]).get(id)).toBeUndefined()
     db.close()
+  })
+
+  it("counts people's views of a live link, not fetches, reloads, previews or automation", async () => {
+    const { id, token } = await liveLink()
+    const a = { "x-worktable-view-visitor": digest("browser a") }
+    const b = { "x-worktable-view-visitor": digest("browser b") }
+
+    // Only the gateway reports views.
+    expect((await report(token, start("forged"), a, "wrong")).status).toBe(403)
+
+    // A HEAD request and a chat app's preview fetch aren't someone opening it.
+    await app().request("/public/share", {
+      method: "HEAD",
+      headers: { "x-worktable-share-capability": token },
+    })
+    await app().request("/public/share", {
+      headers: {
+        "x-worktable-share-capability": token,
+        "x-worktable-view-preview": "slack",
+      },
+    })
+    flushShareLinkUse()
+    expect(getShareLink(id)?.lastUsedAt).toBeNull()
+
+    const first = await report(token, start("a-first"), a)
+    expect(await first.json()).toEqual({ counted: true, first: true })
+    // A repeat, a later update and a reload within 30 minutes add no view.
+    expect(await (await report(token, start("a-first"), a)).json()).toEqual({
+      counted: false,
+      first: false,
+    })
+    await report(
+      token,
+      { ...start("a-first"), kind: "update", visible: 240, input: true },
+      a
+    )
+    expect(await (await report(token, start("a-reload"), a)).json()).toEqual({
+      counted: false,
+      first: false,
+    })
+    // A second browser counts, even from the same office on the same day.
+    const day = { "x-worktable-view-day": digest("office today") }
+    expect(
+      (await (await report(token, start("b-first"), { ...b, ...day })).json())
+        .counted
+    ).toBe(true)
+    // Do Not Track or GPC: a view with no identifier, never another person.
+    expect((await (await report(token, start("private"))).json()).counted).toBe(
+      true
+    )
+    // What looks automated is kept, but left out of the counts.
+    await report(token, start("bot", { webdriver: true }), {
+      "x-worktable-view-visitor": digest("headless"),
+    })
+    await report(token, start("scan", { visible: 6 }), {
+      "x-worktable-view-visitor": digest("scanner"),
+      "x-worktable-view-network": "cloud",
+    })
+    // A scanner's quick load never makes a real reader's view a reload.
+    const proxied = {
+      "x-worktable-view-visitor": digest("behind a proxy"),
+      "x-worktable-view-network": "cloud",
+    }
+    await report(token, start("proxy-scan"), proxied)
+    expect(
+      (await (await report(token, start("proxy-read", { input: true }), proxied)).json())
+        .counted
+    ).toBe(true)
+    // A preview is noted once per app and day, never as a view.
+    for (let sent = 0; sent < 2; sent++)
+      await report(token, { kind: "preview" }, {
+        "x-worktable-view-preview": "slack",
+      })
+
+    const { shareViewSummaries } = await import("./share-views.ts")
+    expect(shareViewSummaries([id]).get(id)).toEqual({
+      views: 4,
+      people: 3,
+      lastViewAt: expect.any(Number),
+      returning: 0,
+      latest: { country: null, region: null, organization: null, source: null },
+    })
+    // Agents get the evidence without digests or names.
+    const { htmlShareLinkViews } = await import("./mcp/share-link-views.ts")
+    const forAgent = await htmlShareLinkViews("space", "board/signals")
+    expect(forAgent).toHaveLength(1)
+    expect(forAgent[0]).toMatchObject({ viewCount: 4, people: 3 })
+    expect(JSON.stringify(forAgent)).not.toContain(digest("browser a"))
   })
 })

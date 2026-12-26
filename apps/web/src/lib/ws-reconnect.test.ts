@@ -170,6 +170,31 @@ describe("Space events in the query cache", () => {
     }
   })
 
+  it("joins a read in flight and follows it with one more, however many changes arrive", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const releases: Array<() => void> = []
+    const docs = watched(queryClient, docQueryKeys.docs("space-burst"), [], () =>
+      new Promise((resolve) => releases.push(() => resolve([])))
+    )
+    const change = { type: "doc_update", spaceId: "space-burst" }
+
+    applySpaceEvent(queryClient, "space-burst", change)
+    applySpaceEvent(queryClient, "space-burst", change)
+    applySpaceEvent(queryClient, "space-burst", change)
+    expect(docs.reads).toBe(1)
+
+    // The first read may predate the later changes, so exactly one follows.
+    releases.shift()!()
+    for (let tick = 0; tick < 10 && releases.length === 0; tick++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    expect(docs.reads).toBe(2)
+    releases.shift()!()
+    await settle(queryClient)
+    expect(docs.reads).toBe(2)
+    docs.unsubscribe()
+  })
+
   it("revalidates only the reconnected Space's lists on screen", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const spaces = watched(queryClient, queryKeys.spaces, [])

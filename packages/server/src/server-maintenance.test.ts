@@ -18,7 +18,7 @@ import {
   setWorkspaceRootOverride,
 } from "./workspace.ts"
 import { writeDoc } from "./store.ts"
-import { inspectWorkspaceSnapshot } from "./workspace-snapshot.ts"
+import { inspectWorkspaceSnapshot, writeWorkspaceSnapshot } from "./workspace-snapshot.ts"
 import {
   restoreLiveWorkspaceSnapshot,
   finalizeCommittedTeamSnapshotRestore,
@@ -222,4 +222,44 @@ describe("server maintenance entrypoint", () => {
     await finalizeCommittedTeamSnapshotRestore(legacyJob.id)
     expect(visitorCommentsCheckpoint()).toBeNull()
   }, 15_000)
+
+  it("delivers a large result whole through a pipe", async () => {
+    // A manifest larger than a pipe takes at once.
+    const docs = join(workspace, "spaces", "notes", "docs")
+    const longName = "with-a-longer-name-".repeat(10)
+    for (let index = 0; index < 700; index++)
+      await writeFile(join(docs, `note-${index}-${longName}.md`), "#\n")
+    const capture = join(root, "capture")
+    const manifest = await writeWorkspaceSnapshot(capture)
+    // Nothing the server says as it loads may join the result.
+    const staticDir = join(root, "web")
+    await mkdir(staticDir)
+    await writeFile(join(staticDir, "_shell.html"), "<!doctype html>")
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "index.ts"),
+        "workspace-snapshot-inspect",
+        capture,
+        manifest.workspaceId,
+      ],
+      {
+        env: {
+          ...process.env,
+          WORKTABLE_WORKSPACE: workspace,
+          WORKTABLE_APP_DIR: join(root, "app"),
+          WORKTABLE_STATIC_DIR: staticDir,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      }
+    )
+    const [exitCode, stdout] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+    ])
+    expect(exitCode).toBe(0)
+    expect(stdout.length).toBeGreaterThan(200_000)
+    expect(JSON.parse(stdout).files).toHaveLength(manifest.files.length)
+  }, 60_000)
 })

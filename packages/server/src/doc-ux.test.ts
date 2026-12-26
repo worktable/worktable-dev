@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   writeSpace,
-  readDoc,
+  readDoc, readSpace,
 } from "./store.ts";
 import {
   ensureWorkspaceManifest,
@@ -264,6 +264,19 @@ describe("doc UX routes", () => {
       expect(
         (await req(app, "POST", "/api/spaces/doc-ux-space/docs/annotated-rich/convert-to-markdown")).status
       ).toBe(422);
+    });
+  });
+
+  describe("PUT /api/spaces/:spaceId/doc-order", () => {
+    it("survives an unrelated space metadata update", async () => {
+      await req(app, "PUT", "/api/spaces/doc-ux-space/doc-order", {
+        order: ["b", "a"],
+      });
+      await req(app, "PUT", "/api/spaces/doc-ux-space", { name: "Renamed" });
+
+      const onDisk = await readSpace("doc-ux-space");
+      expect(onDisk.data?.name).toBe("Renamed");
+      expect(onDisk.data?.settings["docOrder"]).toEqual(["b", "a"]);
     });
   });
 });

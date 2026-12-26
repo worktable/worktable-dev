@@ -9,6 +9,7 @@ import {
   stat,
   symlink,
   writeFile,
+  rename,
 } from "node:fs/promises"
 import { createWriteStream } from "node:fs"
 import { tmpdir } from "node:os"
@@ -28,11 +29,77 @@ import {
   isWorkspaceExportV2,
   writeWorkspaceExportV2,
   type WorkspaceExportV2Manifest,
+  WORKSPACE_EXPORT_V2_MAX_EXPANDED_BYTES,
+  WORKSPACE_EXPORT_V2_MAX_ARCHIVE_BYTES,
+  WORKSPACE_EXPORT_V2_MAX_ARCHIVE_ENTRIES,
 } from "./workspace-transfer-v2.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts"
+import { storageLimitBytes, storageTotalLimitBytes, storageGraceBytes } from "./storage-limit.ts"
+import { WorkspaceExportPathError } from "./workspace-package-path.ts"
+
+async function addV2Generation(
+  createdAt: string,
+  suffix: string,
+  meaningful = false,
+  documentId = "doc_VVVVVVVVVVVVVVVVVVVVVV" as DocumentId
+): Promise<string> {
+  const generationId = `${createdAt.replace(
+    /[:.]/g,
+    "-"
+  )}-000000-${suffix.padEnd(8, "0").slice(0, 8)}`
+  await writeDocumentGenerationV2({
+    workspaceRoot: source,
+    spaceId: "notes",
+    documentId,
+    generationId,
+    logicalPath: "welcome-v2",
+    format: { id: BUILTIN_DOCUMENT_FORMATS.markdown, sourceVersion: 1 },
+    operation: meaningful ? "checkpoint" : "update",
+    createdAt,
+    createdBy: "test",
+    source: "history-policy",
+    ...(meaningful
+      ? { checkpoint: { meaningful: true, kind: "manual" as const } }
+      : {}),
+    authoredSource: {
+      kind: "file",
+      entries: [{ path: "document.md", bytes: Buffer.from(suffix) }],
+    },
+  })
+  return `versions/notes/documents/${documentId}/${generationId}`
+}
+
+async function addVersion(
+  createdAt: string,
+  suffix: string,
+  meaningful = false
+): Promise<string> {
+  const id = `${createdAt.replace(
+    /[:.]/g,
+    "-"
+  )}-000000-${suffix.padEnd(8, "0").slice(0, 8)}`
+  const path = join(
+    source,
+    "versions",
+    "notes",
+    "docs",
+    "welcome",
+    `${id}.json`
+  )
+  await mkdir(join(path, ".."), { recursive: true })
+  await writeFile(
+    path,
+    `${JSON.stringify({
+      createdAt,
+      checkpoint: { meaningful },
+      content: `Version ${suffix}`,
+    })}\n`
+  )
+  return `versions/notes/docs/welcome/${id}.json`
+}
 
 let root: string
 let source: string
@@ -296,6 +363,150 @@ describe("workspace export v2", () => {
     expect(restoredPaths.filter((path) => path.includes(".pending"))).toEqual([])
   })
 
+  it("supports all, none, age, and per-item history policies", async () => {
+    const oldMeaningful = await addVersion(
+      "2020-01-01T00:00:00.000Z",
+      "old",
+      true
+    )
+    await addVersion("2020-01-02T00:00:00.000Z", "old2")
+    const recent = await addVersion(new Date().toISOString(), "new")
+    const oldMeaningfulV2 = await addV2Generation(
+      "2020-01-01T00:00:00.000Z",
+      "old-v2",
+      true
+    )
+    await addV2Generation("2020-01-02T00:00:00.000Z", "old2-v2")
+    const recentV2 = await addV2Generation(new Date().toISOString(), "new-v2")
+    const retiredDocumentId = "doc_RRRRRRRRRRRRRRRRRRRRRR" as DocumentId
+    const oldMeaningfulRetired = await addV2Generation(
+      "2020-01-01T00:00:00.000Z",
+      "old-retired",
+      true,
+      retiredDocumentId
+    )
+    await addV2Generation(
+      "2020-01-02T00:00:00.000Z",
+      "old2-retired",
+      false,
+      retiredDocumentId
+    )
+    const recentRetired = await addV2Generation(
+      new Date().toISOString(),
+      "new-retired",
+      false,
+      retiredDocumentId
+    )
+    const retirementId = "dsv2_delete-retired-history"
+    const activeRetiredRoot = join(
+      source,
+      "versions",
+      "notes",
+      "documents",
+      retiredDocumentId
+    )
+    const retiredRoot = join(
+      source,
+      "versions",
+      "notes",
+      ".retired",
+      "documents",
+      retiredDocumentId,
+      retirementId
+    )
+    await mkdir(dirname(retiredRoot), { recursive: true })
+    await rename(activeRetiredRoot, retiredRoot)
+    const retiredPath = (path: string) =>
+      path.replace(
+        `versions/notes/documents/${retiredDocumentId}`,
+        `versions/notes/.retired/documents/${retiredDocumentId}/${retirementId}`
+      )
+
+    const all = await writeWorkspaceExportV2(join(root, "all"), {
+      history: { mode: "all" },
+    })
+    expect(all.manifest.history).toMatchObject({
+      complete: true,
+      includedFiles: 15,
+      omittedFiles: 0,
+      meaningfulCheckpoints: 3,
+    })
+
+    const none = await writeWorkspaceExportV2(join(root, "none"), {
+      history: { mode: "none" },
+    })
+    expect(none.manifest.history).toMatchObject({
+      complete: false,
+      includedFiles: 0,
+      omittedFiles: 15,
+    })
+
+    const age = await writeWorkspaceExportV2(join(root, "age"), {
+      history: { mode: "age", maxAgeDays: 30 },
+    })
+    const agePaths = age.manifest.integrity.files.map((file) => file.path)
+    expect(agePaths).toContain(oldMeaningful)
+    expect(agePaths).toContain(recent)
+    expect(
+      agePaths.filter((path) => path.startsWith(oldMeaningfulV2))
+    ).toHaveLength(2)
+    expect(agePaths.filter((path) => path.startsWith(recentV2))).toHaveLength(2)
+    expect(
+      agePaths.filter((path) =>
+        path.startsWith(retiredPath(oldMeaningfulRetired))
+      )
+    ).toHaveLength(2)
+    expect(
+      agePaths.filter((path) => path.startsWith(retiredPath(recentRetired)))
+    ).toHaveLength(2)
+    expect(age.manifest.history.includedFiles).toBe(10)
+
+    const count = await writeWorkspaceExportV2(join(root, "count"), {
+      history: { mode: "count", maxPerItem: 1 },
+    })
+    const countPaths = count.manifest.integrity.files.map((file) => file.path)
+    expect(countPaths).toContain(oldMeaningful)
+    expect(countPaths).toContain(recent)
+    expect(
+      countPaths.filter((path) => path.startsWith(oldMeaningfulV2))
+    ).toHaveLength(2)
+    expect(countPaths.filter((path) => path.startsWith(recentV2))).toHaveLength(
+      2
+    )
+    expect(
+      countPaths.filter((path) =>
+        path.startsWith(retiredPath(oldMeaningfulRetired))
+      )
+    ).toHaveLength(2)
+    expect(
+      countPaths.filter((path) => path.startsWith(retiredPath(recentRetired)))
+    ).toHaveLength(2)
+    expect(count.manifest.history.includedFiles).toBe(10)
+  }, 15_000)
+
+  it("carries every Record's history whole under a bounded history policy", async () => {
+    // Two Records of one collection: each history is its own item, so
+    // keeping one per item keeps both, and neither is a file it can't place.
+    const histories = ["reply-1", "reply-2"].map(
+      (id) => `versions/notes/records/queue/${id}.jsonl`
+    )
+    for (const path of histories) {
+      await mkdir(join(source, path, ".."), { recursive: true })
+      await writeFile(
+        join(source, path),
+        `${JSON.stringify({ id: "rch_1", at: "2020-01-01T00:00:00.000Z", by: { kind: "agent", id: "a" }, kind: "added" })}\n`
+      )
+    }
+
+    const result = await writeWorkspaceExportV2(join(root, "record-history"), {
+      history: { mode: "count", maxPerItem: 1 },
+    })
+
+    const exported = result.manifest.integrity.files.map((file) => file.path)
+    for (const path of histories) expect(exported).toContain(path)
+    expect(result.manifest.history.warnings).toEqual([])
+  })
+
   it("leaves links and special files out of a person's export, keeps hidden items, and refuses unsafe destinations", async () => {
     await symlink(
       join(source, "worktable.workspace.json"),
@@ -352,6 +563,23 @@ describe("workspace export v2", () => {
     await expect(stat(join(source, "must-not-be-created"))).rejects.toThrow()
   })
 
+  it("orders portable checkpoint paths by UTF-8 bytes instead of host locale", async () => {
+    const docs = join(source, "spaces", "notes", "docs")
+    await writeFile(join(docs, "z-last-in-many-locales.md"), "# Z\n")
+    await writeFile(join(docs, "ä-first-in-many-locales.md"), "# Umlaut\n")
+
+    const result = await writeWorkspaceExportV2(join(root, "stable-order"))
+    const paths = result.manifest.integrity.files.map((file) => file.path)
+    const ascii = paths.indexOf("spaces/notes/docs/z-last-in-many-locales.md")
+    const umlaut = paths.indexOf("spaces/notes/docs/ä-first-in-many-locales.md")
+
+    expect(ascii).toBeGreaterThanOrEqual(0)
+    expect(umlaut).toBeGreaterThan(ascii)
+    await expect(
+      inspectWorkspaceExportV2(result.destination)
+    ).resolves.toBeDefined()
+  })
+
   it("rejects traversal paths from an untrusted ZIP before extraction", async () => {
     const ordinary = join(root, "ordinary.zip")
     const zip = new yazl.ZipFile()
@@ -381,6 +609,59 @@ describe("workspace export v2", () => {
 
     await expect(inspectWorkspaceExportV2(malicious)).rejects.toThrow(
       /(?:unsafe|relative) path/
+    )
+  })
+
+  it("requires reviewed history recovery, retains whole V2 generations, and rejects expanded consent", async () => {
+    const unit = await addV2Generation("2026-01-01T00:00:00.000Z", "bad")
+    await writeFile(join(source, unit, "trailing "), "legacy companion")
+    await addVersion("2026-01-02T00:00:00.000Z", "good", true)
+    let failure: WorkspaceExportPathError | undefined
+    try {
+      await writeWorkspaceExportV2(join(root, "strict"))
+    } catch (error) {
+      expect(error).toBeInstanceOf(WorkspaceExportPathError)
+      failure = error as WorkspaceExportPathError
+    }
+    expect(failure?.diagnostics.code).toBe("NON_PORTABLE_HISTORY")
+    const fingerprint = failure!.diagnostics.recoveryFingerprint!
+    const result = await writeWorkspaceExportV2(join(root, "recovered"), {
+      recoveryFingerprint: fingerprint,
+    })
+    const inspected = await inspectWorkspaceExportV2(result.destination)
+    expect(
+      inspected.manifest.integrity.files.some((file) =>
+        file.path.startsWith(unit)
+      )
+    ).toBe(false)
+    expect(inspected.manifest.history.includedFiles).toBe(1)
+    expect(inspected.manifest.history.recovery?.omittedFiles).toBe(3)
+    expect(inspected.manifest.history.meaningfulCheckpoints).toBe(1)
+    await importWorkspaceExportV2(result.destination, join(root, "restored"))
+    await writeFile(join(source, unit, "second bad "), "new")
+    await expect(
+      writeWorkspaceExportV2(join(root, "changed"), {
+        recoveryFingerprint: fingerprint,
+      })
+    ).rejects.toBeInstanceOf(WorkspaceExportPathError)
+  })
+
+  it("holds a Worktable at its storage limit in one package, history included", () => {
+    // A Worktable at its limits fits in a package with all its history:
+    // everything the total limit keeps (history included, since a Worktable
+    // of small files may hold nearly all of it as old versions), what a
+    // person's drawing saves may add past the limit, the offline viewer, and
+    // ZIP headers for every entry an archive holds. Everything it takes on
+    // disk stays within what an import expands.
+    const limit = storageLimitBytes()
+    expect(storageTotalLimitBytes(limit)).toBeLessThanOrEqual(
+      WORKSPACE_EXPORT_V2_MAX_EXPANDED_BYTES
+    )
+    expect(WORKSPACE_EXPORT_V2_MAX_ARCHIVE_BYTES).toBeGreaterThanOrEqual(
+      storageTotalLimitBytes(limit) +
+        storageGraceBytes(limit) +
+        64 * 1024 ** 2 +
+        WORKSPACE_EXPORT_V2_MAX_ARCHIVE_ENTRIES * 200
     )
   })
 })

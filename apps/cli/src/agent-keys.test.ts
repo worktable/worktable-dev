@@ -5,9 +5,38 @@ import { join } from "node:path"
 import {
   AgentKeysUnavailableError,
   agentKeysPath,
+  chooseKeyStore,
   fileKeyStore,
   KEYS_UNREADABLE_MESSAGE,
+  openAgentKeyStore,
+  type SecretsBackend,
 } from "./agent-keys.ts"
+import { readRouterState } from "./router-state.ts"
+
+function fakeKeychain(options: { broken?: boolean } = {}): SecretsBackend & {
+  entries: Map<string, string>
+} {
+  const entries = new Map<string, string>()
+  const fail = () => {
+    if (options.broken) throw new Error("Cannot autolaunch D-Bus without X11 $DISPLAY")
+  }
+  return {
+    entries,
+    async get({ service, name }) {
+      fail()
+      return entries.get(`${service}/${name}`) ?? null
+    },
+    async set({ service, name, value }) {
+      fail()
+      if (value === "") entries.delete(`${service}/${name}`)
+      else entries.set(`${service}/${name}`, value)
+    },
+    async delete({ service, name }) {
+      fail()
+      return entries.delete(`${service}/${name}`)
+    },
+  }
+}
 
 const ACME = "p3x8w2ra"
 const NORTHWIND = "k7q2m9xd"
@@ -36,5 +65,13 @@ describe("file key store", () => {
       AgentKeysUnavailableError
     )
     expect(readFileSync(agentKeysPath(), "utf8")).toBe("{ not json")
+  })
+})
+
+describe("choosing and opening the store", () => {
+  it("records the file when the keychain can't be used", async () => {
+    expect(await chooseKeyStore(fakeKeychain({ broken: true }))).toBe("file")
+    expect(readRouterState()?.keys).toBe("file")
+    expect(openAgentKeyStore().kind).toBe("file")
   })
 })

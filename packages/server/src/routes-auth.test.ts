@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { setAppDirOverride } from "./app-storage.ts";
 import { setWorkspaceRootOverride } from "./workspace.ts";
 import { trustedLocalIdentity } from "./auth.ts";
+import { tokensRouter } from "./routes/tokens.ts";
 import {
   invalidateServerSettingsCache,
 } from "./settings-store.ts";
@@ -14,6 +15,7 @@ import {
 
 function buildTestApp() {
   const app = new Hono();
+  app.route("/api/tokens", tokensRouter);
   app.onError((err, c) =>
     c.json({ error: err.message, code: "INTERNAL_ERROR" }, 500)
   );
@@ -181,3 +183,17 @@ describe("host verification on REST", () => {
     ).toBe(401);
   });
 });
+
+describe("exposure mint gate (WORKTABLE_REQUIRE_AUTH)", () => {
+
+  it("401s a bare POST /api/tokens when HOST is non-loopback even without WORKTABLE_REQUIRE_AUTH", async () => {
+    // Defense-in-depth: a raw bind to 0.0.0.0 without the CLI flag must still gate
+    // the mint route, or token minting is open over the network.
+    delete process.env["WORKTABLE_REQUIRE_AUTH"];
+    process.env["HOST"] = "0.0.0.0";
+    const res = await req(app, "POST", "/api/tokens", {
+      body: { scopes: ["*"] },
+    });
+    expect(res.status).toBe(401);
+  });
+})

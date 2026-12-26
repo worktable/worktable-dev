@@ -6,16 +6,17 @@ import {
   rename,
   rm,
   writeFile,
+  chmod,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import { prepareWorkspaceReplacement } from "./workspace-replacement.ts"
+import { prepareWorkspaceReplacement, beginPreparedWorkspaceReplacement } from "./workspace-replacement.ts"
 import {
   acknowledgeWorkspaceReplacementResets,
   recoverInterruptedWorkspaceReplacements,
 } from "./workspace-replacement-recovery.ts"
-import { writeWorkspaceExportV2 } from "./workspace-transfer-v2.ts"
+import { writeWorkspaceExportV2, calculateWorkspaceContentCheckpoint } from "./workspace-transfer-v2.ts"
 import { removeWorkspaceTree } from "./workspace-tree-cleanup.ts"
 import {
   ensureWorkspaceManifest,
@@ -54,7 +55,7 @@ afterEach(async () => {
 })
 
 describe("interrupted replacement recovery", () => {
-  it("recovers the original content after a crash between the swap and the commit", async () => {
+  it.each([false, true])("preserves original content before commit (swapped=%s)", async (swapped) => {
     const kind = "import"
     const archive = await writeWorkspaceExportV2(join(root, "incoming"), {
       workspaceRoot: source,
@@ -80,24 +81,27 @@ describe("interrupted replacement recovery", () => {
       })}\n`
     )
 
-    await rename(active, prepared.backupPath)
-    await rename(prepared.stagingPath, active)
+    // Recovery must distinguish confirmation alone from a changed active tree.
+    if (swapped) {
+      await rename(active, prepared.backupPath)
+      await rename(prepared.stagingPath, active)
+    }
     expect(
       await readFile(
         join(active, "spaces", "notes", "docs", "note.md"),
         "utf8"
       )
-    ).toBe("# Replacement\n")
+    ).toBe(swapped ? "# Replacement\n" : "# Original\n")
 
     expect(
       recoverInterruptedWorkspaceReplacements({ details: true })
-    ).toEqual([{ id, kind, state: "failed", resetRequired: true }])
+    ).toEqual([{ id, kind, state: "failed", resetRequired: swapped }])
     // Cleanup must not lose a pending reset if startup dies before applying it.
     setWorkspaceRootOverride(source)
     expect(recoverInterruptedWorkspaceReplacements()).toEqual([])
     setWorkspaceRootOverride(active)
-    expect(recoverInterruptedWorkspaceReplacements()).toEqual([id])
-    acknowledgeWorkspaceReplacementResets([id])
+    expect(recoverInterruptedWorkspaceReplacements()).toEqual(swapped ? [id] : [])
+    if (swapped) acknowledgeWorkspaceReplacementResets([id])
     expect(recoverInterruptedWorkspaceReplacements()).toEqual([])
     expect(
       await readFile(
@@ -110,7 +114,11 @@ describe("interrupted replacement recovery", () => {
     ) as { state: string; error: string; expiresAt: string }
     expect(recoveredJob).toMatchObject({
       state: "failed",
-      error: expect.stringContaining("recovered the original workspace"),
+      error: expect.stringContaining(
+        swapped
+          ? "recovered the original workspace"
+          : "interrupted before the atomic swap"
+      ),
     })
     expect(Date.parse(recoveredJob.expiresAt)).toBeGreaterThan(Date.now())
   })
@@ -159,5 +167,57 @@ describe("interrupted replacement recovery", () => {
     expect(
       JSON.parse(await readFile(join(jobDirectory, "job.json"), "utf8"))
     ).toMatchObject({ state: "complete" })
+  })
+
+  it("finishes startup rollback cleanup for a read-only imported tree", async () => {
+    const archive = await writeWorkspaceExportV2(join(root, "read-only"), {
+      workspaceRoot: source,
+    })
+    const prepared = await prepareWorkspaceReplacement(archive.destination)
+    const id = "wtx_12345678901234567893"
+    const jobDirectory = join(appDir, "workspace-transfers", "jobs", id)
+    await mkdir(jobDirectory, { recursive: true })
+    await writeFile(
+      join(jobDirectory, "job.json"),
+      `${JSON.stringify({
+        version: 1,
+        id,
+        kind: "import",
+        state: "replacing",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        fileName: "read-only.wtb",
+        expectedBytes: archive.bytes,
+        receivedBytes: archive.bytes,
+        prepared,
+      })}\n`
+    )
+
+    await beginPreparedWorkspaceReplacement(
+      prepared.stagingPath,
+      prepared.backupPath,
+      prepared.contentCheckpoint,
+      await calculateWorkspaceContentCheckpoint(active)
+    )
+    await writeFile(`${prepared.backupPath}.rollback`, "rollback\n", {
+      mode: 0o600,
+      flag: "wx",
+    })
+    await chmod(join(active, "spaces", "notes", "docs"), 0o500)
+    await chmod(join(active, "spaces", "notes"), 0o500)
+    await chmod(join(active, "spaces"), 0o500)
+    await chmod(active, 0o500)
+
+    expect(recoverInterruptedWorkspaceReplacements()).toEqual([id])
+    expect(
+      await readFile(join(active, "spaces", "notes", "docs", "note.md"), "utf8")
+    ).toBe("# Original\n")
+    expect(
+      JSON.parse(await readFile(join(jobDirectory, "job.json"), "utf8"))
+    ).toMatchObject({
+      state: "failed",
+      error: expect.stringContaining("interrupted rollback"),
+    })
   })
 })

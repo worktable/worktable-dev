@@ -3,7 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   rmSync,
-  statSync,
+  statSync, writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,7 +16,7 @@ import {
   inspectLocalRuntime,
   readLocalRuntime,
   setLocalRuntimeLockWaitHookForTests,
-  writeLocalRuntime,
+  writeLocalRuntime, readLocalRuntimes, getLegacyLocalRuntimePath,
 } from "./local-host.ts"
 import { healthRouter } from "./routes/health.ts"
 
@@ -84,6 +84,51 @@ describe("local workspace authority", () => {
     } finally {
       server.stop(true)
     }
+  })
+
+  it("keeps one lease per Worktable and still reads an older release's lease", () => {
+    const lease = (workspaceId: string, port: number) =>
+      createLocalRuntimeRecord({
+        owner: "desktop",
+        installId: "ins_hosts",
+        workspaceId,
+        workspacePath: join(appDir, workspaceId),
+        host: "127.0.0.1",
+        port,
+      })
+    const alpha = lease("ws_alpha", 17481)
+    const beta = lease("ws_beta", 17482)
+    writeLocalRuntime(alpha)
+    writeLocalRuntime(beta)
+    expect(
+      readLocalRuntimes().runtimes.map((runtime) => runtime.workspaceId)
+    ).toEqual(["ws_alpha", "ws_beta"])
+    expect(clearLocalRuntime(alpha)).toBe(true)
+    expect(readLocalRuntime("ws_alpha")).toBeNull()
+    expect(readLocalRuntime("ws_beta")).toMatchObject({ nonce: beta.nonce })
+
+    // A release that ran one host at a time wrote a single lease. It still
+    // counts for its own Worktable, and only for it.
+    const older = { ...lease("ws_gamma", 17483), pid: process.ppid }
+    delete (older as { ownerIdentity?: string }).ownerIdentity
+    writeFileSync(getLegacyLocalRuntimePath(), JSON.stringify(older))
+    expect(readLocalRuntime("ws_gamma")).toMatchObject({ nonce: older.nonce })
+    expect(readLocalRuntime("ws_alpha")).toBeNull()
+    expect(
+      readLocalRuntimes().runtimes.map((runtime) => runtime.workspaceId)
+    ).toEqual(["ws_beta", "ws_gamma"])
+
+    // A stale new lease does not hide that live older lease.
+    writeLocalRuntime({
+      ...lease("ws_gamma", 17483),
+      ownerIdentity: "not-the-current-process-start",
+    })
+    expect(readLocalRuntime("ws_gamma")).toMatchObject({ nonce: older.nonce })
+    expect(
+      readLocalRuntimes().runtimes.filter(
+        (runtime) => runtime.workspaceId === "ws_gamma"
+      )
+    ).toMatchObject([{ nonce: older.nonce }])
   })
 
   it("treats a live recycled PID as a stale runtime lease", async () => {

@@ -389,6 +389,68 @@ describe("exact-text edits keep every block the edit does not touch", () => {
     expect([...before].filter(([id, node]) => distantNodes.get(id) !== node)).toHaveLength(2);
   }, 20_000);
 
+  async function changedNodes(before: any[], after: any[]): Promise<string[]> {
+    const old = nodesById(before);
+    const next = nodesById((await canonicalizeBlocks(after)) as any[]);
+    return [...old].filter(([id, node]) => next.get(id) !== node).map(([id]) => id);
+  }
+
+  it("edits list items with nested paragraphs and hard breaks without touching their neighbours", async () => {
+    const stored = (await canonicalizeBlocks([
+      { type: "bulletListItem", content: [run("first item")] },
+      {
+        type: "bulletListItem",
+        content: [run("par")],
+        children: [{ type: "paragraph", content: [run("child para")] }],
+      },
+      { type: "bulletListItem", content: [run("line one\nline two")] },
+      { type: "bulletListItem", content: [run(" leading space")] },
+      { type: "bulletListItem", content: [run("last")] },
+    ])) as any[];
+    const { markdown } = await projectBlocks(stored);
+    // Nested blocks are indented under their item; hard breaks continue it.
+    expect(markdown).toContain("* par\n\n  child para\n");
+    expect(markdown).toContain("* line one\\\n  line two\n");
+
+    const first = await spliceBlockEdits(stored, [{ oldText: "first item", newText: "first thing" }]);
+    expect(await changedNodes(stored, first.blocks)).toEqual([stored[0].id]);
+
+    const child = await spliceBlockEdits(stored, [{ oldText: "child para", newText: "child note" }]);
+    expect(await changedNodes(stored, child.blocks)).toEqual([stored[1].children[0].id]);
+
+    const broken = await spliceBlockEdits(stored, [{ oldText: "line two", newText: "line 2" }]);
+    expect(await changedNodes(stored, broken.blocks)).toEqual([stored[2].id]);
+    expect(broken.blocks[2].content).toEqual([{ type: "text", text: "line one\nline 2", styles: {} }]);
+
+    // Rewriting the document with its own text changes nothing; one changed
+    // item changes one node and keeps the nesting.
+    expect(await changedNodes(stored, (await spliceBlockReplacement(stored, markdown)).blocks)).toEqual([]);
+    const rewritten = await spliceBlockReplacement(stored, markdown.replace("last", "final"));
+    expect(rewritten.formattingDropped).toEqual([]);
+    expect(await changedNodes(stored, rewritten.blocks)).toEqual([stored[4].id]);
+
+    // Deleting only a parent item's line keeps its nested items, ids and all.
+    const nested = (await canonicalizeBlocks([
+      {
+        type: "bulletListItem",
+        content: [run("parent")],
+        children: [
+          { type: "bulletListItem", content: [run("child one")], children: [{ type: "bulletListItem", content: [run("grandchild")] }] },
+          { type: "paragraph", content: [] },
+          { type: "bulletListItem", content: [run("child two")] },
+        ],
+      },
+      { type: "bulletListItem", content: [run("solo parent")], children: [{ type: "bulletListItem", content: [run("only child")] }] },
+    ])) as any[];
+    const promoted = await spliceBlockEdits(nested, [{ oldText: "* parent\n", newText: "" }]);
+    expect(promoted.blocks.slice(0, 3)).toEqual(nested[0].children);
+    expect(promoted.removedIds).toEqual([nested[0].id]);
+    expect(promoted.changed).toMatchObject({ inserted: 0, removed: 1, modified: [] });
+    const single = await spliceBlockEdits(nested, [{ oldText: "* solo parent\n", newText: "" }]);
+    expect(single.blocks[1]).toEqual(nested[1].children[0]);
+    expect(single.removedIds).toEqual([nested[1].id]);
+  }, 20_000);
+
   it("keeps a moved block and pairs changed blocks only with the block they edit", async () => {
     const moved = (await canonicalizeBlocks([
       { type: "heading", props: { level: 1 }, content: [run("Title")] },

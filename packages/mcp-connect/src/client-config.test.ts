@@ -214,6 +214,19 @@ describe("connector config transaction", () => {
     expect(readFileSync(path, "utf8")).toBe(original);
   });
 
+  it("rejects a malformed MCP parent without rewriting it", () => {
+    useTempRuntime();
+    const path = process.env["WORKTABLE_CURSOR_MCP_CONFIG"]!;
+    mkdirSync(dirname(path), { recursive: true });
+    const original = Buffer.from('{"mcpServers":"not-an-object"}\n');
+    writeFileSync(path, original);
+
+    const checked = preflightClient("cursor", { replace: true });
+    expect(checked.ok).toBe(false);
+    expect(checked.message).toContain("non-object mcpServers");
+    expect(readFileSync(path)).toEqual(original);
+  });
+
   it("refuses to overwrite a config edited after the connector write", () => {
     useTempRuntime();
     const path = process.env["WORKTABLE_CODEX_CONFIG"]!;

@@ -42,6 +42,17 @@ import { writeDoc, writeSpace } from "./store.ts"
 import type { RequestPrincipal, TokenIdentity } from "./token-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
+async function addRelease(library: Record<string, unknown> = { kind: "worktable" }) {
+  const added = await rest("POST", "/api/library", {
+    spaceId: "ops",
+    path: "release-checklist",
+    description: "Use when shipping a release.",
+    library,
+  })
+  expect(added.status).toBe(201)
+  return added.body.entry as { id: string; name: string }
+}
+
 const helper: RequestPrincipal = {
   id: "local-token:helper",
   type: "agent",
@@ -241,6 +252,91 @@ describe("skill libraries", () => {
     expect((await rest("POST", `/api/library/${mine.entryId}/discard`, await reviewed(mine.entryId))).status).toBe(200)
     const listed = (await rest("GET", "/api/library")).body.entries as Array<{ name: string }>
     expect(listed.map((entry) => entry.name)).toEqual(["release-checklist"])
+  })
+
+  it("shows a reviewer what would change, and lets a person redescribe, remove and restore a skill", async () => {
+    const { id } = await addRelease()
+    type Change = { live: string | null; next: string | null; nextDescription?: string }
+    const change = async () => (await rest<Change>("GET", `/api/library/${id}/change`)).body
+
+    // An agent's proposal: the text agents get now beside the proposed text.
+    const agent = await connect()
+    await writeDoc("ops", "release-checklist", `${RELEASE}\nAnnounce in the channel.\n`)
+    await call(agent, "worktable_skills_write", {
+      name: "release-checklist",
+      description: "Use when shipping or announcing a release.",
+    })
+    expect(await change()).toMatchObject({
+      live: RELEASE,
+      next: `${RELEASE}\nAnnounce in the channel.\n`,
+      nextDescription: "Use when shipping or announcing a release.",
+    })
+    expect((await rest("GET", `/api/library/${id}/change`, undefined, helperIdentity)).status).toBe(403)
+    await rest("POST", `/api/library/${id}/discard`, await reviewed(id))
+
+    // The Doc's own page names its skill, so opening it asks for nothing more.
+    type Page = { page: { skills?: Array<{ id: string; proposed: boolean; live: unknown }> } }
+    const page = async (path: string, identity?: TokenIdentity) =>
+      (await rest<Page>("GET", `/api/spaces/ops/documents/page?path=${path}`, undefined, identity)).body.page
+    expect((await page("release-checklist")).skills).toEqual([
+      { id, proposed: false, live: expect.objectContaining({ generationId: expect.any(String) }) },
+    ])
+    expect((await page("release-checklist", helperIdentity)).skills).toBeUndefined()
+    // Archived, it is the same Doc, and still the skill: agents keep its
+    // approved version, and the Library says where to restore it.
+    expect((await rest("POST", "/api/spaces/ops/documents/archive", { path: "release-checklist" })).status).toBe(200)
+    expect((await page("release-checklist")).skills).toEqual([expect.objectContaining({ id })])
+    expect((await call(agent, "worktable_skills_read", { name: "release-checklist" })).content).toBe(RELEASE)
+    type Listed = { entries: Array<{ id: string; docPath?: string; docArchived?: { path: string } }> }
+    const archivedEntry = (await rest<Listed>("GET", "/api/library")).body.entries.find((entry) => entry.id === id)
+    expect(archivedEntry).toMatchObject({ docArchived: { path: "release-checklist" } })
+    expect(archivedEntry).not.toHaveProperty("docPath")
+    expect((await rest("POST", "/api/spaces/ops/documents/restore", { path: "release-checklist" })).status).toBe(200)
+
+    // Without a proposal, the Doc as last saved is what Save would make live.
+    expect((await change()).next).toContain("Announce in the channel.")
+
+    // New details change what agents are told, not the text they get.
+    const renamed = await rest("PATCH", `/api/library/${id}`, {
+      name: "release-steps",
+      description: "Use before tagging a release.",
+    })
+    expect(renamed.body.entry).toMatchObject({ name: "release-steps", draft: true, mayChange: true })
+    const read = await call(agent, "worktable_skills_read", { name: "release-steps" })
+    expect(read.description).toBe("Use before tagging a release.")
+    expect(read.content).not.toContain("Announce")
+    expect((await rest("PATCH", `/api/library/${id}`, { name: "Not A Name" })).status).toBe(400)
+    expect((await rest("PATCH", `/api/library/${id}`, { name: "x" }, helperIdentity)).status).toBe(403)
+
+    // Put in its Doc's Space's library, agents get the same approved text from there.
+    const moved = await rest("PATCH", `/api/library/${id}`, { library: { kind: "space" } })
+    expect(moved.body.entry).toMatchObject({ library: { kind: "space", spaceId: "ops" } })
+    const fromSpace = await call(agent, "worktable_skills_read", { name: "release-steps" })
+    expect(fromSpace).toMatchObject({ library: "Space: Ops", description: "Use before tagging a release." })
+    expect(fromSpace.content).not.toContain("Announce")
+    expect(
+      (await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } }, helperIdentity)).status
+    ).toBe(403)
+    // A library that already has a skill by that name refuses it.
+    await writeDoc("ops", "release-steps", RELEASE)
+    const clash = await rest<{ entry: { id: string } }>("POST", "/api/library", {
+      spaceId: "ops",
+      path: "release-steps",
+      description: "Use it.",
+      library: { kind: "worktable" },
+    })
+    expect((await rest("PATCH", `/api/library/${id}`, { library: { kind: "worktable" } })).status).toBe(409)
+    await rest("DELETE", `/api/library/${clash.body.entry.id}`)
+
+    // A removed skill goes back as it was.
+    await rest("DELETE", `/api/library/${id}`)
+    expect((await call(agent, "worktable_state")).skills).toEqual([])
+    expect((await rest("POST", `/api/library/${id}/restore`, {}, helperIdentity)).status).toBe(403)
+    expect((await rest("POST", `/api/library/${id}/restore`, {})).status).toBe(200)
+    expect((await call(agent, "worktable_state")).skills).toEqual([
+      expect.objectContaining({ name: "release-steps" }),
+    ])
+    expect((await rest("POST", `/api/library/${id}/restore`, {})).status).toBe(409)
   })
 
   it("shows a person only the skills and texts of Spaces they can read", async () => {

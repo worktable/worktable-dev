@@ -7,7 +7,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
+  writeFileSync, readdirSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -141,5 +141,36 @@ describe("uninstall", () => {
     expect(
       readFileSync(skillFile(env, "agents", "worktable-docs"), "utf8")
     ).toBe("# Worktable docs\n")
+  })
+})
+
+describe("uninstall and legacy-state safety", () => {
+  it("removes exact-owned paths and preserves changed or missing paths", () => {
+    const { env } = fixture()
+    apply("install", env, "agents")
+    apply("install", env, "claude")
+    const edited = skillFile(env, "agents", "worktable-docs")
+    writeFileSync(edited, "# Keep me\n")
+    rmSync(join(targetRoot(env, "agents"), "worktable-records"), {
+      recursive: true,
+    })
+
+    const result = removeOwnedSkillProjectionsForUninstall(env)
+
+    expect(readFileSync(edited, "utf8")).toBe("# Keep me\n")
+    expect(existsSync(targetRoot(env, "claude"))).toBe(true)
+    expect(readdirSync(targetRoot(env, "claude"))).toEqual([])
+    expect(result.preserved).toEqual([
+      expect.objectContaining({
+        targetId: "agents",
+        modifiedSkillPaths: [join(targetRoot(env, "agents"), "worktable-docs")],
+        missingSkillPaths: [
+          join(targetRoot(env, "agents"), "worktable-records"),
+        ],
+      }),
+    ])
+    expect(result.removed.some((entry) => entry.targetId === "claude")).toBe(
+      true
+    )
   })
 })

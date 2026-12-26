@@ -9,6 +9,7 @@ import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.t
 import { setAppDirOverride } from "./app-storage.ts";
 import { spacesRouter } from "./routes/spaces.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
+import { getWidgetProvenance } from "./widget-version-store.ts";
 
 function buildTestApp() {
   const app = new Hono();
@@ -108,5 +109,21 @@ describe("widget version history", () => {
     const after = (await req(app, "GET", "/api/spaces/meta/widgets/plans/q3/versions?all=true")).json.versions;
     expect(after.length).toBe(3);
     expect(after[0].source).toBe("version-restore");
+  });
+
+  it("keeps recovery history when index.html is missing until the widget is explicitly deleted", async () => {
+    const { recordExternalWidgetChange } = await import("./widget-version-store.ts");
+    const { rm } = await import("node:fs/promises");
+    await req(app, "POST", "/api/spaces/meta/widgets", { id: "tracker", name: "Tracker", html: HTML_V1 });
+    // A transient/in-flight state: index.html gone but widget.yaml remains.
+    await rm(join(testDir, "spaces", "meta", "widgets", "tracker", "index.html"), { force: true });
+    await recordExternalWidgetChange("meta", "tracker");
+    // NOT a delete → history and provenance survive.
+    expect(await getWidgetProvenance("meta", "tracker")).toBeDefined();
+    expect(existsSync(join(testDir, "versions", "meta", "widgets", "tracker"))).toBe(true);
+    // Explicit deletion remains the escape hatch for this supported degraded
+    // state and retires the generation that the watcher deliberately kept.
+    expect((await req(app, "DELETE", "/api/spaces/meta/widgets/tracker")).status).toBe(200);
+    expect((await req(app, "GET", "/api/spaces/meta/widgets/tracker/versions?all=true")).status).toBe(404);
   });
 });

@@ -9,7 +9,7 @@ import { renameDocAndSync } from "./doc-rename.ts"
 import { invalidateLinkGraph } from "./link-graph.ts"
 import {
   settleLinkRewrites,
-  rewriteMarkdownLinks,
+  rewriteMarkdownLinks, rewriteBlockLinks,
 } from "./link-rewrite.ts"
 import { readDoc, writeSpace } from "./store.ts"
 import { noteSpaceChanged } from "./workspace-read-model.ts"
@@ -69,6 +69,26 @@ describe("rewriting links after a move", () => {
         "```",
       ].join("\n")
     )
+  })
+
+  it("rewrites rich-text links, media blocks and table links, and names the blocks it changed", () => {
+    const rewrite = (target: string) => (target === "old" ? "new" : null)
+    const blocks = [
+      { id: "a", type: "paragraph", content: [{ type: "text", text: "plain" }] },
+      { id: "b", type: "image", props: { url: "old", caption: "" }, children: [] },
+      {
+        id: "c",
+        type: "table",
+        content: {
+          type: "tableContent",
+          rows: [{ cells: [{ type: "tableCell", content: [{ type: "link", href: "old", content: [] }] }] }],
+        },
+        children: [],
+      },
+    ]
+    const { changed } = rewriteBlockLinks(blocks, rewrite)
+    expect(changed.map((block) => block.id)).toEqual(["b", "c"])
+    expect(JSON.stringify(changed)).not.toContain('"old"')
   })
 
   describe("in a Space", () => {

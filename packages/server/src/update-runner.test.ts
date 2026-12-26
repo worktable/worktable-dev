@@ -6,7 +6,7 @@ import { setAppDirOverride } from "./app-storage.ts"
 import { VERSION } from "./release-info.ts"
 import {
   startUpdate,
-  writeUpdateStatus,
+  writeUpdateStatus, getEffectiveUpdateStatus,
 } from "./update-runner.ts"
 
 // Real temp app-dir, real marker file on disk — the state machine IS the
@@ -51,5 +51,21 @@ describe("startUpdate guards", () => {
     } finally {
       rmSync(releaseDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe("getEffectiveUpdateStatus", () => {
+  it("keeps a slow-but-ALIVE worker in flight no matter the elapsed time", () => {
+    // Our own PID is alive; a 30-min-old start must NOT time it out (a slow
+    // download), which also keeps startUpdate refusing a second installer.
+    const stale = new Date(Date.now() - 30 * 60_000).toISOString()
+    writeUpdateStatus({
+      state: "running",
+      from: VERSION,
+      to: "latest",
+      startedAt: stale,
+      pid: process.pid,
+    })
+    expect(getEffectiveUpdateStatus().state).toBe("running")
   })
 })

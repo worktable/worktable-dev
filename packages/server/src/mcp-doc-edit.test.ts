@@ -130,7 +130,41 @@ describe("worktable_docs_write action edit", () => {
       source.replace("2) Second", "2) Second, revised")
     )
   }, 20_000)
-})
+
+
+  it("applies dependent edits in order and replaces every occurrence on request", async () => {
+    await write(
+      "plan",
+      [paragraph("Alpha item one."), paragraph("Second item."), paragraph("Third item.", { props: { textColor: "red" } })],
+      { lifetime: "durable" }
+    )
+    const ids = (await storedBlocks("plan")).map((block) => block.id)
+    const before = await read("plan")
+    expect(before.data.content).toBe("Alpha item one.\n\nSecond item.\n\nThird item.\n")
+    expect(before.data.lossyFields).toEqual(["textColor"])
+
+    const result = await edit(
+      "plan",
+      [
+        { oldText: "Alpha", newText: "Beta" },
+        { oldText: "Beta item one.", newText: "Beta item first." },
+        { oldText: "item", newText: "entry", replaceAll: true },
+      ],
+      { expectedRevision: before.data.revision }
+    )
+    expect(result.ok).toBe(true)
+    expect(result.data.snippet).toContain("1: Beta entry first.")
+    expect(result.data.changed).toMatchObject({ kept: 0, inserted: 0, removed: 0 })
+    expect(result.data.changed.modified).toHaveLength(3)
+    expect(result.data.revision).not.toBe(before.data.revision)
+
+    const after = await read("plan")
+    expect(after.data.content).toBe("Beta entry first.\n\nSecond entry.\n\nThird entry.\n")
+    expect(after.data.revision).toBe(result.data.revision)
+    const blocks = await storedBlocks("plan")
+    expect(blocks[2].props.textColor).toBe("red")
+    expect(blocks.map((block) => block.id)).toEqual(ids)
+  }, 20_000)})
 
 describe("worktable_docs_write action write on an existing Doc", () => {
   it("refuses to drop formatting Markdown cannot show unless forced", async () => {

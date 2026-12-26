@@ -36,7 +36,7 @@ import {
   createShareLink,
   ensureShareUnlockSecret,
   revokeShareLink,
-  saveSharingPolicy,
+  saveSharingPolicy, shortCodeForShareToken,
 } from "./share-links-store.ts"
 import { useResolvedDocumentHandle } from "./document-query.ts"
 import { createLinkedIngress } from "./linked-ingress.ts"
@@ -71,6 +71,8 @@ import {
 } from "./workspace-request-lifecycle.ts"
 import { readGrokBotCandidates, saveGrokBot, readGrokBots, updateGrokBot, removeGrokBot } from "./grok-bot-store.ts"
 import { postThreadMessage } from "./thread-service.ts"
+import { setLinkedSharing } from "./linked-sharing.ts"
+import { hashSharePassword } from "./share-link-credentials.ts"
 
 // Public server fixtures speak the contract without importing the private gateway.
 async function createLinkedRequest(options: {
@@ -476,6 +478,123 @@ it("keeps agent permissions bounded and fences revoked, replaced and draining wo
   await rotateWorkspaceCollaborationEpoch()
   expect((await fetch(await mcpRequest())).status).toBe(403)
 })
+
+it("carries password unlocks and frame tickets over authenticated Link requests", async () => {
+  try {
+    ingress.setSharingOrigin("https://share.example.test")
+    setLinkedSharing({
+      workspaceId: `d-${ingress.binding.destinationId}`,
+      shareOrigin: "https://share.example.test",
+      htmlShareOrigin: "https://html.example.test",
+      shareName: "d3m0",
+    })
+    await createHtmlDocument({
+      spaceId: "space",
+      explicitId: "protected",
+      name: "Protected",
+      html: "<h1>Protected report</h1>",
+      createdBy: "test",
+      permissions: {
+        network: false,
+        records: {},
+        state: { read: false, write: false },
+      },
+      versionSource: "test",
+      versionUpdatedBy: "test",
+    })
+    const documentId = (await useResolvedDocumentHandle(
+      { spaceId: "space", path: "protected", materializeIdentity: true },
+      (handle) => handle.documentId
+    )) as string
+    const password = "test-only password"
+    const { token, link } = createShareLink({
+      workspaceEpoch: ingress.binding.workspaceEpoch,
+      spaceId: "space",
+      documentId,
+      kind: "html",
+      label: "",
+      level: "view",
+      createdBy: { id: "local:owner", name: "Owner" },
+      expiresAt: null,
+      issueShortCode: true,
+      passwordHash: await hashSharePassword(password),
+      comments: {
+        acceptComments: true,
+      },
+    })
+    const request = async (
+      path: string,
+      capability = token,
+      unlock?: string,
+      value?: string
+    ) =>
+      fetch(
+        await createLinkedRequest({
+          origin: server.url.origin,
+          key,
+          binding: ingress.binding,
+          grant: { kind: "share", capability, ...(unlock ? { unlock } : {}) },
+          method: value === undefined ? "GET" : "POST",
+          path,
+          ...(value === undefined
+            ? {}
+            : {
+                body: new TextEncoder().encode(
+                  JSON.stringify({ password: value })
+                ),
+              }),
+        })
+      )
+    const short = async (method = "POST", path = "/public/share/short") =>
+      fetch(await createLinkedRequest({
+        origin: server.url.origin,
+        key,
+        binding: ingress.binding,
+        grant: { kind: "share-code", code: shortCodeForShareToken(token) },
+        method,
+        path,
+      }))
+    const resolved = await short()
+    expect(resolved.status).toBe(200)
+    expect(await resolved.json()).toEqual({
+      url: `https://share.example.test/s/d-${ingress.binding.destinationId}/${token}`,
+    })
+    expect((await short("GET")).status).toBe(403)
+    expect((await short("POST", "/public/share/unlock")).status).toBe(403)
+    expect((await request("/public/share")).status).toBe(401)
+    expect(
+      (await request("/public/share/unlock", token, undefined, "wrong")).status
+    ).toBe(401)
+    const unlocked = await request(
+      "/public/share/unlock",
+      token,
+      undefined,
+      password
+    )
+    expect(unlocked.status).toBe(200)
+    const { ticket } = await unlocked.json()
+    const projection = await request("/public/share", token, ticket)
+    expect(projection.status).toBe(200)
+    const { contentTicket } = await projection.json()
+    expect(contentTicket).not.toContain(token)
+    const content = await request("/public/share/content", contentTicket)
+    expect(content.status).toBe(200)
+    expect(await content.text()).toContain("Protected report")
+    expect((await request("/public/share/content", ticket)).status).toBe(404)
+    // A frame never opens with the link itself, unlocked or not.
+    expect((await request("/public/share/content")).status).toBe(404)
+    expect((await request("/public/share/content", token, ticket)).status).toBe(
+      404
+    )
+    revokeShareLink(link.id, "local:owner")
+    expect((await request("/public/share/content", contentTicket)).status).toBe(
+      404
+    )
+  } finally {
+    setLinkedSharing(null)
+    closeShareLinkStores()
+  }
+}, 20_000)
 
 it("carries only signed visitor authority to comments and isolates each visitor", async () => {
   try {

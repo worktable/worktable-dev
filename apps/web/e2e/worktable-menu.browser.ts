@@ -84,10 +84,6 @@ test("Desktop entries and Settings stay usable and focused while Cloud loads", a
     await local.focus()
     cloud.resolve()
     await expect(teamRow(page)).toBeVisible()
-    await expect(teamRow(page)).toHaveAttribute(
-      "href",
-      "https://cloud.example/t/hosted_team/"
-    )
     await expect(local).toBeFocused()
     await expect(
       page.getByRole("status", { name: "Loading Worktables" })

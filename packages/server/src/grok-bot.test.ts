@@ -24,14 +24,16 @@ import {
   validateGrokWebhook,
 } from "./grok-bot-store.ts"
 import {
+  commitThreadDeliveryReply,
   expireGrokBotDeliveries,
   getThreadActivity,
   grokBotDeliveries,
+  retryThreadDelivery,
 } from "./thread-delivery-store.ts"
 import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
 import { WAKE_RETRIES } from "./agent-wake.ts"
 import { listPending } from "./pending.ts"
-import { assignThreadMessage } from "./thread-store.ts"
+import { appendThreadMessage, assignThreadMessage } from "./thread-store.ts"
 import {
   drainWorkspaceChanges,
   notifyWorkspaceChangeAndWaitOrThrow,
@@ -575,6 +577,51 @@ describe("Grok Bot", () => {
     expect(single.messageId).toBe(other.messageId)
     await acceptDelivery(grok, single.messageId, single.leaseId)
     await expire(other.messageId)
+    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
+  })
+
+  it("commits a reply atomically against expiry and retry", async () => {
+    await verified()
+    await assign("Reply at the deadline boundary")
+    const claim = (await claimNextThreadDelivery(grok, 0, 2))!
+    await acceptDelivery(grok, claim.messageId, claim.leaseId)
+    const participant = (await resolveParticipant(grok)).participant
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const completion = commitThreadDeliveryReply(
+      { ...claim, participantId },
+      async () => {
+        entered.resolve()
+        await release.promise
+        return appendThreadMessage(claim.location, claim.threadId, {
+          author: participant,
+          authorIdentityId: claim.identityId,
+          responseTo: claim.messageId,
+          responseIdentityId: null,
+          body: "Completed before the deadline",
+          idempotencyKey: "deadline-reply",
+        })
+      }
+    )
+    await entered.promise
+    const expiry = expireGrokBotDeliveries(
+      participantId,
+      Date.parse(claim.leaseExpiresAt) + 1
+    )
+    const retry = expiry.then(() =>
+      retryThreadDelivery({ ...claim, participantId })
+    )
+    release.resolve()
+    const result = await completion
+    await expect(retry).rejects.toMatchObject({ code: "DELIVERY_FAILED" })
+    expect(
+      result.thread.messages.find((message) => message.id === claim.messageId)
+        ?.responseRequest?.status
+    ).toBe("responded")
+    expect(
+      (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
+        ?.state
+    ).toBe("replied")
     expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
   })
 

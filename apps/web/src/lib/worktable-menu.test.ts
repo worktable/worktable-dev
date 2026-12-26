@@ -1,9 +1,15 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import {
+  loadCloudDirectory,
   worktableMenuGroups,
   type CloudDirectory,
   type MenuGroup,
 } from "./worktable-menu"
+
+const realFetch = globalThis.fetch
+afterEach(() => {
+  globalThis.fetch = realFetch
+})
 
 const linked = (
   id: string,
@@ -105,6 +111,123 @@ test("Desktop lists this Mac, then other devices, then Cloud, each only when it 
       })
     )
   ).toEqual([["On This Mac", ["Studio [Link] ✓", "Client Work"]]])
+})
+
+test("a Cloud tab uses its own session and omits deleted Worktables", async () => {
+  const scope = globalThis as { window?: unknown }
+  scope.window = { location: { origin: "https://cloud.example" } }
+  globalThis.fetch = (async (input, init) => {
+    expect(input).toBe("/api/worktables")
+    expect(init?.credentials).toBe("same-origin")
+    return Response.json({
+      worktables: [
+        { id: "hosted_team", name: "Team", status: "active" },
+        { id: "hosted_deleted", name: "Deleted", status: "deleted" },
+      ],
+      linked: directory().linked,
+    })
+  }) as typeof fetch
+  try {
+    expect(await loadCloudDirectory(true)).toEqual({
+      cloudOrigin: "https://cloud.example",
+      worktables: [{ id: "hosted_team", name: "Team", status: "active" }],
+      linked: directory().linked,
+    })
+    globalThis.fetch = (async () =>
+      new Response("Unavailable", { status: 503 })) as typeof fetch
+    await expect(loadCloudDirectory(true)).rejects.toThrow("HTTP 503")
+  } finally {
+    delete scope.window
+  }
+})
+
+test("a Cloud tab lists Cloud first with this Worktable checked, then every device", () => {
+  const { linked } = directory()
+  const groups = worktableMenuGroups({
+    surface: "cloud",
+    data: {
+      thisMac: null,
+      directory: { ...directory(), linked: [linked[0]!, linked.at(-1)!] },
+    },
+    localIds: ["ws_studio"],
+    currentHostedId: "hosted_lab",
+    onDevice: false,
+  })
+  expect(shown(groups)).toEqual([
+    [
+      "Worktable Cloud",
+      [
+        "Team → https://cloud.example/t/hosted_team/",
+        "Lab ✓ → https://cloud.example/t/hosted_lab/",
+      ],
+    ],
+    [
+      "Your Devices",
+      [
+        "studio · this-mac → https://studio.example/",
+        // A loopback address works only on its device, which a Cloud tab
+        // can't tell it's on.
+        "scratch · this-mac → -",
+      ],
+    ],
+  ])
+})
+
+test("a local page asks once through its Cloud sign-in, and keeps today's menu without one", async () => {
+  const asked: string[] = []
+  let answer: () => Response = () =>
+    Response.json({ signedIn: true, ...directory("this-mac") })
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(new URL(String(input), "http://127.0.0.1:7480").pathname)
+    return answer()
+  }) as typeof fetch
+
+  const listed = { thisMac: null, directory: await loadCloudDirectory(false) }
+  expect(asked).toEqual(["/api/linked/worktables"])
+  expect(listed.thisMac).toBeNull()
+  // A page in a browser lists itself above the groups, so its own linked
+  // row isn't another device. This device's loopback address opens only
+  // from a page on this device, not from one reached over the network.
+  const local = (onDevice: boolean) =>
+    shown(
+      worktableMenuGroups({
+        surface: "local",
+        data: listed,
+        localIds: ["ws_studio"],
+        currentHostedId: null,
+        onDevice,
+      })
+    )
+  expect(local(true).map(([label, rows]) => [label, rows.length])).toEqual([
+    ["Other Devices", 6],
+    ["Worktable Cloud", 2],
+  ])
+  expect(local(true)[0]![1].at(-1)).toBe(
+    "scratch · this-mac → http://localhost:7481/"
+  )
+  expect(local(false)[0]![1].at(-1)).toBe("scratch · this-mac → -")
+
+  // Signed out, refused to a team member, or an older server legitimately
+  // have no directory. A transient failure must remain retryable.
+  for (const response of [
+    () => Response.json({ signedIn: false }),
+    () =>
+      Response.json(
+        { error: "Operator authority is required" },
+        { status: 403 }
+      ),
+    () => new Response("Not found", { status: 404 }),
+  ]) {
+    answer = response
+    expect(await loadCloudDirectory(false)).toBeNull()
+  }
+  answer = () =>
+    Response.json({ error: "Could not load Worktables" }, { status: 503 })
+  await expect(loadCloudDirectory(false)).rejects.toThrow(
+    "Could not load Worktables"
+  )
+  answer = () => Response.json({ signedIn: true, ...directory("this-mac") })
+  expect(await loadCloudDirectory(false)).toMatchObject(directory("this-mac"))
 })
 
 test("each row carries the color and logo its listing gives, and draws only safe images", () => {

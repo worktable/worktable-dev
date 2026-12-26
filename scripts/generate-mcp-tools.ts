@@ -2,6 +2,7 @@
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { PANEL_TOOLS } from "../packages/mcp-router/src/index.ts"
 import { createWorktableMcpServer } from "../packages/server/src/mcp/server.ts"
 
 export const toolCatalogPath = join(import.meta.dir, "..", "mcp-tools.json")
@@ -12,11 +13,28 @@ export const previewToolCatalogPath = join(
   "mcp-tools.preview.json"
 )
 
+/** The tools a chat app that shows the panel gets beside the others. */
+export const panelToolCatalogPath = join(
+  import.meta.dir,
+  "..",
+  "mcp-tools.panel.json"
+)
+
+export async function generatePanelToolCatalog() {
+  const tools = await generateToolCatalog("released", true)
+  return tools.filter(({ name }) => PANEL_TOOLS.has(name))
+}
+
 /** The tool surface exactly as tools/list serves it. */
 export async function generateToolCatalog(
-  surface: "released" | "preview" = "released"
+  surface: "released" | "preview" = "released",
+  panel = false
 ) {
-  const server = createWorktableMcpServer({ version: "catalog", surface })
+  const server = createWorktableMcpServer({
+    version: "catalog",
+    surface,
+    panel,
+  })
   const client = new Client({ name: "catalog-generator", version: "1" })
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair()
@@ -62,6 +80,7 @@ if (import.meta.main) {
       path: previewToolCatalogPath,
       tools: await generateToolCatalog("preview"),
     },
+    { path: panelToolCatalogPath, tools: await generatePanelToolCatalog() },
   ]
   const stale: string[] = []
   for (const { path, tools } of catalogs) {
@@ -80,6 +99,6 @@ if (import.meta.main) {
     )
   }
   console.log(
-    `${check ? "Verified" : "Wrote"} ${catalogs[0]!.tools.length} tools (released and preview)`
+    `${check ? "Verified" : "Wrote"} ${catalogs[0]!.tools.length} tools (released, preview and panel)`
   )
 }

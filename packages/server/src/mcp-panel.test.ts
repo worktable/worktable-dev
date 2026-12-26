@@ -46,7 +46,8 @@ beforeEach(async () => {
   await writeFile(join(root, "panel", "main.css"), "")
   await writeFile(join(root, "panel", "modules", "main.js"), "")
   process.env["WORKTABLE_PANEL_DIR"] = join(root, "panel")
-  process.env["WORKTABLE_MCP_PREVIEW"] = "1"
+  // The panel needs no preview tools.
+  process.env["WORKTABLE_MCP_PREVIEW"] = "0"
   resetPanelBuildForTests()
   const now = new Date().toISOString()
   await writeSpace({ type: "worktable.space", version: 1, id: "launch", name: "Launch", createdAt: now, updatedAt: now, createdBy: "test", settings: {} })
@@ -121,7 +122,7 @@ async function app(scopes: string[] = ["*"], capabilities: object = { extensions
   return { post, request, call, tools, panelTools, open }
 }
 
-it("offers the panel only on the preview surface, to an app that shows one", async () => {
+it("offers the panel only to an app that shows one", async () => {
   expect(await (await app()).panelTools()).toEqual(PANEL_TOOLS)
   expect((await (await app()).request("resources/read", { uri: "ui://worktable/panel" })).contents[0].mimeType).toBe("text/html;profile=mcp-app")
   // The tool, the list and the page itself name one address, and an address
@@ -144,9 +145,6 @@ it("offers the panel only on the preview surface, to an app that shows one", asy
   expect(await listed(session)).toBe(true)
   expect((await opening({})).session).toBeNull()
   expect(await listed(null)).toBe(false)
-
-  delete process.env["WORKTABLE_MCP_PREVIEW"]
-  expect(await (await app()).panelTools()).toEqual([])
 })
 
 it("tells an agent to show a page it made, once and only where it can", async () => {

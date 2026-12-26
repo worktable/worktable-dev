@@ -501,6 +501,10 @@ then add the official Worktable app in ChatGPT or Claude. Turning Link on there
 makes the app work in this Worktable: one already connected moves here, and the
 next one added starts here.
 
+ChatGPT and Claude can open a Worktable page beside the conversation, where you
+read it, edit it and comment on it. Ask to see a page, such as "Show me the
+launch plan in Worktable". When the agent makes you a new page, it opens it.
+
 To move ChatGPT, Claude or Grok to another of your Worktables, use Cloud's
 [Apps page](https://app.worktable.cloud/gateway/worktables/apps).
 

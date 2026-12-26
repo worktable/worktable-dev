@@ -1,0 +1,447 @@
+[
+  {
+    "name": "worktable_show",
+    "title": "Show in Worktable",
+    "description": "Open a Worktable page in a panel beside the conversation, where the person can read and edit it. When they ask to see, show or open a page, call this instead of writing the page out in the chat. Also call it once when you have made them a new Doc, HTML Doc or Records collection. Don't call it after an edit: an open panel updates by itself. With no page it opens on their recent pages.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "description": "Space the page is in.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The page's path in the Space, as the tool that made it returned it: a Doc's docPath, an HTML Doc's id or a file's path.",
+          "type": "string"
+        },
+        "collection": {
+          "description": "A Records collection's id, to show its table.",
+          "type": "string"
+        },
+        "recordId": {
+          "description": "One Record in that collection.",
+          "type": "string"
+        },
+        "worktable": {
+          "description": "The Worktable to use, by name or @handle, when you work in several.",
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "spaceId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "urlToSendInChat": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "urlToSendInChat"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Show in Worktable",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "ui": {
+        "resourceUri": "ui://worktable/panel/536d29c3",
+        "visibility": [
+          "model"
+        ]
+      },
+      "openai/outputTemplate": "ui://worktable/panel/536d29c3",
+      "openai/toolInvocation/invoking": "Opening Worktable",
+      "openai/toolInvocation/invoked": "Opened Worktable",
+      "openai/ui": {
+        "entrypoints": [
+          {
+            "type": "global"
+          },
+          {
+            "type": "thread"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "worktable_panel_load",
+    "title": "Load a Page in the Panel",
+    "description": "Used by the Worktable panel to load what it shows. Not for the assistant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The panel's key."
+        },
+        "worktable": {
+          "description": "The Worktable to use, by name or @handle, when you work in several.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 8192,
+          "description": "What to load."
+        },
+        "method": {
+          "default": "GET",
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST"
+          ]
+        },
+        "part": {
+          "description": "Which part of a large file.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "description": "A text body.",
+          "type": "string"
+        },
+        "base64": {
+          "description": "A binary body.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "path"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Load a Page in the Panel",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      },
+      "openai/widgetAccessible": true,
+      "openai/visibility": "private"
+    }
+  },
+  {
+    "name": "worktable_panel_save",
+    "title": "Save a Change in the Panel",
+    "description": "Used by the Worktable panel to save what the person changed in it. Not for the assistant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The panel's key."
+        },
+        "worktable": {
+          "description": "The Worktable to use, by name or @handle, when you work in several.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 8192,
+          "description": "What to change."
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "description": "A text body.",
+          "type": "string"
+        },
+        "base64": {
+          "description": "A binary body.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "path",
+        "method"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Save a Change in the Panel",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      },
+      "openai/widgetAccessible": true,
+      "openai/visibility": "private"
+    }
+  },
+  {
+    "name": "worktable_panel_listen",
+    "title": "Keep the Panel Current",
+    "description": "Used by the Worktable panel to hear about changes to the page it shows. Not for the assistant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The panel's key."
+        },
+        "worktable": {
+          "description": "The Worktable to use, by name or @handle, when you work in several.",
+          "type": "string"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64
+        },
+        "ack": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "socket": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "address": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "required": [
+              "socket",
+              "address"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "close": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "required": [
+        "key",
+        "session",
+        "ack"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Keep the Panel Current",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      },
+      "openai/widgetAccessible": true,
+      "openai/visibility": "private"
+    }
+  },
+  {
+    "name": "worktable_panel_type",
+    "title": "Type in the Panel",
+    "description": "Used by the Worktable panel to save what the person types in a Doc. Not for the assistant.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The panel's key."
+        },
+        "worktable": {
+          "description": "The Worktable to use, by name or @handle, when you work in several.",
+          "type": "string"
+        },
+        "session": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64
+        },
+        "socket": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "frames": {
+          "minItems": 1,
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "session",
+        "socket",
+        "frames"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "title": "Type in the Panel",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "securitySchemes": [
+      {
+        "type": "oauth2",
+        "scopes": []
+      }
+    ],
+    "_meta": {
+      "securitySchemes": [
+        {
+          "type": "oauth2",
+          "scopes": []
+        }
+      ],
+      "ui": {
+        "visibility": [
+          "app"
+        ]
+      },
+      "openai/widgetAccessible": true,
+      "openai/visibility": "private"
+    }
+  }
+]

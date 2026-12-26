@@ -1,6 +1,6 @@
 // Holds the MCP tool surface still while the directory reviews are pending.
-// Compares the surface tools/list serves now with mcp-tools.json at a base
-// revision: a pull request's base, or the last release in release preflight.
+// Compares the surface tools/list serves now with mcp-tools.json, and the chat
+// apps' panel with mcp-tools.panel.json, at a base revision: a pull request's base, or the last release in release preflight.
 //
 //   bun run check:tool-surface --base <git-ref> [--approved]
 //
@@ -9,7 +9,10 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
-import { generateToolCatalog } from "./generate-mcp-tools.ts"
+import {
+  generatePanelToolCatalog,
+  generateToolCatalog,
+} from "./generate-mcp-tools.ts"
 
 export const approvalLabel = "tool-surface-change"
 
@@ -72,17 +75,27 @@ if (import.meta.main) {
       labelledForChange(JSON.parse(readFileSync(eventPath, "utf8")))
     : args.includes("--approved")
 
-  const snapshot = JSON.parse(
-    execFileSync("git", ["show", `${base}:mcp-tools.json`], {
+  const git = (...command: string[]) =>
+    execFileSync("git", command, {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     })
-  ) as Tool[]
+  const recorded = (file: string) =>
+    JSON.parse(git("show", `${base}:${file}`)) as Tool[]
   const current = (await generateToolCatalog()) as Tool[]
-  const changes = toolSurfaceChanges(snapshot, current)
+  const panel = (await generatePanelToolCatalog()) as Tool[]
+  // Releases before 0.1.65 offered no panel, and so recorded none.
+  const hadPanel = git("ls-tree", "--name-only", base, "mcp-tools.panel.json")
+  const changes = [
+    ...toolSurfaceChanges(recorded("mcp-tools.json"), current),
+    ...toolSurfaceChanges(
+      hadPanel.trim() ? recorded("mcp-tools.panel.json") : [],
+      panel
+    ),
+  ]
 
   if (changes.length === 0) {
-    console.log(`MCP tool surface matches ${base} (${current.length} tools).`)
+    console.log(`MCP tool surface matches ${base} (${current.length} tools, ${panel.length} for the panel).`)
     process.exit(0)
   }
   console.log(`MCP tool surface differs from ${base}:`)

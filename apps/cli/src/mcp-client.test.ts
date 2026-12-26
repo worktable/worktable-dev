@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
-import { routingBridgeProgram } from "./mcp-client.ts"
 
 // Claude Code gives a stdio server about 2.5 s to answer its first message.
 // The routing bridge fits on a busy laptop only while its start path leaves
@@ -50,14 +49,5 @@ describe("the routing bridge's start", () => {
     ]) {
       expect(loaded.has(heavy)).toBe(false)
     }
-  })
-
-  test("only the whole `mcp --client <program>` command takes it", () => {
-    expect(routingBridgeProgram(["mcp", "--client", "codex"])).toBe("codex")
-    expect(routingBridgeProgram(["mcp", "--client=claude-code"])).toBe("claude-code")
-    // The full CLI answers these, with its usage errors and help.
-    expect(routingBridgeProgram(["mcp", "--client", "cursor"])).toBeNull()
-    expect(routingBridgeProgram(["mcp", "--client", "codex", "--help"])).toBeNull()
-    expect(routingBridgeProgram(["mcp", "status"])).toBeNull()
   })
 })

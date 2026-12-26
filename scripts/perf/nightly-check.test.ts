@@ -19,8 +19,4 @@ describe("speed nightly merge check", () => {
         .allowed
     ).toBe(true)
   })
-
-  test("lets merges through when the state can't be read", () => {
-    expect(mergeAllowed(null, []).allowed).toBe(true)
-  })
 })

@@ -574,6 +574,18 @@ describe("HTTP-to-stdio MCP bridge", () => {
         code: "EXPECTED_TOOL_ERROR",
       })
 
+      // An image the model sees and an embedded file arrive as they were sent.
+      const preview = await bridge.client.callTool(
+        { name: "preview" },
+        undefined,
+        { timeout: 5_000 }
+      )
+      expect(preview.content).toMatchObject([
+        { type: "text" },
+        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) },
+        { type: "resource", resource: { mimeType: "image/svg+xml", text: expect.stringContaining("<svg") } },
+      ])
+
       const controller = new AbortController()
       const slow = bridge.client.callTool({ name: "slow" }, undefined, {
         signal: controller.signal,
@@ -724,31 +736,3 @@ describe("HTTP-to-stdio MCP bridge", () => {
     })
   }
 })
-
-it("preserves model-visible images and embedded exports through HTTP and the packaged stdio bridge", async () => {
-  const fixture = await createCustomMcpServer()
-  const endpoint = `http://127.0.0.1:${fixture.port}/mcp`
-  const direct = new Client({ name: "preview-http", version: "1" })
-  let bridge: BridgeConnection | undefined
-  try {
-    await direct.connect(new StreamableHTTPClientTransport(new URL(endpoint)))
-    bridge = await connectBridge(endpoint)
-    const request = { name: "preview", arguments: {} }
-    const result = await direct.callTool(request)
-    const bridged = await bridge.client.callTool(request)
-    expect(bridged).toEqual(result)
-    expect(bridged.content).toHaveLength(3)
-    const blocks = bridged.content as Array<{ type: string; data?: string }>
-    expect(blocks[1]?.type).toBe("image")
-    expect(
-      Buffer.from(blocks[1]!.data!, "base64").subarray(0, 8).toString("hex")
-    ).toBe("89504e470d0a1a0a")
-    expect(JSON.stringify(bridged.structuredContent)).not.toContain(
-      blocks[1]!.data!
-    )
-  } finally {
-    await bridge?.client.close()
-    await direct.close()
-    await fixture.stop(true)
-  }
-}, 30_000)

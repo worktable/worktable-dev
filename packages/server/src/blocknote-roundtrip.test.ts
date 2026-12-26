@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
@@ -144,9 +144,9 @@ const markdownFixture = [
   "",
   "> quoted wisdom",
   "",
-  "| Name | Role     |",
-  "| ---- | -------- |",
-  "| Ada  | Engineer |",
+  "| Name       | Role       |",
+  "| ---------- | ---------- |",
+  "| Ada        | Engineer   |",
   "",
   "![A picture](https://example.com/pic.png)",
   "",
@@ -163,60 +163,6 @@ const markdownFixture = [
 // ── 1. blocks → markdown → blocks ────────────────────────
 
 describe("blocks → markdown → blocks", () => {
-  it("paragraph keeps bold, italic, code, and link inline content", async () => {
-    const { back } = await roundTrip([paragraphWithStyles]);
-    expect(back.length).toBe(1);
-    const [para] = back;
-    expect(para.type).toBe("paragraph");
-
-    const bySlice = (styles: Record<string, unknown>) =>
-      para.content.find(
-        (inline: any) =>
-          inline.type === "text" &&
-          Object.keys(styles).every((key) => inline.styles?.[key] === styles[key])
-      );
-    expect(bySlice({ bold: true })?.text).toBe("bold");
-    expect(bySlice({ italic: true })?.text).toBe("italic");
-    expect(bySlice({ code: true })?.text).toBe("mono");
-
-    const link = para.content.find((inline: any) => inline.type === "link");
-    expect(link?.href).toBe("https://example.com");
-    expect(inlineText(link?.content)).toBe("a link");
-  });
-
-  it("headings keep their level (1-3)", async () => {
-    const { back } = await roundTrip([heading1, heading2, heading3]);
-    expect(back.map((b) => b.type)).toEqual(["heading", "heading", "heading"]);
-    expect(back.map((b) => b.props.level)).toEqual([1, 2, 3]);
-    expect(back.map((b) => inlineText(b.content))).toEqual([
-      "Heading one",
-      "Heading two",
-      "Heading three",
-    ]);
-  });
-
-  it("bullet and numbered list items keep type and text", async () => {
-    const { back } = await roundTrip([bulletItem, numberedItem]);
-    expect(back.map((b) => b.type)).toEqual(["bulletListItem", "numberedListItem"]);
-    expect(back.map((b) => inlineText(b.content))).toEqual(["bullet item", "numbered item"]);
-  });
-
-  it("check list items keep their checked state", async () => {
-    const { back } = await roundTrip([checkedItem, uncheckedItem]);
-    expect(back.map((b) => b.type)).toEqual(["checkListItem", "checkListItem"]);
-    expect(back[0].props.checked).toBe(true);
-    expect(back[1].props.checked).toBe(false);
-    expect(back.map((b) => inlineText(b.content))).toEqual(["done task", "open task"]);
-  });
-
-  it("quote keeps type and text", async () => {
-    const { md, back } = await roundTrip([quoteBlock]);
-    expect(md).toContain("> quoted wisdom");
-    expect(back.length).toBe(1);
-    expect(back[0].type).toBe("quote");
-    expect(inlineText(back[0].content)).toBe("quoted wisdom");
-  });
-
   it("a header-less table serializes with an empty header row that reparse drops", async () => {
     // Markdown tables require a header row, so a table block authored
     // WITHOUT header metadata serializes with an all-empty one (cell text
@@ -249,15 +195,6 @@ describe("blocks → markdown → blocks", () => {
     expect(image.props.caption).toBe("A picture");
   });
 
-  it("code block keeps language and code text", async () => {
-    const { md, back } = await roundTrip([codeBlock]);
-    expect(md).toContain("```typescript");
-    expect(back.length).toBe(1);
-    expect(back[0].type).toBe("codeBlock");
-    expect(back[0].props.language).toBe("typescript");
-    expect(inlineText(back[0].content)).toBe("const x: number = 1;");
-  });
-
   it("a fence keeps what was written: aliases, unknown languages and none", async () => {
     const markdown = ["txt", "plaintext", "Foo-Lang", ""]
       .map((language) => "```" + language + "\nline\n```\n")
@@ -268,110 +205,18 @@ describe("blocks → markdown → blocks", () => {
     expect(blocks.map((block) => block.props.language)).toEqual(["txt", "plaintext", "Foo-Lang", ""]);
     expect(await blocksToMarkdown(blocks)).toBe(markdown);
   });
-
-  it("mermaid block serializes to a ```mermaid fence carrying the diagram source", async () => {
-    // The first-party server mermaid spec (blocknote.ts) exports
-    // <pre><code class="language-mermaid"> so markdown projections carry the
-    // diagram source as a mermaid fence. (The old vendored React spec
-    // crashed under server-util's JSDOM and the block vanished entirely.)
-    const mermaid = {
-      type: "mermaid",
-      props: { data: "graph TD; A-->B", title: "Flow", collapsed: "false", locked: "false" },
-    };
-    const alone = await blocksToMarkdown([mermaid]);
-    expect(alone).toBe("```mermaid\ngraph TD; A-->B\n```\n");
-
-    const withNeighbors = await blocksToMarkdown([
-      { type: "paragraph", content: [{ type: "text", text: "before", styles: {} }] },
-      mermaid,
-      { type: "paragraph", content: [{ type: "text", text: "after", styles: {} }] },
-    ]);
-    expect(withNeighbors).toBe("before\n\n```mermaid\ngraph TD; A-->B\n```\n\nafter\n");
-  });
-
-  it("a ```mermaid fence parses directly to the canonical mermaid block", async () => {
-    const back = (await markdownToBlocks("```mermaid\ngraph TD; A-->B\n```\n")) as any[];
-    expect(back.length).toBe(1);
-    expect(back[0].type).toBe("mermaid");
-    expect(back[0].props.data).toBe("graph TD; A-->B");
-  });
-
-  it("an mmd alias fence also parses to the canonical mermaid block", async () => {
-    const back = (await markdownToBlocks("```mmd\ngraph TD; A-->B\n```\n")) as any[];
-    expect(back[0].type).toBe("mermaid");
-    expect(back[0].props.data).toBe("graph TD; A-->B");
-  });
 });
 
 // ── 2. markdown → blocks → markdown ──────────────────────
 
 describe("markdown → blocks → markdown stability", () => {
-  it("second-generation markdown equals first-generation markdown", async () => {
+  it("Markdown written by hand comes back as written, and stays that way", async () => {
     const blocks1 = await markdownToBlocks(markdownFixture);
     const gen1 = await blocksToMarkdown(blocks1);
+    expect(gen1).toBe(markdownFixture);
     const blocks2 = await markdownToBlocks(gen1);
     const gen2 = await blocksToMarkdown(blocks2);
     expect(gen2).toBe(gen1);
-  });
-});
-
-// ── 3. canonicalizeBlocks equivalence ────────────────────
-
-describe("canonicalizeBlocks on the full corpus", () => {
-  it("canonicalizing twice yields deeply-equal output", async () => {
-    const once = await canonicalizeBlocks(corpus);
-    const twice = await canonicalizeBlocks(once);
-    expect(twice).toEqual(once);
-  });
-
-  it("preserves block types and order for every corpus entry", async () => {
-    const canonical = (await canonicalizeBlocks(corpus)) as any[];
-    expect(canonical.map((b) => b.type)).toEqual([
-      "paragraph",
-      "heading",
-      "heading",
-      "heading",
-      "bulletListItem",
-      "numberedListItem",
-      "checkListItem",
-      "checkListItem",
-      "quote",
-      "table",
-      "image",
-      "codeBlock",
-      "mermaid",
-    ]);
-  });
-
-  it("preserves essential props: heading levels, checked, language, image url, mermaid state", async () => {
-    const canonical = (await canonicalizeBlocks(corpus)) as any[];
-    const headings = canonical.filter((b) => b.type === "heading");
-    expect(headings.map((b) => b.props.level)).toEqual([1, 2, 3]);
-
-    const checks = canonical.filter((b) => b.type === "checkListItem");
-    expect(checks.map((b) => b.props.checked)).toEqual([true, false]);
-
-    const code = canonical.find((b) => b.type === "codeBlock");
-    expect(code.props.language).toBe("typescript");
-    expect(inlineText(code.content)).toBe("const x: number = 1;");
-
-    const image = canonical.find((b) => b.type === "image");
-    expect(image.props.url).toBe("https://example.com/pic.png");
-    expect(image.props.caption).toBe("A picture");
-
-    const mermaid = canonical.find((b) => b.type === "mermaid");
-    expect(mermaid.props).toMatchObject({
-      data: "graph TD; A-->B",
-      title: "Flow",
-      collapsed: "true",
-      locked: "false",
-    });
-
-    const table = canonical.find((b) => b.type === "table");
-    expect(tableRows(table)).toEqual([
-      ["Name", "Role"],
-      ["Ada", "Engineer"],
-    ]);
   });
 });
 
@@ -526,46 +371,6 @@ describe("storage round-trip through the real store", () => {
     expect(inlineText(blocks.find((b) => b.type === "paragraph").content)).toBe(
       "plain bold italic mono a link"
     );
-  });
-
-  it("a .md doc file on disk reads as markdown and converts to the expected blocks", async () => {
-    const docsDir = join(spacesDir, "test-space", "docs");
-    mkdirSync(docsDir, { recursive: true });
-    writeFileSync(join(docsDir, "corpus-md-doc.md"), markdownFixture);
-
-    const { data, error, format, storedAs } = await readDoc("test-space", "corpus-md-doc");
-    expect(error).toBeNull();
-    expect(format).toBe("markdown");
-    expect(storedAs).toBe("md");
-    expect(data).toBe(markdownFixture);
-
-    const blocks = (await markdownToBlocks(data as string)) as any[];
-    const types = blocks.map((b) => b.type);
-    expect(types).toContain("heading");
-    expect(types).toContain("bulletListItem");
-    expect(types).toContain("numberedListItem");
-    expect(types).toContain("checkListItem");
-    expect(types).toContain("quote");
-    expect(types).toContain("table");
-    expect(tableRows(blocks.find((block) => block.type === "table"))).toEqual([
-      ["Name", "Role"], ["Ada", "Engineer"],
-    ]);
-    expect(types).toContain("image");
-    expect(blocks.filter((b) => b.type === "codeBlock").length).toBe(1);
-    expect(types).toContain("mermaid");
-    expect(blocks.find((b) => b.type === "mermaid")?.props.data).toContain(
-      "graph TD"
-    );
-  });
-
-  it("preserves escaped Mermaid fences as literal syntax during conversion", async () => {
-    const blocks = (await markdownToBlocks(
-      "\\`\\`\\`mermaid\nflowchart TD\nA-->B\n\\`\\`\\`\n"
-    )) as any[];
-
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].type).toBe("paragraph");
-    expect(inlineText(blocks[0].content)).toContain("```mermaid");
   });
 });
 

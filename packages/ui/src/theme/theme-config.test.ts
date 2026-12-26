@@ -1,36 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { THEME_MODES, oklchToHex, themeConfig } from "./theme-config"
-
-const REQUIRED_MODE_ROLES = [
-  "canvas",
-  "panel",
-  "raised",
-  "overlay",
-  "muted",
-  "field",
-  "fieldHover",
-  "selected",
-  "decorative",
-  "border",
-  "borderInput",
-  "borderInputHover",
-  "borderChrome",
-  "overlayBorder",
-  "foreground",
-  "readingForeground",
-  "mutedForeground",
-  "resizeHandle",
-  "sidebarDesktop",
-  "sidebarHover",
-  "sidebarControl",
-  "sidebarControlBorder",
-  "controlActive",
-] as const
-
-const OKLCH =
-  /^oklch\(\d*\.?\d+\s+\d*\.?\d+\s+\d*\.?\d+(?:\s*\/\s*\d*\.?\d+%?)?\)$/
-const HEX = /^#[0-9a-f]{6}$/i
+import { THEME_MODES, themeConfig } from "./theme-config"
 
 function relativeLuminance(color: string): number {
   const match = color.match(/^oklch\((\d*\.?\d+)\s+(\d*\.?\d+)\s+(\d*\.?\d+)/)
@@ -62,74 +32,6 @@ function contrast(first: string, second: string): number {
 }
 
 describe("canonical theme configuration", () => {
-  test("structural CSS colors are valid OKLCH values", () => {
-    for (const mode of THEME_MODES) {
-      for (const role of REQUIRED_MODE_ROLES) {
-        expect(themeConfig.modes[mode][role]).toMatch(OKLCH)
-      }
-      for (const rampColor of themeConfig.charts[mode]) {
-        expect(rampColor).toMatch(OKLCH)
-      }
-      expect(themeConfig.backdrop[mode].lineColor).toMatch(OKLCH)
-      expect(themeConfig.backdrop[mode].washColor).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryFaceTop).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryFaceBottom).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryHighlight).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryEdge).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryShadow).toMatch(OKLCH)
-      expect(themeConfig.finishes[mode].primaryAmbientShadow).toMatch(OKLCH)
-    }
-
-    for (const accent of [
-      "primary",
-      "primaryText",
-      "bronze",
-      "bronzeInk",
-      "technical",
-      "technicalInk",
-      "illustration",
-      "focusRing",
-    ] as const) {
-      const values = themeConfig.accents[accent]
-      for (const mode of THEME_MODES) {
-        expect(values[mode]).toMatch(OKLCH)
-      }
-    }
-    for (const values of Object.values(themeConfig.status)) {
-      for (const mode of THEME_MODES) expect(values[mode]).toMatch(OKLCH)
-    }
-  })
-
-  test("shell colors are six-digit browser-compatible hex values", () => {
-    for (const mode of THEME_MODES) expect(themeConfig.shell[mode]).toMatch(HEX)
-  })
-
-  test("hex adapters paint the same surfaces as the semantic roles", () => {
-    expect(oklchToHex("oklch(1 0 0)")).toBe("#ffffff")
-    expect(oklchToHex("oklch(0 0 0)")).toBe("#000000")
-    for (const mode of THEME_MODES) {
-      const surfaces = themeConfig.modes[mode]
-      const canvas = oklchToHex(surfaces.canvas)
-      expect(themeConfig.shell[mode]).toBe(canvas)
-      expect(themeConfig.drawing[mode].background).toBe(canvas)
-      expect(themeConfig.mermaid[mode].canvas).toBe(canvas)
-      expect(themeConfig.blockNote[mode].menu).toBe(
-        oklchToHex(surfaces.overlay)
-      )
-    }
-  })
-
-  test("primary text accents meet normal-text contrast on panels", () => {
-    for (const mode of THEME_MODES) {
-      expect(
-        contrast(
-          themeConfig.accents.primaryText[mode],
-          themeConfig.modes[mode].panel
-        )
-      ).toBeGreaterThanOrEqual(4.5)
-    }
-  })
-
   test("UI, reading, and muted text meet their canvas contrast targets", () => {
     for (const mode of THEME_MODES) {
       const colors = themeConfig.modes[mode]

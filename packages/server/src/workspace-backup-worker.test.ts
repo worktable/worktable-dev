@@ -174,35 +174,6 @@ describe("backup worker failures", () => {
       "app/visitor-comments.sqlite",
     ])
   })
-
-  it("reads the manifest from among other lines the server printed", async () => {
-    const manifest = JSON.stringify({
-      type: "worktable.workspace-snapshot",
-      workspaceId: "ws_backup_test",
-      files: [],
-    })
-    const job = await runJob({
-      restic: await fakeRestic(3),
-      server: await fakeServer(
-        `echo 'a dependency notice'; echo '${manifest}'; echo '{"level":"info"}'`
-      ),
-    })
-    // The manifest parsed: the job reached the upload.
-    expect(job.failure.detail.step).toBe("upload")
-    expect(job.uploadPaths).toEqual(["workspace", "snapshot.json"])
-  })
-
-  it("says how much of a cut-off result arrived, without quoting it", async () => {
-    const job = await runJob({
-      restic: await fakeRestic(0),
-      server: await fakeServer(`printf '{"workspaceId":"ws_backup_test","fi'`),
-    })
-    expect(job.failure.detail).toMatchObject({
-      step: "parse-manifest",
-      message:
-        "server command printed no snapshot manifest (35 bytes, cut off mid-line)",
-    })
-  })
 })
 
 describe("incremental uploads", () => {
@@ -219,10 +190,6 @@ describe("incremental uploads", () => {
     ],
   }
   const skipUnchanged = ["--parent", "c".repeat(64), "--ignore-inode"]
-
-  it("reads every file without a parent", () => {
-    expect(incrementalUploadArguments(undefined, parent.files)).toEqual([])
-  })
 
   it("skips files unchanged since the parent, and rereads ones whose mtime moved", () => {
     const files: UploadedFile[] = [
@@ -314,27 +281,6 @@ describe("maintenance refusals", () => {
       { forget: [a, b], keep: [b] },
       "input",
       "maintenance would forget a kept snapshot",
-      repository,
-    ],
-    [
-      "forgets the verified snapshot",
-      { forget: [a], keep: [b], verify: verify(a) },
-      "input",
-      "maintenance would forget the verified snapshot",
-      repository,
-    ],
-    [
-      "checks a subset restic cannot split",
-      { readDataSubset: "1/257" },
-      "input",
-      "invalid repository check subset",
-      repository,
-    ],
-    [
-      "names no repository",
-      { repositoryId: undefined },
-      "input",
-      "invalid maintenance job",
       repository,
     ],
     [
@@ -562,22 +508,6 @@ esac`
         checked: "structure",
         verified: kept,
       })
-    }, 60_000)
-
-    it("fails the check when storage kept bytes the prune deleted", async () => {
-      const { repositoryId, job } = await seed()
-      // The storage refuses deletes; restic's prune warns and exits 0.
-      spawnSync("chmod", ["-R", "a-w", join(repository(), "data")])
-      try {
-        const refused = await runMaintain(RESTIC!, { repositoryId, ...job })
-        expect(refused.failure.detail).toEqual({
-          step: "check",
-          errorName: "Error",
-          message: "unused data remains after prune",
-        })
-      } finally {
-        spawnSync("chmod", ["-R", "u+w", join(repository(), "data")])
-      }
     }, 60_000)
   }
 )

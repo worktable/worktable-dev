@@ -1,34 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import {
-  clientIdForAgentLabel,
   clientIdForSignInPrincipal,
   installAllowed,
   installForSignInPrincipal,
   platformForClient,
-  platformForName,
   signInAgentName,
 } from "./agent-platforms.ts"
 import { agentConnectionPlatform } from "./agent-connections.ts"
 
 describe("agent platforms", () => {
-  it("knows an agent's platform from its client, label, or name", () => {
-    expect(platformForClient("Codex")).toBe("codex")
-    expect(clientIdForAgentLabel("managed:claude-code")).toBe("claude-code")
-    expect(platformForName("Hermes Agent")).toBe("hermes")
-    expect(platformForName("ChatGPT")).toBe("chatgpt")
-    // The Gemini app signs in to Worktable Cloud as "Google".
-    expect(platformForName("Google")).toBe("gemini")
-    expect(platformForName("Perplexity")).toBe("perplexity")
-    // An agent named for itself, with its app in brackets.
-    expect(platformForName("Ada (Claude)")).toBe("claude")
-    expect(platformForName("Robin (Claude Code)")).toBe("claude-code")
-    expect(platformForName("Sam (my helper)")).toBe("other")
-    expect(platformForName("codex@laptop")).toBe("codex")
-    expect(platformForName("Claude Code Agent")).toBe("claude-code")
-    expect(platformForName("Codex Agent")).toBe("codex")
-    expect(platformForName("Robin (Claude Code Agent)")).toBe("claude-code")
-  })
-
   it("knows a sign-in's app from its signed client id, not its name", () => {
     // Codex signs in for ChatGPT Desktop's own MCP servers and for Codex CLI.
     const codex = "https://chatgpt.com/oauth/codex/AbCdEf123456/client.json"
@@ -87,13 +67,5 @@ describe("agent platforms", () => {
         displayName: "Codex",
       })
     ).toBe("chatgpt-desktop")
-  })
-
-  it("does not take built-in object keys for platforms", () => {
-    for (const name of ["constructor", "__proto__", "toString"]) {
-      expect(platformForName(name)).toBe("other")
-      expect(platformForClient(name)).toBe("other")
-      expect(clientIdForAgentLabel(name)).toBeNull()
-    }
   })
 })

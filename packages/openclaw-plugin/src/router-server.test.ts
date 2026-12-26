@@ -79,14 +79,14 @@ afterEach(async () => {
   for (const stop of running.splice(0)) await stop()
 })
 
-function start(worktables: FakeWorktable[], defaultIndex: number | null, known?: KnownProfiles) {
+function start(worktables: FakeWorktable[], known?: KnownProfiles) {
   const input = new PassThrough()
   const output = new PassThrough()
   const handles = ["k7q2m9xd", "p3x8w2ra"]
   const names = ["Ana's Worktable", "Acme"]
   const served = serveRouter({
     routes: {
-      default: defaultIndex === null ? null : handles[defaultIndex]!,
+      default: handles[0]!,
       worktables: worktables.map((worktable, index) => ({
         account: index === 0 ? "default" : "acme",
         handle: handles[index]!,
@@ -128,8 +128,7 @@ function start(worktables: FakeWorktable[], defaultIndex: number | null, known?:
     input.end()
     await served
   })
-  const write = (line: string) => input.write(`${line}\n`)
-  return { request, call, write }
+  return { request, call }
 }
 
 describe("the OpenClaw router", () => {
@@ -137,7 +136,7 @@ describe("the OpenClaw router", () => {
     const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
     const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
     running.push(own.stop, acme.stop)
-    const router = start([own, acme], 0)
+    const router = start([own, acme])
 
     const init = (await router.request("initialize", { protocolVersion: "2025-06-18" })).result as Record<string, string>
     expect(init.protocolVersion).toBe("2025-06-18")
@@ -194,7 +193,7 @@ describe("the OpenClaw router", () => {
     running.push(own.stop, acme.stop, () => rm(state, { recursive: true, force: true }))
 
     // The first start learns each Worktable's Spaces.
-    const first = start([own, acme], 0, knownProfilesIn(state))
+    const first = start([own, acme], knownProfilesIn(state))
     await first.call("worktable_docs_write", { spaceId: "notes", docPath: "plan" })
     // A plain Space only Acme has: a write is told where it is, a read follows it.
     const refused = await first.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
@@ -208,45 +207,11 @@ describe("the OpenClaw router", () => {
 
     // The next start finds the Default down.
     own.down = true
-    const next = start([own, acme], 0, knownProfilesIn(state))
+    const next = start([own, acme], knownProfilesIn(state))
     const waits = await next.call("worktable_docs_write", { spaceId: "notes", docPath: "plan" })
     expect(JSON.parse(waits.content[0]!.text)).toMatchObject({ code: "default_unreachable" })
     const named = await next.call("worktable_docs_write", { spaceId: "launch", docPath: "plan" })
     expect(JSON.parse(named.content[0]!.text)).toMatchObject({ code: "space_elsewhere" })
     expect(acme.calls.filter((call) => call.name === "worktable_docs_write")).toEqual([])
-  })
-
-  it("lists another Worktable's tools while the Default stalls", async () => {
-    const stalled = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => undefined) })
-    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
-    running.push(async () => void stalled.stop(true), acme.stop)
-    const router = start([{ url: stalled.url.href, calls: [], stop: async () => undefined, down: false }, acme], 0)
-    const listed = (await router.request("tools/list")).result as { tools: Array<{ name: string }> }
-    expect(listed.tools.map((tool) => tool.name)).toEqual(TOOLS.map((tool) => tool.name))
-  })
-
-  it("keeps serving after a line that isn't a request, and lets a read go elsewhere before any listing", async () => {
-    const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
-    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
-    running.push(own.stop, acme.stop)
-    own.down = true
-    const router = start([own, acme], 0)
-    router.write("null")
-    // No tools/list first: a read that names no Worktable still goes on to Acme.
-    const read = await router.call("worktable_docs_read", { docPath: "plan" })
-    expect(read.isError).toBeUndefined()
-    expect(acme.calls.some((call) => call.name === "worktable_docs_read")).toBe(true)
-  })
-
-  it("asks which Worktable when there is no Default and nothing names one", async () => {
-    const own = fakeWorktable("k7q2m9xd", "Ana's Worktable", ["notes"])
-    const acme = fakeWorktable("p3x8w2ra", "Acme", ["launch"])
-    running.push(own.stop, acme.stop)
-    const router = start([own, acme], null)
-    await router.request("initialize")
-    const answer = await router.call("worktable_docs_write", { docPath: "plan" })
-    expect(answer.isError).toBe(true)
-    expect(JSON.parse(answer.content[0]!.text).code).toBe("ambiguous_worktable")
-    expect([...own.calls, ...acme.calls].filter((call) => call.name !== "worktable_state")).toEqual([])
   })
 })

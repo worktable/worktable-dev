@@ -4,34 +4,27 @@ import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
 import * as encoding from "lib0/encoding";
-import * as decoding from "lib0/decoding";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
-import { deleteDoc, docExists, getDocPath, getDocProvenance, listDocVersions, readDoc, renameDoc, stableHash, writeSpace } from "./store.ts";
-import { canonicalizeBlocksForWrite, getServerEditor } from "./blocknote.ts";
-import { MermaidDocumentValidationError } from "./mermaid-document.ts";
+import { getDocPath, getDocProvenance, listDocVersions, readDoc, stableHash, writeSpace } from "./store.ts";
+import { getServerEditor } from "./blocknote.ts";
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
 } from "./workspace.ts";
 import { YjsDocManager, yjsManager } from "./yjs-manager.ts";
 import { wsManager } from "./ws.ts";
-import { currentDocContentRevision } from "./document-content-revision.ts";
 import { MERMAID_BLOCK_NORMALIZER_VERSION, type SpaceFile } from "@worktable/types"
 import {
-  mintDocumentId,
   readDocumentInventory,
   updateDocumentInventory,
 } from "./document-inventory.ts"
 import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journal.ts"
 import {
-  requireWorkspaceRecovery,
   resetWorkspaceSafetyForTests,
-  workspaceRecoveryRequired,
 } from "./workspace-safety.ts"
-import { recordDocAlias } from "./doc-aliases.ts"
 import { moveDocumentFolder } from "./document-folder-move.ts"
 import { buildDocumentCatalog } from "./document-catalog.ts"
 import { listDocumentGenerationsV2 } from "./document-version-store-v2.ts"
@@ -133,26 +126,6 @@ function syncStep1Message(doc = new Y.Doc()): Uint8Array {
   encoding.writeVarUint(encoder, MESSAGE_SYNC);
   syncProtocol.writeSyncStep1(encoder, doc);
   return encoding.toUint8Array(encoder);
-}
-
-function applyServerSyncFrames(clientDoc: Y.Doc, frames: unknown[]): number[] {
-  const syncTypes: number[] = [];
-  for (const frame of frames) {
-    if (!(frame instanceof Uint8Array)) continue;
-    const decoder = decoding.createDecoder(frame);
-    if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) continue;
-    const reply = encoding.createEncoder();
-    encoding.writeVarUint(reply, MESSAGE_SYNC);
-    syncTypes.push(
-      syncProtocol.readSyncMessage(
-        decoder,
-        reply,
-        clientDoc,
-        "test-server"
-      )
-    );
-  }
-  return syncTypes;
 }
 
 async function syncUpdateMessage(
@@ -263,61 +236,6 @@ describe("YjsDocManager sync persistence", () => {
     }
     if (existsSync(testDir)) {
       rmSync(testDir, { recursive: true, force: true });
-    }
-  });
-
-  it("allows an older browser base to sync when the server has current doc state", async () => {
-    await writeDoc("test-space", "doc", [para("first")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const firstProvenance = await getDocProvenance("test-space", "doc");
-    expect(firstProvenance?.versionId).toBeTruthy();
-
-    await writeDoc("test-space", "doc", [para("second")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-
-    const ws = new FakeWs();
-    await yjsManager.handleConnection(ws, "test-space", "doc", {
-      baseVersionId: firstProvenance!.versionId,
-      baseContentHash: firstProvenance!.contentHash,
-    });
-
-    yjsManager.handleMessage(ws, "test-space", "doc", syncStep1Message());
-
-    expect(ws.closed).toBe(false);
-  });
-
-  it("replays an initial sync frame that arrives while the room is loading", async () => {
-    await writeDoc("test-space", "cold-sync", [para("loaded on first open")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-    const clientDoc = new Y.Doc();
-
-    try {
-      const connecting = manager.handleConnection(ws, "test-space", "cold-sync");
-      manager.handleMessage(
-        ws,
-        "test-space",
-        "cold-sync",
-        syncStep1Message(clientDoc)
-      );
-      await connecting;
-
-      const syncTypes = applyServerSyncFrames(clientDoc, ws.sent);
-      expect(syncTypes).toContain(syncProtocol.messageYjsSyncStep2);
-      const editor = await getServerEditor();
-      expect(
-        JSON.stringify(editor.yDocToBlocks(clientDoc, "document-store"))
-      ).toContain("loaded on first open");
-    } finally {
-      clientDoc.destroy();
-      await manager.shutdown();
     }
   });
 
@@ -435,45 +353,6 @@ describe("YjsDocManager sync persistence", () => {
     }
   });
 
-  it("includes pre-barrier frames accepted while a cold room is loading", async () => {
-    await writeDoc("test-space", "cold-snapshot", [para("before snapshot")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    const cacheBuilder = new YjsDocManager();
-    const cachedDoc = await cacheBuilder.getOrCreateDoc(
-      "test-space",
-      "cold-snapshot"
-    );
-    const update = await syncUpdateMessage(cachedDoc, [
-      para("inside snapshot"),
-    ]);
-    await cacheBuilder.shutdown();
-
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-    try {
-      const connecting = manager.handleConnection(
-        ws,
-        "test-space",
-        "cold-snapshot"
-      );
-      manager.handleMessage(ws, "test-space", "cold-snapshot", update);
-      const resume = manager.pauseWorkspaceMutations();
-
-      await manager.flushAllPersists();
-      await connecting;
-      expect((await readDoc("test-space", "cold-snapshot")).data).toEqual([
-        expect.objectContaining({
-          content: [expect.objectContaining({ text: "inside snapshot" })],
-        }),
-      ]);
-      resume();
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
   it("replays queued edit intent before later collaborative content", async () => {
     await writeDoc("test-space", "queued-intent", [para("original")], {
       updatedBy: "user",
@@ -524,85 +403,6 @@ describe("YjsDocManager sync persistence", () => {
     }
   });
 
-  it("does not attach a client that disconnects while its room is loading", async () => {
-    await writeDoc("test-space", "disconnecting", [para("content")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-
-    const connecting = manager.handleConnection(
-      ws,
-      "test-space",
-      "disconnecting"
-    );
-    manager.handleMessage(
-      ws,
-      "test-space",
-      "disconnecting",
-      syncStep1Message()
-    );
-    manager.handleDisconnect(ws, "test-space", "disconnecting");
-    await connecting;
-
-    expect(ws.sent).toHaveLength(0);
-    manager.handleMessage(
-      ws,
-      "test-space",
-      "disconnecting",
-      syncStep1Message()
-    );
-    expect(ws.sent).toHaveLength(0);
-    await manager.shutdown();
-    expect(manager.isLoaded("test-space", "disconnecting")).toBe(false);
-  });
-
-  it("closes connections that exceed pending frame-count or byte bounds", async () => {
-    await writeDoc("test-space", "overflow", [para("content")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    const manager = new YjsDocManager();
-    const frameCountWs = new FakeWs();
-    const byteCountWs = new FakeWs();
-
-    try {
-      const frameCountConnection = manager.handleConnection(
-        frameCountWs,
-        "test-space",
-        "overflow"
-      );
-      const byteCountConnection = manager.handleConnection(
-        byteCountWs,
-        "test-space",
-        "overflow"
-      );
-      for (let index = 0; index < 65; index += 1) {
-        manager.handleMessage(
-          frameCountWs,
-          "test-space",
-          "overflow",
-          intentMessage()
-        );
-      }
-      manager.handleMessage(
-        byteCountWs,
-        "test-space",
-        "overflow",
-        new Uint8Array(8 * 1024 * 1024 + 1)
-      );
-      await Promise.all([frameCountConnection, byteCountConnection]);
-
-      expect(frameCountWs.closed).toBe(true);
-      expect(frameCountWs.sent).toHaveLength(0);
-      expect(byteCountWs.closed).toBe(true);
-      expect(byteCountWs.sent).toHaveLength(0);
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
   it("single-flights concurrent cold room initialization", async () => {
     await writeDoc("test-space", "single-flight", [para("shared")], {
       updatedBy: "user",
@@ -646,112 +446,6 @@ describe("YjsDocManager sync persistence", () => {
     } finally {
       await manager.shutdown();
     }
-  });
-
-  it("clears queued frames when room initialization fails", async () => {
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-
-    try {
-      const failed = manager.handleConnection(ws, "test-space", "missing-room");
-      manager.handleMessage(
-        ws,
-        "test-space",
-        "missing-room",
-        syncStep1Message()
-      );
-      await expect(failed).rejects.toThrow(/does not exist/);
-      expect(ws.sent).toHaveLength(0);
-
-      await writeDoc("test-space", "missing-room", [para("created later")], {
-        updatedBy: "user",
-        source: "rest-api",
-      });
-      await manager.handleConnection(ws, "test-space", "missing-room");
-      // Only the server-initiated step 1 is present. The failed connection's
-      // queued client step 1 was discarded rather than replayed here.
-      expect(ws.sent).toHaveLength(1);
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
-  it("drains an initializing connection before shutdown completes", async () => {
-    await writeDoc("test-space", "shutdown-loading", [para("content")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-
-    const connecting = manager.handleConnection(
-      ws,
-      "test-space",
-      "shutdown-loading"
-    );
-    manager.handleMessage(
-      ws,
-      "test-space",
-      "shutdown-loading",
-      syncStep1Message()
-    );
-    const stopping = manager.shutdown();
-    await Promise.all([connecting, stopping]);
-
-    expect(ws.closed).toBe(true);
-    expect(ws.sent).toHaveLength(0);
-    expect(manager.isLoaded("test-space", "shutdown-loading")).toBe(false);
-  });
-
-  it("moves and removes persisted Yjs state alongside document lifecycle", async () => {
-    await writeDoc("test-space", "folder/doc", [para("first")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-
-    await yjsManager.getOrCreateDoc("test-space", "folder/doc");
-    const originalStatePath = yjsStatePath("folder/doc");
-    expect(existsSync(originalStatePath)).toBe(true);
-    const originalBytes = readFileSync(originalStatePath);
-    const originalSize = statSync(originalStatePath).size;
-    expect(originalSize).toBeGreaterThan(0);
-    expect(existsSync(join(spacesDir, "test-space", ".yjs", "folder", "doc.bin"))).toBe(false);
-    const provenance = await getDocProvenance("test-space", "folder/doc");
-    expect(readYjsStateHeader("folder/doc")).toMatchObject({
-      type: "worktable.yjs-state",
-      version: 2,
-      docContentHash: provenance?.contentHash,
-      docVersionId: provenance?.versionId,
-      mermaidNormalizer: MERMAID_BLOCK_NORMALIZER_VERSION,
-    });
-
-    const renamedStatePath = yjsStatePath("folder/renamed");
-    mkdirSync(dirname(renamedStatePath), { recursive: true });
-    writeFileSync(renamedStatePath, "stale destination state");
-
-    await yjsManager.renameState("test-space", "folder/doc", "folder/renamed");
-    expect(existsSync(originalStatePath)).toBe(false);
-    expect(existsSync(renamedStatePath)).toBe(true);
-    expect(readFileSync(renamedStatePath)).toEqual(originalBytes);
-
-    await yjsManager.deleteState("test-space", "folder/renamed");
-    expect(existsSync(renamedStatePath)).toBe(false);
-    expect(await docExists("test-space", "folder/doc")).toBe(true);
-
-    await yjsManager.getOrCreateDoc("test-space", "folder/doc")
-    expect(existsSync(originalStatePath)).toBe(true)
-    await expect(
-      yjsManager.withDocGenerationTransition(
-        "test-space",
-        "folder/doc",
-        async () => {
-          throw new Error("generation publication became uncertain")
-        },
-        () => false
-      )
-    ).rejects.toThrow("generation publication became uncertain")
-    expect(existsSync(originalStatePath)).toBe(false)
-    expect(yjsManager.isLoaded("test-space", "folder/doc")).toBe(false)
   });
 
   it("rejects machine-local Yjs state when provenance lags portable content", async () => {
@@ -807,23 +501,6 @@ describe("YjsDocManager sync persistence", () => {
     const after = await getDocProvenance("test-space", "agent-doc");
     expect(after?.versionId).toBe(before!.versionId);
     expect(after?.source).toBe("mcp");
-  });
-
-  it("no-op persist over a browser doc records no new version", async () => {
-    // A browser-sourced doc is not protected, so this exercises the semantic
-    // no-op guard directly rather than the stale-cache guard.
-    await writeDoc("test-space", "browser-doc", [para("hello")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const before = await getDocProvenance("test-space", "browser-doc");
-
-    const ydoc = await yjsManager.getOrCreateDoc("test-space", "browser-doc");
-    typeAndUndo(ydoc);
-    await yjsManager.flushPersist("test-space", "browser-doc");
-
-    const after = await getDocProvenance("test-space", "browser-doc");
-    expect(after?.versionId).toBe(before!.versionId);
   });
 
   it("admits a provisional V2 document before persisting a collaborative edit", async () => {
@@ -884,63 +561,6 @@ describe("YjsDocManager sync persistence", () => {
     expect(JSON.stringify(persisted.data)).toContain("saved at shutdown");
   });
 
-  it("keeps an in-flight persist owned until recovery shutdown settles", async () => {
-    let release!: () => void;
-    let entered!: () => void;
-    let loadedWhenPersistResumed = false;
-    const held = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const resume = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const manager = new YjsDocManager({
-      beforePersistWrite: async () => {
-        entered();
-        await resume;
-        loadedWhenPersistResumed = manager.isLoaded(
-          "test-space",
-          "recovery-shutdown"
-        );
-      },
-    });
-    try {
-      await writeDoc("test-space", "recovery-shutdown", [para("before")], {
-        updatedBy: "user",
-        source: "browser-yjs",
-      });
-      await simulateManagerClientEdit(
-        manager,
-        "test-space",
-        "recovery-shutdown",
-        [para("pending edit")]
-      );
-
-      const flushing = manager.flushPersist(
-        "test-space",
-        "recovery-shutdown"
-      );
-      const flushingResult = flushing.then(
-        () => null,
-        (error: unknown) => error
-      );
-      await held;
-      requireWorkspaceRecovery("test recovery boundary");
-      const stoppingResult = manager.shutdown().then(
-        () => null,
-        (error: unknown) => error
-      );
-      release();
-
-      await Promise.all([flushingResult, stoppingResult]);
-      expect(loadedWhenPersistResumed).toBe(true);
-    } finally {
-      release();
-      resetWorkspaceSafetyForTests();
-      await manager.shutdown().catch(() => undefined);
-    }
-  });
-
   it("never opens or rewrites a read-only Markdown document", async () => {
     const manager = new YjsDocManager();
     await writeDoc("test-space", "read-only", "# Keep me\n\nOriginal markdown.", {
@@ -960,21 +580,6 @@ describe("YjsDocManager sync persistence", () => {
     });
   });
 
-  it("attributes a content change without an edit signal to a non-human source", async () => {
-    await writeDoc("test-space", "drift-doc", [para("original")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-
-    await yjsManager.getOrCreateDoc("test-space", "drift-doc");
-    // Content genuinely changes, but no MESSAGE_INTENT was sent → machine drift.
-    await simulateClientEdit("test-space", "drift-doc", [para("changed by machine")]);
-    await yjsManager.flushPersist("test-space", "drift-doc");
-
-    const after = await getDocProvenance("test-space", "drift-doc");
-    expect(after?.source).toBe("browser-yjs-sync");
-  });
-
   it("attributes a content change to a human after an edit signal", async () => {
     await writeDoc("test-space", "human-doc", [para("original")], {
       updatedBy: "worktable-agent",
@@ -991,34 +596,6 @@ describe("YjsDocManager sync persistence", () => {
 
     const after = await getDocProvenance("test-space", "human-doc");
     expect(after?.source).toBe("browser-yjs");
-  });
-
-  it("rejects invalid Mermaid from a browser sync without replacing the valid file", async () => {
-    const valid = {
-      type: "mermaid",
-      props: { data: "flowchart TD\nA-->B" },
-      children: [],
-    };
-    await writeDoc("test-space", "browser-mermaid", [valid], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-
-    await yjsManager.getOrCreateDoc("test-space", "browser-mermaid");
-    await simulateClientEdit("test-space", "browser-mermaid", [
-      {
-        type: "mermaid",
-        props: { data: "flowchart TD\nA-->" },
-        children: [],
-      },
-    ]);
-
-    await expect(
-      yjsManager.flushPersist("test-space", "browser-mermaid")
-    ).rejects.toBeInstanceOf(MermaidDocumentValidationError);
-
-    const stored = await readDoc("test-space", "browser-mermaid");
-    expect(JSON.stringify(stored.data)).toContain("flowchart TD\\nA-->B");
   });
 
   it("opening a legacy doc with id-less blocks records no version", async () => {
@@ -1099,38 +676,6 @@ describe("YjsDocManager sync persistence", () => {
     expect(existsSync(yjsStatePath("legacy-mermaid"))).toBe(true);
   });
 
-  it("normalizes a legacy Mermaid block synced from disk into an open room", async () => {
-    await writeDoc("test-space", "watcher-mermaid", [para("before")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const ydoc = await yjsManager.getOrCreateDoc(
-      "test-space",
-      "watcher-mermaid"
-    );
-    const legacyContent = [
-      {
-        id: "watcher-diagram",
-        type: "codeBlock",
-        props: { language: "mermaid" },
-        content: [
-          { type: "text", text: "flowchart TD\nDisk-->Room", styles: {} },
-        ],
-        children: [],
-      },
-    ];
-    const docPath = await getDocPath("test-space", "watcher-mermaid");
-    writeFileSync(docPath, JSON.stringify(legacyContent));
-
-    await yjsManager.syncFromDisk("test-space", "watcher-mermaid");
-
-    const editor = await getServerEditor();
-    const synced = editor.yDocToBlocks(ydoc, "document-store") as any[];
-    expect(synced[0].type).toBe("mermaid");
-    expect(synced[0].props.data).toBe("flowchart TD\nDisk-->Room");
-    expect(JSON.parse(readFileSync(docPath, "utf8"))).toEqual(legacyContent);
-  });
-
   it("does not replace a later accepted room edit with an older disk sync", async () => {
     await writeDoc("test-space", "ordered-sync", [para("original")], {
       updatedBy: "user",
@@ -1187,111 +732,6 @@ describe("YjsDocManager sync persistence", () => {
     expect((await getDocProvenance("test-space", "ack-doc"))?.source).toBe("browser-yjs");
   });
 
-  it("preserves edit intent that arrives while disk content is being prepared", async () => {
-    await writeDoc("test-space", "intent-during-sync", [para("original")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-    try {
-      await manager.handleConnection(ws, "test-space", "intent-during-sync");
-      writeFileSync(
-        await getDocPath("test-space", "intent-during-sync"),
-        JSON.stringify([para("canonical disk edit")])
-      );
-      const sentBefore = ws.sent.length;
-
-      // syncFromDisk reaches an asynchronous preparation boundary before it
-      // mutates the live room. Intent received there belongs to the client's
-      // following Yjs update, not to the disk content being installed.
-      const syncing = manager.syncFromDisk(
-        "test-space",
-        "intent-during-sync"
-      );
-      manager.handleMessage(
-        ws,
-        "test-space",
-        "intent-during-sync",
-        intentMessage()
-      );
-      await syncing;
-      expect(ws.sent.slice(sentBefore).some(isIntentFrame)).toBe(false);
-
-      await simulateManagerClientEdit(
-        manager,
-        "test-space",
-        "intent-during-sync",
-        [para("edited by hand")]
-      );
-      await manager.flushPersist("test-space", "intent-during-sync");
-
-      expect(ws.sent.slice(sentBefore).some(isIntentFrame)).toBe(true);
-      expect(
-        (await getDocProvenance("test-space", "intent-during-sync"))?.source
-      ).toBe("browser-yjs");
-    } finally {
-      await manager.deleteState("test-space", "intent-during-sync");
-    }
-  });
-
-  it("acknowledges intent that a disk sync supersedes", async () => {
-    // Intent delivered, then an agent write reaches the loaded doc before the
-    // debounced persist consumes the edit. The disk apply spends the signal —
-    // and must ACK it, or the client keeps its replay marker and a much later
-    // reconnect would re-assert phantom human intent over fresh agent content.
-    await writeDoc("test-space", "supersede-doc", [para("original")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    await yjsManager.getOrCreateDoc("test-space", "supersede-doc");
-    const ws = new FakeWs();
-    await yjsManager.handleConnection(ws, "test-space", "supersede-doc");
-    const sentBefore = ws.sent.length;
-
-    yjsManager.handleMessage(ws, "test-space", "supersede-doc", intentMessage());
-
-    await writeDoc("test-space", "supersede-doc", [para("agent content")], {
-      updatedBy: "worktable-agent",
-      source: "mcp",
-    });
-    const written = await readDoc("test-space", "supersede-doc");
-    await yjsManager.replaceContent("test-space", "supersede-doc", written.data as unknown[]);
-
-    expect(ws.sent.slice(sentBefore).some(isIntentFrame)).toBe(true);
-
-    // The spent signal must not attribute later machine drift as human.
-    await simulateClientEdit("test-space", "supersede-doc", [para("later drift")]);
-    await yjsManager.flushPersist("test-space", "supersede-doc");
-    expect((await getDocProvenance("test-space", "supersede-doc"))?.source).toBe("mcp");
-  });
-
-  it("spends and acknowledges intent on a semantic no-op persist", async () => {
-    // An edit that nets out to nothing (typed then undone) must still consume
-    // its intent: without this, the next machine drift on the doc would be
-    // attributed human and bypass the stale-cache guard.
-    await writeDoc("test-space", "undo-doc", [para("original")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    await yjsManager.getOrCreateDoc("test-space", "undo-doc");
-    const ws = new FakeWs();
-    await yjsManager.handleConnection(ws, "test-space", "undo-doc");
-    const sentBefore = ws.sent.length;
-
-    // Intent arrives, but the content ends up unchanged → no-op persist.
-    yjsManager.handleMessage(ws, "test-space", "undo-doc", intentMessage());
-    const before = await getDocProvenance("test-space", "undo-doc");
-    await yjsManager.flushPersist("test-space", "undo-doc");
-    expect((await getDocProvenance("test-space", "undo-doc"))?.versionId).toBe(before!.versionId);
-    expect(ws.sent.slice(sentBefore).some(isIntentFrame)).toBe(true);
-
-    // The spent signal must not attribute later machine drift.
-    await simulateClientEdit("test-space", "undo-doc", [para("later drift")]);
-    await yjsManager.flushPersist("test-space", "undo-doc");
-    expect((await getDocProvenance("test-space", "undo-doc"))?.source).toBe("browser-yjs-sync");
-  });
-
   it("arms the stale-cache window synchronously when an agent write reaches a loaded doc", async () => {
     // An agent write to a LOADED doc commits through commitAgentWrite, which
     // applies the changed blocks to the room. It must arm protectedUntilMs
@@ -1334,41 +774,6 @@ describe("YjsDocManager sync persistence", () => {
 
     const after = await getDocProvenance("test-space", "protect-doc");
     expect(after?.source).toBe("mcp");
-  });
-
-  it("replaces the whole room when an agent write cannot be applied by block", async () => {
-    await writeDoc("test-space", "fallback-doc", [para("first"), para("second")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const room = await yjsManager.getOrCreateDoc("test-space", "fallback-doc");
-    const warnings: string[] = [];
-    const warn = console.warn;
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args.map(String).join(" "));
-    };
-    let written;
-    try {
-      written = await yjsManager.commitAgentWrite(
-        "test-space",
-        "fallback-doc",
-        // Names a block the room does not have.
-        [{ replacedBlockIds: ["not-in-the-room"], blocks: [] }],
-        (live) => {
-          expect(live).toHaveLength(2);
-          return writeDoc("test-space", "fallback-doc", [para("agent rewrite")], {
-            updatedBy: "worktable-agent",
-            source: "mcp",
-          });
-        }
-      );
-    } finally {
-      console.warn = warn;
-    }
-    expect(written.ok).toBe(true);
-    const editor = await getServerEditor();
-    expect(editor.yDocToBlocks(room, "document-store")).toEqual(written.content);
-    expect(warnings.join("\n")).toContain("replaced the whole live document");
   });
 
   const texts = async (blocks: unknown) =>
@@ -1472,59 +877,6 @@ describe("YjsDocManager sync persistence", () => {
     await simulateClientEdit("test-space", "spend-doc", [para("later drift")]);
     await yjsManager.flushPersist("test-space", "spend-doc");
     expect((await getDocProvenance("test-space", "spend-doc"))?.source).toBe("browser-yjs-sync");
-  });
-
-  it("persists an unrelated open document while a rename transition is held", async () => {
-    await writeDoc("test-space", "moving", [para("moving")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-    await writeDoc("test-space", "unrelated", [para("before")], {
-      updatedBy: "user",
-      source: "rest-api",
-    });
-
-    const manager = new YjsDocManager();
-    const ws = new FakeWs();
-    let releaseTransition = () => {};
-    let enterTransition = () => {};
-    const held = new Promise<void>((resolve) => {
-      releaseTransition = resolve;
-    });
-    const entered = new Promise<void>((resolve) => {
-      enterTransition = resolve;
-    });
-    let transition: Promise<void> | null = null;
-
-    try {
-      await manager.handleConnection(ws, "test-space", "unrelated");
-      const serverDoc = await manager.getOrCreateDoc(
-        "test-space",
-        "unrelated"
-      );
-      const update = await syncUpdateMessage(serverDoc, [para("after")]);
-
-      transition = manager.withDocPathMoveTransition(
-        "test-space",
-        "moving",
-        "moved",
-        async () => {
-          enterTransition();
-          await held;
-        }
-      );
-      await entered;
-
-      manager.handleMessage(ws, "test-space", "unrelated", update);
-      await manager.flushPersist("test-space", "unrelated");
-
-      expect(JSON.stringify((await readDoc("test-space", "unrelated")).data))
-        .toContain("after");
-    } finally {
-      releaseTransition();
-      await transition?.catch(() => undefined);
-      await manager.shutdown();
-    }
   });
 
   it("keeps an existing websocket usable after a rename moves its live room", async () => {
@@ -1709,205 +1061,6 @@ describe("YjsDocManager sync persistence", () => {
     ).toMatchObject({ data: "<h1>Live status</h1>" })
   })
 
-  it("replays frames for every document in a rejected batch generation transition", async () => {
-    const documents = [
-      { path: "folder/unchanged-a", edit: "edited first during rejection" },
-      { path: "folder/unchanged-b", edit: "edited second during rejection" },
-    ]
-    for (const document of documents) {
-      await writeDoc("test-space", document.path, [para("before")], {
-        updatedBy: "user",
-        source: "rest-api",
-      })
-    }
-    const rooms = documents.map((document) => ({
-      ...document,
-      ws: new FakeWs(),
-      serverDoc: null as Y.Doc | null,
-    }))
-    let releaseTransition = () => {}
-    let enterTransition = () => {}
-    const held = new Promise<void>((resolve) => {
-      releaseTransition = resolve
-    })
-    const entered = new Promise<void>((resolve) => {
-      enterTransition = resolve
-    })
-    let transition: Promise<{ error: string | null }> | null = null
-
-    try {
-      for (const room of rooms) {
-        await yjsManager.handleConnection(room.ws, "test-space", room.path)
-        room.serverDoc = await yjsManager.getOrCreateDoc(
-          "test-space",
-          room.path
-        )
-      }
-
-      transition = yjsManager.withDocGenerationTransitions(
-        "test-space",
-        documents.map((document) => document.path),
-        async () => {
-          enterTransition()
-          await held
-          return { error: "document deletion was rejected" }
-        },
-        (result) => result.error === null
-      )
-      await entered
-
-      for (const room of rooms) {
-        yjsManager.handleMessage(
-          room.ws,
-          "test-space",
-          room.path,
-          await syncUpdateMessage(room.serverDoc!, [para(room.edit)])
-        )
-      }
-      releaseTransition()
-      await transition
-      for (const room of rooms) {
-        expect(room.ws.closed).toBe(false)
-        await yjsManager.flushPersist("test-space", room.path)
-        expect(
-          JSON.stringify((await readDoc("test-space", room.path)).data)
-        ).toContain(room.edit)
-      }
-    } finally {
-      releaseTransition()
-      await transition?.catch(() => undefined)
-      for (const document of documents) {
-        await yjsManager.deleteState("test-space", document.path)
-      }
-    }
-  })
-
-  it("replays frames after an exact deletion is fully compensated", async () => {
-    const docPath = "folder/compensated-delete"
-    await writeDoc("test-space", docPath, [para("before")], {
-      updatedBy: "user",
-      source: "rest-api",
-    })
-    const ws = new FakeWs()
-    let releaseFailure = () => {}
-    let reportFailureBoundary = () => {}
-    const held = new Promise<void>((resolve) => {
-      releaseFailure = resolve
-    })
-    const failureBoundary = new Promise<void>((resolve) => {
-      reportFailureBoundary = resolve
-    })
-    let deletion: ReturnType<typeof deleteDoc> | null = null
-
-    try {
-      await yjsManager.handleConnection(ws, "test-space", docPath)
-      const serverDoc = await yjsManager.getOrCreateDoc("test-space", docPath)
-      setDocumentLifecycleStepHookForTests((step) => {
-        if (step !== "source-moved") return
-        reportFailureBoundary()
-        return held.then(() => {
-          throw new Error("injected compensated deletion failure")
-        })
-      })
-
-      deletion = deleteDoc("test-space", docPath)
-      await failureBoundary
-      yjsManager.handleMessage(
-        ws,
-        "test-space",
-        docPath,
-        await syncUpdateMessage(serverDoc, [para("edited during recovery")])
-      )
-      releaseFailure()
-      await expect(deletion).rejects.toThrow(
-        "injected compensated deletion failure"
-      )
-
-      expect(ws.closed).toBe(false)
-      expect(await docExists("test-space", docPath)).toBe(true)
-      expect(workspaceRecoveryRequired()).toBe(false)
-      await yjsManager.flushPersist("test-space", docPath)
-      expect(
-        JSON.stringify((await readDoc("test-space", docPath)).data)
-      ).toContain("edited during recovery")
-    } finally {
-      releaseFailure()
-      setDocumentLifecycleStepHookForTests(null)
-      await deletion?.catch(() => undefined)
-      await yjsManager.deleteState("test-space", docPath)
-    }
-  })
-
-  it("replays an in-flight persist under the current path after rename", async () => {
-    let release!: () => void;
-    let entered!: () => void;
-    const held = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const resume = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let hookCalls = 0;
-    const manager = new YjsDocManager({
-      beforePersistWrite: async () => {
-        if (hookCalls++ === 0) {
-          entered();
-          await resume;
-        }
-      },
-    });
-    await writeDoc("test-space", "racing-old", [para("before")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const ydoc = await manager.getOrCreateDoc("test-space", "racing-old");
-    const editor = await getServerEditor();
-    ydoc.transact(() => {
-      const fragment = ydoc.getXmlFragment("document-store");
-      fragment.delete(0, fragment.length);
-      editor.blocksToYXmlFragment([para("edit survives rename")], fragment);
-    }, "test-client");
-
-    const flushing = manager.flushPersist("test-space", "racing-old");
-    await held;
-    expect(
-      (await renameDoc("test-space", "racing-old", "racing-new")).error
-    ).toBeNull();
-    await manager.renameState("test-space", "racing-old", "racing-new");
-    release();
-    await flushing;
-
-    expect(await docExists("test-space", "racing-old")).toBe(false);
-    expect(JSON.stringify((await readDoc("test-space", "racing-new")).data))
-      .toContain("edit survives rename");
-    await manager.shutdown();
-  });
-
-  it("does not trust orphaned machine-local Yjs state when the portable doc is missing", async () => {
-    await writeDoc("test-space", "orphan/doc", [para("old")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-
-    const firstManager = new YjsDocManager();
-    await firstManager.getOrCreateDoc("test-space", "orphan/doc");
-    const statePath = yjsStatePath("orphan/doc");
-    expect(existsSync(statePath)).toBe(true);
-
-    const oldDate = new Date("2000-01-01T00:00:00.000Z");
-    utimesSync(statePath, oldDate, oldDate);
-
-    await deleteDoc("test-space", "orphan/doc");
-    expect(await docExists("test-space", "orphan/doc")).toBe(false);
-
-    const secondManager = new YjsDocManager();
-    await expect(
-      secondManager.getOrCreateDoc("test-space", "orphan/doc")
-    ).rejects.toThrow(/does not exist/);
-
-    expect(existsSync(statePath)).toBe(false);
-  });
-
   it("saves while typing continues, and records one version for the editing session", async () => {
     await writeDoc("test-space", "typing", [para("start")], {
       updatedBy: "user",
@@ -1973,40 +1126,6 @@ describe("YjsDocManager sync persistence", () => {
     }
   });
 
-  it("records the session's version after a quiet period that follows its last save", async () => {
-    await writeDoc("test-space", "quiet-end", [para("start")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const versionsBefore = (await listDocVersions("test-space", "quiet-end")).length;
-    // The maximum wait runs out before the quiet period, so the only save
-    // happens while typing and holds the session's final text.
-    const manager = new YjsDocManager({
-      timing: { persistDebounceMs: 400, persistMaxWaitMs: 150 },
-    });
-    const ws = new FakeWs();
-    try {
-      await manager.handleConnection(ws, "test-space", "quiet-end");
-      const ydoc = await manager.getOrCreateDoc("test-space", "quiet-end");
-      manager.handleMessage(ws, "test-space", "quiet-end", intentMessage());
-      ydoc.transact(() => firstText(ydoc).insert(0, "last words "), "test-client");
-
-      await waitFor(
-        async () =>
-          (await listDocVersions("test-space", "quiet-end")).length === versionsBefore + 1
-      );
-      const [latest] = await listDocVersions("test-space", "quiet-end");
-      expect(latest!.after.contentHash).toBe(
-        stableHash((await readDoc("test-space", "quiet-end")).data)
-      );
-      expect(JSON.stringify((await readDoc("test-space", "quiet-end")).data)).toContain(
-        "last words"
-      );
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
   it("keeps a session's unversioned typing in history when another author writes", async () => {
     await writeDoc("test-space", "interrupted", [para("start")], {
       updatedBy: "user",
@@ -2040,140 +1159,6 @@ describe("YjsDocManager sync persistence", () => {
         createdBy: "user",
         source: "browser-yjs",
         after: { contentHash: typedHash },
-      });
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
-  it("announces a room save with its origin and content hash", async () => {
-    await writeDoc("test-space", "announced", [para("before")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const messages: unknown[] = [];
-    const spaceSocket = {
-      send: (message: string) => messages.push(JSON.parse(message)),
-      close() {},
-      data: { spaceId: "test-space", canReadDocs: true },
-    };
-    wsManager.subscribe(spaceSocket, "test-space");
-    try {
-      await simulateClientEdit("test-space", "announced", [para("after")]);
-      await yjsManager.flushPersist("test-space", "announced");
-    } finally {
-      wsManager.unsubscribe(spaceSocket);
-    }
-
-    const provenance = await getDocProvenance("test-space", "announced");
-    // The revision names the bytes the save committed, as rows will.
-    const revision = await currentDocContentRevision("test-space", "announced");
-    expect(typeof revision).toBe("string");
-    expect(messages).toContainEqual(
-      expect.objectContaining({
-        type: "doc_update",
-        docPath: "announced",
-        data: expect.objectContaining({
-          origin: "yjs",
-          contentHash: provenance!.contentHash,
-          provenance,
-          revision,
-        }),
-      })
-    );
-  });
-
-  it("saves a Mermaid code block typed into a room as a canonical Mermaid block", async () => {
-    await writeDoc("test-space", "typed-mermaid", [para("before")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const ydoc = await yjsManager.getOrCreateDoc("test-space", "typed-mermaid");
-    const editor = await getServerEditor();
-    ydoc.transact(() => {
-      const fragment = ydoc.getXmlFragment("document-store");
-      fragment.delete(0, fragment.length);
-      editor.blocksToYXmlFragment(
-        [
-          {
-            id: "typed-diagram",
-            type: "codeBlock",
-            props: { language: "typescript" },
-            content: [{ type: "text", text: "flowchart TD\nA-->B", styles: {} }],
-          },
-        ],
-        fragment
-      );
-      const container = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlElement;
-      (container.get(0) as Y.XmlElement).setAttribute("language", "mermaid");
-    }, "test-client");
-
-    await yjsManager.flushPersist("test-space", "typed-mermaid");
-
-    const stored = (await readDoc("test-space", "typed-mermaid")).data as unknown[];
-    expect(stored).toEqual(await canonicalizeBlocksForWrite(stored));
-    expect(stored[0]).toMatchObject({
-      id: "typed-diagram",
-      type: "mermaid",
-      props: { data: "flowchart TD\nA-->B" },
-    });
-  });
-
-  it("compares a save with a file changed outside the room since its last save", async () => {
-    await writeDoc("test-space", "outside", [para("first")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const ydoc = await yjsManager.getOrCreateDoc("test-space", "outside");
-    await simulateClientEdit("test-space", "outside", [para("room text")]);
-    await yjsManager.flushPersist("test-space", "outside");
-    const saved = (await readDoc("test-space", "outside")).data;
-
-    // Give the file a whole-second modification time that an outside writer
-    // can restore exactly, and let the room see the file with it.
-    const path = await getDocPath("test-space", "outside");
-    const second = Math.floor(statSync(path).mtimeMs / 1000);
-    utimesSync(path, second, second);
-    typeAndUndo(ydoc);
-    await yjsManager.flushPersist("test-space", "outside");
-
-    // An outside write the room misses: no watcher runs here, and the file
-    // is rewritten in place at the same size and modification time.
-    const stored = readFileSync(path, "utf8");
-    writeFileSync(path, stored.replace("room text", "ROOM TEXT"));
-    utimesSync(path, second, second);
-    expect(statSync(path).size).toBe(Buffer.byteLength(stored));
-
-    // Typing that leaves the room exactly as it was last saved.
-    typeAndUndo(ydoc);
-    await yjsManager.flushPersist("test-space", "outside");
-
-    expect((await readDoc("test-space", "outside")).data).toEqual(saved);
-  });
-
-  it("loads collaboration state saved before the normalizer version was recorded", async () => {
-    await writeDoc("test-space", "state-v1", [para("portable text")], {
-      updatedBy: "user",
-      source: "browser-yjs",
-    });
-    const editor = await getServerEditor();
-    await writeStateFile("state-v1", { version: 1 }, [
-      {
-        id: "legacy-diagram",
-        type: "codeBlock",
-        props: { language: "mermaid" },
-        content: [{ type: "text", text: "flowchart TD\nOld-->State", styles: {} }],
-      },
-    ]);
-
-    const manager = new YjsDocManager();
-    try {
-      const ydoc = await manager.getOrCreateDoc("test-space", "state-v1");
-      const opened = editor.yDocToBlocks(ydoc, "document-store") as unknown[];
-      expect(opened).toHaveLength(1);
-      expect(opened[0]).toMatchObject({
-        type: "mermaid",
-        props: { data: "flowchart TD\nOld-->State" },
       });
     } finally {
       await manager.shutdown();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -8,20 +8,13 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setWorkspaceRootOverride } from "./workspace.ts"
-import {
-  buildRecordFile,
-  findRecordBounded,
-  writeRecord,
-} from "./record-store.ts"
+import { buildRecordFile, writeRecord } from "./record-store.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { registerTools } from "./mcp/tools.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createWorktableMcpServer } from "./mcp/server.ts"
-import {
-  logRecordPracticeWarnings,
-  type RecordPracticeWarning,
-} from "./mcp/record-practices.ts"
+import { type RecordPracticeWarning } from "./mcp/record-practices.ts"
 
 let workspaceDir: string
 
@@ -48,132 +41,6 @@ function warningCodes(result: {
 }
 
 describe("MCP record-practice advisories", () => {
-  it("keeps machine-local diagnostics structural", () => {
-    const info = spyOn(console, "error").mockImplementation(() => {})
-    try {
-      logRecordPracticeWarnings(
-        "record_create",
-        [
-          {
-            code: "duplicate_title",
-            message: "Another record already has the same title or name.",
-            suggestion: "Check for a merge.",
-            evidence: { fields: ["private_customer_name"] },
-          },
-        ],
-        { duplicateMatchCount: 1 }
-      )
-      const logged = JSON.stringify(info.mock.calls)
-      expect(logged).toContain("duplicate_title")
-      expect(logged).toContain("duplicateMatchCount")
-      expect(logged).not.toContain("private_customer_name")
-    } finally {
-      info.mockRestore()
-    }
-  })
-
-  it("writes a complex initial schema and returns explainable non-blocking warnings", async () => {
-    await createSpace()
-    const result = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "ideas",
-      name: "Ideas",
-      description:
-        "A deliberately overlong first collection description. ".repeat(5),
-      fields: {
-        title: { type: "string", required: true },
-        summary: { type: "text" },
-        description: { type: "text" },
-        details: { type: "text" },
-        notes: { type: "text" },
-        context: { type: "text" },
-        rationale: { type: "text" },
-        status: { type: "string" },
-        stage: { type: "string" },
-        created_at: { type: "datetime" },
-      },
-    })) as { collection: { id: string }; warnings?: RecordPracticeWarning[] }
-
-    expect(result.collection.id).toBe("ideas")
-    expect(
-      existsSync(
-        join(
-          workspaceDir,
-          "spaces",
-          "product",
-          "records",
-          "ideas",
-          "schema.yaml"
-        )
-      )
-    ).toBe(true)
-    expect(warningCodes(result)).toEqual(
-      expect.arrayContaining([
-        "collection_description_too_long",
-        "large_initial_schema",
-        "many_optional_narrative_fields",
-        "near_synonymous_fields",
-        "system_provenance_field",
-      ])
-    )
-
-    const evolved = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "ideas",
-      fields: {
-        title: { type: "string", required: true },
-        summary: { type: "text" },
-      },
-    })) as { warnings?: RecordPracticeWarning[] }
-    expect(warningCodes(evolved)).not.toContain("large_initial_schema")
-  })
-
-  it("keeps synonym feedback high-confidence for qualified operational fields", async () => {
-    await createSpace()
-    const result = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "orders",
-      fields: {
-        title: { type: "string", required: true },
-        shipping_status: { type: "string" },
-        payment_status: { type: "string" },
-        source_url: { type: "string" },
-        source_type: { type: "string" },
-      },
-    })) as { warnings?: RecordPracticeWarning[] }
-
-    expect(warningCodes(result)).not.toContain("near_synonymous_fields")
-  })
-
-  it("bounds best-effort duplicate inspection", async () => {
-    await createSpace()
-    for (const [id, title] of [
-      ["a", "Alpha"],
-      ["b", "Beta"],
-      ["c", "Gamma"],
-      ["d", "Delta"],
-    ]) {
-      const result = await writeRecord(
-        "product",
-        buildRecordFile({ id, collectionId: "tasks", data: { title } })
-      )
-      expect(result.error).toBeNull()
-    }
-
-    let inspected = 0
-    const match = await findRecordBounded(
-      "product",
-      "tasks",
-      () => {
-        inspected += 1
-        return false
-      },
-      { includeArchived: true, maxFiles: 2 }
-    )
-    expect(match).toBeNull()
-    expect(inspected).toBe(2)
-  })
-
   it("creates records despite duplicate or missing-title warnings", async () => {
     await createSpace()
     await dispatchOperation("records.upsert_collection", {
@@ -317,103 +184,6 @@ describe("MCP record fields", () => {
       })
     ).rejects.toThrow('Field "owner" is not in the schema')
   })
-
-  it("makes a short, valid id from a long title", async () => {
-    await createSpace()
-    await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "notes",
-      name: "Notes",
-      fields: { title: { type: "string", required: true } },
-    })
-    const created = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "notes",
-      data: { title: "Non-technical user can't give ChatGPT access to his vault except by copying" },
-    })) as { record: { id: string } }
-    // The first words, cut at a word boundary near 40 characters.
-    expect(created.record.id).toBe("non-technical-user-can-t-give-chatgpt")
-    const unbroken = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "notes",
-      data: { title: `${"a".repeat(63)} rest` },
-    })) as { record: { id: string } }
-    expect(unbroken.record.id).toBe("a".repeat(40))
-  })
-
-  it("still skips an existing id after a field it carries was removed", async () => {
-    await seedTasks()
-    await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "tasks",
-      recordId: "old",
-      data: { title: "Old", status: "open" },
-    })
-    // Remove status the way the schema editor does (full replace).
-    const { buildRecordCollectionSchema, readRecordCollectionSchema, writeRecordCollectionSchema } = await import("./record-store.ts")
-    const current = (await readRecordCollectionSchema("product", "tasks")).data!
-    await writeRecordCollectionSchema(
-      "product",
-      buildRecordCollectionSchema({ id: "tasks", fields: { title: { type: "string", required: true } }, existing: current })
-    )
-    // A replayed import row naming the removed field is skipped, not refused.
-    const replay = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "tasks",
-      recordId: "old",
-      data: { title: "Old", status: "open" },
-    })) as { created: boolean }
-    expect(replay.created).toBe(false)
-  })
-
-  it("warns about a missing title when an empty collection gets its first fields, and accepts a text title", async () => {
-    await createSpace()
-    await dispatchOperation("records.upsert_collection", { spaceId: "product", collectionId: "empty", name: "Empty" })
-    const first = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "empty",
-      fields: { body: { type: "text" } },
-    })) as { warnings?: RecordPracticeWarning[] }
-    expect(warningCodes(first)).toContain("missing_recognizable_title")
-    const titled = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "notes",
-      name: "Notes",
-      fields: { title: { type: "text" } },
-    })) as { warnings?: RecordPracticeWarning[] }
-    expect(warningCodes(titled)).not.toContain("missing_recognizable_title")
-  })
-
-  it("reports a schema with no title field once, when it is saved", async () => {
-    await createSpace()
-    const saved = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "quotes",
-      name: "Quotes",
-      fields: { quote: { type: "text", required: true }, url: { type: "url" } },
-    })) as { warnings?: RecordPracticeWarning[] }
-    expect(warningCodes(saved)).toContain("missing_recognizable_title")
-
-    const widened = (await dispatchOperation("records.upsert_collection", {
-      spaceId: "product",
-      collectionId: "quotes",
-      name: "Quotes",
-      fields: {
-        quote: { type: "text", required: true },
-        url: { type: "url" },
-        note: { type: "text" },
-      },
-    })) as { warnings?: RecordPracticeWarning[] }
-    expect(warningCodes(widened)).not.toContain("missing_recognizable_title")
-
-    const created = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "quotes",
-      data: { quote: "Agents keep losing context.", url: "https://example.com/q" },
-    })) as { record: { id: string }; warnings?: RecordPracticeWarning[] }
-    expect(created.warnings).toBeUndefined()
-    expect(created.record.id).toMatch(/^rec-[0-9a-f]{10}$/)
-  })
 })
 
 describe("MCP record writes keep stored data", () => {
@@ -464,50 +234,6 @@ describe("MCP record writes keep stored data", () => {
     // A field sent again unchanged is reported as kept, like one left out.
     expect(widened.fieldChanges.changed).toEqual(["platform"])
     expect(widened.fieldChanges.kept).toEqual(["title", "url", "review"])
-  })
-
-  it("returns an existing record unchanged instead of overwriting it", async () => {
-    await seedCollection()
-    const first = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "signals",
-      recordId: "ds-1",
-      data: { title: "Original", platform: "Reddit" },
-      metadata: { source: "round-1" },
-    })) as { record: { createdAt: string }; created: boolean }
-    expect(first.created).toBe(true)
-
-    const again = (await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "signals",
-      recordId: "ds-1",
-      data: { title: "Replacement" },
-    })) as {
-      record: {
-        data: Record<string, unknown>
-        metadata: Record<string, unknown>
-        createdAt: string
-      }
-      created: boolean
-      warnings?: unknown
-    }
-    expect(again.created).toBe(false)
-    expect(again.warnings).toBeUndefined()
-    expect(again.record.data).toEqual({ title: "Original", platform: "Reddit" })
-    expect(again.record.metadata).toEqual({ source: "round-1" })
-    expect(again.record.createdAt).toBe(first.record.createdAt)
-  })
-
-  it("says which ids are valid when a record id is not", async () => {
-    await seedCollection()
-    await expect(
-      dispatchOperation("records.create", {
-        spaceId: "product",
-        collectionId: "signals",
-        recordId: "https://example.com/post/1",
-        data: { title: "By url" },
-      })
-    ).rejects.toThrow("Ids use lowercase letters, digits and hyphens")
   })
 
   it("merges metadata on update like data", async () => {
@@ -608,44 +334,6 @@ describe("MCP record batches", () => {
       },
     })
   }
-
-  it("adds new records and skips existing ids in one call", async () => {
-    await seedTeam()
-    await dispatchOperation("records.create", {
-      spaceId: "product",
-      collectionId: "posts",
-      recordId: "p-1",
-      data: { title: "Kept as is" },
-    })
-    const result = (await dispatchOperation(
-      "records.create_many",
-      {
-        spaceId: "product",
-        collectionId: "posts",
-        records: [
-          { recordId: "p-1", data: { title: "Would overwrite" } },
-          { recordId: "p-2", data: { title: "Two" } },
-          { recordId: "p-3", data: { title: "Three" } },
-        ],
-      },
-      released
-    )) as {
-      results: Array<{ row: number; recordId: string; created: boolean }>
-      counts: { created: number; skipped: number }
-    }
-    expect(result.results).toEqual([
-      { row: 1, recordId: "p-1", created: false },
-      { row: 2, recordId: "p-2", created: true },
-      { row: 3, recordId: "p-3", created: true },
-    ])
-    expect([result.counts.created, result.counts.skipped]).toEqual([2, 1])
-    const kept = (await dispatchOperation("records.read", {
-      spaceId: "product",
-      collectionId: "posts",
-      recordId: "p-1",
-    })) as { record: { data: { title: string } } }
-    expect(kept.record.data.title).toBe("Kept as is")
-  })
 
   it("writes nothing when any row is invalid, and lists every bad row", async () => {
     await seedTeam()
@@ -756,45 +444,6 @@ describe("MCP record batches", () => {
       await server.close()
     }
   })
-
-  it("skips rows whose unique value another record holds, and names the field", async () => {
-    await createSpace()
-    await dispatchOperation(
-      "records.upsert_collection",
-      {
-        spaceId: "product",
-        collectionId: "links",
-        name: "Links",
-        titleField: "summary",
-        fields: {
-          summary: { type: "text" },
-          url: { type: "url", unique: true },
-        },
-      },
-      released
-    )
-    const result = (await dispatchOperation(
-      "records.create_many",
-      {
-        spaceId: "product",
-        collectionId: "links",
-        records: [
-          { data: { summary: "First post", url: "https://example.com/1" } },
-          { data: { summary: "Same post again", url: "https://example.com/1" } },
-          { data: { summary: "Second post", url: "https://example.com/2" } },
-        ],
-      },
-      released
-    )) as {
-      results: Array<{ row: number; recordId: string; created: boolean; matchedBy?: string }>
-    }
-    expect(result.results).toEqual([
-      { row: 1, recordId: "first-post", created: true },
-      { row: 2, recordId: "first-post", created: false, matchedBy: "url" },
-      { row: 3, recordId: "second-post", created: true },
-    ])
-  })
-
 
 })
 

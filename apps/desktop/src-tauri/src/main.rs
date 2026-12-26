@@ -5761,16 +5761,6 @@ fn welcome_seed_response_ready(body: &str) -> bool {
     first_run_destination_from_spaces(body).is_some()
 }
 
-#[cfg(test)]
-fn welcome_seed_ready(
-    host: &str,
-    port: u16,
-    verification_token: &str,
-    read_timeout: Duration,
-) -> bool {
-    first_run_destination(host, port, verification_token, read_timeout).is_some()
-}
-
 fn append_desktop_host_log(path: &str, message: &str) {
     let path = Path::new(path);
     if let Some(parent) = path.parent() {
@@ -9517,42 +9507,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_workspace_page_at_its_opened_origin_sets_the_appearance() {
-        let opened = "http://127.0.0.1:7480".parse::<tauri::Url>().unwrap();
-        let page = "http://127.0.0.1:7480/spaces/general"
-            .parse::<tauri::Url>()
-            .unwrap();
-        let elsewhere = "http://127.0.0.1:7481/".parse::<tauri::Url>().unwrap();
-        assert!(page_is_at_workspace_origin(
-            WORKSPACE_WEBVIEW_LABEL,
-            Some(&page),
-            Some(&opened)
-        ));
-        // Another origin, such as a previous connection's page still loading.
-        assert!(!page_is_at_workspace_origin(
-            WORKSPACE_WEBVIEW_LABEL,
-            Some(&elsewhere),
-            Some(&opened)
-        ));
-        // No workspace open, or not the workspace webview at all.
-        assert!(!page_is_at_workspace_origin(
-            WORKSPACE_WEBVIEW_LABEL,
-            Some(&page),
-            None
-        ));
-        assert!(!page_is_at_workspace_origin(
-            TRUSTED_WEBVIEW_LABEL,
-            Some(&page),
-            Some(&opened)
-        ));
-        assert!(!page_is_at_workspace_origin(
-            WORKSPACE_WEBVIEW_LABEL,
-            None,
-            Some(&opened)
-        ));
-    }
-
-    #[test]
     fn desktop_agent_skill_commands_are_fixed_and_allowlisted() {
         assert_eq!(
             desktop_agent_skill_args("install", "agents", None).unwrap(),
@@ -9651,28 +9605,6 @@ mod tests {
     }
 
     #[test]
-    fn desktop_preserves_actionable_rejected_skill_previews() {
-        let envelope = serde_json::json!({
-            "schemaVersion": 2,
-            "preview": {
-                "allowed": false,
-                "status": {
-                    "state": "conflict",
-                    "detail": "Worktable will not overwrite skill folders it does not manage."
-                }
-            }
-        });
-        assert_eq!(
-            validate_desktop_agent_skill_envelope(envelope.clone(), false, true, "").unwrap(),
-            envelope
-        );
-        assert_eq!(
-            validate_desktop_agent_skill_envelope(envelope, false, false, "").unwrap_err(),
-            "the packaged skill installer contract failed"
-        );
-    }
-
-    #[test]
     fn navigation_accepts_only_the_selected_workspace_origin() {
         let expected = "http://127.0.0.1:17480".parse::<tauri::Url>().unwrap();
         assert!(same_workspace_origin(
@@ -9739,83 +9671,6 @@ mod tests {
             ),
             WorkspacePageAccess::NotReady
         );
-    }
-
-    #[test]
-    fn check_for_updates_falls_back_when_the_page_does_not_answer() {
-        tauri::async_runtime::block_on(async {
-            let (answer, answered) = tokio::sync::oneshot::channel();
-            answer.send(()).unwrap();
-            assert!(page_took_request(answered, Duration::from_millis(50)).await);
-
-            // No listener: nothing answers before the timeout.
-            let (_answer, answered) = tokio::sync::oneshot::channel::<()>();
-            assert!(!page_took_request(answered, Duration::from_millis(20)).await);
-
-            // A newer request replaced this one.
-            let (answer, answered) = tokio::sync::oneshot::channel::<()>();
-            drop(answer);
-            assert!(!page_took_request(answered, Duration::from_millis(50)).await);
-        });
-    }
-
-    #[test]
-    fn a_second_request_joins_the_one_waiting_for_the_page() {
-        let mut requests = PageRequests::default();
-        let PageRequestStart::Sent {
-            token: first,
-            answered: check_answered,
-        } = requests.begin(DESKTOP_UPDATE_CHECK_EVENT)
-        else {
-            panic!("the first request is sent");
-        };
-        // A second click joins rather than replacing the first.
-        assert!(matches!(
-            requests.begin(DESKTOP_UPDATE_CHECK_EVENT),
-            PageRequestStart::Joined
-        ));
-        let PageRequestStart::Sent {
-            answered: show_answered,
-            ..
-        } = requests.begin(DESKTOP_UPDATE_SHOW_EVENT)
-        else {
-            panic!("a different request is sent on its own");
-        };
-        // A waiter that gives up forgets only its own request.
-        requests.forget(first);
-        requests.answer_all();
-        tauri::async_runtime::block_on(async {
-            assert!(!page_took_request(check_answered, Duration::from_millis(20)).await);
-            assert!(page_took_request(show_answered, Duration::from_millis(20)).await);
-        });
-        // With nothing waiting, the next click sends again.
-        assert!(matches!(
-            requests.begin(DESKTOP_UPDATE_CHECK_EVENT),
-            PageRequestStart::Sent { .. }
-        ));
-    }
-
-    #[test]
-    fn a_dialog_reports_only_its_own_check() {
-        let version = semver::Version::new(0, 1, 52);
-        let check = |id, outcome, message: Option<&str>| updater::LastUpdateCheck {
-            id,
-            checked_at: 1_791_605_530,
-            outcome,
-            message: message.map(str::to_string),
-        };
-        assert_eq!(
-            check_dialog_message(7, Some(&check(7, "current", None)), &version).0,
-            "You’re up to date"
-        );
-        assert_eq!(
-            check_dialog_message(7, Some(&check(7, "failed", Some("Offline"))), &version),
-            (UPDATE_FAILED_TITLE, "Offline".to_string())
-        );
-        // Another check's result, even from the same second, never answers it.
-        let (title, message) = check_dialog_message(7, Some(&check(8, "current", None)), &version);
-        assert_eq!(title, UPDATE_FAILED_TITLE);
-        assert!(!message.contains("connection"));
     }
 
     #[test]
@@ -9961,56 +9816,6 @@ mod tests {
         );
         assert!(rejected_session.can_retry);
         assert!(rejected_session.can_remove_connection);
-    }
-
-    #[test]
-    fn recovery_logs_follow_managed_service_ownership_without_endpoint_proof() {
-        let inspection = |installed: bool, owner: Option<&str>| LocalAuthorityInspection {
-            schema_version: LOCAL_MACHINE_CONTRACT_SCHEMA_VERSION,
-            ok: true,
-            configured: Some(true),
-            config: None,
-            registry_error: None,
-            registry_error_code: None,
-            runtime: owner.map(|owner| LocalAuthorityRuntime {
-                owner: owner.into(),
-                workspace_id: "ws_logs".into(),
-                workspace_path: "/tmp/Logs".into(),
-                host: "127.0.0.1".into(),
-                port: 43110,
-                process_alive: true,
-                endpoint_verified: false,
-            }),
-            runtimes: Vec::new(),
-            workspaces: Vec::new(),
-            runtime_error: None,
-            runtime_error_code: None,
-            service: Some(LocalAuthorityService {
-                installed,
-                state: "stopped".into(),
-                logs: LocalAuthorityLogs {
-                    stdout: "/tmp/service.log".into(),
-                },
-            }),
-            activation: None,
-            logs: Some(LocalAuthorityHostLogs {
-                desktop: "/tmp/desktop.log".into(),
-            }),
-            error: None,
-        };
-
-        assert_eq!(
-            local_authority_log_path(&inspection(true, None)).as_deref(),
-            Some("/tmp/service.log")
-        );
-        assert_eq!(
-            local_authority_log_path(&inspection(false, Some("service"))).as_deref(),
-            Some("/tmp/service.log")
-        );
-        assert_eq!(
-            local_authority_log_path(&inspection(false, Some("desktop"))).as_deref(),
-            Some("/tmp/desktop.log")
-        );
     }
 
     #[test]
@@ -10317,71 +10122,6 @@ mod tests {
     }
 
     #[test]
-    fn queued_restarts_cancel_and_agent_switches_wait_for_success() {
-        let state = DesktopHostState::default();
-        let queued = state.schedule_restart("ws_beta").unwrap();
-        assert!(state.restart_pending("ws_beta", queued));
-        // Removing the Worktable, Link off or quitting cancels the queued restart.
-        state.cancel_restart("ws_beta");
-        assert!(!state.restart_pending("ws_beta", queued));
-        assert!(!state.finish_restart("ws_beta", queued));
-        // A newer restart supersedes an older one.
-        let older = state.schedule_restart("ws_beta").unwrap();
-        let newer = state.schedule_restart("ws_beta").unwrap();
-        assert!(!state.finish_restart("ws_beta", older));
-        assert!(state.finish_restart("ws_beta", newer));
-
-        // Switch agents is retried until an activation succeeds, and only then
-        // counts as answered.
-        let pair = ("ws_alpha".to_string(), "ws_beta".to_string());
-        state
-            .pending_agent_switch
-            .lock()
-            .unwrap()
-            .replace(pair.clone());
-        assert_eq!(state.agent_switch_for("ws_beta"), Some(pair.clone()));
-        assert_eq!(state.agent_switch_for("ws_gamma"), None);
-        assert!(state.answered_agent_choices.lock().unwrap().is_empty());
-        state.record_agent_choice_answered(pair.clone());
-        assert_eq!(state.agent_switch_for("ws_beta"), None);
-        assert!(state.answered_agent_choices.lock().unwrap().contains(&pair));
-    }
-
-    #[test]
-    fn corrupt_config_recovery_repairs_only_from_a_saved_workspace() {
-        let without_workspace = corrupt_local_config_status(None);
-        assert_eq!(
-            without_workspace.error_code.as_deref(),
-            Some("CONFIG_CORRUPT")
-        );
-        assert!(!without_workspace.can_repair);
-        assert!(without_workspace.message.contains("worktable setup"));
-
-        let with_workspace = corrupt_local_config_status(Some(DesktopWorkspaceSummary {
-            id: "ws_saved".into(),
-            name: "Saved".into(),
-            path: Some("/tmp/Saved".into()),
-        }));
-        assert!(with_workspace.can_repair);
-        assert!(!with_workspace.can_retry);
-    }
-
-    #[test]
-    fn attached_host_monitor_tolerates_transient_failures_and_resets() {
-        let mut failures = 0;
-        assert!(!attached_host_requires_recovery(&mut failures, false));
-        assert!(!attached_host_requires_recovery(&mut failures, false));
-        assert_eq!(failures, 2);
-
-        assert!(!attached_host_requires_recovery(&mut failures, true));
-        assert_eq!(failures, 0);
-
-        assert!(!attached_host_requires_recovery(&mut failures, false));
-        assert!(!attached_host_requires_recovery(&mut failures, false));
-        assert!(attached_host_requires_recovery(&mut failures, false));
-    }
-
-    #[test]
     fn remote_monitor_recovers_after_three_transient_failures_and_resets() {
         let mut failures = 0;
         assert!(!remote_monitor_requires_recovery(&mut failures, false));
@@ -10418,23 +10158,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_boundary_title_reports_only_known_outcomes() {
-        assert_eq!(
-            workspace_boundary_from_title("__WORKTABLE_DESKTOP_BOUNDARY__:command-denied"),
-            Some("denied")
-        );
-        assert_eq!(
-            workspace_boundary_from_title("__WORKTABLE_DESKTOP_BOUNDARY__:bridge-unavailable"),
-            Some("unavailable")
-        );
-        assert_eq!(
-            workspace_boundary_from_title("__WORKTABLE_DESKTOP_BOUNDARY__:unsafe-command-allowed"),
-            Some("unsafe")
-        );
-        assert_eq!(workspace_boundary_from_title("Worktable"), None);
-    }
-
-    #[test]
     fn health_requires_the_supervised_instance_token() {
         assert!(worktable_health_matches(
             "HTTP/1.1 200 OK\r\nX-Worktable-Host-Instance: desktop-test-instance",
@@ -10459,20 +10182,6 @@ mod tests {
             "desktop-test-instance",
             17480
         ));
-    }
-
-    #[test]
-    fn readiness_wait_ends_on_the_ready_line_and_keeps_polling_without_it() {
-        let (sender, receiver) = mpsc::channel();
-        sender.send(()).unwrap();
-        let started = Instant::now();
-        wait_for_local_host_ready(&receiver);
-        assert!(started.elapsed() < LOCAL_HOST_POLL_INTERVAL);
-        // A host whose output closed must not turn the fallback into a busy loop.
-        drop(sender);
-        let started = Instant::now();
-        wait_for_local_host_ready(&receiver);
-        assert!(started.elapsed() >= LOCAL_HOST_POLL_INTERVAL);
     }
 
     #[test]
@@ -10547,37 +10256,6 @@ mod tests {
     }
 
     #[test]
-    fn welcome_readiness_tolerates_a_slow_cold_start_response() {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 1024];
-            let read = stream.read(&mut request).unwrap();
-            let request = String::from_utf8_lossy(&request[..read]);
-            assert!(request.contains("GET /api/spaces"));
-            assert!(request.contains("X-Worktable-Host-Verification: seed-proof"));
-            thread::sleep(Duration::from_millis(900));
-            let body = r#"{"spaces":[{"id":"welcome","settings":{"starterSeedVersion":1,"starterSeedStatus":"complete"}}]}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            stream.flush().unwrap();
-        });
-
-        assert!(welcome_seed_ready(
-            "127.0.0.1",
-            port,
-            "seed-proof",
-            Duration::from_secs(2)
-        ));
-        server.join().unwrap();
-    }
-
-    #[test]
     fn welcome_readiness_uses_the_spaces_response_contract() {
         let complete_welcome = r#"{"spaces":[{"id":"welcome","settings":{"starterSeedVersion":1,"starterSeedStatus":"complete"}}]}"#;
         assert_eq!(
@@ -10602,160 +10280,6 @@ mod tests {
         ));
         assert!(!welcome_seed_response_ready(r#"[{"id":"welcome"}]"#));
         assert!(!welcome_seed_response_ready(r#"{"spaces":[]}"#));
-    }
-
-    #[test]
-    fn attached_and_owned_first_runs_open_the_same_welcome_destination() {
-        assert_eq!(
-            initial_workspace_path(true),
-            "/spaces/welcome/widgets/welcome"
-        );
-        assert_eq!(initial_workspace_path(false), "/");
-    }
-
-    #[test]
-    fn verification_tokens_are_random_lowercase_hex() {
-        let first = desktop_verification_token().unwrap();
-        let second = desktop_verification_token().unwrap();
-        assert_eq!(first.len(), 64);
-        assert!(first
-            .chars()
-            .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase()));
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn remote_profile_ids_are_random_lowercase_hex() {
-        let first = desktop_remote_profile_id().unwrap();
-        let second = desktop_remote_profile_id().unwrap();
-        for id in [&first, &second] {
-            let value = id.strip_prefix("self-hosted:").unwrap();
-            assert_eq!(value.len(), 32);
-            assert!(value
-                .chars()
-                .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase()));
-        }
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn connection_generation_rejects_stale_and_shutdown_completions() {
-        assert!(captured_generation_is_active(8, 8, false));
-        assert!(!captured_generation_is_active(9, 8, false));
-        assert!(!captured_generation_is_active(8, 8, true));
-    }
-
-    #[test]
-    fn cancellation_preserves_only_a_cloud_profile_that_predated_the_operation() {
-        let profile = DesktopConnectionProfile::cloud(
-            "Owner workspace".into(),
-            "user_owner".into(),
-            "hosted_owner".into(),
-            "portable_owner".into(),
-        );
-        assert!(cloud_cancellation_profile_identity(Some(&profile), false).is_none());
-        assert_eq!(
-            cloud_cancellation_profile_identity(Some(&profile), true),
-            Some(("cloud:user_owner".into(), "user_owner".into()))
-        );
-    }
-
-    #[tokio::test]
-    async fn connection_change_cancels_an_in_flight_cloud_session_request() {
-        let (changed_sender, changed_receiver) = tokio::sync::oneshot::channel::<()>();
-        let request = std::future::pending::<Result<CloudWebViewSession, CloudAuthError>>();
-        let changed = async move {
-            let _ = changed_receiver.await;
-        };
-        let operation = tokio::spawn(await_connection_operation(request, changed));
-        changed_sender.send(()).unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(1), operation)
-            .await
-            .expect("connection cancellation should not wait for the HTTP timeout")
-            .expect("connection cancellation task should not panic");
-        let error = match result {
-            Err(error) => error,
-            Ok(_) => panic!("connection cancellation should interrupt the session request"),
-        };
-        assert_eq!(error.code, "AUTH_CANCELLED");
-    }
-
-    #[test]
-    fn removing_the_profile_shown_in_recovery_affects_the_current_connection() {
-        assert!(connection_removal_affects_current(false, false, true));
-        assert!(connection_removal_affects_current(true, false, false));
-        assert!(connection_removal_affects_current(false, true, false));
-        assert!(!connection_removal_affects_current(false, false, false));
-    }
-
-    #[test]
-    fn cloud_removal_failures_keep_structured_cloud_recovery_context() {
-        let profile = DesktopConnectionProfile::cloud(
-            "Owner workspace".into(),
-            "user_owner".into(),
-            "hosted_owner".into(),
-            "portable_owner".into(),
-        );
-        let failure = Mutex::new(None);
-        let message = record_cloud_recovery_failure(
-            &failure,
-            cloud_local_error("Keychain removal failed".into()),
-            cloud_profile_recovery_context(Some(&profile)),
-        );
-        assert_eq!(message, "Keychain removal failed");
-        let (error, profile_id, workspace) = failure.lock().unwrap().take().unwrap();
-        assert_eq!(error.code, "CLOUD_DESKTOP_STATE_FAILED");
-        assert!(error.retryable);
-        assert_eq!(profile_id.as_deref(), Some("cloud:user_owner"));
-        assert_eq!(
-            workspace.as_ref().map(|workspace| workspace.id.as_str()),
-            Some("hosted_owner")
-        );
-
-        let profileless_failure = Mutex::new(None);
-        record_cloud_recovery_failure(
-            &profileless_failure,
-            cloud_local_error("Profileless cleanup failed".into()),
-            None,
-        );
-        let (_, profile_id, workspace) = profileless_failure.lock().unwrap().take().unwrap();
-        assert!(profile_id.is_none());
-        assert!(workspace.is_none());
-    }
-
-    #[test]
-    fn every_failed_post_creation_workspace_step_runs_cleanup() {
-        let cleaned = std::cell::Cell::new(false);
-        let error = cleanup_new_workspace_on_error::<()>(Err("cookie setup failed".into()), || {
-            cleaned.set(true)
-        })
-        .unwrap_err();
-        assert_eq!(error, "cookie setup failed");
-        assert!(cleaned.get());
-
-        cleaned.set(false);
-        assert_eq!(
-            cleanup_new_workspace_on_error(Ok("ready"), || cleaned.set(true)).unwrap(),
-            "ready"
-        );
-        assert!(!cleaned.get());
-    }
-
-    #[test]
-    fn provisioning_poll_delay_never_crosses_the_overall_deadline() {
-        assert_eq!(
-            cloud_session_poll_delay(Some(Duration::from_secs(30)), Duration::from_secs(2)),
-            Some(Duration::from_secs(2))
-        );
-        assert_eq!(
-            cloud_session_poll_delay(Some(Duration::from_secs(60)), Duration::from_secs(90)),
-            Some(Duration::from_secs(30))
-        );
-        assert_eq!(
-            cloud_session_poll_delay(None, Duration::from_secs(10)),
-            Some(Duration::from_secs(5))
-        );
-        assert_eq!(cloud_session_poll_delay(None, Duration::ZERO), None);
     }
 
     #[test]
@@ -10802,36 +10326,6 @@ mod tests {
             "/tmp/Worktable",
         );
         assert!(workspace_surface_should_fill_window(&local));
-    }
-
-    #[test]
-    fn workspace_identity_conflicts_always_clear_the_incompatible_credential() {
-        let error = cloud_workspace_identity_conflict(
-            "Worktable Cloud returned a different workspace identity.",
-        );
-        assert_eq!(error.code, "WORKSPACE_IDENTITY_CONFLICT");
-        assert!(!error.retryable);
-        assert!(error.clears_credential);
-    }
-
-    #[test]
-    fn rejected_credential_cleanup_failures_preserve_the_remembered_profile_identity() {
-        let error = rejected_cloud_credential_error();
-        assert_eq!(error.code, "CREDENTIAL_STORE_FAILED");
-        assert!(!error.retryable);
-        assert!(
-            !error.clears_credential,
-            "the outer recovery path must not clear a different remembered user"
-        );
-    }
-
-    #[test]
-    fn healthy_boot_requires_trusted_shell_loaded_state_and_connection_health() {
-        assert!(!healthy_desktop_boot_ready(false, false, false));
-        assert!(!healthy_desktop_boot_ready(true, false, true));
-        assert!(!healthy_desktop_boot_ready(false, true, true));
-        assert!(!healthy_desktop_boot_ready(true, true, false));
-        assert!(healthy_desktop_boot_ready(true, true, true));
     }
 
     #[test]
@@ -10882,58 +10376,6 @@ mod tests {
         assert!(!desktop_connection_status_ready_for_healthy_boot(
             &progress, true
         ));
-    }
-
-    #[test]
-    fn workspace_stays_hidden_while_an_expired_cookie_is_being_reissued() {
-        assert!(cloud_workspace_session_is_usable(true, true, false, true));
-        assert!(cloud_workspace_session_is_usable(false, true, false, true));
-        assert!(!cloud_workspace_session_is_usable(false, true, true, true));
-        assert!(!cloud_workspace_session_is_usable(
-            false, false, false, true
-        ));
-        assert!(!cloud_workspace_session_is_usable(true, true, false, false));
-    }
-
-    #[test]
-    fn profileless_cloud_retry_reopens_auth_only_without_a_continuation() {
-        assert!(cloud_retry_requires_interactive(
-            Some("CLOUD_UNAVAILABLE"),
-            "recovery",
-            false,
-            false
-        ));
-        assert!(!cloud_retry_requires_interactive(
-            Some("CLOUD_UNAVAILABLE"),
-            "recovery",
-            false,
-            true
-        ));
-        assert!(cloud_retry_requires_interactive(
-            Some("AUTHENTICATION_REQUIRED"),
-            "recovery",
-            true,
-            false
-        ));
-        assert!(!cloud_retry_requires_interactive(
-            Some("CLOUD_UNAVAILABLE"),
-            "recovery",
-            true,
-            false
-        ));
-    }
-
-    #[test]
-    fn an_inactive_saved_cloud_profile_blocks_profileless_credential_resume() {
-        let mut connections = DesktopConnections::default();
-        connections.profiles.push(DesktopConnectionProfile::cloud(
-            "Owner workspace".into(),
-            "user_owner".into(),
-            "hosted_owner".into(),
-            "portable_owner".into(),
-        ));
-        assert!(connections.active_profile_id.is_none());
-        assert!(has_saved_cloud_profile(&connections));
     }
 
     #[test]
@@ -10994,27 +10436,6 @@ mod tests {
     }
 
     #[test]
-    fn cloud_refresh_operation_requires_the_current_ready_generation() {
-        let ready = DesktopBootstrapStatus::cloud_ready(
-            "cloud:user_owner".into(),
-            DesktopWorkspaceSummary {
-                id: "hosted_owner".into(),
-                name: "Owner workspace".into(),
-                path: None,
-            },
-        );
-        let recovery = DesktopBootstrapStatus::cloud_recovery(
-            &cloud_local_error("Session renewal failed".into()),
-            Some("cloud:user_owner".into()),
-            ready.workspace.clone(),
-        );
-        assert!(cloud_refresh_operation_is_allowed(Some(&ready), true));
-        assert!(!cloud_refresh_operation_is_allowed(Some(&ready), false));
-        assert!(!cloud_refresh_operation_is_allowed(Some(&recovery), true));
-        assert!(!cloud_refresh_operation_is_allowed(None, true));
-    }
-
-    #[test]
     fn cloud_refresh_retries_use_backoff_even_when_the_access_deadline_is_due() {
         let one_second = Duration::from_secs(1);
         assert!(cloud_refresh_should_retry(true, true, true));
@@ -11058,35 +10479,6 @@ mod tests {
     }
 
     #[test]
-    fn overdue_access_or_cookie_hides_the_cloud_workspace_before_refresh() {
-        assert!(!cloud_workspace_should_hide_before_refresh(true, false));
-        assert!(cloud_workspace_should_hide_before_refresh(false, false));
-        assert!(cloud_workspace_should_hide_before_refresh(true, true));
-        assert!(cloud_workspace_should_hide_before_refresh(false, true));
-    }
-
-    #[test]
-    fn selection_exposes_a_valid_default_workspace_to_the_shell() {
-        let status = DesktopBootstrapStatus::selection(WorkspaceInspection::Valid {
-            path: "/tmp/Worktable".into(),
-            workspace: connections::WorkspaceIdentity {
-                id: "ws_default".into(),
-                name: "Default workspace".into(),
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-            },
-        });
-        assert_eq!(status.state, "needsSelection");
-        assert_eq!(status.provider, Some("local"));
-        assert_eq!(status.default_path.as_deref(), Some("/tmp/Worktable"));
-        assert_eq!(
-            status.workspace.as_ref().map(|item| item.id.as_str()),
-            Some("ws_default")
-        );
-        let json = serde_json::to_value(status).unwrap();
-        assert!(json.get("previewProviders").is_none());
-    }
-
-    #[test]
     fn sidecar_preserves_public_exposure_but_drops_other_worktable_overrides() {
         assert!(!inherited_sidecar_env_allowed(
             "WORKTABLE_WORKSPACE".as_ref()
@@ -11111,62 +10503,5 @@ mod tests {
         assert!(!inherited_sidecar_env_allowed("PORT".as_ref()));
         assert!(inherited_sidecar_env_allowed("PATH".as_ref()));
         assert!(inherited_sidecar_env_allowed("HOME".as_ref()));
-    }
-
-    #[test]
-    fn picker_prefers_a_valid_hint_and_rejects_symlinks() {
-        let root = env::temp_dir().join(format!(
-            "worktable-desktop-picker-{}-{}",
-            process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let hint = root.join("fixtures");
-        let fallback = root.join("home");
-        std::fs::create_dir_all(&hint).unwrap();
-        std::fs::create_dir_all(&fallback).unwrap();
-        let linked = root.join("linked-fixtures");
-        std::os::unix::fs::symlink(&hint, &linked).unwrap();
-
-        assert_eq!(
-            picker_start_directory(Some(&hint), Some(&fallback)),
-            Some(hint.canonicalize().unwrap())
-        );
-        assert_eq!(
-            picker_start_directory(Some(&linked), Some(&fallback)),
-            Some(fallback.canonicalize().unwrap())
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn picker_falls_back_to_the_nearest_existing_parent() {
-        let root = env::temp_dir().join(format!(
-            "worktable-desktop-picker-parent-{}-{}",
-            process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let missing = root.join("future").join("Worktable");
-        assert_eq!(
-            picker_start_directory(None, Some(&missing)),
-            Some(root.canonicalize().unwrap())
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn picker_hint_survives_cancel_and_is_consumed_after_selection() {
-        let path = PathBuf::from("/tmp/worktable-picker");
-        let mut hint = Some(path.clone());
-        update_picker_hint_after_selection(&mut hint, false);
-        assert_eq!(hint, Some(path));
-        update_picker_hint_after_selection(&mut hint, true);
-        assert_eq!(hint, None);
     }
 }

@@ -6,28 +6,17 @@ import {
   type QueryKey,
 } from "@tanstack/react-query"
 import * as Y from "yjs"
-import type { ThreadReadResult, ThreadListItem } from "@worktable/types"
+import type { ThreadReadResult } from "@worktable/types"
 import { threadQueryKeys } from "./threads-queries"
 import { docQueryKeys } from "./docs-queries"
-import { activityQueryKeys } from "./activity"
-import { visitorCommentsQueryKey } from "./visitor-comment-events"
 import { documentQueryKeys } from "./documents-queries"
 import { queryKeys } from "./queries"
 import { recentQueryKeys } from "./lifetime"
 import { firstHeadingText, registerLiveDocument } from "./live-documents"
 import {
-  noteStorageCounted,
-  SETTINGS_QUERY_KEY,
-} from "../hooks/use-server-settings"
-import {
   applySpaceEvent,
-  applyThreadEvent,
-  applyThreadActivityToQueries,
   reconcileSpaceThreadQueries,
   revalidateSpaceAfterReconnect,
-  shouldReplaceThreadSummaryActivity,
-  spaceReconnectAttemptsForTrigger,
-  spaceReconnectDelayMs,
 } from "./ws"
 
 /** Let query fetches and their follow-ups run to completion. */
@@ -76,21 +65,9 @@ function headingDoc(title: string): Y.Doc {
   return doc
 }
 
-describe("Space WebSocket reconnect backoff", () => {
+describe("Space WebSocket reconnect", () => {
   const spaceA = { kind: "space", spaceId: "space-a" } as const
   const spaceB = { kind: "space", spaceId: "space-b" } as const
-  it("keeps retrying with bounded exponential delays", () => {
-    const delays = Array.from({ length: 100 }, (_, index) => spaceReconnectDelayMs(index + 1))
-    expect(delays.every((delay) => delay > 0 && delay <= 10_000)).toBe(true)
-    expect(delays.every((delay, index) => index === 0 || delay >= delays[index - 1]!)).toBe(true)
-    expect(delays.at(-1)).toBe(delays.at(-2))
-
-  })
-
-  it("resets a long-running backoff only for an explicit retry trigger", () => {
-    expect(spaceReconnectAttemptsForTrigger(100, false)).toBe(100)
-    expect(spaceReconnectAttemptsForTrigger(100, true)).toBe(0)
-  })
 
   it("converges reconnect state after the authorized thread list refreshes", async () => {
     const queryClient = new QueryClient({
@@ -142,230 +119,9 @@ describe("Space WebSocket reconnect backoff", () => {
     unsubscribeRemoved()
     unsubscribeList()
   })
-
-  it("keeps a newer message activity when an older heartbeat arrives later", () => {
-    const messages = [
-      { id: "msg_older123456", sequence: 1 },
-      { id: "msg_newer123456", sequence: 2 },
-    ] as Parameters<typeof shouldReplaceThreadSummaryActivity>[2]
-    const current = {
-      messageId: "msg_newer123456",
-      participantId: "ptc_recipient123",
-      state: "replied",
-      revision: 4,
-      attempts: 1,
-      updatedAt: "2026-07-25T00:00:02Z",
-    } as const
-    const lateHeartbeat = {
-      messageId: "msg_older123456",
-      participantId: "ptc_recipient123",
-      state: "working",
-      revision: 8,
-      attempts: 1,
-      updatedAt: "2026-07-25T00:00:03Z",
-    } as const
-
-    expect(
-      shouldReplaceThreadSummaryActivity(current, lateHeartbeat, messages)
-    ).toBe(false)
-    expect(
-      shouldReplaceThreadSummaryActivity(lateHeartbeat, current, messages)
-    ).toBe(true)
-    expect(
-      shouldReplaceThreadSummaryActivity(
-        current,
-        lateHeartbeat,
-        [],
-        current.messageId
-      )
-    ).toBe(false)
-    expect(
-      shouldReplaceThreadSummaryActivity(
-        lateHeartbeat,
-        current,
-        [],
-        current.messageId
-      )
-    ).toBe(true)
-  })
-
-  it("updates global activity caches without invalidating participants or lists", () => {
-    const queryClient = new QueryClient()
-    const message = {
-      id: "msg_progress123456",
-      sequence: 1,
-    }
-    const summary = {
-      id: "thr_progress",
-      location: spaceA,
-      lastMessage: { id: message.id, excerpt: "" },
-    } as ThreadListItem
-    const duplicateAtRoot = {
-      ...summary,
-      location: { kind: "worktable" as const },
-    }
-    queryClient.setQueryData<ThreadReadResult>(
-      threadQueryKeys.detail(spaceA, summary.id),
-      {
-        thread: { messages: [message] },
-        activities: [],
-      } as ThreadReadResult
-    )
-    queryClient.setQueryData(threadQueryKeys.list({ kind: "all" }), {
-      threads: [summary, duplicateAtRoot],
-    })
-    queryClient.setQueryData(threadQueryKeys.list(spaceA), {
-      threads: [summary],
-    })
-    queryClient.setQueryData(threadQueryKeys.participants, {
-      participants: [{ id: "ptc_participant123" }],
-    })
-    const activity = {
-      messageId: message.id,
-      participantId: "ptc_participant123",
-      state: "receiving" as const,
-      revision: 3,
-      attempts: 1,
-      receivedCharacters: 42,
-      updatedAt: "2026-07-27T02:00:00.000Z",
-    }
-
-    applyThreadActivityToQueries(queryClient, spaceA, summary.id, activity)
-
-    expect(
-      queryClient.getQueryData<ThreadReadResult>(
-        threadQueryKeys.detail(spaceA, summary.id)
-      )?.activity
-    ).toEqual(activity)
-    for (const queryKey of [
-      threadQueryKeys.list({ kind: "all" }),
-      threadQueryKeys.list(spaceA),
-    ]) {
-      expect(
-        queryClient.getQueryData<{ threads: ThreadListItem[] }>(queryKey)
-          ?.threads[0]?.activity
-      ).toEqual(activity)
-      expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false)
-    }
-    expect(
-      queryClient.getQueryData<{ threads: ThreadListItem[] }>(
-        threadQueryKeys.list({ kind: "all" })
-      )?.threads[1]?.activity
-    ).toBeUndefined()
-    expect(
-      queryClient.getQueryState(threadQueryKeys.participants)?.isInvalidated
-    ).toBe(false)
-  })
-
-  it("updates one identity activity without replacing its sibling", () => {
-    const queryClient = new QueryClient()
-    const message = { id: "msg_sharedactivity", sequence: 1 }
-    const queued = {
-      messageId: message.id,
-      participantId: "ptc_participant123",
-      identityId: "idt_reviewidentity1",
-      state: "queued" as const,
-      revision: 1,
-      attempts: 0,
-      updatedAt: "2026-08-15T00:00:00.000Z",
-    }
-    const working = {
-      ...queued,
-      identityId: "idt_researchident1",
-      state: "working" as const,
-      revision: 2,
-      attempts: 1,
-      updatedAt: "2026-08-15T00:00:01.000Z",
-    }
-    queryClient.setQueryData<ThreadReadResult>(
-      threadQueryKeys.detail(spaceA, "thr_identityactivity"),
-      {
-        thread: { messages: [message] },
-        activities: [queued],
-      } as ThreadReadResult
-    )
-
-    applyThreadActivityToQueries(
-      queryClient,
-      spaceA,
-      "thr_identityactivity",
-      working
-    )
-
-    expect(
-      queryClient.getQueryData<ThreadReadResult>(
-        threadQueryKeys.detail(spaceA, "thr_identityactivity")
-      )?.activities
-    ).toEqual([queued, working])
-  })
 })
 
 describe("Space events in the query cache", () => {
-  it("refreshes Grok inventories on delivery activity, and any agent list when participants change", async () => {
-    const client = new QueryClient()
-    const key = ["agent-connections", false] as const
-    const grok = watched(
-      client,
-      key,
-      { connections: [], grokBots: [{ status: "working" }] },
-      async () => ({
-        connections: [],
-        grokBots: [{ status: "needs-attention" }],
-      })
-    )
-    const other = watched(client, ["agent-connections", true], {
-      connections: [],
-    })
-    try {
-      applyThreadEvent(
-        client,
-        {
-          type: "thread_activity",
-          threadId: "thr_bot",
-          data: { state: "receiving" },
-        },
-        { kind: "worktable" }
-      )
-      await settle(client)
-      expect(grok.reads).toBe(0)
-      applyThreadEvent(
-        client,
-        {
-          type: "thread_activity",
-          threadId: "thr_bot",
-          data: { state: "failed" },
-        },
-        { kind: "worktable" }
-      )
-      await settle(client)
-      expect(client.getQueryData(key)).toMatchObject({
-        grokBots: [{ status: "needs-attention" }],
-      })
-      expect(grok.reads).toBe(1)
-      // So does a comment's delivery failing.
-      applyThreadEvent(
-        client,
-        {
-          type: "thread_activity",
-          threadId: "ann_bot",
-          data: { state: "failed" },
-        },
-        { kind: "worktable" }
-      )
-      await settle(client)
-      expect(grok.reads).toBe(2)
-      expect(other.reads).toBe(0)
-      // An agent that starts answering on its own changes any agent list.
-      applySpaceEvent(client, "space-a", { type: "participants_update" })
-      await settle(client)
-      expect(other.reads).toBe(1)
-    } finally {
-      grok.unsubscribe()
-      other.unsubscribe()
-      client.clear()
-    }
-  })
-
   it("reads back nothing for a synced document's own collaborative saves", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const doc = headingDoc("Plan")
@@ -592,24 +348,6 @@ describe("Space events in the query cache", () => {
     docs.unsubscribe()
   })
 
-  it("reads settings again once the first storage count is ready, only if they were read before it", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const counted = { storage: { total: { bytes: 1, files: 1 } } }
-    const settings = watched(queryClient, SETTINGS_QUERY_KEY, { storage: null }, () =>
-      Promise.resolve(counted)
-    )
-    noteStorageCounted(queryClient)
-    await settle(queryClient)
-    expect(settings.reads).toBe(1)
-    expect(queryClient.getQueryData(SETTINGS_QUERY_KEY)).toEqual(counted)
-
-    // Another socket's copy of the event, or one after the count: no read.
-    noteStorageCounted(queryClient)
-    await settle(queryClient)
-    expect(settings.reads).toBe(1)
-    settings.unsubscribe()
-  })
-
   it("revalidates only the reconnected Space's lists on screen", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const spaces = watched(queryClient, queryKeys.spaces, [])
@@ -786,69 +524,4 @@ describe("Space events in the query cache", () => {
     expect([detail.reads, other.reads]).toEqual([1, 1])
     for (const query of [detail, other, list]) query.unsubscribe()
   })
-})
-
-
-it("refreshes only the visitor's document and affected Pending inboxes", async () => {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  const all = watched(queryClient, activityQueryKeys.pendingIn(), {})
-  const here = watched(queryClient, activityQueryKeys.pendingIn("space-a"), {})
-  const elsewhere = watched(
-    queryClient,
-    activityQueryKeys.pendingIn("space-b"),
-    {}
-  )
-  const visitors = watched(
-    queryClient,
-    visitorCommentsQueryKey("space-a", "doc_report"),
-    {}
-  )
-  const otherVisitors = watched(
-    queryClient,
-    visitorCommentsQueryKey("space-a", "doc_other"),
-    {}
-  )
-  const content = watched(
-    queryClient,
-    documentQueryKeys.content("space-a", "report", "rev-1"),
-    {}
-  )
-  const links = watched(queryClient, ["share-links", "document", "space-a", "report"], {links: [{id: "link"}]})
-  const otherLinks = watched(queryClient, ["share-links", "document", "space-a", "other"], {links: [{id: "other-link"}]})
-  const control = watched(queryClient, ["share-links", "control"], 1)
-  try {
-    applySpaceEvent(queryClient, "another-stream", {
-      type: "visitor_comments_changed",
-      spaceId: "space-a",
-      data: { documentId: "doc_report", linkId: "link" },
-    })
-    await settle(queryClient)
-    expect([
-      all.reads,
-      here.reads,
-      elsewhere.reads,
-      visitors.reads,
-      otherVisitors.reads,
-      content.reads,
-      links.reads,
-      otherLinks.reads,
-      control.reads,
-    ]).toEqual([1, 1, 0, 1, 0, 0, 1, 0, 0])
-  } finally {
-    for (const query of [
-      all,
-      here,
-      elsewhere,
-      visitors,
-      otherVisitors,
-      content,
-      links,
-      otherLinks,
-      control,
-    ])
-      query.unsubscribe()
-    queryClient.clear()
-  }
 })

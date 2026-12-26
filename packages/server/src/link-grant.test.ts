@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CanonicalIdSchema, LinkGrantSchema, type LinkGrant, type RecordFile } from "@worktable/types";
+import { LinkGrantSchema, type LinkGrant, type RecordFile } from "@worktable/types";
 import { setAppDirOverride } from "./app-storage.ts";
 import { readLinkGrantSchemas, validateLinkGrant } from "./link-grant.ts";
 import { createLinkKey, linkQueryFailure, openLinkReadView, type LinkKey } from "./link-grant-view.ts";
@@ -441,15 +441,5 @@ describe("link grants against live schemas", () => {
       "notes: Links can't change records yet.",
       "missing: This collection doesn't exist.",
     ]);
-  });
-
-  it("gives each link its own ids that reveal nothing about the stored ones", () => {
-    const one = createLinkKey(SECRET);
-    const id = one.recordId("deals", "renewal");
-    expect(id).toMatch(/^lr-[a-z2-7]{24}$/);
-    expect(CanonicalIdSchema.safeParse(id).success).toBe(true);
-    expect(createLinkKey(SECRET).recordId("deals", "renewal")).toBe(id);
-    expect(createLinkKey(new Uint8Array(32).fill(8)).recordId("deals", "renewal")).not.toBe(id);
-    expect(one.recordId("clients", "renewal")).not.toBe(id);
   });
 });

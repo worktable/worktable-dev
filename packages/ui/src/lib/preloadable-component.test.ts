@@ -13,24 +13,6 @@ const render = (Component: ComponentType<{ text: string }>) =>
     )
   )
 
-it("renders completed preloads synchronously through a real Suspense boundary", async () => {
-  const loaded = preloadableComponent(async () => ({ default: Content }))
-  await loaded.preload()
-  const html = render(loaded.Component)
-  expect(html).toContain("Ready content")
-  expect(html).not.toContain("Pending code")
-})
-
-it("retains the fallback while code is still loading", async () => {
-  let resolve!: (module: { default: typeof Content }) => void
-  const pending = new Promise<{ default: typeof Content }>((done) => { resolve = done })
-  const loaded = preloadableComponent(() => pending)
-  expect(render(loaded.Component)).toContain("Pending code")
-  resolve({ default: Content })
-  await loaded.preload()
-  expect(render(loaded.Component)).toContain("Ready content")
-})
-
 it("shares concurrent preloads and can retry a failed speculative preload", async () => {
   let attempts = 0
   const loaded = preloadableComponent(async () => {

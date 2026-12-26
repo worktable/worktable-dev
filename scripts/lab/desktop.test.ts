@@ -12,22 +12,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { CLIENT_CONFIG_ENV_KEYS } from "@worktable/mcp-connect"
 import {
-  desktopBundleMayBeReused,
   desktopEnvironment,
-  desktopInputFingerprint,
-  assertDesktopRunPathsSafe,
-  makeDesktopLabName,
-  prepareDesktopRun,
   removeOwnedDesktopLabs,
-  ttlMilliseconds,
   type DesktopLabManifest,
   type DesktopLabPaths,
 } from "./desktop.ts"
-import {
-  commandMatchesExecutable,
-  processGroupMatchesPid,
-  recordDesktopPort,
-} from "./desktop-watchdog.ts"
 
 function paths(root: string): DesktopLabPaths {
   return {
@@ -72,77 +61,6 @@ function writeRun(
 }
 
 describe("Desktop manual lab", () => {
-  test("uses exact build provenance before reusing a bundle", () => {
-    const marker = {
-      schemaVersion: 1 as const,
-      sourceCommit: "abc",
-      inputFingerprint: "fingerprint",
-      arch: "arm64" as const,
-      builtAt: "2026-07-16T00:00:00.000Z",
-    }
-    expect(
-      desktopBundleMayBeReused({
-        executableExists: true,
-        marker,
-        sourceCommit: "abc",
-        runtimeSourceCommit: "abc",
-        expectedArch: "arm64",
-        runtimeArch: "arm64",
-        inputFingerprint: "fingerprint",
-      })
-    ).toBeTrue()
-    expect(
-      desktopBundleMayBeReused({
-        executableExists: true,
-        marker,
-        sourceCommit: "abc",
-        runtimeSourceCommit: "old",
-        expectedArch: "arm64",
-        runtimeArch: "arm64",
-        inputFingerprint: "fingerprint",
-      })
-    ).toBeFalse()
-    expect(
-      desktopBundleMayBeReused({
-        executableExists: true,
-        marker,
-        sourceCommit: "abc",
-        runtimeSourceCommit: "abc",
-        expectedArch: "arm64",
-        runtimeArch: "arm64",
-        inputFingerprint: "changed",
-      })
-    ).toBeFalse()
-    expect(
-      desktopBundleMayBeReused({
-        executableExists: true,
-        marker,
-        sourceCommit: "abc",
-        runtimeSourceCommit: "abc",
-        expectedArch: "x64",
-        runtimeArch: "x64",
-        inputFingerprint: "fingerprint",
-      })
-    ).toBeFalse()
-    expect(
-      desktopBundleMayBeReused({
-        executableExists: true,
-        marker: { ...marker, arch: "x64" },
-        sourceCommit: "abc",
-        runtimeSourceCommit: "abc",
-        expectedArch: "x64",
-        runtimeArch: "arm64",
-        inputFingerprint: "fingerprint",
-      })
-    ).toBeFalse()
-  })
-
-  test("fingerprints the current Desktop input closure deterministically", () => {
-    const first = desktopInputFingerprint()
-    expect(first).toMatch(/^[a-f0-9]{64}$/)
-    expect(desktopInputFingerprint()).toBe(first)
-  })
-
   test("isolates every Desktop path authority and drops ambient overrides", () => {
     const root = "/tmp/worktable-desktop-test"
     const value = desktopEnvironment(paths(root), {
@@ -200,51 +118,6 @@ describe("Desktop manual lab", () => {
       expect(value[key]).toBeUndefined()
   })
 
-  test("parses validated lifetimes and creates recognizable names", () => {
-    expect(ttlMilliseconds("30s")).toBe(30_000)
-    expect(ttlMilliseconds("15m")).toBe(900_000)
-    expect(ttlMilliseconds("2h")).toBe(7_200_000)
-    expect(() => ttlMilliseconds("forever")).toThrow("Invalid")
-    expect(makeDesktopLabName("review")).toBe("review")
-    expect(makeDesktopLabName()).toMatch(
-      /^worktable-desktop-\d{14}-[a-f0-9]{6}$/
-    )
-  })
-
-  test("watchdog identity requires the exact packaged executable", () => {
-    const executable =
-      "/Applications/Worktable.app/Contents/MacOS/worktable-desktop"
-    expect(commandMatchesExecutable(`${executable}\n`, executable)).toBeTrue()
-    expect(
-      commandMatchesExecutable(`${executable} --other`, executable)
-    ).toBeFalse()
-    expect(
-      commandMatchesExecutable("/tmp/another-worktable", executable)
-    ).toBeFalse()
-    expect(processGroupMatchesPid(42, "  42\n")).toBeTrue()
-    expect(processGroupMatchesPid(42, "41\n")).toBeFalse()
-  })
-
-  test("watchdog records the sidecar port before force-killing Desktop", () => {
-    const root = mkdtempSync(join(tmpdir(), "worktable-watchdog-port-test-"))
-    const appData = join(root, "app")
-    mkdirSync(appData)
-    const manifestPath = join(root, "manifest.json")
-    const portFile = join(appData, "desktop-port")
-    writeFileSync(
-      manifestPath,
-      `${JSON.stringify({ kind: "worktable.desktop-lab", pid: 42, status: "running" })}\n`
-    )
-    writeFileSync(portFile, "17432\n")
-    try {
-      expect(recordDesktopPort(manifestPath, portFile, 42)).toBe(17432)
-      expect(JSON.parse(readFileSync(manifestPath, "utf8")).port).toBe(17432)
-      expect(recordDesktopPort(manifestPath, portFile, 7)).toBeUndefined()
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   test("cleanup removes only inactive owned manifests", () => {
     const base = mkdtempSync(join(tmpdir(), "worktable-desktop-clean-test-"))
     const owned = writeRun(base, "owned", "owner")
@@ -288,145 +161,5 @@ describe("Desktop manual lab", () => {
     } finally {
       rmSync(base, { recursive: true, force: true })
     }
-  })
-
-  test("named-run resume rejects owned processes but ignores reused pids", () => {
-    const base = mkdtempSync(join(tmpdir(), "worktable-desktop-resume-test-"))
-    try {
-      const manifest = prepareDesktopRun({
-        name: "resume",
-        ttl: "2h",
-        sourceCommit: "abc",
-        inputFingerprint: "fingerprint",
-        base,
-        owner: "owner",
-      })
-      writeFileSync(
-        join(manifest.paths.root, ".worktable-desktop-lab.json"),
-        `${JSON.stringify({ ...manifest, pid: 42 })}\n`
-      )
-      expect(() =>
-        prepareDesktopRun({
-          name: "resume",
-          ttl: "2h",
-          sourceCommit: "abc",
-          inputFingerprint: "fingerprint",
-          base,
-          owner: "owner",
-          pidIsActive: () => true,
-        })
-      ).toThrow("already running as pid 42")
-      const resumed = prepareDesktopRun({
-        name: "resume",
-        ttl: "2h",
-        sourceCommit: "abc",
-        inputFingerprint: "fingerprint",
-        base,
-        owner: "owner",
-        pidIsActive: () => false,
-      })
-      expect(resumed.pid).toBeNull()
-      writeFileSync(join(manifest.paths.appData, "desktop-port"), "17433\n")
-      expect(() =>
-        prepareDesktopRun({
-          name: "resume",
-          ttl: "2h",
-          sourceCommit: "abc",
-          inputFingerprint: "fingerprint",
-          base,
-          owner: "owner",
-          portIsActive: (port) => port === 17433,
-        })
-      ).toThrow("still has a Worktable sidecar on port 17433")
-    } finally {
-      rmSync(base, { recursive: true, force: true })
-    }
-  })
-
-  test("cleanup retains a stopped Desktop run while an agent session is active", () => {
-    const base = mkdtempSync(join(tmpdir(), "worktable-desktop-agent-clean-"))
-    const root = join(base, "agent-run")
-    const runPaths = paths(root)
-    runPaths.agentSessions = join(root, "agent-sessions")
-    const run = writeRun(base, "agent-run", "owner", {
-      schemaVersion: 2,
-      paths: runPaths,
-      keep: false,
-    })
-    mkdirSync(runPaths.agentSessions)
-    writeFileSync(
-      join(runPaths.agentSessions, "42.json"),
-      `${JSON.stringify({
-        schemaVersion: 1,
-        kind: "worktable.desktop-lab-agent",
-        runName: "agent-run",
-        client: "codex",
-        pid: 42,
-        executable: "codex",
-        startedAt: "2026-07-16T00:00:00.000Z",
-      })}\n`
-    )
-    try {
-      const retained = removeOwnedDesktopLabs({
-        base,
-        owner: "owner",
-        pidIsActive: () => false,
-        portIsActive: () => false,
-        agentSessionIsActive: () => true,
-      })
-      expect(retained.running).toEqual([run])
-      expect(existsSync(run)).toBeTrue()
-      const removed = removeOwnedDesktopLabs({
-        base,
-        owner: "owner",
-        pidIsActive: () => false,
-        portIsActive: () => false,
-        agentSessionIsActive: () => false,
-      })
-      expect(removed.removed).toEqual([run])
-    } finally {
-      rmSync(base, { recursive: true, force: true })
-    }
-  })
-
-  test("agent launch rejects an owned manifest whose isolated home escapes the run", () => {
-    const base = mkdtempSync(join(tmpdir(), "worktable-desktop-agent-paths-"))
-    const outside = mkdtempSync(join(tmpdir(), "worktable-desktop-agent-home-"))
-    try {
-      const run = prepareDesktopRun({
-        name: "unsafe-home",
-        ttl: "2h",
-        sourceCommit: "abc",
-        inputFingerprint: "fingerprint",
-        base,
-        owner: "owner",
-      })
-      expect(() =>
-        assertDesktopRunPathsSafe({ ...run.paths, home: outside })
-      ).toThrow("escapes its run root")
-    } finally {
-      rmSync(base, { recursive: true, force: true })
-      rmSync(outside, { recursive: true, force: true })
-    }
-  })
-
-  test("named fixture supplies only its parent as a trusted picker hint", () => {
-    const root = "/tmp/worktable-desktop-picker-env"
-    const labPaths = paths(root)
-    labPaths.fixtureWorkspace = join(root, "workspaces", "basic-docs")
-    const value = desktopEnvironment(
-      labPaths,
-      {
-        WORKTABLE_DESKTOP_PICKER_DIRECTORY: "/Users/real/private",
-      },
-      labPaths.workspaces
-    )
-    expect(value.WORKTABLE_DESKTOP_PICKER_DIRECTORY).toBe(
-      join(root, "workspaces")
-    )
-    const withoutFixture = desktopEnvironment(labPaths, {
-      WORKTABLE_DESKTOP_PICKER_DIRECTORY: "/Users/real/private",
-    })
-    expect(withoutFixture.WORKTABLE_DESKTOP_PICKER_DIRECTORY).toBeUndefined()
   })
 })

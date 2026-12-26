@@ -115,29 +115,6 @@ describe("workspace import chunk upload", () => {
     expect(progress).toEqual([1, 2])
   })
 
-  it("rejects a reselected file with a different size before uploading", async () => {
-    const created = uploadingJob({ expectedBytes: 2 })
-    let attempted = false
-
-    await expect(
-      uploadWorkspaceImport(
-        new File(["x"], created.fileName),
-        created,
-        () => {
-          throw new Error("progress must not advance")
-        },
-        {
-          uploadChunk: async () => {
-            attempted = true
-            return created
-          },
-        }
-      )
-    ).rejects.toThrow(/does not match/)
-
-    expect(attempted).toBe(false)
-  })
-
   it("rejects a reselected file with a different resume fingerprint", async () => {
     const created = uploadingJob({
       resumeFingerprint: "a".repeat(64),

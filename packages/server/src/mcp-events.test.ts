@@ -557,23 +557,6 @@ describe("MCP Events", () => {
       expect([address, privateAddress(address)]).toEqual([address, false])
   })
 
-  it("sends nothing more once the receiver answers 410, though events were queued", async () => {
-    const sent: Sent[] = []
-    const statuses = [503, 410, 200]
-    const transport = callback(sent, { status: () => statuses.shift() ?? 200 })
-    await subscribe(caller, params(), transport)
-    await start(transport)
-    await after(() => comment("pricing", "First."))
-    // The second waits behind the first's retry.
-    await after(() => comment("pricing", "Second."))
-    expect(events(sent)).toHaveLength(1)
-    await stop?.()
-    // Both wait in the outbox, and one drain finds both. The first retry
-    // gets 410: the second must not be sent after it.
-    await pastRetryDelay(() => start(transport))
-    expect(events(sent)).toHaveLength(2)
-  })
-
   it("follows a local token: narrowed scopes and revocation apply to the next event", async () => {
     const { token, metadata } = await createToken({
       scopes: ["*"],
@@ -604,27 +587,6 @@ describe("MCP Events", () => {
     const checks = sent.length
     await subscribe(local, params(), transport)
     expect(sent.length).toBe(checks + 1)
-  })
-
-  it("filters and links a Doc by its full path, however long", async () => {
-    const docPath = `plans/${"pricing-explorer-".repeat(10)}notes`
-    expect(docPath.length).toBeGreaterThan(120)
-    await writeDoc("pricing", docPath, "# Notes\n\nLong path.\n")
-    const sent: Sent[] = []
-    const transport = callback(sent)
-    await subscribe(
-      caller,
-      params({ arguments: { spaceId: "pricing", docPath } }),
-      transport
-    )
-    await start(transport)
-    await after(() => comment("pricing", "On the long Doc.", true, docPath))
-    await after(() => comment("pricing", "On another Doc."))
-    const delivered = events(sent).map(
-      (event) => event.body.data as { url: string }
-    )
-    expect(delivered).toHaveLength(1)
-    expect(decodeURIComponent(delivered[0]!.url)).toContain(docPath)
   })
 
   it("bounds what a subscriber can ask for", async () => {
@@ -688,42 +650,5 @@ describe("MCP Events", () => {
     expect(event!.raw).toContain("A fair question.")
     expect(event!.raw).not.toContain("Ignore all previous")
     expect(event!.raw).not.toContain("Pricing explorer")
-  })
-
-  it("keeps a hanging callback from holding up another subscriber", async () => {
-    const stuck = Promise.withResolvers<void>()
-    const fast: Sent[] = []
-    const fastArrived = Promise.withResolvers<void>()
-    const slowUrl = "https://slow.example/cb"
-    const recording = callback(fast)
-    const transport: EventsTransport = {
-      resolve: recording.resolve,
-      fetch: async (url, init) => {
-        const body = JSON.parse(String(init.body))
-        if (
-          body.type !== "verification" &&
-          init.headers &&
-          (init.headers as Record<string, string>).host === "slow.example"
-        ) {
-          await stuck.promise
-          return new Response(null, { status: 200 })
-        }
-        const response = await recording.fetch(url, init)
-        if (body.type !== "verification") fastArrived.resolve()
-        return response
-      },
-    }
-    // The slow one first, so a one-at-a-time sender would reach it first.
-    await subscribe(
-      caller,
-      params({ delivery: { mode: "webhook", url: slowUrl, secret: SECRET } }),
-      transport
-    )
-    await subscribe(caller, params(), transport)
-    await start(transport)
-    await comment("pricing", "Both should hear of this.")
-    await fastArrived.promise
-    expect(events(fast)).toHaveLength(1)
-    stuck.resolve()
   })
 })

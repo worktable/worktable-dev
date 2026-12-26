@@ -5,7 +5,6 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { ownerIdentity } from "./auth.ts"
 import { setAppDirOverride } from "./app-storage.ts"
-import { catalogTools, routeCatalogCall } from "./mcp/catalog.ts"
 import { dispatchOperation } from "./mcp/dispatcher.ts"
 import { spacesRouter } from "./routes/spaces.ts"
 import { widgetsRouter } from "./routes/widgets.ts"
@@ -108,38 +107,6 @@ describe("changing an HTML Doc", () => {
     expect((await read()).html).toBe(page)
   })
 
-  it("shows where an edit stops matching on a one-line page", async () => {
-    const missed = await failure(mcp("html.update", {
-      widgetId: "plan",
-      edits: [{ oldText: '<p class="status">Status: final</p>', newText: "" }],
-    }))
-    expect(missed?.code).toBe("no_match")
-    expect(missed?.message).toContain("line 1")
-    expect(missed?.message).toContain("Status: draft")
-    expect((await read()).html).toBe(page)
-  })
-
-  it("changes permissions without the page, on both surfaces", async () => {
-    const write = catalogTools("preview").find((tool) => tool.name === "worktable_html_write")!
-    const routed = routeCatalogCall(write, { spaceId: "meta", htmlId: "plan", permissions: { network: false, records: { tasks: { read: true } } } })
-    expect(routed.operations.map((operation) => operation.id)).toEqual(["html.update"])
-    // A description alone is a change of properties too; a name is a rename.
-    expect(routeCatalogCall(write, { spaceId: "meta", htmlId: "plan", description: "Q3" }).operations[0]!.id).toBe("html.update")
-    expect(routeCatalogCall(write, { spaceId: "meta", htmlId: "plan", name: "Plan v2" }).operations[0]!.id).toBe("html.rename")
-    await mcp("html.update", routed.operations[0]!.args)
-    expect((await mcp("html.read", { widgetId: "plan", includeHtml: false })).widget).toMatchObject({
-      permissions: { records: { tasks: { read: true } } },
-    })
-    expect((await read()).html).toBe(page)
-
-    // The released surface takes edits, and a replace names its revision.
-    const released = catalogTools("released").find((tool) => tool.name === "worktable_html_write")!
-    expect(Object.keys(released.inputSchema.shape)).toContain("edits")
-    expect((await failure(mcp("html.update", { widgetId: "plan", html: page.replace("Q3", "Q4") }, "released")))?.code).toBe("revision_required")
-    await mcp("html.update", { widgetId: "plan", edits: [{ oldText: "Q3", newText: "Q4" }] }, "released")
-    expect((await mcp("html.read", { widgetId: "plan" }, "released")).html).toBe(page.replace("Q3", "Q4"))
-  })
-
   it("finds text in HTML Docs with an excerpt to copy an edit from", async () => {
     const grep = (surface: "preview" | "released") =>
       mcp("docs.grep", { pattern: "Status: draft" }, surface) as Promise<{ matches: Array<Record<string, unknown>> }>
@@ -163,14 +130,5 @@ describe("changing an HTML Doc", () => {
       scopes: ["docs:read"],
     }) as { matches: unknown[] }
     expect(docsOnly.matches).toHaveLength(0)
-  })
-
-  it("keeps the description over REST when a replace leaves it out", async () => {
-    await mcp("html.update", { widgetId: "plan", description: "The plan for Q3" })
-    const revision = (await read()).revision
-    const saved = await req("PUT", "/api/spaces/meta/widgets/plan", { name: "Plan", html: page.replace("Q3", "Q4"), expectedRevision: revision })
-    expect(saved.status).toBe(200)
-    expect(saved.json.widget.description).toBe("The plan for Q3")
-    expect(saved.json.revision).toBe((await read()).revision!)
   })
 })

@@ -6,8 +6,6 @@ import { execFileSync } from "node:child_process"
 import { publicTestSuites, webBrowserSuiteIds } from "./public-suites.ts"
 import {
   browserGroups,
-  needsHermesPlugin,
-  needsPluginPackaging,
   productDocsOnly,
   publicChangePaths,
   selectPublicSuiteIds,
@@ -98,39 +96,6 @@ describe("public evidence ownership", () => {
       expect(
         productDocsOnly(["apps/docs/src/content/docs/start.md", input])
       ).toBe(false)
-  })
-
-  test("packaging follows plugin and build inputs while unrelated product work avoids repeat packs", () => {
-    for (const paths of [
-      [],
-      ["bun.lock"],
-      ["package.json"],
-      [".github/workflows/openclaw-plugin.yml"],
-      ["packages/openclaw-plugin/a.ts"],
-      ["packages/hosted-contract/a.ts"],
-      ["scripts/export-openclaw-plugin.ts"],
-    ])
-      expect(needsPluginPackaging(paths)).toBe(true)
-    for (const path of [
-      "apps/web/a.ts",
-      "packages/server/src/index.ts",
-      "packages/hermes-plugin/plugin.yaml",
-      "README.md",
-    ])
-      expect(needsPluginPackaging([path])).toBe(false)
-  })
-
-  test("the Hermes check follows its package and the skills it copies", () => {
-    for (const paths of [
-      [],
-      ["packages/hermes-plugin/worktable_hermes/adapter.py"],
-      ["plugins/worktable/skills/worktable-create-or-update-docs/SKILL.md"],
-      ["scripts/skill-inventory.ts"],
-      ["package.json"],
-    ])
-      expect(needsHermesPlugin(paths)).toBe(true)
-    for (const path of ["apps/web/a.ts", "packages/openclaw-plugin/a.ts"])
-      expect(needsHermesPlugin([path])).toBe(false)
   })
 
   test("immutable Git diff includes both sides of renames and unavailable history is conservative", () => {

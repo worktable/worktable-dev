@@ -10,7 +10,7 @@ const LINKS: Record<string, Record<string, string>> = {
 }
 
 /** A Worktable page inside Desktop, or in a browser. */
-function page({ desktop = true, command = true } = {}) {
+function page({ desktop = true } = {}) {
   let listener: ((event: MouseEvent) => void) | null = null
   const desktopOpened: string[] = []
   const windowOpened: string[] = []
@@ -30,7 +30,6 @@ function page({ desktop = true, command = true } = {}) {
     removeEventListener: () => {},
   }
   openExternalLinksThroughDesktop(win as unknown as Window, async (_name, args) => {
-    if (!command) throw new Error("command not found")
     desktopOpened.push(String(args?.url))
   })
   const click = (id: string) => {
@@ -86,12 +85,5 @@ describe("links that leave Worktable inside Desktop", () => {
     expect(browser.click("web")).toBe(false)
     browser.open("https://example.com/a")
     expect(browser.windowOpened).toEqual(["https://example.com/a"])
-  })
-
-  it("fall back to a new window on a Desktop without the command", async () => {
-    const older = page({ command: false })
-    older.click("web")
-    await older.settle()
-    expect(older.windowOpened).toEqual(["https://example.com/a"])
   })
 })

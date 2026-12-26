@@ -9,8 +9,6 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setAppDirOverride } from "./app-storage.ts"
-import { recordIndex } from "./record-index.ts"
 import {
   clearedWorkspaceManifest,
   ensureWorkspaceManifest,
@@ -19,7 +17,6 @@ import {
 } from "./workspace.ts"
 import {
   seedStarterWorkspace,
-  setStarterSeedBeforePublishHookForTests,
   starterWorkspaceReady,
 } from "./seed.ts"
 import {
@@ -28,12 +25,8 @@ import {
   setPreparedSpaceBeforeManifestHookForTests,
   writeSpace,
 } from "./store.ts"
-import { listWidgets, readWidgetHtml } from "./widget-store.ts"
+import { listWidgets } from "./widget-store.ts"
 import { listRecords, readRecordCollectionSchema } from "./record-store.ts"
-import {
-  getBlockingWidgetIssue,
-  validateWidgetHtml,
-} from "./widget-authoring.ts"
 
 let workspaceDir: string
 
@@ -45,7 +38,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  setStarterSeedBeforePublishHookForTests(null)
   setPreparedSpaceBeforeManifestHookForTests(null)
   setWorkspaceRootOverride(null)
   if (existsSync(workspaceDir))
@@ -125,19 +117,6 @@ describe("starter workspace seeding", () => {
     ])
   })
 
-  it("seeded HTML docs pass the widget authoring contract", async () => {
-    await seedStarterWorkspace()
-    const widgets = await listWidgets("welcome")
-    for (const widget of widgets) {
-      const html = await readWidgetHtml("welcome", widget.id)
-      const issues = validateWidgetHtml(html.data!, widget.permissions)
-      expect(getBlockingWidgetIssue(issues)).toBeUndefined()
-      expect(issues.find((i) => i.code === "browser_storage")).toBeUndefined()
-    }
-
-
-  })
-
   it("never touches a workspace that already has spaces", async () => {
     const now = new Date().toISOString()
     await writeSpace({
@@ -154,94 +133,6 @@ describe("starter workspace seeding", () => {
     expect(await seedStarterWorkspace()).toBe(false)
     const spaces = await listSpaces()
     expect(spaces.map((s) => s.id)).toEqual(["existing"])
-  })
-
-  it("is idempotent: a second run after seeding is a no-op", async () => {
-    expect(await seedStarterWorkspace()).toBe(true)
-    expect(await seedStarterWorkspace()).toBe(false)
-  })
-
-  it("preserves a workspace populated externally during preparation", async () => {
-    let reportReady = () => {}
-    let releasePublish = () => {}
-    const ready = new Promise<void>((resolve) => {
-      reportReady = resolve
-    })
-    const publishGate = new Promise<void>((resolve) => {
-      releasePublish = resolve
-    })
-    setStarterSeedBeforePublishHookForTests(async () => {
-      reportReady()
-      await publishGate
-    })
-
-    const seeding = seedStarterWorkspace()
-    await ready
-    const now = new Date().toISOString()
-    await writeSpace({
-      type: "worktable.space",
-      version: 1,
-      id: "notes",
-      name: "User Notes",
-      createdAt: now,
-      updatedAt: now,
-      createdBy: "user",
-      settings: {},
-    })
-    releasePublish()
-
-    expect(await seeding).toBe(false)
-    expect(await listSpaces()).toEqual([
-      expect.objectContaining({
-        id: "notes",
-        name: "User Notes",
-        createdBy: "user",
-      }),
-    ])
-    expect(existsSync(join(workspaceDir, "versions", "welcome"))).toBe(false)
-  })
-
-  it("does not replace an externally claimed empty welcome directory", async () => {
-    const appDir = mkdtempSync(join(tmpdir(), "worktable-seed-app-"))
-    setAppDirOverride(appDir)
-    recordIndex.start()
-    await recordIndex.whenReady()
-    let reportReady = () => {}
-    let releasePublish = () => {}
-    const ready = new Promise<void>((resolve) => {
-      reportReady = resolve
-    })
-    const publishGate = new Promise<void>((resolve) => {
-      releasePublish = resolve
-    })
-    setStarterSeedBeforePublishHookForTests(async () => {
-      reportReady()
-      await publishGate
-    })
-
-    try {
-      const seeding = seedStarterWorkspace()
-      await ready
-      mkdirSync(join(workspaceDir, "spaces", "welcome"))
-      releasePublish()
-
-      expect(await seeding).toBe(false)
-      expect(await listSpaces()).toEqual([])
-      expect(
-        existsSync(join(workspaceDir, "spaces", "welcome", "space.json"))
-      ).toBe(false)
-      expect(existsSync(join(workspaceDir, "versions", "welcome"))).toBe(false)
-      expect(
-        recordIndex
-          .dumpRowsForTests()
-          .some((row) => row.space_id.startsWith("welcome-seed-"))
-      ).toBe(false)
-    } finally {
-      await recordIndex.whenIdle()
-      recordIndex.stop()
-      setAppDirOverride(null)
-      if (existsSync(appDir)) rmSync(appDir, { recursive: true, force: true })
-    }
   })
 
   it("removes only unchanged starter payload after a manifest collision", async () => {

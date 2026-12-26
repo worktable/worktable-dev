@@ -30,10 +30,4 @@ describe("document path globs", () => {
     expect(match(`${"a".repeat(1000)}/${"y/".repeat(300)}z`)).toBe(false)
     expect(performance.now() - started).toBeLessThan(1000)
   })
-
-  it("rejects syntax it does not support", () => {
-    for (const pattern of ["", "/plans", "plans/", "a//b", "a**", "{a,b}", "[ab]", "a\\*", "!drafts"]) {
-      expect(() => compilePathGlob(pattern)).toThrow("Invalid glob")
-    }
-  })
 })

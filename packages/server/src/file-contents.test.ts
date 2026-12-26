@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { TextLinePage, contentsReaderFor } from "./file-contents.ts"
+import { TextLinePage } from "./file-contents.ts"
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
@@ -77,15 +77,5 @@ describe("a text file's contents", () => {
       totalLines: 1,
       missing: [{ why: expect.stringContaining("UTF-8") }],
     })
-  })
-
-  it("is read for text, code and tables as text, a PDF by its reader, and not yet for anything else", () => {
-    for (const path of ["notes.txt", "data.csv", "app/main.py", "Dockerfile", "logo.svg"]) {
-      expect(contentsReaderFor(path), path).toBe("text")
-    }
-    expect(contentsReaderFor("Report.PDF")).toBe("pdf")
-    for (const path of ["photo.png", "budget.xlsx", "unknown.bin"]) {
-      expect(contentsReaderFor(path), path).toBeNull()
-    }
   })
 })

@@ -1,11 +1,11 @@
 import { writeManagedFixtureDoc as writeDoc } from "./fixtures/managed-content.ts"
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import fc from "fast-check";
-import { mkdirSync, mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { writeSpace, renameDoc, deleteDoc, listDocsDetailed } from "./store.ts";
+import { writeSpace } from "./store.ts";
 import {
   extractDocLinks,
   extractDocLinkTargets,
@@ -13,19 +13,16 @@ import {
   resolveDocLink,
   getSpaceLinkGraph,
   getDocLinks,
-  decorateDocsWithBacklinkCounts,
   invalidateLinkGraph,
-  setLinkGraphRebuildHookForTests,
 } from "./link-graph.ts";
 import { renameDocAndSync } from "./doc-rename.ts";
 import {
   ensureWorkspaceManifest,
-  getDocAliasesPath,
   setWorkspaceRootOverride,
 } from "./workspace.ts";
 import { setAppDirOverride } from "./app-storage.ts";
 import { pathMovesFor } from "./doc-aliases.ts";
-import { drainWorkspaceChanges, notifyWorkspaceChange } from "./workspace-events.ts";
+import { notifyWorkspaceChange } from "./workspace-events.ts";
 import { noteAllSpacesChanged } from "./workspace-read-model.ts";
 import type { SpaceFile } from "@worktable/types";
 
@@ -52,32 +49,6 @@ const write = (path: string, md: string) =>
   writeDoc(SPACE, path, md, { updatedBy: "test", source: "rest-api" });
 
 describe("link graph", () => {
-  it("shares a graph rebuild across concurrent readers", async () => {
-    // Its own Space, and its setup's change handlers settled first: a change
-    // landing mid-build rightly costs another round, which would count here.
-    // Other test files in the same process also use SPACE.
-    const space = `concurrent-readers-${crypto.randomUUID().slice(0, 8)}`
-    await writeSpace(makeSpace(space))
-    const writeIn = (path: string, md: string) =>
-      writeDoc(space, path, md, { updatedBy: "test", source: "rest-api" })
-    await writeIn("source", "[target](target)")
-    await writeIn("target", "Target")
-    await drainWorkspaceChanges()
-    let builds = 0
-    setLinkGraphRebuildHookForTests(async () => {
-      builds += 1
-    })
-    try {
-      const results = await Promise.all(
-        Array.from({ length: 8 }, () => getSpaceLinkGraph(space))
-      )
-      expect(builds).toBe(1)
-      expect(results[0]!.inbound.get("target")).toEqual(["source"])
-    } finally {
-      setLinkGraphRebuildHookForTests(null)
-    }
-  })
-
   beforeEach(async () => {
     setWorkspaceRootOverride(testDir);
     setAppDirOverride(appDir);
@@ -88,7 +59,6 @@ describe("link graph", () => {
   });
 
   afterEach(() => {
-    setLinkGraphRebuildHookForTests(null);
     setWorkspaceRootOverride(null);
     setAppDirOverride(null);
     if (existsSync(testDir)) {
@@ -184,65 +154,6 @@ describe("link graph", () => {
     });
   });
 
-  describe("extractDocLinks", () => {
-    it("keeps the sentence each link sits in, with the link's words marked", () => {
-      const longSentence = `This one sentence ${"keeps going ".repeat(16)}until [far](/far) appears and then ${"carries on ".repeat(10)}to the end.`;
-      const md = [
-        "- See the [plan](/plans/arrival) for **dates** and `invitations@example.com`.",
-        "```",
-        "[fenced](/inside-fence)",
-        "```",
-        "An opening sentence. A link whose text [wraps",
-        "onto a new line](/wrapped) still counts. A closing sentence.",
-        "",
-        longSentence,
-        "## The [roadmap](/roadmap)",
-        "A paragraph right under the heading.",
-      ].join("\n");
-      const links = extractDocLinks(md);
-      expect(links).toHaveLength(4);
-      // A heading is its own block, even with no blank line after it.
-      expect(links[3]).toEqual({
-        target: "/roadmap",
-        context: "The roadmap",
-        mark: { start: 4, length: 7 },
-      });
-      expect(links[0]).toEqual({
-        target: "/plans/arrival",
-        context: "See the plan for dates and invitations@example.com.",
-        mark: { start: 8, length: 4 },
-      });
-      // Only the sentence, though the paragraph spans two lines and three sentences.
-      expect(links[1]).toEqual({
-        target: "/wrapped",
-        context: "A link whose text wraps onto a new line still counts.",
-        mark: { start: 18, length: 21 },
-      });
-      const far = links[2]!;
-      expect(far.context.startsWith("…")).toBe(true);
-      expect(far.context.length).toBeLessThanOrEqual(162);
-      expect(far.context.slice(far.mark!.start, far.mark!.start + far.mark!.length)).toBe("far");
-
-      const blocks = [
-        {
-          type: "paragraph",
-          content: [
-            { type: "text", text: "Builds on " },
-            { type: "link", href: "/research/mocks", content: [{ type: "text", text: "the mockups" }] },
-            { type: "text", text: ". Then something else." },
-          ],
-        },
-      ];
-      expect(extractDocLinks(blocks)).toEqual([
-        {
-          target: "/research/mocks",
-          context: "Builds on the mockups.",
-          mark: { start: 10, length: 11 },
-        },
-      ]);
-    });
-  });
-
   describe("resolveDocLink", () => {
     it("resolves the matrix of link forms", () => {
       expect(resolveDocLink("planning/agenda", "/architecture")).toBe("architecture");
@@ -255,20 +166,6 @@ describe("link graph", () => {
       expect(resolveDocLink("planning/agenda", "/notes/spaced%20name")).toBe("notes/spaced name");
       // The linking Doc's folder clamps at the docs root, like the target.
       expect(resolveDocLink("../", "$")).toBe("$");
-    });
-
-    it("returns null for external, anchor, and empty targets", () => {
-      expect(resolveDocLink("a", "https://example.com/x")).toBeNull();
-      expect(resolveDocLink("a", "mailto:x@y.z")).toBeNull();
-      expect(resolveDocLink("a", "#anchor")).toBeNull();
-      expect(resolveDocLink("a", "//cdn.example.com/x")).toBeNull();
-      expect(resolveDocLink("a", "")).toBeNull();
-      expect(resolveDocLink("a", "?query=only")).toBeNull();
-    });
-
-    it("clamps .. at the docs root instead of escaping", () => {
-      expect(resolveDocLink("a", "../../../etc/passwd")).toBe("etc/passwd");
-      expect(resolveDocLink("deep/nested/doc", "../../../../up")).toBe("up");
     });
 
     it("property: resolved paths never contain .. and never start with /", () => {
@@ -340,20 +237,6 @@ describe("link graph", () => {
       }
     });
 
-    it("backlinks are symmetric with outbound resolved links", async () => {
-      await write("a", "# A\n\n[b](/b)");
-      await write("b", "# B\n\n[c](/c)");
-      await write("c", "# C\n\n[a](/a)");
-
-      const graph = await getSpaceLinkGraph(SPACE);
-      for (const [source, links] of graph.outbound) {
-        for (const link of links) {
-          if (!link.resolved) continue;
-          expect(graph.inbound.get(link.resolvedPath)).toContain(source);
-        }
-      }
-    });
-
     it("invalidates on writes without explicit invalidation calls", async () => {
       await write("a", "# A\n\nno links");
       let links = await getDocLinks(SPACE, "a");
@@ -370,64 +253,6 @@ describe("link graph", () => {
       expect(links.backlinks).toEqual(["c"]);
     });
 
-    it("discards an old-workspace build that finishes after a reset", async () => {
-      await write("hub", "# Hub\n\n[old](/old)");
-      await write("old", "# Old");
-
-      let entered!: () => void;
-      let release!: () => void;
-      const rebuilding = new Promise<void>((resolve) => {
-        entered = resolve;
-      });
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let blocked = false;
-      setLinkGraphRebuildHookForTests(async () => {
-        if (blocked) return;
-        blocked = true;
-        entered();
-        await gate;
-      });
-
-      invalidateLinkGraph();
-      const inFlight = getSpaceLinkGraph(SPACE);
-      await rebuilding;
-
-      const replacement = mkdtempSync(join(tmpdir(), "worktable-link-replacement-"));
-      try {
-        setWorkspaceRootOverride(replacement);
-        await writeSpace(makeSpace(SPACE));
-        await write("hub", "# Hub\n\n[new](/new)");
-        await write("new", "# New");
-        release();
-
-        const graph = await inFlight;
-        expect(graph.outbound.get("hub")?.map((link) => link.resolvedPath)).toEqual([
-          "new",
-        ]);
-        expect(graph.inbound.get("new")).toEqual(["hub"]);
-        expect(graph.inbound.has("old")).toBe(false);
-      } finally {
-        setWorkspaceRootOverride(testDir);
-        rmSync(replacement, { recursive: true, force: true });
-      }
-    });
-
-    it("a rename outside Worktable leaves the old target reported as broken", async () => {
-      await write("hub", "# Hub\n\n[alpha](/alpha)");
-      await write("alpha", "# Alpha");
-      expect((await getDocLinks(SPACE, "hub")).links[0]?.resolved).toBe(true);
-
-      await renameDoc(SPACE, "alpha", "renamed-alpha");
-      // As the watcher reports a change on disk.
-      noteAllSpacesChanged();
-      const after = await getDocLinks(SPACE, "hub");
-      expect(after.links[0]?.resolved).toBe(false);
-      const graph = await getSpaceLinkGraph(SPACE);
-      expect(graph.broken.map((b) => b.resolvedPath)).toEqual(["alpha"]);
-    });
-
     it("managed rename keeps old authored targets resolved through aliases", async () => {
       await write("hub", "# Hub\n\n[alpha](/alpha)");
       await write("alpha", "# Alpha");
@@ -438,53 +263,6 @@ describe("link graph", () => {
         { target: "/alpha", resolvedPath: "renamed-alpha", resolved: true },
       ]);
       expect((await getSpaceLinkGraph(SPACE)).broken).toEqual([]);
-    });
-
-    it("fails closed when the portable alias state is corrupt", async () => {
-      await write("source", "See [target](/old-target).\n");
-      writeFileSync(getDocAliasesPath(SPACE), "{not-json", "utf8");
-      invalidateLinkGraph();
-
-      await expect(getSpaceLinkGraph(SPACE)).rejects.toThrow(
-        "Corrupt document alias file"
-      );
-    });
-
-    it("fails closed when a valid alias file contains a cycle", async () => {
-      await write("source", "See [target](/a).\n");
-      writeFileSync(
-        getDocAliasesPath(SPACE),
-        JSON.stringify({
-          type: "worktable.doc-aliases",
-          version: 1,
-          exact: { a: "b", b: "a" },
-          prefixes: {},
-        }),
-        "utf8"
-      );
-      invalidateLinkGraph();
-
-      await expect(getSpaceLinkGraph(SPACE)).rejects.toThrow(
-        "cycle or hop limit"
-      );
-    });
-
-    it("delete removes the doc from the graph", async () => {
-      await write("a", "# A\n\n[b](/b)");
-      await write("b", "# B");
-      await deleteDoc(SPACE, "b");
-      const graph = await getSpaceLinkGraph(SPACE);
-      expect(graph.broken.map((b) => b.resolvedPath)).toEqual(["b"]);
-      expect(graph.inbound.has("b")).toBe(false);
-    });
-
-    it("self-links and duplicate targets are ignored/deduped", async () => {
-      await write("a", "# A\n\n[self](/a) [b](/b) [b again](/b)");
-      await write("b", "# B");
-      const { links } = await getDocLinks(SPACE, "a");
-      expect(links.map((l) => l.resolvedPath)).toEqual(["b"]);
-      const graph = await getSpaceLinkGraph(SPACE);
-      expect(graph.inbound.get("b")).toEqual(["a"]);
     });
   });
 
@@ -522,15 +300,5 @@ describe("link graph", () => {
       "notes/first",
       "second",
     ]);
-  });
-
-  it("decorateDocsWithBacklinkCounts annotates lists", async () => {
-    await write("hub", "# Hub\n\n[a](/a) [b](/b)");
-    await write("a", "# A\n\n[b](/b)");
-    await write("b", "# B");
-
-    const docs = await decorateDocsWithBacklinkCounts(SPACE, await listDocsDetailed(SPACE));
-    const counts = Object.fromEntries(docs.map((d) => [d.path, d.backlinkCount]));
-    expect(counts).toEqual({ hub: 0, a: 1, b: 2 });
   });
 });

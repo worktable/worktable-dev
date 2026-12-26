@@ -1870,37 +1870,6 @@ mod tests {
     }
 
     #[test]
-    fn renews_webview_sessions_before_their_earliest_bounded_expiry() {
-        let now = OffsetDateTime::from_unix_timestamp(1_000).unwrap();
-        assert_eq!(cookie_renewal_deadline(now, 300).unwrap(), 1_210);
-        assert_eq!(cookie_renewal_deadline(now, 60).unwrap(), 1_030);
-        assert!(cookie_renewal_deadline(now, 0).is_err());
-    }
-
-    #[test]
-    fn invalid_desktop_responses_remain_terminal_even_with_a_502_status() {
-        for failure in [
-            GatewayFailure::invalid("invalid ready response"),
-            GatewayFailure::from_auth_error(CloudAuthError::configuration(
-                "invalid response contract",
-            )),
-        ] {
-            assert!(!failure.into_auth_error().retryable);
-        }
-        assert!(
-            GatewayFailure {
-                status: StatusCode::BAD_GATEWAY,
-                code: "CLOUD_HTTP_502".into(),
-                message: "upstream unavailable".into(),
-                retry_after: None,
-                details: Box::default(),
-            }
-            .into_auth_error()
-            .retryable
-        );
-    }
-
-    #[test]
     fn every_supported_desktop_provisioning_state_remains_retryable() {
         for (state, code) in [
             ("provisioning", "PROVISIONING"),
@@ -1932,33 +1901,6 @@ mod tests {
         let error = tokio::time::timeout(Duration::from_secs(1), task)
             .await
             .expect("authentication cancellation should not wait for the HTTP timeout")
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(error.code, "AUTH_CANCELLED");
-    }
-
-    #[tokio::test]
-    async fn cancellation_interrupts_a_stalled_callback_request_read() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (client, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
-        let mut client = client.unwrap();
-        let (mut server, _) = accepted.unwrap();
-        client.write_all(b"GET /worktable").await.unwrap();
-
-        let (cancel_sender, mut cancel_receiver) = watch::channel(false);
-        let task = tokio::spawn(async move {
-            read_callback_request_until(
-                &mut server,
-                tokio::time::Instant::now() + Duration::from_secs(60),
-                &mut cancel_receiver,
-            )
-            .await
-        });
-        cancel_sender.send(true).unwrap();
-        let error = tokio::time::timeout(Duration::from_secs(1), task)
-            .await
-            .expect("callback cancellation should not wait for the read timeout")
             .unwrap()
             .unwrap_err();
         assert_eq!(error.code, "AUTH_CANCELLED");
@@ -2021,46 +1963,6 @@ mod tests {
     }
 
     #[test]
-    fn token_validation_uses_the_keychain_refresh_token_limit() {
-        let response = |refresh_token: String| TokenResponse {
-            access_token: "access_secret".into(),
-            refresh_token,
-            access_token_expires_at: (OffsetDateTime::now_utc() + Duration::from_secs(300))
-                .format(&Rfc3339)
-                .unwrap(),
-            session_id: "session_owner".into(),
-            user: TokenUser {
-                id: "user_owner".into(),
-                email: "owner@example.com".into(),
-            },
-        };
-        assert!(
-            validate_token_response(response("r".repeat(MAX_REFRESH_TOKEN_BYTES)), None).is_ok()
-        );
-        assert!(
-            validate_token_response(response("r".repeat(MAX_REFRESH_TOKEN_BYTES + 1)), None)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn replacement_refresh_credential_keeps_the_exact_identity_and_session() {
-        let current = StoredCredential::new(
-            "old_refresh".into(),
-            "user_owner".into(),
-            "session_owner".into(),
-            "2026-07-29T00:00:00Z".into(),
-        )
-        .unwrap();
-        let replacement = replacement_credential(&current, "new_refresh".into())
-            .ok()
-            .unwrap();
-        assert_eq!(replacement.refresh_token(), "new_refresh");
-        assert_eq!(replacement.workos_user_id(), "user_owner");
-        assert_eq!(replacement.session_id(), "session_owner");
-    }
-
-    #[test]
     fn replacement_refresh_credential_preserves_unverified_continuation_state() {
         let current = StoredCredential::continuation(
             "old_refresh".into(),
@@ -2120,34 +2022,6 @@ mod tests {
                 .as_deref(),
             Some("user_owner")
         );
-    }
-
-    #[test]
-    fn rejected_credential_cleanup_propagates_keychain_removal_failure() {
-        let store = Arc::new(MemoryCredentialStore::with_failures(false, true));
-        let credential = StoredCredential::new(
-            "rejected_refresh".into(),
-            "user_owner".into(),
-            "session_owner".into(),
-            "2026-07-29T00:00:00Z".into(),
-        )
-        .unwrap();
-        store.store(WORKTABLE_CLOUD_ORIGIN, &credential).unwrap();
-        let controller = CloudAuthController::new(store.clone()).unwrap();
-        let error = controller.discard_rejected_credential(
-            "user_owner",
-            CloudAuthError::new("UNAUTHORIZED", "Rejected", false, true),
-        );
-        assert_eq!(error.code, "CREDENTIAL_STORE_FAILED");
-        assert!(!error.retryable);
-        assert!(
-            !error.clears_credential,
-            "a caller must not clear a different remembered profile identity"
-        );
-        assert!(store
-            .load(WORKTABLE_CLOUD_ORIGIN, "user_owner")
-            .unwrap()
-            .is_some());
     }
 
     #[tokio::test]

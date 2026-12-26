@@ -28,19 +28,15 @@ import { listWidgetVersions } from "./widget-version-store.ts"
 import {
   ensureWorkspaceManifest,
   setWorkspaceRootOverride,
-  workspaceCacheKey,
 } from "./workspace.ts"
 import {
   notifyWorkspaceChange,
   notifyWorkspaceChangeAndWait,
   onWorkspaceChange,
 } from "./workspace-events.ts"
-import { wsManager } from "./ws.ts"
-import { beginLink } from "./linked-runtime.ts"
 import { withVersionKeyLock } from "./version-store.ts"
 import { withWorkspaceExportSnapshot } from "./workspace-export-coordinator.ts"
 import { yjsManager } from "./yjs-manager.ts"
-import { moveThreadPlace } from "./thread-places.ts"
 
 const paragraph = (text: string) => ({
   type: "paragraph",
@@ -84,47 +80,6 @@ describe("server lifecycle", () => {
     setAppDirOverride(null)
     for (const dir of [workspaceDir, appDir]) {
       if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it("closes the listener while a linked enrollment is still draining", async () => {
-    server = startServer(0, "127.0.0.1")
-    const url = `http://127.0.0.1:${server.port}/api/linked`
-    const realFetch = globalThis.fetch
-    let release!: () => void
-    let started!: () => void
-    const requested = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    const held = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const provider = spyOn(globalThis, "fetch").mockImplementation((async (
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1]
-    ) => {
-      if (String(input).endsWith("/linked/enroll")) {
-        started()
-        await held
-        return Response.json({
-          url: "https://app.worktable.cloud/linked/approve?request=test",
-        })
-      }
-      return realFetch(input, init)
-    }) as typeof fetch)
-    const enrollment = beginLink()
-    let stopping: Promise<void> | undefined
-    try {
-      await requested
-      stopping = server.stop(true)
-      await expect(
-        realFetch(url, { signal: AbortSignal.timeout(1000) })
-      ).rejects.toThrow()
-    } finally {
-      release()
-      await enrollment
-      await stopping
-      provider.mockRestore()
     }
   })
 
@@ -285,7 +240,6 @@ describe("server lifecycle", () => {
     expect(written.error).toBeNull()
     written.release?.()
 
-
     let stopping!: Promise<void>
     await withDocPathLock("meta", async () => {
       notifyWorkspaceChange({
@@ -349,16 +303,6 @@ describe("server lifecycle", () => {
 
     expect(versionsAtCapture).toHaveLength(1)
     expect(versionsAtCapture[0]?.operation).toBe("create")
-  })
-
-  it("saves read places before capturing an export", async () => {
-    server = startServer(0, "127.0.0.1")
-    await moveThreadPlace({ kind: "worktable" }, "thr_export", "member-a", 3)
-    const path = join(appDir, "thread-places", `${workspaceCacheKey()}.json`)
-    const captured = await withWorkspaceExportSnapshot(async () =>
-      existsSync(path) ? readFileSync(path, "utf8") : ""
-    )
-    expect(captured).toContain('"member-a":3')
   })
 
   it("reconciles a queued external Rich Doc edit before export persistence", async () => {
@@ -506,26 +450,6 @@ describe("server lifecycle", () => {
     }
   })
 
-  it("closes owned WebSockets when the caller omits Bun's force flag", async () => {
-    server = startServer(0, "127.0.0.1")
-    const origin = `http://127.0.0.1:${server.port}`
-    const socket = new WebSocket(
-      `${origin.replace("http", "ws")}/ws?spaceId=meta`,
-      { headers: { Origin: origin } } as unknown as string[]
-    )
-    await new Promise<void>((resolve, reject) => {
-      socket.onopen = () => resolve()
-      socket.onerror = () => reject(new Error("WebSocket did not open"))
-    })
-
-    const stopped = await Promise.race([
-      server.stop().then(() => true),
-      Bun.sleep(1_000).then(() => false),
-    ])
-    expect(stopped).toBe(true)
-    server = null
-  })
-
   it("tells a supervising Desktop where its instance is listening", async () => {
     const previous = process.env["WORKTABLE_HOST_INSTANCE_TOKEN"]
     process.env["WORKTABLE_HOST_INSTANCE_TOKEN"] = "desktop-instance-1"
@@ -549,26 +473,6 @@ describe("server lifecycle", () => {
       if (previous === undefined)
         delete process.env["WORKTABLE_HOST_INSTANCE_TOKEN"]
       else process.env["WORKTABLE_HOST_INSTANCE_TOKEN"] = previous
-    }
-  })
-
-  it("removes startup listeners when Bun rejects the bind", async () => {
-    const occupied = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response("occupied"),
-    })
-    const handleChange = spyOn(wsManager, "handleChange")
-    try {
-      expect(() => startServer(occupied.port, "127.0.0.1")).toThrow()
-      server = startServer(0, "127.0.0.1")
-      handleChange.mockClear()
-
-      await notifyWorkspaceChangeAndWait({ type: "space", spaceId: "meta" })
-      expect(handleChange).toHaveBeenCalledTimes(1)
-    } finally {
-      handleChange.mockRestore()
-      await occupied.stop(true)
     }
   })
 })

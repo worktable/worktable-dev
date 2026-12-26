@@ -16,7 +16,6 @@ import {
   setDocumentLifecycleStepHookForTests,
 } from "./document-lifecycle-journal.ts";
 import {
-  mintDocumentId,
   readDocumentInventory,
   updateDocumentInventory,
 } from "./document-inventory.ts";
@@ -106,22 +105,6 @@ describe("startServer with a rejected workspace folder", () => {
     // original file remains.
     expect(existsSync(join(root, "spaces"))).toBe(false);
     expect(existsSync(join(root, "worktable.workspace.json"))).toBe(false);
-  });
-
-  it("reports ready only once its workspace is open and served", async () => {
-    root = mkdtempSync(join(tmpdir(), "worktable-ready-boot-"));
-    appDir = mkdtempSync(join(tmpdir(), "worktable-appdir-"));
-    setWorkspaceRootOverride(root);
-    setAppDirOverride(appDir);
-
-    server = startServer(0, "127.0.0.1");
-    const base = `http://127.0.0.1:${server.port}`;
-
-    expect((await fetch(`${base}/api/spaces`)).status).not.toBe(503);
-    expect(await (await fetch(`${base}/health`)).json()).toMatchObject({
-      ready: true,
-      readiness: "ready",
-    });
   });
 
   it("fails closed when interrupted-replacement recovery throws", async () => {

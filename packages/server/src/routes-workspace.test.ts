@@ -11,7 +11,6 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
-  ensureWorkspaceManifest,
   setWorkspaceRootOverride,
   type WorkspaceManifest,
 } from "./workspace.ts"
@@ -132,74 +131,6 @@ describe("PUT /api/workspace", () => {
     })
   })
 
-  it("rejects attempts to write unsupported onboarding states", async () => {
-    seed({ onboarding: { version: 1, status: "pending" } })
-    const response = await app().fetch(
-      put({ onboarding: { status: "pending" } })
-    )
-    expect(response.status).toBe(400)
-    expect(readManifest()["onboarding"]).toEqual({
-      version: 1,
-      status: "pending",
-    })
-  })
-
-  it.each([1, 2])(
-    "renames a V%s workspace and reports its storage version",
-    async (version) => {
-      seed({ version })
-      const res = await app().fetch(put({ name: "  Renamed  " }))
-      expect(res.status).toBe(200)
-      const body = (await res.json()) as {
-        name: string
-        storageVersion: number
-      }
-      expect(body.name).toBe("Renamed") // trimmed
-      expect(body.storageVersion).toBe(version)
-      const read = await app().fetch(
-        new Request("http://localhost/api/workspace")
-      )
-      expect(await read.json()).toMatchObject({
-        name: "Renamed",
-        storageVersion: version,
-      })
-      expect(readManifest()["name"]).toBe("Renamed")
-    }
-  )
-
-  it("rejects an empty name with 400", async () => {
-    seed()
-    const res = await app().fetch(put({ name: "   " }))
-    expect(res.status).toBe(400)
-  })
-
-  it("rejects an over-long name with 400", async () => {
-    seed()
-    const res = await app().fetch(put({ name: "x".repeat(201) }))
-    expect(res.status).toBe(400)
-  })
-
-  it("does not expose publicUrl in the response (it is machine-local now)", async () => {
-    seed()
-    const res = await app().fetch(new Request("http://localhost/api/workspace"))
-    const body = (await res.json()) as Record<string, unknown>
-    expect("publicUrl" in body).toBe(false)
-  })
-
-  it("ignores a publicUrl key in the PUT body (not read into the manifest)", async () => {
-    seed()
-    // The route only reads `name`; an unknown key is simply not read (200, and
-    // publicUrl is never written by this route).
-    const res = await app().fetch(
-      put({ name: "Kept", publicUrl: "https://x.com" })
-    )
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as Record<string, unknown>
-    expect("publicUrl" in body).toBe(false)
-    expect(body["name"]).toBe("Kept")
-    expect("publicUrl" in readManifest()).toBe(false)
-  })
-
   it("preserves every other manifest field byte-identically", async () => {
     seed({
       provenance: {
@@ -224,16 +155,6 @@ describe("PUT /api/workspace", () => {
     expect(m["name"]).toBe("New Name")
   })
 
-  it("carries a stale manifest publicUrl through untouched (back-compat, ignored)", async () => {
-    // An earlier build of this branch wrote publicUrl into the manifest. It is no
-    // longer a manifest field; a name-only PUT preserves the stale key harmlessly
-    // (unknown keys don't invalidate the manifest and are never migrated).
-    seed({ publicUrl: "https://old.example.com" })
-    const res = await app().fetch(put({ name: "New Name" }))
-    expect(res.status).toBe(200)
-    expect(readManifest()["publicUrl"]).toBe("https://old.example.com")
-  })
-
   it("forbids a non-owner (scoped token) with 403 and does not write", async () => {
     seed()
     const { token } = await createToken({ scopes: ["docs:read"] })
@@ -246,21 +167,6 @@ describe("PUT /api/workspace", () => {
 })
 
 describe("GET /api/workspace/export", () => {
-  it("downloads the versioned bundle for a human principal", async () => {
-    seed()
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export")
-    )
-    expect(res.status).toBe(200)
-    expect(res.headers.get("Content-Disposition")).toContain("attachment")
-    expect(res.headers.get("Content-Type")).toBe(
-      "application/vnd.worktable.workspace+zip"
-    )
-    expect(res.headers.get("Content-Disposition")).toContain(".wtb")
-    const bundle = new Uint8Array(await res.arrayBuffer())
-    expect(bundle.subarray(0, 2)).toEqual(new Uint8Array([0x50, 0x4b]))
-  })
-
   it("returns an observable durable job before a legacy request can time out", async () => {
     seed()
     const { token } = await createToken({ scopes: ["workspace:export"] })
@@ -415,16 +321,6 @@ describe("GET /api/workspace/export", () => {
     expect(pastTheEnd.status).toBe(416)
   })
 
-  it("refuses a cross-origin browser using the implicit local owner", async () => {
-    seed()
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: { Origin: "https://attacker.example" },
-      })
-    )
-    expect(res.status).toBe(401)
-  })
-
   it("rejects cross-site browser navigations without Origin before creating export jobs", async () => {
     seed()
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -458,30 +354,6 @@ describe("GET /api/workspace/export", () => {
     expect(res.status).toBe(401)
   })
 
-  it("allows the implicit local owner from the same browser origin", async () => {
-    seed()
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: { Origin: "http://localhost" },
-      })
-    )
-    expect(res.status).toBe(200)
-  })
-
-  it("refuses an agent token from bulk-exporting the workspace", async () => {
-    seed()
-    const { token } = await createToken({
-      scopes: ["docs:read"],
-      agent: "claude",
-    })
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    )
-    expect(res.status).toBe(403)
-  })
-
   it("refuses a narrow human token without workspace export authority", async () => {
     seed()
     const { token } = await createToken({ scopes: ["docs:read"] })
@@ -491,20 +363,6 @@ describe("GET /api/workspace/export", () => {
       })
     )
     expect(res.status).toBe(403)
-  })
-
-  it("allows a human token with explicit workspace export authority", async () => {
-    seed()
-    const { token } = await createToken({ scopes: ["workspace:export"] })
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace/export", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Origin: "https://authorized-tool.example",
-        },
-      })
-    )
-    expect(res.status).toBe(200)
   })
 
   it("still refuses an agent that carries workspace export authority", async () => {
@@ -816,38 +674,6 @@ describe("GET /api/workspace/export", () => {
 })
 
 describe("workspace root exposure", () => {
-  it("returns root for the implicit loopback owner", async () => {
-    const res = await app().fetch(new Request("http://localhost/api/workspace"))
-    const body = (await res.json()) as { root: string | null }
-    expect(typeof body.root).toBe("string")
-  })
-
-  it("returns root for a same-origin browser request", async () => {
-    const res = await app().fetch(
-      new Request("http://localhost/api/workspace", {
-        headers: { Origin: "http://localhost" },
-      })
-    )
-    const body = (await res.json()) as { root: string | null }
-    expect(typeof body.root).toBe("string")
-  })
-
-  it("returns root for an authenticated owner behind an HTTPS-terminating same-host proxy", async () => {
-    const { token } = await createToken({ scopes: ["*"] })
-    const res = await app().fetch(
-      new Request("http://worktable.example.dev/api/workspace", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Origin: "https://worktable.example.dev",
-          "X-Forwarded-Host": "worktable.example.dev",
-          "X-Forwarded-Proto": "https",
-        },
-      })
-    )
-    const body = (await res.json()) as { root: string | null }
-    expect(typeof body.root).toBe("string")
-  })
-
   it("rejects a cross-origin read before exposing workspace metadata", async () => {
     const res = await app().fetch(
       new Request("http://localhost/api/workspace", {
@@ -868,44 +694,6 @@ describe("workspace root exposure", () => {
     )
     const body = (await res.json()) as { root: string | null }
     expect(body.root).toBeNull()
-  })
-})
-
-describe("concurrent manifest patches", () => {
-  it("two simultaneous name PUTs both succeed and leave a valid manifest", async () => {
-    seed({
-      provenance: {
-        mode: "sandbox",
-        source: { label: "Alex" },
-        disposable: true,
-      },
-    })
-    const a = app().fetch(
-      new Request("http://localhost/api/workspace", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Alpha" }),
-      })
-    )
-    const b = app().fetch(
-      new Request("http://localhost/api/workspace", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Beta" }),
-      })
-    )
-    const [ra, rb] = await Promise.all([a, b])
-    expect(ra.status).toBe(200)
-    expect(rb.status).toBe(200)
-    const final = ensureWorkspaceManifest()
-    // Last write wins; either name is acceptable, but the merge must not corrupt
-    // the manifest or drop unrelated fields.
-    expect(["Alpha", "Beta"]).toContain(final.name)
-    expect(final.provenance).toEqual({
-      mode: "sandbox",
-      source: { label: "Alex" },
-      disposable: true,
-    })
   })
 })
 

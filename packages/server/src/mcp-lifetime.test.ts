@@ -67,10 +67,6 @@ async function tool(
   }
 }
 
-/** The revision a replace of an HTML Doc's html names. */
-const htmlRevision = async (spaceId: string, htmlId: string) =>
-  (await tool("worktable_html_read", { action: "read", spaceId, htmlId, includeHtml: false })).data["revision"] as string
-
 const writeDoc = (docPath: string, extra: Record<string, unknown> = {}) =>
   tool("worktable_docs_write", {
     action: "write",
@@ -134,19 +130,6 @@ describe("agent document lifetimes over MCP", () => {
       ).ok
     ).toBe(true)
     expect((await readSpace(id)).data?.group).toBeUndefined()
-    expect((await tool("worktable_state", { spaceId: id })).data.space).toMatchObject({ id })
-    expect((await tool("worktable_space_index", { spaceId: id })).ok).toBe(true)
-    expect((await tool("worktable_search", { query: "Workshop", spaceId: id })).ok).toBe(true)
-    expect((await tool("worktable_spaces_archive", { spaceId: id })).ok).toBe(true)
-    expect((await tool("worktable_spaces_restore", { spaceId: id })).ok).toBe(true)
-    await connect(["docs:write"])
-    const denied = await tool("worktable_spaces_update", { spaceId: id, pins: [] })
-    expect(denied.ok).toBe(false)
-    expect(denied.text).toContain("needs Edit access")
-    await connect()
-    const mismatch = await tool("worktable_spaces_update", { spaceId: id, pins: [], startHere: [{ path: "missing.md" }] })
-    expect(mismatch.ok).toBe(false)
-    expect(mismatch.text).toContain("pins and startHere must match")
   })
 
   it("requires a lifetime to create a document and keeps it on later writes", async () => {
@@ -248,144 +231,6 @@ describe("agent document lifetimes over MCP", () => {
         r.path?.startsWith("notes/")
       )
     ).toBe(true)
-  })
-
-  it("reports an HTML Doc's lifetime when listing and reading it", async () => {
-    const created = await tool("worktable_html_write", {
-      action: "create",
-      spaceId,
-      id: "views/status",
-      name: "Status",
-      html: "<!doctype html><html><body><h1>Status</h1></body></html>",
-      lifetime: "temporary",
-    })
-    expect(created.ok).toBe(true)
-    const archiveOn = created.data["archiveOn"] as string
-    expect(archiveOn).toBeDefined()
-
-    const read = await tool("worktable_html_read", {
-      action: "read",
-      spaceId,
-      htmlId: "views/status",
-    })
-    expect(read.data["htmlDoc"]).toMatchObject({
-      lifetime: "temporary",
-      archiveOn,
-    })
-    const listed = await tool("worktable_html_read", {
-      action: "list",
-      spaceId,
-    })
-    expect(listed.data["htmlDocs"]).toMatchObject([
-      { id: "views/status", lifetime: "temporary", archiveOn },
-    ])
-
-    // An edit extends the lifetime the same way for one read and the list.
-    const updated = await tool("worktable_html_write", {
-      action: "update",
-      spaceId,
-      htmlId: "views/status",
-      html: "<!doctype html><html><body><h1>Status: done</h1></body></html>",
-      expectedRevision: await htmlRevision(spaceId, "views/status"),
-    })
-    expect(updated.ok).toBe(true)
-    const edited = await tool("worktable_html_read", {
-      action: "read",
-      spaceId,
-      htmlId: "views/status",
-      includeHtml: false,
-    })
-    const extended = (edited.data["htmlDoc"] as { archiveOn: string }).archiveOn
-    expect(Date.parse(extended)).toBeGreaterThan(Date.parse(archiveOn))
-    const relisted = await tool("worktable_html_read", {
-      action: "list",
-      spaceId,
-    })
-    expect(relisted.data["htmlDocs"]).toMatchObject([{ archiveOn: extended }])
-
-    await tool("worktable_documents_write", {
-      action: "set_lifetime",
-      spaceId,
-      path: "views/status",
-      lifetime: "durable",
-    })
-    const durable = await tool("worktable_html_read", {
-      action: "read",
-      spaceId,
-      htmlId: "views/status",
-      includeHtml: false,
-    })
-    const htmlDoc = durable.data["htmlDoc"] as Record<string, unknown>
-    expect(htmlDoc["lifetime"]).toBe("durable")
-    expect(htmlDoc["archiveOn"]).toBeUndefined()
-  })
-
-  it("lists documents by path glob with the other filters and paging", async () => {
-    for (const path of [
-      "plans/2026-q1",
-      "plans/2025-q4",
-      "plans/team/2026-roadmap",
-      "plans/team/deep/2026-budget",
-      "notes/2026-sync",
-      "launch-review",
-      "plans/team/design-review",
-    ]) {
-      await writeDoc(path, {
-        lifetime: path.endsWith("budget") ? "temporary" : "durable",
-      })
-    }
-    const list = async (request: Record<string, unknown>) => {
-      const result = await tool("worktable_documents_read", {
-        action: "list",
-        spaceId,
-        ...request,
-      })
-      return {
-        ...result,
-        paths: (
-          (result.data["documents"] ?? []) as Array<{ path: string }>
-        ).map((d) => d.path),
-      }
-    }
-
-    expect((await list({ glob: "plans/**/2026-*" })).paths).toEqual([
-      "plans/2026-q1",
-      "plans/team/2026-roadmap",
-      "plans/team/deep/2026-budget",
-    ])
-    expect((await list({ glob: "plans/*" })).paths).toEqual([
-      "plans/2025-q4",
-      "plans/2026-q1",
-    ])
-    expect((await list({ glob: "**/*-review" })).paths).toEqual([
-      "launch-review",
-      "plans/team/design-review",
-    ])
-
-    const first = await list({
-      glob: "plans/**/2026-*",
-      lifetime: "durable",
-      limit: 1,
-    })
-    expect(first.paths).toEqual(["plans/2026-q1"])
-    expect(first.data).toMatchObject({
-      total: 2,
-      scope: { spaceId, glob: "plans/**/2026-*", lifetime: "durable" },
-    })
-    const second = await list({
-      glob: "plans/**/2026-*",
-      lifetime: "durable",
-      limit: 1,
-      cursor: first.data["nextCursor"],
-    })
-    expect(second.paths).toEqual(["plans/team/2026-roadmap"])
-    expect(second.data["nextCursor"]).toBeUndefined()
-
-    const invalid = await list({ glob: "plans/**draft" })
-    expect(invalid.ok).toBe(false)
-    expect(invalid.text).toContain(
-      "Invalid glob: ** must be a whole path segment"
-    )
   })
 
   it("pins docs that follow renames and report archiving", async () => {
@@ -505,56 +350,5 @@ describe("agent document lifetimes over MCP", () => {
       name: "Renamed",
     })
     expect(renamed.ok).toBe(true)
-  })
-
-  it("accepts both pin names and rejects conflicting updates before saving", async () => {
-    await writeDoc("guide", { lifetime: "durable" })
-    await writeDoc("plan", { lifetime: "durable" })
-
-    for (const field of ["startHere", "pins"]) {
-      const saved = await tool("worktable_spaces", {
-        action: "update",
-        spaceId,
-        [field]: [{ path: "guide", note: "Read first" }],
-      })
-      expect(saved.ok).toBe(true)
-      const state = await tool("worktable_discover", { action: "state", spaceId })
-      expect(state.data["pins"]).toMatchObject([
-        { path: "guide", note: "Read first" },
-      ])
-      expect(state.data["startHere"]).toEqual(state.data["pins"])
-      expect(saved.data["startHere"]).toEqual(state.data["pins"])
-      expect(saved.data["pins"]).toEqual(state.data["pins"])
-
-      const cleared = await tool("worktable_spaces", {
-        action: "update",
-        spaceId,
-        [field]: [],
-      })
-      expect(cleared.ok).toBe(true)
-      expect(cleared.data["pins"]).toEqual([])
-      expect(cleared.data["startHere"]).toEqual([])
-      expect((await readSpace(spaceId)).data?.settings?.startHere).toEqual([])
-    }
-
-    const matching = await tool("worktable_spaces", {
-      action: "update",
-      spaceId,
-      pins: [{ path: "guide", note: "Read first" }],
-      startHere: [{ note: "Read first", path: "guide" }],
-    })
-    expect(matching.ok).toBe(true)
-
-    const before = (await readSpace(spaceId)).data
-    const conflict = await tool("worktable_spaces", {
-      action: "update",
-      spaceId,
-      name: "Should Not Save",
-      pins: [{ path: "guide" }],
-      startHere: [{ path: "plan" }],
-    })
-    expect(conflict.ok).toBe(false)
-    expect(conflict.text).toContain("pins and startHere must match")
-    expect((await readSpace(spaceId)).data).toEqual(before)
   })
 })

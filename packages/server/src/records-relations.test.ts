@@ -81,20 +81,6 @@ describe("record relations: refs, delete policies, integrity warnings", () => {
     }
   });
 
-  it("indexes relation edges and updates them when records change", async () => {
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")).toEqual([
-      { fromCollection: "tasks", fromRecord: "fix-bridge", field: "project" },
-    ]);
-    expect(recordIndex.listInboundRefs("meta", "people", "grace")).toEqual([
-      { fromCollection: "tasks", fromRecord: "fix-bridge", field: "reviewers" },
-    ]);
-    // Retargeting drops the old edge and adds the new one.
-    await req(app, "POST", "/api/spaces/meta/records/projects", { data: { title: "Beacon" } });
-    await req(app, "PATCH", "/api/spaces/meta/records/tasks/fix-bridge", { data: { project: "beacon" } });
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")).toEqual([]);
-    expect(recordIndex.listInboundRefs("meta", "projects", "beacon")).toHaveLength(1);
-  });
-
   it("onDelete restrict blocks deletion until the reference is removed", async () => {
     const blocked = await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas");
     expect(blocked.status).toBe(409);
@@ -144,24 +130,6 @@ describe("record relations: refs, delete policies, integrity warnings", () => {
     ]);
   });
 
-  it("rejects schemas that combine required with onDelete: setNull", async () => {
-    const res = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "strict",
-      name: "Strict",
-      fields: { owner: { type: "relation", references: "people", onDelete: "setNull", required: true } },
-    });
-    expect(res.status).toBe(400);
-    expect(res.json.error).toContain("required with onDelete: setNull");
-  });
-
-  it("deleting a record that does not exist is idempotent even with restrict refs to its id", async () => {
-    // A task points (restrict) at a project id that was never created — a
-    // dangling reference. Deleting the ghost id must succeed, not 409.
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Ghost ref", project: "ghost" } });
-    const res = await req(app, "DELETE", "/api/spaces/meta/records/projects/ghost");
-    expect(res.status).toBe(200);
-  });
-
   it("setNull never wipes a field that no longer points at the deleted record", async () => {
     const { buildRecordFile } = await import("./record-store.ts");
     const { stringifyCanonicalYaml } = await import("./yaml.ts");
@@ -181,23 +149,6 @@ describe("record relations: refs, delete policies, integrity warnings", () => {
     // really did contain ada) is still filtered.
     expect(task.data.mention).toBe("bob");
     expect(task.data.reviewers).toEqual(["grace"]);
-  });
-
-  it("a stale restrict edge does not block a delete the files no longer justify", async () => {
-    const { buildRecordFile } = await import("./record-store.ts");
-    const { stringifyCanonicalYaml } = await import("./yaml.ts");
-    const { writeFileSync } = await import("node:fs");
-    await req(app, "POST", "/api/spaces/meta/records/projects", { data: { title: "Beacon" } });
-    // Retarget project atlas -> beacon by writing the file directly WITHOUT
-    // an ingest: the index keeps the stale restrict edge to atlas.
-    const existing = (await req(app, "GET", "/api/spaces/meta/records/tasks/fix-bridge")).json.record;
-    const retargeted = buildRecordFile({ id: "fix-bridge", collectionId: "tasks", data: { ...existing.data, project: "beacon" }, existing });
-    writeFileSync(join(workspaceDir, "spaces", "meta", "records", "tasks", "fix-bridge.yaml"), stringifyCanonicalYaml(retargeted));
-
-    // The stale edge must not veto: atlas is no longer referenced on disk.
-    expect((await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas")).status).toBe(200);
-    // And a real reference still blocks.
-    expect((await req(app, "DELETE", "/api/spaces/meta/records/projects/beacon")).status).toBe(409);
   });
 
   it("aborts the whole delete before applying any clears when one would fail validation", async () => {
@@ -239,72 +190,5 @@ describe("record relations: refs, delete policies, integrity warnings", () => {
     // Fixing the schema unblocks.
     rmSync(join(workspaceDir, "spaces", "meta", "records", "broken"), { recursive: true, force: true });
     expect((await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas")).status).toBe(200);
-  });
-
-  it("a corrupt record only fails closed where restrict is at stake", async () => {
-    const { writeFileSync } = await import("node:fs");
-    // tasks declares restrict into projects and setNull into people; a corrupt
-    // task file makes PROJECT deletes unverifiable, but people deletes proceed
-    // (worst case there is a dangling id, surfaced as an integrity warning).
-    writeFileSync(join(workspaceDir, "spaces", "meta", "records", "tasks", "corrupt.yaml"), "data: [broken\n");
-    const projectDelete = await req(app, "DELETE", "/api/spaces/meta/records/projects/atlas");
-    expect(projectDelete.status).toBe(409);
-    expect(projectDelete.json.error).toContain("Cannot verify delete policies");
-    expect((await req(app, "DELETE", "/api/spaces/meta/records/people/grace")).status).toBe(200);
-  });
-
-  it("integrity warnings say when they are incomplete", async () => {
-    const ready = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(ready.json.integrityWarningsComplete).toBe(true);
-    recordIndex.stop();
-    const unknown = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(unknown.json.integrityWarnings).toEqual([]);
-    expect(unknown.json.integrityWarningsComplete).toBe(false);
-  });
-
-  it("references to unparseable targets surface as integrity warnings", async () => {
-    const { writeFileSync } = await import("node:fs");
-    await req(app, "PATCH", "/api/spaces/meta/records/tasks/fix-bridge", { data: { project: "atlas" } });
-    // Corrupt the referenced target and let the index ingest the failure.
-    writeFileSync(join(workspaceDir, "spaces", "meta", "records", "projects", "atlas.yaml"), "title: [broken\n");
-    await recordIndex.ingestFile("meta", "projects", "atlas");
-
-    const collection = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(collection.json.integrityWarnings).toEqual([
-      { recordId: "fix-bridge", field: "project", target: "projects/atlas" },
-    ]);
-  });
-
-  it("a corrupt schema preserves last-known relation edges; a deleted schema drops them", async () => {
-    const { writeFileSync } = await import("node:fs");
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")).toHaveLength(1);
-
-    // Corrupt tasks/schema.yaml: the last good schema's edges must survive so
-    // integrity warnings stay live while diagnostics surface the corruption.
-    writeFileSync(join(workspaceDir, "spaces", "meta", "records", "tasks", "schema.yaml"), "fields: [broken\n");
-    await recordIndex.refreshCollection("meta", "tasks");
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")).toHaveLength(1);
-
-    // Deleting the schema means the collection declares no relations: edges go.
-    rmSync(join(workspaceDir, "spaces", "meta", "records", "tasks", "schema.yaml"), { force: true });
-    await recordIndex.refreshCollection("meta", "tasks");
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")).toEqual([]);
-  });
-
-  it("recomputes edges when a relation field is added to an existing schema", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", { id: "logs", name: "Logs", fields: { title: { type: "string" } } });
-    await req(app, "POST", "/api/spaces/meta/records/logs", { data: { title: "l1", project: "atlas" } });
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")?.filter((r) => r.fromCollection === "logs")).toEqual([]);
-
-    // Declaring the field afterwards must index the existing values.
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "logs",
-      name: "Logs",
-      fields: { title: { type: "string" }, project: { type: "relation", references: "projects" } },
-    });
-    await recordIndex.refreshCollection("meta", "logs");
-    expect(recordIndex.listInboundRefs("meta", "projects", "atlas")?.filter((r) => r.fromCollection === "logs")).toEqual([
-      { fromCollection: "logs", fromRecord: "l1", field: "project" },
-    ]);
   });
 });

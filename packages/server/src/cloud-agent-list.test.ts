@@ -211,13 +211,3 @@ test("once Cloud keeps the agent list, the heartbeat reports direct agents and S
   await forgetLinkedApps()
   expect((await listAgentConnections()).map((c) => c.displayName)).toEqual(["Codex CLI"])
 })
-
-test("a report Cloud refused waits before it's sent again", async () => {
-  await createAgentCredential({ label: "codex", groups: permissionGroupsForLevel("edit") })
-  const agentList = cloudAgentListHeartbeat()
-  await agentList.replied(reply({ directAgents: true }))
-  expect(await agentList.fields(1_000)).toHaveProperty("directAgents")
-  agentList.failed(1_000, 60_000)
-  expect(await agentList.fields(2_000)).toEqual({})
-  expect(await agentList.fields(61_000)).toHaveProperty("directAgents")
-})

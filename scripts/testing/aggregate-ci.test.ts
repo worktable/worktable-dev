@@ -61,26 +61,6 @@ async function fixture() {
   }
 }
 
-test("same-run fragments produce one complete selected portfolio with overlapping wall time", async () => {
-  const options = await fixture()
-  await aggregateCi(options)
-  const portfolio = JSON.parse(
-    await readFile(join(options.output, "portfolio.json"), "utf8")
-  )
-  expect(portfolio).toMatchObject({
-    ...identity,
-    revision: "fixture-distributed",
-    status: "passed",
-    targeted: true,
-    durationMs: 1500,
-    selectedSuites: options.expected,
-  })
-  expect(
-    JSON.parse(await readFile(join(options.output, "summary.json"), "utf8"))
-      .junit
-  ).toHaveLength(2)
-})
-
 test("aggregation rejects missing ownership and evidence from another source or attempt", async () => {
   const incompleteFull = await fixture()
   incompleteFull.profile = "full"

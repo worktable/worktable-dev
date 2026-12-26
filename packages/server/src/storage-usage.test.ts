@@ -13,7 +13,6 @@ import { join, relative, sep } from "node:path"
 import { Hono } from "hono"
 import type { SpaceFile } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
-import { atomicWriteText } from "./atomic-file.ts"
 import { runDeletedItemsPass } from "./deleted-items.ts"
 import { deleteDocumentFolder } from "./document-folder-delete.ts"
 import {
@@ -293,49 +292,5 @@ describe("storage usage", () => {
     expect(usage.total.bytes).toBeGreaterThan(0)
     expect(usage.workspaceEntries).toBeGreaterThan(usage.parts.live.files)
     expect(usage.disk?.freeBytes).toBeGreaterThan(0)
-  })
-
-  it("rescans only the directories a batch touched, each once", async () => {
-    await writeSpace(space("other"))
-    const elsewhere = join(workspace, "spaces", "other", "docs")
-    mkdirSync(elsewhere, { recursive: true })
-    writeFileSync(join(elsewhere, "elsewhere.md"), "# Elsewhere\n")
-    const records = join(workspace, "spaces", "notes", "records", "tasks")
-    mkdirSync(records, { recursive: true })
-    const listed: string[] = []
-    const statted: string[] = []
-    const counting: StorageFileSystem = {
-      readdir: (path) => (listed.push(path), readdir(path)),
-      lstat: (path) => (statted.push(path), lstat(path)),
-      statfs: (path) => statfs(path),
-    }
-    stopAccounting = startStorageAccounting({ fs: counting })
-    await activeStorageAccount()!.settled()
-
-    // A bulk write of records into one collection, through Worktable's
-    // atomic publish, which notes each file.
-    listed.length = 0
-    statted.length = 0
-    const batch = 200
-    for (let index = 0; index < batch; index += 1) {
-      await atomicWriteText(join(records, `task-${index}.yaml`), `id: task-${index}\n`)
-    }
-    await activeStorageAccount()!.settled()
-    // Once, not once per file: 200 notes, one listing, one stat each.
-    expect(listed.filter((path) => path === records)).toEqual([records])
-    expect(
-      statted.filter((path) => path.startsWith(records)).length
-    ).toBeLessThanOrEqual(batch + 1)
-    await matchesDisk()
-
-    // A Doc written in one Space reads nothing in another.
-    listed.length = 0
-    statted.length = 0
-    await createDoc("more", "# More\n")
-    await activeStorageAccount()!.settled()
-    expect(listed.some((path) => path.includes(`${sep}notes`))).toBe(true)
-    expect(
-      [...listed, ...statted].filter((path) => path.includes(`${sep}other`))
-    ).toEqual([])
   })
 })

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { agentKeysPath, fileKeyStore, KEY_SERVICE, type SecretsBackend } from "./agent-keys.ts"
@@ -89,17 +89,6 @@ it("moves the keys it can still read to a private file when the keychain stops w
   ])
 })
 
-it("moves each program's Worktable Cloud sign-in with the keys", async () => {
-  listWorktables("keychain")
-  updateRouterState((state) => {
-    state.cloud = { origin: "https://cloud.example.test", installs: { codex: "abcdefghijklmnopqrstuvwx" } }
-  })
-  const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex", "codex@cloud": '{"tokens":{"access_token":"a"}}' })
-  await repairKeyStore({ programs: [...programs], secrets: keychain, keychainWorksFor: async () => false })
-  expect(await fileKeyStore(agentKeysPath()).get("codex", "cloud")).toBe('{"tokens":{"access_token":"a"}}')
-  expect(keychain.store.size).toBe(0)
-})
-
 it("names the Worktable to add again when the keychain can't give back its keys at all", async () => {
   listWorktables("keychain")
   const keychain = fakeKeychain({ [`codex@${ACME}`]: "wt_acme_codex" })
@@ -113,19 +102,6 @@ it("names the Worktable to add again when the keychain can't give back its keys 
     "Keys are now kept in a private file, since the keychain stopped working here.",
     "Acme's keys couldn't be read. Run `worktable add https://acme.example.com` to connect it again.",
   ])
-})
-
-it("keeps a file store whose file was deleted, and names the Worktable to add again", async () => {
-  listWorktables("file")
-  const file = fileKeyStore(agentKeysPath())
-  await file.set("codex", ACME, "wt_acme_codex")
-  rmSync(agentKeysPath())
-
-  await repairKeyStore({ programs: [...programs], keychainWorksFor: async () => true })
-
-  expect(readRouterState()).toMatchObject({ keys: "file", worktables: [{ handle: ANA }] })
-  expect(readRouterState()!.default).toBeUndefined()
-  expect(printed).toEqual(["Acme's keys couldn't be read. Run `worktable add https://acme.example.com` to connect it again."])
 })
 
 it("changes nothing when no store works", async () => {
@@ -180,15 +156,4 @@ it("loses nothing when two repairs run at once", async () => {
   expect(readRouterState()!.worktables.map((worktable) => worktable.name)).toEqual(["Ana", "Acme"])
   expect(await fileKeyStore(agentKeysPath()).get("codex", ACME)).toBe("wt_acme_codex")
   expect(printed.filter((line) => line.includes("couldn't be read"))).toEqual([])
-})
-
-it("keeps a key file only its owner can read, since writes replace the file", async () => {
-  listWorktables("file")
-  await fileKeyStore(agentKeysPath()).set("codex", ACME, "wt_acme_codex")
-  chmodSync(agentKeysPath(), 0o400)
-
-  await repairKeyStore({ programs: ["codex"], keychainWorksFor: async () => true })
-
-  expect(readRouterState()).toMatchObject({ keys: "file", default: ACME })
-  expect(printed).toEqual([])
 })

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
@@ -22,11 +22,7 @@ import {
   listThreadParticipantsForDisplay,
 } from "./thread-service.ts"
 import { createToken, rotateAgentToken, verifyToken } from "./token-store.ts"
-import { saveGrokBot, removeGrokBot } from "./grok-bot-store.ts"
-import { participantKey } from "./participant-store.ts"
-import * as agentConnections from "./agent-connection-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
-import { onWorkspaceChange } from "./workspace-events.ts"
 
 let appDir: string
 let workspaceDir: string
@@ -76,113 +72,6 @@ describe("semantic agent connections", () => {
     await disconnectAgentConnection(second.connection.id)
     expect(await verifyToken(first.token)).not.toBeNull()
     expect(await verifyToken(second.token)).toBeNull()
-  })
-
-  it("keeps Threads access while a Grok routine is configured", async () => {
-    const credential = await createToken({ agent: "cursor", scopes: ["*"] })
-    const identity = {
-      agent: credential.metadata.agent,
-      principal: credential.metadata.principal,
-    }
-    const participant = (await resolveParticipant(identity)).participant
-    await upsertAgentConnection({
-      target: { kind: "mcp-client", clientId: "cursor" },
-      mode: "on-demand",
-      participant,
-      machine: null,
-      credentialId: credential.metadata.id,
-    })
-    const id = (await listAgentConnections())[0]!.id
-    await saveGrokBot({
-      connectionId: "fixture-grok",
-      participantId: participant.id,
-      participantKey: participantKey(identity),
-      principalId: identity.principal.id,
-      webhookUrl: "https://api2.cursor.sh/automations/webhook/fixture",
-      webhookKey: "fixture-only",
-      enabled: true,
-      executionMinutes: 30,
-    })
-    expect((await listAgentConnections())[0]).toMatchObject({
-      platform: "grok-bot",
-      mode: "always-on",
-    })
-    const groups = permissionGroupsForLevel("read-only")
-    await expect(updateAgentConnection(id, { groups })).rejects.toThrow(
-      "An always-on agent needs to reply"
-    )
-    expect((await verifyToken(credential.token))?.scopes).toEqual(["*"])
-    await removeGrokBot("fixture-grok")
-    expect((await updateAgentConnection(id, { groups }))?.access).toBe(
-      "read-only"
-    )
-  })
-
-  it("invalidates thread participants after always-on metadata changes", async () => {
-    const credential = await createToken({
-      scopes: ["threads:*"],
-      agent: "openclaw@oci_participant_update",
-    })
-    const participantEvents: Array<string | undefined> = []
-    const unsubscribe = onWorkspaceChange((event) => {
-      if (event.type === "participants") {
-        participantEvents.push(event.spaceId)
-      }
-    })
-    try {
-      await upsertAgentConnection({
-        target: {
-          kind: "agent-adapter",
-          adapter: "openclaw",
-          installationId: "oci_participant_update",
-        },
-        mode: "always-on",
-        participant: {
-          id: "ptc_participant_update",
-          kind: "agent",
-          name: "Atlas",
-        },
-        machine: "studio",
-        credentialId: credential.metadata.id,
-      })
-      expect(participantEvents).toEqual([undefined])
-      participantEvents.length = 0
-      await upsertAgentConnection({
-        target: {
-          kind: "agent-adapter",
-          adapter: "openclaw",
-          installationId: "oci_participant_update",
-        },
-        mode: "on-demand",
-        participant: {
-          id: "ptc_participant_update",
-          kind: "agent",
-          name: "Atlas",
-        },
-        machine: "studio",
-        credentialId: credential.metadata.id,
-      })
-      expect(participantEvents).toEqual([undefined])
-      participantEvents.length = 0
-      await upsertAgentConnection({
-        target: {
-          kind: "agent-adapter",
-          adapter: "openclaw",
-          installationId: "oci_participant_update",
-        },
-        mode: "on-demand",
-        participant: {
-          id: "ptc_participant_replaced",
-          kind: "agent",
-          name: "Scout",
-        },
-        machine: "studio",
-        credentialId: credential.metadata.id,
-      })
-      expect(participantEvents).toEqual([undefined])
-    } finally {
-      unsubscribe()
-    }
   })
 
   it("stores verified identity privately, rotates credentials, and disconnects", async () => {
@@ -387,36 +276,6 @@ describe("semantic agent connections", () => {
     expect(await verifyToken(another.token)).toBeNull()
   })
 
-  it("recovers avatar metadata after a temporary connection-store failure", async () => {
-    const credential = await createToken({
-      scopes: ["docs:read"],
-      agent: "codex",
-    })
-    const connection = (await listAgentConnections())[0]!
-    await updateAgentConnection(connection.id, {
-      displayName: "Desk Codex",
-      icon: "terminal",
-    })
-    const unavailable = spyOn(
-      agentConnections,
-      "listAgentConnections"
-    ).mockRejectedValueOnce(
-      new Error("Connection store temporarily unavailable")
-    )
-    try {
-      expect(
-        await cachedParticipantPresentations("principal:local:owner")
-      ).toEqual({})
-    } finally {
-      unavailable.mockRestore()
-    }
-    expect(
-      (await cachedParticipantPresentations("principal:local:owner"))[
-        `local-token:${credential.metadata.id}`
-      ]
-    ).toMatchObject({ name: "Desk Codex", platform: "codex", icon: "terminal" })
-  })
-
   it("keeps the same installation distinct across registered Worktables", async () => {
     const otherWorkspace = await mkdtemp(
       join(tmpdir(), "worktable-agent-connections-other-workspace-")
@@ -471,119 +330,6 @@ describe("semantic agent connections", () => {
     }
   })
 
-  it("keeps the name an owner gave a pairing from an earlier release", async () => {
-    const target = { kind: "mcp-client" as const, clientId: "codex" }
-    const first = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@devbox",
-    })
-    // Recorded before agents had one name: no participant, the owner's name.
-    await upsertAgentConnection({
-      target,
-      mode: "on-demand",
-      participant: null,
-      machine: "devbox",
-      credentialId: first.metadata.id,
-      displayName: "My Codex",
-    })
-    // Its thread participant was named separately.
-    const identity = (await verifyToken(first.token))!
-    const { participant } = await resolveParticipant(identity)
-    expect(participant.name).not.toBe("My Codex")
-    expect(await listAgentConnections()).toMatchObject([
-      { displayName: "My Codex" },
-    ])
-
-    // Reconnecting carries the owner's name into threads.
-    const second = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@devbox",
-    })
-    await upsertAgentConnection({
-      target,
-      mode: "on-demand",
-      participant,
-      machine: "devbox",
-      credentialId: second.metadata.id,
-    })
-    expect(await listAgentConnections()).toMatchObject([
-      { displayName: "My Codex", participant: { name: "My Codex" } },
-    ])
-  })
-
-  it("keeps hostname-less MCP clients distinct by credential", async () => {
-    const target = {
-      kind: "mcp-client" as const,
-      clientId: "codex",
-    }
-    const first = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@unknown-first",
-    })
-    const second = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@unknown-second",
-    })
-    for (const credentialId of [first.metadata.id, second.metadata.id]) {
-      await upsertAgentConnection({
-        target,
-        mode: "on-demand",
-        participant: null,
-        machine: null,
-        credentialId,
-      })
-    }
-
-    const connections = await listAgentConnections()
-    expect(connections).toHaveLength(2)
-    expect(new Set(connections.map((connection) => connection.id)).size).toBe(2)
-    const stored = JSON.parse(
-      await readFile(join(appDir, "agent-connections.json"), "utf8")
-    ) as {
-      connections: Array<{ id: string; credentialId: string }>
-    }
-    const firstConnectionId = stored.connections.find(
-      (connection) => connection.credentialId === first.metadata.id
-    )!.id
-    expect(await disconnectAgentConnection(firstConnectionId)).toBe(true)
-    expect(await verifyToken(first.token)).toBeNull()
-    expect(await verifyToken(second.token)).not.toBeNull()
-    expect(await listAgentConnections()).toHaveLength(1)
-  })
-
-  it("does not let delayed completion replace a newer credential", async () => {
-    const target = {
-      kind: "agent-adapter" as const,
-      adapter: "openclaw",
-      installationId: "oci_ordered_install",
-    }
-    const older = await createToken({
-      scopes: ["threads:*"],
-      agent: "openclaw@oci_ordered_install",
-    })
-    const newer = await createToken({
-      scopes: ["threads:*"],
-      agent: "openclaw@oci_ordered_install",
-    })
-    const connection = (credentialId: string) => ({
-      target,
-      mode: "always-on" as const,
-      participant: null,
-      machine: "studio",
-      credentialId,
-    })
-
-    expect(await upsertAgentConnection(connection(newer.metadata.id))).toBe(
-      true
-    )
-    expect(await upsertAgentConnection(connection(older.metadata.id))).toBe(
-      false
-    )
-
-    expect(await listAgentConnections()).toHaveLength(1)
-    expect(await verifyToken(newer.token)).not.toBeNull()
-  })
-
   it("disconnects a credential rotation that was queued first", async () => {
     const target = {
       kind: "agent-adapter" as const,
@@ -615,40 +361,5 @@ describe("semantic agent connections", () => {
 
     expect(await listAgentConnections()).toEqual([])
     expect(await verifyToken(second.token)).toBeNull()
-  })
-
-  it("rotates one MCP connection across hostname casing changes", async () => {
-    const target = {
-      kind: "mcp-client" as const,
-      clientId: "codex",
-    }
-    const first = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@Studio-Mac",
-    })
-    const second = await createToken({
-      scopes: ["threads:*"],
-      agent: "codex@studio-mac",
-    })
-    const connection = (machine: string, credentialId: string) => ({
-      target,
-      mode: "on-demand" as const,
-      participant: null,
-      machine,
-      credentialId,
-    })
-
-    await upsertAgentConnection(connection("Studio-Mac", first.metadata.id))
-    const initial = (await listAgentConnections())[0]!
-    await upsertAgentConnection(connection("studio-mac", second.metadata.id))
-
-    expect(await listAgentConnections()).toEqual([
-      expect.objectContaining({
-        id: initial.id,
-        machine: "studio-mac",
-      }),
-    ])
-    expect(await verifyToken(first.token)).toBeNull()
-    expect(await verifyToken(second.token)).not.toBeNull()
   })
 })

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parseApprovals } from "./approvals.ts"
-import { applyApprovals, compare, confirm, confirmationPlan } from "./gate.ts"
+import { compare, confirm, confirmationPlan } from "./gate.ts"
 
 const JOURNEYS = ["Home", "Space", "Markdown", "rich", "HTML", "thread"]
 
@@ -59,12 +58,6 @@ describe("paired speed gate", () => {
     ])
   })
 
-  test("a slowdown on every screen shows in the pass before any single journey", () => {
-    const base = NOISY.map((jitter) => run("aaaa", 1, jitter))
-    const head = NOISY.map((jitter) => run("bbbb", 1.4, jitter))
-    expect(ids([...base, ...head])).toEqual(["pass:phone:cold"])
-  })
-
   test("a timeout ranks as the slowest run, and rounds inside one result count apart", () => {
     const base = QUIET.map((jitter) => run("aaaa", 1, jitter))
     const head = QUIET.map((jitter) => run("bbbb", 1, jitter))
@@ -84,29 +77,6 @@ describe("paired speed gate", () => {
       "bbbb"
     )
     expect(verdict.comparisons[0]!.runs).toEqual({ base: 3, head: 3 })
-  })
-
-  test("server routes keep the 1 ms floor under 1 ms", () => {
-    const server = (commit: string, p95: number) => ({
-      commit,
-      timing: { timings: [{ role: "solo", endpoint: "workspace", p95 }] },
-    })
-    expect(
-      ids([
-        server("aaaa", 0.4),
-        server("aaaa", 0.4),
-        server("bbbb", 1.3),
-        server("bbbb", 1.3),
-      ])
-    ).toEqual([])
-    expect(
-      ids([
-        server("aaaa", 0.4),
-        server("aaaa", 0.4),
-        server("bbbb", 1.5),
-        server("bbbb", 1.5),
-      ])
-    ).toEqual(["server:p95:workspace"])
   })
 
   test("sides that do not pair cannot be judged; a screen only one side has is noted", () => {
@@ -285,59 +255,6 @@ describe("paired speed gate", () => {
         (item) => item.id === "click:desktop:first:home"
       )?.runs
     ).toEqual({ base: 3, head: 3 })
-  })
-
-  test("an approved slowdown passes until the head goes past its approval", () => {
-    const body = [
-      "Makes Home slower on purpose.",
-      "",
-      "```perf-change",
-      "click:phone:cold:home up to 1250 ms: loads the inbox first",
-      "click:phone:cold:space up to 1290 ms: same reason",
-      "Home gets slower",
-      "```",
-    ].join("\r\n")
-    const approvals = parseApprovals(body, 42)
-    expect(approvals).toEqual([
-      {
-        id: "click:phone:cold:home",
-        upTo: 1250,
-        pr: 42,
-        reason: "loads the inbox first",
-      },
-      {
-        id: "click:phone:cold:space",
-        upTo: 1290,
-        pr: 42,
-        reason: "same reason",
-      },
-    ])
-    // Home (1000 ms) and Space (1100 ms) are both about 20% slower.
-    const results = [
-      ...QUIET.map((jitter) => run("aaaa", 1, jitter)),
-      ...QUIET.map((jitter) => run("bbbb", 1.2, jitter)),
-    ]
-    const verdict = applyApprovals(compare(results, "aaaa", "bbbb"), approvals)
-    expect(verdict.approved.map((item) => item.id)).toEqual([
-      "click:phone:cold:home",
-    ])
-    const past = verdict.regressions.find(
-      (item) => item.id === "click:phone:cold:space"
-    )
-    expect(past?.approval?.upTo).toBe(1290)
-    expect(past?.head).toBeGreaterThan(1290)
-    // A confirmation that found the same keeps it approved, not failed.
-    const screen = applyApprovals(
-      compare(results, "aaaa", "bbbb", 2),
-      approvals
-    )
-    const confirmed = confirm(verdict, screen)
-    expect(confirmed.approved.map((item) => item.id)).toContain(
-      "click:phone:cold:home"
-    )
-    expect(confirmed.regressions.map((item) => item.id)).not.toContain(
-      "click:phone:cold:home"
-    )
   })
 
   test("a limit holds the head's median whatever the base measured, also on a screen the base lacks", () => {

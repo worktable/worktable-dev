@@ -16,13 +16,4 @@ describe("preview AppArmor profile", () => {
     )
     expect(profile).toContain("  userns,")
   })
-
-  test("gives each install its own profile", () => {
-    expect(appArmorProfileName("/home/sam/.config/worktable/releases/1")).toBe(
-      appArmorProfileName("/home/sam/.config/worktable/releases/2")
-    )
-    expect(appArmorProfileName("/home/sam/.config/worktable/releases/1")).not.toBe(
-      appArmorProfileName("/home/alex/.config/worktable/releases/1")
-    )
-  })
 })

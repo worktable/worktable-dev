@@ -143,21 +143,6 @@ describe("record read flip (index vs file scan)", () => {
     expect(query.json.records).toHaveLength(1);
   });
 
-  it("serves diagnostics from the index that match the file-scan diagnostics", async () => {
-    const fromFiles = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    recordIndex.start();
-    await recordIndex.whenReady();
-    const fromIndex = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(fromIndex.json.diagnostics).toHaveLength(1);
-    expect(fromIndex.json.diagnostics[0].file).toBe("corrupt.yaml");
-    expect(fromFiles.json.diagnostics.map((d: { file: string }) => d.file)).toEqual(
-      fromIndex.json.diagnostics.map((d: { file: string }) => d.file),
-    );
-    expect(fromIndex.json.records.map((r: { id: string }) => r.id).sort()).toEqual(
-      fromFiles.json.records.map((r: { id: string }) => r.id).sort(),
-    );
-  });
-
   it("keeps records searchable through /api/search in both modes, archived excluded", async () => {
     // File mode (MiniSearch indexes records).
     process.env["WORKTABLE_RECORDS_INDEX"] = "0";

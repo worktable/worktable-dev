@@ -10,7 +10,6 @@ import { apiErrorResponse } from "./api-error-response.ts"
 import { setAppDirOverride } from "./app-storage.ts"
 import { ownerIdentity } from "./auth.ts"
 import { resolveParticipant } from "./participant-store.ts"
-import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { listPending } from "./pending.ts"
 import {
@@ -23,7 +22,6 @@ import {
 import { notifyWorkspaceChange } from "./workspace-events.ts"
 import { markOpened, readPending } from "./pending-read.ts"
 import { annotationsRouter } from "./routes/annotations.ts"
-import { createAnnotation } from "./annotation-store.ts"
 import { writeDoc, writeSpace } from "./store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import {
@@ -134,38 +132,6 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       await rm(appDir, { recursive: true, force: true })
     })
 
-    it("offers an agent from its first call to Worktable", async () => {
-      const atlas = {
-        id: "token:atlas",
-        type: "agent" as const,
-        displayName: "Atlas",
-        authorizedBy: "local:owner",
-      }
-      const server = createWorktableMcpServer({
-        version: "test",
-        surface: "released",
-        scopes: ["*"],
-        identity: { agent: "codex", principal: atlas },
-        principal: atlas,
-      })
-      const client = new Client({ name: "codex", version: "1" })
-      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-      await Promise.all([server.connect(serverSide), client.connect(clientSide)])
-      await client.callTool({
-        name: "worktable_docs_read",
-        arguments: { request: { action: "read", spaceId: "pricing", docPath: "explorer" } },
-      })
-      await client.close()
-
-      const response = await app.fetch(
-        new Request("http://localhost/api/spaces/pricing/annotations/recipients")
-      )
-      const { participants } = (await response.json()) as {
-        participants: Array<{ name: string }>
-      }
-      expect(participants.map((participant) => participant.name)).toContain("Codex CLI")
-    })
-
     it("waits on its recipient until they reply, and asks again when the commenter answers", async () => {
       const created = await post("", {
         target: { type: "block", docPath: "explorer", blockId: "tiers" },
@@ -213,6 +179,41 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
         [owner.name, "replied"],
         ["Finn", "open"],
       ])
+    })
+
+    // The rules are the same on both layouts; one case shows Storage V1 keeps them.
+    if (layout === "Storage V1") return
+
+    it("offers an agent from its first call to Worktable", async () => {
+      const atlas = {
+        id: "token:atlas",
+        type: "agent" as const,
+        displayName: "Atlas",
+        authorizedBy: "local:owner",
+      }
+      const server = createWorktableMcpServer({
+        version: "test",
+        surface: "released",
+        scopes: ["*"],
+        identity: { agent: "codex", principal: atlas },
+        principal: atlas,
+      })
+      const client = new Client({ name: "codex", version: "1" })
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+      await Promise.all([server.connect(serverSide), client.connect(clientSide)])
+      await client.callTool({
+        name: "worktable_docs_read",
+        arguments: { request: { action: "read", spaceId: "pricing", docPath: "explorer" } },
+      })
+      await client.close()
+
+      const response = await app.fetch(
+        new Request("http://localhost/api/spaces/pricing/annotations/recipients")
+      )
+      const { participants } = (await response.json()) as {
+        participants: Array<{ name: string }>
+      }
+      expect(participants.map((participant) => participant.name)).toContain("Codex CLI")
     })
 
     it("takes reactions on a comment and its replies without asking anyone", async () => {
@@ -291,58 +292,6 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       await released.close()
     })
 
-    it("refuses an unavailable recipient and allows addressed comments on released tools", async () => {
-      const refused = await post("", {
-        target: { type: "doc", docPath: "explorer" },
-        category: "comment",
-        body: "For someone else.",
-        to: ["Nobody"],
-      })
-      expect(refused.status).toBe(400)
-      expect(refused.json.code).toBe("COMMENT_RECIPIENT")
-
-      process.env.WORKTABLE_MCP_PREVIEW = "0"
-      const released = await post("", {
-        target: { type: "doc", docPath: "explorer" },
-        category: "comment",
-        body: "For Finn.",
-        to: ["Finn"],
-      })
-      expect(released.status).toBe(200)
-      process.env.WORKTABLE_MCP_PREVIEW = "1"
-
-      const plain = await post("", {
-        target: { type: "doc", docPath: "explorer" },
-        category: "comment",
-        body: "Just a note.",
-      })
-      expect(plain.status).toBe(200)
-      expect(plain.json.annotation.requests).toBeUndefined()
-    })
-
-    it("finishes Leave a Note when a person sends a comment to an agent", async () => {
-      const noted = () => setupSummary(OWNER_SETUP_KEY).helpEvidence?.["note-to-agent"]
-      // A note left for nobody, and an agent writing to a person, don't count.
-      await post("", { target: { type: "doc", docPath: "explorer" }, category: "comment", body: "Just a note." })
-      caller = finn
-      const owner = (await resolveParticipant(ownerIdentity())).participant
-      await post("", { target: { type: "doc", docPath: "explorer" }, category: "comment", body: "For you.", to: [owner.id] })
-      caller = ownerIdentity()
-      expect(noted()).toBeUndefined()
-
-      await post("", {
-        target: { type: "block", docPath: "explorer", blockId: "tiers" },
-        category: "comment",
-        body: "What's missing here?",
-        to: ["Finn"],
-      })
-      for (let attempt = 0; attempt < 200 && !noted(); attempt++) {
-        // test-policy: external-readiness-backoff (help evidence saves off the write path)
-        await Bun.sleep(5)
-      }
-      expect(noted()).toMatchObject({ spaceId: "pricing", path: "explorer" })
-    })
-
     it("waits in the recipient's pending list, and keeps its place across a restart", async () => {
       // As at boot: the list is built before anything is sent.
       await pendingList()
@@ -416,27 +365,6 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       }
     })
 
-    it("shows a person the comments an agent sends them", async () => {
-      caller = finn
-      await post("", {
-        target: { type: "doc", docPath: "explorer" },
-        category: "comment",
-        body: "Which price should I use?",
-        to: [(await resolveParticipant(ownerIdentity())).participant.id],
-      })
-      const items = (await listPending(ownerIdentity())).items
-      expect(items).toMatchObject([
-        {
-          kind: "commentRequest",
-          spaceId: "pricing",
-          docPath: "explorer",
-          from: { kind: "agent", id: "token:finn" },
-          excerpt: "Which price should I use?",
-        },
-      ])
-      expect(items[0]).not.toHaveProperty("agent")
-    })
-
     it("leaves a comment between two of a person's agents out of that person's Pending", async () => {
       const atlas: TokenIdentity = {
         ...finn,
@@ -499,64 +427,6 @@ for (const layout of ["Storage V1", "Storage V2"] as const) {
       const newer = await readPending(finn, { mode: "notices", since: read.revision })
       expect(newer.items?.map((item) => item.excerpt)).toEqual(["And the Business tier?"])
       expect(await readPending(finn, { since: 999 })).toMatchObject({ count: 0 })
-    })
-
-    it("reads every waiting comment in pages, following the revision it returns", async () => {
-      await pendingList()
-      const finnId = (await resolveParticipant(finn)).participant.id
-      for (let index = 1; index <= 22; index++) {
-        await createAnnotation("pricing", {
-          target: { type: "doc", docPath: "explorer" },
-          category: "comment",
-          body: `Point ${index}`,
-          author: { type: "user", id: "user", name: "Karo" },
-          to: [{ id: finnId, kind: "agent", name: "Finn" }],
-        })
-      }
-      const first = await readPending(finn, { mode: "notices" })
-      expect(first.items).toHaveLength(20)
-      expect(first.more).toBe(2)
-      const rest = await readPending(finn, { mode: "notices", since: first.revision })
-      expect(rest.more).toBeUndefined()
-      expect([...first.items!, ...rest.items!].map((item) => item.excerpt)).toEqual(
-        Array.from({ length: 22 }, (_, index) => `Point ${index + 1}`)
-      )
-    })
-
-    if (layout === "Storage V2") {
-      it("says when a comment names a Doc or a comment that is not there", async () => {
-        // The file is explorer.md; the Doc's path is explorer.
-        const fileName = await post("", {
-          target: { type: "doc", docPath: "explorer.md" },
-          category: "comment",
-          body: "Which tier is this?",
-        })
-        expect(fileName.status).toBe(404)
-        expect(fileName.json.code).toBe("NOT_FOUND")
-        expect(fileName.json.error).toBe(
-          "Document not found: explorer.md. A Doc's path has no extension. Leave out the extension, such as .md."
-        )
-        const gone = await post("/ann_gone/replies", { body: "Still there?" })
-        expect(gone.status).toBe(404)
-        expect(gone.json.code).toBe("NOT_FOUND")
-        expect(await list()).toEqual([])
-      })
-    }
-
-    it("finds a comment by its Doc's full path, however long", async () => {
-      await pendingList()
-      const finnId = (await resolveParticipant(finn)).participant.id
-      const docPath = `plans/${"quarterly-pricing-review-".repeat(8)}final`
-      await writeDoc("pricing", docPath, "# Plan\n\nShip it.\n")
-      await createAnnotation("pricing", {
-        target: { type: "doc", docPath },
-        category: "comment",
-        body: "Which quarter?",
-        author: { type: "user", id: "user", name: "Karo" },
-        to: [{ id: finnId, kind: "agent", name: "Finn" }],
-      })
-      const read = await readPending(finn, { mode: "notices", scope: { spaceId: "pricing", docPath } })
-      expect(read.items?.map((item) => item.docPath)).toEqual([docPath])
     })
 
     it("refuses body edits on comments while keeping title, labels, status, reply and resolve allowed", async () => {

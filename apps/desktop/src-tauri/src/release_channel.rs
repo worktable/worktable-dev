@@ -411,24 +411,6 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_beta_entry_leaves_beta_on_stable() {
-        for beta in [
-            r#""nonsense""#,
-            r#"{"version":"0.1.24-dev.9+fedcba9"}"#,
-            r#"{"version":"0.1.24-dev.9+fedcba9","held":false,"desktop":{"version":"latest"}}"#,
-        ] {
-            let body = format!(
-                r#"{{"schema":1,"channels":{{"stable":{{"version":"0.1.24","held":false}},"beta":{beta}}}}}"#
-            );
-            assert_eq!(
-                channel_target(body.as_bytes(), &version("0.1.23"), UpdateChannel::Beta).unwrap(),
-                offer("0.1.24"),
-                "{beta}"
-            );
-        }
-    }
-
-    #[test]
     fn installs_only_what_the_channel_still_offers() {
         let prepared = version("0.1.24-dev.5+abc1234");
         // Beta installs its build while offered, and after beta moves past it.

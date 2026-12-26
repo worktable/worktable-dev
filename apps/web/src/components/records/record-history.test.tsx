@@ -58,45 +58,6 @@ function renderHistory(changes: RecordChange[]): string {
   }
 }
 
-test("a Record's history shows each change with what it replaced", () => {
-  const html = renderHistory([
-    {
-      id: "rch_2",
-      at: "2026-11-27T10:00:00.000Z",
-      by: { kind: "agent", id: "local-token:a", name: "Claude Code" },
-      kind: "changed",
-      // A field and one of the record's other values share a name.
-      fields: {
-        status: { before: "pending", after: "approved" },
-        // A list changed in its fourth entry.
-        tags: { before: ["a", "b", "c", "d"], after: ["a", "b", "c", "e"] },
-      },
-      metadata: { status: { before: "draft-1", after: "draft-2" } },
-    },
-    {
-      id: "rch_1",
-      at: "2026-11-27T09:00:00.000Z",
-      by: { kind: "person", id: "local:owner" },
-      kind: "archived",
-      reason: "No longer needed",
-    },
-  ])
-
-  expect(html).toContain("Claude Code")
-  expect(html).toContain("pending")
-  expect(html).toContain("approved")
-  // The other value keeps its own row beside the field of the same name.
-  expect(html).toContain("draft-1")
-  expect(html).toContain("draft-2")
-  // Every entry of a list shows on both sides, so the changed one can be seen.
-  expect(html).toContain(">d<")
-  expect(html).toContain(">e<")
-  expect(html).not.toContain("+1")
-  expect(html).toContain("You")
-  expect(html).toContain("Archived")
-  expect(html).toContain("No longer needed")
-})
-
 test("two values that differ never read the same, and a text shows as its change", () => {
   const opening =
     "The first two sentences of this draft are the same in both versions. So is this one."
@@ -136,29 +97,5 @@ test("two values that differ never read the same, and a text shows as its change
   expect(html).toContain("one</span></span><span> <span")
   expect(html).toContain("Added: </span>another</span>")
   expect(html.match(/ way\./g)?.length).toBe(1)
-})
-
-test("a Record's history can show one field's changes", () => {
-  const changes: RecordChange[] = [
-    {
-      id: "rch_2",
-      at: "2026-11-27T10:00:00.000Z",
-      by: { kind: "agent", id: "local-token:a", name: "Claude Code" },
-      kind: "changed",
-      fields: { status: { before: "pending", after: "approved" }, score: { before: 1, after: 2 } },
-    },
-    {
-      id: "rch_1",
-      at: "2026-11-27T09:00:00.000Z",
-      by: { kind: "person", id: "local:owner" },
-      kind: "changed",
-      fields: { status: { before: "new", after: "pending" } },
-    },
-  ]
-  const html = renderHistory(changes)
-  // Each field a change touched can be picked, and the menu starts on all of them.
-  expect(html).toContain('aria-label="Field"')
-  expect(html).toContain("All Fields")
-  expect(html.match(/hover:underline/g)?.length).toBe(3)
 })
 

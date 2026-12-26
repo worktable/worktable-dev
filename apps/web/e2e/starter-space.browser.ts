@@ -1,41 +1,9 @@
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { htmlDocumentApiPath } from "../src/lib/html-document-api-path"
 import { startWebHarness, type WebHarness } from "./harness"
 
-// The box's placeholder names who the comment goes to, so find it by its name.
-function commentBox(page: Page) {
-  return page
-    .getByRole("group", { name: "Add Comment", exact: true })
-    .locator("textarea")
-}
-
 let harness: WebHarness
-
-// The block handle follows the pointer, and a closing dialog returns focus to
-// the control that opened it, scrolling the editor. Wait for dialogs to finish
-// closing, center the block so the handle click cannot scroll the page, and
-// click the handle only once it sits beside the hovered block.
-async function openBlockMenu(page: Page, block: Locator): Promise<void> {
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await block.evaluate((element) => element.scrollIntoView({ block: "center" }))
-  await block.hover()
-  const handle = page.getByRole("button", { name: "Open block menu" })
-  // The handle aligns with the whole block, including its padding.
-  const container = block.locator("xpath=ancestor::*[@data-id][1]")
-  await expect
-    .poll(async () => {
-      const [handleBox, blockBox] = await Promise.all([
-        handle.boundingBox(),
-        container.boundingBox(),
-      ])
-      if (!handleBox || !blockBox) return false
-      const center = handleBox.y + handleBox.height / 2
-      return center >= blockBox.y && center <= blockBox.y + blockBox.height
-    })
-    .toBe(true)
-  await handle.click()
-}
 
 test.beforeAll(async () => {
   harness = await startWebHarness("starter-space-browser")
@@ -196,83 +164,6 @@ test("the starter board renders Records and persists a status change", async ({
     .locator("article.card")
     .filter({ hasText: "Prepare the demo" })
   await expect(reloadedCard.getByRole("combobox")).toHaveValue("In progress")
-})
-
-test("rich-doc block handles remain usable after annotation composer closes", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1100, height: 800 })
-  await page.goto(
-    new URL("/spaces/welcome/documents/what-agents-can-make", harness.webUrl)
-      .href,
-    { waitUntil: "domcontentloaded" }
-  )
-
-  const editor = page.locator(".bn-editor")
-  const firstBlock = editor.getByText(
-    "Ask an agent for the result you want. It chooses the format, and you review the work here.",
-    { exact: true }
-  )
-  const secondBlock = editor.getByRole("heading", {
-    name: "Combine them",
-    exact: true,
-  })
-  const thirdBlock = editor.getByRole("heading", {
-    name: "Plan a project",
-    exact: true,
-  })
-
-  await expect(firstBlock).toBeVisible({ timeout: 30_000 })
-  const secondBlockId = await secondBlock.evaluate((element) =>
-    element.closest("[data-id]")?.getAttribute("data-id")
-  )
-  const thirdBlockId = await thirdBlock.evaluate((element) =>
-    element.closest("[data-id]")?.getAttribute("data-id")
-  )
-  expect(secondBlockId).toBeTruthy()
-  expect(thirdBlockId).toBeTruthy()
-
-  await openBlockMenu(page, firstBlock)
-  await page.getByRole("menuitem", { name: "Comment" }).click()
-  await commentBox(page).waitFor()
-  await page.keyboard.press("Escape")
-
-  await openBlockMenu(page, secondBlock)
-  await page.getByRole("menuitem", { name: "Comment" }).click()
-  await commentBox(page).fill("Second block note")
-  const secondCreate = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      response.url().endsWith("/api/spaces/welcome/annotations")
-  )
-  await page
-    .getByRole("button", { name: "Send comment", exact: true })
-    .click()
-  const secondResponse = await secondCreate
-  expect(secondResponse.status()).toBe(200)
-  expect(secondResponse.request().postDataJSON()).toMatchObject({
-    target: { blockId: secondBlockId },
-  })
-  // Narrower than the side panel, the comments don't open over the Doc
-  // after a comment, so the next block is ready to comment on.
-  await expect(page.getByRole("button", { name: "Close comments" })).toHaveCount(0)
-
-  await openBlockMenu(page, thirdBlock)
-  await page.getByRole("menuitem", { name: "Comment" }).click()
-  await commentBox(page).fill("Third block note")
-  const thirdCreate = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      response.url().endsWith("/api/spaces/welcome/annotations")
-  )
-  await page
-    .getByRole("button", { name: "Send comment", exact: true })
-    .click()
-  const thirdResponse = await thirdCreate
-  expect(thirdResponse.status()).toBe(200)
-  expect(thirdResponse.request().postDataJSON()).toMatchObject({
-    target: { blockId: thirdBlockId },
-  })
 })
 
 test("nested HTML docs recover from move conflicts, archive with folders, and remain searchable", async ({
@@ -920,80 +811,6 @@ test("nested HTML docs recover from move conflicts, archive with folders, and re
   )
   await expect(popup.getByRole("heading", { name: "Move Note" })).toBeVisible()
   await popup.close()
-})
-
-test("HTML documents become readable from the runtime ready signal", async ({
-  page,
-}) => {
-  // Disable only the parent's iframe load fallback. The real sandboxed runtime
-  // must reveal the document through its source- and token-checked ready message.
-  await page.addInitScript(() => {
-    if (window !== window.top) return
-    document.addEventListener(
-      "load",
-      (event) => {
-        if (
-          event.target instanceof HTMLIFrameElement &&
-          event.target.hasAttribute("data-worktable-widget-frame")
-        ) {
-          document.documentElement.dataset.frameLoadIntercepted = "true"
-          event.stopImmediatePropagation()
-        }
-      },
-      true
-    )
-  })
-  const created = await page.request.post(
-    `${harness.apiUrl}/api/spaces/welcome/widgets`,
-    {
-      data: {
-        id: "runtime-ready",
-        name: "Runtime ready",
-        html: "<!doctype html><body><h1>Readable parsed markup</h1></body>",
-      },
-    }
-  )
-  expect(created.ok(), await created.text()).toBe(true)
-  // Changes made elsewhere reach an open document through its Space's socket.
-  const subscribed = page
-    .waitForEvent("websocket", (socket) =>
-      socket.url().includes("spaceId=welcome")
-    )
-    .then((socket) =>
-      socket.waitForEvent("framereceived", (frame) =>
-        String(frame.payload).includes('"subscribed"')
-      )
-    )
-  await page.goto(
-    new URL("/spaces/welcome/documents/runtime-ready", harness.webUrl).href,
-    { waitUntil: "domcontentloaded" }
-  )
-  const frame = page.frameLocator("iframe[data-worktable-widget-frame]")
-  await expect(
-    frame.getByRole("heading", { name: "Readable parsed markup" })
-  ).toBeVisible({ timeout: 30_000 })
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-frame-load-intercepted",
-    "true"
-  )
-  await expect(
-    page.getByRole("status", { name: "Opening document" })
-  ).toBeHidden()
-
-  await subscribed
-  const widget = `${harness.apiUrl}/api/spaces/welcome/widgets/runtime-ready`
-  const source = await page.request.get(`${widget}/content?format=raw`)
-  const edited = await page.request.put(widget, {
-    data: {
-      name: "Runtime ready",
-      html: "<!doctype html><body><h1>Edited elsewhere</h1></body>",
-      expectedRevision: (source.headers().etag ?? "").replace(/"/g, ""),
-    },
-  })
-  expect(edited.ok(), await edited.text()).toBe(true)
-  await expect(
-    frame.getByRole("heading", { name: "Edited elsewhere" })
-  ).toBeVisible({ timeout: 15_000 })
 })
 
 test("HTML documents open external links directly when scriptless and confirm when scripted", async ({

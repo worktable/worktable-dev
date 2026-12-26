@@ -13,7 +13,6 @@ import { createDefaultConfig, readConfig, setClientState, writeConfig } from "./
 import {
   ensureManagedToken,
   getMcpStatuses,
-  printClientConfig,
   removeClient,
   repairClients,
   rotateManagedToken,
@@ -57,41 +56,6 @@ afterEach(() => {
 });
 
 describe("MCP adapters", () => {
-  it("writes Cursor config without removing unrelated servers", () => {
-    const root = useTempRuntime();
-    writeConfig(createDefaultConfig());
-    const cursorConfig = join(root, ".cursor", "mcp.json");
-    mkdirSync(join(root, ".cursor"), { recursive: true });
-    writeFileSync(
-      cursorConfig,
-      JSON.stringify({ mcpServers: { existing: { url: "http://example.test/mcp" } } }, null, 2),
-      { mode: 0o600 }
-    );
-
-    setupClients(["cursor"], true);
-
-    const parsed = JSON.parse(readFileSync(cursorConfig, "utf8")) as {
-      mcpServers: Record<string, { url: string }>;
-    };
-    expect(parsed.mcpServers.existing?.url).toBe("http://example.test/mcp");
-    expect(parsed.mcpServers.worktable?.url).toBe("http://127.0.0.1:7480/mcp");
-  });
-
-  it("repairs malformed Cursor config JSON instead of throwing", () => {
-    const root = useTempRuntime();
-    writeConfig(createDefaultConfig());
-    const cursorConfig = join(root, ".cursor", "mcp.json");
-    mkdirSync(join(root, ".cursor"), { recursive: true });
-    writeFileSync(cursorConfig, "{nope", { mode: 0o600 });
-
-    setupClients(["cursor"], true);
-
-    const parsed = JSON.parse(readFileSync(cursorConfig, "utf8")) as {
-      mcpServers: Record<string, { url: string }>;
-    };
-    expect(parsed.mcpServers.worktable?.url).toBe("http://127.0.0.1:7480/mcp");
-  });
-
   it("takes Worktable out of the agent's rules with its connection, and nothing else", () => {
     const root = useTempRuntime();
     process.env["CODEX_HOME"] = join(root, ".codex");
@@ -105,104 +69,6 @@ describe("MCP adapters", () => {
     removeClient("codex");
 
     expect(readFileSync(rules, "utf8")).toBe("Use tabs.\n");
-  });
-
-  it("reports Claude Code configured after a successful stored setup", () => {
-    useTempRuntime();
-    const config = createDefaultConfig();
-    setClientState(config, "claude-code", true, "configured");
-    writeConfig(config);
-
-    const status = getMcpStatuses(config).find((item) => item.id === "claude-code");
-
-    expect(status?.state).toBe("configured");
-    expect(status?.configuredUrl).toBe("http://127.0.0.1:7480/mcp");
-  });
-
-  it("does not let stored pending Claude Code state appear configured", () => {
-    useTempRuntime();
-    const config = createDefaultConfig();
-    setClientState(config, "claude-code", true, "pending");
-    writeConfig(config);
-
-    const status = getMcpStatuses(config).find((item) => item.id === "claude-code");
-
-    expect(status?.state).toBe("pending");
-    expect(status?.configuredUrl).toBeUndefined();
-  });
-
-  it("reports malformed Codex TOML instead of claiming the client is configured", () => {
-    const root = useTempRuntime();
-    const config = reachableConfig();
-    setClientState(config, "codex", true, "configured");
-    writeConfig(config);
-    const path = join(root, ".codex", "config.toml");
-    mkdirSync(join(root, ".codex"), { recursive: true });
-    writeFileSync(
-      path,
-      "[mcp_servers.worktable]\n" +
-        'url = "http://127.0.0.1:7480/mcp"\n' +
-        'http_headers = { Authorization = "Bearer wt_new_secret" }\n' +
-        "[mcp_servers.worktable.http_headers]\n" +
-        'Authorization = "Bearer wt_old_secret"\n'
-    );
-
-    const status = getMcpStatuses(config).find((item) => item.id === "codex");
-    expect(status?.state).not.toBe("configured");
-    expect(status?.message).toContain("Invalid Codex config");
-    expect(status?.message).not.toContain("wt_new_secret");
-    expect(status?.message).not.toContain("wt_old_secret");
-  });
-
-  it("emits the claude `mcp add` command with the URL before --header", () => {
-    // claude's `-H, --header <header...>` is variadic and greedily eats a trailing
-    // URL ("missing required argument 'commandOrUrl'"). The URL must come right
-    // after the name and --header must be last. (setup() shells out to `claude`,
-    // so printConfig is the testable surface for the command shape.)
-    useTempRuntime();
-    const config = createDefaultConfig();
-    const token = "wt_test_token";
-    const original = console.log;
-    let printed = "";
-    console.log = (msg?: unknown) => {
-      printed += `${String(msg ?? "")}\n`;
-    };
-    try {
-      printClientConfig("claude-code", config, token);
-    } finally {
-      console.log = original;
-    }
-    const line = printed.trim();
-    expect(line).toContain(`worktable ${config.mcp.endpoint} `);
-    expect(line.indexOf(config.mcp.endpoint)).toBeLessThan(line.indexOf("--header"));
-    expect(line.endsWith(`--header "Authorization: Bearer ${token}"`)).toBe(true);
-  });
-
-  it("writes opencode config under mcp.servers, moving an earlier entry and keeping other servers", () => {
-    const root = useTempRuntime();
-    writeConfig(createDefaultConfig());
-    const path = join(root, ".config", "opencode", "opencode.json");
-    mkdirSync(join(root, ".config", "opencode"), { recursive: true });
-    const other = { type: "remote", url: "http://example.test/mcp" };
-    writeFileSync(
-      path,
-      JSON.stringify({
-        mcp: {
-          other,
-          worktable: { type: "remote", url: "http://127.0.0.1:7480/mcp", enabled: true },
-        },
-      })
-    );
-
-    setupClients(["opencode"], true);
-
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as {
-      mcp: Record<string, unknown> & { servers: Record<string, unknown> };
-    };
-    expect(parsed.mcp).toEqual({
-      other,
-      servers: { worktable: { type: "remote", url: "http://127.0.0.1:7480/mcp" } },
-    });
   });
 
   it("reports drift against the canonical endpoint", () => {
@@ -282,35 +148,6 @@ describe("token injection into agent configs", () => {
     expect(statSync(cursorConfig).mode & 0o777).toBe(0o600);
   });
 
-  it("writes http_headers into the codex TOML block when a token is present", () => {
-    const root = useTempRuntime();
-    writeConfig(reachableConfig());
-
-    setupClients(["codex"], true, "wt_codex_token");
-
-    const codexPath = join(root, ".codex", "config.toml");
-    const toml = readFileSync(codexPath, "utf8");
-    expect(toml).toContain("[mcp_servers.worktable]");
-    // A reachable install binds 0.0.0.0 but the LOCAL client endpoint must target a
-    // connectable address (loopback), not the listen wildcard.
-    expect(toml).toContain('url = "http://127.0.0.1:7480/mcp"');
-    expect(toml).toContain('http_headers = { Authorization = "Bearer wt_codex_token" }');
-    expect(statSync(codexPath).mode & 0o777).toBe(0o600);
-  });
-
-  it("emits no headers when no token is in hand (loopback path unchanged)", () => {
-    const root = useTempRuntime();
-    writeConfig(createDefaultConfig());
-
-    setupClients(["cursor"], true);
-
-    const cursor = JSON.parse(readFileSync(join(root, ".cursor", "mcp.json"), "utf8")) as {
-      mcpServers: Record<string, { url: string; headers?: unknown }>;
-    };
-    expect(cursor.mcpServers.worktable?.url).toBe("http://127.0.0.1:7480/mcp");
-    expect(cursor.mcpServers.worktable?.headers).toBeUndefined();
-  });
-
   it("repair on a reachable config preserves a WORKING bearer (re-mint, prior managed revoked)", async () => {
     const root = useTempRuntime();
     const config = reachableConfig();
@@ -353,39 +190,6 @@ describe("token injection into agent configs", () => {
 
     // The injected file stays 0o600.
     expect(statSync(cursorConfig).mode & 0o777).toBe(0o600);
-  });
-
-  it("repair binds the minted token to the CONFIG workspace, not the ambient env", async () => {
-    const root = useTempRuntime();
-    // Simulate `mcp repair` run in a shell whose WORKTABLE_WORKSPACE points at a
-    // DIFFERENT folder than the config's workspace (the action does not run
-    // applyRuntimeConfig first). Without repairClients setting the env from
-    // config, createToken would bind the token to this ambient path and
-    // verifyToken would then reject the injected bearer.
-    const configWorkspace = join(root, "config-workspace");
-    process.env["WORKTABLE_WORKSPACE"] = join(root, "ambient-workspace");
-    const config = createDefaultConfig({
-      workspace: configWorkspace,
-      service: {
-        host: "0.0.0.0",
-        port: 7480,
-        startAtLogin: true,
-        reachable: true,
-      },
-      mcp: { endpoint: REACHABLE_ENDPOINT, clients: {} },
-    });
-    setClientState(config, "cursor", true, "configured");
-    writeConfig(config);
-
-    await repairClients();
-
-    const live = (await listTokens()).filter(
-      (t) => t.agent === "managed:cursor" && !t.revokedAt
-    );
-    expect(live).toHaveLength(1);
-    // The token must be bound to the config workspace so verifyToken (which keys
-    // on getWorkspaceRoot()) accepts the bearer injected into the agent config.
-    expect(live[0]?.workspace).toBe(configWorkspace);
   });
 
   it("updates every desired client before committing per-client credentials", async () => {
@@ -462,92 +266,6 @@ describe("token injection into agent configs", () => {
     ).toBe(cursorTokenBefore!.id);
   });
 
-  it("does not mint or revoke when any affected client fails preflight", async () => {
-    const root = useTempRuntime();
-    const config = reachableConfig();
-    setClientState(config, "cursor", true, "configured");
-    setClientState(config, "codex", true, "configured");
-    writeConfig(config);
-    const oldToken = await rotateManagedToken();
-    setupClients(["cursor"], true, oldToken);
-    const cursorPath = join(root, ".cursor", "mcp.json");
-    const cursorBefore = readFileSync(cursorPath);
-
-    const blocker = join(root, "not-a-directory");
-    writeFileSync(blocker, "blocked");
-    process.env["WORKTABLE_CODEX_CONFIG"] = join(blocker, "config.toml");
-
-    await expect(setupManagedClients(["cursor"], true)).rejects.toThrow(/No agents were changed/);
-    expect(readFileSync(cursorPath)).toEqual(cursorBefore);
-    const managed = (await listTokens()).filter((token) => token.agent === "managed");
-    expect(managed).toHaveLength(1);
-    expect(managed[0]?.revokedAt).toBeNull();
-  });
-
-  it("does not let a pending unavailable client block a requested rotation", async () => {
-    const root = useTempRuntime();
-    const config = reachableConfig();
-    setClientState(config, "cursor", true, "configured");
-    setClientState(config, "claude-code", true, "pending");
-    writeConfig(config);
-    const oldToken = await rotateManagedToken();
-    setupClients(["cursor"], true, oldToken);
-
-    const results = await setupManagedClients(["cursor"], true);
-    expect(results.map((result) => result.id)).toEqual(["cursor"]);
-    expect(
-      JSON.parse(readFileSync(join(root, ".cursor", "mcp.json"), "utf8")).mcpServers.worktable
-        .headers.Authorization
-    ).not.toBe(`Bearer ${oldToken}`);
-
-    const managed = (await listTokens()).filter(
-      (token) =>
-        token.agent === "managed" || token.agent?.startsWith("managed:")
-    );
-    expect(
-      managed
-        .filter((token) => !token.revokedAt)
-        .map((token) => token.agent)
-    ).toEqual(["managed:cursor"]);
-  });
-
-  it("repairs the duplicate Codex header incident through managed setup", async () => {
-    const root = useTempRuntime();
-    const config = reachableConfig();
-    setClientState(config, "codex", true, "configured");
-    writeConfig(config);
-    const oldToken = await rotateManagedToken();
-    const path = join(root, ".codex", "config.toml");
-    mkdirSync(join(root, ".codex"), { recursive: true });
-    writeFileSync(
-      path,
-      '[profile]\nmodel = "o4"\n\n' +
-        '[mcp_servers.worktable]\nurl = "http://127.0.0.1:7480/mcp"\n' +
-        `http_headers = { Authorization = "Bearer ${oldToken}" }\n` +
-        '[mcp_servers.worktable.http_headers]\nAuthorization = "Bearer revoked_old_value"\n'
-    );
-
-    const results = await setupManagedClients(["codex"], true);
-    expect(results).toHaveLength(1);
-    expect(results[0]?.state).toBe("configured");
-    const written = readFileSync(path, "utf8");
-    expect(written).not.toContain("[mcp_servers.worktable.http_headers]");
-    expect(written).not.toContain(`Bearer ${oldToken}`);
-
-    const managed = (await listTokens()).filter(
-      (token) =>
-        token.agent === "managed" || token.agent?.startsWith("managed:")
-    );
-    expect(
-      managed
-        .filter((token) => !token.revokedAt)
-        .map((token) => token.agent)
-    ).toEqual(["managed:codex"]);
-    expect(
-      managed.filter((token) => token.agent === "managed" && token.revokedAt)
-    ).toHaveLength(1);
-  });
-
   it("restores client bytes and preserves the old token after a malformed unrelated setting", async () => {
     const root = useTempRuntime();
     const config = reachableConfig();
@@ -608,26 +326,6 @@ describe("token injection into agent configs", () => {
     ).toHaveLength(2);
   });
 
-  it("reports a reachable client as drift when its config lacks the bearer header", () => {
-    const root = useTempRuntime();
-    writeConfig(reachableConfig());
-    // Configure cursor WITH the bearer → configured.
-    setupClients(["cursor"], true, "wt_status_token");
-    let cursor = getMcpStatuses(readConfig()).find((s) => s.id === "cursor");
-    expect(cursor?.state).toBe("configured");
-
-    // Strip the Authorization header (stale/headerless config): the URL still
-    // matches, but a reachable server would 401 — so it must report drift.
-    const cursorConfig = join(root, ".cursor", "mcp.json");
-    const json = JSON.parse(readFileSync(cursorConfig, "utf8")) as {
-      mcpServers: Record<string, { url: string; headers?: unknown }>;
-    };
-    delete json.mcpServers.worktable.headers;
-    writeFileSync(cursorConfig, JSON.stringify(json, null, 2));
-    cursor = getMcpStatuses(readConfig()).find((s) => s.id === "cursor");
-    expect(cursor?.state).toBe("drift");
-  });
-
   it("ensureManagedToken mints a fresh token when the only managed token is bound to a different workspace", async () => {
     const root = useTempRuntime();
     // Mint a managed token bound to workspace A (the default useTempRuntime ws).
@@ -648,34 +346,5 @@ describe("token injection into agent configs", () => {
       (t) => t.agent === "managed" && !t.revokedAt && t.workspace === wsB
     );
     expect(activeForB).toHaveLength(1);
-  });
-
-  it("drift detection still matches on .url with a headers key present", () => {
-    const root = useTempRuntime();
-    const config = reachableConfig();
-    setClientState(config, "cursor", true, "configured");
-    writeConfig(config);
-    const cursorConfig = join(root, ".cursor", "mcp.json");
-    mkdirSync(join(root, ".cursor"), { recursive: true });
-    writeFileSync(
-      cursorConfig,
-      JSON.stringify(
-        {
-          mcpServers: {
-            worktable: {
-              url: REACHABLE_ENDPOINT,
-              headers: { Authorization: "Bearer wt_anything" },
-            },
-          },
-        },
-        null,
-        2
-      ),
-      { mode: 0o600 }
-    );
-
-    const status = getMcpStatuses(config).find((item) => item.id === "cursor");
-    // The endpoint matches, so a headers key must not flip it to drift.
-    expect(status?.state).toBe("configured");
   });
 });

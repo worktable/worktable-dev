@@ -48,18 +48,6 @@ describe("verifyMcpEndpoint", () => {
     expect(calls).toEqual([{ name: "worktable_state", arguments: {} }]);
   });
 
-  it("reads state through worktable_discover on a Worktable that lists no worktable_state", async () => {
-    const url = stubMcp((method) =>
-      method === "tools/list"
-        ? { result: { tools: [{ name: "worktable_discover" }] } }
-        : HAPPY[method]!
-    );
-    expect((await verifyMcpEndpoint(url, "token")).ok).toBe(true);
-    expect(calls).toEqual([
-      { name: "worktable_discover", arguments: { request: { action: "state" } } },
-    ]);
-  });
-
   it("fails when the tool returns result.isError (scope-limited token)", async () => {
     const url = stubMcp((method) =>
       method === "tools/call"

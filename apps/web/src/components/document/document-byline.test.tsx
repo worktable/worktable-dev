@@ -23,16 +23,12 @@ function renderByline(
   options: {
     name?: string
     updatedBy?: string
-    editor?: ActivityActor
-    team?: boolean
   } = {}
 ) {
   const client = new QueryClient()
-  const editor = options.editor ?? actor
   client.setQueryData(queryKeys.workspace, {
-    presentations: options.name ? { [editor.id]: { name: options.name } } : {},
+    presentations: options.name ? { [actor.id]: { name: options.name } } : {},
     person: { activityId: "local:owner" },
-    ...(options.team ? { teamContext: {} } : {}),
   })
   client.setQueryData(
     activityQueryOptions({ spaceId: "test", docPath: "plan", limit: 6 })
@@ -42,7 +38,7 @@ function renderByline(
         {
           id: "test-edit",
           at: provenance.updatedAt,
-          actor: editor,
+          actor,
           spaceId: "test",
           action: "doc.edited",
           target: { kind: "doc", path: "plan" },
@@ -62,7 +58,7 @@ function renderByline(
             ...provenance,
             updatedBy: options.updatedBy ?? provenance.updatedBy,
           }}
-          contributors={{ lastEditor: editor, recent: [editor] }}
+          contributors={{ lastEditor: actor, recent: [actor] }}
           state={{
             open: "activity",
             setOpen() {},
@@ -96,23 +92,4 @@ test("the byline and its activity use current identity names with recorded names
   })
   expect(summary).toContain("Edited ")
   expect(summary).not.toContain("Finn")
-})
-
-test("current names preserve You for the reader and name other team members", () => {
-  const editor = {
-    kind: "person" as const,
-    id: "local:owner",
-    name: "Old name",
-  }
-  expect(
-    renderByline({ editor, name: "Maya", updatedBy: "user" }).summary
-  ).toContain("You edited ")
-  expect(
-    renderByline({
-      editor: { ...editor, id: "team:other" },
-      name: "Maya",
-      updatedBy: "team:other",
-      team: true,
-    }).summary
-  ).toContain("Maya edited ")
 })

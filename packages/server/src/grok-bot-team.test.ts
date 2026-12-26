@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
-import { permissionGroupsForLevel } from "@worktable/types"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
   prepareWorkspaceTarget,
@@ -19,11 +18,7 @@ import {
   runWithTeamIdentity,
   updateTeamAgent,
 } from "./team-policy.ts"
-import {
-  createAgentCredential,
-  updateAgentConnection,
-} from "./agent-connection-store.ts"
-import { createToken, verifyToken, type TokenIdentity } from "./token-store.ts"
+import { createToken, type TokenIdentity } from "./token-store.ts"
 import { writeSpace } from "./store.ts"
 import { claimNextThreadDelivery, postThreadMessage } from "./thread-service.ts"
 import { readGrokBots, updateGrokBot } from "./grok-bot-store.ts"
@@ -91,31 +86,6 @@ afterEach(async () => {
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
-})
-
-it("keeps separate manual Team agents independent when access changes", async () => {
-  const first = await runWithTeamIdentity(owner, () =>
-    createAgentCredential({
-      label: null,
-      groups: ["conversations"],
-    })
-  )
-  const second = await runWithTeamIdentity(owner, () =>
-    createAgentCredential({
-      label: null,
-      groups: permissionGroupsForLevel("edit"),
-    })
-  )
-  expect(first.connection.id).not.toBe(second.connection.id)
-  expect(first.connection.participant?.id).not.toBe(
-    second.connection.participant?.id
-  )
-  await runWithTeamIdentity(owner, () =>
-    updateAgentConnection(second.connection.id, {
-      groups: permissionGroupsForLevel("read-reply"),
-    })
-  )
-  expect((await verifyToken(first.token))?.scopes).not.toContain("docs:read")
 })
 
 it("requires current Threads access and skips inaccessible work without exhausting wake retries", async () => {

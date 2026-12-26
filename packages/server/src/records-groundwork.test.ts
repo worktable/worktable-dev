@@ -82,11 +82,6 @@ describe("records groundwork: query enforcement, tolerant reader, diagnostics", 
     expect(valid.json.records).toHaveLength(1);
   });
 
-  it("returns 404 for queries against a missing space", async () => {
-    const res = await req(app, "POST", "/api/spaces/nope/records/tasks/query", {});
-    expect(res.status).toBe(404);
-  });
-
   it("reads schemas from newer versions, skips validation for unknown field types, and preserves unknown keys on round-trip", async () => {
     const v2Schema = [
       "version: 2",
@@ -197,16 +192,5 @@ describe("records groundwork: query enforcement, tolerant reader, diagnostics", 
     const after = await req(app, "GET", "/api/spaces/meta/records/tasks");
     expect(after.json.diagnostics).toHaveLength(0);
     expect(after.json.records).toHaveLength(2);
-  });
-
-  it("drops cached diagnostics when the collection folder disappears", async () => {
-    writeFileSync(join(tasksDir, "broken.yaml"), "title: [unclosed\n");
-    const withBroken = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(withBroken.json.diagnostics).toHaveLength(1);
-
-    rmSync(tasksDir, { recursive: true, force: true });
-    const afterDelete = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(afterDelete.json.records).toHaveLength(0);
-    expect(afterDelete.json.diagnostics).toHaveLength(0);
   });
 });

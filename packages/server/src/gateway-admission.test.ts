@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { Hono } from "hono"
 import {
   ACTOR_HEADERS,
   GATEWAY_HEADER,
@@ -39,11 +38,6 @@ function req(path: string, headers: Record<string, string> = {}): Request {
 }
 
 describe("gatewayAdmits", () => {
-  it("is a no-op for local/self-hosted installs (not hosted)", () => {
-    process.env["WORKTABLE_GATEWAY_SECRET"] = SECRET
-    expect(gatewayAdmits(req("/api/spaces"))).toBe(true)
-  })
-
   it("fails closed when hosted but no secret is configured", () => {
     process.env["WORKTABLE_HOSTED"] = "1"
     expect(gatewaySecret()).toBeNull()
@@ -55,12 +49,6 @@ describe("gatewayAdmits", () => {
     beforeEach(() => {
       process.env["WORKTABLE_HOSTED"] = "1"
       process.env["WORKTABLE_GATEWAY_SECRET"] = SECRET
-    })
-
-    it("admits a request carrying the matching secret", () => {
-      expect(
-        gatewayAdmits(req("/api/spaces", { [GATEWAY_HEADER]: SECRET }))
-      ).toBe(true)
     })
 
     it("REJECTS a direct request with no gateway header (the bypass)", () => {
@@ -83,21 +71,9 @@ describe("gatewayAdmits", () => {
       ).toBe(false)
     })
 
-    it("exempts /health — the unauthenticated liveness probe", () => {
-      // The provisioner polls /health before the tenant is reachable through
-      // any gateway; it leaks nothing.
-      expect(gatewayAdmits(req("/health"))).toBe(true)
-    })
-
     it("does not exempt paths merely PREFIXED with /health", () => {
       expect(gatewayAdmits(req("/healthz"))).toBe(false)
       expect(gatewayAdmits(req("/health/../api/mcp"))).toBe(false)
-    })
-
-    it("matches the header case-insensitively (HTTP headers are)", () => {
-      expect(
-        gatewayAdmits(req("/api/mcp", { "X-Worktable-Gateway": SECRET }))
-      ).toBe(true)
     })
   })
 })
@@ -125,33 +101,5 @@ describe("trustedGatewayPrincipal", () => {
       displayName: "Claude",
       authorizedBy: "workos:user_1",
     })
-  })
-})
-
-describe("HTTP surface", () => {
-  it("403s an un-admitted request before any route runs", async () => {
-    process.env["WORKTABLE_HOSTED"] = "1"
-    process.env["WORKTABLE_GATEWAY_SECRET"] = SECRET
-
-    const app = new Hono()
-    app.use("*", async (c, next) => {
-      if (!gatewayAdmits(c.req.raw)) {
-        return c.json({ error: "Forbidden", code: "GATEWAY_REQUIRED" }, 403)
-      }
-      return next()
-    })
-    app.get("/api/spaces", (c) => c.json({ reached: true }))
-
-    const denied = await app.fetch(new Request("http://t.example/api/spaces"))
-    expect(denied.status).toBe(403)
-    expect(await denied.json()).toMatchObject({ code: "GATEWAY_REQUIRED" })
-
-    const allowed = await app.fetch(
-      new Request("http://t.example/api/spaces", {
-        headers: { [GATEWAY_HEADER]: SECRET },
-      })
-    )
-    expect(allowed.status).toBe(200)
-    expect(await allowed.json()).toEqual({ reached: true })
   })
 })

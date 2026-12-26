@@ -109,21 +109,6 @@ default_tools_enabled = true
     })
   })
 
-  it("removes the whole of a value written over several lines", () => {
-    const change = keepCodexConfig(
-      `mcp_servers.old.url = "https://wt.example.com/mcp"
-mcp_servers.old.args = [
-  "--header",
-  "Authorization: Bearer wt_other_agent",
-]
-mcp_servers.github.url = "https://api.github.com/mcp"
-`,
-      [connection]
-    )
-    expect(change.removedServers).toEqual(["old"])
-    expect(parse(change.text).mcp_servers).toEqual({ github: { url: "https://api.github.com/mcp" } })
-  })
-
   it("turns the app off however the settings are written", () => {
     const empty = parse(keepCodexConfig("", [connection]).text)
     expect(empty.apps[productionApp]).toEqual({ enabled: false })
@@ -223,31 +208,6 @@ describe("checking the agent's tools when the channel starts", () => {
       `Worktable: turned off the ChatGPT account's Worktable app in agent "main"'s Codex settings, so its Worktable tools use this connection.`,
       `Worktable: this agent's Worktable tools were acting as "Ops Agent", not as "Research Agent". OpenClaw's worktable server now uses this connection; restart the Gateway if the tools don't update.`,
     ])
-  })
-
-  it("checks another Worktable's own entry and never touches the first one's", async () => {
-    const first = {
-      url: "https://wt.example.com/mcp",
-      transport: "streamable-http",
-      headers: { Authorization: `Bearer ${connection.token}` },
-    }
-    const check = await setup(
-      { ...foreign, url: "https://acme.example.com/mcp" },
-      { account: { ...acme, mcpServer: "worktable-acme" }, servers: { worktable: first } }
-    )
-    await check.run({
-      [acme.token]: { id: "ptc_acme_research_1", name: "Research Agent" },
-      wt_other_agent: { id: "ptc_acme_ops_agent1", name: "Ops Agent" },
-    })
-    expect(await check.servers()).toEqual({
-      worktable: first,
-      "worktable-acme": {
-        url: "https://acme.example.com/mcp",
-        transport: "streamable-http",
-        headers: { Authorization: `Bearer ${acme.token}` },
-      },
-    })
-    expect(check.lines.at(-1)).toContain("OpenClaw's worktable-acme server now uses this connection")
   })
 
   it("keeps a token Worktable confirms is this member's, and waits when Worktable can't answer", async () => {

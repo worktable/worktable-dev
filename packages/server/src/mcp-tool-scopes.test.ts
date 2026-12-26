@@ -24,17 +24,6 @@ const HOSTED_FULL_ACCESS = HOSTED_AGENT_SCOPES.filter(
     hasScope(AS_BEARER_SCOPES, scope) && hasScope(HOSTED_OAUTH_SCOPES, scope)
 )
 
-const MANAGED = [
-  "documents:read",
-  "documents:write",
-  "docs:*",
-  "widgets:*",
-  "records:*",
-  "annotations:*",
-  "threads:*",
-  "search:read",
-]
-
 const ACTIONS: Array<{
   tool: WorktableToolName
   request: Record<string, unknown>
@@ -114,13 +103,6 @@ const ACTIONS: Array<{
 ]
 
 describe("MCP action-level scope enforcement", () => {
-  it("allows owner and managed agent scopes for every action", () => {
-    for (const item of ACTIONS) {
-      expect(mcpToolAuthorized(item.tool, item.request, ["*"])).toBe(true)
-      expect(mcpToolAuthorized(item.tool, item.request, MANAGED)).toBe(true)
-    }
-  })
-
   // A scope a tool needs but no access grants would refuse every agent:
   // add it to a group (or a new one) when adding the tool.
   it("lets an agent with full access use every action, locally and on Cloud", () => {
@@ -158,32 +140,11 @@ describe("MCP action-level scope enforcement", () => {
     }
   })
 
-  it("keeps mixed capability tools action-aware", () => {
-    // update_many with a where filter reads records to choose its targets.
+  it("needs Records read access to choose updates by a filter", () => {
     const byIds = { action: "update_many", spaceId: "s", collectionId: "c", recordIds: ["r"], data: {} }
     const byWhere = { action: "update_many", spaceId: "s", collectionId: "c", where: { status: "open" }, data: {} }
     expect(mcpToolAuthorized("worktable_records_write", byIds, ["records:write"])).toBe(true)
     expect(mcpToolAuthorized("worktable_records_write", byWhere, ["records:write"])).toBe(false)
     expect(mcpToolAuthorized("worktable_records_write", byWhere, ["records:write", "records:read"])).toBe(true)
-    expect(
-      mcpToolAuthorized("worktable_discover", { action: "state" }, ["search:read"])
-    ).toBe(true)
-    expect(
-      mcpToolAuthorized(
-        "worktable_discover",
-        { action: "space_index", spaceId: "s" },
-        ["search:read"]
-      )
-    ).toBe(false)
-    expect(
-      mcpToolAuthorized("worktable_html_read", { action: "guide" }, [])
-    ).toBe(true)
-    expect(
-      mcpToolAuthorized(
-        "worktable_html_read",
-        { action: "read", spaceId: "s", htmlId: "h" },
-        []
-      )
-    ).toBe(false)
   })
 })

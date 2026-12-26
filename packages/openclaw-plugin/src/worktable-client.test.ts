@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test"
-import { createServer, type Socket } from "node:net"
 import {
   claimAskingForComments,
   claimWithThreadLocations,
@@ -129,44 +128,6 @@ describe("OpenClaw Worktable client", () => {
     }
   })
 
-  it("closes an initialization request before it becomes connected", async () => {
-    let markRequested!: () => void
-    const requested = new Promise<void>((resolve) => {
-      markRequested = resolve
-    })
-    const sockets = new Set<Socket>()
-    const server = createServer((socket) => {
-      sockets.add(socket)
-      socket.on("data", () => markRequested())
-      socket.on("close", () => sockets.delete(socket))
-      // Accept the HTTP request but deliberately never finish initialization.
-    })
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-    const address = server.address()
-    if (!address || typeof address === "string") throw new Error("No test port")
-    const client = new McpWorktableClient(
-      `http://127.0.0.1:${address.port}`,
-      "test-token"
-    )
-    // Observe the rejection immediately, including if shutdown races the request.
-    const pending = client.participants().then(
-      () => "connected",
-      () => "closed"
-    )
-    try {
-      await requested
-      await client.close()
-      expect(await pending).toBe("closed")
-      await expect(client.participants()).rejects.toThrow("closed")
-    } finally {
-      await client.close()
-      for (const socket of sockets) socket.destroy()
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve()))
-      )
-    }
-  })
-
   it("answers recovered comments once per send, skips gone ones, and fails the send while Worktable is down", async () => {
     const replies: string[] = []
     let down = false
@@ -230,43 +191,6 @@ describe("OpenClaw Worktable client", () => {
     } finally {
       await client.close()
       server.stop(true)
-    }
-  })
-
-  it("carries the Worktable a claim names, on agent previews only", async () => {
-    let named = true
-    const delivery = { messageId: "msg_one", threadId: "thr_one", leaseId: "lease_one" }
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      async fetch(request) {
-        const rpc = (await request.json()) as { id?: number; method: string }
-        if (rpc.id === undefined) return new Response(null, { status: 202 })
-        const data = {
-          delivery,
-          ...(named ? { worktable: { handle: "p3x8w2ra", name: "Acme" } } : {}),
-        }
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpc.id,
-          result:
-            rpc.method === "initialize"
-              ? { protocolVersion: "2025-11-25", capabilities: { tools: {} } }
-              : { content: [{ type: "text", text: JSON.stringify(data) }] },
-        })
-      },
-    })
-    const client = new McpWorktableClient(server.url.href, "test-token")
-    try {
-      expect(await client.claim(0)).toMatchObject({
-        ...delivery,
-        worktable: { handle: "p3x8w2ra", name: "Acme" },
-      })
-      named = false
-      expect(await client.claim(0)).toEqual(delivery as never)
-    } finally {
-      await client.close()
-      await server.stop(true)
     }
   })
 

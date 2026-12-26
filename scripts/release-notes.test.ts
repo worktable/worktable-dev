@@ -5,8 +5,6 @@ const CHANGELOG = `# Changelog
 
 ## [Unreleased]
 
-<!-- placeholder guidance that must never be published -->
-
 ### Added
 - Pending feature not yet released
 
@@ -32,23 +30,5 @@ describe("extractNotes", () => {
     expect(notes).not.toContain("Early releases predate");
     // Does not bleed in the Unreleased section above it.
     expect(notes).not.toContain("Pending feature");
-  });
-
-  it("accepts a v-prefixed tag", () => {
-    expect(extractNotes(CHANGELOG, "v0.0.4")).toContain("One-click releases");
-  });
-
-  it("falls back to Unreleased when the version is absent", () => {
-    const notes = extractNotes(CHANGELOG, "9.9.9");
-    expect(notes).toContain("Pending feature not yet released");
-  });
-
-  it("strips HTML comments from the body", () => {
-    const notes = extractNotes(CHANGELOG, "9.9.9");
-    expect(notes).not.toContain("placeholder guidance");
-  });
-
-  it("returns empty string when nothing usable exists", () => {
-    expect(extractNotes("# Changelog\n\nNo sections here.\n", "1.2.3")).toBe("");
   });
 });

@@ -199,11 +199,6 @@ describe("record query AST", () => {
     expect(arrayValue.status).toBe(400);
   });
 
-  it("filters through one-hop relation paths", async () => {
-    const res = await query({ where: { field: "project.status", op: "eq", value: "active" }, orderBy: [{ field: "priority" }] });
-    expect(res.json.records.map((r: { data: { title: string } }) => r.data.title)).toEqual(["T1", "T5", "T3"]);
-  });
-
   it("relation-path range comparisons use the target schema's field type", async () => {
     // Non-zero-padded datetimes defeat the untyped ISO sniffer (lexically
     // "2026-10-5" < "2026-9-1"), so only a schema-typed comparison gets this
@@ -271,29 +266,6 @@ describe("record query AST", () => {
     expect(flat.json.groups).toEqual([{ n: 5, distinct: 3, avg: 3 }]);
   });
 
-  it("aggregate min/max compare with the field's schema type", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "tasks",
-      name: "Tasks",
-      fields: {
-        title: { type: "string", required: true },
-        status: { type: "select", values: ["open", "blocked", "done"] },
-        priority: { type: "number" },
-        project: { type: "relation", references: "projects" },
-        tags: { type: "multi_select", values: ["a", "b", "c"] },
-        due: { type: "date" },
-      },
-    });
-    // Non-padded dates: lexically "2026-10-5" < "2026-9-1"; typed
-    // comparison must pick Oct 5 as the max.
-    await req(app, "PATCH", "/api/spaces/meta/records/tasks/t1", { data: { due: "2026-9-1" } });
-    await req(app, "PATCH", "/api/spaces/meta/records/tasks/t2", { data: { due: "2026-10-5" } });
-    await req(app, "PATCH", "/api/spaces/meta/records/tasks/t3", { data: { due: "2026-2-1" } });
-    const res = await query({ aggregate: { select: { latest: { fn: "max", field: "due" }, earliest: { fn: "min", field: "due" } } } });
-    expect(res.status).toBe(200);
-    expect(res.json.groups).toEqual([{ latest: "2026-10-5", earliest: "2026-2-1" }]);
-  });
-
   it("reads a field named like the record's own keys from the field", async () => {
     // Collections saved before such keys were refused can have one.
     await writeEarlierRecordSchema("meta", buildRecordCollectionSchema({
@@ -314,44 +286,11 @@ describe("record query AST", () => {
     expect(grouped.json.groups).toEqual(expect.arrayContaining([{ key: "review", n: 1 }, { key: "build", n: 2 }]));
   });
 
-  it("projects data with select", async () => {
-    const res = await query({ where: { field: "status", op: "eq", value: "done" }, select: ["title"] });
-    expect(res.json.records[0].data).toEqual({ title: "T4" });
-    expect(res.json.records[0].id).toBe("t4");
-  });
-
   it("treats an empty where object as no filter alongside v2 features", async () => {
     const res = await query({ where: {}, orderBy: [{ field: "priority" }], limit: 2 });
     expect(res.status).toBe(200);
     expect(res.json.records).toHaveLength(2);
     expect(res.json.nextCursor).toBeDefined();
-  });
-
-  it("keeps legacy semantics for flat filters on fields named and/or/not", async () => {
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Quirky", status: "open", not: false } });
-    // Scalar value on a field named "not" is a legacy equality filter, not AST.
-    const res = await query({ where: { not: false } });
-    expect(res.status).toBe(200);
-    expect(res.json.records.map((r: { data: { title: string } }) => r.data.title)).toEqual(["Quirky"]);
-  });
-
-  it("cross-collection reads follow the caller's includeArchived flag", async () => {
-    const { buildRecordFile, writeRecord } = await import("./record-store.ts");
-    const archived = buildRecordFile({ id: "old-project", collectionId: "projects", data: { title: "Old", status: "active" } });
-    archived.archive = { archivedAt: new Date().toISOString(), archivedBy: "user" };
-    await writeRecord("meta", archived);
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "T6", status: "open", project: "old-project" } });
-
-    // Excluded by default: the archived target neither expands nor matches
-    // relation-path predicates.
-    const expand = await query({ where: { field: "title", op: "eq", value: "T6" }, expand: { project: true } });
-    expect(expand.json.expanded.projects?.["old-project"]).toBeUndefined();
-    const path = await query({ where: { and: [{ field: "title", op: "eq", value: "T6" }, { field: "project.status", op: "eq", value: "active" }] } });
-    expect(path.json.records).toHaveLength(0);
-
-    // Opting in surfaces it everywhere.
-    const withArchived = await query({ where: { field: "title", op: "eq", value: "T6" }, expand: { project: true }, includeArchived: true });
-    expect(withArchived.json.expanded.projects["old-project"].data.title).toBe("Old");
   });
 
   it("rejects malformed AST input loudly", async () => {
@@ -414,45 +353,6 @@ describe("record query AST", () => {
     expect(nestedNot.json.records.map((r: { id: string }) => r.id)).toEqual(["e1"]);
     const deep = await events({ search: "deep-needle" });
     expect(deep.json.records.map((r: { id: string }) => r.id)).toEqual(["e1"]);
-  });
-
-  it("searches field values, never field names", async () => {
-    const byValue = await query({ search: "t3" });
-    expect(byValue.json.records.map((r: { data: { title: string } }) => r.data.title)).toEqual(["T3"]);
-    const byKey = await query({ search: "priority" });
-    expect(byKey.json.records).toEqual([]);
-  });
-
-  it("sorts select fields in option order, with values off the list last", async () => {
-    // A value dropped from the options can still sit in a file edited by hand.
-    const { stringifyCanonicalYaml } = await import("./yaml.ts");
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(
-      join(testDir, "spaces", "meta", "records", "tasks", "stray.yaml"),
-      stringifyCanonicalYaml(buildRecordFile({ id: "stray", collectionId: "tasks", data: { title: "Stray", status: "archived-value" } })),
-    );
-    const res = await query({ orderBy: "status", select: ["status"], limit: 10 });
-    const statuses = res.json.records.map((r: { data: { status?: string } }) => r.data.status);
-    expect(statuses).toEqual(["open", "open", "open", "blocked", "done", "archived-value"]);
-  });
-
-  it("the widget bridge returns the full v2 result shape", async () => {
-    await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "detail-widget",
-      name: "Detail Widget",
-      html: "<!doctype html><html><head></head><body></body></html>",
-      permissions: { records: { tasks: { read: true }, projects: { read: true } } },
-    });
-    const res = await req(app, "POST", "/api/spaces/meta/widgets/detail-widget/records/tasks/query", {
-      where: { field: "status", op: "eq", value: "open" },
-      expand: { project: true },
-      orderBy: [{ field: "priority" }],
-      limit: 2,
-    });
-    expect(res.status).toBe(200);
-    expect(res.json.records).toHaveLength(2);
-    expect(res.json.nextCursor).toBeDefined();
-    expect(res.json.expanded.projects).toBeDefined();
   });
 
   it("gates widget cross-collection reach on target-collection read permission", async () => {

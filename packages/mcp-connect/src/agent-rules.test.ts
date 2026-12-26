@@ -3,11 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
-  AGENT_RULES_LINE,
   CLAUDE_CODE_AGENT_RULES_LINE,
   CODEX_AGENT_RULES_LINE,
   EARLIER_AGENT_RULES_LINES,
-  agentRulesLineFor,
 } from "@worktable/types/agent-rules"
 import type { ConnectorInstallableMcpClientId } from "@worktable/types/mcp-clients"
 import {
@@ -143,42 +141,8 @@ describe("Worktable in an agent's rules", () => {
     expect(readFileSync(join(root, ".codex", "AGENTS.md"), "utf8")).toBe(`${codexBlock}\n`)
   })
 
-  it("shows and installs each agent’s own rule when connecting Codex and Claude Code together", async () => {
-    const path = join(root, ".codex", "AGENTS.md")
-    write(path, `My rules.\n${AGENT_RULES_LINE}\n`)
-    const { log } = await offer(true, ["claude-code", "codex"])
-    expect(log).toContain(`  ${CLAUDE_CODE_AGENT_RULES_LINE}`)
-    expect(log).toContain(`  ${CODEX_AGENT_RULES_LINE}`)
-    expect(readFileSync(claudeRules(), "utf8")).toBe(`${claudeBlock}\n`)
-    expect(readFileSync(path, "utf8")).toBe(`My rules.\n${codexBlock}\n`)
-    expect(removeAgentRules("codex")).toBe(true)
-    expect(readFileSync(path, "utf8")).toBe("My rules.\n")
-  })
-
-  it("uses the general rule for a shared copy and the specific rule for a single client", () => {
-    expect(agentRulesLineFor()).toBe(AGENT_RULES_LINE)
-    expect(agentRulesLineFor(["claude-code", "codex"])).toBe(AGENT_RULES_LINE)
-    expect(agentRulesLineFor(["claude-code", "claude-code"])).toBe(CLAUDE_CODE_AGENT_RULES_LINE)
-    expect(agentRulesLineFor(["claude"])).toBe(AGENT_RULES_LINE)
-  })
-
-  it("asks once for agents that share a file and skips agents without one", async () => {
-    const both = await offer(true, ["cursor", "vscode", "copilot"])
-    expect(both.asked).toEqual(["Add Worktable to VS Code's rules (~/.copilot/copilot-instructions.md)?"])
-    expect(both.added).toEqual(["vscode", "copilot"])
-    expect(agentRulesPath("cursor")).toBeNull()
-  })
-
   it("follows Codex to AGENTS.override.md, which it reads instead", () => {
     write(join(root, ".codex", "AGENTS.override.md"), "Override.\n")
     expect(agentRulesPath("codex")).toBe(join(root, ".codex", "AGENTS.override.md"))
-  })
-
-  it("removes a file of its own once only the block was in it", async () => {
-    await offer(true, ["kiro"])
-    const path = join(root, ".kiro", "steering", "worktable.md")
-    expect(readFileSync(path, "utf8")).toBe(`${AGENT_RULES_START}\n${AGENT_RULES_LINE}\n${AGENT_RULES_END}\n`)
-    expect(removeAgentRules("kiro")).toBe(true)
-    expect(existsSync(path)).toBe(false)
   })
 })

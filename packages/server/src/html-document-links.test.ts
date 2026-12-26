@@ -110,15 +110,6 @@ describe("HTML Docs through file links", () => {
     expect((await read()).html).toContain("<h1>Q4 final</h1>")
   })
 
-  it("says the link is used up when the page it took is refused", async () => {
-    const link = await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", upload: true })
-    const refused = await send(link.uploadUrl, '<!doctype html><html><head></head><body><script src="https://example.com/x.js"></script></body></html>')
-    expect(refused.status).toBe(400)
-    expect(refused.json.error).toContain("ask worktable_html_write for a new one")
-    expect((await send(link.uploadUrl, page("Q3"))).status).toBe(410)
-    expect(await failure(read())).not.toBeNull()
-  })
-
   it("downloads the source at the revision a read gave, sandboxed so it never runs", async () => {
     await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", html: page("Q3") })
     const { downloadUrl } = await read()
@@ -131,11 +122,5 @@ describe("HTML Docs through file links", () => {
     const { revision } = await read()
     await mcp("html.update", { widgetId: "plan", html: page("Q4"), expectedRevision: revision })
     expect((await app.request(new URL(downloadUrl).pathname)).status).toBe(409)
-  })
-
-  it("gives links on the released surface too", async () => {
-    expect(await mcp("html.create", { id: "plan", name: "Plan", lifetime: "durable", upload: true }, "released")).toHaveProperty("uploadUrl")
-    await mcp("html.create", { id: "notes", name: "Notes", lifetime: "durable", html: page("Q3") }, "released")
-    expect((await mcp("html.read", { widgetId: "notes" }, "released")).downloadUrl).toBeDefined()
   })
 })

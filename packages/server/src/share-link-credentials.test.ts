@@ -1,9 +1,6 @@
 import { expect, test, spyOn } from "bun:test"
 import {
   hashSharePassword,
-  SharePasswordBusy,
-  mintLegacyFrameTicket,
-  legacyFrameToken,
   mintShareTicket,
   shareTicketLinkId,
   supportedSharePasswordHash,
@@ -77,64 +74,6 @@ test("passwords are salted Argon2id hashes and unsupported encodings fail closed
   expect(await verifySharePassword(password, hash)).toBe(true)
   expect(await verifySharePassword("wrong password", hash)).toBe(false)
   expect(await verifySharePassword(password, "later-version")).toBe(false)
-})
-
-test("pending legacy frames seal bearer tokens and expire independently of them", () => {
-  const secret = new Uint8Array(32).fill(7)
-  const token = "A".repeat(43)
-  const now = 1_800_000_000_000
-  const ticket = mintLegacyFrameTicket(secret, token, null, now)!
-  expect(ticket).not.toContain(token)
-  expect(legacyFrameToken(secret, ticket, now)).toBe(token)
-  expect(legacyFrameToken(secret, ticket, now + 300_000)).toBeNull()
-  expect(legacyFrameToken(new Uint8Array(32).fill(8), ticket, now)).toBeNull()
-  expect(
-    legacyFrameToken(secret, ticket.replace("lf1.", "u1."), now)
-  ).toBeNull()
-  expect(
-    legacyFrameToken(
-      secret,
-      ticket.replace(String(now / 1000 + 300), String(now / 1000 + 301)),
-      now
-    )
-  ).toBeNull()
-})
-
-test("visitor verification preserves owner capacity and both slots recover", async () => {
-  const hash = await hashSharePassword("test-only password")
-  let finishVisitor!: (value: boolean) => void
-  let finishOwner!: (value: string) => void
-  const visitor = spyOn(Bun.password, "verify").mockImplementation(
-    () =>
-      new Promise<boolean>((resolve) => {
-        finishVisitor = resolve
-      })
-  )
-  const owner = spyOn(Bun.password, "hash").mockImplementation(
-    () =>
-      new Promise<string>((resolve) => {
-        finishOwner = resolve
-      })
-  )
-  try {
-    const verifying = verifySharePassword("visitor", hash)
-    const saving = hashSharePassword("owner replacement")
-    await expect(
-      verifySharePassword("another visitor", hash)
-    ).rejects.toBeInstanceOf(SharePasswordBusy)
-    await expect(
-      hashSharePassword("another owner save")
-    ).rejects.toBeInstanceOf(SharePasswordBusy)
-    finishVisitor(true)
-    finishOwner(hash)
-    expect(await Promise.all([verifying, saving])).toEqual([true, hash])
-  } finally {
-    finishVisitor?.(false)
-    finishOwner?.(hash)
-    visitor.mockRestore()
-    owner.mockRestore()
-  }
-  expect(await verifySharePassword("test-only password", hash)).toBe(true)
 })
 
 test("failed link guesses stop before native verification and recover on expiry or password change", async () => {

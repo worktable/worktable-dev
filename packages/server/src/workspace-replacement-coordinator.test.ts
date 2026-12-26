@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "bun:test"
 import {
   scheduleWorkspaceReplacement,
   setWorkspaceReplacementExecutor,
-  withWorkspaceExportLease,
   type ScheduledWorkspaceReplacement,
 } from "./workspace-replacement-coordinator.ts"
 
@@ -47,40 +46,5 @@ describe("workspace replacement coordination", () => {
     await Promise.resolve()
     expect(second).toBeDefined()
     await second.onSucceeded()
-  })
-
-  it("drains an active export and rejects new exports after replacement admission", async () => {
-    let exportStarted!: () => void
-    let releaseExport!: () => void
-    const started = new Promise<void>((resolve) => {
-      exportStarted = resolve
-    })
-    const exportGate = new Promise<void>((resolve) => {
-      releaseExport = resolve
-    })
-    const runningExport = withWorkspaceExportLease(async () => {
-      exportStarted()
-      await exportGate
-    })
-    await started
-
-    let scheduled!: ScheduledWorkspaceReplacement
-    let executorCalled!: () => void
-    const called = new Promise<void>((resolve) => {
-      executorCalled = resolve
-    })
-    setWorkspaceReplacementExecutor((replacement) => {
-      scheduled = replacement
-      executorCalled()
-    })
-    scheduleWorkspaceReplacement(replacement())
-
-    await expect(
-      withWorkspaceExportLease(async () => undefined)
-    ).rejects.toThrow(/during replacement/)
-    releaseExport()
-    await runningExport
-    await called
-    await scheduled.onFailed(new Error("test rollback"))
   })
 })

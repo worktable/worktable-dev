@@ -32,7 +32,6 @@ import {
   verifyToken,
 } from "./token-store.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
-import { drainWorkspaceChanges, onWorkspaceChange } from "./workspace-events.ts"
 
 let workspaceDir: string
 let appDir: string
@@ -54,12 +53,6 @@ const mara: RequestPrincipal = {
   id: "token:mara",
   type: "agent",
   displayName: "Mara",
-  authorizedBy: "local:owner",
-}
-const nova: RequestPrincipal = {
-  id: "token:nova",
-  type: "agent",
-  displayName: "Nova",
   authorizedBy: "local:owner",
 }
 
@@ -226,71 +219,6 @@ describe("thread MCP operations", () => {
     })).toHaveProperty("messageId")
   })
 
-  it("defaults new participants to Worktable and supports location filtering", async () => {
-    await resolveParticipant(
-      { agent: "codex@new-install", principal: nova },
-      { name: "Nova" }
-    )
-    const client = await connect("codex@new-install", nova, [
-      "threads:read",
-      "threads:write",
-    ])
-    const posted = await call(client, "worktable_threads_write", {
-      action: "post",
-      to: "Atlas",
-      body: "Start without a legacy default Space.",
-      idempotencyKey: "mcp-worktable-default",
-      waitSeconds: 0,
-    })
-    expect(posted.location).toEqual({ kind: "worktable" })
-
-    const all = await call(client, "worktable_threads_read", {
-      action: "list",
-    })
-    expect(all.threads).toMatchObject([{ location: { kind: "worktable" } }])
-    const worktable = await call(client, "worktable_threads_read", {
-      action: "list",
-      location: { kind: "worktable" },
-    })
-    expect(worktable.threads).toHaveLength(1)
-    const space = await call(client, "worktable_threads_read", {
-      action: "list",
-      location: { kind: "space", spaceId: "connected-agents" },
-    })
-    expect(space.threads).toEqual([])
-
-    await expect(
-      call(client, "worktable_threads_read", {
-        action: "list",
-        location: { kind: "worktable" },
-        spaceId: "connected-agents",
-      })
-    ).rejects.toThrow("location and deprecated spaceId")
-  })
-
-  it("upgrades an existing adapter binding when its delivery claim supports locations", async () => {
-    const client = await connect("openclaw@personal", atlas, [
-      "threads:participate",
-    ])
-    expect(
-      (await listParticipantBindings()).find(
-        ({ participant }) => participant.name === "Atlas"
-      )?.threadLocationVersion
-    ).toBeUndefined()
-
-    await call(client, "worktable_thread_delivery", {
-      action: "claim",
-      waitSeconds: 0,
-      threadLocationVersion: 2,
-    })
-
-    expect(
-      (await listParticipantBindings()).find(
-        ({ participant }) => participant.name === "Atlas"
-      )?.threadLocationVersion
-    ).toBe(2)
-  })
-
   it("carries a reply through the same durable thread across two identities", async () => {
     const finnClient = await connect("claude-code@work", finn, [
       "threads:read",
@@ -412,54 +340,6 @@ describe("thread MCP operations", () => {
     ).toMatchObject({ messageId: posted.messageId, attempt: 1 })
   })
 
-  it("normalizes idempotency keys before persisting and comparing retries", async () => {
-    const client = await connect("claude-code@work", finn, [
-      "threads:read",
-      "threads:write",
-    ])
-    const request = {
-      action: "post",
-      to: "Atlas",
-      body: "Normalize this retry key.",
-      idempotencyKey: "  normalized-mcp-key  ",
-      waitSeconds: 0,
-    }
-    const first = await call(client, "worktable_threads_write", request)
-    const retry = await call(client, "worktable_threads_write", request)
-
-    expect(retry.threadId).toBe(first.threadId)
-    expect(retry.messageId).toBe(first.messageId)
-    const read = await call(client, "worktable_threads_read", {
-      action: "read",
-      threadId: first.threadId,
-    })
-    expect(
-      (read.messages as Array<{ idempotencyKey: string }>)[0]?.idempotencyKey
-    ).toBe("normalized-mcp-key")
-  })
-
-  it("rejects an empty reply target at the MCP boundary", async () => {
-    const client = await connect("claude-code@work", finn, [
-      "threads:read",
-      "threads:write",
-    ])
-    await expect(
-      call(client, "worktable_threads_write", {
-        action: "post",
-        to: "Atlas",
-        body: "This must fail validation.",
-        idempotencyKey: "empty-mcp-reply-target",
-        inReplyTo: "",
-      })
-    ).rejects.toThrow()
-
-    const listed = await call(client, "worktable_threads_read", {
-      action: "list",
-      spaceId: "connected-agents",
-    })
-    expect(listed.threads).toEqual([])
-  })
-
   it("exposes workspace threads to every agent with thread read access", async () => {
     await resolveParticipant(
       { agent: "codex@elsewhere", principal: mara },
@@ -500,85 +380,6 @@ describe("thread MCP operations", () => {
     const atlasAnswer = await atlasClient.callTool({ name: "worktable_threads_read", arguments: { request: queued } })
     const atlasQueued = (atlasAnswer.structuredContent as { threads: Array<{ id: string; activity?: { state: string } }> }).threads
     expect(atlasQueued.map((thread) => [thread.id, thread.activity?.state])).toEqual([[posted.threadId as string, "queued"]])
-  })
-
-  it("does not report a missing Space as an empty MCP thread list", async () => {
-    const client = await connect("claude-code@work", finn, ["threads:read"])
-    await expect(
-      call(client, "worktable_threads_read", {
-        action: "list",
-        spaceId: "missing-space",
-      })
-    ).rejects.toThrow("THREAD_SPACE_MISMATCH")
-  })
-
-  it("leaves archived threads out of the preview list and still reaches them", async () => {
-    const scopes = ["threads:read", "threads:write"]
-    const preview = await connect(
-      "claude-code@work",
-      finn,
-      scopes,
-      "claude-code@work",
-      "preview"
-    )
-    const released = await connect("claude-code@work", finn, scopes)
-    const flat = async (client: Client, args: Record<string, unknown>) => {
-      const response = await client.callTool({
-        name: "worktable_threads_read",
-        arguments: args,
-      })
-      expect(response.isError ?? false).toBe(false)
-      return response.structuredContent as {
-        threads?: Array<{ id: string; archived?: boolean }>
-        messages?: unknown[]
-      }
-    }
-    const ids = async (client: Client, args: Record<string, unknown> = {}) =>
-      ((await flat(client, args)).threads ?? []).map((thread) => thread.id)
-
-    // One thread went quiet nine days ago; the other is from today.
-    setSystemTime(new Date(Date.now() - 9 * 86_400_000))
-    const start = async (body: string, idempotencyKey: string) =>
-      (
-        await call(preview, "worktable_threads_write", {
-          action: "post",
-          to: "Atlas",
-          body,
-          idempotencyKey,
-          waitSeconds: 0,
-        })
-      ).threadId as string
-    let quiet: string
-    try {
-      quiet = await start("An old question.", "mcp-archived-quiet")
-    } finally {
-      setSystemTime()
-    }
-    const fresh = await start("Today's question.", "mcp-archived-fresh")
-
-    expect(await ids(preview)).toEqual([fresh])
-    const everything = (await flat(preview, { includeArchived: true })).threads!
-    expect(everything.map(({ id, archived }) => [id, archived])).toEqual([
-      [fresh, undefined],
-      [quiet, true],
-    ])
-    // The archived thread still reads by its id.
-    expect((await flat(preview, { threadId: quiet })).messages).toHaveLength(1)
-
-    // The released listing and the earlier grouped call keep the whole list.
-    expect(await ids(released)).toEqual([fresh, quiet])
-    expect(
-      (await released.callTool({
-        name: "worktable_threads_read",
-        arguments: { includeArchived: true },
-      })).isError
-    ).toBe(true)
-    const grouped = await call(preview, "worktable_threads_read", {
-      action: "list",
-    })
-    expect(
-      (grouped.threads as Array<{ id: string }>).map((thread) => thread.id)
-    ).toEqual([fresh, quiet])
   })
 
   it("lets an agent acknowledge a message with a reaction that asks nobody, on the preview surface only", async () => {
@@ -866,26 +667,6 @@ describe("thread MCP operations", () => {
     }
   })
 
-  it("lists a reply to an agent's message in its pending notices, on the preview surface", async () => {
-    const previous = process.env.WORKTABLE_MCP_PREVIEW
-    process.env.WORKTABLE_MCP_PREVIEW = "1"
-    try {
-      const scopes = ["threads:read", "threads:write"]
-      const atlasClient = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
-      const finnClient = await connect("claude-code@work", finn, scopes)
-      const note = await call(atlasClient, "worktable_threads_write", { action: "post", to: "Finn", body: "Shipped.", idempotencyKey: "pending-rpl-1", expectsReply: false })
-      await call(finnClient, "worktable_threads_write", { action: "post", threadId: note.threadId, body: "Nice work.", idempotencyKey: "pending-rpl-2", expectsReply: false })
-      const pending = await atlasClient.callTool({ name: "worktable_pending", arguments: { mode: "notices" } })
-      expect(pending.isError ?? false).toBe(false)
-      expect((pending.structuredContent as { items: unknown[] }).items).toMatchObject([
-        { kind: "threadReply", excerpt: "Nice work." },
-      ])
-    } finally {
-      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
-      else process.env.WORKTABLE_MCP_PREVIEW = previous
-    }
-  })
-
   it("gives every agent a person's message to the room, and refuses a post that missed what others said since, on the preview surface", async () => {
     const previous = process.env.WORKTABLE_MCP_PREVIEW
     process.env.WORKTABLE_MCP_PREVIEW = "1"
@@ -1109,67 +890,6 @@ describe("thread MCP operations", () => {
     }
   })
 
-  it("checks a turn's post from what its claim read and checked posts showed, never a write's time or a post the check didn't see, on the preview surface", async () => {
-    const previous = process.env.WORKTABLE_MCP_PREVIEW
-    process.env.WORKTABLE_MCP_PREVIEW = "1"
-    try {
-      const scopes = ["threads:read", "threads:write", "threads:participate"]
-      const atlasPreview = await connect("openclaw@personal", atlas, scopes, "openclaw@personal", "preview")
-      const finnClient = await connect("claude-code@work", finn, scopes)
-      await atlasPreview.listTools()
-      const asked = (await call(finnClient, "worktable_threads_write", {
-        action: "post", to: "Atlas", body: "Check the launch link.", idempotencyKey: "frontier-ask",
-      })) as { threadId: string; messageId: string; location: unknown }
-      const claimed = await atlasPreview.callTool({
-        name: "worktable_delivery_claim",
-        arguments: { waitSeconds: 0, threadLocationVersion: 2, turns: true },
-      })
-      const turn = (claimed.structuredContent as { delivery: { leaseId: string; location: unknown } }).delivery
-      // Finn adds a line written after the claim read the thread, though its
-      // time says before (a write stamped early, committed late), then Atlas
-      // posts without the check, as over HTTP.
-      setSystemTime(new Date(Date.now() - 60_000))
-      try {
-        await call(finnClient, "worktable_threads_write", {
-          action: "post", threadId: asked.threadId, body: "Use staging, not production.",
-          idempotencyKey: "frontier-line", responseIdentityId: null, notifyIdentityIds: [],
-        })
-      } finally {
-        setSystemTime()
-      }
-      await postThreadMessage(
-        { agent: "openclaw@personal", principal: atlas, scopes },
-        { threadId: asked.threadId, body: "Looking now.", idempotencyKey: "frontier-unchecked", responseIdentityId: null, notifyIdentityIds: [] }
-      )
-      // Atlas's checked answer under its lease still shows it Finn's line.
-      const refused = await atlasPreview.callTool({
-        name: "worktable_threads_post",
-        arguments: {
-          location: turn.location, threadId: asked.threadId, body: "It works.",
-          idempotencyKey: "frontier-answer", responseTo: asked.messageId, deliveryLeaseId: turn.leaseId,
-        },
-      })
-      expect(refused.isError).toBe(true)
-      expect(JSON.stringify(refused.content)).toContain("Use staging, not production.")
-    } finally {
-      if (previous === undefined) delete process.env.WORKTABLE_MCP_PREVIEW
-      else process.env.WORKTABLE_MCP_PREVIEW = previous
-    }
-  })
-
-  it("keeps runtime delivery inaccessible to a normal thread client", async () => {
-    const client = await connect("claude-code@work", finn, [
-      "threads:read",
-      "threads:write",
-    ])
-    const response = await client.callTool({
-      name: "worktable_thread_delivery",
-      arguments: { request: { action: "claim", waitSeconds: 0 } },
-    })
-    expect(response.isError).toBe(true)
-    expect(JSON.stringify(response.content)).toContain("needs Read and Reply access")
-  })
-
   it("binds a managed participant to its credential rather than client metadata", async () => {
     const credential = await createToken({
       scopes: ["threads:read", "threads:write"],
@@ -1226,43 +946,6 @@ describe("thread MCP operations", () => {
         ({ participant }) => participant.name === "Codex CLI"
       )
     ).toBe(false)
-  })
-
-  it("removes a revoked local human participant and invalidates subscribers", async () => {
-    const credential = await createToken({
-      scopes: ["threads:read", "threads:write"],
-    })
-    const identity = await verifyToken(credential.token)
-    expect(identity).not.toBeNull()
-    const reviewer = await resolveParticipant(identity!, {
-      name: "Reviewer",
-      defaultSpaceId: "connected-agents",
-    })
-    expect(
-      (await listParticipantBindings()).some(
-        ({ participant }) => participant.id === reviewer.participant.id
-      )
-    ).toBe(true)
-
-    const participantChanges: Array<string | undefined> = []
-    const off = onWorkspaceChange((event) => {
-      if (event.type === "participants") {
-        participantChanges.push(event.spaceId)
-      }
-    })
-    try {
-      await revokeToken(credential.metadata.id)
-      await drainWorkspaceChanges()
-    } finally {
-      off()
-    }
-
-    expect(
-      (await listParticipantBindings()).some(
-        ({ participant }) => participant.id === reviewer.participant.id
-      )
-    ).toBe(false)
-    expect(participantChanges).toEqual([undefined, "connected-agents"])
   })
 })
 

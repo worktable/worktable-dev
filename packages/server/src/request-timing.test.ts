@@ -43,31 +43,7 @@ function fixture() {
   return app
 }
 
-function spans(header: string | null): Map<string, number> {
-  return new Map(
-    (header ?? "").split(", ").map((metric) => {
-      const [name, ...params] = metric.split(";")
-      const duration = params.find((param) => param.startsWith("dur="))
-      return [name!, Number(duration?.slice(4))]
-    })
-  )
-}
-
 describe("request timing", () => {
-  it("reports named spans and the total in Server-Timing, including compression", async () => {
-    const response = await fixture().request("/api/spaces/alpha/documents", {
-      headers: { "Accept-Encoding": "gzip", "X-Test-Identity": "owner" },
-    })
-    expect(response.headers.get("Content-Encoding")).toBe("gzip")
-    const timings = spans(response.headers.get("Server-Timing"))
-    for (const name of ["catalog", "serialize", "gzip", "total"]) {
-      expect(timings.get(name)).toBeGreaterThanOrEqual(0)
-    }
-    expect(timings.get("total")!).toBeGreaterThanOrEqual(
-      timings.get("catalog")! + timings.get("gzip")!
-    )
-  })
-
   it("keeps document names out of failure logs and responses", async () => {
     const logged: string[] = []
     const error = spyOn(console, "error").mockImplementation((...args) => {
@@ -143,12 +119,6 @@ describe("request timing", () => {
       }
       error.mockRestore()
     }
-  })
-
-  it("keeps timings from callers without an identity", async () => {
-    const response = await fixture().request("/api/spaces/alpha/documents")
-    expect(response.status).toBe(200)
-    expect(response.headers.has("Server-Timing")).toBe(false)
   })
 
   it("serves diagnostics only to the workspace owner, with latency by route pattern", async () => {

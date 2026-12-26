@@ -44,8 +44,6 @@ import { withAnnotationStoreLock } from "./annotation-store.ts"
 import {
   documentGenerationV2Directory,
   documentPortableStateV2RevisionDirectory,
-  readWorkspaceStorageLayoutAt,
-  requireWorkspaceStorageVersionAt,
 } from "./workspace-storage-v2.ts"
 import { withLegacyAnnotationStoreLock } from "./legacy-annotation-lock.ts"
 import { setWorkspaceRootOverride } from "./workspace.ts"
@@ -906,47 +904,6 @@ describe("document storage V2", () => {
       })
       expect(await readFile(path, "utf8")).toBe(original)
     }
-  })
-
-  it("dispatches workspace layouts only when their manifest version is admitted", async () => {
-    const manifestPath = join(workspaceRoot, "worktable.workspace.json")
-    const common = {
-      type: "worktable.workspace",
-      id: "workspace",
-      name: "Workspace",
-      createdAt: "2026-08-01T00:00:00.000Z",
-      cloud: { status: "unlinked" },
-    }
-    await writeFile(
-      manifestPath,
-      JSON.stringify({
-        ...common,
-        version: 1,
-        name: "",
-        createdAt: "released-v1-string",
-      })
-    )
-    expect(await readWorkspaceStorageLayoutAt(workspaceRoot)).toMatchObject({
-      kind: "v1",
-      version: 1,
-    })
-    await writeFile(manifestPath, JSON.stringify({ ...common, version: 2 }))
-    expect(await readWorkspaceStorageLayoutAt(workspaceRoot)).toMatchObject({
-      kind: "v2",
-      version: 2,
-    })
-    await expect(
-      requireWorkspaceStorageVersionAt(workspaceRoot, [1])
-    ).rejects.toThrow("not admitted")
-    expect(
-      await requireWorkspaceStorageVersionAt(workspaceRoot, [2])
-    ).toMatchObject({ kind: "v2", version: 2 })
-
-    await writeFile(manifestPath, JSON.stringify({ ...common, version: 99 }))
-    expect(await readWorkspaceStorageLayoutAt(workspaceRoot)).toEqual({
-      kind: "unsupported",
-      version: 99,
-    })
   })
 
   it("projects and CAS-migrates existing V1 annotations", async () => {

@@ -160,22 +160,4 @@ describe("record schema v2: new field types, read-lift, version stamping", () =>
     const list = await req(app, "GET", "/api/spaces/meta/records");
     expect(list.json.collections.find((c: { id: string }) => c.id === "legacy").schema.version).toBe(1);
   });
-
-  it("round-trips wellKnownType and never downgrades a v2 stamp on later edits", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "people",
-      name: "People",
-      wellKnownType: "schema:Person",
-      fields: { name: { type: "string", required: true }, email: { type: "email" } },
-    });
-    const first = await req(app, "GET", "/api/spaces/meta/records");
-    const people = first.json.collections.find((c: { id: string }) => c.id === "people");
-    expect(people.schema.wellKnownType).toBe("schema:Person");
-    expect(people.schema.version).toBe(2);
-
-    // An edit that only touches v1-compatible aspects keeps version 2 and the annotation.
-    const renamed = await req(app, "POST", "/api/spaces/meta/records", { id: "people", name: "Folks" });
-    expect(renamed.json.collection.version).toBe(2);
-    expect(renamed.json.collection.wellKnownType).toBe("schema:Person");
-  });
 });

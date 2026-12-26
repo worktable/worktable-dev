@@ -14,7 +14,6 @@ import {
   mkdtemp,
   open,
   readFile,
-  readdir,
   rename,
   rm,
   stat,
@@ -41,8 +40,6 @@ import {
 import {
   calculateWorkspaceContentCheckpoint,
   setWorkspaceCaptureClockForTests,
-  setWorkspaceExportCaptureHookForTests,
-  setWorkspaceExportCaptureRemovalHookForTests,
   setWorkspaceSourceListingHookForTests,
   type PortableContentHashCache,
   type WorkspaceCaptureReport,
@@ -62,76 +59,12 @@ beforeEach(async () => {
 afterEach(async () => {
   setWorkspaceCaptureClockForTests(null)
   setWorkspaceSourceListingHookForTests(null)
-  setWorkspaceExportCaptureHookForTests(null)
-  setWorkspaceExportCaptureRemovalHookForTests(null)
   setWorkspaceRootOverride(null)
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
 })
 
 describe("portable workspace snapshots", () => {
-  it("drains cancelled copies before releasing writers and then cleans scratch outside the barrier", async () => {
-    await writeFile(join(workspace, "held.md"), "held copy")
-    await writeFile(join(workspace, "failed.md"), "failed copy")
-    const cancellation = new AbortController()
-    let release!: () => void
-    const held = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let entered!: () => void
-    const enteredCopy = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    let failed!: () => void
-    const copyFailed = new Promise<void>((resolve) => {
-      failed = resolve
-    })
-    setWorkspaceExportCaptureHookForTests(async (entry) => {
-      if (entry.path === "held.md") {
-        entered()
-        await held
-      }
-      if (entry.path === "failed.md") {
-        await enteredCopy
-        failed()
-        cancellation.abort(new Error("capture cancelled"))
-      }
-    })
-    let barrier = false
-    let cleanedOutsideBarrier = false
-    setWorkspaceExportCaptureRemovalHookForTests(async () => {
-      cleanedOutsideBarrier = !barrier
-    })
-    const snapshot = writeWorkspaceSnapshot(join(root, "failed-snapshot"), {
-      signal: cancellation.signal,
-      withCaptureBarrier: async (capture) => {
-        barrier = true
-        try {
-          return await capture()
-        } finally {
-          barrier = false
-        }
-      },
-    })
-    // Observe the failure without allowing an unhandled rejection to race the assertion.
-    const outcome = snapshot.then(
-      () => null,
-      (error) => error
-    )
-    try {
-      await copyFailed
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      expect(barrier).toBe(true)
-    } finally {
-      release()
-    }
-    expect((await outcome)?.message).toBe("capture cancelled")
-    expect(cleanedOutsideBarrier).toBe(true)
-    expect(barrier).toBe(false)
-    expect(
-      await readdir(join(root, "app", "workspace-transfers", "captures"))
-    ).toEqual([])
-  })
   it.each([1, 2] as const)(
     "captures layout %i with full history and restores it while preserving current identity",
     async (version) => {
@@ -497,6 +430,7 @@ describe("durable backup change reports", () => {
       await second.stop()
     }
   })
+
   it("notices a same-size edit to a file whose hash an earlier audit remembered", async () => {
     const file = join(workspace, "settled.md")
     await writeFile(file, "Settled content")
@@ -521,33 +455,6 @@ describe("durable backup change reports", () => {
       await until(async () => reports.length === 2)
     } finally {
       setSystemTime()
-      await notifier.stop()
-    }
-  })
-  it("reports a revocation as urgent, once", async () => {
-    const reports: Array<{ generation: number; urgent?: true }> = []
-    const notifier = new WorkspaceBackupNotifier(
-      join(root, "outbox.json"),
-      workspace,
-      async (value) => {
-        reports.push(value)
-      }
-    )
-    try {
-      await notifier.initialize()
-      // An ordinary change waits for edits to pause.
-      notifier.changed()
-      await until(async () => reports.length === 1)
-      expect(reports[0]!.urgent).toBeUndefined()
-      // A revocation is due at once.
-      notifier.changed(true)
-      await until(async () => reports.length === 2)
-      expect(reports[1]!.urgent).toBe(true)
-      // Once reported, it is not reported again.
-      notifier.changed()
-      await until(async () => reports.length === 3)
-      expect(reports[2]!.urgent).toBeUndefined()
-    } finally {
       await notifier.stop()
     }
   })

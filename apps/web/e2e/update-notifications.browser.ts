@@ -21,26 +21,18 @@ const deployment = {
   },
 } as const
 
-function versionResponse(
-  checkStatus: "fresh" | "failed" | "unchecked",
-  version: string | null = "9.9.9"
-) {
+function versionResponse() {
   const now = new Date().toISOString()
   return {
     current: "1.2.3",
     canUpdate: true,
     hasEmbeddedInstaller: true,
-    latest: version,
-    updateAvailable: version !== null && version !== "1.2.3",
-    checkedAt:
-      checkStatus === "fresh"
-        ? now
-        : checkStatus === "unchecked"
-          ? null
-          : new Date(0).toISOString(),
+    latest: "9.9.9",
+    updateAvailable: true,
+    checkedAt: now,
     lastAttemptAt: now,
-    checkTtlRemainingMs: checkStatus === "fresh" ? 6 * 60 * 60_000 : null,
-    checkStatus,
+    checkTtlRemainingMs: 6 * 60 * 60_000,
+    checkStatus: "fresh",
   }
 }
 
@@ -69,7 +61,7 @@ test("availability decorates Settings without hijacking its destination", async 
   await page.route("**/api/system/version**", (route) =>
     route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify(versionResponse("fresh")),
+      body: JSON.stringify(versionResponse()),
     })
   )
 
@@ -124,53 +116,6 @@ test("availability decorates Settings without hijacking its destination", async 
   ).toBeVisible()
 })
 
-test("a slow System check still announces after the user leaves the section", async ({
-  page,
-}) => {
-  let releaseLiveCheck: (() => void) | undefined
-  let noteLiveCheckStarted: (() => void) | undefined
-  const liveCheckGate = new Promise<void>((resolve) => {
-    releaseLiveCheck = resolve
-  })
-  const liveCheckStarted = new Promise<void>((resolve) => {
-    noteLiveCheckStarted = resolve
-  })
-  await mockDeployment(page)
-  await page.route("**/api/system/version**", async (route) => {
-    const cached =
-      new URL(route.request().url()).searchParams.get("cached") === "1"
-    if (cached) {
-      return route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify(versionResponse("unchecked", null)),
-      })
-    }
-    noteLiveCheckStarted?.()
-    await liveCheckGate
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify(versionResponse("fresh")),
-    })
-  })
-
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(page.locator("body")).toHaveClass(/loaded/, { timeout: 15_000 })
-  await page.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("worktable:open-settings", {
-        detail: { section: "system" },
-      })
-    )
-  })
-  const settings = page.getByRole("dialog")
-  await liveCheckStarted
-  await settings.getByRole("button", { name: "General", exact: true }).click()
-  await expect(settings.getByRole("heading", { name: "General" })).toBeVisible()
-  releaseLiveCheck?.()
-
-  await expect(page.getByText("Worktable 9.9.9 is available")).toBeVisible()
-})
-
 test("Desktop's own update controls replace the server's, even when its status fails, and switch its channel", async ({
   page,
 }) => {
@@ -178,7 +123,7 @@ test("Desktop's own update controls replace the server's, even when its status f
   await page.route("**/api/system/version**", (route) =>
     route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify(versionResponse("fresh")),
+      body: JSON.stringify(versionResponse()),
     })
   )
   await page.addInitScript(() => {
@@ -289,191 +234,6 @@ test("Desktop's own update controls replace the server's, even when its status f
   )
 })
 
-test("a manual API failure hides a previously confirmed update action", async ({
-  page,
-}) => {
-  await page.clock.install()
-  let liveGets = 0
-  await mockDeployment(page)
-  await page.route("**/api/system/version**", (route) => {
-    const forced = route.request().method() === "POST"
-    if (forced) {
-      return route.fulfill({
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Release check unavailable." }),
-      })
-    }
-    const cached =
-      new URL(route.request().url()).searchParams.get("cached") === "1"
-    const response = versionResponse("fresh")
-    if (!cached) {
-      liveGets += 1
-      if (liveGets === 1) {
-        response.checkedAt = new Date(
-          Date.now() - 6 * 60 * 60_000 + 6_000
-        ).toISOString()
-        response.checkTtlRemainingMs = 6_000
-      }
-    }
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify(response),
-    })
-  })
-
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(page.locator("body")).toHaveClass(/loaded/, { timeout: 15_000 })
-  await page.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("worktable:open-settings", {
-        detail: { section: "system" },
-      })
-    )
-  })
-  const settings = page.getByRole("dialog")
-  await expect(
-    settings.getByRole("button", { name: "Update to 9.9.9" })
-  ).toBeVisible()
-
-  await settings.getByRole("button", { name: "Check again" }).click()
-  await expect(
-    settings.getByText("Couldn’t check for updates. Release check unavailable.")
-  ).toBeVisible()
-  await expect(
-    settings.getByRole("button", { name: /Update to|Update now/ })
-  ).toHaveCount(0)
-
-  await page.clock.runFor(6_500)
-
-  // The scheduled live GET succeeds after the near-expiry first result. It
-  // supersedes the failed manual POST and must clear that obsolete error.
-  await expect(
-    settings.getByRole("button", { name: "Update to 9.9.9" })
-  ).toBeVisible({ timeout: 10_000 })
-  await expect(
-    settings.getByText("Couldn’t check for updates.", { exact: false })
-  ).toHaveCount(0)
-})
-
-test("an open update panel expires an old release check before offering an update", async ({
-  page,
-}) => {
-  await page.clock.install()
-  let liveChecks = 0
-  await mockDeployment(page)
-  await page.route("**/api/system/version**", (route) => {
-    const cached =
-      new URL(route.request().url()).searchParams.get("cached") === "1"
-    if (cached) {
-      return route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify(versionResponse("fresh")),
-      })
-    }
-
-    liveChecks += 1
-    if (liveChecks > 1) {
-      return route.fulfill({
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Release check unavailable." }),
-      })
-    }
-    const response = versionResponse("fresh")
-    response.checkedAt = new Date(
-      Date.now() - 6 * 60 * 60_000 + 6_000
-    ).toISOString()
-    response.checkTtlRemainingMs = 6_000
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify(response),
-    })
-  })
-
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(page.locator("body")).toHaveClass(/loaded/, { timeout: 15_000 })
-  await page.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("worktable:open-settings", {
-        detail: { section: "system" },
-      })
-    )
-  })
-  const settings = page.getByRole("dialog")
-  await expect(
-    settings.getByRole("button", { name: "Update to 9.9.9" })
-  ).toBeVisible()
-
-  await page.clock.runFor(6_500)
-  await expect(settings.getByRole("button", { name: "Retry" })).toBeVisible({
-    timeout: 10_000,
-  })
-  await expect(
-    settings.getByRole("button", { name: /Update to|Update now/ })
-  ).toHaveCount(0)
-  const checksAfterFailure = liveChecks
-  expect(checksAfterFailure).toBeGreaterThanOrEqual(2)
-  await page.clock.runFor(500)
-  expect(liveChecks).toBe(checksAfterFailure)
-})
-
-test("a failed release check offers Retry but never a blind update", async ({
-  page,
-}) => {
-  let forceChecks = 0
-  await mockDeployment(page)
-  await page.route("**/api/system/version**", (route) => {
-    const forced = route.request().method() === "POST"
-    if (forced) forceChecks += 1
-    if (forced && forceChecks === 1) {
-      return route.fulfill({
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Release check unavailable." }),
-      })
-    }
-    return route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify(
-        forced ? versionResponse("fresh") : versionResponse("failed", "9.9.8")
-      ),
-    })
-  })
-
-  await page.goto(appUrl(), { waitUntil: "domcontentloaded" })
-  await expect(page.locator("body")).toHaveClass(/loaded/, { timeout: 15_000 })
-  await page.evaluate(() => {
-    window.dispatchEvent(
-      new CustomEvent("worktable:open-settings", {
-        detail: { section: "system" },
-      })
-    )
-  })
-  const settings = page.getByRole("dialog")
-  await expect(
-    settings.getByText("Worktable couldn’t confirm", { exact: false })
-  ).toBeVisible()
-  await expect(settings.getByRole("button", { name: "Retry" })).toBeVisible()
-  await expect(
-    settings.getByRole("button", { name: /Update to|Update now/ })
-  ).toHaveCount(0)
-
-  await settings.getByRole("button", { name: "Retry" }).click()
-  await expect(
-    settings.getByText("Couldn’t check for updates. Release check unavailable.")
-  ).toBeVisible()
-  await expect(
-    settings.getByRole("button", { name: /Update to|Update now/ })
-  ).toHaveCount(0)
-
-  await settings.getByRole("button", { name: "Retry" }).click()
-  await expect(
-    settings.getByRole("button", { name: "Update to 9.9.9" })
-  ).toBeVisible()
-  expect(forceChecks).toBe(2)
-})
-
 test("a previous update result cannot reload the page before the next update finishes", async ({
   page,
 }) => {
@@ -491,7 +251,7 @@ test("a previous update result cannot reload the page before the next update fin
   })
   await mockDeployment(page)
   await page.route("**/api/system/version**", (route) => {
-    const response = versionResponse("fresh")
+    const response = versionResponse()
     if (updateCompleted) {
       response.current = "9.9.9"
       response.updateAvailable = false

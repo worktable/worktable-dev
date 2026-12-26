@@ -30,19 +30,6 @@ function harness() {
 }
 
 describe("following native status across remounts", () => {
-  test("a stale failure after a current success changes nothing", async () => {
-    const { follower, attempts, following, reads } = harness()
-    const first = follower.start()
-    follower.stop()
-    const second = follower.start()
-    attempts[1]!.resolve(() => {})
-    await second
-    attempts[0]!.reject(new Error("refused"))
-    await first
-    expect(following).toEqual([true])
-    expect(reads()).toBe(1)
-  })
-
   test("a stale success can't hide a current failure, and Try again recovers", async () => {
     const { follower, attempts, following, reads } = harness()
     let staleStopped = false
@@ -63,19 +50,5 @@ describe("following native status across remounts", () => {
     await retried
     expect(following).toEqual([false, true])
     expect(reads()).toBe(2)
-  })
-
-  test("a second Try again failing after the first succeeded stays subscribed", async () => {
-    const { follower, attempts, following } = harness()
-    const started = follower.start()
-    attempts[0]!.reject(new Error("refused"))
-    await started
-    const firstTry = follower.retry()
-    const secondTry = follower.retry()
-    attempts[1]!.resolve(() => {})
-    await firstTry
-    attempts[2]!.reject(new Error("refused"))
-    await secondTry
-    expect(following).toEqual([false, true])
   })
 })

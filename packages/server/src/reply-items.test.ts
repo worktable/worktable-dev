@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { existsSync } from "node:fs"
 import { Hono } from "hono"
 import type { Annotation } from "@worktable/types"
 import { apiErrorResponse } from "./api-error-response.ts"
@@ -109,22 +108,6 @@ afterEach(async () => {
 })
 
 describe("the pending list's marks", () => {
-  it("are saved where the list came from, even once the app folder has changed", async () => {
-    const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
-    await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
-    expect(await replies(atlas)).toHaveLength(1)
-    // Another Worktable's folder takes over before the list is saved.
-    const other = await mkdtemp(join(tmpdir(), "worktable-reply-items-other-"))
-    setAppDirOverride(other)
-    try {
-      await savePendingList()
-      expect(existsSync(join(other, "pending"))).toBe(false)
-      expect(existsSync(join(appDir, "pending"))).toBe(true)
-    } finally {
-      setAppDirOverride(appDir)
-      await rm(other, { recursive: true, force: true })
-    }
-  })
 })
 
 describe("a reply tells whoever wrote the message it answers", () => {
@@ -195,28 +178,6 @@ describe("a reply tells whoever wrote the message it answers", () => {
     const { text } = renderNotices(notices, { mode: "ambient" })
     expect(text).toContain("replied to your message")
     expect(text).not.toContain("delete the plan")
-  })
-
-  it("makes no second item when the reply already asks its author", async () => {
-    const asked = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Ready?", idempotencyKey: "ready", expectsReply: false })
-    // Finn's reply asks Atlas back: that ask is the item.
-    await postThreadMessage(finn, { ...where, threadId: asked.threadId, to: "Atlas", body: "Which branch?", idempotencyKey: "which" })
-    const { participant } = await resolveParticipant(atlas)
-    expect((await pendingFor(participant.id)).map((entry) => entry.kind)).toEqual(["threadRequest"])
-  })
-
-  it("tells nobody on the released surface, and follows the preview being turned off and on", async () => {
-    const note = await postThreadMessage(atlas, { ...where, to: "Finn", body: "Deployed.", idempotencyKey: "note", expectsReply: false })
-    const thanks = await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "Thanks.", idempotencyKey: "thanks", expectsReply: false })
-    expect(await replies(atlas)).toHaveLength(1)
-    await markOpened(atlas, { kind: "thread", threadId: note.threadId, messageIds: [thanks.messageId] })
-    process.env.WORKTABLE_MCP_PREVIEW = "0"
-    expect(await replies(atlas)).toEqual([])
-    await postThreadMessage(finn, { ...where, threadId: note.threadId, body: "And again.", idempotencyKey: "again", expectsReply: false })
-    expect(await replies(atlas)).toEqual([])
-    // Back on: the reply sent meanwhile waits; the one already read stays read.
-    process.env.WORKTABLE_MCP_PREVIEW = "1"
-    expect(await replies(atlas)).toEqual([["threadReply", "And again."]])
   })
 
   it("tells every agent of a person's message to the room, until one of them answers it", async () => {

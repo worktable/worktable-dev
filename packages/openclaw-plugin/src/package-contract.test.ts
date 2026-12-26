@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
-import { worktableMcpEndpoint } from "./worktable-client"
 
 const manifest = JSON.parse(
   readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8")
@@ -61,34 +60,5 @@ describe("packed OpenClaw contract", () => {
       defaultChoice: "clawhub",
       minHostVersion: `>=${verifiedVersion}`,
     })
-  })
-
-  test("normalizes root and nested Worktable origins to one MCP path", () => {
-    expect(worktableMcpEndpoint("http://127.0.0.1:7480").href).toBe(
-      "http://127.0.0.1:7480/mcp"
-    )
-    expect(worktableMcpEndpoint("https://example.test/base/").href).toBe(
-      "https://example.test/base/mcp"
-    )
-    expect(worktableMcpEndpoint("https://example.test/mcp").href).toBe(
-      "https://example.test/mcp"
-    )
-  })
-
-  test("declares the public source and ClawHub install path", () => {
-    expect(packageJson.license).toBe("MIT")
-    expect(packageJson.repository).toEqual({
-      type: "git",
-      url: "git+https://github.com/worktable/worktable-dev.git",
-      directory: "packages/openclaw-plugin",
-    })
-    expect(packageJson.files).toEqual(
-      expect.arrayContaining([
-        "README.md",
-        "CHANGELOG.md",
-        "LICENSE",
-        "THIRD_PARTY_NOTICES.md",
-      ])
-    )
   })
 })

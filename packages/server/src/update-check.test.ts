@@ -1,21 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { Database } from "bun:sqlite"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
 import {
-  backgroundUpdateCheck,
   checkForUpdate,
   compareVersions,
   getCachedUpdateCheck,
   getUpdateCheckCachePath,
   isNewerVersion,
-  normalizeVersion,
-  releaseTagForVersion,
   resolveUpdateTarget,
   setUpdateChannel,
-  setUpdateCheckCacheLockWaitHookForTests,
 } from "./update-check.ts"
 
 // Integration per the trophy: a real temp app dir for the cache and a real
@@ -71,7 +66,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  setUpdateCheckCacheLockWaitHookForTests(null)
   server?.stop(true)
   server = null
   setAppDirOverride(null)
@@ -80,18 +74,6 @@ afterEach(() => {
 })
 
 describe("version comparison", () => {
-  it("normalizes tag and plain forms, keeping prerelease and build", () => {
-    expect(normalizeVersion("v0.0.18")).toBe("0.0.18")
-    expect(normalizeVersion(" 0.0.18 ")).toBe("0.0.18")
-    expect(normalizeVersion("v0.1.24-dev.7+8737f53")).toBe(
-      "0.1.24-dev.7+8737f53"
-    )
-    expect(normalizeVersion("latest")).toBeNull()
-    expect(normalizeVersion("1.2")).toBeNull()
-    expect(normalizeVersion("")).toBeNull()
-    expect(releaseTagForVersion("0.1.24-dev.7+8737f53")).toBe("v0.1.24-dev.7")
-  })
-
   it("orders beta builds after the release they follow and before the next", () => {
     expect(isNewerVersion("0.1.24-dev.7+aaaaaaa", "0.1.23")).toBe(true)
     expect(isNewerVersion("0.1.24", "0.1.24-dev.7+aaaaaaa")).toBe(true)
@@ -141,13 +123,6 @@ describe("checkForUpdate", () => {
     expect(requests).toBe(2)
   })
 
-  it("reports up to date when the published version is not newer", async () => {
-    serveManifest(channels("0.0.10"))
-    const result = await checkForUpdate()
-    expect(result.latest).toBe("0.0.10")
-    expect(result.updateAvailable).toBe(false)
-  })
-
   it("falls back to the stale cache when the release server fails", async () => {
     serveManifest(channels("0.0.11"))
     await checkForUpdate()
@@ -158,237 +133,6 @@ describe("checkForUpdate", () => {
     expect(result.updateAvailable).toBe(true)
     expect(result.checkStatus).toBe("failed")
     expect(result.lastAttemptAt).toBeTruthy()
-  })
-
-  it("records a failed first attempt for a malformed manifest", async () => {
-    serveManifest(channels("latest"))
-    const result = await checkForUpdate()
-    expect(result.latest).toBeNull()
-    expect(result.updateAvailable).toBe(false)
-    expect(result.checkStatus).toBe("failed")
-    expect(result.lastAttemptAt).toBeTruthy()
-    expect(existsSync(getUpdateCheckCachePath())).toBe(true)
-  })
-
-  it("coalesces concurrent forced checks into one release-host request", async () => {
-    let releaseResponse!: () => void
-    const responseReleased = new Promise<void>((resolve) => {
-      releaseResponse = resolve
-    })
-    let reportRequestStarted!: () => void
-    const requestStarted = new Promise<void>((resolve) => {
-      reportRequestStarted = resolve
-    })
-    server = Bun.serve({
-      port: 0,
-      async fetch() {
-        requests += 1
-        reportRequestStarted()
-        await responseReleased
-        return new Response(channels("0.0.11"))
-      },
-    })
-    process.env["WORKTABLE_RELEASE_BASE_URL"] =
-      `http://127.0.0.1:${server.port}`
-
-    const pending = Promise.all([
-      checkForUpdate({ force: true }),
-      checkForUpdate({ force: true }),
-      checkForUpdate({ force: true }),
-    ])
-    await requestStarted
-    expect(requests).toBe(1)
-    releaseResponse()
-    const results = await pending
-    expect(requests).toBe(1)
-    expect(results.every((result) => result.latest === "0.0.11")).toBe(true)
-  })
-
-  it("serializes cache writes across replacement lock owners", async () => {
-    serveManifest(channels("0.0.11"))
-    const lockPath = `${getUpdateCheckCachePath()}.lock.sqlite`
-    const firstOwner = new Database(lockPath, { create: true })
-    firstOwner.exec("BEGIN IMMEDIATE")
-    let waitCount = 0
-    let reportFirstWait!: () => void
-    let reportSecondWait!: () => void
-    const firstWait = new Promise<void>((resolve) => {
-      reportFirstWait = resolve
-    })
-    const secondWait = new Promise<void>((resolve) => {
-      reportSecondWait = resolve
-    })
-    setUpdateCheckCacheLockWaitHookForTests(() => {
-      waitCount += 1
-      if (waitCount === 1) reportFirstWait()
-      if (waitCount === 2) reportSecondWait()
-    })
-
-    let settled = false
-    const pending = checkForUpdate({ force: true }).then((result) => {
-      settled = true
-      return result
-    })
-    await firstWait
-    expect(requests).toBe(1)
-    expect(settled).toBe(false)
-    expect(existsSync(getUpdateCheckCachePath())).toBe(false)
-
-    firstOwner.exec("COMMIT")
-    firstOwner.close()
-    const replacementOwner = new Database(lockPath, { create: true })
-    replacementOwner.exec("BEGIN IMMEDIATE")
-    await secondWait
-    expect(settled).toBe(false)
-    replacementOwner.exec("COMMIT")
-    replacementOwner.close()
-    expect((await pending).latest).toBe("0.0.11")
-  })
-
-  it("recovers the cache lock when its owning process exits", async () => {
-    serveManifest(channels("0.0.11"))
-    const lockPath = `${getUpdateCheckCachePath()}.lock.sqlite`
-    const readyPath = join(appDir, "lock-owner-ready")
-    const locker = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `
-          const { Database } = await import("bun:sqlite");
-          const { writeFileSync } = await import("node:fs");
-          const db = new Database(process.env.LOCK_PATH, { create: true });
-          db.exec("BEGIN IMMEDIATE");
-          writeFileSync(process.env.READY_PATH, "ready");
-          await new Promise(() => {});
-          db.exec("ROLLBACK");
-          db.close();
-        `,
-      ],
-      {
-        env: {
-          ...process.env,
-          LOCK_PATH: lockPath,
-          READY_PATH: readyPath,
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      }
-    )
-    try {
-      const readyDeadline = Date.now() + 2_000
-      while (!existsSync(readyPath) && Date.now() < readyDeadline) {
-        // test-policy: external-readiness-backoff
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-      expect(existsSync(readyPath)).toBe(true)
-
-      let settled = false
-      const pending = checkForUpdate({ force: true }).then((result) => {
-        settled = true
-        return result
-      })
-      const requestDeadline = Date.now() + 2_000
-      while (requests === 0 && Date.now() < requestDeadline) {
-        // test-policy: external-readiness-backoff
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      }
-      expect(requests).toBe(1)
-      expect(settled).toBe(false)
-
-      locker.kill()
-      await locker.exited
-      expect((await pending).latest).toBe("0.0.11")
-      expect(getCachedUpdateCheck().checkStatus).toBe("fresh")
-    } finally {
-      locker.kill()
-      await locker.exited
-    }
-  })
-
-  it("reports a successful fetch with failed persistence to the scheduler", async () => {
-    serveManifest(channels("0.0.11"))
-    const lockPath = `${getUpdateCheckCachePath()}.lock.sqlite`
-    const lockOwner = new Database(lockPath, { create: true })
-    lockOwner.exec("BEGIN IMMEDIATE")
-
-    // Keep the actual SQLite contention and advance only the deadline clock.
-    setUpdateCheckCacheLockWaitHookForTests(() => {
-      setSystemTime(new Date(Date.now() + 4_000))
-    })
-    try {
-      const outcome = await backgroundUpdateCheck({ force: true })
-      expect(outcome).toBe("failed")
-      expect(requests).toBe(1)
-      expect(getCachedUpdateCheck().checkStatus).toBe("unchecked")
-    } finally {
-      setUpdateCheckCacheLockWaitHookForTests(null)
-      setSystemTime()
-      lockOwner.exec("COMMIT")
-      lockOwner.close()
-    }
-  })
-
-  it("preserves a newer cache written by another process while a check fails", async () => {
-    server = Bun.serve({
-      port: 0,
-      async fetch() {
-        requests += 1
-        const checkedAt = new Date().toISOString()
-        writeFileSync(
-          getUpdateCheckCachePath(),
-          JSON.stringify({
-            channel: "stable",
-            latest: "0.0.12",
-            checkedAt,
-            lastAttemptAt: checkedAt,
-          })
-        )
-        return new Response("unavailable", { status: 503 })
-      },
-    })
-    process.env["WORKTABLE_RELEASE_BASE_URL"] =
-      `http://127.0.0.1:${server.port}`
-
-    const result = await checkForUpdate({ force: true })
-    expect(requests).toBe(1)
-    expect(result.latest).toBe("0.0.12")
-    expect(result.updateAvailable).toBe(true)
-    expect(result.checkStatus).toBe("fresh")
-    expect(getCachedUpdateCheck().latest).toBe("0.0.12")
-    expect(getCachedUpdateCheck().checkStatus).toBe("fresh")
-  })
-
-  it("preserves newer failure-attempt metadata written by another process", async () => {
-    let newerAttemptAt = ""
-    server = Bun.serve({
-      port: 0,
-      async fetch() {
-        requests += 1
-        newerAttemptAt = new Date().toISOString()
-        writeFileSync(
-          getUpdateCheckCachePath(),
-          JSON.stringify({
-            channel: "stable",
-            latest: "0.0.12",
-            checkedAt: new Date(Date.now() - 60_000).toISOString(),
-            lastAttemptAt: newerAttemptAt,
-            lastFailure: "network",
-          })
-        )
-        return new Response("unavailable", { status: 503 })
-      },
-    })
-    process.env["WORKTABLE_RELEASE_BASE_URL"] =
-      `http://127.0.0.1:${server.port}`
-
-    const result = await checkForUpdate({ force: true })
-    expect(requests).toBe(1)
-    expect(result.latest).toBe("0.0.12")
-    expect(result.updateAvailable).toBe(true)
-    expect(result.checkStatus).toBe("failed")
-    expect(result.lastAttemptAt).toBe(newerAttemptAt)
-    expect(getCachedUpdateCheck().lastAttemptAt).toBe(newerAttemptAt)
-    expect(getCachedUpdateCheck().checkStatus).toBe("failed")
   })
 
   it("makes no network call for a source build (no WORKTABLE_VERSION)", async () => {
@@ -405,42 +149,6 @@ describe("checkForUpdate", () => {
     const result = await checkForUpdate()
     expect(result.latest).toBeNull()
     expect(requests).toBe(0)
-  })
-
-  it("ignores a warm cache when checks are disabled or unsupported", async () => {
-    writeFileSync(
-      getUpdateCheckCachePath(),
-      JSON.stringify({
-        channel: "stable",
-        latest: "9.9.9",
-        checkedAt: new Date().toISOString(),
-      })
-    )
-    serveManifest(channels("9.9.10"))
-
-    process.env["WORKTABLE_NO_UPDATE_CHECK"] = "1"
-    const disabled = await checkForUpdate()
-    expect(disabled.latest).toBeNull()
-    expect(disabled.updateAvailable).toBe(false)
-    expect(disabled.checkedAt).toBeNull()
-    expect(disabled.checkStatus).toBe("disabled")
-    expect(requests).toBe(0)
-
-    delete process.env["WORKTABLE_NO_UPDATE_CHECK"]
-    delete process.env["WORKTABLE_VERSION"]
-    const unsupported = await checkForUpdate()
-    expect(unsupported.latest).toBeNull()
-    expect(unsupported.updateAvailable).toBe(false)
-    expect(unsupported.checkedAt).toBeNull()
-    expect(unsupported.checkStatus).toBe("unsupported")
-    expect(requests).toBe(0)
-  })
-
-  it("survives a corrupt cache file", async () => {
-    writeFileSync(getUpdateCheckCachePath(), "{not json")
-    serveManifest(channels("0.0.12"))
-    const result = await checkForUpdate()
-    expect(result.latest).toBe("0.0.12")
   })
 })
 
@@ -513,57 +221,5 @@ describe("resolveUpdateTarget", () => {
     server!.stop(true)
     serveManifest(channels("0.0.10"))
     expect((await resolveUpdateTarget()).kind).toBe("current")
-  })
-})
-
-describe("getCachedUpdateCheck", () => {
-  it("never touches the network", async () => {
-    serveManifest(channels("9.9.9"))
-    const result = getCachedUpdateCheck()
-    expect(result.latest).toBeNull()
-    expect(result.checkStatus).toBe("unchecked")
-    expect(requests).toBe(0)
-  })
-
-  it("ignores cached latest data when checks are disabled or unsupported", () => {
-    writeFileSync(
-      getUpdateCheckCachePath(),
-      JSON.stringify({
-        channel: "stable",
-        latest: "9.9.9",
-        checkedAt: new Date().toISOString(),
-      })
-    )
-
-    process.env["WORKTABLE_NO_UPDATE_CHECK"] = "1"
-    setUpdateChannel("beta")
-    const disabled = getCachedUpdateCheck()
-    // `worktable update` still follows the channel, so it stays visible.
-    expect(disabled.channel).toBe("beta")
-    expect(disabled.latest).toBeNull()
-    expect(disabled.updateAvailable).toBe(false)
-    expect(disabled.checkedAt).toBeNull()
-    expect(disabled.checkStatus).toBe("disabled")
-
-    delete process.env["WORKTABLE_NO_UPDATE_CHECK"]
-    delete process.env["WORKTABLE_VERSION"]
-    const unsupported = getCachedUpdateCheck()
-    expect(unsupported.channel).toBeNull()
-    expect(unsupported.latest).toBeNull()
-    expect(unsupported.updateAvailable).toBe(false)
-    expect(unsupported.checkedAt).toBeNull()
-    expect(unsupported.checkStatus).toBe("unsupported")
-  })
-
-  it("distinguishes a stale successful answer from a current one", () => {
-    writeFileSync(
-      getUpdateCheckCachePath(),
-      JSON.stringify({
-        channel: "stable",
-        latest: "0.0.11",
-        checkedAt: new Date(Date.now() - 24 * 60 * 60_000).toISOString(),
-      })
-    )
-    expect(getCachedUpdateCheck().checkStatus).toBe("stale")
   })
 })

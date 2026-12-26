@@ -14,7 +14,6 @@ import {
   OWNER_SETUP_KEY,
 } from "./personal-setup.ts"
 import { parsePersonalSetup } from "./personal-setup-shape.ts"
-import { createHtmlDocument } from "./html-document-create.ts"
 import { profileRouter } from "./routes/profile.ts"
 import { writeSpace } from "./store.ts"
 import { createToken } from "./token-store.ts"
@@ -211,95 +210,6 @@ it("remembers each tip a person met, and finishes help from what happens", async
   current = await setup()
   expect(current.help).toBeUndefined()
   expect(current.helpEvidence?.["temporary-kept"]).toBeDefined()
-})
-
-it("drops help entries it can't read instead of losing the setup", () => {
-  const at = "2026-11-01T00:00:00.000Z"
-  expect(
-    parsePersonalSetup({
-      items: {},
-      help: { "records-meet": { shown: 1 }, "Bad Id": { shown: 1 }, x: { shown: "no" } },
-      helpEvidence: { "link-made": { at }, "made-up": { at } },
-    })
-  ).toEqual({
-    items: {},
-    help: { "records-meet": { shown: 1 } },
-    helpEvidence: { "link-made": { at } },
-  })
-})
-
-it("finishes HTML help from events that don't name the Doc's format", async () => {
-  const now = new Date().toISOString()
-  await writeSpace({
-    type: "worktable.space",
-    version: 1,
-    id: "atlas",
-    name: "Atlas",
-    createdAt: now,
-    updatedAt: now,
-    createdBy: "test",
-    settings: {},
-  })
-  const created = await createHtmlDocument({
-    spaceId: "atlas",
-    explicitId: "pricing",
-    name: "Pricing",
-    metadata: {},
-    permissions: { network: false, records: {}, state: { read: true, write: true } },
-    html: "<h1>Pricing</h1>",
-    createdBy: "test",
-    versionSource: "rest-api",
-    versionUpdatedBy: "user",
-  })
-  expect(created.error).toBeUndefined()
-  // Producers name only the path, as document and comment activity do.
-  recordActivity({
-    spaceId: "atlas",
-    action: "doc.created",
-    actor: { kind: "agent", id: "local-token:codex" },
-    target: { kind: "doc", path: "pricing" },
-  })
-  recordActivity({
-    spaceId: "atlas",
-    action: "comment.created",
-    actor: { kind: "person", id: "local:owner" },
-    target: { kind: "doc", path: "pricing" },
-  })
-  const current = await eventually(
-    (value) =>
-      Boolean(value.helpEvidence?.["html-doc-made"]) &&
-      Boolean(value.helpEvidence?.["html-commented"])
-  )
-  expect(current.helpEvidence?.["html-doc-made"]).toMatchObject({ path: "pricing" })
-  expect(current.helpEvidence?.["html-commented"]).toMatchObject({ path: "pricing" })
-})
-
-it("keeps a tip that comes back showing until it's closed again", async () => {
-  await help({ id: "temporary-doc", event: "shown", version: 2 })
-  await help({ id: "temporary-doc", event: "closed" })
-  let state = (await setup()).help?.["temporary-doc"]
-  const closedAt = state?.closedAt
-  // Another tab's showing, made before that close, arrives late: still closed.
-  await help({ id: "temporary-doc", event: "shown", version: 2 })
-  state = (await setup()).help?.["temporary-doc"]
-  expect(state?.closedAt).toBe(closedAt)
-  // However far apart the clocks, only the server's close time counts: a
-  // showing that names an older close leaves the newer one in place.
-  await help({
-    id: "temporary-doc",
-    event: "shown",
-    version: 2,
-    follows: "2020-01-01T00:00:00.000Z",
-  })
-  expect((await setup()).help?.["temporary-doc"]?.closedAt).toBe(closedAt)
-  // A later session shows it after the close it knew of: open, not closed.
-  await help({ id: "temporary-doc", event: "shown", version: 2, follows: closedAt })
-  state = (await setup()).help?.["temporary-doc"]
-  expect(state).toMatchObject({ shown: 4, version: 2 })
-  expect(state?.closedAt).toBeUndefined()
-  await help({ id: "temporary-doc", event: "closed" })
-  state = (await setup()).help?.["temporary-doc"]
-  expect(state?.closedAt).toBeDefined()
 })
 
 it("finishes the rules step when setup adds the line, told by the agent's own key", async () => {

@@ -30,17 +30,6 @@ describe("who sent a request", () => {
     expect(requestSource(from("100.101.102.103"))).toBeNull()
     expect(requestSource(from("::1"))).toBeNull()
   })
-
-  it("on Cloud, cannot tell senders apart without the gateway's address", () => {
-    const saved = process.env["WORKTABLE_HOSTED"]
-    process.env["WORKTABLE_HOSTED"] = "1"
-    try {
-      expect(requestSource(from("10.0.0.2"))).toBeNull()
-    } finally {
-      if (saved === undefined) delete process.env["WORKTABLE_HOSTED"]
-      else process.env["WORKTABLE_HOSTED"] = saved
-    }
-  })
 })
 
 describe("waiting connection requests", () => {

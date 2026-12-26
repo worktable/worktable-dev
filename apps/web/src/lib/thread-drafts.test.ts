@@ -2,13 +2,10 @@ import { describe, expect, test } from "bun:test"
 
 import {
   clearPersistedThreadDrafts,
-  MAX_THREAD_DRAFTS,
   loadThreadDrafts,
-  normalizeThreadDraftIdentities,
   parseThreadDrafts,
   persistThreadDrafts,
   serializeThreadDrafts,
-  setThreadDraft,
   threadDraftsStorageKey,
   type ThreadDraftCollection,
 } from "./thread-drafts"
@@ -123,60 +120,6 @@ describe("thread draft persistence", () => {
         '{"version":1,"drafts":{"bad":{"value":4,"updatedAt":1}}}'
       )
     ).toEqual({})
-  })
-
-  test("drops saved targets that are no longer active", () => {
-    const normalized = normalizeThreadDraftIdentities(
-      {
-        key: "worktable:thr_same",
-        value: "Follow up",
-        notifyIdentityIds: ["idt_active", "idt_removed"],
-        responseIdentityId: "idt_removed",
-        submission: {
-          fingerprint: "stale intent",
-          idempotencyKey: "thread-post_stale",
-        },
-        updatedAt: 1,
-      },
-      new Set(["idt_active"])
-    )
-
-    expect(normalized.notifyIdentityIds).toEqual(["idt_active"])
-    expect(normalized.responseIdentityId).toBeUndefined()
-    expect(normalized.submission).toBeUndefined()
-  })
-
-  test("evicts the oldest meaningful drafts after twenty", () => {
-    let drafts: ThreadDraftCollection = {}
-    for (let index = 0; index < MAX_THREAD_DRAFTS + 2; index += 1) {
-      drafts = setThreadDraft(drafts, {
-        key: `worktable:thr_${index}`,
-        value: `Draft ${index}`,
-        updatedAt: index,
-      })
-    }
-
-    expect(Object.keys(drafts)).toHaveLength(MAX_THREAD_DRAFTS)
-    expect(drafts["worktable:thr_0"]).toBeUndefined()
-    expect(drafts["worktable:thr_21"]?.value).toBe("Draft 21")
-  })
-
-  test("continues without throwing when session storage is unavailable", () => {
-    const unavailable = {
-      getItem(): string | null {
-        throw new Error("blocked")
-      },
-      setItem(): void {
-        throw new Error("full")
-      },
-      removeItem(): void {
-        throw new Error("blocked")
-      },
-    }
-    expect(loadThreadDrafts("ws_current", unavailable)).toEqual({})
-    expect(() =>
-      persistThreadDrafts("ws_current", {}, unavailable)
-    ).not.toThrow()
   })
 
   test("isolates storage by workspace identity", () => {

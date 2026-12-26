@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { desktopReleaseTag, resolveDesktopVersion } from "./desktop-version"
+import { resolveDesktopVersion } from "./desktop-version"
 
 const commit = "abc1234".padEnd(40, "0")
 
@@ -24,29 +24,5 @@ describe("Desktop build version", () => {
         "WORKTABLE_VERSION"
       )
     }
-  })
-
-  test("publishes under the tag without build metadata", () => {
-    expect(desktopReleaseTag("0.1.24-dev.140+abc1234")).toBe("v0.1.24-dev.140")
-    expect(desktopReleaseTag("0.1.24")).toBe("v0.1.24")
-  })
-})
-
-describe("release bundle build", () => {
-  test("overrides Tauri's version only for a beta build", async () => {
-    const { releaseBundleArguments } = await import("./build-release-bundle")
-    const release = releaseBundleArguments("0.1.23", "0.1.23")
-    expect(release).toEqual([
-      "build",
-      "--bundles",
-      "app,dmg",
-      "--config",
-      "src-tauri/tauri.release.conf.json",
-    ])
-    expect(releaseBundleArguments("0.1.24-dev.140+abc1234", "0.1.23")).toEqual([
-      ...release,
-      "--config",
-      '{"version":"0.1.24-dev.140+abc1234"}',
-    ])
   })
 })

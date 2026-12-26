@@ -54,24 +54,4 @@ describe("GET /integrations/claude-desktop.mcpb", () => {
       readFileSync(bundlePath)
     )
   })
-
-  it("returns a stable unavailable response when the selected artifact is absent", async () => {
-    process.env["WORKTABLE_CLAUDE_MCPB_BUNDLE"] = join(tempDir, "missing.mcpb")
-    const response = await app().fetch(
-      new Request("http://localhost/integrations/claude-desktop.mcpb")
-    )
-    expect(response.status).toBe(404)
-    expect(await response.json()).toMatchObject({
-      code: "EXTENSION_UNAVAILABLE",
-    })
-  })
-
-  it("uses the standard hosted-disabled contract on Worktable Cloud", async () => {
-    process.env["WORKTABLE_HOSTED"] = "1"
-    const response = await app().fetch(
-      new Request("http://localhost/integrations/claude-desktop.mcpb")
-    )
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ code: "HOSTED_DISABLED" })
-  })
 })

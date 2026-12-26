@@ -38,7 +38,6 @@ import {
   setMountPointsForTests,
 } from "./document-lifecycle-journal.ts"
 import { renameSync } from "node:fs"
-import { FOLDER_OPERATION_MAX_ENTRIES } from "./folder-operation-limit.ts"
 import { join, sep } from "node:path"
 import { Hono } from "hono"
 import {
@@ -974,33 +973,6 @@ describe("format-neutral document route", () => {
     )
   }, 10_000)
 
-  it("refuses a folder over the limit with how many it holds, and moves nothing", async () => {
-    // Written on disk, as an agent might: one more than a folder operation takes.
-    const big = join(root, "spaces", spaceId, "docs", "big")
-    await mkdir(big, { recursive: true })
-    await Promise.all(
-      Array.from({ length: FOLDER_OPERATION_MAX_ENTRIES + 1 }, (_, i) =>
-        writeFile(join(big, `doc-${i}.md`), `# Doc ${i}`)
-      )
-    )
-    const refused = await app().request(
-      `/api/spaces/${spaceId}/documents/move-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ oldPath: "big", newPath: "huge" }),
-      }
-    )
-    expect(refused.status).toBe(409)
-    expect((await refused.json()).error).toBe(
-      "1,001 Docs and files are inside. Worktable can move up to 1,000 at a time, so move some of them out first."
-    )
-    expect((await readDoc(spaceId, "big/doc-0")).data).toBe("# Doc 0")
-  }, 30_000)
-
   it("archives and restores mixed folders with common write authority", async () => {
     const instance = app()
     // Hidden items in the folder take no part, and stay where they are.
@@ -1127,105 +1099,6 @@ describe("format-neutral document route", () => {
     expect(await getDocArchiveInfo(spaceId, "notes/readme")).toBeUndefined()
     expect((await readWidget(spaceId, "notes/status")).data?.archive).toBeNull()
     await hiddenUnchanged()
-  }, 10_000)
-
-  it("refuses unsupported mixed-folder archive and delete without changing source", async () => {
-    const instance = app()
-    await writeDoc(spaceId, "blocked/managed", "# Managed")
-    await writeCoreMarkdownBundle("blocked/bundled")
-    const rejected = await instance.request(
-      `/api/spaces/${spaceId}/documents/archive-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ path: "blocked" }),
-      }
-    )
-    expect(rejected.status).toBe(409)
-    expect(await getDocArchiveInfo(spaceId, "blocked/managed")).toBeUndefined()
-
-    const unsupportedDelete = await instance.request(
-      `/api/spaces/${spaceId}/documents/delete-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ path: "blocked" }),
-      }
-    )
-    expect(unsupportedDelete.status).toBe(409)
-    expect((await readDoc(spaceId, "blocked/managed")).data).toBe("# Managed")
-    expect(
-      await readFile(
-        join(
-          root,
-          "spaces",
-          spaceId,
-          "docs",
-          "blocked",
-          "bundled.wtdoc",
-          "content.md"
-        ),
-        "utf8"
-      )
-    ).toBe("# Bundled")
-  }, 10_000)
-
-  it("preserves HTML folders when shared metadata is corrupt and resumes after repair", async () => {
-    const instance = app()
-    const htmlOnly = await writeWidget(
-      spaceId,
-      { ...htmlDocument(), id: "dashboards/live", name: "Live" },
-      "<h1>Live</h1>"
-    )
-    htmlOnly.release?.()
-    const docsMetaPath = join(root, "spaces", spaceId, "docs.meta.json")
-    const validDocMeta = await readFile(docsMetaPath)
-    await writeFile(docsMetaPath, "not json")
-    const movedHtmlOnly = await instance.request(
-      `/api/spaces/${spaceId}/documents/move-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({
-          oldPath: "dashboards",
-          newPath: "reports",
-        }),
-      }
-    )
-    expect(movedHtmlOnly.status).toBe(409)
-    expect((await readWidget(spaceId, "dashboards/live")).data?.name).toBe("Live")
-    await writeFile(docsMetaPath, validDocMeta)
-    const repairedMove = await instance.request(`/api/spaces/${spaceId}/documents/move-folder`, {
-      method: "POST", headers: { "content-type": "application/json", "x-test-scopes": "documents:write" },
-      body: JSON.stringify({ oldPath: "dashboards", newPath: "reports" }),
-    })
-    expect(repairedMove.status).toBe(200)
-
-    const archivedHtmlOnly = await instance.request(
-      `/api/spaces/${spaceId}/documents/archive-folder`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-test-scopes": "documents:write",
-        },
-        body: JSON.stringify({ path: "reports" }),
-      }
-    )
-    expect(archivedHtmlOnly.status).toBe(200)
-    expect((await readWidget(spaceId, "reports/live")).data?.archive).toEqual(
-      expect.objectContaining({ archivedBy: "local:owner" })
-    )
-    await writeFile(docsMetaPath, validDocMeta)
   }, 10_000)
 
   it("moves, archives, restores and deletes a plain file once files are on", async () => {

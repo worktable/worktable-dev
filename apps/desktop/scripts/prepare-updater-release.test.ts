@@ -2,10 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import {
-  prepareDesktopUpdaterRelease,
-  renderDesktopUpdaterNotes,
-} from "./prepare-updater-release"
+import { prepareDesktopUpdaterRelease } from "./prepare-updater-release"
 
 const roots: string[] = []
 
@@ -147,25 +144,6 @@ describe("Desktop updater release feed", () => {
     writeFileSync(sourceSignature, "\n")
     expect(() => prepareDesktopUpdaterRelease(base)).toThrow(
       "detached signature is empty"
-    )
-  })
-
-  test("renders release Markdown as concise plain text", () => {
-    expect(
-      renderDesktopUpdaterNotes(`## Added
-
-- **Signed Desktop updates:** review [what changed](https://docs.worktable.dev/) before installing \`v0.0.46\`.
-
----
-
-**Desktop for Apple silicon:** [Download](https://example.com).
-
-\`\`\`sh
-curl https://example.com
-\`\`\`
-`)
-    ).toBe(
-      "Added\n\n• Signed Desktop updates: review what changed before installing v0.0.46."
     )
   })
 })

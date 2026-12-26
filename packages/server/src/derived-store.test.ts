@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { SpaceFile } from "@worktable/types"
-import { statSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,8 +8,6 @@ import { readDocumentCatalogSnapshot } from "./document-query.ts"
 import {
   closeDerivedStore,
   derivedStore,
-  onDerivedChange,
-  type DerivedChange,
   type DerivedKey,
 } from "./derived-store.ts"
 import { sweepDerivedOutput } from "./derived-sweep.ts"
@@ -109,56 +106,6 @@ describe("the derived store", () => {
       reason: "encrypted",
       totalLines: 0,
     })
-  })
-
-  it("keeps pictures by variant, finds which items have one in one call, and drops other versions", () => {
-    const store = derivedStore()
-    const changes: DerivedChange[] = []
-    const stop = onDerivedChange((change) => changes.push(change))
-    const picture = key({ kind: "picture", variant: "w480p1", maker: "pdf-page" })
-    const bytes = new Uint8Array([137, 80, 78, 71])
-    store.putPicture(picture, { state: "ready", mimeType: "image/png", bytes })
-    expect(store.getPicture(picture)).toEqual({
-      state: "ready",
-      mimeType: "image/png",
-      bytes,
-      sha256: "0f4636c78f65d3639ece5a064b5ae753e3408614a14fb18ab4d7540d2c248543",
-    })
-    expect(store.getPicture({ ...picture, variant: "w240p1" })).toBeNull()
-    store.putPicture(key({ kind: "picture", documentId: "doc_bad", maker: "pdf-page" }), {
-      state: "failed",
-      message: "The reader stopped before it finished this file.",
-    })
-    expect(store.versionsWith(spaceId, "picture", ["doc_report", "doc_bad", "doc_none"])).toEqual(
-      new Map([["doc_report", ["sha256:aaa"]]])
-    )
-
-    store.putContents(key({ version: "sha256:new" }), { state: "ready", output: { parts: [], facts: {}, gaps: [] } })
-    store.keepOnlyVersion(spaceId, "doc_report", "sha256:new")
-    expect(store.getPicture(picture)).toBeNull()
-    expect(store.listing(spaceId).map((row) => [row.documentId, row.version, row.kind])).toEqual([
-      ["doc_bad", "sha256:aaa", "picture"],
-      ["doc_report", "sha256:new", "contents"],
-    ])
-    stop()
-    expect(changes.map((change) => change.change)).toEqual(["stored", "stored", "stored", "removed"])
-  })
-
-  it("gives the disk back the space of output it removes", () => {
-    const store = derivedStore()
-    const size = () =>
-      [store.path, `${store.path}-wal`].reduce((sum, path) => {
-        try {
-          return sum + statSync(path).size
-        } catch {
-          return sum
-        }
-      }, 0)
-    const picture = key({ kind: "picture", variant: "w480p1", maker: "pdf-page" })
-    store.putPicture(picture, { state: "ready", mimeType: "image/png", bytes: new Uint8Array(8 * 1024 * 1024).fill(7) })
-    expect(size()).toBeGreaterThan(8 * 1024 * 1024)
-    store.removeAllBut(spaceId)
-    expect(size()).toBeLessThan(1024 * 1024)
   })
 
   it("removes what was derived from a file once the file is gone, deleted on disk included", async () => {

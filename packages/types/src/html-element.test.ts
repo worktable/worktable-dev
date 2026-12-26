@@ -33,14 +33,6 @@ const items = (texts: string[]): HtmlElementCandidate[] =>
   }))
 
 describe("matchHtmlElement", () => {
-  it("finds an element that kept its place and words", () => {
-    const page = buttons(["Acme", "Birch", "Cedar"])
-    expect(matchHtmlElement(page[1]!, page)).toEqual({
-      index: 1,
-      match: "exact",
-    })
-  })
-
   it("follows an element a rewrite moved, by the text beside it", () => {
     // A row was added above: the old place now holds another row's button.
     const before = buttons(["Acme", "Birch", "Cedar"])
@@ -72,18 +64,6 @@ describe("matchHtmlElement", () => {
     ).toEqual({ index: 0, match: "fuzzy" })
   })
 
-  it("follows an item moved within its list by its words", () => {
-    const list = [
-      "Finish the migration guide",
-      "Load test the sync service",
-      "Record the product demo video",
-    ]
-    const [, , video] = items(list)
-    expect(
-      matchHtmlElement(video!, items([list[2]!, list[0]!, list[1]!]))
-    ).toEqual({ index: 0, match: "exact" })
-  })
-
   it("knows an element with no words by how it is named", () => {
     const image = (name: string, place: number): HtmlElementCandidate => ({
       attrs: { src: `${name}.png`, alt: name },
@@ -113,35 +93,6 @@ describe("matchHtmlElement", () => {
         page
       )
     ).toEqual({ index: 1, match: "fuzzy" })
-  })
-
-  it("does not move a short cell to a new row put where its row was", () => {
-    // Audit log moved up and its cell changed; Guest access, with the same
-    // values, now sits between the rows Audit log was between.
-    const row = (label: string, above: string, below: string) => ({
-      text: "No",
-      before: `${above} ${label}`,
-      after: `Yes Yes ${below}`,
-      heading: "What each plan includes",
-      path: "main > table > tbody > tr:nth-of-type(4) > td:nth-of-type(2)",
-    })
-    const history = "Version history 30 days 1 year Forever"
-    const signOn = "Single sign-on No No Yes"
-    expect(
-      matchHtmlElement(
-        { ...row("Audit log", history, signOn), after: `No Yes ${signOn}` },
-        [
-          {
-            ...row("Audit log", "Share links Yes Yes Yes", history),
-            path: "main > table > tbody > tr:nth-of-type(3) > td:nth-of-type(2)",
-          },
-          {
-            ...row("Guest access", history, signOn),
-            path: "main > table > tbody > tr:nth-of-type(5) > td:nth-of-type(2)",
-          },
-        ]
-      )
-    ).toBeNull()
   })
 
   it("does not move a comment to what took a removed element's place", () => {

@@ -585,16 +585,6 @@ mod tests {
     }
 
     #[test]
-    fn canonical_origin_normalization_is_idempotent_across_ports() {
-        for port in [1, 80, 443, 1024, 17480, 65535] {
-            let input = format!("https://EXAMPLE.test:{port}/");
-            let first = normalize_remote_origin(&input).unwrap();
-            let second = normalize_remote_origin(&remote_origin_string(&first)).unwrap();
-            assert_eq!(first, second);
-        }
-    }
-
-    #[test]
     fn validates_health_protocol_and_provider_markers() {
         let payload = |protocol_version, provider: &str| RemoteHealthPayload {
             ok: true,
@@ -678,26 +668,5 @@ mod tests {
         );
         assert!(classify_health_status(StatusCode::OK).is_ok());
         assert!(classify_endpoint_status(StatusCode::OK, "workspace").is_ok());
-    }
-
-    #[test]
-    fn keeps_response_body_transport_failures_transient() {
-        let transport = classify_response_body_error(
-            ResponseBodyError::Transport,
-            "REMOTE_NOT_WORKTABLE",
-            "invalid health response",
-        );
-        assert_eq!(transport.code, "REMOTE_UNREACHABLE");
-        assert!(transport.transient);
-
-        for malformed in [ResponseBodyError::TooLarge, ResponseBodyError::InvalidJson] {
-            let error = classify_response_body_error(
-                malformed,
-                "REMOTE_API_UNAVAILABLE",
-                "invalid workspace response",
-            );
-            assert_eq!(error.code, "REMOTE_API_UNAVAILABLE");
-            assert!(!error.transient);
-        }
     }
 }

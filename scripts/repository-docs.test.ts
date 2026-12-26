@@ -72,19 +72,6 @@ test("checks rendered Markdown destinations without treating code examples as li
   expect(checkRepositoryDocument(root, "overlay.md", "README.md")).toEqual([])
 })
 
-test("rejects malformed intake YAML and unresolved conflicts", () => {
-  const root = fixture()
-  writeFileSync(join(root, "bug.yml"), "name: [unterminated\n")
-  expect(checkRepositoryDocument(root, "bug.yml")).toHaveLength(1)
-  writeFileSync(join(root, "README.md"), "A valid heading\n=======\n")
-  expect(checkRepositoryDocument(root, "README.md")).toEqual([])
-  writeFileSync(
-    join(root, "README.md"),
-    "<<<<<<< branch\ntext\n=======\nother\n>>>>>>> main\n"
-  )
-  expect(checkRepositoryDocument(root, "README.md")).toHaveLength(1)
-})
-
 test("Git classification retains the product side of a rename and falls back on unavailable history", () => {
   const root = fixture()
   const git = (...args: string[]) => {

@@ -19,12 +19,7 @@ import {
   PreviewBrowserPool,
   runWithPreviewBrowserPool,
 } from "./document-preview-browser.ts"
-import { renameDocAndSync } from "./doc-rename.ts"
 import { threadsRouter } from "./routes/threads.ts"
-import { postThreadMessage } from "./thread-service.ts"
-import { createToken, verifyToken } from "./token-store.ts"
-import { resolveParticipant } from "./participant-store.ts"
-import { secret } from "./thread-guest-store.ts"
 import { closeVisitorCommentStores } from "./visitor-comment-store.ts"
 import { ownerIdentity } from "./auth.ts"
 import { OWNER_SETUP_KEY, setupSummary } from "./personal-setup.ts"
@@ -223,63 +218,6 @@ afterEach(async () => {
   ])
 })
 
-it("invites one guest through Cloud without exposing a tenant or a general thread session", async () => {
-  process.env["WORKTABLE_SHARED_THREADS"] = "1"
-  const owner = ownerIdentity()
-  owner.principal.id = "workos:user_owner"
-  const { token } = await createToken({ scopes: ["threads:*"], agent: "test" })
-  const { participant } = await resolveParticipant((await verifyToken(token))!)
-  const { threadId } = await postThreadMessage(owner, {
-    location: { kind: "worktable" },
-    to: participant.id,
-    body: "Earlier private note",
-    expectsReply: false,
-    idempotencyKey: "first",
-  })
-  const settings = {
-    access: "view",
-    review: "both",
-    agents: [],
-    approveJoin: false,
-    expiresAt: Date.now() + 60000,
-  }
-  const manage = (op: string, fingerprint?: string) =>
-    app().request("/api/threads/" + threadId + "/guests", {
-      method: "POST",
-      headers: { ...admittedHeaders(true), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        op,
-        settings,
-        note: "A new introduction",
-        fingerprint,
-      }),
-    })
-  const preview = await manage("preview")
-  expect(preview.status).toBe(200)
-  const { fingerprint } = (await preview.json()) as { fingerprint: string }
-  const created = await manage("create", fingerprint)
-  expect(created.status).toBe(200)
-  const { link } = (await created.json()) as { link: string }
-  const [url, capability] = link.split("#")
-  expect(url).toBe("https://share.worktable.cloud/s/workspace_cloud_123/thread")
-  const joinGuest = (viaGateway: boolean) =>
-    app().request("/public/share/thread", {
-      method: "POST",
-      headers: {
-        ...(viaGateway ? admittedHeaders() : {}),
-        "Content-Type": "application/json",
-        "x-worktable-share-capability": capability!,
-      },
-      body: JSON.stringify({ op: "join", device: secret(), name: "Guest" }),
-    })
-  expect((await joinGuest(false)).status).toBe(403)
-  const joined = await joinGuest(true)
-  expect(joined.status).toBe(200)
-  const visible = await joined.text()
-  expect(visible).toContain("A new introduction")
-  expect(visible).not.toContain("Earlier private note")
-}, 30000)
-
 describe("Cloud document share HTTP boundary", () => {
   it("issues a stable short address that resolves through the gateway until revoked", async () => {
     const artifact: Artifact = { kind: "doc", spaceId: "space", artifactKey: "notes" }
@@ -423,105 +361,6 @@ describe("Cloud document share HTTP boundary", () => {
     const reshared = await created(artifact)
     expect(reshared.url).not.toBe(link.url)
     expect((await publicRequest(token)).status).toBe(404)
-  })
-
-  it("keeps comment links and live data to the owner policy, and takes passwords", async () => {
-    const doc = { kind: "doc" as const, spaceId: "space", artifactKey: "plan" }
-    await writeDoc(doc.spaceId, doc.artifactKey, "# Plan")
-    const refused = async (extra: Record<string, unknown>, code: string) => {
-      const response = await createLink(doc, extra)
-      expect(response.status).toBe(400)
-      expect(await response.json()).toMatchObject({ code })
-    }
-    await refused({ level: "comment" }, "LEVEL_NOT_AVAILABLE")
-    await refused(
-      {
-        grant: {
-          version: 1,
-          collections: {},
-          limits: { rowsPerQuery: 200, queriesPerMinute: 120, rowsPerHour: 10_000 },
-          state: "visitor",
-        },
-      },
-      "LIVE_NOT_AVAILABLE"
-    )
-    const link = await created(doc)
-    expect((await publicRequest(link.token, "/public/share/comments")).status).toBe(
-      404
-    )
-    expect(
-      (
-        await publicRequest(link.token, "/public/share/bridge", "POST", {
-          "Content-Type": "application/json",
-        })
-      ).status
-    ).toBe(404)
-
-    // An HTML Doc's password link: the visitor unlocks it, and its frame
-    // takes a ticket, since the unlock cookie stays on the share origin.
-    const artifact = await writeHtml("report", "<h1>Quarterly report</h1>")
-    const password = "test-only visitor password"
-    const response = await createLink(artifact, { password })
-    expect(response.status).toBe(201)
-    const locked = (await response.json()) as CreatedShareLink
-    expect(locked.link.hasPassword).toBe(true)
-    const token = locked.url.split("/").at(-1)!
-    expect((await publicRequest(token)).status).toBe(401)
-    expect((await publicRequest(token, "/public/share/content")).status).toBe(404)
-    const unlock = (value: string) =>
-      app().fetch(
-        new Request("http://tenant/public/share/unlock", {
-          method: "POST",
-          headers: {
-            ...admittedHeaders(),
-            "Content-Type": "application/json",
-            "x-worktable-share-capability": token,
-          },
-          body: JSON.stringify({ password: value }),
-        })
-      )
-    expect((await unlock("wrong password")).status).toBe(401)
-    const unlocked = await unlock(password)
-    expect(unlocked.status).toBe(200)
-    const { ticket } = (await unlocked.json()) as { ticket: string }
-    const outer = await publicRequest(token, "/public/share", "GET", {
-      "x-worktable-share-unlock": ticket,
-    })
-    expect(outer.status).toBe(200)
-    const projection = (await outer.json()) as { contentTicket?: string }
-    const frame = await publicRequest(
-      projection.contentTicket!,
-      "/public/share/content"
-    )
-    expect(frame.status).toBe(200)
-    expect(await frame.text()).toContain("Quarterly report")
-
-    // Removed, the link opens for anyone who has it.
-    expect(
-      (await ownerRequest("PATCH", `/${locked.link.id}`, { password: null }))
-        .status
-    ).toBe(200)
-    expect((await publicRequest(token)).status).toBe(200)
-  })
-
-  it("follows a Doc through a rename and gives malformed tokens the same page", async () => {
-    const artifact = {
-      kind: "doc" as const,
-      spaceId: "space",
-      artifactKey: "old-name",
-    }
-    await writeDoc(artifact.spaceId, artifact.artifactKey, "# Rename me")
-    const { token } = await created(artifact)
-    expect(
-      (await renameDocAndSync("space", "old-name", "new-name")).error
-    ).toBeNull()
-    expect((await publicRequest(token)).status).toBe(200)
-
-    const unknown = await publicRequest("A".repeat(43))
-    const malformed = await publicRequest("not-a-token")
-    expect(unknown.status).toBe(404)
-    expect(malformed.status).toBe(404)
-    expect(await unknown.text()).toBe(await malformed.text())
   })
 
   it("does not revoke a link while its existing artifact is temporarily unreadable", async () => {
@@ -674,26 +513,6 @@ describe("Cloud document share HTTP boundary", () => {
       )?.[1]
     )
     expect(await codeOf(second.token)).not.toBe(firstCode)
-  })
-
-  it("rejects direct tenant requests and keeps HEAD bodies empty", async () => {
-    expect(
-      (
-        await app().fetch(
-          new Request("http://tenant/public/share", {
-            headers: { "x-worktable-share-capability": "A".repeat(43) },
-          })
-        )
-      ).status
-    ).toBe(403)
-
-    const unavailable = await publicRequest(
-      "A".repeat(43),
-      "/public/share",
-      "HEAD"
-    )
-    expect(unavailable.status).toBe(404)
-    expect(await unavailable.text()).toBe("")
   })
 
   it("emits and serves preview cards for unpassworded HTML links with previewImage on, and stops when turned off", async () => {

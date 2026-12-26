@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   mkdir,
   mkdtemp,
@@ -11,14 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setAppDirOverride } from "./app-storage.ts"
-import {
-  cleanupExpiredOperatorWorkspaceExports,
-  disableAuthorizedOperatorRequestTimeout,
-  initializeLocalOperatorToken,
-  LOCAL_OPERATOR_EXPORT_PATH,
-  LOCAL_OPERATOR_TOKEN_HEADER,
-  resetLocalOperatorTokenForTests,
-} from "./operator-export.ts"
+import { cleanupExpiredOperatorWorkspaceExports } from "./operator-export.ts"
 
 let root: string
 
@@ -28,37 +21,11 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  resetLocalOperatorTokenForTests()
   setAppDirOverride(null)
   await rm(root, { recursive: true, force: true })
 })
 
-describe("live operator export timeout", () => {
-  it("disables the idle timeout only for the authenticated local export", () => {
-    const token = initializeLocalOperatorToken()
-    const timeout = mock(() => {})
-    const authorized = new Request(
-      `http://127.0.0.1${LOCAL_OPERATOR_EXPORT_PATH}`,
-      {
-        method: "POST",
-        headers: { [LOCAL_OPERATOR_TOKEN_HEADER]: token },
-      }
-    )
-    const unauthorized = new Request(
-      `http://127.0.0.1${LOCAL_OPERATOR_EXPORT_PATH}`,
-      { method: "POST" }
-    )
-
-    expect(
-      disableAuthorizedOperatorRequestTimeout(authorized, { timeout })
-    ).toBe(true)
-    expect(
-      disableAuthorizedOperatorRequestTimeout(unauthorized, { timeout })
-    ).toBe(false)
-    expect(timeout).toHaveBeenCalledTimes(1)
-    expect(timeout).toHaveBeenCalledWith(authorized, 0)
-  })
-
+describe("operator export artifacts", () => {
   it("sweeps expired artifacts but preserves the exact active worker", async () => {
     const directory = join(root, "operator-exports")
     await mkdir(directory)

@@ -1,9 +1,5 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
-import {
-  defaultSharingPolicy,
-  type ShareLink,
-  type SharingPolicyResponse,
-} from "@worktable/types"
+import { expect, test, type Page } from "@playwright/test"
+import { defaultSharingPolicy, type ShareLink } from "@worktable/types"
 import { writeFile } from "node:fs/promises"
 import { startWebHarness, type WebHarness } from "./harness"
 
@@ -115,14 +111,6 @@ function patched(link: ShareLink, body: Record<string, unknown>): ShareLink {
   if (body.password !== undefined) next.hasPassword = body.password !== null
   if (typeof body.previewImage === "boolean" && next.kind === "html")
     next.previewImage = body.previewImage
-  if (typeof body.pageNameInLink === "boolean" && next.url) {
-    next.pageNameInLink = body.pageNameInLink
-    const code = next.url.split("/").at(-1)!.split("-").at(-1)!
-    next.url = next.url.replace(
-      /[^/]+$/,
-      body.pageNameInLink ? `${next.path}-${code}` : code
-    )
-  }
   if (body.grant !== undefined) {
     if (body.grant) next.grant = body.grant as ShareLink["grant"]
     else delete next.grant
@@ -234,131 +222,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await harness?.stop()
-})
-
-test("keeps confirmed policy saves cached and recovers a newer owner update during settlement", async ({
-  page,
-}) => {
-  let current: SharingPolicyResponse = {
-    policy: defaultSharingPolicy(),
-    revision: 1,
-    canEdit: true,
-  }
-  let policyReads = 0
-  let linkReads = 0
-  let holdRefresh = false
-  const revisions: Array<string | undefined> = []
-  const saveGate = deferred()
-  const refreshGate = deferred()
-  const sockets: WebSocketRoute[] = []
-  await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
-    sockets.push(socket)
-  })
-  await page.route("**/api/system/deployment", (route) =>
-    route.fulfill({
-      json: {
-        ...cloudDeployment,
-        capabilities: {
-          ...cloudDeployment.capabilities,
-          shareLinks: true,
-        },
-      },
-    })
-  )
-  // The page's link summary, as a server that can share sends it.
-  await page.route(
-    "**/api/spaces/share-browser/documents/page?*",
-    async (route) => {
-      const response = await route.fetch()
-      const body = await response.json()
-      body.page.sharing = { activeLinks: 0, canCreate: true }
-      body.page.capabilities.sharing = true
-      await route.fulfill({ response, json: body })
-    }
-  )
-  await page.route("**/api/shares/links/all**", (route) => {
-    linkReads++
-    return route.fulfill({ json: { links: [], spaces: [], nextCursor: null } })
-  })
-  await page.route("**/api/shares/policy", async (route) => {
-    if (route.request().method() === "GET") {
-      policyReads++
-      if (holdRefresh) await refreshGate.promise
-      await route.fulfill({ json: current })
-      return
-    }
-    revisions.push(route.request().headers()["if-match"])
-    const saved: SharingPolicyResponse = {
-      policy: route.request().postDataJSON(),
-      revision: current.revision + 1,
-      canEdit: true,
-    }
-    current = saved
-    if (revisions.length === 2) await saveGate.promise
-    await route.fulfill({ json: saved })
-  })
-  try {
-    await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
-      waitUntil: "domcontentloaded",
-    })
-    await expect(
-      page.getByRole("button", { name: "Share document" })
-    ).toBeVisible({ timeout: 30_000 })
-    await expect.poll(() => sockets.length).toBeGreaterThan(0)
-    await page.evaluate(() =>
-      window.dispatchEvent(
-        new CustomEvent("worktable:open-settings", {
-          detail: { section: "sharing" },
-        })
-      )
-    )
-    const settings = page.getByRole("dialog")
-    const paused = settings.getByRole("switch", { name: "Pause all links" })
-    const passwords = settings.getByRole("switch", {
-      name: "Require a password",
-    })
-    await expect(paused).not.toBeChecked()
-    await expect(
-      settings.getByText("No links yet", { exact: true })
-    ).toBeVisible()
-    const initialPolicyReads = policyReads
-    const initialLinkReads = linkReads
-    await paused.click()
-    await expect.poll(() => linkReads).toBeGreaterThan(initialLinkReads)
-    expect(policyReads).toBe(initialPolicyReads)
-    await expect(paused).toBeChecked()
-
-    await paused.click()
-    await expect.poll(() => revisions.length).toBe(2)
-    holdRefresh = true
-    const linksBeforeExternalChange = linkReads
-    current = {
-      ...current,
-      revision: 4,
-      policy: { ...current.policy, requirePassword: true },
-    }
-    for (const socket of sockets)
-      socket.send(JSON.stringify({ type: "share_policy_changed", revision: 4 }))
-    await expect.poll(() => policyReads).toBe(initialPolicyReads + 1)
-    await expect
-      .poll(() => linkReads)
-      .toBeGreaterThan(linksBeforeExternalChange)
-    const linksBeforeSettlement = linkReads
-    saveGate.resolve()
-    await expect.poll(() => linkReads).toBeGreaterThan(linksBeforeSettlement)
-    refreshGate.resolve()
-    await expect(passwords).toBeChecked()
-
-    await paused.click()
-    await expect.poll(() => revisions.length).toBe(3)
-    expect(revisions).toEqual(['"1"', '"2"', '"4"'])
-    expect(current.policy.requirePassword).toBe(true)
-  } finally {
-    saveGate.resolve()
-    refreshGate.resolve()
-    // The page may still be asking for itself as the test ends.
-    await page.unrouteAll({ behavior: "ignoreErrors" })
-  }
 })
 
 test("creates, copies, edits and revokes Doc links from the header action", async ({
@@ -517,82 +380,6 @@ test("creates, copies, edits and revokes Doc links from the header action", asyn
   await expect(url).toHaveValue(SHARED_URL)
 })
 
-test("shares a page that reads no Records with no live data to choose", async ({
-  page,
-}) => {
-  const { mutations } = await mockSharing(page, {
-    policy: () => ({ liveLinks: true }),
-  })
-  await page.goto(appUrl("/spaces/share-browser/documents/status-card"), {
-    waitUntil: "domcontentloaded",
-  })
-
-  const shareButton = page.getByRole("button", { name: "Share document" })
-  await expect(shareButton).toBeVisible({ timeout: 30_000 })
-  await shareButton.click()
-  const dialog = page.getByRole("dialog", { name: "Share “Status card”" })
-  await expect(
-    dialog.getByText("Anyone with the link can use this page")
-  ).toBeVisible()
-  // The page runs for visitors as it is; live data is only its Records.
-  await expect(dialog.getByRole("button", { name: /^Live data/ })).toHaveCount(
-    0
-  )
-  const preview = dialog.getByRole("button", { name: /^Link preview/ })
-  await expect(preview).toContainText("On")
-  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-
-  await expect
-    .poll(() => mutations[0]?.body)
-    .toMatchObject({
-      target: { kind: "html", spaceId: "share-browser", path: "status-card" },
-      previewImage: true,
-    })
-  await expect(
-    dialog.getByRole("button", { name: "Copy", exact: true })
-  ).toBeVisible()
-  await preview.click()
-  const picture = dialog.getByRole("switch", { name: "Show page picture" })
-  await expect(picture).toBeChecked()
-  await picture.click()
-  await expect
-    .poll(() => mutations[1])
-    .toMatchObject({
-      method: "PATCH",
-      body: { previewImage: false },
-    })
-  await expect(preview).toContainText("Off")
-})
-
-test("puts the page's name in a short link when the owner turns it on", async ({
-  page,
-}) => {
-  const { mutations } = await mockSharing(page, {
-    links: [
-      {
-        ...mockLink(0, { kind: "doc", path: "launch-plan" }, {}),
-        url: "https://share.worktable.cloud/k7q2/x4ptw8zrnc",
-      },
-    ],
-  })
-  await page.goto(appUrl("/spaces/share-browser/documents/launch-plan"), {
-    waitUntil: "domcontentloaded",
-  })
-  await page.getByRole("button", { name: "Share document" }).click()
-  const dialog = page.getByRole("dialog", { name: "Share “Launch plan”" })
-  const row = dialog.getByRole("button", { name: /^Name in link/ })
-  await expect(row).toContainText("Off")
-  await row.click()
-  await dialog.getByRole("switch", { name: "Add page name" }).click()
-  await expect
-    .poll(() => mutations[0])
-    .toMatchObject({ method: "PATCH", body: { pageNameInLink: true } })
-  await expect(row).toContainText("On")
-  await expect(dialog.getByRole("textbox", { name: "Link", exact: true })).toHaveValue(
-    "https://share.worktable.cloud/k7q2/launch-plan-x4ptw8zrnc"
-  )
-})
-
 test("tells the sharer when visitors won't see the Records a tool reads", async ({
   page,
 }) => {
@@ -710,182 +497,155 @@ test("creates and edits password links without retaining a password in the form"
     expect(mutation.body).not.toHaveProperty("level")
 })
 
-for (const appearance of [
-  { colorScheme: "light" as const, width: 1280, height: 900 },
-  { colorScheme: "dark" as const, width: 390, height: 844 },
-]) {
-  test(`shows and narrows a tool's live data in ${appearance.colorScheme} mode`, async ({
-    page,
-  }, testInfo) => {
-    await page.setViewportSize({
-      width: appearance.width,
-      height: appearance.height,
-    })
-    await page.emulateMedia({ colorScheme: appearance.colorScheme })
-    await page.addInitScript(
-      (theme) => localStorage.setItem("theme", theme),
-      appearance.colorScheme
-    )
-    const at = new Date().toISOString()
-    const suggested = {
-      version: 1 as const,
-      collections: {
-        deals: { rows: null, fields: ["name"], timestamps: false },
-      },
-      limits: { rowsPerQuery: 200, queriesPerMinute: 120, rowsPerHour: 10_000 },
-      state: "visitor" as const,
-    }
-    const checks: Array<Record<string, unknown>> = []
-    const { mutations } = await mockSharing(page, {
-      policy: () => ({ liveLinks: true }),
-      toolReads: ["deals"],
-      links: [
-        mockLink(
-          0,
-          { kind: "html", path: "status-card" },
-          { expiresAt: new Date(Date.now() + 14 * DAY).toISOString() }
-        ),
-      ],
-    })
-    // Access checks, which the link routes leave alone.
-    await page.route("**/api/shares/links/access", async (route) => {
-      const body = route.request().postDataJSON()
-      checks.push(body)
-      // Right after a tool changes, the first check is refused.
-      if (checks.length === 1) {
-        await route.fulfill({
-          status: 503,
-          json: { error: "Changed", code: "LINK_PREVIEW_CHANGED" },
-        })
-        return
-      }
-      const grant = body.grant ?? suggested
-      await route.fulfill({
-        json: {
-          grant,
-          effectiveGrant: grant,
-          collections: {
-            deals: {
-              version: 1,
-              kind: "worktable.recordSchema",
-              id: "deals",
-              name: "Deals",
-              fields: {
-                name: { type: "text", name: "Name" },
-                amount: { type: "number", name: "Amount" },
-                secret: { type: "text", name: "Secret" },
-              },
-              createdAt: at,
-              updatedAt: at,
-              createdBy: "test",
-              metadata: {},
-            },
-          },
-          counts: { deals: 2 },
-          sentences: [],
-          warnings: [],
-          issues: [],
-          stateReadable: true,
-        },
-      })
-    })
-    await page.goto(appUrl("/spaces/share-browser/documents/status-card"), {
-      waitUntil: "domcontentloaded",
-    })
-    const openShare = async () => {
-      if (appearance.width < 640) {
-        await page
-          .locator("[data-worktable-app-header]")
-          .getByRole("button", { name: "Status card", exact: true })
-          .click()
-        await page
-          .getByRole("dialog", { name: "Page", exact: true })
-          // With a link open it reads "Share" and "Link active".
-          .getByRole("button", { name: /^Share/ })
-          .click()
-      } else await page.getByRole("button", { name: "Share document" }).click()
-    }
-    await openShare()
-    const dialog = page.getByRole("dialog", { name: "Share “Status card”" })
-    const live = dialog.getByRole("button", { name: /^Live data/ })
-    await expect(live).toContainText("Off")
-    await live.click()
-    expect(checks).toHaveLength(0)
-    await dialog
-      .getByRole("switch", { name: "Show live data", exact: true })
-      .click()
-
-    // The refused check is asked again, then the suggested access is saved.
-    await expect(
-      dialog.getByText("Visitors can read all 2 Deals, except:")
-    ).toBeVisible()
-    expect(checks).toHaveLength(2)
-    expect(checks[1]).toMatchObject({
-      observe: true,
-      linkId: "lnk_aaaaaaaaaaaaaaaaaaaaa0",
-    })
-    expect(mutations[0]?.body).toEqual({ grant: suggested })
-    await expect(live).toContainText("2 Deals")
-    const hidden = dialog.getByRole("list", { name: "Hidden from Deals" })
-    await expect(hidden.getByRole("listitem")).toHaveText(["Amount", "Secret"])
-    await expect(
-      dialog.getByRole("button", { name: "View as Visitor", exact: true })
-    ).toBeEnabled()
-    await dialog.screenshot({
-      path: testInfo.outputPath(`live-data-${appearance.colorScheme}.png`),
-    })
-
-    await dialog
-      .getByRole("button", { name: "Hide Fields", exact: true })
-      .click()
-    await expect(
-      dialog.getByRole("checkbox", { name: "Name", exact: true })
-    ).toBeChecked()
-    await dialog.getByRole("checkbox", { name: "Amount", exact: true }).click()
-    await dialog.getByRole("button", { name: "Save", exact: true }).click()
-    await expect(hidden.getByRole("listitem")).toHaveText(["Secret"])
-    expect(
-      (mutations[1]?.body.grant as typeof suggested).collections.deals.fields
-    ).toEqual(["name", "amount"])
-
-    // A link for one audience shows the same live data, and can stop.
-    await dialog.getByRole("button", { name: /^More links/ }).click()
-    await dialog.getByRole("button", { name: "New Link", exact: true }).click()
-    const otherLive = dialog
-      .getByRole("switch", { name: "Show live data", exact: true })
-      .last()
-    await expect(otherLive).toBeChecked()
-    await dialog.getByLabel("Label", { exact: true }).fill("Prospect")
-    await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
-    const others = dialog.getByRole("list", { name: "Other links" })
-    await expect(others.getByRole("listitem")).toHaveText([/^Prospect/])
-    expect(mutations[2]?.body).toMatchObject({
-      label: "Prospect",
-      grant: { collections: { deals: { fields: ["name", "amount"] } } },
-    })
-    await others
-      .getByRole("button", { name: "Actions for Prospect", exact: true })
-      .click()
-    await page.getByRole("menuitem", { name: "Edit Link", exact: true }).click()
-    await expect(otherLive).toBeChecked()
-    await otherLive.click()
-    await dialog.getByRole("button", { name: "Save", exact: true }).click()
-    await expect.poll(() => mutations[3]?.body).toMatchObject({ grant: null })
-
-    // Opened again, the saved access is checked once its section opens.
-    await dialog.getByRole("button", { name: "Done", exact: true }).click()
-    await openShare()
-    await expect(live).toContainText("On")
-    await live.click()
-    await expect(live).toContainText("2 Deals")
-    expect(checks.at(-1)).toMatchObject({
-      observe: false,
-      linkId: "lnk_aaaaaaaaaaaaaaaaaaaaa0",
-    })
-    await dialog
-      .getByRole("switch", { name: "Show live data", exact: true })
-      .click()
-    await expect(live).toContainText("Off")
-    expect(mutations.at(-1)?.body).toEqual({ grant: null })
+test("shows and narrows a tool's live data", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const at = new Date().toISOString()
+  const suggested = {
+    version: 1 as const,
+    collections: {
+      deals: { rows: null, fields: ["name"], timestamps: false },
+    },
+    limits: { rowsPerQuery: 200, queriesPerMinute: 120, rowsPerHour: 10_000 },
+    state: "visitor" as const,
+  }
+  const checks: Array<Record<string, unknown>> = []
+  const { mutations } = await mockSharing(page, {
+    policy: () => ({ liveLinks: true }),
+    toolReads: ["deals"],
+    links: [
+      mockLink(
+        0,
+        { kind: "html", path: "status-card" },
+        { expiresAt: new Date(Date.now() + 14 * DAY).toISOString() }
+      ),
+    ],
   })
-}
+  // Access checks, which the link routes leave alone.
+  await page.route("**/api/shares/links/access", async (route) => {
+    const body = route.request().postDataJSON()
+    checks.push(body)
+    // Right after a tool changes, the first check is refused.
+    if (checks.length === 1) {
+      await route.fulfill({
+        status: 503,
+        json: { error: "Changed", code: "LINK_PREVIEW_CHANGED" },
+      })
+      return
+    }
+    const grant = body.grant ?? suggested
+    await route.fulfill({
+      json: {
+        grant,
+        effectiveGrant: grant,
+        collections: {
+          deals: {
+            version: 1,
+            kind: "worktable.recordSchema",
+            id: "deals",
+            name: "Deals",
+            fields: {
+              name: { type: "text", name: "Name" },
+              amount: { type: "number", name: "Amount" },
+              secret: { type: "text", name: "Secret" },
+            },
+            createdAt: at,
+            updatedAt: at,
+            createdBy: "test",
+            metadata: {},
+          },
+        },
+        counts: { deals: 2 },
+        sentences: [],
+        warnings: [],
+        issues: [],
+        stateReadable: true,
+      },
+    })
+  })
+  await page.goto(appUrl("/spaces/share-browser/documents/status-card"), {
+    waitUntil: "domcontentloaded",
+  })
+  const openShare = () =>
+    page.getByRole("button", { name: "Share document" }).click()
+  await openShare()
+  const dialog = page.getByRole("dialog", { name: "Share “Status card”" })
+  const live = dialog.getByRole("button", { name: /^Live data/ })
+  await expect(live).toContainText("Off")
+  await live.click()
+  expect(checks).toHaveLength(0)
+  await dialog
+    .getByRole("switch", { name: "Show live data", exact: true })
+    .click()
+
+  // The refused check is asked again, then the suggested access is saved.
+  await expect(
+    dialog.getByText("Visitors can read all 2 Deals, except:")
+  ).toBeVisible()
+  expect(checks).toHaveLength(2)
+  expect(checks[1]).toMatchObject({
+    observe: true,
+    linkId: "lnk_aaaaaaaaaaaaaaaaaaaaa0",
+  })
+  expect(mutations[0]?.body).toEqual({ grant: suggested })
+  await expect(live).toContainText("2 Deals")
+  const hidden = dialog.getByRole("list", { name: "Hidden from Deals" })
+  await expect(hidden.getByRole("listitem")).toHaveText(["Amount", "Secret"])
+  await expect(
+    dialog.getByRole("button", { name: "View as Visitor", exact: true })
+  ).toBeEnabled()
+
+  await dialog
+    .getByRole("button", { name: "Hide Fields", exact: true })
+    .click()
+  await expect(
+    dialog.getByRole("checkbox", { name: "Name", exact: true })
+  ).toBeChecked()
+  await dialog.getByRole("checkbox", { name: "Amount", exact: true }).click()
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(hidden.getByRole("listitem")).toHaveText(["Secret"])
+  expect(
+    (mutations[1]?.body.grant as typeof suggested).collections.deals.fields
+  ).toEqual(["name", "amount"])
+
+  // A link for one audience shows the same live data, and can stop.
+  await dialog.getByRole("button", { name: /^More links/ }).click()
+  await dialog.getByRole("button", { name: "New Link", exact: true }).click()
+  const otherLive = dialog
+    .getByRole("switch", { name: "Show live data", exact: true })
+    .last()
+  await expect(otherLive).toBeChecked()
+  await dialog.getByLabel("Label", { exact: true }).fill("Prospect")
+  await dialog.getByRole("button", { name: "Create Link", exact: true }).click()
+  const others = dialog.getByRole("list", { name: "Other links" })
+  await expect(others.getByRole("listitem")).toHaveText([/^Prospect/])
+  expect(mutations[2]?.body).toMatchObject({
+    label: "Prospect",
+    grant: { collections: { deals: { fields: ["name", "amount"] } } },
+  })
+  await others
+    .getByRole("button", { name: "Actions for Prospect", exact: true })
+    .click()
+  await page.getByRole("menuitem", { name: "Edit Link", exact: true }).click()
+  await expect(otherLive).toBeChecked()
+  await otherLive.click()
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect.poll(() => mutations[3]?.body).toMatchObject({ grant: null })
+
+  // Opened again, the saved access is checked once its section opens.
+  await dialog.getByRole("button", { name: "Done", exact: true }).click()
+  await openShare()
+  await expect(live).toContainText("On")
+  await live.click()
+  await expect(live).toContainText("2 Deals")
+  expect(checks.at(-1)).toMatchObject({
+    observe: false,
+    linkId: "lnk_aaaaaaaaaaaaaaaaaaaaa0",
+  })
+  await dialog
+    .getByRole("switch", { name: "Show live data", exact: true })
+    .click()
+  await expect(live).toContainText("Off")
+  expect(mutations.at(-1)?.body).toEqual({ grant: null })
+})

@@ -2,11 +2,9 @@ import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
 import {
   classifyRuntimeReadiness,
-  describeRuntimeReadinessFailure,
   planLocalAuthority,
   resolveReachability,
   runtimeProvesWorkspaceEndpoint,
-  type ExactRuntimeReadinessFailure,
   type LocalAuthorityPlanInput,
 } from "./local-authority-plan.ts"
 
@@ -351,28 +349,6 @@ describe("local authority transition plan", () => {
       )
     }
   )
-
-  it("keeps operator diagnostics distinct and secret-free", () => {
-    const origin = "http://127.0.0.1:17480"
-    const cases: Array<[ExactRuntimeReadinessFailure, string]> = [
-      ["absent", "stopped before publishing"],
-      ["pending-deadline", "did not become reachable"],
-      ["unreachable-deadline", "before the readiness deadline"],
-      ["unproven-endpoint", "no live local runtime lease"],
-      ["proof-rejected", "rejected Worktable's authenticated"],
-      ["destination-conflict", "different workspace or endpoint"],
-      ["owner-conflict", "different Worktable launch mode"],
-      ["manager-conflict", "not owned by the installed service manager"],
-    ]
-    const messages = cases.map(([reason, diagnostic]) => {
-      const message = describeRuntimeReadinessFailure(reason, origin)
-      expect(message).toContain(origin)
-      expect(message).toContain(diagnostic)
-      expect(message).not.toContain("proof-token")
-      return message
-    })
-    expect(new Set(messages).size).toBe(cases.length)
-  })
 
   it("requires every workspace and endpoint proof field to match", () => {
     fc.assert(

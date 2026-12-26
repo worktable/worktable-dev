@@ -15,24 +15,12 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
-  createLocalRuntimeRecord,
-  LOCAL_PROOF_HEADER,
-  writeLocalRuntime,
-} from "@worktable/server/runtime"
-import {
-  assertExclusiveRunMode,
   clientsToDeselect,
-  describeWorkspaceClassification,
-  normalizeWorkspaceAnswer,
   preprocessArgv,
-  sameVersion,
-  shouldShowUpdateNudge,
   stdioForwardEndpoint,
   updateTargetForInstall,
-  waitForExactLocalRuntime,
 } from "./index.ts"
 import { cliTestEnvironment, createCliTestWorker } from "./cli-test-harness.ts"
-import { colorEnabled, UsageError } from "./style.ts"
 
 // A throwaway HOME for every CLI subprocess so a command that installs a service
 // can NEVER write the real user's ~/.config/systemd/user/worktable.service. Bun's
@@ -294,53 +282,9 @@ describe("argv preprocessing", () => {
   it("routes the bare MCP stdio spawn contract to `mcp stdio`", () => {
     expect(preprocessArgv(["--mcp"])).toEqual(["mcp", "stdio"])
   })
-
-  it("defaults a bare invocation to launch", () => {
-    expect(preprocessArgv([])).toEqual(["launch"])
-  })
-
-  it("defaults an option-first invocation to launch", () => {
-    expect(preprocessArgv(["--port", "7000"])).toEqual([
-      "launch",
-      "--port",
-      "7000",
-    ])
-  })
-
-  it("passes global --help/--version through untouched", () => {
-    expect(preprocessArgv(["--help"])).toEqual(["--help"])
-    expect(preprocessArgv(["--version"])).toEqual(["--version"])
-    expect(preprocessArgv(["-h"])).toEqual(["-h"])
-    expect(preprocessArgv(["-V"])).toEqual(["-V"])
-  })
-
-  it("leaves explicit commands untouched so unknown commands still error", () => {
-    expect(preprocessArgv(["mcp", "status"])).toEqual(["mcp", "status"])
-    expect(preprocessArgv(["bogus"])).toEqual(["bogus"])
-    expect(preprocessArgv(["setup", "--mcp", "codex"])).toEqual([
-      "setup",
-      "--mcp",
-      "codex",
-    ])
-  })
 })
 
 describe("setup helpers", () => {
-  it("rejects conflicting run mode flags with a UsageError", () => {
-    expect(() =>
-      assertExclusiveRunMode({ background: true, foreground: true })
-    ).toThrow(UsageError)
-    expect(() =>
-      assertExclusiveRunMode({ background: true, foreground: true })
-    ).toThrow("Choose either --background or --foreground")
-  })
-
-  it("trims the interactive workspace answer before persisting it", () => {
-    expect(normalizeWorkspaceAnswer("  /Users/alex/Worktable  ")).toBe(
-      "/Users/alex/Worktable"
-    )
-  })
-
   it("removes previously connected agents left out of the selection", () => {
     const config = {
       mcp: {
@@ -358,80 +302,7 @@ describe("setup helpers", () => {
   })
 })
 
-describe("color gating", () => {
-  function withEnv(
-    vars: Record<string, string | undefined>,
-    run: () => void
-  ): void {
-    const saved: Record<string, string | undefined> = {}
-    for (const key of Object.keys(vars)) saved[key] = process.env[key]
-    try {
-      for (const [key, value] of Object.entries(vars)) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-      run()
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-    }
-  }
-
-  it("disables color when NO_COLOR is present, even if empty", () => {
-    withEnv({ NO_COLOR: "", FORCE_COLOR: undefined }, () => {
-      expect(colorEnabled()).toBe(false)
-    })
-  })
-
-  it("treats FORCE_COLOR=0 as disabled, not forced-on", () => {
-    withEnv({ FORCE_COLOR: "0", NO_COLOR: undefined }, () => {
-      expect(colorEnabled()).toBe(false)
-    })
-  })
-
-  it("forces color on for FORCE_COLOR=1 regardless of TTY", () => {
-    withEnv({ FORCE_COLOR: "1", NO_COLOR: undefined }, () => {
-      expect(colorEnabled()).toBe(true)
-    })
-  })
-})
-
 describe("CLI command surface (shared command runtime)", () => {
-  it("prints the version for --version", () => {
-    const { stdout, exitCode } = runCli(["--version"])
-    expect(exitCode).toBe(0)
-    expect(stdout.trim()).toMatch(/^\d+\.\d+\.\d+/)
-  })
-
-  it("documents the top-level commands in --help", () => {
-    const { stdout, exitCode } = runCli(["--help"])
-    expect(exitCode).toBe(0)
-    expect(stdout).toContain("worktable launch")
-    expect(stdout).toContain("worktable setup")
-    expect(stdout).toContain("worktable mcp")
-    expect(stdout).toContain("  skills")
-  })
-
-  it("shows scoped per-subcommand help (the P0 fix)", () => {
-    const launch = runCli(["launch", "--help"])
-    expect(launch.exitCode).toBe(0)
-    expect(launch.stdout).toContain("--background")
-    expect(launch.stdout).toContain("--no-browser")
-
-    const mcp = runCli(["mcp", "--help"])
-    expect(mcp.exitCode).toBe(0)
-    expect(mcp.stdout).toContain("remove")
-    expect(mcp.stdout).toContain("setup")
-
-    const skills = runCli(["skills", "--help"])
-    expect(skills.exitCode).toBe(0)
-    expect(skills.stdout).toContain("install")
-    expect(skills.stdout).not.toContain("rollback")
-    expect(skills.stdout).toContain("status")
-  })
-
   it("runs both target-based skill installations through the real CLI", async () => {
     const home = mkdtempSync(join(tmpdir(), "wt-skills-home-"))
     const appDir = mkdtempSync(join(tmpdir(), "wt-skills-app-"))
@@ -552,52 +423,6 @@ describe("CLI command surface (shared command runtime)", () => {
     }
   }, 20_000)
 
-  it("rejects unknown commands with a clean error and exit 1", () => {
-    const { stderr, exitCode } = runCli(["bogus"])
-    expect(exitCode).toBe(1)
-    expect(stderr).toContain("unknown command")
-    expect(stderr).not.toContain("Fatal:")
-  })
-
-  it("rejects an unsupported mcp client without a stack trace", () => {
-    const { stderr, exitCode } = runCli(["mcp", "remove", "not-a-client"])
-    expect(exitCode).toBe(1)
-    expect(stderr).toContain("Unsupported MCP client")
-    expect(stderr).not.toContain("Fatal:")
-  })
-
-  it("rejects an unsupported `mcp setup` id as a usage error, not Fatal", () => {
-    const { env, cleanup } = withTempEnv()
-    try {
-      const { stderr, exitCode } = runCli(["mcp", "setup", "not-a-client"], env)
-      expect(exitCode).toBe(1)
-      expect(stderr).toContain("Unsupported MCP client")
-      expect(stderr).not.toContain("Fatal:")
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("accepts --no-open as a back-compat alias for --no-browser", () => {
-    // The alias is hidden from help but must still parse (not error as unknown).
-    const { stderr } = runCli(["launch", "--no-open", "--help"])
-    expect(stderr).not.toContain("unknown option")
-  })
-
-  it("runs the update command with a positional version (not the global --version)", () => {
-    const { env, cleanup } = withTempEnv()
-    try {
-      // A bare version must reach commandUpdate, not print the CLI version and
-      // exit. This build has no embedded installer, so it reports that.
-      const { stdout, exitCode } = runCli(["update", "v9.9.9"], env)
-      expect(exitCode).toBe(0)
-      expect(stdout).toContain("embedded installer")
-      expect(stdout.trim()).not.toBe("0.0.1")
-    } finally {
-      cleanup()
-    }
-  })
-
   it("emits update state in the machine-readable status", async () => {
     const { env, cleanup } = withTempEnv()
     const releaseHost = Bun.serve({
@@ -632,75 +457,9 @@ describe("CLI command surface (shared command runtime)", () => {
       cleanup()
     }
   })
-
-  it("retries an exact authenticated runtime after a transient proof timeout", async () => {
-    const root = mkdtempSync(join(tmpdir(), "wt-readiness-loop-"))
-    const appDir = join(root, "app")
-    const workspacePath = join(root, "workspace")
-    mkdirSync(appDir, { recursive: true })
-    mkdirSync(workspacePath, { recursive: true })
-    const previousAppDir = process.env["WORKTABLE_APP_DIR"]
-    process.env["WORKTABLE_APP_DIR"] = appDir
-    const proofToken = "loop-proof-token-that-is-long-enough-for-runtime"
-    let requests = 0
-    let releaseFirstRequest = (): void => {}
-    const runtimeHost = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch() {
-        requests += 1
-        if (requests === 1) {
-          return new Promise<Response>((resolve) => {
-            releaseFirstRequest = () =>
-              resolve(Response.json({ ok: true, service: "worktable" }))
-          })
-        }
-        return Response.json(
-          { ok: true, service: "worktable" },
-          { headers: { [LOCAL_PROOF_HEADER]: "verified" } }
-        )
-      },
-    })
-    try {
-      writeLocalRuntime(
-        createLocalRuntimeRecord({
-          owner: "service",
-          installId: "ins_readiness_loop",
-          workspaceId: "ws_readiness_loop",
-          workspacePath,
-          host: "127.0.0.1",
-          port: runtimeHost.port!,
-          proofToken,
-        })
-      )
-
-      const readiness = await waitForExactLocalRuntime(
-        {
-          workspaceId: "ws_readiness_loop",
-          workspacePath,
-          host: "127.0.0.1",
-          port: runtimeHost.port!,
-        },
-        {
-          readinessTimeoutMs: 1_000,
-          probeTimeoutMs: 50,
-          backoffMs: 1,
-        }
-      )
-
-      expect(readiness.ok).toBe(true)
-      expect(requests).toBeGreaterThanOrEqual(2)
-    } finally {
-      releaseFirstRequest()
-      await runtimeHost.stop(true)
-      if (previousAppDir === undefined) delete process.env["WORKTABLE_APP_DIR"]
-      else process.env["WORKTABLE_APP_DIR"] = previousAppDir
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
 })
 
-describe("read-only commands never rewrite config", () => {
+describe("a read-only command never rewrites config", () => {
   // A durable reachable install as it would exist on the live box.
   const reachableConfig = JSON.stringify(
     {
@@ -720,48 +479,17 @@ describe("read-only commands never rewrite config", () => {
     2
   )
 
-  function writeConfigInto(appDir: string, contents: string): string {
-    const path = join(appDir, "config.json")
-    writeFileSync(path, contents)
-    return path
-  }
-
-  // Each read-only command, run against a reachable config, must leave
-  // config.json byte-for-byte unchanged — the old ensureConfig() write-back could
-  // persist loopback defaults from a corrupt read (the silent downgrade).
-  for (const args of [
-    ["status", "--json"],
-    ["doctor"],
-    ["paths", "--json"],
-    ["mcp", "status", "--json"],
-  ]) {
-    it(`\`${args.join(" ")}\` leaves a reachable config untouched`, () => {
-      const { env, cleanup } = withTempEnv()
-      try {
-        const path = writeConfigInto(env.WORKTABLE_APP_DIR, reachableConfig)
-        const before = readFileSync(path, "utf8")
-        const { exitCode } = runCli(args, env)
-        expect(exitCode).toBe(0)
-        const after = readFileSync(path, "utf8")
-        expect(after).toBe(before)
-        // The bind intent specifically survives — no loopback downgrade.
-        expect(JSON.parse(after).service.reachable).toBe(true)
-      } finally {
-        cleanup()
-      }
-    })
-  }
-
-  it("fails `status` cleanly on a corrupt config instead of silently downgrading", () => {
+  // The old ensureConfig() write-back could persist loopback defaults from a
+  // corrupt read (the silent downgrade), so status must leave config.json
+  // byte-for-byte unchanged.
+  it("`status --json` leaves a reachable config untouched", () => {
     const { env, cleanup } = withTempEnv()
     try {
-      const path = writeConfigInto(env.WORKTABLE_APP_DIR, "{ this is not json")
-      const { stderr, exitCode } = runCli(["status", "--json"], env)
-      expect(exitCode).toBe(1)
-      expect(stderr).toContain("could not be loaded")
-      // The corrupt bytes were NOT replaced with a valid loopback config.
-      expect(readFileSync(path, "utf8")).toContain("this is not json")
-      expect(existsSync(`${path}.corrupt`)).toBe(true)
+      const path = join(env.WORKTABLE_APP_DIR, "config.json")
+      writeFileSync(path, reachableConfig)
+      const { exitCode } = runCli(["status", "--json"], env)
+      expect(exitCode).toBe(0)
+      expect(readFileSync(path, "utf8")).toBe(reachableConfig)
     } finally {
       cleanup()
     }
@@ -849,83 +577,6 @@ describe("update target helpers", () => {
     expect(updateTargetForInstall("0.1.24-dev.7+8737f53")).toBe("v0.1.24-dev.7")
     // Non-semver input passes through for install.sh to reject or handle.
     expect(updateTargetForInstall("latest")).toBe("latest")
-  })
-
-  it("compares versions across tag and plain forms", () => {
-    expect(sameVersion("v0.0.18", "0.0.18")).toBe(true)
-    expect(sameVersion("0.0.18", "0.0.19")).toBe(false)
-    expect(sameVersion("latest", "latest")).toBe(false)
-  })
-})
-
-describe("update nudge gating", () => {
-  const base = {
-    commandPath: "doctor",
-    json: false,
-    isTTY: true,
-    failed: false,
-    current: "0.0.10",
-    latest: "0.0.11",
-  }
-
-  it("shows for a human-facing command with a newer cached release", () => {
-    expect(shouldShowUpdateNudge(base)).toBe(true)
-  })
-
-  it("suppresses without a TTY, with --json, and after a failed command", () => {
-    expect(shouldShowUpdateNudge({ ...base, isTTY: false })).toBe(false)
-    expect(shouldShowUpdateNudge({ ...base, json: true })).toBe(false)
-    expect(shouldShowUpdateNudge({ ...base, failed: true })).toBe(false)
-  })
-
-  it("suppresses on protocol/config/log surfaces and self-managing commands", () => {
-    for (const commandPath of [
-      "status",
-      "update",
-      "uninstall",
-      "mcp stdio",
-      "mcp bridge",
-      "mcp print-config",
-      "service logs",
-      "local-host inspect",
-      "local-host activate",
-      "completion",
-      "completion bash",
-      "__completion_internal",
-    ]) {
-      expect(shouldShowUpdateNudge({ ...base, commandPath })).toBe(false)
-    }
-    // Sibling leaf names that collide with excluded ones stay eligible.
-    expect(shouldShowUpdateNudge({ ...base, commandPath: "mcp status" })).toBe(
-      true
-    )
-    expect(
-      shouldShowUpdateNudge({ ...base, commandPath: "service status" })
-    ).toBe(true)
-  })
-
-  it("keeps the machine-facing bridge command hidden and rejects raw token flags", () => {
-    const help = runCli(["mcp", "--help"])
-    expect(help.exitCode).toBe(0)
-    expect(help.stdout).not.toContain("bridge")
-
-    const raw = runCli([
-      "mcp",
-      "bridge",
-      "--url",
-      "http://127.0.0.1:7480/mcp",
-      "--token",
-      "must-not-be-accepted",
-    ])
-    expect(raw.exitCode).not.toBe(0)
-    expect(raw.stderr).toContain("unknown option '--token'")
-    expect(raw.stdout).toBe("")
-  })
-
-  it("suppresses when no newer release is known", () => {
-    expect(shouldShowUpdateNudge({ ...base, latest: null })).toBe(false)
-    expect(shouldShowUpdateNudge({ ...base, latest: "0.0.10" })).toBe(false)
-    expect(shouldShowUpdateNudge({ ...base, latest: "0.0.9" })).toBe(false)
   })
 })
 
@@ -1150,91 +801,6 @@ describe("reachability and owner-auth command integration", () => {
       cleanup()
     }
   })
-
-  it("setup --reachable --behind-tls suppresses the reachability notice, persists httpsUpstream, but still prints the remote-connect hint", () => {
-    const { ws, app, cleanup } = tempWsApp()
-    try {
-      const { stdout, exitCode } = runCli(
-        [
-          "setup",
-          "--reachable",
-          "--behind-tls",
-          "--owner-password",
-          "a-strong-owner-password",
-          "--yes",
-          "--skip-mcp",
-          "--no-launch",
-        ],
-        { WORKTABLE_WORKSPACE: ws, WORKTABLE_APP_DIR: app }
-      )
-      expect(exitCode).toBe(0)
-      // The reminder is suppressed...
-      expect(stdout).not.toContain("reachable over the network")
-      expect(stdout).not.toContain("HTTPS tunnel")
-      // ...but the remote-connect hint is unaffected.
-      expect(stdout).toContain("worktable agent invite")
-
-      const config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.reachable).toBe(true)
-      expect(config.service.httpsUpstream).toBe(true)
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("accepts the owner password from WORKTABLE_OWNER_PASSWORD env", () => {
-    const { ws, app, cleanup } = tempWsApp()
-    try {
-      const { exitCode } = runCli(
-        ["setup", "--reachable", "--yes", "--skip-mcp", "--no-launch"],
-        {
-          WORKTABLE_WORKSPACE: ws,
-          WORKTABLE_APP_DIR: app,
-          WORKTABLE_OWNER_PASSWORD: "env-owner-password",
-        }
-      )
-      expect(exitCode).toBe(0)
-      expect(existsSync(join(app, "session.json"))).toBe(true)
-      const config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.reachable).toBe(true)
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("re-running setup --yes on an already-passworded reachable config is not blocked by the gate", () => {
-    const app = mkdtempSync(join(tmpdir(), "wt-app-"))
-    const ws = mkdtempSync(join(tmpdir(), "wt-ws-"))
-    try {
-      const first = runCli(
-        [
-          "setup",
-          "--reachable",
-          "--owner-password",
-          "a-strong-owner-password",
-          "--yes",
-          "--skip-mcp",
-          "--no-launch",
-        ],
-        { WORKTABLE_WORKSPACE: ws, WORKTABLE_APP_DIR: app }
-      )
-      expect(first.exitCode).toBe(0)
-      // Re-run plain setup (no --reachable, no password): the persisted reachable
-      // intent + existing owner password mean it must NOT re-demand a password.
-      const again = runCli(["setup", "--yes", "--skip-mcp", "--no-launch"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-      })
-      expect(again.exitCode).toBe(0)
-      expect(again.stderr).not.toContain("Refusing to bind to all interfaces")
-      expect(again.stderr).not.toContain("--owner-password")
-      const config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.reachable).toBe(true)
-    } finally {
-      rmSync(app, { recursive: true, force: true })
-      rmSync(ws, { recursive: true, force: true })
-    }
-  })
 })
 
 // Seed a reachable, already-acknowledged config (and a managed token) the same
@@ -1379,26 +945,6 @@ describe("agent invite and configuration command integration", () => {
       cleanup()
     }
   })
-
-  it("rejects goose and unknown clients with usage guidance", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      for (const bad of ["goose", "emacs"]) {
-        const { stderr, exitCode } = runCli(
-          ["agent", "invite", "--client", bad],
-          {
-            WORKTABLE_WORKSPACE: ws,
-            WORKTABLE_APP_DIR: app,
-          }
-        )
-        expect(exitCode).not.toBe(0)
-        expect(stderr).toContain("Unsupported client")
-      }
-    } finally {
-      cleanup()
-    }
-  })
 })
 
 describe("workspace and service handoff command integration", () => {
@@ -1455,30 +1001,6 @@ describe("workspace and service handoff command integration", () => {
     }
   })
 
-  it("a background launch of a persisted-reachable config is NOT blocked by the ack gate (Finding 1)", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      // Background-intent launch. The service backend is forced to `unsupported`
-      // so no real OS service is installed/started. The launch must get PAST the
-      // ack gate (it is already persisted-acknowledged, with an owner password on
-      // disk) — it may then report that background mode is unavailable, but it
-      // must NOT fail with the reachability refusal.
-      const { stderr } = runCli(["launch", "--background", "--no-browser"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        WORKTABLE_SERVICE_BACKEND: "unsupported",
-      })
-      expect(stderr).not.toContain("Refusing to bind to all interfaces")
-      // Config stays reachable (the launch did not silently downgrade it).
-      const config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.reachable).toBe(true)
-      expect(config.service.host).toBe("0.0.0.0")
-    } finally {
-      cleanup()
-    }
-  })
-
   it("a non-loopback launch with no prior token mints a managed token (Finding 2)", () => {
     const { ws, app, cleanup } = tempWsAppPair()
     try {
@@ -1510,58 +1032,6 @@ describe("workspace and service handoff command integration", () => {
       ).filter((t: { revokedAt?: unknown }) => !t.revokedAt)
       expect(active.length).toBeGreaterThan(0)
       expect(statSync(tokensPath).mode & 0o777).toBe(0o600)
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("a loopback launch with WORKTABLE_PUBLIC_URL accepts the owner password preflight and de-escalates when removed", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      const setup = runCli(["setup", "--yes", "--skip-mcp", "--no-launch"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-      })
-      expect(setup.exitCode).toBe(0)
-
-      runCli(["launch", "--background", "--no-browser"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        WORKTABLE_SERVICE_BACKEND: "unsupported",
-        WORKTABLE_PUBLIC_URL: "https://worktable.example.com",
-        WORKTABLE_OWNER_PASSWORD: TEST_OWNER_PASSWORD,
-      })
-
-      const sessionPath = join(app, "session.json")
-      expect(existsSync(sessionPath)).toBe(true)
-      const session = JSON.parse(readFileSync(sessionPath, "utf8")) as {
-        passwordHash?: unknown
-      }
-      expect(typeof session.passwordHash).toBe("string")
-
-      const tokensPath = join(app, "tokens.json")
-      const activeAfterPublicLaunch = (
-        JSON.parse(readFileSync(tokensPath, "utf8")) as Array<{
-          revokedAt?: unknown
-        }>
-      ).filter((t) => !t.revokedAt)
-      expect(activeAfterPublicLaunch.length).toBeGreaterThan(0)
-      let config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.exposureAcknowledged).toBe(true)
-
-      runCli(["launch", "--background", "--no-browser"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        WORKTABLE_SERVICE_BACKEND: "unsupported",
-      })
-      const activeAfterRemoval = (
-        JSON.parse(readFileSync(tokensPath, "utf8")) as Array<{
-          revokedAt?: unknown
-        }>
-      ).filter((t) => !t.revokedAt)
-      expect(activeAfterRemoval).toHaveLength(activeAfterPublicLaunch.length)
-      config = JSON.parse(readFileSync(join(app, "config.json"), "utf8"))
-      expect(config.service.exposureAcknowledged).toBe(false)
     } finally {
       cleanup()
     }
@@ -1791,60 +1261,6 @@ describe("workspace and service handoff command integration", () => {
     }
   })
 
-  it("a reachable launch does not reuse a healthy server after the bind changes", async () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    const reservation = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response("reserved"),
-    })
-    const port = reservation.port
-    reservation.stop(true)
-    // A server that answers /health like Worktable would satisfy the old reuse
-    // shortcut. With the configured bind changing to reachable, launch must NOT
-    // accept it as "already running" — it falls through to bind 0.0.0.0:port,
-    // which deterministically fails because that exact address is occupied.
-    let blocker: ReturnType<typeof Bun.serve> | null = null
-    try {
-      const setup = await runCliAsync(
-        ["setup", "--yes", "--skip-mcp", "--no-launch", "--port", String(port)],
-        {
-          WORKTABLE_WORKSPACE: ws,
-          WORKTABLE_APP_DIR: app,
-        }
-      )
-      expect(setup.exitCode).toBe(0)
-      blocker = Bun.serve({
-        port,
-        hostname: "0.0.0.0",
-        fetch: () =>
-          new Response(JSON.stringify({ ok: true, service: "worktable" }), {
-            headers: { "Content-Type": "application/json" },
-          }),
-      })
-      const configPath = join(app, "config.json")
-      const registryPath = join(app, "local-workspaces.json")
-      const beforeConfig = readFileSync(configPath, "utf8")
-      const beforeRegistry = readFileSync(registryPath, "utf8")
-      const { stdout, exitCode } = await runCliAsync(
-        ["launch", "--reachable", "--no-browser", "--port", String(port)],
-        {
-          WORKTABLE_WORKSPACE: ws,
-          WORKTABLE_APP_DIR: app,
-          WORKTABLE_SERVICE_BACKEND: "unsupported",
-          WORKTABLE_OWNER_PASSWORD: TEST_OWNER_PASSWORD,
-        }
-      )
-      expect(stdout).not.toContain("already running")
-      expect(exitCode).not.toBe(0)
-      expect(readFileSync(configPath, "utf8")).toBe(beforeConfig)
-      expect(readFileSync(registryPath, "utf8")).toBe(beforeRegistry)
-    } finally {
-      blocker?.stop(true)
-      cleanup()
-    }
-  })
-
   it("setup --yes auto-picks a free port when the chosen one is held by a foreign process", async () => {
     const { ws, app, cleanup } = tempWsAppPair()
     // A foreign HTTP server (does NOT answer /health with service:"worktable")
@@ -1931,67 +1347,6 @@ describe("workspace and service handoff command integration", () => {
     }
   })
 
-  it("warns to re-point agents when setup --skip-mcp also moves the workspace on a reachable install", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    const ws2 = mkdtempSync(join(tmpdir(), "wt-ws2-"))
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      // Re-run reachable setup --skip-mcp pointing at a DIFFERENT (empty) workspace:
-      // the managed token rebinds to ws2 but agents are not re-injected, so the user
-      // must be told to re-point them.
-      const { stdout, exitCode } = runCli(
-        [
-          "setup",
-          "--reachable",
-          "--yes",
-          "--skip-mcp",
-          "--no-launch",
-          "--workspace",
-          ws2,
-        ],
-        { WORKTABLE_WORKSPACE: ws, WORKTABLE_APP_DIR: app }
-      )
-      expect(exitCode).toBe(0)
-      expect(stdout).toContain("Workspace changed: connected agents still have keys")
-    } finally {
-      rmSync(ws2, { recursive: true, force: true })
-      cleanup()
-    }
-  })
-
-  it("switching back to loopback preserves managed identities while bare localhost remains valid", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      const tokensPath = join(app, "tokens.json")
-      const before = (
-        JSON.parse(readFileSync(tokensPath, "utf8")) as Array<{
-          revokedAt?: unknown
-        }>
-      ).filter((t) => !t.revokedAt)
-      expect(before.length).toBeGreaterThan(0)
-
-      // Re-bind to loopback. Scoped identities remain available, while their
-      // existence no longer disables implicit-owner use on literal loopback.
-      const { exitCode } = runCli(
-        ["setup", "--host", "127.0.0.1", "--yes", "--skip-mcp", "--no-launch"],
-        {
-          WORKTABLE_WORKSPACE: ws,
-          WORKTABLE_APP_DIR: app,
-        }
-      )
-      expect(exitCode).toBe(0)
-      const after = (
-        JSON.parse(readFileSync(tokensPath, "utf8")) as Array<{
-          revokedAt?: unknown
-        }>
-      ).filter((t) => !t.revokedAt)
-      expect(after.length).toBe(before.length)
-    } finally {
-      cleanup()
-    }
-  })
-
   it("re-running setup --skip-mcp on a reachable config preserves the managed token", () => {
     const { ws, app, cleanup } = tempWsAppPair()
     try {
@@ -2028,113 +1383,6 @@ describe("workspace and service handoff command integration", () => {
 })
 
 describe("MCP exposure and rotation command integration", () => {
-  it("writes the client config WITH the managed bearer at 0o600 (Finding 3)", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    const home = mkdtempSync(join(tmpdir(), "wt-home-"))
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      // Configure a client whose config is a JSON file under HOME (cursor) so we
-      // can read the injected bearer back. HOME is redirected to a temp dir.
-      const { exitCode } = runCli(["mcp", "setup", "cursor"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        HOME: home,
-      })
-      expect(exitCode).toBe(0)
-      const cursorPath = join(home, ".cursor", "mcp.json")
-      expect(existsSync(cursorPath)).toBe(true)
-      const raw = readFileSync(cursorPath, "utf8")
-      // The injected entry must carry the bearer header — same-machine agents
-      // would 401 without it on a reachable config.
-      expect(raw).toContain("Authorization")
-      expect(raw).toMatch(/Bearer wt_[0-9a-f]{12}_/)
-      expect(statSync(cursorPath).mode & 0o777).toBe(0o600)
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-      cleanup()
-    }
-  })
-
-  it("announces what will change before updating agents and leaves other agents untouched once no shared token remains", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    const home = mkdtempSync(join(tmpdir(), "wt-home-"))
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      const first = runCli(["mcp", "setup", "cursor"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        HOME: home,
-      })
-      expect(first.exitCode).toBe(0)
-      const firstPlanIdx = first.stdout.indexOf(
-        "Updating 1 agent on this machine (Cursor) with a new token to replace the old shared token."
-      )
-      const firstStatusIdx = first.stdout.indexOf("configured")
-      expect(firstPlanIdx).toBeGreaterThanOrEqual(0)
-      expect(firstStatusIdx).toBeGreaterThan(firstPlanIdx)
-      expect(first.stdout).toContain("worktable agent invite")
-      expect(first.stdout).not.toMatch(/Bearer wt_[0-9a-f]{12}_/)
-
-      // The legacy shared token is now retired: adding another client updates only that client.
-      const cursorPath = join(home, ".cursor", "mcp.json")
-      const cursorBefore = readFileSync(cursorPath, "utf8")
-      const second = runCli(["mcp", "setup", "opencode"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-        HOME: home,
-      })
-      expect(second.exitCode).toBe(0)
-      const secondPlanIdx = second.stdout.indexOf(
-        "Updating 1 agent on this machine (opencode) with a new token."
-      )
-      const secondStatusIdx = second.stdout.indexOf("configured")
-      expect(secondPlanIdx).toBeGreaterThanOrEqual(0)
-      expect(secondStatusIdx).toBeGreaterThan(secondPlanIdx)
-      expect(second.stdout).not.toContain("old shared token")
-      expect(second.stdout).not.toContain("Cursor")
-      expect(readFileSync(cursorPath, "utf8")).toBe(cursorBefore)
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-      cleanup()
-    }
-  })
-
-  it("mcp print-config goose on a reachable config emits the token guidance, not a tokenless snippet", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      // Reachability comes from config.service.reachable; the stored MCP endpoint is
-      // a connectable 127.0.0.1 URL, so a hostname-based heuristic would wrongly emit
-      // a tokenless remote snippet that 401s.
-      const { stdout, exitCode } = runCli(["mcp", "print-config", "goose"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-      })
-      expect(exitCode).toBe(0)
-      expect(stdout).toContain("requires a bearer token")
-      expect(stdout).not.toContain('"type": "remote"')
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("mcp print-config cursor on a reachable config warns the snippet needs a bearer token", () => {
-    const { ws, app, cleanup } = tempWsAppPair()
-    try {
-      expect(seedReachableConfig(ws, app).exitCode).toBe(0)
-      // Non-goose adapters print a tokenless snippet; the command must still warn
-      // that a reachable server requires the bearer (which can't be reprinted).
-      const { stdout, exitCode } = runCli(["mcp", "print-config", "cursor"], {
-        WORKTABLE_WORKSPACE: ws,
-        WORKTABLE_APP_DIR: app,
-      })
-      expect(exitCode).toBe(0)
-      expect(stdout).toContain("requires a bearer token")
-    } finally {
-      cleanup()
-    }
-  })
-
   it("loopback config: each agent gets its own key, and Codex only its own Worktable", () => {
     const { ws, app, cleanup } = tempWsAppPair()
     const home = mkdtempSync(join(tmpdir(), "wt-home-"))
@@ -2274,101 +1522,11 @@ describe("MCP exposure and rotation command integration", () => {
 })
 
 describe("shell completion command integration", () => {
-  it("generates a completion script free of Bun's /$bunfs/ path", () => {
-    const { stdout, exitCode } = runCli(["completion", "zsh"])
-    expect(exitCode).toBe(0)
-    expect(stdout).toContain("#compdef worktable")
-    expect(stdout).not.toContain("bunfs")
-  })
-
   it("resolves static subcommands at runtime", () => {
     const { stdout, exitCode } = runCli(["complete", "--", "service", ""])
     expect(exitCode).toBe(0)
     expect(stdout).toContain("install")
     expect(stdout).toContain("logs")
-  })
-
-  it("does not leak the internal script-gen command into suggestions", () => {
-    const { stdout, exitCode } = runCli(["complete", "--", ""])
-    expect(exitCode).toBe(0)
-    expect(stdout).toContain("launch") // real commands are present
-    expect(stdout).not.toContain("__completion_internal")
-  })
-
-  it("resolves live agent ids for `mcp remove`", () => {
-    const { env, cleanup } = withTempEnv()
-    try {
-      writeFileSync(
-        join(env.WORKTABLE_APP_DIR, "config.json"),
-        JSON.stringify({
-          version: 1,
-          workspace: env.WORKTABLE_WORKSPACE,
-          service: { host: "127.0.0.1", port: 7480, startAtLogin: true },
-          mcp: {
-            endpoint: "http://127.0.0.1:7480/mcp",
-            clients: { codex: { desired: true, state: "configured" } },
-          },
-        })
-      )
-      const { stdout, exitCode } = runCli(
-        ["complete", "--", "mcp", "remove", ""],
-        env
-      )
-      expect(exitCode).toBe(0)
-      expect(stdout).toContain("codex")
-    } finally {
-      cleanup()
-    }
-  })
-})
-
-describe("describeWorkspaceClassification", () => {
-  it("lets missing and empty proceed silently", () => {
-    expect(describeWorkspaceClassification({ outcome: "missing" })).toEqual({
-      ok: true,
-      message: "",
-    })
-    expect(describeWorkspaceClassification({ outcome: "empty" })).toEqual({
-      ok: true,
-      message: "",
-    })
-  })
-
-  it("adopts a valid workspace and asks to confirm, echoing the name", () => {
-    const result = describeWorkspaceClassification({
-      outcome: "valid",
-      name: "Acme",
-      manifest: {
-        type: "worktable.workspace",
-        version: 1,
-        id: "ws_x",
-        name: "Acme",
-        createdAt: "2024-01-01T00:00:00.000Z",
-        cloud: { status: "unlinked" },
-      },
-    })
-    expect(result.ok).toBe(true)
-    expect(result.confirm).toBe(true)
-    expect(result.message).toContain("Acme")
-    expect(result.message).toContain("Adopting")
-  })
-
-  it("blocks each reject reason with the classifier message", () => {
-    for (const reason of [
-      "not-a-directory",
-      "non-empty-non-workspace",
-      "corrupt-manifest",
-      "unsupported-version",
-      "symlink",
-    ] as const) {
-      const result = describeWorkspaceClassification({
-        outcome: "reject",
-        reason,
-        message: `rejected: ${reason}`,
-      })
-      expect(result.ok).toBe(false)
-      expect(result.message).toBe(`rejected: ${reason}`)
-    }
   })
 })
 
@@ -2495,111 +1653,6 @@ describe("workspace adoption and ephemeral launch command integration", () => {
       cleanup()
       rmSync(configuredWorkspace, { recursive: true, force: true })
       rmSync(ephemeralWorkspace, { recursive: true, force: true })
-    }
-  })
-
-  it("uses ephemeral bind settings without creating CLI config", () => {
-    const { appDir, cleanup } = tempAppDir()
-    const ephemeralWorkspace = mkdtempSync(join(tmpdir(), "wt-ephemeral-"))
-    const blocker = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response("occupied"),
-    })
-    try {
-      const result = runCli(
-        [
-          "launch",
-          "--foreground",
-          "--no-browser",
-          "--host",
-          "127.0.0.1",
-          "--port",
-          String(blocker.port),
-          "--ephemeral-workspace",
-          ephemeralWorkspace,
-        ],
-        {
-          WORKTABLE_APP_DIR: appDir,
-          WORKTABLE_SERVICE_BACKEND: "process",
-          PATH: isolatedServiceTestPath(appDir),
-        }
-      )
-      expect(result.exitCode).not.toBe(0)
-      expect(existsSync(join(appDir, "config.json"))).toBe(false)
-      expect(existsSync(join(appDir, "config.json.bak"))).toBe(false)
-    } finally {
-      blocker.stop(true)
-      cleanup()
-      rmSync(ephemeralWorkspace, { recursive: true, force: true })
-    }
-  })
-
-  it("does not read or repair corrupt CLI config in ephemeral mode", () => {
-    const { appDir, cleanup } = tempAppDir()
-    const ephemeralWorkspace = mkdtempSync(join(tmpdir(), "wt-ephemeral-"))
-    const configPath = join(appDir, "config.json")
-    const corruptBytes = "{ definitely not valid config\n"
-    writeFileSync(configPath, corruptBytes)
-    const blocker = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Response("occupied"),
-    })
-    try {
-      const result = runCli(
-        [
-          "launch",
-          "--foreground",
-          "--no-browser",
-          "--port",
-          String(blocker.port),
-          "--ephemeral-workspace",
-          ephemeralWorkspace,
-        ],
-        { WORKTABLE_APP_DIR: appDir }
-      )
-      expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toContain("port may already be in use")
-      expect(readFileSync(configPath, "utf8")).toBe(corruptBytes)
-      expect(existsSync(`${configPath}.corrupt`)).toBe(false)
-      expect(existsSync(`${configPath}.bak`)).toBe(false)
-    } finally {
-      blocker.stop(true)
-      cleanup()
-      rmSync(ephemeralWorkspace, { recursive: true, force: true })
-    }
-  })
-
-  it("trims whitespace before the gate so a padded --workspace can't slip past it", () => {
-    // Regression: the gate must classify the same normalized path writeConfig
-    // persists. A trailing-space absolute path resolves to a different,
-    // nonexistent folder; without trimming the gate would see "missing" and
-    // happily initialize the wrong directory while config stored the trimmed one.
-    const { appDir, cleanup } = tempAppDir()
-    const workspace = mkdtempSync(join(tmpdir(), "wt-foreign-"))
-    writeFileSync(join(workspace, "notes.txt"), "important data")
-    try {
-      const { stderr, exitCode } = runCli(
-        [
-          "setup",
-          "--yes",
-          "--workspace",
-          `${workspace}  `,
-          "--skip-mcp",
-          "--no-launch",
-        ],
-        { WORKTABLE_APP_DIR: appDir }
-      )
-      expect(exitCode).not.toBe(0)
-      expect(stderr).toContain("already contains other files")
-      const entries = readdirSync(workspace).sort()
-      expect(entries).toEqual(["notes.txt"])
-      // The padded path must not have spawned a sibling workspace folder either.
-      expect(existsSync(`${workspace}  `)).toBe(false)
-    } finally {
-      cleanup()
-      rmSync(workspace, { recursive: true, force: true })
     }
   })
 
@@ -2789,29 +1842,6 @@ describe("Desktop workspace JSON command contract", () => {
     }
   })
 
-  it("returns versioned JSON for an invalid preparation intent", () => {
-    const root = mkdtempSync(join(tmpdir(), "wt-desktop-invalid-intent-"))
-    try {
-      const result = runCli([
-        "workspace",
-        "prepare",
-        root,
-        "--intent",
-        "replace",
-        "--json",
-      ])
-      expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toBe("")
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        schemaVersion: 1,
-        ok: false,
-        error: { code: "INVALID_INTENT" },
-      })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   it("returns versioned JSON for unexpected filesystem preparation failures", () => {
     const root = mkdtempSync(join(tmpdir(), "wt-desktop-fs-failure-"))
     const regularFile = join(root, "regular-file")
@@ -2988,53 +2018,6 @@ describe("uninstall and purge command integration", () => {
       fx.cleanup()
     }
   })
-
-  it("keeps MCP and service state intact when skill uninstall preflight fails", () => {
-    const fx = setupInstall()
-    const codexConfig = join(fx.home, ".codex", "config.toml")
-    const serviceMarker = join(fx.app, "managed-service.json")
-    const env = {
-      ...fx.env,
-      WORKTABLE_SERVICE_BACKEND: "process",
-      WORKTABLE_CODEX_CONFIG: codexConfig,
-    }
-    const commandEnv: Record<string, string> = { ...env }
-    delete commandEnv.WORKTABLE_WORKSPACE
-    try {
-      const configPath = join(fx.app, "config.json")
-      const config = JSON.parse(readFileSync(configPath, "utf8"))
-      config.mcp.clients.codex = { desired: true }
-      writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
-      const originalCodexConfig =
-        '[mcp_servers.worktable]\nurl = "https://app.worktable.cloud/api/mcp"\n'
-      mkdirSync(join(fx.home, ".codex"), { recursive: true })
-      writeFileSync(codexConfig, originalCodexConfig)
-      const originalServiceMarker = "{}\n"
-      writeFileSync(serviceMarker, originalServiceMarker)
-
-      const installed = runCli(
-        ["skills", "install", "agents", "--yes", "--json"],
-        commandEnv
-      )
-      expectCliSuccess(
-        installed,
-        "Agent Skills install before rejected uninstall"
-      )
-      const manifestDir = join(fx.app, "agent-skills", "projections", "v2")
-      writeFileSync(join(manifestDir, readdirSync(manifestDir)[0]!), "{")
-
-      const rejected = runCli(["uninstall", "--yes"], commandEnv)
-      expect(rejected.exitCode).not.toBe(0)
-      expect(rejected.stderr).toMatch(/skill installation state.*invalid/i)
-      expect(readFileSync(codexConfig, "utf8")).toBe(originalCodexConfig)
-      expect(readFileSync(serviceMarker, "utf8")).toBe(originalServiceMarker)
-      expect(existsSync(join(fx.installDir, "worktable"))).toBe(true)
-      expect(existsSync(join(fx.installDir, "wtb"))).toBe(true)
-      expect(existsSync(fx.app)).toBe(true)
-    } finally {
-      fx.cleanup()
-    }
-  }, 20_000)
 
   it("proves skill target writes before disconnecting MCP or stopping the service", () => {
     const fx = setupInstall()

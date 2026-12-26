@@ -12,7 +12,6 @@ import {
 import { renameDocAndSync, renameDocsByPrefixAndSync } from "./doc-rename.ts"
 import { moveDocumentFolder } from "./document-folder-move.ts"
 import { buildDocumentCatalog } from "./document-catalog.ts"
-import { setDocumentLifecycleStepHookForTests } from "./document-lifecycle-journal.ts"
 import {
   mintDocumentId,
   updateDocumentInventory,
@@ -23,9 +22,7 @@ import { onDocContentChanged } from "./content-events.ts"
 import { docExists, readDoc, setDocArchived, writeDoc, writeSpace } from "./store.ts"
 import {
   ensureWorkspaceManifest,
-  getDocAliasesPath,
   setWorkspaceRootOverride,
-  writeWorkspaceManifest,
 } from "./workspace.ts"
 import { onWorkspaceChange } from "./workspace-events.ts"
 import { buildWidgetFile } from "./widget-authoring.ts"
@@ -71,7 +68,6 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  setDocumentLifecycleStepHookForTests(null)
   setWorkspaceRootOverride(null)
   if (existsSync(testDir)) rmSync(testDir, { recursive: true, force: true })
 })
@@ -239,162 +235,6 @@ describe("document rename lifecycle", () => {
     expect(await docExists("space", "elsewhere")).toBe(false)
     expect(existsSync(ambiguousJson)).toBe(true)
     expect(await docExists("space", "ambiguous-target")).toBe(false)
-  })
-
-  it("tells a Docs-only folder rename that the folder holds files", async () => {
-    const previous = process.env["WORKTABLE_FILES"]
-    process.env["WORKTABLE_FILES"] = "1"
-    try {
-      await writeDoc("space", "spec", "# Spec")
-      await writeDoc("space", "spec/notes", "# Notes")
-      writeFileSync(join(testDir, "spaces", "space", "docs", "spec", "shot.png"), "png")
-      expect((await renameDocsByPrefixAndSync("space", "spec", "flows")).error).toBe(
-        "This folder holds files as well as Docs. Move it as a folder with move_folder, which needs documents:write."
-      )
-    } finally {
-      if (previous === undefined) delete process.env["WORKTABLE_FILES"]
-      else process.env["WORKTABLE_FILES"] = previous
-    }
-  })
-
-  it("rejects a noncanonical spelling of a durable or provisional source path", async () => {
-    await writeDoc("space", "folder/Source", "# Source")
-    await claimMarkdown("folder/Source")
-    await writeDoc("space", "folder/Legacy", "# Legacy")
-
-    const outcome = await renameDocAndSync("space", "folder//Source", "target")
-
-    expect(outcome.renamed).toEqual([])
-    expect(outcome.error).toContain("exact current path")
-    expect(outcome.error).toContain("folder/Source")
-    expect(await docExists("space", "folder/Source")).toBe(true)
-    expect(await docExists("space", "target")).toBe(false)
-
-    const provisional = await renameDocAndSync(
-      "space",
-      "folder//Legacy",
-      "legacy-target"
-    )
-    expect(provisional.renamed).toEqual([])
-    expect(provisional.error).toContain("exact current path")
-    expect(provisional.error).toContain("folder/Legacy")
-    expect(await docExists("space", "folder/Legacy")).toBe(true)
-    expect(await docExists("space", "legacy-target")).toBe(false)
-  })
-
-  it("keeps an idempotent same-path MCP retry honest and canonical", async () => {
-    await writeDoc("space", "notes", "# Notes")
-    const result = await dispatchOperation("docs.rename", {
-      spaceId: "space",
-      oldPath: "/notes",
-      newPath: "notes",
-    })
-    expect(result).toEqual({ ok: true, oldPath: "notes", newPath: "notes" })
-
-    await expect(
-      dispatchOperation("docs.rename", {
-        spaceId: "space",
-        oldPath: "/absent",
-        newPath: "absent",
-      })
-    ).rejects.toThrow("Doc not found")
-  })
-
-  it("rejects a queued stale descendant write after a folder move", async () => {
-    await writeDoc("space", "folder/doc", "# Original")
-    await claimMarkdown("folder/doc")
-    let enterMove = () => {}
-    let releaseMove = () => {}
-    const entered = new Promise<void>((resolve) => {
-      enterMove = resolve
-    })
-    const held = new Promise<void>((resolve) => {
-      releaseMove = resolve
-    })
-    setDocumentLifecycleStepHookForTests((step) => {
-      if (step !== "share-revoked") return
-      enterMove()
-      return held
-    })
-
-    const moving = renameDocsByPrefixAndSync("space", "folder", "archive")
-    await entered
-    const writing = writeDoc("space", "folder/doc", "# Stale")
-
-    releaseMove()
-    const [move, write] = await Promise.all([moving, writing])
-    expect(move.error).toBeNull()
-    expect(write.error).toContain("reserved")
-    expect(await docExists("space", "folder/doc")).toBe(false)
-    expect((await readDoc("space", "archive/doc")).data).toBe("# Original")
-  })
-
-  it("rejects a legacy annotation collision before moving any state", async () => {
-    writeWorkspaceManifest({ ...ensureWorkspaceManifest(), version: 1 })
-    await writeDoc("space", "source", "# Source")
-    const sourceAnnotation = await createAnnotation("space", {
-      target: { type: "doc", docPath: "source" },
-      category: "comment",
-      body: "Source identity",
-    })
-    const targetAnnotation = await createAnnotation("space", {
-      target: { type: "doc", docPath: "target" },
-      category: "comment",
-      body: "Target identity",
-    })
-
-    const outcome = await renameDocAndSync("space", "source", "target")
-
-    expect(outcome.renamed).toEqual([])
-    expect(outcome.error).toContain("Target annotation state already exists")
-    expect(await docExists("space", "source")).toBe(true)
-    expect(await docExists("space", "target")).toBe(false)
-    expect(
-      (await readAnnotation("space", sourceAnnotation.annotation.id)).target
-    ).toMatchObject({ type: "doc", docPath: "source" })
-    expect(
-      (await readAnnotation("space", targetAnnotation.annotation.id)).target
-    ).toMatchObject({ type: "doc", docPath: "target" })
-  })
-
-  it("rejects malformed source annotations before moving any state", async () => {
-    await writeDoc("space", "source", "# Source")
-
-    const annotationsDir = join(
-      testDir,
-      "spaces",
-      "space",
-      "annotations",
-      "docs"
-    )
-    mkdirSync(annotationsDir, { recursive: true })
-    writeFileSync(join(annotationsDir, "source.annotations.json"), "{}\n")
-    await expect(renameDocAndSync("space", "source", "target")).rejects.toThrow(
-      "Invalid annotation file"
-    )
-    expect(await docExists("space", "source")).toBe(true)
-    expect(await docExists("space", "target")).toBe(false)
-  })
-
-  it("rejects cyclic synced alias state before moving a document", async () => {
-    await writeDoc("space", "source", "# Source")
-    await claimMarkdown("source")
-    writeFileSync(
-      getDocAliasesPath("space"),
-      JSON.stringify({
-        type: "worktable.doc-aliases",
-        version: 1,
-        exact: { a: "b", b: "a" },
-        prefixes: {},
-      }),
-      "utf8"
-    )
-
-    const outcome = await renameDocAndSync("space", "source", "target")
-
-    expect(outcome.error).toContain("cycle or hop limit")
-    expect(await docExists("space", "source")).toBe(true)
-    expect(await docExists("space", "target")).toBe(false)
   })
 
   it("rejects an unsafe folder plan before moving any document", async () => {

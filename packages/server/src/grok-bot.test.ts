@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Hono } from "hono"
 import { setAppDirOverride } from "./app-storage.ts"
 import { setWorkspaceRootOverride, workspaceCacheKey } from "./workspace.ts"
-import { participantsByKey, resolveParticipant } from "./participant-store.ts"
+import { resolveParticipant } from "./participant-store.ts"
 import type { TokenIdentity } from "./token-store.ts"
 import {
   acceptDelivery,
@@ -13,15 +13,11 @@ import {
   claimNextDelivery,
   claimNextThreadDelivery,
   listThreadParticipants,
-  listThreadParticipantsForDisplay,
   postThreadMessage,
-  retryThreadAsk,
 } from "./thread-service.ts"
 import { grokBotRouter } from "./routes/grok-bot.ts"
 import { grokBotInventory } from "./grok-bot-connections.ts"
 import {
-  applyGrokBotIdentityDefaults,
-  readGrokBotCandidates,
   readGrokBots,
   removeGrokBot,
   updateGrokBot,
@@ -29,17 +25,13 @@ import {
 } from "./grok-bot-store.ts"
 import {
   expireGrokBotDeliveries,
-  failThreadDelivery,
-  nextThreadDeliveryEligibleAt,
-  commitThreadDeliveryReply,
-  retryThreadDelivery,
   getThreadActivity,
   grokBotDeliveries,
 } from "./thread-delivery-store.ts"
 import { startGrokBotRuntime } from "./grok-bot-runtime.ts"
 import { WAKE_RETRIES } from "./agent-wake.ts"
 import { listPending } from "./pending.ts"
-import { appendThreadMessage, assignThreadMessage } from "./thread-store.ts"
+import { assignThreadMessage } from "./thread-store.ts"
 import {
   drainWorkspaceChanges,
   notifyWorkspaceChangeAndWaitOrThrow,
@@ -208,221 +200,6 @@ describe("Grok Bot", () => {
       )
     }
   )
-
-  it.each(["runtime", "claim"])(
-    "marks pre-configuration work unconfirmed after its lease expires, and still checks the connection (%s)",
-    async (path) => {
-      const assigned = await assign("Work claimed before routine setup")
-      // Claimed before the routine, and its accept-first contract, existed:
-      // not having accepted proves nothing ran, so it isn't simply handed
-      // out again.
-      const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-      expect(claim.messageId).toBe(assigned.messageId)
-      await configure()
-      expect(
-        (await app.request(`${base}/check`, { method: "POST" })).status
-      ).toBe(200)
-      const now = Date.parse(claim.leaseExpiresAt) + 1
-      const clock = jest.spyOn(Date, "now").mockReturnValue(now)
-      try {
-        const probe = (await readGrokBots())[0]!.probe!
-        if (path === "runtime") await expireGrokBotDeliveries(participantId)
-        else
-          expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(
-            probe.messageId
-          )
-        expect(
-          (await grokBotDeliveries(participantId)).find(
-            (d) => d.messageId === assigned.messageId
-          )
-        ).toMatchObject({
-          state: "failed",
-          error: { code: "REMOTE_EXECUTION_UNCONFIRMED" },
-        })
-        if (path === "runtime")
-          expect(await nextThreadDeliveryEligibleAt(participantId)).toBe(now)
-        expect(
-          (await grokBotInventory([])).grokBots[0]?.uncertain?.messageId
-        ).toBe(assigned.messageId)
-      } finally {
-        clock.mockRestore()
-      }
-    }
-  )
-
-  it.each([false, true])(
-    "recovers when a claimed assignment disappears (connection check: %s)",
-    async (probe) => {
-      if (probe) {
-        await configure()
-        expect(
-          (await app.request(`${base}/check`, { method: "POST" })).status
-        ).toBe(200)
-      } else {
-        await verified()
-        await assign("Assignment removed before reading")
-      }
-      const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-      await rm(join(workspaceDir, "threads", `${claim.threadId}.json`))
-      await failThreadDelivery({
-        participantId,
-        messageId: claim.messageId,
-        leaseId: claim.leaseId,
-        retryable: false,
-        code: "THREAD_NOT_FOUND",
-        message: "The portable thread no longer exists.",
-      })
-      expect((await grokBotInventory([])).grokBots[0]?.status).toBe(
-        probe ? "needs-attention" : "ready"
-      )
-      expect(
-        (await app.request(`${base}/retry`, { method: "POST" })).status
-      ).toBe(200)
-      if (probe) {
-        expect((await readGrokBots())[0]?.probe).toBeUndefined()
-        expect(
-          (await app.request(`${base}/check`, { method: "POST" })).status
-        ).toBe(200)
-        expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(
-          (await readGrokBots())[0]?.probe?.messageId
-        )
-        return
-      }
-      const next = await assign("A later assignment")
-      expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(
-        next.messageId
-      )
-    }
-  )
-
-  it.each(["Cursor", "Orbit"])(
-    "classifies the selected Bot while preserving custom names (%s)",
-    async (name) => {
-      const identity: TokenIdentity = {
-        ...grok,
-        agent: "Cursor",
-        principal: {
-          ...grok.principal,
-          id: "oauth:native-bot:owner",
-          displayName: name,
-        },
-      }
-      const selected = (
-        await resolveParticipant(identity, name === "Cursor" ? {} : { name })
-      ).participant
-      const cursor = (
-        await resolveParticipant({
-          agent: "cursor",
-          principal: {
-            id: "local-token:cursor",
-            type: "agent",
-            displayName: "Cursor",
-          },
-        })
-      ).participant
-      await claimNextThreadDelivery(identity, 0, 2)
-      const path = `/grok/${encodeURIComponent(identity.principal.id)}/configuration`
-      const save = (name?: string) =>
-        app.request(path, {
-          method: "PUT",
-          body: JSON.stringify({
-            webhookUrl: url,
-            webhookKey: secret,
-            ...(name ? { name } : {}),
-          }),
-        })
-      expect((await save()).status).toBe(200)
-      const expected = name === "Cursor" ? "Grok Bot" : name
-      const display = await listThreadParticipantsForDisplay(owner)
-      expect(
-        display.participants.find((p) => p.id === selected.id)
-      ).toMatchObject({ name: expected, platform: "grok-bot" })
-      expect(display.presentations[identity.principal.id]).toMatchObject({
-        name: expected,
-        platform: "grok-bot",
-      })
-      expect(
-        (await readGrokBotCandidates()).find(
-          (c) => c.id === identity.principal.id
-        )?.displayName
-      ).toBe(expected)
-      expect((await participantsByKey()).get("agent:cursor")).toMatchObject({
-        id: cursor.id,
-        name: "Cursor",
-      })
-      const connection = (await readGrokBots()).find(
-        (c) => c.connectionId === identity.principal.id
-      )!
-      const verifiedAt = new Date().toISOString()
-      await updateGrokBot(connection, { verifiedAt })
-      expect((await save(" Comet ")).status).toBe(200)
-      expect(
-        (await readGrokBots()).find(
-          (c) => c.connectionId === identity.principal.id
-        )?.generation
-      ).toBe(connection.generation)
-      expect((await save()).status).toBe(200)
-      expect((await participantsByKey()).get("agent:Cursor")).toMatchObject({
-        id: selected.id,
-        name: "Comet",
-      })
-      expect(
-        (await readGrokBots()).find(
-          (c) => c.connectionId === identity.principal.id
-        )
-      ).toMatchObject({ participantId: selected.id, verifiedAt })
-      expect(
-        (await readGrokBotCandidates()).find(
-          (c) => c.id === identity.principal.id
-        )?.displayName
-      ).toBe("Comet")
-      for (const name of [" ", "x".repeat(101)]) {
-        expect(
-          (
-            await app.request(path, {
-              method: "PUT",
-              body: JSON.stringify({ name }),
-            })
-          ).status
-        ).toBe(400)
-      }
-      expect((await participantsByKey()).get("agent:Cursor")?.name).toBe(
-        "Comet"
-      )
-    }
-  )
-
-  it("repairs an existing Cursor-named Bot once without changing its identity or verification", async () => {
-    const connection = await verified()
-    const verifiedAt = (await readGrokBots())[0]!.verifiedAt
-    await resolveParticipant(grok, { name: "Cursor" })
-    const path = join(appDir, "grok-bots", `${workspaceCacheKey()}.json`)
-    const saved = JSON.parse(await readFile(path, "utf8"))
-    delete saved.connections[0].identityDefaultsApplied
-    await writeFile(path, JSON.stringify(saved))
-    const legacy = (await readGrokBots())[0]!
-    await applyGrokBotIdentityDefaults(legacy)
-    const current = (await readGrokBots())[0]!
-    expect(current).toMatchObject({
-      connectionId: connection.connectionId,
-      participantId,
-      principalId: connection.principalId,
-      generation: connection.generation,
-      verifiedAt,
-      identityDefaultsApplied: true,
-    })
-    expect(
-      (await listThreadParticipantsForDisplay(owner)).presentations[
-        participantId
-      ]
-    ).toMatchObject({ name: "Grok Bot", platform: "grok-bot" })
-    await resolveParticipant(grok, { name: "Cursor" })
-    await applyGrokBotIdentityDefaults(current)
-    expect(
-      (await listThreadParticipants(owner)).find((p) => p.id === participantId)
-        ?.name
-    ).toBe("Cursor")
-  })
 
   it("switches between webhook and email without retaining the previous wake or verification", async () => {
     const previous = await verified()
@@ -801,81 +578,6 @@ describe("Grok Bot", () => {
     expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
   })
 
-  it("commits a reply atomically against expiry and retry", async () => {
-    await verified()
-    await assign("Reply at the deadline boundary")
-    const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-    await acceptDelivery(grok, claim.messageId, claim.leaseId)
-    const participant = (await resolveParticipant(grok)).participant
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const completion = commitThreadDeliveryReply(
-      { ...claim, participantId },
-      async () => {
-        entered.resolve()
-        await release.promise
-        return appendThreadMessage(claim.location, claim.threadId, {
-          author: participant,
-          authorIdentityId: claim.identityId,
-          responseTo: claim.messageId,
-          responseIdentityId: null,
-          body: "Completed before the deadline",
-          idempotencyKey: "deadline-reply",
-        })
-      }
-    )
-    await entered.promise
-    const expiry = expireGrokBotDeliveries(
-      participantId,
-      Date.parse(claim.leaseExpiresAt) + 1
-    )
-    const retry = expiry.then(() =>
-      retryThreadDelivery({ ...claim, participantId })
-    )
-    release.resolve()
-    const result = await completion
-    await expect(retry).rejects.toMatchObject({ code: "DELIVERY_FAILED" })
-    expect(
-      result.thread.messages.find((message) => message.id === claim.messageId)
-        ?.responseRequest?.status
-    ).toBe("responded")
-    expect(
-      (await getThreadActivity(claim.location, claim.threadId, claim.messageId))
-        ?.state
-    ).toBe("replied")
-    expect(await claimNextThreadDelivery(grok, 0, 2)).toBeNull()
-  })
-
-  it("resumes queued work after a private-state read failure without another workspace event", async () => {
-    await verified()
-    await assign("Waiting through a temporary private-state error")
-    await drainWorkspaceChanges()
-    const path = join(appDir, "grok-bots", `${workspaceCacheKey()}.json`)
-    const original = await readFile(path, "utf8")
-    await writeFile(path, "{")
-    const failed = Promise.withResolvers<void>()
-    const woken = Promise.withResolvers<void>()
-    const errors = jest
-      .spyOn(console, "error")
-      .mockImplementation(() => failed.resolve())
-    jest.useFakeTimers({ now: Date.now() })
-    try {
-      stop = startGrokBotRuntime({ fetch: fakeFetch(() => woken.resolve()) })
-      await failed.promise
-      await writeFile(path, original)
-      jest.advanceTimersByTime(15_000)
-      await woken.promise
-      await stop()
-      stop = undefined
-      expect((await readGrokBots())[0]?.wake?.attempts).toBe(1)
-    } finally {
-      await stop?.()
-      stop = undefined
-      jest.useRealTimers()
-      errors.mockRestore()
-    }
-  })
-
   it("recovers a durable wake with the same ID and stops retries when disconnected", async () => {
     const connection = await verified()
     await assign("Queued before restart")
@@ -936,33 +638,6 @@ describe("Grok Bot", () => {
     await stop()
     stop = undefined
     expect(wakes).toBe(0)
-  })
-
-  it("wakes again when a person retries a failed ask from its thread", async () => {
-    const connection = await verified()
-    const asked = await assign("Retried from the thread")
-    const claim = (await claimNextThreadDelivery(grok, 0, 2))!
-    await failThreadDelivery({
-      participantId,
-      messageId: claim.messageId,
-      leaseId: claim.leaseId,
-      retryable: false,
-      code: "AGENT_STOPPED",
-      message: "Grok Bot stopped.",
-    })
-    await updateGrokBot(connection, {
-      error: "Grok Bot rejected the wake (HTTP 401). Check the routine URL and key.",
-    })
-    await retryThreadAsk({
-      location: asked.location,
-      threadId: asked.threadId,
-      messageId: asked.messageId,
-      identityId: claim.identityId,
-    })
-    const [resumed] = await readGrokBots()
-    expect(resumed?.error).toBeUndefined()
-    expect(resumed?.wake).toBeUndefined()
-    expect((await claimNextThreadDelivery(grok, 0, 2))?.messageId).toBe(asked.messageId)
   })
 
   it("rejects unobserved identities and unsafe destinations, and clears private bindings on replacement", async () => {

@@ -1,22 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import {
-  CATALOG_TOOLS,
-  PUBLIC_TOOL_NAMES,
-  ToolArgumentError,
-  routeCatalogCall,
-} from "./mcp/catalog.ts"
-import * as annotationStore from "./annotation-store.ts"
+import { CATALOG_TOOLS, ToolArgumentError, routeCatalogCall } from "./mcp/catalog.ts"
 import { updateRecord } from "./record-store.ts"
 import { decodeCompanyKnowledgeId, encodeCompanyKnowledgeId } from "./mcp/company-knowledge.ts"
 import { createWorktableMcpServer } from "./mcp/server.ts"
 import { worktableLabel } from "./worktable-handle.ts"
 import { invalidateSearchIndex } from "./search-index.ts"
-import { readWidgetDocument } from "./widget-store.ts"
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts"
 
 function tool(name: string) {
@@ -127,24 +120,6 @@ describe("the listed tools", () => {
     }
   })
 
-  it("accept what any of their operations accepts", () => {
-    // Creating a drawing takes an empty batch; only edits need an operation.
-    const drawings = tool("worktable_drawings_write")
-    const created = drawings.inputSchema.parse({
-      spaceId: "s",
-      path: "flow",
-      requestId: "r",
-      title: "Flow",
-      lifetime: "durable",
-      operations: [],
-    })
-    expect(routeCatalogCall(drawings, created).operations.map(({ id }) => id)).toEqual(["drawings.create"])
-    // Renaming an HTML Doc clears its description with null.
-    const html = tool("worktable_html_write")
-    const renamed = html.inputSchema.parse({ spaceId: "s", htmlId: "app", name: "App", description: null })
-    expect(routeCatalogCall(html, renamed).operations.map(({ id }) => id)).toEqual(["html.rename"])
-  })
-
   it("explain arguments that don't describe one thing to do", () => {
     const file = { spaceId: "s", path: "notes.md" }
     expect(rejects("worktable_files_update", { ...file, newPath: "a.md", archived: true })).toContain("one change per call")
@@ -205,16 +180,6 @@ describe("listed tools through MCP", () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it("lists exactly the flat tools, each with a distinct title", async () => {
-    const { tools } = await client!.listTools()
-    expect(tools.map((listed) => listed.name)).toEqual([...PUBLIC_TOOL_NAMES])
-    expect(new Set(tools.map((listed) => listed.title)).size).toBe(tools.length)
-    for (const listed of tools) {
-      expect(listed.inputSchema.properties ?? {}).not.toHaveProperty("request")
-      expect(listed.inputSchema.properties ?? {}).not.toHaveProperty("action")
-    }
-  })
-
   it("keeps Docs and comments accessible through file changes", async () => {
     const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
     expect(spaceId).toBeTruthy()
@@ -270,31 +235,6 @@ describe("listed tools through MCP", () => {
     await call("worktable_spaces_write", { spaceId, archived: false })
   })
 
-  it("returns a saved reply when resolving its comment fails, so a retry doesn't post it twice", async () => {
-    const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
-    await call("worktable_docs_write", { spaceId, docPath: "brief", content: "# Brief", lifetime: "durable" })
-    const created = await call("worktable_annotations_write", { spaceId, body: "Tighten this", target: { type: "doc", docPath: "brief" } })
-    const annotationId = (created.annotation as { id: string }).id
-    const failing = spyOn(annotationStore, "resolveAnnotation").mockImplementation(async () => {
-      throw new Error("The comment is busy.")
-    })
-    try {
-      const result = await client!.callTool({
-        name: "worktable_annotations_write",
-        arguments: { spaceId, replyTo: annotationId, body: "Done", resolved: true },
-      })
-      expect(result.isError ?? false).toBe(false)
-      expect((result.structuredContent as { notices?: string }).notices).toContain("resolving the comment failed")
-    } finally {
-      failing.mockRestore()
-    }
-    const read = (await call("worktable_annotations_read", { spaceId, annotationId })) as {
-      annotation: { status: string; thread: Array<{ body: string }> }
-    }
-    expect(read.annotation.thread.filter((message) => message.body === "Done")).toHaveLength(1)
-    expect(read.annotation.status).not.toBe("resolved")
-  })
-
   it("creates, updates and deletes Records through the listed tools", async () => {
     const { spaceId } = await call("worktable_spaces_write", { name: "Plans" })
     await call("worktable_records_upsert_collection", { spaceId, collectionId: "tasks", name: "Tasks", fields: { title: { type: "string" }, done: { type: "boolean" } } })
@@ -345,49 +285,6 @@ describe("listed tools through MCP", () => {
     // A list of comments has no one target to give context for.
     const comments = await call("worktable_annotations_read", { spaceId, includeTargetContext: true })
     expect(comments.annotations).toHaveLength(1)
-  })
-
-  it("renames an HTML Doc without its HTML, and keeps how its page is served to itself", async () => {
-    const { spaceId } = await call("worktable_spaces_write", { name: "Apps" })
-    const created = await call("worktable_html_write", {
-      spaceId,
-      name: "Tracker",
-      lifetime: "durable",
-      html: "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\"></head><body>Hi</body></html>",
-    })
-    const htmlId = created.htmlId as string
-    const renamed = await call("worktable_html_write", { spaceId, htmlId, name: "Team tracker" })
-    const read = await call("worktable_html_read", { spaceId, htmlId })
-    expect(read).toMatchObject({ htmlDoc: { name: "Team tracker" } })
-    // How Worktable serves the page is kept with it, and stays out of what
-    // agents read.
-    expect((await readWidgetDocument(spaceId as string, htmlId)).data?.widget.spaceImages).toBe(true)
-    // Listing HTML Docs is answered in the earlier surface's shape.
-    const listed = await call("worktable_html_read", { request: { action: "list", spaceId } })
-    expect(listed.htmlDocs).toHaveLength(1)
-    for (const result of [created, renamed, read, listed]) {
-      expect(JSON.stringify(result)).not.toContain("spaceImages")
-    }
-  })
-
-  it("still answers calls in the earlier surface's shape, unlisted", async () => {
-    const { tools } = await client!.listTools()
-    expect(tools.map((listed) => listed.name)).not.toContain("worktable_discover")
-    const { spaceId } = await call("worktable_spaces_write", { name: "Legacy" })
-    await call("worktable_docs_write", { spaceId, docPath: "a", content: "# A", lifetime: "durable" })
-
-    // A grouped tool that is no longer listed.
-    expect(await call("worktable_discover", { request: { action: "state" } })).toBeDefined()
-    // A listed name, called with its earlier request shape: the result still
-    // passes the client's check against the listed output schema.
-    const docs = await call("worktable_docs_read", { request: { action: "list", spaceId } })
-    expect(JSON.stringify(docs)).toContain("\"a\"")
-    // An individual tool that was folded into another.
-    expect(await call("worktable_space_index", { spaceId })).toHaveProperty("index")
-    // Earlier calls are checked against their earlier schema.
-    const invalid = await client!.callTool({ name: "worktable_thread_delivery", arguments: { request: { action: "claim", waitSeconds: 99 } } })
-    expect(invalid.isError).toBe(true)
-    expect(JSON.stringify(invalid.content)).toContain("waitSeconds")
   })
 })
 

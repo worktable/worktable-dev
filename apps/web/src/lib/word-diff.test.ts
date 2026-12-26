@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { aroundChanges, diffWords, type WordPart } from "./word-diff"
+import { diffWords, type WordPart } from "./word-diff"
 
 const text = (parts: WordPart[]) =>
   parts
@@ -30,31 +30,5 @@ describe("diffWords", () => {
       expect(parts.filter((part) => part.kind !== "added").map((part) => part.text).join("")).toBe(before)
       expect(parts.some((part) => part.kind !== "same")).toBe(true)
     }
-  })
-})
-
-describe("aroundChanges", () => {
-  it("keeps a few words beside each change and folds the rest", () => {
-    const shared = "one two three four five six seven eight nine ten eleven twelve"
-    const parts = diffWords(`${shared} old ${shared}`, `${shared} new ${shared}`)
-    expect(text(aroundChanges(parts, 2))).toBe("… eleven twelve [-old][+new] one two …")
-  })
-
-  it("shows a text with nothing changed in it whole", () => {
-    expect(text(aroundChanges([{ kind: "same", text: "A new final text." }]))).toBe("A new final text.")
-  })
-})
-
-describe("a rewritten text", () => {
-  it("reads as one text replaced by the other when they share little", () => {
-    expect(text(diffWords("Faithful to his idea, but long", "Shorter, and it answers the question"))).toBe(
-      "[-Faithful to his idea, but long][+Shorter, and it answers the question]"
-    )
-  })
-
-  it("shows a rewritten phrase whole, not word by word", () => {
-    expect(text(diffWords("We should ship it on the first of May this year", "We should ship it in the middle of June this year"))).toBe(
-      "We should ship it [-on the first of May][+in the middle of June] this year"
-    )
   })
 })

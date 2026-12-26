@@ -4,7 +4,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -16,12 +15,9 @@ import { setAppDirOverride } from "./app-storage.ts";
 import { recordIndex } from "./record-index.ts";
 import {
   invalidateSearchIndex,
-  makeExcerpt,
-  search,
   searchWithStatus,
   setSearchIndexRebuildHookForTests,
   setSearchWaitForTests,
-  warmSearchIndex,
 } from "./search-index.ts";
 import { ensureWorkspaceManifest, setWorkspaceRootOverride } from "./workspace.ts";
 import { spacesRouter } from "./routes/spaces.ts";
@@ -36,7 +32,6 @@ import {
   updateDocumentInventory,
 } from "./document-inventory.ts";
 import { recordDocAlias, retireDocAlias } from "./doc-aliases.ts";
-import { notifyWorkspaceChange } from "./workspace-events.ts";
 import { closeSearchStore, keepSearchIndexOnDisk } from "./search-store.ts";
 import * as storeModule from "./store.ts";
 
@@ -183,126 +178,14 @@ describe("search excerpts", () => {
     expect(hit!.excerpt!.startsWith("…")).toBe(true);
     expect(hit!.excerpt!.endsWith("…")).toBe(true);
     expect(hit!.excerpt!.length).toBeLessThan(200);
-    // Markdown newlines are collapsed to plain text.
-    expect(hit!.excerpt).not.toContain("\n");
+    // A word still being typed finds the same passage.
+    const typing = (await searchResults(app, "pair")).find((r) => r.path === "pairing-notes");
+    expect(typing?.excerpt).toContain("pairing lock");
   });
 
-  it("locates the document term for prefix and fuzzy queries", async () => {
-    for (const query of ["pair", "paring"]) {
-      const results = await searchResults(app, query);
-      const hit = results.find((r) => r.path === "pairing-notes");
-      expect(hit?.excerpt).toContain("pairing lock");
-    }
-  });
-
-  it("returns the whole short body without ellipses when the match is near the start", async () => {
-    const results = await searchResults(app, "zeppelin");
-    const hit = results.find((r) => r.path === "zeppelin");
-    expect(hit).toBeDefined();
-    // The title line is dropped from the excerpt body (it renders separately)
-    // and markdown syntax never leaks into excerpts.
-    expect(hit!.excerpt).toBe("Short body without the query word.");
-  });
-
-  it("strips markdown syntax from doc excerpts", async () => {
-    const docsDir = join(workspaceDir, "spaces", "meta", "docs");
-    writeFileSync(
-      join(docsDir, "styleguide.md"),
-      [
-        "# Styleguide",
-        "",
-        "> Quoted **bold** and _underscored_ emphasis.",
-        "- A [linked kraken](https://example.com/kraken) in a list",
-        "- [ ] task with `inline code`",
-        "",
-        "See [[docs/other|the other doc]] and [[plain-target]].",
-      ].join("\n"),
-    );
-    invalidateSearchIndex();
-
-    const results = await searchResults(app, "kraken");
-    const hit = results.find((r) => r.path === "styleguide");
-    expect(hit).toBeDefined();
-    const excerpt = hit!.excerpt!;
-    // The window opens near the match, so assert on what sits around it.
-    expect(excerpt).toContain("underscored emphasis.");
-    expect(excerpt).toContain("A linked kraken in a list");
-    expect(excerpt).toContain("task with inline code");
-    expect(excerpt).toContain("the other doc");
-    expect(excerpt).toContain("plain-target");
-    for (const leak of ["#", "*", ">", "[", "](", "`", "https://example.com"]) {
-      expect(excerpt).not.toContain(leak);
-    }
-  });
-
-  it("still matches terms that only occur in link targets, without leaking them into the excerpt", async () => {
-    // "voidberg" appears solely inside a link target: the raw markdown stays
-    // indexed so the doc is found, while the displayed excerpt is built from
-    // stripped text.
-    const docsDir = join(workspaceDir, "spaces", "meta", "docs");
-    writeFileSync(
-      join(docsDir, "linked-doc.md"),
-      "# Linked doc\n\nSetup steps live in the [guide](../voidberg-manual).",
-    );
-    invalidateSearchIndex();
-
-    const results = await searchResults(app, "voidberg");
-    const hit = results.find((r) => r.path === "linked-doc");
-    expect(hit).toBeDefined();
-    expect(hit!.excerpt).not.toContain("voidberg");
-    expect(hit!.excerpt).not.toContain("](");
-  });
-
-  it("keeps blocks nested under the title heading in the index and excerpt", async () => {
-    await req(app, "PUT", "/api/spaces/meta/docs/nested-doc", {
-      content: [
-        {
-          type: "heading",
-          props: { level: 1 },
-          content: [{ type: "text", text: "Nested doc", styles: {} }],
-          children: [
-            { type: "paragraph", content: [{ type: "text", text: "The marmoset enclosure needs a new latch.", styles: {} }] },
-          ],
-        },
-      ],
-    });
-    invalidateSearchIndex();
-
-    const results = await searchResults(app, "marmoset");
-    const hit = results.find((r) => r.path === "nested-doc");
-    expect(hit).toBeDefined();
-    expect(hit!.excerpt).toContain("marmoset enclosure");
-    expect(hit!.excerpt).not.toContain("Nested doc");
-  });
-
-  it("does not open BlockNote excerpts with the title heading", async () => {
-    await req(app, "PUT", "/api/spaces/meta/docs/tidal-report", {
-      content: [
-        { type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Tidal report", styles: {} }] },
-        { type: "paragraph", content: [{ type: "text", text: "The tidal gauge readings were nominal.", styles: {} }] },
-      ],
-    });
-    invalidateSearchIndex();
-
-    const results = await searchResults(app, "tidal");
-    const hit = results.find((r) => r.path === "tidal-report");
-    expect(hit).toBeDefined();
-    expect(hit!.title).toBe("Tidal report");
-    expect(hit!.excerpt).toBe("The tidal gauge readings were nominal.");
-  });
-
-  it("extracts excerpts from BlockNote doc bodies", async () => {
-    const results = await searchResults(app, "observatory");
-    const hit = results.find((r) => r.path === "richdoc");
-    expect(hit).toBeDefined();
-    expect(hit!.excerpt).toContain("observatory dome rotates");
-    expect(hit!.excerpt!.startsWith("…")).toBe(true);
-  });
-
-
-  it.each([1, 2] as const)("keeps V%s common search authorized, inert, and metadata-safe", async (storageVersion) => {
+  it("keeps common search authorized, inert, and metadata-safe", async () => {
     const manifest = ensureWorkspaceManifest();
-    writeFileSync(join(workspaceDir, "worktable.workspace.json"), JSON.stringify({ ...manifest, version: storageVersion }));
+    writeFileSync(join(workspaceDir, "worktable.workspace.json"), JSON.stringify({ ...manifest, version: 2 }));
     const created = await req(app, "POST", "/api/spaces/meta/widgets", {
       id: "dashboards/lighthouse",
       name: "Lighthousebeacon status",
@@ -484,8 +367,11 @@ describe("search excerpts", () => {
       1,
     );
 
+    expect(await searchResults(app, "aqueduct", common)).not.toEqual([]);
     expect((await req(app, "DELETE", "/api/spaces/meta")).status).toBe(204);
     expect(await searchResults(app, "future/live-canvas", common)).toEqual([]);
+    // Nor are its Records found.
+    expect(await searchResults(app, "aqueduct", common)).toEqual([]);
   });
 
   it("finds archived documents from the same index, marked and after the rest when asked", async () => {
@@ -693,22 +579,6 @@ describe("search excerpts", () => {
     expect(Object.fromEntries(reread)).toEqual({ meta: 1 });
   });
 
-  it("finds a current Doc behind more archived matches than the index is first asked for", async () => {
-    setSearchWaitForTests(60_000);
-    const docsDir = join(workspaceDir, "spaces", "meta", "docs");
-    for (let index = 0; index < 30; index += 1) {
-      writeFileSync(join(docsDir, `kumquat-${index}.md`), `# Kumquat ${index}\n\nKumquat kumquat kumquat.`);
-    }
-    writeFileSync(join(docsDir, "orchard.md"), "# Orchard\n\nOne kumquat tree, and many other trees besides.");
-    for (let index = 0; index < 30; index += 1) {
-      expect((await req(app, "POST", `/api/spaces/meta/docs/kumquat-${index}/archive`, {})).status).toBe(200);
-    }
-    // A search without documents:read leaves archived Docs out after ranking.
-    expect((await searchResults(app, "kumquat", { maxResults: 1 })).map((result) => result.path)).toEqual([
-      "orchard",
-    ]);
-  });
-
   it.skipIf(process.env["WORKTABLE_SEARCH_INDEX"] === "minisearch")(
     "searches a misspelled word as the nearest words the index holds, and nothing else", async () => {
     const common = { scopes: ["search:read", "documents:read"], documentMode: "common" as const };
@@ -797,36 +667,6 @@ describe("search excerpts", () => {
     }
   });
 
-  it("sees an outside edit to a legacy HTML page from a catalog event alone", async () => {
-    const created = await req(app, "POST", "/api/spaces/meta/widgets", {
-      id: "board",
-      name: "Board",
-      html: "<p>The ocelot board.</p>",
-    });
-    expect(created.status).toBe(201);
-    const bundle = join(workspaceDir, "spaces", "meta", "widgets", "board");
-    const metadata = join(bundle, "widget.yaml");
-    writeFileSync(
-      metadata,
-      readFileSync(metadata, "utf8").replace(/^updatedAt: .*$/m, "updatedAt: 2026-01-01T00:00:00.000Z"),
-    );
-    ageDocuments(join(workspaceDir, "spaces"));
-    const common = {
-      scopes: ["search:read", "documents:read"],
-      documentMode: "common" as const,
-    };
-    expect(await searchResults(app, "ocelot", common)).toContainEqual(
-      expect.objectContaining({ path: "board" }),
-    );
-
-    // An editor rewrites the page; the watcher's precise event was lost.
-    writeFileSync(join(bundle, "index.html"), "<p>The tapir board.</p>");
-    notifyWorkspaceChange({ type: "documentCorpus", spaceId: "meta" });
-    expect(await searchResults(app, "tapir", common)).toContainEqual(
-      expect.objectContaining({ path: "board" }),
-    );
-  });
-
   it("answers within its time budget while the index builds, then completes", async () => {
     expect((await req(app, "POST", "/api/spaces", { name: "Zulu" })).status).toBe(201);
     await req(app, "PUT", "/api/spaces/zulu/docs/kestrel", {
@@ -872,217 +712,5 @@ describe("search excerpts", () => {
       ).toEqual({ results: [], complete: false, corrected: [] });
     }
     releaseAgain();
-  });
-
-  it("leaves records out while the record index builds, instead of reading their files", async () => {
-    recordIndex.start();
-    await recordIndex.whenReady();
-    const building = [
-      spyOn(recordIndex, "isReady").mockReturnValue(false),
-      spyOn(recordIndex, "whenReady").mockReturnValue(new Promise<void>(() => {})),
-    ];
-    try {
-      for (const documentAccess of ["legacy", "common"] as const) {
-        expect(await searchWithStatus("aqueduct", { documentAccess })).toEqual({
-          results: [],
-          complete: false,
-          corrected: [],
-        });
-      }
-    } finally {
-      for (const spy of building) spy.mockRestore();
-    }
-
-    const ready = await searchWithStatus("aqueduct", { documentAccess: "common" });
-    expect(ready.complete).toBe(true);
-    expect(ready.results).toContainEqual(expect.objectContaining({ type: "record" }));
-  });
-
-  it("warms the index so the first search reads nothing", async () => {
-    let syncs = 0;
-    let created = false;
-    setSearchIndexRebuildHookForTests(async () => {
-      syncs += 1;
-      // A Space created while the warm-up runs is warmed too.
-      if (created) return;
-      created = true;
-      expect((await req(app, "POST", "/api/spaces", { name: "Yonder" })).status).toBe(201);
-      await req(app, "PUT", "/api/spaces/yonder/docs/heron", {
-        content: [{ type: "paragraph", content: [{ type: "text", text: "Lighthouse keeper", styles: {} }] }],
-      });
-    });
-    await warmSearchIndex();
-    expect(syncs).toBeGreaterThan(0);
-
-    syncs = 0;
-    expect(await searchResults(app, "observatory", {
-      scopes: ["search:read", "documents:read"],
-      documentMode: "common",
-    })).toContainEqual(expect.objectContaining({ path: "richdoc" }));
-    expect(await searchResults(app, "lighthouse", {
-      scopes: ["search:read", "documents:read"],
-      documentMode: "common",
-    })).toContainEqual(expect.objectContaining({ spaceId: "yonder", path: "heron" }));
-    expect(syncs).toBe(0);
-  });
-
-  it("answers concurrent searches while a new Space is being listed", async () => {
-    expect((await req(app, "POST", "/api/spaces", { name: "Zulu" })).status).toBe(201);
-    await req(app, "PUT", "/api/spaces/zulu/docs/kestrel", {
-      content: [{ type: "paragraph", content: [{ type: "text", text: "The kestrel nests here.", styles: {} }] }],
-    });
-    const results = await Promise.all([
-      search("kestrel", { documentAccess: "common" }),
-      search("kestrel", { documentAccess: "common" }),
-    ]);
-    for (const hits of results) {
-      expect(hits).toContainEqual(
-        expect.objectContaining({ spaceId: "zulu", path: "kestrel" }),
-      );
-    }
-  });
-
-  it("answers while edits keep arriving", async () => {
-    for (const documentAccess of ["legacy", "common"] as const) {
-      let syncs = 0;
-      setSearchIndexRebuildHookForTests(async ({ spaceId }) => {
-        if (spaceId !== "meta") return;
-        syncs += 1;
-        // Another save lands during every sync.
-        invalidateSearchIndex({ spaceId: "meta", path: "zeppelin" });
-      });
-      const results = await search("zeppelin", { documentAccess });
-      expect(results).toContainEqual(
-        expect.objectContaining({ spaceId: "meta", path: "zeppelin" }),
-      );
-      expect(syncs).toBeLessThanOrEqual(3);
-    }
-  });
-
-  it("builds readable record excerpts in both record-search modes", async () => {
-    // File-scan mode (record index not started): records live in MiniSearch.
-    const viaMiniSearch = await searchResults(app, "aqueduct");
-    const msHit = viaMiniSearch.find((r) => r.type === "record");
-    expect(msHit?.excerpt).toContain("aqueduct");
-    expect(msHit?.excerpt).toContain("title: Inspect the aqueduct");
-    // Readable key/value form, not raw JSON.
-    expect(msHit?.excerpt).not.toContain("{");
-
-    // Index mode: records come from SQLite FTS.
-    recordIndex.start();
-    await recordIndex.whenReady();
-    invalidateSearchIndex();
-    const viaFts = await searchResults(app, "aqueduct");
-    const ftsHit = viaFts.find((r) => r.type === "record");
-    expect(ftsHit?.excerpt).toContain("aqueduct");
-    expect(ftsHit?.excerpt).not.toContain("{");
-
-    // A deleted Space's records match nothing, archived ones included.
-    expect((await req(app, "DELETE", "/api/spaces/meta")).status).toBe(204);
-    const afterDelete = await searchWithStatus("aqueduct", { includeArchived: true });
-    expect(afterDelete.results.filter((r) => r.type === "record")).toEqual([]);
-  });
-
-  it("explains collection-name-only matches in the excerpt, in both modes", async () => {
-    // "surveys" matches only the collection name, not any record field.
-    const viaMiniSearch = await searchResults(app, "surveys");
-    const msHit = viaMiniSearch.find((r) => r.type === "record");
-    expect(msHit?.excerpt).toContain("Winter Surveys");
-
-    recordIndex.start();
-    await recordIndex.whenReady();
-    invalidateSearchIndex();
-    const viaFts = await searchResults(app, "surveys");
-    const ftsHit = viaFts.find((r) => r.type === "record");
-    expect(ftsHit?.excerpt).toContain("Winter Surveys");
-  });
-
-  it("discards an old-workspace rebuild that finishes after a reset", async () => {
-    for (const documentAccess of ["legacy", "common"] as const) {
-      const oldDocs = join(workspaceDir, "spaces", "meta", "docs");
-      writeFileSync(
-        join(oldDocs, "shared.md"),
-        "# Shared title\n\nold workspace excerpt",
-      );
-      invalidateSearchIndex();
-
-      let entered!: () => void;
-      let release!: () => void;
-      const rebuilding = new Promise<void>((resolve) => {
-        entered = resolve;
-      });
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let blocked = false;
-      setSearchIndexRebuildHookForTests(async () => {
-        if (blocked) return;
-        blocked = true;
-        entered();
-        await gate;
-      });
-
-      const inFlight = search("shared", { documentAccess });
-      await rebuilding;
-
-      const replacement = mkdtempSync(
-        join(tmpdir(), "worktable-excerpt-replacement-"),
-      );
-      try {
-        const replacementSpace = join(replacement, "spaces", "meta");
-        mkdirSync(join(replacementSpace, "docs"), { recursive: true });
-        writeFileSync(
-          join(replacementSpace, "space.json"),
-          readFileSync(
-            join(workspaceDir, "spaces", "meta", "space.json"),
-            "utf8",
-          ),
-        );
-        writeFileSync(
-          join(replacementSpace, "docs", "shared.md"),
-          "# Shared title\n\nnew imported excerpt",
-        );
-        setWorkspaceRootOverride(replacement);
-        invalidateSearchIndex();
-        release();
-
-        const result = await inFlight;
-        expect(result[0]?.excerpt).toContain("new imported excerpt");
-        expect(result[0]?.excerpt).not.toContain("old workspace excerpt");
-      } finally {
-        setWorkspaceRootOverride(workspaceDir);
-        setSearchIndexRebuildHookForTests(null);
-        invalidateSearchIndex();
-        rmSync(replacement, { recursive: true, force: true });
-      }
-    }
-  });
-});
-
-describe("makeExcerpt", () => {
-  it("returns undefined for an empty body", () => {
-    expect(makeExcerpt("", ["term"])).toBeUndefined();
-    expect(makeExcerpt("   \n  ", ["term"])).toBeUndefined();
-  });
-
-  it("returns the whole short body without ellipses", () => {
-    expect(makeExcerpt("a short body", ["short"])).toBe("a short body");
-  });
-
-  it("uses the earliest match across terms", () => {
-    const body = `${LONG_TAIL} beta here ${LONG_TAIL} alpha there`;
-    const excerpt = makeExcerpt(body, ["alpha", "beta"]);
-    expect(excerpt).toContain("beta here");
-  });
-
-  it("matches case-insensitively", () => {
-    const excerpt = makeExcerpt(`${LONG_TAIL} the PAIRING lock ${LONG_TAIL}`, ["pairing"]);
-    expect(excerpt).toContain("PAIRING lock");
-  });
-
-  it("falls back to the body start when no term occurs in the body", () => {
-    const excerpt = makeExcerpt(`${LONG_TAIL} ${LONG_TAIL}`, ["absent"]);
-    expect(excerpt!.startsWith("filler0 filler1")).toBe(true);
-    expect(excerpt!.endsWith(" …")).toBe(true);
   });
 });

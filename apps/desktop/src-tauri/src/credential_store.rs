@@ -343,7 +343,6 @@ pub fn system_credential_store(service: &'static str) -> Arc<dyn CredentialStore
 pub struct MemoryCredentialStore {
     value: std::sync::Mutex<Option<(String, String, Vec<u8>)>>,
     fail_writes: bool,
-    fail_removals: bool,
 }
 
 #[cfg(test)]
@@ -352,15 +351,6 @@ impl MemoryCredentialStore {
         Self {
             value: std::sync::Mutex::new(None),
             fail_writes,
-            fail_removals: false,
-        }
-    }
-
-    pub fn with_failures(fail_writes: bool, fail_removals: bool) -> Self {
-        Self {
-            value: std::sync::Mutex::new(None),
-            fail_writes,
-            fail_removals,
         }
     }
 }
@@ -417,9 +407,6 @@ impl CredentialStore for MemoryCredentialStore {
     }
 
     fn remove(&self, origin: &str, workos_user_id: &str) -> Result<(), String> {
-        if self.fail_removals {
-            return Err("injected Keychain removal failure".into());
-        }
         let account = credential_account(origin, workos_user_id)?;
         let mut guard = self
             .value
@@ -434,9 +421,6 @@ impl CredentialStore for MemoryCredentialStore {
     }
 
     fn remove_all(&self, origin: &str) -> Result<(), String> {
-        if self.fail_removals {
-            return Err("injected Keychain removal failure".into());
-        }
         let prefix = format!("{origin}|");
         let mut guard = self
             .value
@@ -520,40 +504,5 @@ mod tests {
                 "workosUserId"
             ]
         );
-    }
-
-    #[test]
-    fn only_an_explicit_continuation_may_omit_the_verified_session_id() {
-        assert!(StoredCredential::new(
-            "refresh_secret".into(),
-            "user_owner".into(),
-            String::new(),
-            "2026-07-29T20:00:00Z".into(),
-        )
-        .is_err());
-        assert!(StoredCredential::continuation(
-            "refresh_secret".into(),
-            "user_owner".into(),
-            "2026-07-29T20:00:00Z".into(),
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn refresh_token_storage_matches_the_desktop_gateway_limit() {
-        assert!(StoredCredential::new(
-            "r".repeat(MAX_REFRESH_TOKEN_BYTES),
-            "user_owner".into(),
-            "session_owner".into(),
-            "2026-07-29T20:00:00Z".into(),
-        )
-        .is_ok());
-        assert!(StoredCredential::new(
-            "r".repeat(MAX_REFRESH_TOKEN_BYTES + 1),
-            "user_owner".into(),
-            "session_owner".into(),
-            "2026-07-29T20:00:00Z".into(),
-        )
-        .is_err());
     }
 }

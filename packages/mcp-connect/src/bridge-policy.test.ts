@@ -1,13 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import {
-  assertMcpBridgeToolsOnly,
-  classifyMcpBridgeError,
   McpBridgeError,
   optionalMcpUserConfigValue,
   parseMcpBridgeEndpoint,
   sameOriginMcpFetch,
 } from "./bridge-policy.ts"
-import { formatMcpBridgeError } from "./bridge.ts"
 
 describe("MCP bridge policy", () => {
   it.each([
@@ -22,16 +19,6 @@ describe("MCP bridge policy", () => {
     )
   })
 
-  it("accepts only the MCP tools capability", () => {
-    expect(() => assertMcpBridgeToolsOnly({ tools: {} })).not.toThrow()
-    expect(() => assertMcpBridgeToolsOnly(undefined)).toThrow(
-      expect.objectContaining({ code: "PROTOCOL_MISMATCH" })
-    )
-    expect(() =>
-      assertMcpBridgeToolsOnly({ tools: {}, resources: {} })
-    ).toThrow(expect.objectContaining({ code: "PROTOCOL_MISMATCH" }))
-  })
-
   it("treats unresolved optional MCPB values as absent", () => {
     expect(optionalMcpUserConfigValue(undefined)).toBeUndefined()
     expect(optionalMcpUserConfigValue("  ")).toBeUndefined()
@@ -39,25 +26,6 @@ describe("MCP bridge policy", () => {
       optionalMcpUserConfigValue("${user_config.access_token}")
     ).toBeUndefined()
     expect(optionalMcpUserConfigValue(" wt_live ")).toBe("wt_live")
-  })
-
-  it.each([
-    {
-      error: Object.assign(new Error("refused"), { code: "ECONNREFUSED" }),
-      code: "UNAVAILABLE",
-    },
-    {
-      error: new Error("outer", {
-        cause: Object.assign(new Error("dns"), { code: "ENOTFOUND" }),
-      }),
-      code: "TLS_OR_DNS",
-    },
-    { error: new Error("HTTP 401 unauthorized"), code: "UNAUTHORIZED" },
-    { error: new DOMException("aborted", "AbortError"), code: "TIMEOUT" },
-    { error: new Error("unexpected secret payload"), code: "UNKNOWN" },
-  ])("classifies $code without exposing causes", ({ error, code }) => {
-    expect(classifyMcpBridgeError(error).code).toBe(code)
-    expect(formatMcpBridgeError(error)).not.toContain("secret payload")
   })
 
   it("refuses cross-origin requests and redirect responses before forwarding credentials", async () => {

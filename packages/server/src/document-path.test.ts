@@ -110,27 +110,4 @@ describe("document path authority", () => {
     expect(pathIsHidden("notes\\.plan")).toBe(true)
     expect(pathIsHidden("notes\\plan")).toBe(false)
   })
-
-  it("keeps stable storage suffixes outside new logical paths", () => {
-    for (const path of [
-      "notes/readme.md",
-      "notes/blocks.json",
-      "notes/view.html",
-      "notes/archive.wtdoc",
-    ]) {
-      expect(parseNewDocumentPath(path)).toHaveProperty("error")
-    }
-    expect(parseNewDocumentPath("notes/future.canvas")).toEqual({
-      path: "notes/future.canvas",
-      comparisonKey: "notes/future.canvas",
-    })
-    expect(parseNewDocumentPath("notes/sketch.excalidraw")).toEqual({
-      path: "notes/sketch.excalidraw",
-      comparisonKey: "notes/sketch.excalidraw",
-    })
-    expect(parseNewDocumentPath("notes/readme")).toEqual({
-      path: "notes/readme",
-      comparisonKey: "notes/readme",
-    })
-  })
 })

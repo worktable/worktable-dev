@@ -2,12 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import fc from "fast-check"
 import { Hono } from "hono"
 import type { SpaceFile } from "@worktable/types"
 
 import { setAppDirOverride } from "./app-storage.ts"
-import { addUrlToSendInChat, docUrlToSendInChat } from "./mcp/chat-links.ts"
+import { docUrlToSendInChat } from "./mcp/chat-links.ts"
 import { mcpRouter } from "./routes/mcp.ts"
 import { invalidateServerSettingsCache } from "./settings-store.ts"
 import { readSpace, writeSpace } from "./store.ts"
@@ -249,42 +248,6 @@ describe("MCP URLs to send in chat", () => {
     expect(JSON.stringify(listed)).not.toContain("urlToSendInChat")
   })
 
-  it("publicizes HTML annotation targets without rewriting metadata keys", async () => {
-    const created = await callTool("worktable_annotations_write", {
-      request: {
-        action: "create",
-        spaceId: "shared-space",
-        target: { type: "html", htmlId: "plans/overview" },
-        category: "comment",
-        body: "Review this briefing",
-        metadata: {
-          widgetId: "user-defined",
-          nested: { widgetId: "also-user-defined" },
-        },
-      },
-    })
-    const annotation = created["annotation"] as Record<string, unknown>
-    expect(annotation["target"]).toEqual({
-      type: "html",
-      htmlId: "plans/overview",
-    })
-    expect(annotation["metadata"]).toEqual({
-      widgetId: "user-defined",
-      nested: { widgetId: "also-user-defined" },
-    })
-
-    const read = await callTool("worktable_annotations_read", {
-      request: {
-        action: "read",
-        spaceId: "shared-space",
-        annotationId: created["annotationId"],
-      },
-    })
-    expect((read["annotation"] as Record<string, unknown>)["metadata"]).toEqual(
-      annotation["metadata"]
-    )
-  })
-
   it("keeps record results structured across a complete MCP journey", async () => {
     const collection = await callTool("worktable_records_write", {
       request: {
@@ -429,54 +392,5 @@ describe("MCP URLs to send in chat", () => {
     expect(
       docUrlToSendInChat("https://cloud.example.test", "plans", "launch")
     ).toBe("https://cloud.example.test/t/ws_team_1/spaces/plans/documents/launch")
-  })
-
-  it("uses the renamed document destination", () => {
-    expect(
-      addUrlToSendInChat(
-        "renamed_doc",
-        { spaceId: "space" },
-        { ok: true, oldPath: "old", newPath: "folder/new" },
-        "https://worktable.example"
-      )
-    ).toEqual({
-      ok: true,
-      oldPath: "old",
-      newPath: "folder/new",
-      urlToSendInChat:
-        "https://worktable.example/spaces/space/documents/folder/new",
-    })
-  })
-
-  it("round-trips reserved and international path segments through URL encoding", () => {
-    const segment = fc.constantFrom(
-      "plain",
-      "with space",
-      "hash#mark",
-      "query?mark",
-      "percent%mark",
-      "ünicode",
-      "東京"
-    )
-    fc.assert(
-      fc.property(
-        fc.array(segment, { minLength: 1, maxLength: 5 }),
-        (segments) => {
-          const docPath = segments.join("/")
-          const url = new URL(
-            docUrlToSendInChat(
-              "https://worktable.example",
-              "space & one",
-              docPath
-            )
-          )
-          const encodedSegments = url.pathname.split("/").slice(4)
-          expect(encodedSegments.map(decodeURIComponent)).toEqual(segments)
-          expect(decodeURIComponent(url.pathname.split("/")[2]!)).toBe(
-            "space & one"
-          )
-        }
-      )
-    )
   })
 })

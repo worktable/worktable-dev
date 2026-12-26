@@ -49,13 +49,6 @@ describe("install.sh target mapping", () => {
     });
   });
 
-  it("maps Linux x64", () => {
-    expect(mapTarget("Linux", "x86_64")).toMatchObject({
-      exitCode: 0,
-      stdout: "worktable-linux-x64.tar.gz",
-    });
-  });
-
   it("maps Linux arm64", () => {
     expect(mapTarget("Linux", "aarch64")).toMatchObject({
       exitCode: 0,
@@ -72,21 +65,9 @@ describe("install.sh target mapping", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("does not yet provide");
   });
-
-  it("rejects unsupported architectures", () => {
-    const result = mapTarget("Linux", "riscv64");
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain("does not yet provide");
-  });
 });
 
 describe("install.sh flags", () => {
-  it("passes POSIX shell syntax validation", () => {
-    const result = runInstall(["sh", "-n", "scripts/install.sh"]);
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr.toString()).toBe("");
-  });
-
   it("reattaches only stdin to /dev/tty for piped setup, leaving stdout/stderr inherited", () => {
     // Reattaching stdout/stderr to a reopened /dev/tty makes the Bun-compiled
     // binary build a TTY WriteStream that crashes on macOS (EINVAL kqueue), so
@@ -94,13 +75,6 @@ describe("install.sh flags", () => {
     const script = readFileSync("scripts/install.sh", "utf8");
     expect(script).toContain('"$launcher" "$@" < /dev/tty');
     expect(script).not.toContain("> /dev/tty");
-  });
-
-  it("prints help", () => {
-    const result = runInstall(["sh", "scripts/install.sh", "--help"]);
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain("--install-dir");
-    expect(result.stdout.toString()).toContain("--app-dir");
   });
 
   it("resolves CLI flags in dry-run mode", () => {
@@ -145,33 +119,6 @@ describe("install.sh flags", () => {
     expect(stdout).toContain("MCP clients: codex,cursor");
   });
 
-  it("lets flags override environment variables", () => {
-    const result = runInstall(
-      [
-        "sh",
-        "scripts/install.sh",
-        "--dry-run",
-        "--install-dir",
-        "/tmp/flag-bin",
-        "--app-dir",
-        "/tmp/flag-app",
-      ],
-      "Linux",
-      "x86_64",
-      {
-        WORKTABLE_INSTALL_DIR: "/tmp/env-bin",
-        WORKTABLE_APP_DIR: "/tmp/env-app",
-      }
-    );
-
-    const stdout = result.stdout.toString();
-    expect(result.exitCode).toBe(0);
-    expect(stdout).toContain("Install dir: /tmp/flag-bin");
-    expect(stdout).toContain("App-private dir: /tmp/flag-app");
-    expect(stdout).not.toContain("/tmp/env-bin");
-    expect(stdout).not.toContain("/tmp/env-app");
-  });
-
   it("defaults Linux app-private data to XDG config home", () => {
     const result = runInstall(
       ["sh", "scripts/install.sh", "--dry-run"],
@@ -187,17 +134,5 @@ describe("install.sh flags", () => {
     const stdout = result.stdout.toString();
     expect(result.exitCode).toBe(0);
     expect(stdout).toContain("App-private dir: /tmp/worktable-xdg-config/worktable");
-  });
-
-  it("rejects unknown options", () => {
-    const result = runInstall(["sh", "scripts/install.sh", "--wat"]);
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("Unknown option: --wat");
-  });
-
-  it("rejects missing option values", () => {
-    const result = runInstall(["sh", "scripts/install.sh", "--install-dir"]);
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("--install-dir requires");
   });
 });

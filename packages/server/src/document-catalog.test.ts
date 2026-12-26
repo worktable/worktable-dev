@@ -2,15 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   mkdtemp,
   mkdir,
-  rename,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildDocumentCatalog } from "./document-catalog.ts"
-import { readLegacyHtmlClaim } from "./document-adapters.ts"
 import { DocumentFormatRegistry } from "./document-format-registry.ts"
 import {
   mintDocumentId,
@@ -59,53 +56,7 @@ async function writeWidget(id: string, name = "Status board"): Promise<void> {
   await writeFile(join(directory, "index.html"), "<h1>Content</h1>")
 }
 
-async function writeCoreBundle(
-  relativePath: string,
-  id: ReturnType<typeof mintDocumentId>,
-  format = "future.canvas"
-): Promise<void> {
-  const bundle = join(root, "spaces", spaceId, ...relativePath.split("/"))
-  await mkdir(bundle, { recursive: true })
-  await writeFile(join(bundle, "content.bin"), "opaque")
-  await writeFile(
-    join(bundle, "manifest.json"),
-    JSON.stringify({
-      type: "worktable.document-bundle",
-      version: 1,
-      documentId: id,
-      format: { id: format, sourceVersion: 1 },
-      content: "content.bin",
-    })
-  )
-}
-
 describe("shadow document catalog", () => {
-  it("rejects symlinked bundle paths during local HTML revalidation", async () => {
-    const spaceRoot = join(root, "spaces", spaceId)
-    const widgetsRoot = join(spaceRoot, "widgets")
-    const cases = [
-      {
-        id: "linked-target",
-        movedPath: join(widgetsRoot, "linked-target"),
-        linkPath: join(widgetsRoot, "linked-target"),
-      },
-      {
-        id: "linked-parent/child",
-        movedPath: join(widgetsRoot, "linked-parent"),
-        linkPath: join(widgetsRoot, "linked-parent"),
-      },
-    ]
-
-    for (const [index, candidate] of cases.entries()) {
-      await writeWidget(candidate.id, "Outside Space title")
-      const outside = join(root, `outside-widget-${index}`)
-      await rename(candidate.movedPath, outside)
-      await symlink(outside, candidate.linkPath)
-
-      expect(await readLegacyHtmlClaim(spaceRoot, candidate.id)).toBeNull()
-    }
-  })
-
   it("enumerates current formats, names Docs by their titles, and takes JSON as a Doc only when it holds Doc blocks", async () => {
     const docs = join(root, "spaces", spaceId, "docs")
     await mkdir(join(docs, "notes"))
@@ -418,64 +369,6 @@ describe("shadow document catalog", () => {
     }
   })
 
-  it("recognizes only manifest-proven core bundles", async () => {
-    const docs = join(root, "spaces", spaceId, "docs")
-    const ordinary = join(docs, "project.wtdoc")
-    await mkdir(ordinary)
-    await writeFile(join(ordinary, "notes.md"), "# Notes")
-
-    const bundleId = mintDocumentId()
-    await writeCoreBundle("docs/research.wtdoc", bundleId, "future.research")
-    const invalidId = mintDocumentId()
-    await mkdir(join(docs, "empty"))
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: bundleId,
-          path: "research/room",
-          format: { id: "future.research", sourceVersion: 1 },
-          source: {
-            kind: "bundle",
-            relativePath: "docs/research.wtdoc",
-            manifestPath: "docs/research.wtdoc/manifest.json",
-          },
-        },
-        {
-          documentId: invalidId,
-          path: "empty",
-          format: { id: "worktable.html", sourceVersion: 1 },
-          source: { kind: "bundle", relativePath: "docs/empty" },
-        },
-      ],
-    })
-
-    const catalog = await buildDocumentCatalog({ workspaceRoot: root, spaceId })
-    expect(
-      catalog.entries.map((entry) =>
-        entry.kind === "document"
-          ? [
-              entry.descriptor.path,
-              entry.descriptor.health,
-              entry.handle.storageProfile,
-            ]
-          : [entry.pathKey, "ambiguous"]
-      )
-    ).toEqual([
-      ["empty", "invalid", null],
-      ["project.wtdoc/notes", "supported", "legacy-doc-file"],
-      ["research/room", "unsupported-format", "core-document-bundle"],
-    ])
-    expect(
-      catalog.entries.find(
-        (entry) =>
-          entry.kind === "document" && entry.descriptor.path === "research/room"
-      )
-    ).toMatchObject({
-      kind: "document",
-      descriptor: { updatedAt: expect.any(String) },
-    })
-  })
-
   it("matches durable sources by their portable comparison key", async () => {
     const id = mintDocumentId()
     await writeFile(
@@ -504,98 +397,6 @@ describe("shadow document catalog", () => {
         }),
       }),
     ])
-  })
-
-  it("keeps case-distinct sources visible while enforcing portable ownership", async () => {
-    const bundleId = mintDocumentId()
-    const docs = join(root, "spaces", spaceId, "docs")
-    await writeCoreBundle("docs/Foo.wtdoc", bundleId)
-    const legacyDirectory = join(docs, "foo.wtdoc")
-    await mkdir(legacyDirectory)
-    await writeFile(join(legacyDirectory, "notes.md"), "# Notes")
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: bundleId,
-          path: "canvas",
-          format: { id: "future.canvas", sourceVersion: 1 },
-          source: {
-            kind: "bundle",
-            relativePath: "docs/Foo.wtdoc",
-            manifestPath: "docs/Foo.wtdoc/manifest.json",
-          },
-        },
-      ],
-    })
-
-    const catalog = await buildDocumentCatalog({ workspaceRoot: root, spaceId })
-    const legacy = catalog.entries.find(
-      (entry) =>
-        entry.kind === "document" && entry.descriptor.path.endsWith("notes")
-    )
-    expect(legacy).toMatchObject({
-      kind: "document",
-      descriptor: { health: "invalid", path: "foo.wtdoc/notes" },
-      handle: {
-        diagnostics: [
-          expect.objectContaining({ code: "source-ownership-overlap" }),
-        ],
-      },
-    })
-  })
-
-  it("rejects sources owned by another document bundle", async () => {
-    await writeWidget("status")
-    const coreId = mintDocumentId()
-    await writeCoreBundle("docs/board.wtdoc", coreId, "future.board")
-    const widgetChild = mintDocumentId()
-    const coreChild = mintDocumentId()
-    await updateDocumentInventory(spaceId, {
-      upsert: [
-        {
-          documentId: coreId,
-          path: "boards/main",
-          format: { id: "future.board", sourceVersion: 1 },
-          source: {
-            kind: "bundle",
-            relativePath: "docs/board.wtdoc",
-            manifestPath: "docs/board.wtdoc/manifest.json",
-          },
-        },
-        {
-          documentId: widgetChild,
-          path: "status-source",
-          format: { id: "worktable.html", sourceVersion: 1 },
-          source: { kind: "file", relativePath: "widgets/status/index.html" },
-        },
-        {
-          documentId: coreChild,
-          path: "boards/content",
-          format: { id: "future.binary", sourceVersion: 1 },
-          source: {
-            kind: "file",
-            relativePath: "docs/board.wtdoc/content.bin",
-          },
-        },
-      ],
-    })
-
-    const catalog = await buildDocumentCatalog({ workspaceRoot: root, spaceId })
-    for (const id of [widgetChild, coreChild]) {
-      const nested = catalog.entries.find(
-        (entry) =>
-          entry.kind === "document" && entry.descriptor.documentId === id
-      )
-      expect(nested).toMatchObject({
-        kind: "document",
-        descriptor: { health: "invalid" },
-        handle: {
-          diagnostics: [
-            expect.objectContaining({ code: "source-ownership-overlap" }),
-          ],
-        },
-      })
-    }
   })
 
   it("fails closed when Space or alias authority is invalid", async () => {

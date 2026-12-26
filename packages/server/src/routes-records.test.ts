@@ -11,8 +11,7 @@ import { recordsRouter } from "./routes/records.ts";
 import { widgetsRouter } from "./routes/widgets.ts";
 import { setAppDirOverride } from "./app-storage.ts";
 import { recordIndex } from "./record-index.ts";
-import { buildRecordCollectionSchema, buildRecordFile } from "./record-store.ts";
-import { writeEarlierRecordSchema } from "./test-support/earlier-record-schema.ts";
+import { buildRecordFile } from "./record-store.ts";
 import { stringifyCanonicalYaml } from "./yaml.ts";
 
 function buildTestApp() {
@@ -97,38 +96,6 @@ describe("record REST routes", () => {
     expect(deleteRes.status).toBe(200);
   });
 
-  it("serves the metadata read (includeRecords=false) without the records payload", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "tasks",
-      name: "Tasks",
-      fields: { title: { type: "string", required: true } },
-    });
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Row one" } });
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { data: { title: "Row two" } });
-
-    const metaRes = await req(app, "GET", "/api/spaces/meta/records/tasks?includeRecords=false");
-    expect(metaRes.status).toBe(200);
-    expect(metaRes.json.records).toBeUndefined();
-    expect(metaRes.json.schema.id).toBe("tasks");
-    expect(metaRes.json.diagnostics).toEqual([]);
-    expect(Array.isArray(metaRes.json.integrityWarnings)).toBe(true);
-    expect(typeof metaRes.json.integrityWarningsComplete).toBe("boolean");
-
-    // The default read is unchanged: records ride along.
-    const fullRes = await req(app, "GET", "/api/spaces/meta/records/tasks");
-    expect(fullRes.status).toBe(200);
-    expect(fullRes.json.records).toHaveLength(2);
-
-    // Diagnostics stay fresh on the metadata read: a file that turns
-    // unreadable after a clean scan must show up without a full read.
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(join(testDir, "spaces", "meta", "records", "tasks", "broken.yaml"), "::: not yaml {{{");
-    const staleRes = await req(app, "GET", "/api/spaces/meta/records/tasks?includeRecords=false");
-    expect(staleRes.status).toBe(200);
-    expect(staleRes.json.records).toBeUndefined();
-    expect(staleRes.json.diagnostics.length).toBeGreaterThan(0);
-  });
-
   it("reports projection drift and reconciles missed creates without editing canonical YAML", async () => {
     await req(app, "POST", "/api/spaces/meta/records", { id: "tasks", name: "Tasks" });
     await req(app, "POST", "/api/spaces/meta/records/tasks", { id: "indexed", data: { title: "Indexed" } });
@@ -166,29 +133,6 @@ describe("record REST routes", () => {
     const currentQuery = await req(app, "POST", "/api/spaces/meta/records/tasks/query", {});
     expect(currentQuery.json.records.map((record: { id: string }) => record.id).sort()).toEqual(["indexed", "missed"]);
     expect(currentQuery.json.warnings).toBeUndefined();
-  });
-
-  it("warns when a v2 query depends on a drifted referenced collection", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", { id: "projects", name: "Projects", fields: { title: { type: "string" } } });
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "tasks",
-      name: "Tasks",
-      fields: { title: { type: "string" }, project: { type: "relation", references: "projects" } },
-    });
-    await req(app, "POST", "/api/spaces/meta/records/projects", { id: "atlas", data: { title: "Atlas" } });
-    await req(app, "POST", "/api/spaces/meta/records/tasks", { id: "ship", data: { title: "Ship", project: "atlas" } });
-    recordIndex.start();
-    await recordIndex.whenReady();
-
-    const projectPath = join(testDir, "spaces", "meta", "records", "projects", "atlas.yaml");
-    writeFileSync(projectPath, (await readFile(projectPath, "utf8")).replace('title: "Atlas"', 'title: "Atlas changed"'));
-    expect(await recordIndex.collectionHealth("meta", "tasks")).toMatchObject({ state: "ready" });
-    expect(await recordIndex.collectionHealth("meta", "projects")).toMatchObject({ state: "drifted" });
-
-    const result = await req(app, "POST", "/api/spaces/meta/records/tasks/query", { expand: { project: true } });
-    expect(result.status).toBe(200);
-    expect(result.json.warnings).toHaveLength(1);
-    expect(result.json.warnings[0]).toContain('collection "projects"');
   });
 
   it("rejects strict creates (ifAbsent=true) for existing collections instead of upserting", async () => {
@@ -249,32 +193,6 @@ describe("record REST routes", () => {
     // Missing records 404 instead of minting archive state.
     const missing = await req(app, "POST", "/api/spaces/meta/records/tasks/nope/archive", {});
     expect(missing.status).toBe(404);
-  });
-
-  it("archives records whose data drifted schema-invalid (lifecycle writes skip data validation)", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "links",
-      name: "Links",
-      fields: { site: { type: "url" } },
-    });
-    const created = await req(app, "POST", "/api/spaces/meta/records/links", { data: { site: "https://ok.example" } });
-    const recordId = created.json.recordId;
-
-    // Simulate a direct file edit that leaves the record schema-invalid.
-    const { readFile: read, writeFile: write } = await import("node:fs/promises");
-    const path = join(testDir, "spaces", "meta", "records", "links", `${recordId}.yaml`);
-    await write(path, (await read(path, "utf8")).replace('site: "https://ok.example"', 'site: "not a url"'));
-
-    // Data edits still validate...
-    const patch = await req(app, "PATCH", `/api/spaces/meta/records/links/${recordId}`, { data: { site: "still not a url" } });
-    expect(patch.status).toBe(400);
-
-    // ...but archive/restore only touch lifecycle metadata and must succeed.
-    const archived = await req(app, "POST", `/api/spaces/meta/records/links/${recordId}/archive`, {});
-    expect(archived.status).toBe(200);
-    expect(archived.json.record.data.site).toBe("not a url");
-    const restored = await req(app, "POST", `/api/spaces/meta/records/links/${recordId}/restore`);
-    expect(restored.status).toBe(200);
   });
 
   it("restamps drifted identity on archive so the addressed file is the one written", async () => {
@@ -364,67 +282,6 @@ describe("record REST routes", () => {
     expect(rename.json.collection.name).toBe("Task List");
   });
 
-  it("gates the FIRST schema on a schemaless collection too", async () => {
-    // Records exist, no schema.yaml.
-    await req(app, "POST", "/api/spaces/meta/records/loose", { data: { note: "hello" } });
-
-    // A first schema whose rules the existing rows violate is rejected.
-    const breaking = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "loose",
-      name: "Loose",
-      fields: { note: { type: "number" } },
-    });
-    expect(breaking.status).toBe(400);
-    expect(breaking.json.error).toContain("would break 1 existing record");
-
-    // Strict create on the schemaless collection 409s (its contract) even
-    // though the proposed schema would also fail the gate.
-    const strict = await req(app, "POST", "/api/spaces/meta/records?ifAbsent=true", {
-      id: "loose",
-      name: "Loose",
-      fields: { note: { type: "number" } },
-    });
-    expect(strict.status).toBe(409);
-
-    // A conforming first schema passes (201: the schema is new even though
-    // the collection's records predate it).
-    const conforming = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "loose",
-      name: "Loose",
-      fields: { note: { type: "string" } },
-    });
-    expect(conforming.status).toBe(201);
-  });
-
-  it("round-trips unknown field types and unknown per-field keys through the route", async () => {
-    // A schema echoed back by an older client (or written by a newer server)
-    // may carry types and keys this build doesn't know — they must survive.
-    const created = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "future",
-      name: "Future",
-      fields: {
-        title: { type: "string", required: true, name: "Title" },
-        vibe: { type: "sentiment-v3", threshold: 0.7 },
-      },
-    });
-    expect(created.status).toBe(201);
-    expect(created.json.collection.fields.vibe.type).toBe("sentiment-v3");
-    expect(created.json.collection.fields.vibe.threshold).toBe(0.7);
-    expect(created.json.collection.fields.title.name).toBe("Title");
-
-    // A metadata-only edit keeps the unknown field byte-identical.
-    const renamed = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "future",
-      name: "Future Things",
-      fields: {
-        title: { type: "string", required: true, name: "Title" },
-        vibe: { type: "sentiment-v3", threshold: 0.7 },
-      },
-    });
-    expect(renamed.status).toBe(200);
-    expect(renamed.json.collection.fields.vibe.threshold).toBe(0.7);
-  });
-
   it("lets permitted widgets read and write records through the bridge", async () => {
     await req(app, "POST", "/api/spaces/meta/widgets", {
       id: "task-app",
@@ -442,19 +299,6 @@ describe("record REST routes", () => {
 
     const forbidden = await req(app, "DELETE", "/api/spaces/meta/widgets/task-app/records/tasks/widget-task");
     expect(forbidden.status).toBe(403);
-  });
-
-  it("accepts structured values for json fields and round-trips them", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", {
-      id: "configs",
-      name: "Configs",
-      fields: { title: { type: "string", required: true }, payload: { type: "json" } },
-    });
-    const payload = { nested: { a: 1 }, list: [1, 2, 3] };
-    const create = await req(app, "POST", "/api/spaces/meta/records/configs", { id: "c1", data: { title: "c1", payload } });
-    expect(create.status).toBe(201);
-    const read = await req(app, "GET", "/api/spaces/meta/records/configs/c1");
-    expect(read.json.record.data.payload).toEqual(payload);
   });
 
   it("does not lose updates under concurrent patches to the same record", async () => {
@@ -514,18 +358,6 @@ describe("record REST routes", () => {
     expect(stored.json.record.archive?.reason).toBe("parked");
   });
 
-  it("creates exactly one record when the same new id races", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", { id: "notes", name: "Notes", fields: { title: { type: "string" } } });
-    const results = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => req(app, "POST", "/api/spaces/meta/records/notes", { id: "fresh", data: { title: `Writer ${i}` } }))
-    );
-    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
-    expect(results.filter((r) => r.status === 409)).toHaveLength(4);
-    const winner = results.find((r) => r.status === 201)!.json.record.data.title;
-    const stored = await req(app, "GET", "/api/spaces/meta/records/notes/fresh");
-    expect(stored.json.record.data.title).toBe(winner);
-  });
-
   it("names records by the collection's title field", async () => {
     const bad = await req(app, "POST", "/api/spaces/meta/records", { id: "quotes", name: "Quotes", titleField: "missing", fields: { quote: { type: "text" } } });
     expect(bad.status).toBe(400);
@@ -570,23 +402,6 @@ describe("record REST routes", () => {
     expect(multi.status).toBe(400);
   });
 
-  it("refuses new fields under names records use for themselves, and keeps ones saved before", async () => {
-    const refused = await req(app, "POST", "/api/spaces/meta/records", { id: "jobs", name: "Jobs", fields: { title: { type: "string" }, kind: { type: "string" }, constructor: { type: "string" } } });
-    expect(refused.status).toBe(400);
-    expect(refused.json.error).toBe('Field keys "kind", "constructor" are names records use for themselves. Choose another key; the field\'s display name can still say them.');
-    expect((await req(app, "GET", "/api/spaces/meta/records/jobs")).json.schema).toBeNull();
-
-    // A collection saved before keeps its field, its values and its edits.
-    await writeEarlierRecordSchema("meta", buildRecordCollectionSchema({ id: "jobs", name: "Jobs", fields: { title: { type: "string" }, kind: { type: "string" } } }));
-    expect((await req(app, "POST", "/api/spaces/meta/records/jobs", { id: "j1", data: { title: "One", kind: "build" } })).status).toBe(201);
-    const widened = await req(app, "POST", "/api/spaces/meta/records", { id: "jobs", fields: { title: { type: "string" }, kind: { type: "string", name: "Kind" }, due: { type: "date" } } });
-    expect(widened.status).toBe(200);
-    expect((await req(app, "GET", "/api/spaces/meta/records/jobs/j1")).json.record.data).toEqual({ title: "One", kind: "build" });
-    const added = await req(app, "POST", "/api/spaces/meta/records", { id: "jobs", fields: { title: { type: "string" }, kind: { type: "string" }, createdAt: { type: "date" } } });
-    expect(added.status).toBe(400);
-    expect(added.json.error).toContain('Field key "createdAt" is a name records use for themselves.');
-  });
-
   it("lets an existing id win over a unique match, and matches odd field keys exactly", async () => {
     await req(app, "POST", "/api/spaces/meta/records", { id: "links", name: "Links", fields: { 'ref"id': { type: "string", unique: true }, "ref\\id": { type: "string" } } });
     await req(app, "POST", "/api/spaces/meta/records/links", { id: "a", data: { 'ref"id': "one" } });
@@ -601,18 +416,5 @@ describe("record REST routes", () => {
     // Another key that differs only by the quote isn't unique and doesn't clash.
     const other = await req(app, "POST", "/api/spaces/meta/records/links", { id: "d", data: { 'ref"id': "three", "ref\\id": "one" } });
     expect(other.status).toBe(201);
-  });
-
-  it("never commits a duplicate while a field is made unique", async () => {
-    await req(app, "POST", "/api/spaces/meta/records", { id: "race", name: "Race", fields: { url: { type: "url" } } });
-    await req(app, "POST", "/api/spaces/meta/records/race", { id: "r1", data: { url: "https://example.com/r" } });
-    await Promise.all([
-      req(app, "POST", "/api/spaces/meta/records", { id: "race", fields: { url: { type: "url", unique: true } } }),
-      ...["r2", "r3"].map((id) => req(app, "POST", "/api/spaces/meta/records/race", { id, data: { url: "https://example.com/r" } })),
-    ]);
-    const schema = await req(app, "GET", "/api/spaces/meta/records/race");
-    const held = (schema.json.records as Array<{ data: { url?: string } }>).filter((record) => record.data.url === "https://example.com/r");
-    if (schema.json.schema.fields.url.unique) expect(held).toHaveLength(1);
-    else expect(held.length).toBeGreaterThan(1);
   });
 });

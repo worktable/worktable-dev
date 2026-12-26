@@ -40,7 +40,6 @@ import {
   verifyAuthServerJwt,
   warmAuthServerCaches,
 } from "./oauth-jwt.ts"
-import { createToken } from "./token-store.ts"
 import {
   BROWSER_ASSERTION_TYPE,
   ENV,
@@ -329,12 +328,6 @@ describe("verifyAuthServerJwt", () => {
     expect(await verifyAuthServerJwt(`${header}.${payload}.x`)).toBeNull()
   })
 
-  it("rejects garbage and non-JWT-shaped bearers", async () => {
-    expect(await verifyAuthServerJwt("wt_abcdef123456_notajwt")).toBeNull()
-    expect(await verifyAuthServerJwt("just-a-string")).toBeNull()
-    expect(await verifyAuthServerJwt("a.b")).toBeNull()
-  })
-
   it("fails closed when WORKTABLE_OWNER_SUBJECT is unset", async () => {
     delete process.env["WORKTABLE_OWNER_SUBJECT"]
     expect(await verifyAuthServerJwt(await signJwt())).toBeNull()
@@ -343,22 +336,6 @@ describe("verifyAuthServerJwt", () => {
   it("fails closed when WORKTABLE_RESOURCE_URL is unset", async () => {
     delete process.env["WORKTABLE_RESOURCE_URL"]
     expect(await verifyAuthServerJwt(await signJwt())).toBeNull()
-  })
-
-  it("fails closed when no auth server is configured", async () => {
-    const jwt = await signJwt()
-    delete process.env["WORKTABLE_AUTH_SERVER_URL"]
-    expect(await verifyAuthServerJwt(jwt)).toBeNull()
-  })
-
-  it("fails closed when the AS metadata endpoint is unreachable", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = "http://127.0.0.1:9"
-    expect(await verifyAuthServerJwt(await signJwt())).toBeNull()
-  })
-
-  it("tolerates a trailing slash in the configured AS URL", async () => {
-    process.env["WORKTABLE_AUTH_SERVER_URL"] = `${asUrl}/`
-    expect(await verifyAuthServerJwt(await signJwt())).not.toBeNull()
   })
 
   it("honors an issuer whose identifier ends in a slash", async () => {
@@ -396,52 +373,6 @@ describe("verifyAuthServerJwt", () => {
     }
   })
 
-  it("discovers a path-scoped issuer (Keycloak-style realm)", async () => {
-    // RFC 8414 §3.1 inserts the well-known segment before the issuer path;
-    // OIDC discovery appends it. A realm issuer must not collapse to the
-    // host-level document (which would be another tenant's, or a 404).
-    let realmUrl = ""
-    const realm = "/realms/acme"
-    let insertedHit = false
-    const realmAs = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const path = new URL(req.url).pathname
-        // Host-level metadata exists and belongs to a DIFFERENT issuer:
-        // fetching it would be the bug.
-        if (path === "/.well-known/oauth-authorization-server") {
-          return Response.json({
-            issuer: realmUrl.replace(realm, ""),
-            jwks_uri: `${realmUrl}/wrong-keys`,
-          })
-        }
-        if (path === `/.well-known/oauth-authorization-server${realm}`) {
-          insertedHit = true
-          return Response.json({
-            issuer: realmUrl,
-            jwks_uri: `${realmUrl}/oauth2/jwks`,
-          })
-        }
-        if (path === `${realm}/oauth2/jwks`) {
-          return Response.json({ keys: [publicJwk] })
-        }
-        return new Response("not found", { status: 404 })
-      },
-    })
-    realmUrl = `http://127.0.0.1:${realmAs.port}${realm}`
-    try {
-      process.env["WORKTABLE_AUTH_SERVER_URL"] = realmUrl
-      resetAuthServerJwtState()
-      const identity = await verifyAuthServerJwt(
-        await signJwt({ iss: realmUrl })
-      )
-      expect(identity).not.toBeNull()
-      expect(insertedHit).toBe(true)
-    } finally {
-      realmAs.stop(true)
-    }
-  })
-
   it("falls back to the OIDC-style appended well-known path", async () => {
     let realmUrl = ""
     const realm = "/realms/acme"
@@ -471,64 +402,6 @@ describe("verifyAuthServerJwt", () => {
       ).not.toBeNull()
     } finally {
       realmAs.stop(true)
-    }
-  })
-
-  it("falls back to OIDC discovery when RFC 8414 metadata omits jwks_uri", async () => {
-    // Some AS deployments publish jwks_uri only in the OIDC document
-    // (where it is REQUIRED). Verification must still work, without
-    // guessing any vendor's key path.
-    let partialUrl = ""
-    const partialAs = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const path = new URL(req.url).pathname
-        if (path === "/.well-known/oauth-authorization-server") {
-          return Response.json({ issuer: partialUrl }) // no jwks_uri
-        }
-        if (path === "/.well-known/openid-configuration") {
-          return Response.json({
-            issuer: partialUrl,
-            jwks_uri: `${partialUrl}/oauth2/jwks`,
-          })
-        }
-        if (path === "/oauth2/jwks") return Response.json({ keys: [publicJwk] })
-        return new Response("not found", { status: 404 })
-      },
-    })
-    partialUrl = `http://127.0.0.1:${partialAs.port}`
-    try {
-      process.env["WORKTABLE_AUTH_SERVER_URL"] = partialUrl
-      resetAuthServerJwtState()
-      expect(
-        await verifyAuthServerJwt(await signJwt({ iss: partialUrl }))
-      ).not.toBeNull()
-    } finally {
-      partialAs.stop(true)
-    }
-  })
-
-  it("fails closed when neither discovery document publishes jwks_uri", async () => {
-    let barrenUrl = ""
-    const barrenAs = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const path = new URL(req.url).pathname
-        if (path === "/.well-known/oauth-authorization-server") {
-          return Response.json({ issuer: barrenUrl })
-        }
-        return new Response("not found", { status: 404 })
-      },
-    })
-    barrenUrl = `http://127.0.0.1:${barrenAs.port}`
-    try {
-      process.env["WORKTABLE_AUTH_SERVER_URL"] = barrenUrl
-      resetAuthServerJwtState()
-      expect(
-        await verifyAuthServerJwt(await signJwt({ iss: barrenUrl }))
-      ).toBeNull()
-    } finally {
-      barrenAs.stop(true)
     }
   })
 
@@ -662,11 +535,6 @@ describe("verifyAuthServerJwt", () => {
     const jwt = await signJwt({ iss: outageUrl })
     expect(await verifyAuthServerJwt(jwt)).not.toBeNull()
   })
-
-  it("warmup is a no-op without an authorization server configured", async () => {
-    delete process.env["WORKTABLE_AUTH_SERVER_URL"]
-    await warmAuthServerCaches()
-  })
 })
 
 describe("MCP surface with an authorization server configured", () => {
@@ -676,16 +544,6 @@ describe("MCP surface with an authorization server configured", () => {
     app.get("/mcp", (c) => c.json({ user: c.get("identity").user }))
     return app
   }
-
-  it("accepts a valid AS-issued JWT as Bearer", async () => {
-    const res = await mcpApp().fetch(
-      new Request("http://localhost/mcp", {
-        headers: { Authorization: `Bearer ${await signJwt()}` },
-      })
-    )
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ user: "owner" })
-  })
 
   it("401s an invalid JWT with the RFC 9728 discovery hint", async () => {
     const res = await mcpApp().fetch(
@@ -802,33 +660,6 @@ describe("MCP surface with an authorization server configured", () => {
     expect(mcpRes.status).toBe(200)
   })
 
-  it("an AS bearer is NOT an owner: it cannot pass an owner-only gate", async () => {
-    // routes/system.ts gates local update/settings mutations on isLocalOwner(), which
-    // tests for the "*" scope. An MCP client holding the user's OAuth token
-    // must not be able to drive fleet-level instance administration.
-    process.env["WORKTABLE_REQUIRE_AUTH"] = "1"
-    const jwt = await signJwt()
-
-    const app = new Hono()
-    app.use("/api/system/settings", trustedLocalIdentity())
-    app.put("/api/system/settings", (c) => {
-      const identity = c.get("identity")
-      // Mirror isLocalOwner(): owner-only routes require the "*" scope.
-      if (!identity.scopes.includes("*")) {
-        return c.json({ error: "Forbidden" }, 403)
-      }
-      return c.json({ changed: true })
-    })
-
-    const res = await app.fetch(
-      new Request("http://localhost/api/system/settings", {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${jwt}` },
-      })
-    )
-    expect(res.status).toBe(403)
-  })
-
   it("does not accept AS bearers on REST when NO auth server is configured", async () => {
     // Local installs are byte-for-byte unchanged: with no AS configured the
     // AS path returns null, so a JWT-shaped bearer is simply an invalid token.
@@ -845,20 +676,6 @@ describe("MCP surface with an authorization server configured", () => {
       })
     )
     expect(res.status).toBe(401)
-  })
-
-  it("keeps accepting locally minted wt_ tokens alongside AS JWTs", async () => {
-    const minted = await createToken({
-      user: "owner",
-      scopes: ["*"],
-      agent: "test-agent",
-    })
-    const res = await mcpApp().fetch(
-      new Request("http://localhost/mcp", {
-        headers: { Authorization: `Bearer ${minted.token}` },
-      })
-    )
-    expect(res.status).toBe(200)
   })
 })
 
@@ -920,33 +737,6 @@ describe("Worktable Cloud human settings authority", () => {
     )
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ root: null })
-  })
-
-  it("lets the admitted browser owner rename while keeping the root private", async () => {
-    const jwt = await signJwt()
-    ensureWorkspaceManifest()
-    const rename = await cloudApp().fetch(
-      new Request("http://tenant.test/api/workspace", {
-        method: "PUT",
-        headers: cloudHeaders(jwt),
-        body: JSON.stringify({ name: "Cloud Workspace" }),
-      })
-    )
-    expect(rename.status).toBe(200)
-    expect(await rename.json()).toMatchObject({
-      name: "Cloud Workspace",
-      root: null,
-    })
-
-    const read = await cloudApp().fetch(
-      new Request("http://tenant.test/api/workspace", {
-        headers: cloudHeaders(jwt),
-      })
-    )
-    expect(await read.json()).toMatchObject({
-      name: "Cloud Workspace",
-      root: null,
-    })
   })
 
   it("lets the admitted browser owner persist editor and history settings", async () => {

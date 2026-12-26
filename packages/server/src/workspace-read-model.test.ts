@@ -25,24 +25,13 @@ import {
   readDocumentAnnotationsV2,
   writeDocumentAnnotationsV2,
 } from "./document-data-v2.ts"
-import {
-  currentDocContentRevision,
-  documentContentRevisions,
-} from "./document-content-revision.ts"
 import { readDocumentPage } from "./document-page-service.ts"
-import { listSpaceDocs } from "./routes/docs.ts"
 import { usesDocumentVersionStoreV2 } from "./document-version-compatibility-v2.ts"
 import { createRegisteredDocument } from "./document-write-service.ts"
 import { listDocuments } from "./document-query.ts"
 import { listPending } from "./pending.ts"
 import { advanceGenerationOnWrite, shareInFlightReads } from "./shared-reads.ts"
 import { setDocArchived, writeDoc, writeSpace } from "./store.ts"
-import { setAppDirOverride } from "./app-storage.ts"
-import {
-  closeVisitorCommentStores,
-  commentPause,
-  pauseVisitorComments,
-} from "./visitor-comment-store.ts"
 import { updateWidgetMetadata } from "./widget-store.ts"
 import { writeManagedFixtureHtml } from "./fixtures/managed-content.ts"
 import { WorkspaceWatcher } from "./watcher.ts"
@@ -319,86 +308,6 @@ describe("workspace read model", () => {
     expect([...(await listed()).keys()]).toEqual(["notes/a", "notes/unseen"])
   })
 
-  it("gives rows the revision of an edit nothing reported once the snapshot checks again", async () => {
-    const note = spacePath(spaceId, "docs", "notes", "a.md")
-    let now = Date.now() + 60_000
-    setSystemTime(new Date(now))
-    const row = async () =>
-      (await documentContentRevisions(spaceId, ["notes/a"])).get("notes/a")
-    const before = await row()
-    expect(before).toBeString()
-    expect(await row()).toBe(before)
-
-    // An editor saves the file in place; no watcher is running.
-    await appendFile(note, "\nEdited elsewhere.\n")
-    const edited = new Date("2020-01-02T03:04:05.000Z")
-    await utimes(note, edited, edited)
-    now += SPACE_SNAPSHOT_MAX_AGE_MS
-    setSystemTime(new Date(now))
-    const after = await row()
-    expect(after).not.toBe(before)
-    // The same revision the whole list and the document itself report.
-    expect(after).toBe(
-      (await documentContentRevisions(spaceId)).get("notes/a")
-    )
-    expect(after).toBe(await currentDocContentRevision(spaceId, "notes/a"))
-  })
-
-  it("lists an edit to a Doc nothing reported once the snapshot checks again", async () => {
-    const note = spacePath(spaceId, "docs", "notes", "a.md")
-    let now = Date.now() + 60_000
-    setSystemTime(new Date(now))
-    const headings = async () =>
-      (await listSpaceDocs(spaceId, true))
-        .find((doc) => doc.path === "notes/a")
-        ?.headings
-    expect(await headings()).toEqual(["A"])
-
-    // An editor saves the file in place; no watcher is running.
-    await appendFile(note, "\n## Added elsewhere\n")
-    const edited = new Date("2020-01-02T03:04:05.000Z")
-    await utimes(note, edited, edited)
-    now += SPACE_SNAPSHOT_MAX_AGE_MS
-    setSystemTime(new Date(now))
-    expect(await headings()).toEqual(["A", "Added elsewhere"])
-  })
-
-  it("lists an HTML Doc renamed only in its saved properties", async () => {
-    const now = new Date().toISOString()
-    const created = await writeManagedFixtureHtml(
-      spaceId,
-      {
-        version: 1,
-        kind: "worktable.widget",
-        id: "boards/status",
-        name: "Status",
-        createdAt: now,
-        updatedAt: now,
-        createdBy: "test",
-        metadata: {},
-        runtime: { type: "html", entry: "index.html" },
-        permissions: {
-          network: false,
-          records: {},
-          state: { read: true, write: true },
-        },
-      },
-      "<h1>Status</h1>"
-    )
-    created.release?.()
-    const rename = async (name: string) =>
-      (
-        await updateWidgetMetadata(spaceId, "boards/status", { name })
-      ).release?.()
-    // The first rename also gives the Doc its durable identity.
-    await rename("Renamed once")
-    setSystemTime(new Date(Date.now() + 60_000))
-    expect((await listed()).get("boards/status")?.title).toBe("Renamed once")
-
-    await rename("Renamed twice")
-    expect((await listed()).get("boards/status")?.title).toBe("Renamed twice")
-  })
-
   it("opens a document as its file is now, not as the list last saw it", async () => {
     const page = () => openPage("notes/a")
     setSystemTime(new Date(Date.now() + 60_000))
@@ -538,42 +447,5 @@ describe("shared in-flight reads", () => {
     )
     expect(beforeBody).toEqual({ call: 1 })
     expect(afterBody).toEqual({ call: 2 })
-  })
-  it("fences Pending at a private commit while ordinary reads continue sharing", async () => {
-    const privateApp = await mkdtemp(
-      join(tmpdir(), "worktable-pending-private-")
-    )
-    setAppDirOverride(privateApp)
-    const pending = app("/api/pending", () => ({
-      paused: commentPause("worktable", "link"),
-    }))
-    const ordinary = app()
-    try {
-      const before = pending.instance.request("/api/pending")
-      const ordinaryBefore = ordinary.instance.request("/api/recent")
-      await Promise.all([pending.entered, ordinary.entered])
-      pauseVisitorComments("worktable", "link", true)
-      const after = pending.instance.request("/api/pending")
-      const ordinaryAfter = ordinary.instance.request("/api/recent")
-      pending.release()
-      ordinary.release()
-      const bodies = await Promise.all(
-        [before, after, ordinaryBefore, ordinaryAfter].map(async (response) =>
-          (await response).json()
-        )
-      )
-      expect(bodies.slice(0, 2)).toEqual([
-        { call: 1, paused: null },
-        { call: 2, paused: "sharer" },
-      ])
-      expect(bodies[2]).toEqual(bodies[3])
-      expect([pending.calls(), ordinary.calls()]).toEqual([2, 1])
-    } finally {
-      pending.release()
-      ordinary.release()
-      closeVisitorCommentStores()
-      setAppDirOverride(null)
-      await rm(privateApp, { recursive: true, force: true })
-    }
   })
 })

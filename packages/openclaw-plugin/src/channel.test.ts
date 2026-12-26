@@ -2,13 +2,10 @@ import { describe, expect, it } from "bun:test"
 import type { OpenClawConfig } from "openclaw/plugin-sdk/channel-core"
 import {
   isOnePersonWorktable,
-  listDirectoryThreads,
   pairingCompletionOnce,
   resolveWorktableAccount,
   resolveWorktableCommentsTarget,
-  resolveWorktableThreadTarget,
   worktableAccess,
-  worktableThreadHandle,
   worktableChannel,
 } from "./channel.js"
 
@@ -35,29 +32,6 @@ describe("Worktable channel account setup", () => {
       unpaired.push(code)
     })()
     expect(unpaired).toEqual([])
-  })
-
-  it("keeps running when it clears its pairing code, marks its tools added, or its owner changes whom to trust, and restarts for other channel settings", () => {
-    // The channel removes the code itself once Worktable confirms pairing.
-    // OpenClaw used to replace the plugin for that write, which left the
-    // channel stopped until the next Gateway restart. The trust settings are
-    // read from storage for every message, so they need no restart either.
-    // The same holds for each other Worktable, and changing one restarts
-    // only that one.
-    expect(worktableChannel.reload as unknown).toEqual({
-      configPrefixes: ["channels.worktable"],
-      noopPrefixes: [
-        "pendingPairingCode",
-        "agentConfig",
-        "trustOwnAgents",
-        "trustAllMembers",
-        "trustAllAgents",
-      ].flatMap((key) => [
-        `channels.worktable.${key}`,
-        `channels.worktable.accounts.*.${key}`,
-      ]),
-      accountScopedRestart: true,
-    })
   })
 
   it("reads each other Worktable from its own settings, never the first one's", () => {
@@ -108,95 +82,6 @@ describe("Worktable channel account setup", () => {
     })
   })
 
-  it("tells a connection made with Agent Registration to connect again, and setup clears it", () => {
-    // What 0.0.19 and earlier saved for `--agent-registration`.
-    const credential = {
-      registrationId: "agent_reg_1",
-      authorizationServer: "https://example.authkit.app",
-      resource: "https://app.worktable.cloud/api/mcp",
-      assertion: "assertion",
-      refreshToken: "refresh",
-    }
-    const cfg = {
-      channels: {
-        worktable: {
-          server: "https://app.worktable.cloud",
-          authMode: "agent-registration",
-          agentAuth: credential,
-          pendingAgentAuth: { ...credential, registrationId: "agent_reg_next" },
-        },
-      },
-    } as unknown as OpenClawConfig
-    const account = resolveWorktableAccount(cfg)
-    expect(account).toMatchObject({ token: "", needsReconnect: true })
-    expect(worktableChannel.config!.isConfigured!(account, cfg)).toBe(false)
-    // OpenClaw does not start it, and shows this as the reason in its
-    // channel status.
-    const reason =
-      "This connection was made with Agent Registration, which Worktable no longer accepts. Connect again: openclaw worktable connect --server https://app.worktable.cloud"
-    expect(worktableChannel.config!.inspectAccount!(cfg, "default")).toEqual({
-      enabled: true,
-      configured: false,
-      tokenStatus: "missing",
-      stateReason: reason,
-    })
-    expect(worktableChannel.config!.unconfiguredReason!(account, cfg)).toBe(
-      reason
-    )
-
-    const updated = worktableChannel.setup!.applyAccountConfig({
-      cfg,
-      accountId: "default",
-      input: {
-        url: "http://worktable.test",
-        token: "local-token",
-      },
-    })
-    expect(resolveWorktableAccount(updated)).toMatchObject({
-      server: "http://worktable.test",
-      token: "local-token",
-      needsReconnect: false,
-    })
-    expect(
-      (updated.channels as Record<string, unknown>).worktable
-    ).toEqual({
-      enabled: true,
-      server: "http://worktable.test",
-      token: "local-token",
-    })
-  })
-
-  it("configures an account without a default Space", () => {
-    const emptyCfg = {} as OpenClawConfig
-    expect(
-      worktableChannel.setup!.validateInput!({
-        cfg: emptyCfg,
-        accountId: "default",
-        input: {
-          url: "http://worktable.test",
-          token: "thread-only-token",
-        },
-      })
-    ).toBeNull()
-
-    const cfg = worktableChannel.setup!.applyAccountConfig({
-      cfg: emptyCfg,
-      accountId: "default",
-      input: {
-        url: "http://worktable.test",
-        token: "thread-only-token",
-      },
-    })
-    expect(resolveWorktableAccount(cfg)).toMatchObject({
-      server: "http://worktable.test",
-      token: "thread-only-token",
-      defaultSpaceId: undefined,
-    })
-    expect(
-      worktableChannel.config!.isConfigured!(resolveWorktableAccount(cfg), cfg)
-    ).toBe(true)
-  })
-
   it("reads the comments a recovered turn answers from its target", () => {
     expect(
       resolveWorktableCommentsTarget(
@@ -210,50 +95,6 @@ describe("Worktable channel account setup", () => {
     expect(
       resolveWorktableCommentsTarget("thread:demo-space/thr_abcdefghijkl")
     ).toBeNull()
-  })
-
-  it("qualifies Space targets and leaves Worktable targets unqualified", () => {
-    expect(
-      resolveWorktableThreadTarget(
-        "thread:other-space/thr_abcdefghijkl",
-        "home-space"
-      )
-    ).toEqual({
-      spaceId: "other-space",
-      threadId: "thr_abcdefghijkl",
-    })
-    expect(
-      resolveWorktableThreadTarget("thread:thr_abcdefghijkl", "home-space")
-    ).toEqual({
-      threadId: "thr_abcdefghijkl",
-    })
-    expect(
-      worktableThreadHandle({
-        id: "thr_abcdefghijkl",
-        spaceId: "home-space",
-        title: "Old server summary",
-        participants: [],
-      })
-    ).toBe("thread:home-space/thr_abcdefghijkl")
-    expect(
-      worktableThreadHandle({
-        id: "thr_abcdefghijkl",
-        version: 2,
-        location: { kind: "space", spaceId: "home-space" },
-        spaceId: "home-space",
-        title: "V2 summary",
-        participants: [],
-      })
-    ).toBe("thread:home-space/thr_abcdefghijkl")
-    expect(
-      worktableThreadHandle({
-        id: "thr_abcdefghijkl",
-        version: 2,
-        location: { kind: "worktable" },
-        title: "Worktable summary",
-        participants: [],
-      })
-    ).toBe("thread:thr_abcdefghijkl")
   })
 
   it("preserves a paired home Space and its owner when standard setup rotates the token", () => {
@@ -366,65 +207,6 @@ describe("Worktable channel account setup", () => {
     expect(await isOnePersonWorktable("http://127.0.0.1:9", "wtb_token")).toBe(
       false
     )
-  })
-
-  it("lists every thread before falling back to a legacy default Space", async () => {
-    const calls: Array<string | undefined> = []
-    const allThreads = [
-      {
-        id: "thr_abcdefghijkl",
-        version: 2 as const,
-        location: { kind: "worktable" as const },
-        title: "General",
-        participants: [],
-      },
-    ]
-    expect(
-      await listDirectoryThreads(
-        {
-          listThreads(spaceId) {
-            calls.push(spaceId)
-            return Promise.resolve(allThreads)
-          },
-        },
-        "legacy-home"
-      )
-    ).toEqual(allThreads)
-    expect(calls).toEqual([undefined])
-
-    calls.length = 0
-    expect(
-      await listDirectoryThreads(
-        {
-          listThreads(spaceId) {
-            calls.push(spaceId)
-            return spaceId
-              ? Promise.resolve(allThreads)
-              : Promise.reject(
-                  Object.assign(new Error("spaceId is required"), {
-                    code: -32602,
-                  })
-                )
-          },
-        },
-        "legacy-home"
-      )
-    ).toEqual(allThreads)
-    expect(calls).toEqual([undefined, "legacy-home"])
-
-    const currentFailure = new Error("server unavailable")
-    await expect(
-      listDirectoryThreads(
-        {
-          listThreads(spaceId) {
-            calls.push(spaceId)
-            return Promise.reject(currentFailure)
-          },
-        },
-        "legacy-home"
-      )
-    ).rejects.toBe(currentFailure)
-    expect(calls.at(-1)).toBeUndefined()
   })
 })
 

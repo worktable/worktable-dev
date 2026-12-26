@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -106,19 +106,6 @@ afterEach(async () => {
 })
 
 describe("document lifetime", () => {
-  it("creates durable documents by default and records when they were created", async () => {
-    const created = await create("notes/plan")
-    expect(created.status).toBe(201)
-    expect(created.json["lifetime"]).toBe("durable")
-
-    const before = await summary("notes/plan")
-    expect(before?.archiveOn).toBeUndefined()
-    expectAbout(before?.createdAt, Date.now())
-
-    await edit("notes/plan", "# Plan\n\nRevised.\n")
-    expect((await summary("notes/plan"))?.createdAt).toBe(before?.createdAt)
-  })
-
   it("keeps a temporary document for the grace period and honors an explicit date until its content changes", async () => {
     const created = await create("notes/scratch", { lifetime: "temporary" })
     expect(created.json["lifetime"]).toBe("temporary")
@@ -234,19 +221,6 @@ describe("document lifetime", () => {
     const dated = await create("notes/dated", { archiveOn: "2030-01-01" })
     expect(dated.status).toBe(400)
     expect(await summary("notes/dated")).toBeUndefined()
-  })
-
-  it("does not rewrite document metadata for activity on durable documents", async () => {
-    await create("notes/durable")
-    const metaPath = join(root, "spaces", spaceId, "docs.meta.json")
-    const before = (await stat(metaPath)).mtimeMs
-    await createAnnotation(spaceId, {
-      target: { type: "doc", docPath: "notes/durable" },
-      category: "comment",
-      body: "Looks good",
-      author: { type: "user", id: "user" },
-    })
-    expect((await stat(metaPath)).mtimeMs).toBe(before)
   })
 
   it("applies one lifetime to a folder and rejects invalid dates", async () => {

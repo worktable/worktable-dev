@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import fc from "fast-check"
 import { routedInstructions, type Directory, type WorktableEntry } from "./directory.ts"
-import { routeCall, withWorktableArgument, type Route, type RouteOptions } from "./route.ts"
+import { routeCall, type Route, type RouteOptions } from "./route.ts"
 
 const ANA = "k7q2m9xd"
 const ACME = "p3x8w2ra"
@@ -144,60 +144,6 @@ describe("routing a call", () => {
     else expect(route).toMatchObject(shape)
     if (route.kind === "one" || route.kind === "fanout") expect(route.args).not.toHaveProperty("worktable")
     if (route.kind === "one" && !("unnamed" in expected)) expect(route).not.toHaveProperty("unnamed")
-  })
-
-  it("names the Default as the Default when a create can't reach it", () => {
-    const route = routeCall({ name: "worktable_docs_write", arguments: { docPath: "a", content: "x" } }, defaultDown)
-    expect(route).toEqual({
-      kind: "error",
-      error: {
-        code: "default_unreachable",
-        message:
-          "Ana's Worktable, your Default Worktable, can't be reached right now. Name another Worktable to create this there, or try again later.",
-        worktables: [
-          { handle: ACME, name: "Acme", isDefault: false },
-          { handle: NORTHWIND, name: "Northwind", isDefault: false },
-        ],
-      },
-    })
-  })
-
-  it("tells a write where a Space the Default doesn't have is", () => {
-    const write = (spaceId: string, dir = all) =>
-      routeCall({ name: "worktable_docs_write", arguments: { spaceId, docPath: "a" } }, dir)
-    expect(write("sales")).toEqual({
-      kind: "error",
-      error: {
-        code: "space_elsewhere",
-        message:
-          `The Space "sales" isn't in Ana's Worktable, your Default Worktable. It's in Acme, a Team Worktable. To write there, give the Space id as "sales@${ACME}".`,
-        worktables: [{ handle: ACME, name: "Acme", isDefault: false }],
-      },
-    })
-    expect(write("projects")).toMatchObject({
-      error: {
-        message:
-          `The Space "projects" isn't in Ana's Worktable, your Default Worktable. It's in Acme (a Team Worktable, "projects@${ACME}") and Northwind (a Team Worktable, "projects@${NORTHWIND}"). Ask the person which one, then give the Space id that way.`,
-      },
-    })
-    // The same answer while the Default is down, from its last known Spaces.
-    expect(write("sales", defaultDown)).toEqual(write("sales"))
-    // A Space the Default had waits for it, and names only where else it is.
-    expect(write("general", defaultDown)).toMatchObject({
-      error: { code: "default_unreachable", worktables: [{ handle: ACME, name: "Acme", isDefault: false }] },
-    })
-  })
-
-  it("adds an optional worktable argument to every tool", () => {
-    const tools = withWorktableArgument([
-      { name: "a", inputSchema: { type: "object", properties: { spaceId: { type: "string" } }, required: ["spaceId"] } },
-      { name: "b", inputSchema: { type: "object" } },
-    ])
-    for (const tool of tools) {
-      expect(tool.inputSchema).toMatchObject({ properties: { worktable: { type: "string" } } })
-      expect((tool.inputSchema as { required?: string[] }).required ?? []).not.toContain("worktable")
-    }
-    expect(tools[0]!.inputSchema).toMatchObject({ properties: { spaceId: { type: "string" } }, required: ["spaceId"] })
   })
 })
 

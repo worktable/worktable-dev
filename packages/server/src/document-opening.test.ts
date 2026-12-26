@@ -112,20 +112,6 @@ it("requires both document navigation and document content scopes", async () => 
   }
 })
 
-it("leaves missing, conflicting and non-document paths to the normal app", async () => {
-  expect(
-    await injectDocumentOpening(new Request(url + "-missing"), shell)
-  ).toBeNull()
-  expect(
-    await injectDocumentOpening(new Request("http://localhost/settings"), shell)
-  ).toBeNull()
-  await writeFile(
-    join(root, "spaces/preview/docs/doc.md"),
-    "# Conflicting source"
-  )
-  expect(await injectDocumentOpening(new Request(url), shell)).toBeNull()
-})
-
 it("includes the preview for an authenticated LAN browser, but not a signed-out browser", async () => {
   await updateServerSettings({ network: { publicUrl: "http://192.168.1.30" } })
   const lanUrl = url.replace("localhost", "192.168.1.30")

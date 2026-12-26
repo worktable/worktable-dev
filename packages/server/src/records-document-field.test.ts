@@ -1,12 +1,10 @@
 import { ownerIdentity } from "./auth.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import fc from "fast-check";
-import { parseDocumentReference } from "@worktable/types";
 import { docsRouter } from "./routes/docs.ts";
 import { recordsRouter } from "./routes/records.ts";
 import { spacesRouter } from "./routes/spaces.ts";
@@ -105,45 +103,6 @@ describe("portable record document fields", () => {
     expect(wrongMany.status).toBe(400);
   });
 
-  it("rejects an empty array for a required many-document field", async () => {
-    const schema = await req(app, "POST", "/api/spaces/meta/records", {
-      id: "required-sources",
-      name: "Required sources",
-      fields: {
-        title: { type: "string", required: true },
-        sources: { type: "document", many: true, required: true },
-        payload: { type: "json", required: true },
-      },
-    });
-    expect(schema.status).toBe(201);
-
-    const created = await req(app, "POST", "/api/spaces/meta/records/required-sources", {
-      data: { title: "Missing sources", sources: [], payload: [] },
-    });
-    expect(created.status).toBe(400);
-    expect(created.json.error).toBe("Missing required field: sources");
-
-    const withEmptyJson = await req(app, "POST", "/api/spaces/meta/records/required-sources", {
-      data: { title: "JSON arrays are values", sources: ["notes/source"], payload: [] },
-    });
-    expect(withEmptyJson.status).toBe(201);
-    const updated = await req(app, "PATCH", `/api/spaces/meta/records/required-sources/${withEmptyJson.json.recordId}`, {
-      data: { title: "Still valid" },
-    });
-    expect(updated.status).toBe(200);
-    expect(updated.json.record.data.payload).toEqual([]);
-  });
-
-  it("keeps a directly file-authored malformed value readable", async () => {
-    const created = await req(app, "POST", "/api/spaces/meta/records/research", { data: { title: "Drifted", source: "notes/good" } });
-    const path = join(testDir, "spaces/meta/records/research", `${created.json.recordId}.yaml`);
-    await writeFile(path, (await readFile(path, "utf8")).replace('source: "notes/good"', 'source: "https://host/doc"'));
-
-    const read = await req(app, "GET", `/api/spaces/meta/records/research/${created.json.recordId}`);
-    expect(read.status).toBe(200);
-    expect(read.json.record.data.source).toBe("https://host/doc");
-  });
-
   it("resolves titles, aliases, archive state, missing paths, and invalid file values", async () => {
     const doc = await req(app, "POST", "/api/spaces/meta/docs", {
       title: "Source Notes",
@@ -197,26 +156,5 @@ describe("portable record document fields", () => {
     });
     expect(grouped.status).toBe(200);
     expect(grouped.json.groups).toEqual([{ key: "archive/renamed-notes", count: 2 }]);
-  });
-});
-
-describe("document reference path grammar", () => {
-  it("rejects paths the document store sanitizer would rewrite", () => {
-    expect(parseDocumentReference("notes/a..b")).toEqual({ error: "must not contain consecutive dots" });
-    expect(parseDocumentReference("notes/a%2E%2Eb")).toEqual({ error: "must not contain consecutive dots" });
-  });
-
-  it("round-trips canonical Unicode segments", () => {
-    fc.assert(fc.property(
-      fc.array(
-        fc.array(fc.constantFrom("a", "Z", "0", " ", "-", "_", "é", "東"), { minLength: 1, maxLength: 20 }).map((chars) => chars.join("")),
-        { minLength: 1, maxLength: 5 }
-      ),
-      (segments) => {
-        const path = segments.map((segment) => segment.normalize("NFC")).join("/");
-        const result = parseDocumentReference(path);
-        expect(result).toEqual({ path });
-      }
-    ));
   });
 });

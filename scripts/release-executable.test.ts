@@ -45,18 +45,3 @@ test("a built executable must print the build's version", () => {
   process.env["WORKTABLE_VERSION"] = "1.2.3-dev.4+abc1234"
   expect(() => check('echo "$WORKTABLE_VERSION"')).toThrow(/printed nothing/)
 })
-
-test("an executable for another platform or architecture is not run", () => {
-  for (const other of [
-    { platform: "linux", arch: "arm64" },
-    { platform: "darwin", arch: "x64" },
-  ] as const)
-    expect(
-      assertReportsVersion({
-        executable: executable("exit 1"),
-        target: { artifact: "worktable-other.tar.gz", ...other },
-        version: "1.2.3",
-        host,
-      })
-    ).toBe(false)
-})

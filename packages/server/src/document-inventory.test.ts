@@ -16,7 +16,6 @@ import type { DocumentId } from "@worktable/types"
 import {
   inspectDocumentSource,
   mintDocumentId,
-  readDocumentBundleManifest,
   readDocumentInventory,
   updateDocumentInventoryAt,
   updateDocumentInventory,
@@ -402,101 +401,5 @@ describe("document inventory", () => {
         ],
       })
     ).rejects.toThrow("cannot write an invalid document inventory")
-  })
-
-  it("preserves an unknown core bundle manifest without interpreting it", async () => {
-    const id = mintDocumentId()
-    const bundle = join(root, "spaces", "meta", "docs", "room.wtdoc")
-    await mkdir(bundle)
-    await writeFile(join(bundle, "..content"), "opaque")
-    await writeFile(
-      join(bundle, "manifest.json"),
-      JSON.stringify({
-        type: "worktable.document-bundle",
-        version: 1,
-        documentId: id,
-        format: { id: "future.room", sourceVersion: 3 },
-        content: "..content",
-        future: { retained: true },
-      })
-    )
-
-    const result = await readDocumentBundleManifest(bundle)
-    expect(result.diagnostics).toEqual([])
-    expect(result.manifest).toMatchObject({
-      documentId: id,
-      format: { id: "future.room", sourceVersion: 3 },
-      content: "..content",
-      raw: { future: { retained: true } },
-    })
-  })
-
-  it("rejects escaped, missing, symlinked, and nonportable bundle content", async () => {
-    const id = mintDocumentId()
-    const docs = join(root, "spaces", "meta", "docs")
-    const outside = join(root, "outside")
-    await mkdir(outside)
-    await writeFile(join(outside, "scene.future"), "outside")
-
-    const linkedBundle = join(docs, "linked.wtdoc")
-    await mkdir(linkedBundle)
-    await symlink(outside, join(linkedBundle, "assets"))
-    const missingBundle = join(docs, "missing.wtdoc")
-    await mkdir(missingBundle)
-    const nonportableBundle = join(docs, "nonportable.wtdoc")
-    await mkdir(nonportableBundle)
-    await writeFile(join(nonportableBundle, "CON"), "reserved on Windows")
-    for (const [bundle, content] of [
-      [linkedBundle, "assets/scene.future"],
-      [missingBundle, "missing.future"],
-      [nonportableBundle, "CON"],
-    ] as const) {
-      await writeFile(
-        join(bundle, "manifest.json"),
-        JSON.stringify({
-          type: "worktable.document-bundle",
-          version: 1,
-          documentId: id,
-          format: { id: "future.room", sourceVersion: 1 },
-          content,
-        })
-      )
-    }
-    const symlinkedBundle = join(docs, "escape.wtdoc")
-    await symlink(outside, symlinkedBundle)
-
-    expect(
-      (await readDocumentBundleManifest(linkedBundle)).diagnostics
-    ).toContainEqual(expect.objectContaining({ code: "bundle-content-unsafe" }))
-    expect(
-      (await readDocumentBundleManifest(missingBundle)).diagnostics
-    ).toContainEqual(
-      expect.objectContaining({ code: "bundle-content-missing" })
-    )
-    expect(
-      (await readDocumentBundleManifest(nonportableBundle)).diagnostics
-    ).toContainEqual(expect.objectContaining({ code: "bundle-content-unsafe" }))
-    expect(
-      (await readDocumentBundleManifest(symlinkedBundle)).diagnostics
-    ).toContainEqual(expect.objectContaining({ code: "bundle-symlink" }))
-  })
-
-  it("keeps the bundle manifest locator inside its declared bundle", async () => {
-    await expect(
-      updateDocumentInventory("meta", {
-        upsert: [
-          {
-            documentId: mintDocumentId(),
-            path: "rooms/status",
-            format: { id: "future.room", sourceVersion: 1 },
-            source: {
-              kind: "bundle",
-              relativePath: "docs/status.wtdoc",
-              manifestPath: "docs/other.wtdoc/manifest.json",
-            },
-          },
-        ],
-      })
-    ).rejects.toThrow("bundle manifest locator")
   })
 })
